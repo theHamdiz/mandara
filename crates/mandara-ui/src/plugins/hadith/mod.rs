@@ -844,7 +844,8 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     let ink = if busy { gold(palette) } else { palette.on_surface_variant };
     let label = card.filter(|_| s.bar_reference).map(|c| short_ref(c.collection, &c.reference));
     div()
-        .row()
+        // The bar's chips read left to right in every language.
+        .ltr_row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
@@ -893,7 +894,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .cursor_pointer()
             .text_size(px(text::BODY_S))
             .text_color(palette.on_surface_variant.hsla())
-            .child(t("Download the library in the Hadith panel to read a hadith a day"))
+            .child(crate::bidi::paragraph(t("Download the library in the Hadith panel to read a hadith a day")))
             .on_click(|_, _, cx| open_panel(cx))
     });
     let resume = last.and_then(|p| refs::parse(&p.key)).map(|(c, r)| {

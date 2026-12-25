@@ -269,7 +269,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
                 let shared = model.clone(); let mount = mount.clone();
                 body = body.child(action("storage-read-admin", t("Load snapshots with administrator approval"), "lock", p, move |_, cx| apply(&shared, Request::Inspect { mount: mount.clone() }, cx)));
             }
-        } else { body = body.child(t("This filesystem does not support native Btrfs snapshots.")); }
+        } else { body = body.child(crate::bidi::paragraph(t("This filesystem does not support native Btrfs snapshots."))); }
         if let Some(notice) = &storage.notice { body = body.child(div().text_size(px(text::LABEL)).child(crate::bidi::paragraph(notice.clone()))); }
     } else {
         let mut list = div().id("storage-mounts").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));

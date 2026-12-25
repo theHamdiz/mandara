@@ -117,6 +117,11 @@ fn launcher_origin(
         (dx / len, dy / len)
     }
 }
+/// The query's caret: its width, how much taller than the letters it is
+/// and its corners.
+const CARET_W_PX: f32 = 2.0;
+const CARET_GROW_PX: f32 = 5.0;
+const CARET_RADIUS_PX: f32 = 1.0;
 /// Gap between the results and the search field.
 const LIST_GAP: f32 = 8.0;
 /// Fewest result rows shown, however low the height is set.
@@ -785,6 +790,12 @@ pub const STUDIO_TABS: &[(&str, &str, &str, &str)] = &[
         "boot menu bootloader grub limine refind plymouth splash startup screen logo",
     ),
     (
+        "typography/library",
+        tk("Font library"),
+        "text-scan",
+        "install download google fonts noto ttf otf typeface family browse online sources index",
+    ),
+    (
         "login-screen/login",
         tk("Login screen"),
         "key",
@@ -1048,7 +1059,7 @@ fn build_index_with(
             tr(&sc.description),
             bundled_icon(&sc.icon),
             tk("Slash"),
-            "slash command",
+            &format!("slash command {}", sc.title),
             Run::Slash {
                 command: sc.clone(),
                 query: String::new(),
@@ -1065,7 +1076,7 @@ fn build_index_with(
             },
             bundled_icon(&sk.icon),
             tk("Skill"),
-            "skill routine",
+            &format!("skill routine {} {}", sk.name, sk.description),
             Run::Skill(sk.clone()),
         ));
     }
@@ -2683,6 +2694,8 @@ pub struct LauncherView {
     select_all: bool,
     /// Where the query text was laid out (for click-to-place-caret).
     text_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Where the query's letters lie in right-to-left languages.
+    query_layout: crate::bidi::ParagraphLayout,
     /// Caret blink phase restarts on every edit (solid while typing).
     blink_from: Instant,
     blink_task: Option<gpui::Task<()>>,
@@ -3061,6 +3074,7 @@ impl LauncherView {
             caret: 0,
             select_all: false,
             text_bounds: Default::default(),
+            query_layout: Default::default(),
             blink_from: Instant::now(),
             blink_task: None,
             catalog_key,
@@ -3161,8 +3175,16 @@ impl LauncherView {
         this
     }
 
-    /// Places the caret at the character nearest to `x` (window coords).
-    fn caret_at(&mut self, x: gpui::Pixels, window: &mut Window, cx: &App) {
+    /// Places the caret at the character nearest to `at` (window coords).
+    fn caret_at(&mut self, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &App) {
+        self.select_all = false;
+        self.blink_from = Instant::now();
+        if crate::bidi::rtl() {
+            let mark = crate::bidi::typed_mark(&self.query).len();
+            let byte = self.query_layout.caret_index_at(at).unwrap_or_default().saturating_sub(mark);
+            self.caret = self.query[..crate::text_field::floor_boundary(&self.query, byte)].chars().count();
+            return;
+        }
         let Some(bounds) = self.text_bounds.get() else {
             return;
         };
@@ -3181,10 +3203,8 @@ impl LauncherView {
             &[run],
             None,
         );
-        let byte = line.closest_index_for_x(x - bounds.origin.x);
+        let byte = line.closest_index_for_x(at.x - bounds.origin.x);
         self.caret = self.query[..byte.min(self.query.len())].chars().count();
-        self.select_all = false;
-        self.blink_from = Instant::now();
     }
 
     /// Replaces the selection (if any) before an edit.
@@ -3770,9 +3790,13 @@ impl LauncherView {
                 _ => {}
             }
         }
-        if matches!(k.key.as_str(), "left" | "right" | "home" | "end") && self.select_all {
+        let key = reading_key(
+            &k.key,
+            crate::bidi::rtl() && crate::bidi::typed_mark(&self.query).is_empty() && crate::bidi::text_is_rtl(&self.query),
+        );
+        if matches!(key, "left" | "right" | "home" | "end") && self.select_all {
             self.select_all = false;
-            self.caret = if matches!(k.key.as_str(), "left" | "home") {
+            self.caret = if matches!(key, "left" | "home") {
                 0
             } else {
                 self.query.chars().count()
@@ -3786,7 +3810,7 @@ impl LauncherView {
             cx.notify();
             return;
         }
-        match k.key.as_str() {
+        match key {
             "escape" => self.close(cx),
             "enter" => self.activate(self.selected, Press::of(&k.modifiers), cx),
             "down" | "tab" if count > 0 => self.selected = (self.selected + 1) % count,
@@ -3876,6 +3900,26 @@ fn format_number(v: f64) -> String {
             .trim_end_matches('0')
             .trim_end_matches('.')
             .to_string()
+    }
+}
+
+/// The key that moves the caret the way `key` points: in right-to-left text
+/// the next letter is on the left.
+fn reading_key(key: &str, rtl: bool) -> &str {
+    match key {
+        "left" if rtl => "right",
+        "right" if rtl => "left",
+        other => other,
+    }
+}
+
+/// One line of a result. Right-to-left lines need the shell's own layout
+/// to end in an ellipsis on the correct side.
+fn result_line(text: String) -> gpui::AnyElement {
+    if crate::bidi::rtl() {
+        crate::bidi::paragraph(crate::bidi::rtl_line(text))
+    } else {
+        crate::bidi::name(text)
     }
 }
 
@@ -4001,7 +4045,7 @@ impl LauncherView {
             Item::Hit(h) => (h.label.clone(), h.detail.clone()),
             Item::Calc { expr, value } => (
                 format_number(*value),
-                tf("{expression} · Enter copies", &[("expression", expr)]),
+                tf("{expression} · Enter copies", &[("expression", &crate::bidi::ltr_isolate(expr))]),
             ),
         };
         let fg = crate::plugins::panel_fx::readable(palette.primary, palette)
@@ -4025,7 +4069,7 @@ impl LauncherView {
             .id(("row", i))
             .h(px(row_h))
             .px(px(12.0))
-            .flex()
+            .row()
             .items_center()
             .gap(px(12.0))
             .cursor_pointer()
@@ -4041,7 +4085,7 @@ impl LauncherView {
                             .truncate()
                             .text_size(px(text::BODY))
                             .when(on_accent, |el| el.text_color(title_c.hsla()))
-                            .child(title),
+                            .child(result_line(title)),
                     )
                     .when(
                         (!look.compact
@@ -4053,7 +4097,7 @@ impl LauncherView {
                                     .truncate()
                                     .text_size(px(text::LABEL))
                                     .text_color(sub_c.hsla())
-                                    .child(sub),
+                                    .child(result_line(sub)),
                             )
                         },
                     ),
@@ -4100,9 +4144,9 @@ impl LauncherView {
         let caret_on = focused
             && (self.blink_from.elapsed().as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
         let caret = div()
-            .w(px(2.0))
-            .h(px(size + 5.0))
-            .rounded(px(crate::style::radius(1.0)))
+            .w(px(CARET_W_PX))
+            .h(px(size + CARET_GROW_PX))
+            .rounded(px(crate::style::radius(CARET_RADIUS_PX)))
             .flex_none()
             .bg(palette.primary.hsla())
             .when(!caret_on, |el| el.opacity(0.0));
@@ -4112,7 +4156,7 @@ impl LauncherView {
             .min_w(px(0.0))
             .relative()
             .h_full()
-            .flex()
+            .row()
             .items_center()
             .cursor_text()
             .text_size(px(size))
@@ -4124,10 +4168,10 @@ impl LauncherView {
         if self.query.is_empty() {
             field.child(caret).child(
                 div()
-                    .pl(px(2.0))
+                    .pad_start(px(CARET_W_PX))
                     .truncate()
                     .text_color(palette.on_surface_variant.with_alpha(0.7).hsla())
-                    .child(placeholder),
+                    .child(result_line(placeholder.to_string())),
             )
         } else if self.select_all {
             field.child(
@@ -4136,8 +4180,48 @@ impl LauncherView {
                     .rounded(px(crate::style::radius(3.0)))
                     .bg(palette.primary.with_alpha(0.28).hsla())
                     .text_color(palette.on_surface.hsla())
-                    .child(self.query.clone()),
+                    .child(if crate::bidi::rtl() {
+                        crate::bidi::paragraph(format!("{}{}", crate::bidi::typed_mark(&self.query), self.query))
+                    } else {
+                        self.query.clone().into_any_element()
+                    }),
             )
+        } else if crate::bidi::rtl() {
+            // One line, so Arabic letters stay joined around the caret,
+            // which is drawn over it.
+            let mark = crate::bidi::typed_mark(&self.query);
+            let (layout, at) = (self.query_layout.clone(), mark.len() + self.caret_byte());
+            let (color, height) = (palette.primary.hsla(), px(size + CARET_GROW_PX));
+            let radius = px(crate::style::radius(CARET_RADIUS_PX));
+            field
+                .overflow_hidden()
+                .pad_start(px(CARET_W_PX))
+                .text_color(palette.on_surface.hsla())
+                .child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(crate::bidi::editable_paragraph(
+                            format!("{mark}{}", self.query),
+                            &self.query_layout,
+                        ))
+                        .child(
+                            gpui::canvas(
+                                |_, _, _| {},
+                                move |_, _, window, _| {
+                                    let Some(line) = layout.caret_bounds(at, px(CARET_W_PX)).filter(|_| caret_on) else {
+                                        return;
+                                    };
+                                    let top = line.center().y - height / 2.0;
+                                    let caret = gpui::Bounds::new(gpui::point(line.origin.x, top), gpui::size(line.size.width, height));
+                                    window.paint_quad(gpui::fill(caret, color).corner_radii(radius));
+                                },
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                )
         } else {
             let (head, tail) = self.query.split_at(self.caret_byte());
             field
@@ -4674,7 +4758,7 @@ impl Render for LauncherView {
             crate::components::inputs::dress(search.relative(), input, true, false, &palette)
         };
         let search = search
-            .flex()
+            .row()
             .items_center()
             .gap(px(10.0))
             .id("launcher-search")
@@ -4689,7 +4773,7 @@ impl Render for LauncherView {
                     if e.click_count >= 2 {
                         this.select_all = !this.query.is_empty();
                     } else {
-                        this.caret_at(e.position.x, window, cx);
+                        this.caret_at(e.position, window, cx);
                     }
                     cx.notify();
                 }),
@@ -5903,6 +5987,30 @@ mod tests {
             assert_eq!(done(&text, press), "copy: report");
         }
         assert!(file_of(&file).is_some() && file_of(&text).is_none());
+    }
+
+    /// The arrows move the caret the way they point.
+    #[test]
+    fn the_caret_follows_the_arrows_in_right_to_left_text() {
+        assert_eq!(reading_key("left", true), "right");
+        assert_eq!(reading_key("right", true), "left");
+        assert_eq!(reading_key("left", false), "left");
+        for key in ["home", "end", "up", "down", "enter"] {
+            assert_eq!(reading_key(key, true), key);
+        }
+    }
+
+    /// The commands and skills Mandara ships are its own words: every
+    /// language has them.
+    #[test]
+    fn shipped_commands_and_skills_are_translated() {
+        let launcher = mandara_config::ShellConfig::default().launcher;
+        let mut texts: Vec<&str> = launcher.commands.iter().map(|c| c.title.as_str()).collect();
+        texts.extend(launcher.skills.iter().flat_map(|s| [s.name.as_str(), s.description.as_str()]));
+        let keys = include_str!("../../mandara-i18n/locales/keys.txt");
+        for text in texts {
+            assert!(keys.lines().any(|key| key == text), "{text} has no key");
+        }
     }
 
     #[test]

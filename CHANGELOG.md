@@ -6,10 +6,11 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Jay and Pinnacle are supported, panels read right to left in Arabic, six more
-parts of Mandara are plugins, a display change you do not confirm undoes itself,
-clocks, dates and emoji follow your language, and every verse and hadith shows
-whole, with as many Jannah reminders a day as you like.
+Jay and Pinnacle are supported, Studio has a library of free fonts, panels read
+right to left in Arabic, six more parts of Mandara are plugins, a display change
+you do not confirm undoes itself, clocks, dates and emoji follow your language,
+and every verse and hadith shows whole, with as many Jannah reminders a day as
+you like.
 
 ### New
 
@@ -27,6 +28,18 @@ whole, with as many Jannah reminders a day as you like.
   pinnacle` prints the line that starts Mandara from a Rust or Lua config.
   Every display keeps its own tags. Tested with Pinnacle 0.2.2 in test
   sessions, two displays only simulated, not yet on real hardware.
+- **A font library in Studio.** Typography → Font library lists the free Google
+  Fonts and Noto families, each drawn in its own face. Search, filter by
+  kind or script (Arabic included), pick as many as you like and install or
+  remove them together. They work in Mandara's font lists right away,
+  without a restart. Nothing is downloaded until you agree to browse online.
+- **Install your own fonts.** The library also takes `.ttf`, `.otf`, `.ttc`
+  and `.otc` files, and `.zip` archives with them. A newer file of the same
+  font replaces the one before.
+- **Fonts from the terminal.** `mandara msg fonts search`, `list`,
+  `install`, `remove` and `sources` do the same, with JSON replies, and
+  `fonts install *.ttf` takes the files in the folder you are in. An open
+  library in Studio keeps up with them.
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
   Input devices, Default apps & startup, Automations (your event hooks) and
   Users can now be switched off or removed in Studio → Plugins, like the
@@ -182,7 +195,15 @@ whole, with as many Jannah reminders a day as you like.
   desktop widget.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
-  to the other end.
+  to the other end, and a file path or a size filled into a text, such as
+  “184 MB”, keeps its order too.
+- **A shortened Arabic text keeps its lowest dots.** The dots under a final
+  “ي” were cut off in titles and in a text's last line, such as in
+  notifications, and it read as “ى”. The marks on top of Studio's large
+  page titles are whole as well.
+- **Long Arabic texts no longer break inside a word.** The descriptions of
+  plugins and of the lock and login screen designs ran out of their cards,
+  and other long notes did the same in narrow windows.
 - **Commands stay in one piece.** A command inside a sentence, such as
   `mandara setup --compositor jay`, is no longer split over two rows when it
   fits on one.
@@ -231,8 +252,6 @@ whole, with as many Jannah reminders a day as you like.
 - **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
   the first chip and scroll on to the last one; before, a button covered the
   first and the last ones were out of reach.
-- **Plugin cards read in Arabic.** A long description no longer breaks inside
-  its first word or runs out of the card.
 - **Long Arabic names read whole under their icons.** In the launcher's grid,
   the dock's app grid and its folder stacks, a name on two lines lost its
   first letter and stood beside its icon.
@@ -242,6 +261,21 @@ whole, with as many Jannah reminders a day as you like.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
+- **The launcher reads from the right in Arabic, Persian and Urdu.** Icons,
+  names and badges are mirrored in every look, the search starts at the
+  right, and the arrow keys move the way things look. Its built-in commands
+  and routines are translated too. The card that installs an app keeps
+  names, sizes and folders in order as well, and names in the launcher's
+  grid no longer lose the lowest part of their letters.
+- **The lock screen and desktop widgets never pick a random font.** When the
+  font you chose isn't installed, they use the one the rest of Mandara uses.
+  Light Arabic text no longer changes font on systems that only have DejaVu
+  Sans, and the lock screen works even without any font.
+- **Arabic is set in Alexandria alone.** Mandara no longer uses or downloads
+  Cairo. The Montaza Crimson and Raml Line looks switch to Alexandria, and
+  Cairo stays wherever you picked it yourself.
+- **Short Arabic lines stay on one row.** On scaled displays, a line that fits
+  no longer drops its last word to a second one.
 - The shortcuts sheet keeps a short group's heading together with its
   shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
   a shortcut by itself.
@@ -298,13 +332,13 @@ whole, with as many Jannah reminders a day as you like.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
 - The panels run from right to left in Arabic, Persian and Urdu, down to every
-  row, button and arrow: Processes, Services, Containers, Crash reports, Ports,
-  Updates, Clipboard, Network, Bluetooth, Power, Resources, Prayer times, World
-  clock and some twenty more, the views of plugins you install, and the dock's
-  menus, app grid and app picker. The language list starts at the right too.
-  Versions, codes, logs, graphs and player buttons still read left to right.
-  The captions of their tiles are no longer cut at the bottom, and the longest
-  ones got shorter words in Arabic.
+  row, button and arrow: Quick settings, Weather, Sound, Processes, Services,
+  Containers, Crash reports, Ports, Updates, Clipboard, Network, Bluetooth,
+  Power, Resources, Prayer times, World clock and some twenty more, the views
+  of plugins you install, and the dock's menus, app grid and app picker. The
+  language list starts at the right too. Versions, codes, logs, graphs and
+  player buttons still read left to right. The captions of their tiles are no
+  longer cut at the bottom, and the longest ones got shorter words in Arabic.
 - In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
   to the English name before it, as in “Podman 6.2.1 · 0 running”. Values
   keep their unit behind them, as in “4.5 kB/s” and “2.4 GHz”.
@@ -313,9 +347,9 @@ whole, with as many Jannah reminders a day as you like.
 - Ages and dates in the panels, Feeds too, use one kind of digits and the day
   and month names of your language, instead of “٤٢ د” beside “0:26” or “23 Dec” in Arabic.
 - Time runs from the right in Arabic, Persian and Urdu wherever its steps have
-  names: the days of Screen time, in its panel and on the desktop, the battery
-  history, and World clock's meeting planner with the day of every city under
-  it.
+  names: the hours of the weather forecast, the days of Screen time, in its panel
+  and on the desktop, the battery history, and World clock's meeting planner with
+  the day of every city under it.
 - “+2” and “−6” keep their sign on the left in Arabic, Persian and Urdu, as in
   World clock's time differences and “+3 more”. It stood behind the number.
 - The Screen time desktop widget names apps like its panel does: *GIMP*, not

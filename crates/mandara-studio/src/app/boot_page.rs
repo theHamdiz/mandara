@@ -1097,7 +1097,7 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_6_PX))
-            .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).text_color(p.on_surface_variant.hsla()).mr(px(SPACE_4_PX)).child(t("Menu resolution")))
+            .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).text_color(p.on_surface_variant.hsla()).pad_end(px(SPACE_4_PX)).child(t("Menu resolution")))
             .children(MENU_SIZES.iter().enumerate().map(|(i, (w, h))| {
                 chip(SharedString::from(format!("boot-size-{i}")), format!("{w} × {h}"), i == picked, p).tab_index(0).font_features(mandara_ui::fonts::tabular_nums()).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     st(cx).menu_size = i;
@@ -1694,7 +1694,7 @@ impl StudioView {
                 body.push(note(t("You'll be asked for an administrator password. Every file is backed up first, and Restore on this page puts it back.").to_string(), p.on_surface_variant));
             }
             (DialogState::Review(Err(e)), None) => body.push(note(e.clone(), p.urgent_coral)),
-            (DialogState::Running, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(t("Waiting for approval, then applying… Rebuilding an initramfs can take a minute."))).into_any_element()),
+            (DialogState::Running, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(mandara_ui::bidi::paragraph(t("Waiting for approval, then applying… Rebuilding an initramfs can take a minute.")))).into_any_element()),
             (DialogState::Finishing { message, .. }, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(mandara_ui::bidi::paragraph(message.clone()))).into_any_element()),
             (DialogState::Done(o), _) => {
                 body.push(note(o.message.clone(), p.success_emerald));

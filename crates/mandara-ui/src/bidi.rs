@@ -63,12 +63,20 @@ pub fn disclosure(expanded: bool, side: f32, icon_side: f32, color: mandara_them
 const RTL_RANGES: [std::ops::RangeInclusive<u32>; 3] = [0x0590..=0x08FF, 0xFB1D..=0xFDFF, 0xFE70..=0xFEFF];
 
 /// Whether `text` reads right to left: its first letter is from a
-/// right-to-left script (UAX #9 P2, simplified to letters), or a
-/// right-to-left mark comes before it (as in translations that open with a
-/// Latin name, see `mandara_i18n::pack`). Text without
-/// letters (numbers, paths of symbols) follows the UI language.
+/// right-to-left script (UAX #9 P2, simplified to letters), or a direction
+/// mark before it says so, as in translations that open with a Latin name
+/// (see `mandara_i18n::pack`).
+/// A left-to-right mark on a number or a sign ("-1 to 1") only keeps that in
+/// order, so the letters after it decide. Text without letters (numbers,
+/// paths of symbols) follows the UI language.
 pub fn text_is_rtl(text: &str) -> bool {
-    text.chars().find(|c| is_letter(c) || *c == RLM).map_or_else(rtl, |c| c == RLM || is_rtl_char(c))
+    let Some((at, first)) = text.char_indices().find(|(_, c)| is_letter(c) || matches!(*c, LRM | RLM)) else { return rtl() };
+    if first != LRM {
+        return first == RLM || is_rtl_char(first);
+    }
+    let marked = &text[at + LRM.len_utf8()..];
+    let on_a_word = marked.split_whitespace().next().is_some_and(|word| word.contains(|c: char| is_letter(&c)));
+    !on_a_word && marked.chars().find(is_letter).is_some_and(is_rtl_char)
 }
 
 /// Whether `c` says which way its text reads. The signs ﷺ and ﷻ are letters
@@ -77,16 +85,15 @@ fn is_letter(c: &char) -> bool {
     c.is_alphabetic() && !matches!(c, '\u{FDFA}' | '\u{FDFB}')
 }
 
-/// Unicode Right-to-Left Mark (zero width, strong direction).
-const RLM: char = '\u{200F}';
-/// Unicode Left-to-Right Mark.
+/// Left-to-right and right-to-left marks (zero width).
 const LRM: char = '\u{200E}';
+const RLM: char = '\u{200F}';
 
 /// Whether a wrapped paragraph of `text` reads right to left. Like
 /// [`text_is_rtl`], except that in a right-to-left UI a sentence that opens
 /// with a Latin name ("MangoWM وNiri وHyprland") still does: only text with
 /// more left-to-right words than right-to-left ones reads the other way.
-fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
+pub(crate) fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
     if text_is_rtl(text) {
         return true;
     }
@@ -141,6 +148,30 @@ pub fn ltr_isolate(text: &str) -> String {
 
 fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
+}
+
+/// `text`, a line of an interface that reads right to left, marked so that
+/// it does too although it opens with a Latin name. A command it opens
+/// with ("/note") stays in one piece. Lines without right-to-left letters
+/// need no mark.
+pub fn rtl_line(text: String) -> String {
+    if !has_rtl(&text) || text_is_rtl(&text) {
+        return text;
+    }
+    match text.split_once(' ') {
+        Some((command, rest)) if command.starts_with('/') && !has_rtl(command) => format!("{RLM}{} {rest}", isolate(command, true)),
+        _ => format!("{RLM}{text}"),
+    }
+}
+
+/// The mark that keeps `text`, typed so far, left to right although it has
+/// no letters that say so: a calculation reads that way in every language.
+pub fn typed_mark(text: &str) -> &'static str {
+    if rtl() && only_numbers(text) { "\u{200E}" } else { "" }
+}
+
+fn only_numbers(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
 }
 
 /// Opening punctuation (and marks) a path, flag or value can follow within
@@ -431,6 +462,9 @@ mod tests {
             assert!(!paragraph_is_rtl(text, true), "{text}");
         }
         assert!(text_is_rtl("«الاسم» (اختياري)"));
+        assert!(text_is_rtl("\u{200F}Fira Code: وضع عدم الاتصال"));
+        assert!(!text_is_rtl("\u{200E}خط.ttf") && !text_is_rtl("\u{200E}(3+4)/2"));
+        assert!(text_is_rtl("\u{200E}-999 إلى 999"));
         // A sign such as ﷺ is a letter to Unicode, but no word of the text.
         for text in ["ﷺ said to them", "Muhammad ﷺ", "Allah ﷻ"] {
             assert!(!text_is_rtl(text) && !paragraph_is_rtl(text, true), "{text}");
@@ -438,6 +472,33 @@ mod tests {
         assert!(text_is_rtl("ﷺ قال"));
         for (lang, right) in [(mandara_i18n::Lang::Ar, true), (mandara_i18n::Lang::En, false)] {
             mandara_i18n::with_language(Some(lang), || assert_eq!(text_is_rtl("ﷺ"), right, "alone it goes with the interface"));
+        }
+    }
+
+    /// Lines beside an icon on the right start there, whatever they open
+    /// with.
+    #[test]
+    fn a_line_that_opens_with_a_latin_name_still_reads_from_the_right() {
+        for (line, marked) in [
+            ("Mocha بعد حلول الظلام", "\u{200F}Mocha بعد حلول الظلام"),
+            ("/yt — البحث في YouTube", "\u{200F}\u{2066}/yt\u{2069} — البحث في YouTube"),
+            ("السمة: Nord", "السمة: Nord"),
+            ("Browser", "Browser"),
+            ("/ملاحظة note", "/ملاحظة note"),
+        ] {
+            let shown = rtl_line(line.into());
+            assert_eq!(shown, marked);
+            assert!(!has_rtl(line) || text_is_rtl(&shown));
+        }
+    }
+
+    #[test]
+    fn a_calculation_is_told_from_words() {
+        for sum in ["=12*7.5", "(3+4)/2", "10:30"] {
+            assert!(only_numbers(sum), "{sum}");
+        }
+        for words in ["", "=", "#", "سمة 3", ":heart 2", "/todo 5"] {
+            assert!(!only_numbers(words), "{words}");
         }
     }
 }

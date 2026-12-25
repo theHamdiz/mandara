@@ -167,7 +167,7 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
                 body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(t("Removal is permanent. Close affected apps first; caches may need to download again. Files added after this preview stay untouched."))))
                     .child(action("cleanup-remove-reviewed", t("Permanently remove these files"), "trash", p, move |_, cx| remove(&shared, selected.clone(), cx)));
             } else if preview.file_count() == 0 {
-                body = body.child(t("No files qualify for removal. Recent files, links and protected locations stay untouched."));
+                body = body.child(crate::bidi::paragraph(t("No files qualify for removal. Recent files, links and protected locations stay untouched.")));
             }
         } else if preview.busy() { body = body.child(t("Preparing the cleanup preview…")); }
     } else {

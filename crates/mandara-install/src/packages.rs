@@ -41,9 +41,9 @@
 //! PipeWire with its OSS plugin. greetd isn't packaged for FreeBSD yet
 //! (`docs/login-manager.md` builds it). Fonts: Alexandria and JetBrains
 //! Mono ship inside Mandara (JetBrains Mono's package is added too); Inter
-//! and Cairo have no package of their own, only inside `google-fonts`
-//! (1.1 GiB), which is left to the user: Arabic falls back to Alexandria
-//! and Noto Sans Arabic (`noto-sans-arabic`), Latin text to Alexandria.
+//! has no package of its own, only inside `google-fonts` (1.1 GiB), which
+//! is left to the user: Latin text falls back to Alexandria. Arabic is set
+//! in Alexandria, with Noto Sans Arabic (`noto-sans-arabic`) behind it.
 
 use crate::family::Family;
 

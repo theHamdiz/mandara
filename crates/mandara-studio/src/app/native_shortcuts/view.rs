@@ -117,7 +117,7 @@ impl StudioView {
             let filtered = state.filtered.clone();
             let count = filtered.len();
             if count == 0 && !state.loading {
-                content = content.child(t("No shortcuts found in your compositor config."));
+                content = content.child(mandara_ui::bidi::paragraph(t("No shortcuts found in your compositor config.")));
             }
             content = content.child(
                 div()

@@ -923,10 +923,17 @@ fn build_info() -> mandara_core::BuildInfo {
 }
 
 /// `mandara msg apps install ./x.AppImage`, `mandara msg plugins vet ./my-plugin`,
-/// `mandara msg share file ./x.pdf`:
+/// `mandara msg share file ./x.pdf`, `mandara msg fonts install ./My.ttf`:
 /// the shell resolves paths against its own folder, so relative ones are
 /// made absolute here.
 fn absolute_install_paths(mut args: Vec<String>) -> Vec<String> {
+    if let [area, verb, _, ..] = &args[..]
+        && (area.as_str(), verb.as_str()) == ("fonts", "install")
+    {
+        let words = args.split_off(2);
+        args.extend(mandara_ui::plugins::typography::commands::install_words(&words));
+        return args;
+    }
     if args.len() > 2 && matches!((args[0].as_str(), args[1].as_str()), ("apps", "install") | ("plugins", "vet") | ("share", "file")) {
         for a in args.iter_mut().skip(2).filter(|a| !a.starts_with("--")) {
             if let Ok(abs) = std::path::absolute(&*a) {
@@ -992,6 +999,18 @@ mod tests {
         assert_eq!(mandara_install::installer::SETUP_CONFIG_ERRORS, crate::setup_cli::EXIT_CONFIG_ERRORS, "the installer reads `setup --check`'s exit code");
         assert_eq!(mandara_install::installer::SETUP_CONFLICTS, crate::setup_cli::EXIT_CONFLICTS);
         assert_eq!(mandara_install::installer::SETUP_PREREQUISITE, crate::setup_cli::EXIT_PREREQUISITE);
+    }
+
+    /// What a shell pattern gives, several files, and a family beside a
+    /// folder of its name.
+    #[test]
+    fn fonts_to_install_are_found_from_any_folder() {
+        let sent = |words: &[&str]| super::absolute_install_paths(["fonts", "install"].iter().chain(words).map(|w| (*w).to_owned()).collect());
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(sent(&["fonts.zip", "./My.ttf"]), ["fonts".into(), "install".into(), format!("{0}/fonts.zip, {0}/My.ttf", here.display())]);
+        assert_eq!(sent(&["src"]), ["fonts", "install", "src"]);
+        assert_eq!(sent(&["Noto", "Sans,", "Amiri"]), ["fonts", "install", "Noto Sans, Amiri"]);
+        assert_eq!(sent(&[]), ["fonts", "install"]);
     }
 
     use super::{Cli, Cmd};

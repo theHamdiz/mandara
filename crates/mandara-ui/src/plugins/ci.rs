@@ -503,7 +503,7 @@ fn run_element(repo: &str, i: usize, run: &Run, row: &RunRow, palette: &MandaraP
                 .flex_none()
                 .flex()
                 .flex_col()
-                .items_end()
+                .cross_end()
                 .gap(px(LINE_GAP_PX))
                 .font_features(tabular_nums())
                 .child(div().text_size(px(text::BODY_S)).child(duration))

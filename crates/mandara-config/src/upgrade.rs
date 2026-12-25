@@ -82,6 +82,12 @@
 //!   an older version still reads it. A source pinned to another commit or
 //!   with any URL of its own keeps its server.
 //!
+//! * **`[looks] fonts_version`** — two Looks set the display font to Cairo.
+//!   Mandara sets Arabic in Alexandria, and since version 1 so do they. A
+//!   config that has Cairo because one of them (or a Look of yours on top
+//!   of one) is applied moves to Alexandria; Cairo you picked yourself, then
+//!   or later, stays.
+//!
 //! The upgrade is idempotent and runs in memory; the next write persists it.
 
 use crate::ShellConfig;
@@ -102,6 +108,11 @@ pub const DOCK_PINS_VERSION: u32 = 1;
 /// The motion presets this build ships: 1 made them quicker
 /// ([`crate::motion::Preset::legacy_values`] holds the earlier ones).
 pub const MOTION_PRESETS_VERSION: u32 = 1;
+/// The Looks' fonts this build ships: 1 sets the two that were in Cairo
+/// ([`LOOKS_ONCE_IN_CAIRO`]) in Alexandria.
+pub const LOOK_FONTS_VERSION: u32 = 1;
+/// The Looks whose display font was Cairo before version 1.
+const LOOKS_ONCE_IN_CAIRO: [&str; 2] = ["montaza-crimson", "raml-line"];
 
 /// Built-ins that were on by default before version 1 and ship switched off
 /// since, each with the reason.
@@ -150,7 +161,30 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= cfg.dock.upgrade_launcher_button();
     changed |= crate::bar_styles::upgrade(cfg);
     changed |= upgrade_motion(cfg);
+    changed |= upgrade_look_font(cfg, crate::user_looks::find);
     changed
+}
+
+/// Takes back the display font Cairo where a Look set it (see the module
+/// docs); `yours` finds a Look of your own by its id.
+pub(crate) fn upgrade_look_font(cfg: &mut ShellConfig, yours: impl Fn(&str) -> Option<crate::user_looks::UserLook>) -> bool {
+    if cfg.looks.fonts_version >= LOOK_FONTS_VERSION {
+        return false;
+    }
+    cfg.looks.fonts_version = LOOK_FONTS_VERSION;
+    let active = cfg.looks.active.as_str();
+    if active.is_empty() || cfg.typography.display_font.trim() != "Cairo" {
+        return true;
+    }
+    let look = match crate::looks::find(active) {
+        Some(look) => Some(look),
+        // One of yours, unless the font is its own.
+        None => yours(active).filter(|look| !look.sets("typography.display_font")).and_then(|look| look.parent()),
+    };
+    if let Some(look) = look.filter(|look| LOOKS_ONCE_IN_CAIRO.contains(&look.id)) {
+        cfg.typography.display_font = look.display_font.into();
+    }
+    true
 }
 
 /// The spring fields a preset writes and a Look records.
@@ -680,5 +714,79 @@ disabled = ["notes"]
         assert_eq!(read.looks.settings, cfg.looks.settings);
         let back = crate::looks::find("pharos-ink").unwrap().apply(&read, Default::default());
         assert_eq!(back.motion, slow);
+    }
+
+    /// A Look that set Cairo, as the config says it was applied.
+    fn on_a_cairo_look(active: &str) -> ShellConfig {
+        toml::from_str(&format!("[looks]\nactive = \"{active}\"\n[typography]\ndisplay_font = \"Cairo\"\nui_font = \"Cairo\"\n")).unwrap()
+    }
+
+    #[test]
+    fn a_font_only_a_look_set_moves_to_alexandria_once() {
+        for look in LOOKS_ONCE_IN_CAIRO {
+            assert_eq!(crate::looks::find(look).unwrap().display_font, "Alexandria", "{look}");
+            let mut cfg = on_a_cairo_look(look);
+            assert!(upgrade(&mut cfg));
+            assert_eq!(cfg.typography.display_font, "Alexandria", "{look}");
+            assert_eq!(cfg.typography.ui_font, "Cairo", "no Look set the interface font");
+            // Picked afterwards, it stays.
+            cfg.typography.display_font = "Cairo".into();
+            let mut again: ShellConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert!(!upgrade(&mut again), "once");
+            assert_eq!(again.typography.display_font, "Cairo", "{look}");
+        }
+    }
+
+    #[test]
+    fn a_font_you_picked_yourself_stays() {
+        for look in ["", "corniche-dusk"] {
+            let mut cfg = on_a_cairo_look(look);
+            upgrade(&mut cfg);
+            assert_eq!(cfg.typography.display_font, "Cairo", "{look:?}");
+        }
+        let mut other = on_a_cairo_look("raml-line");
+        other.typography.display_font = "Amiri".into();
+        upgrade(&mut other);
+        assert_eq!(other.typography.display_font, "Amiri");
+    }
+
+    /// A Look of your own on top of one of the two takes their font along,
+    /// unless it has its own.
+    #[test]
+    fn a_font_your_own_look_took_from_its_parent_moves_too() {
+        let child = |settings: &str| {
+            let text = format!("format = 1\nid = \"mine\"\nname = \"Mine\"\nparent = \"raml-line\"\n{settings}");
+            move |id: &str| (id == "mine").then(|| crate::user_looks::parse(&text).unwrap())
+        };
+        let mut cfg = on_a_cairo_look("mine");
+        assert!(upgrade_look_font(&mut cfg, child("")));
+        assert_eq!(cfg.typography.display_font, "Alexandria");
+        let mut own = on_a_cairo_look("mine");
+        upgrade_look_font(&mut own, child("[settings.typography]\ndisplay_font = \"Cairo\"\n"));
+        assert_eq!(own.typography.display_font, "Cairo");
+        let mut gone = on_a_cairo_look("mine");
+        upgrade_look_font(&mut gone, |_| None);
+        assert_eq!(gone.typography.display_font, "Cairo", "nobody knows who set it");
+    }
+
+    #[test]
+    fn a_profile_saved_with_such_a_look_moves_too() {
+        let old = on_a_cairo_look("montaza-crimson");
+        let mut table = crate::profiles::to_table(&old).unwrap();
+        crate::profiles::set_path(&mut table, "looks.fonts_version", None);
+        let profile = crate::profiles::Profile { name: "Old".into(), description: String::new(), scope: Default::default(), saved: String::new(), paths: Vec::new(), config: table };
+        let next = crate::profiles::apply(&ShellConfig::default(), &profile).unwrap();
+        assert_eq!(next.typography.display_font, "Alexandria");
+    }
+
+    /// Arabic is set in Alexandria: no default, Look or preset names Cairo.
+    #[test]
+    fn nothing_mandara_ships_is_set_in_cairo() {
+        let shipped = toml::to_string(&ShellConfig::default()).unwrap();
+        assert!(!shipped.contains("\"Cairo\""), "{shipped}");
+        for look in crate::looks::LOOKS {
+            let set = toml::to_string(&look.apply(&ShellConfig::default(), crate::looks::LookOptions::default())).unwrap();
+            assert!(!set.contains("\"Cairo\""), "{}", look.id);
+        }
     }
 }

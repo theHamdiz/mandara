@@ -299,7 +299,7 @@ Mandara is design-first: it should never look like an unstyled toolkit.
   speed settings.
 - **Typography.** Tabular numerals (`fonts::tabular_nums`) on clocks,
   percentages and counters so widths never jitter. Latin and Arabic are
-  both first-class (Inter, JetBrains Mono, Alexandria, Cairo).
+  both first-class (Inter, JetBrains Mono, Alexandria).
 - **Right to left.** In Arabic the interface mirrors. Use the `Bidi`
   helpers (`crates/mandara-ui/src/bidi.rs`): `row` for reading order,
   `ltr_row` for things that stay left to right (times, key chords, media

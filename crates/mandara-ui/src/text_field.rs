@@ -823,9 +823,10 @@ fn idle_hint(placeholder: &str, value: &str, focused: bool) -> Option<gpui::Shar
 }
 
 /// Whether what the field shows hugs the right edge: Arabic does, Latin
-/// (paths, commands) keeps to the left.
+/// (paths, commands) keeps to the left. A hint goes where its paragraph
+/// starts.
 fn hugs_right(hint: Option<&str>, value: &str) -> bool {
-    crate::bidi::text_is_rtl(hint.unwrap_or(value))
+    hint.map_or_else(|| crate::bidi::text_is_rtl(value), |hint| crate::bidi::paragraph_is_rtl(hint, crate::bidi::rtl()))
 }
 
 impl Render for TextField {
@@ -992,6 +993,7 @@ mod tests {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             assert!(right("Search settings", "", false), "translated");
             assert!(right("ابحث في الملاحظات", "", false), "a plugin's own, translated already");
+            assert!(right("Niri وUmbriel", "", false), "a sentence that opens with a Latin name");
             assert!(!right("~/Videos", "", false), "a path");
             assert!(!right("Search settings", "~/Videos", false) && right("~/Videos", "مرحبا", true), "the text itself");
             assert_eq!(idle_hint("Search settings", "", true), None, "being typed into");

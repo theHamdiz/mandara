@@ -208,7 +208,7 @@ fn scoped_languages_nest_and_end() {
 
 #[test]
 fn lists_use_the_comma_of_their_language() {
-    for (lang, wanted) in [(Lang::En, "a, b, c"), (Lang::De, "a, b, c"), (Lang::Ar, "a، b، c"), (Lang::Ur, "a، b، c"), (Lang::Ja, "a、b、c")] {
+    for (lang, wanted) in [(Lang::En, "a, b, c"), (Lang::De, "a, b, c"), (Lang::Ar, "a\u{60C}\u{200F} b\u{60C}\u{200F} c"), (Lang::Ur, "a\u{60C}\u{200F} b\u{60C}\u{200F} c"), (Lang::Ja, "a、b、c")] {
         with_language(Some(lang), || {
             assert_eq!(list(&["a", "b", "c"]), wanted);
             assert_eq!(list(&["a"]), "a");
@@ -353,6 +353,29 @@ fn degrees_and_commands_stay_whole_in_right_to_left_languages() {
             assert!(!text.replace("'…'\u{200E}", "").contains("'…'"), "{}: {text}", lang.code());
         }
     }
+}
+
+/// "184 MB" read "MB 184" and "/home/you" lost its first slash to the other
+/// end; a name at the start turned the whole sentence around.
+#[test]
+fn filled_in_values_keep_their_order_in_right_to_left_texts() {
+    let size = |text: &str, v: &str| fill(text, &[("v", &v)]);
+    assert_eq!(size("الحجم {v}", "184 MB"), "الحجم \u{200E}184 MB");
+    assert_eq!(size("في {v}، ثم", "/home/you/plugins/"), "في \u{200E}/home/you/plugins/\u{200E}، ثم");
+    assert_eq!(size("\u{200F}{v} لا يتضمن", "~/.config/x.conf"), "\u{200F}\u{200E}~/.config/x.conf لا يتضمن");
+    assert_eq!(size("تعذّرت القراءة ({v}). تابع", "bad \"x\"\n"), "تعذّرت القراءة (bad \"x\"\u{200E}\n). تابع");
+    // A list goes on to the left: the number after a Latin name would stay
+    // in the name's own row and change places with it.
+    let card = |text: &str| fill(text, &[("author", &"tekwiz99"), ("n", &0)]);
+    assert_eq!(card("بواسطة {author}، {n}"), "بواسطة tekwiz99\u{200F}، 0");
+    assert_eq!(card("{n}، {author}، خط"), "0، tekwiz99، خط");
+    // Numbers, Arabic values and names inside a sentence need no mark.
+    assert_eq!(size("العائلات: {v}", "2070"), "العائلات: 2070");
+    assert_eq!(size("غير موجود: {v}", "خط"), "غير موجود: خط");
+    assert_eq!(size("الخط {v} مثبّت", "Inter"), "الخط Inter مثبّت");
+    // Left-to-right texts stay exactly as they are.
+    assert_eq!(size("Size {v}", "184 MB"), "Size 184 MB");
+    assert_eq!(size("{v} · {v}", "/home"), "/home · /home");
 }
 
 /// Whether a path, a file ending or an option follows a right-to-left word

@@ -335,7 +335,7 @@ CARGO_TARGET_DIR=/tmp/zt/target cargo test --manifest-path /tmp/zt/crates/gpui/C
 CARGO_TARGET_DIR=/tmp/zt/target cargo test --manifest-path /tmp/zt/crates/gpui_wgpu/Cargo.toml --features test-support
 ```
 
-## 7. Shared empty font features (`text_system/font_features.rs`)
+## 22. Shared empty font features (`text_system/font_features.rs`)
 
 `font()` and `TextStyle::default()` previously allocated a new `Arc<Vec<_>>`
 for every empty feature list. Their defaults now share one immutable list;
@@ -488,7 +488,7 @@ dragged in, give anything back out, and follow the pointer around the screen.
 The test window ignores data drags; the platform side is in
 `vendor/gpui_linux` (its patch 2), with tests.
 
-## 16. Where the focused element is (`window.rs`, `elements/div.rs`)
+## 23. Where the focused element is (`window.rs`, `elements/div.rs`)
 
 Upstream moves keyboard focus with `focus_next` / `focus_prev` but never says
 where the newly focused element is, so a scrolling page can't bring a control
@@ -504,6 +504,24 @@ reached with Tab into view.
   reused, cached subtree).
 
 Mandara Studio uses it to scroll its settings page after Tab.
+
+## 17. Font files that come and go (`platform.rs`, `text_system.rs`)
+
+`TextSystem::sync_font_files(dir, files)` makes the fonts read from files
+below `dir` exactly `files`, through a `PlatformTextSystem` method of the same
+name (by default nothing happens and it says so). When something changed, the
+font resolution, metrics and line layout caches are invalidated as
+`add_fonts` does. Glyph bounds go too, or a removed font's would stay for
+good, and so do pooled line wrappers, which remember letter widths that may
+have come from a font that is gone. The call may come from any thread, so a
+wrapper can be in use while the pool is emptied: its handle knows the font
+generation it was handed out under and, on its way back, is dropped when that
+is no longer the current one. The pool is emptied and the generation raised
+under the pool's lock (`fonts_changed`, `add_fonts` included), where both the
+hand-out and the return read it. Font metrics and glyph bounds are worked out
+and stored under one hold of their lock, and line layouts belong to the
+generation their cache was last checked against, so none of them outlives a
+change. `gpui_wgpu` patch 25 implements it.
 
 ## 18. Glyph offsets (`text_system/line_layout.rs`, `text_system/line.rs`)
 
@@ -560,7 +578,17 @@ measure pass. Covered by
 `a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs` and
 `a_text_cut_off_is_laid_out_again_only_for_other_widths`.
 
-## 21. When fonts last changed (`text_system.rs`)
+## 21. Shortened text keeps its lowest dots (`style.rs`, `elements/div.rs`)
+
+`truncate` and `line_clamp` hide what overflows, so an element's mask cut
+letters at the top and bottom of its line box. Latin letters fit in it; in
+Alexandria the dots of a final yeh stand 0.53 em under the baseline, and "ي"
+read as "ى" in every shortened title and in the last row of every clamped
+text. `Style::content_mask` lets such text (with `text_overflow` or
+`line_clamp`) reach 0.35 em further up and down. Sideways nothing changes,
+and an element with a border or round corners keeps its shape.
+
+## 24. When fonts last changed (`text_system.rs`)
 
 `TextSystem::fonts_generation` is the number the line layout cache already
 clears itself by: fonts added plus the platform's fallback changes. Mandara

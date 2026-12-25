@@ -1098,7 +1098,8 @@ fn bar_view(glint: Rc<RefCell<Glint>>) -> impl Fn(&MandaraPalette, &mut Window, 
         let step = s.bar_step.then(today_step).flatten();
         let done = shared.borrow().done_on(Local::now().date_naive());
         div()
-            .row()
+            // The bar's chips read left to right in every language.
+            .ltr_row()
             .items_center()
             .gap(px(BAR_GAP_PX))
             .font_features(tabular_nums())
@@ -1714,7 +1715,7 @@ mod tests {
     /// collections put between the two.
     #[test]
     fn a_reminder_keeps_the_order_of_its_closing_marks() {
-        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_faces(&["Inter"]) else { return };
         let item = catalog().get(catalog().find("bukhari-2826").unwrap()).unwrap();
         let mandara_services::NotificationCommand::PostActions { body, .. } = reminder(item, &panel::words(item)) else { panic!("a reminder has actions") };
         let at = body.rfind(' ').unwrap();

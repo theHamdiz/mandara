@@ -110,11 +110,14 @@ Arabic. Which face that is depends on the machine.
 
 * `set_default_font_fallbacks(families)`: a process-wide chain used for every
   font that has no chain of its own. Mandara sets it from
-  `mandara_ui::fonts::fallback_chain`: the configured Arabic font, then Cairo,
+  `mandara_ui::fonts::fallback_chain`: the configured Arabic font, then
   Alexandria, Noto Sans Arabic, and so on.
 * Chain spans ask each family for the weight it actually has (CSS Fonts 4
   § 5.2 matching, `css_nearest_weight`), or the exact weight when the family is
-  variable, so cosmic-text never skips a chain family.
+  variable, so cosmic-text never skips a chain family. Weights whose face
+  lacks the text's script don't count (DejaVu Sans ExtraLight has no Arabic,
+  so light Arabic was drawn in another family), and only the families a text
+  reaches are asked.
 * ASCII spaces and punctuation between two chain spans join them
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
@@ -145,7 +148,7 @@ Arabic. Which face that is depends on the machine.
   never wraps, so the output is still a single line.
 * Word spaces drawn by a fallback-chain face are at least
   `FALLBACK_MIN_WORD_SPACE_EM` (0.34 em) wide; glyphs visually after a
-  widened space shift by the difference. Cairo's 0.22 em space and its kerning
+  widened space shift by the difference. A font's 0.22 em space and kerning
   around initial forms made «البحث في» read as one word at 12–13 px.
 * Variable faces are shaped and drawn at the requested weight. Upstream
   shaped and drew every variable face at its default instance, so Alexandria
@@ -265,7 +268,7 @@ to keep one of them: the upright face nearest to regular, whose charmap
 decides coverage. Text in the chain's script asks cosmic-text for the face
 it needs at its weight anyway (`fallback_weight`), so the rest were never
 used unless that text appeared. For an English interface the chain is the
-Arabic one: Cairo, Noto Sans Arabic (UI), Noto Naskh / Kufi Arabic, 53
+Arabic one (Noto Sans Arabic (UI), Noto Naskh / Kufi Arabic and more), 53
 files mapped and parsed at the first frame.
 
 `load_chain_face` ranks faces upright first, then nearest to 400, keeping
@@ -556,10 +559,10 @@ marks, ended the walk.
 The text system's `FontSystem` now uses `MandaraFallback`: cosmic-text's
 `PlatformFallback`, with the CJK families appended to the common list (the
 locale's Noto Sans CJK region first, then the other regions, Source Han
-Sans, WenQuanYi and Droid Sans Fallback). Script fallbacks and the forbidden
-list are cosmic-text's own, and the walk over the whole database still runs
-for a character no listed family draws. `unicode-script` is a direct
-dependency for the `Script` type of the `Fallback` trait (the version
+Sans, WenQuanYi and Droid Sans Fallback). Script fallbacks are
+cosmic-text's own, the forbidden list is ours (below), and the walk over the
+whole database still runs for a character no listed family draws.
+`unicode-script` is a direct dependency for the `Script` type of the `Fallback` trait (the version
 cosmic-text already uses). `CosmicTextSystem::mapped_font_files` counts the
 distinct font files the text system has mapped.
 
@@ -567,6 +570,36 @@ distinct font files the text system has mapped.
 each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
 more files get mapped (it failed with the platform fallback: Noto Sans
 Mongolian drew `、`).
+
+`NEVER_FALLBACK` names families cosmic-text must not end up at by itself:
+Mandara sets Arabic in Alexandria or the system's Arabic font, and Cairo only
+where someone picked it. `system_font_system` is public so the lock screen's
+and the desktop's own painter falls back the same way.
+
+## 25. Font files that come and go (`cosmic_text_system.rs`)
+
+Mandara installs and removes fonts while it runs. `add_fonts` holds whole
+files in memory and nothing could be taken out again.
+`PlatformTextSystem::sync_font_files(dir, files)` (`gpui` patch 17) makes the
+faces read from files below `dir` exactly those of `files`:
+
+* new files are added by path, like the system's own, so a file is mapped
+  only once text needs one of its faces. They are read before the lock is
+  taken: called from a background thread, it doesn't hold up drawing;
+* faces of files no longer listed leave the database. When text was drawn
+  with one, everything read from it goes too. cosmic-text keeps every font
+  it has read and offers no way to drop one, so its `FontSystem` is built
+  anew around the same database and the fonts in use are taken from the new
+  one. A `FontId` is an index that layouts and glyph caches hold on to, so a
+  removed font's entry stays, standing in with another font until the next
+  layout resolves the font again. Such an entry is marked, so its id is never
+  handed out for the font that stands in: the glyph atlas still holds the old
+  font's pictures under it.
+
+`font_files_come_and_go_with_everything_read_from_them` checks that the
+removed font is really freed and that ids handed out before stay usable,
+`a_removed_font_is_never_taken_for_its_stand_in` that they don't come back,
+and `lines_wrap_by_the_fonts_there_are_now` that kept wrappers are dropped.
 
 ## 26. Glyph offsets (`cosmic_text_system.rs`)
 
@@ -577,6 +610,22 @@ the right as its kerning should have pulled it left, into the word space.
 The offset goes to `ShapedGlyph::offset` (`gpui` patch 18), scaled to the font
 size. `glyphs_are_drawn_where_their_font_puts_them` in `mandara-ui/src/fonts.rs`
 checks the marks.
+
+## 27. Direction controls keep the current font (`cosmic_text_system.rs`)
+
+The invisible characters that only set a direction (U+061C, U+200E, U+200F,
+U+202A to U+202E, U+2066 to U+2069) went to the first font of the chain that
+has them. Inter and Alexandria have none, Noto Sans Arabic has some, so a
+U+200F before a word brought Noto Sans Arabic into it; `unify_arabic_words`
+(patch 6) then found that this font covers the most of the word and gave it
+the whole word. `pick_covering_slot` now leaves such a character in the font
+of the text before it. The shaper draws nothing for it and gives it no width,
+whether the font has it or not. U+200C and U+200D are left alone: they shape
+letters and join emoji.
+
+`direction_controls_never_choose_a_font` checks the spans; `mandara-ui`'s
+`direction_controls_leave_words_in_alexandria` and
+`direction_controls_draw_nothing` lay the texts out in the real fonts.
 
 ## Tests
 

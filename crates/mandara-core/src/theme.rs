@@ -83,6 +83,13 @@ pub fn set_presentation_theme(theme: Option<Entity<ThemeEngine>>, cx: &mut App) 
     cx.refresh_windows();
 }
 
+/// The palette the frame's theme is at, or crossfading to. For pictures
+/// drawn ahead in the theme's colours: they shouldn't follow each step of
+/// a crossfade.
+pub fn settled_palette(cx: &App) -> &MandaraPalette {
+    cx.global::<GlobalTheme>().layers.frame().read(cx).target()
+}
+
 /// Samples the palette for the frame being rendered and requests another
 /// animation frame while a crossfade is running. Call from `render`.
 pub fn frame_palette(window: &mut Window, cx: &mut App) -> MandaraPalette {

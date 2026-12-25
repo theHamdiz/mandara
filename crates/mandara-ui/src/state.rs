@@ -800,6 +800,7 @@ pub fn sync_theme_from_config(cx: &mut App) {
 
 /// Installs the shared entities as globals.
 pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStore>, Entity<ShellState>) {
+    crate::font_library::begin();
     let cfg = config_store.snapshot();
     let config = cx.new(|_| config_store);
     cx.set_global(GlobalConfig(config.clone()));

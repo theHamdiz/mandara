@@ -203,8 +203,14 @@ fn search_hits(query: &str, cfg: &ShellConfig, plugins: Option<&PluginRegistry>)
     for setting in super::search_hits(query, cfg, plugins) {
         *hits.entry(setting.section).or_default() += 1;
     }
-    for (_, section) in super::form::matching_pages(&query.trim().to_lowercase()) {
+    let found = super::form::found(query);
+    for &(_, section) in &found.pages {
         hits.entry(section).or_insert(1);
+    }
+    for (target, ..) in &found.tabs {
+        if let Some(section) = target.split('/').next().and_then(crate::resolve_section) {
+            hits.entry(section).or_insert(1);
+        }
     }
     hits
 }
@@ -456,7 +462,7 @@ impl StudioView {
             .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
             .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
             .child(icon(page.icon, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
-            .when(rail, |el| el.child(div().absolute().right(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
+            .when(rail, |el| el.child(div().absolute().inset_end(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
             .when(!rail, |el| {
                 el.child(
                     div()

@@ -301,15 +301,43 @@ impl TextSystem {
     /// Layouts already in progress may complete against the previous font set.
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.platform_text_system.add_fonts(fonts)?;
+        self.fonts_changed();
+        Ok(())
+    }
+
+    /// Mandara patch 17: forgets how fonts were resolved and drops the kept
+    /// line wrappers, once the platform has the new fonts. The generation
+    /// changes under the pool's lock, so the pool only ever holds wrappers
+    /// of the current one: see [`Self::line_wrapper`] and the handle's drop.
+    fn fonts_changed(&self) {
         self.font_ids_by_font.write().clear();
         self.missing_glyph_reporter.reset();
+        let mut wrapper_pool = self.wrapper_pool.lock();
+        wrapper_pool.clear();
         self.font_generation.fetch_add(1, Ordering::Release);
-        Ok(())
+    }
+
+    /// Mandara patch 17: makes the fonts read from files below `dir` exactly
+    /// `files`: new files are added by path (mapped only once text needs
+    /// them), and what was read from files no longer listed is freed.
+    /// Returns whether anything changed; cached font resolution and line
+    /// layouts are then invalidated as in [`Self::add_fonts`], and glyph
+    /// bounds and the letter widths of kept line wrappers forgotten.
+    pub fn sync_font_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> Result<bool> {
+        let changed = self.platform_text_system.sync_font_files(dir, files)?;
+        if changed {
+            // Both are filled under the lock their value is worked out
+            // under, so none from before the change can follow this.
+            self.font_metrics.write().clear();
+            self.raster_bounds.write().clear();
+            self.fonts_changed();
+        }
+        Ok(changed)
     }
 
     /// A number that changes whenever fonts are added or the platform's
     /// fallbacks change, for whoever keeps shaped lines longer than a frame.
-    // Mandara patch 21: see `MANDARA-PATCHES.md`.
+    // Mandara patch 24: see `MANDARA-PATCHES.md`.
     pub fn fonts_generation(&self) -> usize {
         self.font_generation
             .load(Ordering::Acquire)
@@ -535,6 +563,7 @@ impl TextSystem {
         LineWrapperHandle {
             wrapper: Some(wrapper),
             text_system: self.clone(),
+            font_generation: self.font_generation.load(Ordering::Acquire),
         }
     }
 
@@ -1026,19 +1055,28 @@ struct FontIdWithSize {
 pub struct LineWrapperHandle {
     wrapper: Option<LineWrapper>,
     text_system: Arc<TextSystem>,
+    /// Mandara patch 17: the fonts there were when the wrapper was handed out.
+    font_generation: usize,
 }
 
 impl Drop for LineWrapperHandle {
     fn drop(&mut self) {
         let mut state = self.text_system.wrapper_pool.lock();
-        let wrapper = self.wrapper.take().unwrap();
-        state
-            .get_mut(&FontIdWithSize {
-                font_id: wrapper.font_id,
-                font_size: wrapper.font_size,
-            })
-            .unwrap()
-            .push(wrapper);
+        // Mandara patch 17: the fonts may have changed on another thread
+        // meanwhile. The letter widths this one remembers are then of fonts
+        // that may be gone, and its place in the pool is.
+        if self.font_generation != self.text_system.font_generation.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(wrapper) = self.wrapper.take() {
+            state
+                .entry(FontIdWithSize {
+                    font_id: wrapper.font_id,
+                    font_size: wrapper.font_size,
+                })
+                .or_default()
+                .push(wrapper);
+        }
     }
 }
 

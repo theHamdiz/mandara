@@ -572,6 +572,13 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         ],
     ),
     (
+        "typography",
+        &[
+            (Access::Network, tk("Fetches font lists, previews and the fonts you pick from GitHub, jsDelivr, Google Fonts and sources you add")),
+            (Access::Files, tk("Installs fonts to ~/.local/share/fonts/mandara/library")),
+        ],
+    ),
+    (
         "wallhaven",
         &[
             (

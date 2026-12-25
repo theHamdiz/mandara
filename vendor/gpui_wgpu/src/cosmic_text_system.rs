@@ -91,8 +91,12 @@ fn locale_cjk_family(locale: &str) -> &'static str {
     }
 }
 
+/// Families drawn only where they were asked for by name, never picked as a
+/// fallback, however few fonts are installed (Mandara patch 24).
+pub const NEVER_FALLBACK: &[&str] = &["Cairo"];
+
 /// cosmic-text's platform fallback with the CJK families appended to its
-/// common list (the locale's first).
+/// common list (the locale's first) and without [`NEVER_FALLBACK`].
 struct MandaraFallback {
     common: Vec<&'static str>,
 }
@@ -116,7 +120,7 @@ impl cosmic_text::Fallback for MandaraFallback {
     }
 
     fn forbidden_fallback(&self) -> &[&'static str] {
-        cosmic_text::Fallback::forbidden_fallback(&cosmic_text::PlatformFallback)
+        NEVER_FALLBACK
     }
 
     fn script_fallback(&self, script: unicode_script::Script, locale: &str) -> &[&'static str] {
@@ -125,17 +129,21 @@ impl cosmic_text::Fallback for MandaraFallback {
 }
 
 /// A font system with every installed face and [`MandaraFallback`].
-fn system_font_system() -> FontSystem {
+pub fn system_font_system() -> FontSystem {
     let (locale, db) = FontSystem::new().into_locale_and_db();
     let fallback = MandaraFallback::new(&locale);
     FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback)
 }
 
-/// Narrowest word space (em) in text drawn by a fallback-chain face. Cairo's
+/// Narrowest word space (em) in text drawn by a fallback-chain face. A
 /// 0.22 em space, next to Arabic letters that overhang their advance (a
 /// final ح), made «البحث في» read as one word at 12–13 px; Noto Sans Arabic
-/// uses 0.26 em and Inter 0.28 em.
+/// uses 0.26 em, Alexandria 0.27 em and Inter 0.28 em.
 const FALLBACK_MIN_WORD_SPACE_EM: f32 = 0.34;
+
+/// Characters that share one answer of `fallback_weight` (Mandara patch 6):
+/// a face has a script or lacks it.
+const CHARACTER_BLOCK: u32 = 0x100;
 
 /// The `wght` axis tag.
 const WGHT: [u8; 4] = *b"wght";
@@ -209,7 +217,7 @@ struct CosmicTextSystemState {
     default_chain: Arc<[(FontId, SharedString)]>,
     default_chain_generation: u64,
     /// `(family, requested weight, italic)` → weight to request from that family.
-    fallback_weight_cache: HashMap<(SharedString, u16, bool), Weight>,
+    fallback_weight_cache: HashMap<(SharedString, u16, bool, u32), Weight>,
     /// `wght` axis range per face (`None`: not a variable-weight face).
     wght_axis_cache: HashMap<cosmic_text::fontdb::ID, Option<(f32, f32)>>,
     /// `(static font, weight)` → its variable-weight instance.
@@ -227,6 +235,10 @@ struct LoadedFont {
     /// shaped at and the normalized axis coordinates it is drawn with.
     instance_weight: Option<Weight>,
     coords: SmallVec<[i16; 4]>,
+    /// Mandara patch 25: its own font was removed and `font` stands in for
+    /// it. Never handed out again: glyph caches still hold the old one's
+    /// pictures under this id.
+    removed: bool,
 }
 
 struct FontMatchProperties {
@@ -313,6 +325,43 @@ impl CosmicTextSystem {
         paths.len()
     }
 
+    /// Mandara patch 25: makes the faces read from files below `dir` exactly
+    /// those of `files`. The new files are read before the lock is taken, so
+    /// a call from a background thread never holds up drawing for them. See
+    /// `MANDARA-PATCHES.md` § 25.
+    fn sync_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> bool {
+        use cosmic_text::fontdb::{Database, ID, Source};
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let wanted: collections::HashSet<&std::path::Path> = files.iter().map(|file| file.as_path()).collect();
+        let mut known: collections::HashSet<std::path::PathBuf> = Default::default();
+        let mut gone: Vec<ID> = Vec::new();
+        for face in self.0.read().font_system.db().faces() {
+            let (Source::File(path) | Source::SharedFile(path, _)) = &face.source else {
+                continue;
+            };
+            if !path.starts_with(dir) {
+                continue;
+            }
+            if wanted.contains(path.as_path()) {
+                known.insert(path.clone());
+            } else {
+                gone.push(face.id);
+            }
+        }
+        let mut new = Database::new();
+        for file in files.iter().filter(|file| !known.contains(*file)) {
+            if let Err(error) = new.load_font_file(file) {
+                log::warn!("font file {}: {error}", file.display());
+            }
+        }
+        if gone.is_empty() && new.is_empty() {
+            return false;
+        }
+        self.0.write().change_faces(&gone, new.faces().cloned().collect());
+        true
+    }
+
     /// Builds reports for unresolved source indices after an outer text system
     /// has applied its own fallback.
     pub fn missing_glyphs(
@@ -377,6 +426,11 @@ impl CosmicTextSystem {
 impl PlatformTextSystem for CosmicTextSystem {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.0.write().add_fonts(fonts)
+    }
+
+    // Mandara patch 25.
+    fn sync_font_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> Result<bool> {
+        Ok(self.sync_files(dir, files))
     }
 
     fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
@@ -546,6 +600,73 @@ impl CosmicTextSystemState {
         Ok(())
     }
 
+    /// Mandara patch 25: takes the faces `gone` out of the database and puts
+    /// `new` in.
+    fn change_faces(&mut self, gone: &[cosmic_text::fontdb::ID], new: Vec<cosmic_text::fontdb::FaceInfo>) {
+        use cosmic_text::fontdb::Source;
+        self.font_ids_by_family_cache.clear();
+        self.family_faces_cache.clear();
+        self.fallback_weight_cache.clear();
+        self.default_chain_generation = u64::MAX;
+        let db = self.font_system.db_mut();
+        // Only a face text was drawn with has its file mapped.
+        let read = gone.iter().any(|id| db.face(*id).is_some_and(|face| matches!(face.source, Source::SharedFile(..))));
+        for id in gone {
+            db.remove_face(*id);
+        }
+        for face in new {
+            db.push_face_info(face);
+        }
+        if read {
+            self.forget_faces(gone);
+        }
+    }
+
+    /// Mandara patch 25: lets go of everything read from the faces `gone`,
+    /// which are no longer in the database. cosmic-text keeps every font it
+    /// has read and has no way to drop one, so its system is built anew
+    /// around the same database, and the fonts in use are taken from it. A
+    /// `FontId` is an index others hold on to, so a removed font's entry
+    /// stays, drawing with another font until the next layout asks again.
+    fn forget_faces(&mut self, gone: &[cosmic_text::fontdb::ID]) {
+        let empty = FontSystem::new_with_locale_and_db(String::new(), cosmic_text::fontdb::Database::new());
+        let (locale, db) = std::mem::replace(&mut self.font_system, empty).into_locale_and_db();
+        let fallback = MandaraFallback::new(&locale);
+        self.font_system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
+        for id in gone {
+            self.wght_axis_cache.remove(id);
+        }
+        let removed: Vec<bool> = self.loaded_fonts.iter().map(|loaded| gone.contains(&loaded.font.id())).collect();
+        self.loaded_font_ids_by_key.retain(|key, _| !gone.contains(&key.database_id));
+        self.weight_instances.retain(|(base, _), _| !removed[base.0]);
+        self.pending_glyph_images.retain(|params, _| !removed[params.font_id.0]);
+        for (loaded, removed) in self.loaded_fonts.iter_mut().zip(&removed) {
+            if !removed {
+                let weight = loaded.instance_weight.unwrap_or(Weight::NORMAL);
+                if let Some(font) = self.font_system.get_font(loaded.font.id(), weight) {
+                    loaded.font = font;
+                }
+            }
+        }
+        let stand_in = removed.iter().position(|removed| !removed).map(|ix| Arc::clone(&self.loaded_fonts[ix].font));
+        let empty_chain: Arc<[(FontId, SharedString)]> = Arc::from(Vec::new());
+        self.default_chain = Arc::clone(&empty_chain);
+        for ix in 0..self.loaded_fonts.len() {
+            let loaded = &mut self.loaded_fonts[ix];
+            if removed[ix] {
+                if let Some(font) = &stand_in {
+                    loaded.font = Arc::clone(font);
+                }
+                loaded.removed = true;
+                loaded.instance_weight = None;
+                loaded.coords = SmallVec::new();
+                loaded.user_fallback_chain = Arc::clone(&empty_chain);
+            } else if loaded.user_fallback_chain.iter().any(|(id, _)| removed[id.0]) {
+                loaded.user_fallback_chain = loaded.user_fallback_chain.iter().filter(|(id, _)| !removed[id.0]).cloned().collect();
+            }
+        }
+    }
+
     /// Mandara patch 23: the face of `font.family` that best matches its
     /// weight and style among those that can be primary, loaded alone. The
     /// family's other faces (every other weight, slant and width) are
@@ -600,6 +721,7 @@ impl CosmicTextSystemState {
                 user_fallback_chain,
                 instance_weight: None,
                 coords: SmallVec::new(),
+                removed: false,
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
             return Ok(font_id);
@@ -740,6 +862,7 @@ impl CosmicTextSystemState {
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
                 instance_weight: None,
                 coords: SmallVec::new(),
+                removed: false,
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
         }
@@ -811,6 +934,7 @@ impl CosmicTextSystemState {
             user_fallback_chain: Arc::from(Vec::new()),
             instance_weight: None,
             coords: SmallVec::new(),
+            removed: false,
         });
         self.loaded_font_ids_by_key.insert(key, font_id);
         Some(font_id)
@@ -836,12 +960,23 @@ impl CosmicTextSystemState {
         axis
     }
 
+    /// Mandara patch 6: whether a face has a glyph for `ch`, read without
+    /// keeping the face loaded.
+    fn face_has(&self, id: cosmic_text::fontdb::ID, ch: char) -> bool {
+        self.font_system
+            .db()
+            .with_face_data(id, |data, index| swash::FontRef::from_index(data, index as usize).is_some_and(|font| font.charmap().map(ch) != 0))
+            .unwrap_or(false)
+    }
+
     /// Mandara patch 6: the weight to request from fallback `family` for a
     /// run at `weight`. cosmic-text only uses a family at an exact weight (or
     /// on a variable axis) and otherwise falls through to any face of that
-    /// weight, e.g. a decorative Kufi for semibold Arabic.
-    fn fallback_weight(&mut self, family: &SharedString, weight: Weight, italic: bool) -> Weight {
-        let key = (family.clone(), weight.0, italic);
+    /// weight, e.g. a decorative Kufi for semibold Arabic. Only weights that
+    /// have `sample` count: DejaVu Sans ExtraLight has no Arabic, so light
+    /// Arabic escaped from DejaVu Sans to any other face.
+    fn fallback_weight(&mut self, family: &SharedString, weight: Weight, italic: bool, sample: char) -> Weight {
+        let key = (family.clone(), weight.0, italic, sample as u32 / CHARACTER_BLOCK);
         if let Some(weight) = self.fallback_weight_cache.get(&key) {
             return *weight;
         }
@@ -853,21 +988,32 @@ impl CosmicTextSystemState {
             .map(|face| (face.id, face.weight.0, !matches!(face.style, Style::Normal)))
             .collect();
         let same_style = faces.iter().any(|(_, _, slanted)| *slanted == italic);
-        let mut available: SmallVec<[u16; 16]> = SmallVec::new();
-        let mut variable = false;
+        let mut candidates: SmallVec<[(cosmic_text::fontdb::ID, u16, bool); 16]> = SmallVec::new();
         for (id, face_weight, slanted) in faces {
             if same_style && slanted != italic {
                 continue;
             }
-            available.push(face_weight);
-            if let Some((min, max)) = self.wght_axis(id) {
-                variable |= (min..=max).contains(&f32::from(weight.0));
-            }
+            let variable = self.wght_axis(id).is_some_and(|(min, max)| (min..=max).contains(&f32::from(weight.0)));
+            candidates.push((id, face_weight, variable));
         }
-        let resolved = if variable {
-            weight
-        } else {
-            css_nearest_weight(weight.0, &available).map_or(weight, Weight)
+        let mut nearest = None;
+        let resolved = loop {
+            let found = if candidates.iter().any(|(_, _, variable)| *variable) {
+                weight.0
+            } else {
+                let available: SmallVec<[u16; 16]> = candidates.iter().map(|(_, weight, _)| *weight).collect();
+                match css_nearest_weight(weight.0, &available) {
+                    Some(found) => found,
+                    // No face of the family has it: the nearest after all.
+                    None => break nearest.unwrap_or(weight),
+                }
+            };
+            let draws = |(_, face_weight, variable): &(_, u16, bool)| *variable || *face_weight == found;
+            if candidates.iter().filter(|face| draws(face)).any(|(id, ..)| self.face_has(*id, sample)) {
+                break Weight(found);
+            }
+            nearest.get_or_insert(Weight(found));
+            candidates.retain(|face| !draws(face));
         };
         self.fallback_weight_cache.insert(key, resolved);
         resolved
@@ -919,6 +1065,7 @@ impl CosmicTextSystemState {
             user_fallback_chain: Arc::clone(&base_font.user_fallback_chain),
             instance_weight: Some(weight),
             coords,
+            removed: false,
         };
         let instance_id = FontId(self.loaded_fonts.len());
         self.loaded_fonts.push(instance);
@@ -1050,7 +1197,7 @@ impl CosmicTextSystemState {
         if let Some(ix) = self
             .loaded_fonts
             .iter()
-            .position(|loaded_font| loaded_font.font.id() == id)
+            .position(|loaded_font| !loaded_font.removed && loaded_font.font.id() == id)
         {
             Ok(FontId(ix))
         } else {
@@ -1072,6 +1219,7 @@ impl CosmicTextSystemState {
                 user_fallback_chain: Arc::from(Vec::new()),
                 instance_weight: None,
                 coords: SmallVec::new(),
+                removed: false,
             });
 
             Ok(font_id)
@@ -1200,24 +1348,6 @@ impl CosmicTextSystemState {
                     chain_families.push(family.clone());
                 }
             }
-            // Mandara patch 6: ask each fallback family for a weight it has.
-            let italic = !matches!(properties.style, Style::Normal);
-            let fallback_weights: SmallVec<[Weight; 4]> = properties
-                .fallback_chain
-                .iter()
-                .map(|(_, family_name)| {
-                    self.fallback_weight(family_name, properties.weight, italic)
-                })
-                .collect();
-            let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
-                .fallback_chain
-                .iter()
-                .zip(&fallback_weights)
-                .map(|((font_id, family_name), weight)| {
-                    properties.attributes(*font_id, family_name).weight(*weight)
-                })
-                .collect();
-
             let spans = if properties.fallback_chain.is_empty() {
                 let mut spans = SmallVec::<[RunSpan; 4]>::new();
                 spans.push(RunSpan {
@@ -1249,6 +1379,31 @@ impl CosmicTextSystemState {
                     &covers,
                 )
             };
+
+            // Mandara patch 6: ask each fallback family this text reaches
+            // for a weight it has.
+            let italic = !matches!(properties.style, Style::Normal);
+            let fallback_weights: SmallVec<[Weight; 4]> = properties
+                .fallback_chain
+                .iter()
+                .enumerate()
+                .map(|(ix, (_, family_name))| {
+                    let Some(span) = spans.iter().find(|span| span.slot == Some(ix)) else {
+                        return properties.weight;
+                    };
+                    let drawn = &text[span.start..span.end];
+                    let sample = drawn.chars().find(|ch| ch.is_alphabetic()).or_else(|| drawn.chars().next());
+                    self.fallback_weight(family_name, properties.weight, italic, sample.unwrap_or(' '))
+                })
+                .collect();
+            let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
+                .fallback_chain
+                .iter()
+                .zip(&fallback_weights)
+                .map(|((font_id, family_name), weight)| {
+                    properties.attributes(*font_id, family_name).weight(*weight)
+                })
+                .collect();
 
             for span in spans {
                 let attrs = match span.slot {
@@ -1618,6 +1773,13 @@ fn is_rtl_letter(ch: char) -> bool {
     is_arabic_codepoint(ch) || matches!(ch as u32, 0x0590..=0x05FF | 0xFB1D..=0xFB4F)
 }
 
+/// Mandara patch 27: an invisible character that only sets the direction of
+/// the text around it. The joiners U+200C and U+200D are none: they shape
+/// letters and emoji.
+fn is_direction_control(ch: char) -> bool {
+    matches!(ch, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Mandara patch 6: punctuation outside ASCII with no direction of its own.
 fn is_typographic_mark(ch: char) -> bool {
     matches!(ch, '…' | '–' | '—' | '·' | '•' | '«' | '»' | '‹' | '›' | '“' | '”' | '‘' | '’')
@@ -1829,7 +1991,7 @@ fn unify_arabic_words(
 /// Mandara patch 6: moves spans made only of ASCII spaces and punctuation
 /// into a neighbouring fallback span that can draw them. cosmic-text
 /// resolves the direction of a punctuation-only span on its own, so the ":"
-/// in Arabic "مجدول: التبديل" (Inter between two Cairo spans) was laid out
+/// in Arabic "مجدول: التبديل" (Inter between two Arabic spans) was laid out
 /// left-to-right and drawn at the wrong end of the line. Typographic marks
 /// ("…", "–", "»") move too when they touch right-to-left letters: the spans
 /// of one word are laid out in typing order, so the "…" of "اختر صورة…" was
@@ -1980,6 +2142,10 @@ fn pick_covering_slot(
 ) -> Option<usize> {
     if (ch as u32) <= 0x7F {
         return None;
+    }
+    // Mandara patch 27: nothing of it is drawn, so any font will do.
+    if is_direction_control(ch) {
+        return current;
     }
     if prefer_arabic_fallback
         && is_arabic_codepoint(ch)
@@ -2188,6 +2354,114 @@ mod tests {
             Cow::Borrowed(include_bytes!("../../../assets/fonts/lilex/Lilex-Bold.ttf")),
         ])?;
         assert_eq!(text_system.all_font_names(), ["IBM Plex Sans", "Lilex"]);
+        Ok(())
+    }
+
+    /// Mandara patch 25: a font file added and removed while running.
+    #[test]
+    fn font_files_come_and_go_with_everything_read_from_them() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("gpui-wgpu-font-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("devanagari.ttf");
+        std::fs::write(&file, NOTO_DEVANAGARI)?;
+        let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        system.add_fonts(vec![Cow::Borrowed(IBM_PLEX)])?;
+        let files = [file.clone()];
+        assert!(system.sync_font_files(&dir, &files)?);
+        assert!(!system.sync_font_files(&dir, &files)?, "nothing new");
+        assert!(system.all_font_names().iter().any(|name| name == "Noto Sans Devanagari"));
+        let plex = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let runs = |id| [FontRun { len: "नमस्ते".len(), font_id: id }];
+        let line = system.layout_line("नमस्ते", gpui::px(16.), &runs(plex));
+        let used = line.runs[0].font_id;
+        assert_ne!(used, plex);
+        assert_eq!(system.mapped_font_files(), 1);
+        let data = {
+            let state = system.0.read();
+            Arc::downgrade(&state.loaded_fonts[used.0].font)
+        };
+
+        assert!(system.sync_font_files(&dir, &[])?);
+        assert!(data.upgrade().is_none(), "the removed font is freed");
+        assert_eq!(system.mapped_font_files(), 0);
+        assert!(!system.all_font_names().iter().any(|name| name == "Noto Sans Devanagari"));
+        // Ids handed out before stay usable, and the other font works on.
+        system.font_metrics(used);
+        assert_eq!(system.font_id(&gpui::font("IBM Plex Sans"))?, plex);
+        system.layout_line("नमस्ते abc", gpui::px(16.), &[FontRun { len: "नमस्ते abc".len(), font_id: used }]);
+        // A file elsewhere is never touched.
+        assert!(!system.sync_font_files(std::path::Path::new("/elsewhere"), &[])?);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Glyph caches are keyed by `FontId`: the id of a removed font must
+    /// never come back for the font that stands in for it.
+    #[test]
+    fn a_removed_font_is_never_taken_for_its_stand_in() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("gpui-wgpu-stand-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("lilex.ttf");
+        std::fs::write(&file, LILEX)?;
+        let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        assert!(system.sync_font_files(&dir, std::slice::from_ref(&file))?);
+        // Loaded before the font that will stand in for it.
+        let removed = system.font_id(&gpui::font("Lilex"))?;
+        system.add_fonts(vec![Cow::Borrowed(IBM_PLEX), Cow::Borrowed(NOTO_DEVANAGARI)])?;
+        let plex = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        assert_eq!(removed, FontId(0));
+        assert!(system.sync_font_files(&dir, &[])?);
+        {
+            let mut state = system.0.write();
+            let id = state.loaded_fonts[plex.0].font.id();
+            assert_eq!(state.loaded_fonts[removed.0].font.id(), id, "it stands in");
+            assert_eq!(state.font_id_for_cosmic_id(id)?, plex);
+        }
+        // A letter Devanagari's face lacks falls back to the same id.
+        let text = "नमस्ते abc";
+        for run in system.layout_line(text, gpui::px(16.), &[FontRun { len: text.len(), font_id: plex }]).runs {
+            assert_ne!(run.font_id, removed);
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// A wrapper kept from before knows the widths letters had without the
+    /// new font.
+    #[test]
+    fn lines_wrap_by_the_fonts_there_are_now() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("gpui-wgpu-wrap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("devanagari.ttf");
+        std::fs::write(&file, NOTO_DEVANAGARI)?;
+        let breaks = |system: &Arc<gpui::TextSystem>| -> Vec<usize> {
+            let text = "कखगघ ".repeat(12);
+            let mut wrapper = system.line_wrapper(gpui::font("IBM Plex Sans"), gpui::px(16.));
+            let fragments = [gpui::LineFragment::text(&text)];
+            wrapper.wrap_line(&fragments, gpui::px(150.), Default::default()).map(|boundary| boundary.ix).collect()
+        };
+        let system = Arc::new(gpui::TextSystem::new(Arc::new(text_system()?)));
+        let before = breaks(&system);
+        assert!(system.sync_font_files(&dir, std::slice::from_ref(&file))?);
+        let fresh = {
+            let platform = text_system()?;
+            platform.sync_font_files(&dir, std::slice::from_ref(&file))?;
+            breaks(&Arc::new(gpui::TextSystem::new(Arc::new(platform))))
+        };
+        assert_ne!(before, fresh, "the letters are as wide with the font as without");
+        assert_eq!(breaks(&system), fresh);
+        // One in use while they change, as the files are synced on another
+        // thread than text is drawn on, isn't kept for the next line.
+        let handle = {
+            let mut wrapper = system.line_wrapper(gpui::font("IBM Plex Sans"), gpui::px(16.));
+            let text = "कखगघ ".repeat(12);
+            let _ = wrapper.wrap_line(&[gpui::LineFragment::text(&text)], gpui::px(150.), Default::default()).count();
+            wrapper
+        };
+        assert!(system.sync_font_files(&dir, &[])?);
+        drop(handle);
+        assert_eq!(breaks(&system), before);
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 
@@ -2823,6 +3097,66 @@ mod tests {
         let text = "字字字";
         let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
+    }
+
+    /// The pieces of `text`, each with the slot that draws it, for a Latin
+    /// primary beside an Arabic face that also has punctuation.
+    fn arabic_pieces(text: &str) -> Vec<(&str, Option<usize>)> {
+        let primary = fid(0);
+        let covers = |id: FontId, ch: char| {
+            if id == primary {
+                !is_arabic_codepoint(ch) && ch != '😀'
+            } else {
+                is_arabic_codepoint(ch) || ch.is_ascii_punctuation() || is_typographic_mark(ch)
+            }
+        };
+        compute_run_spans(text, 0, text.len(), primary, &chain(&[1]), true, &covers)
+            .iter()
+            .map(|span| (&text[span.start..span.end], span.slot))
+            .collect()
+    }
+
+    #[test]
+    fn punctuation_stays_in_the_font_of_the_arabic_word_it_touches() {
+        assert_eq!(arabic_pieces("ينجح: 5"), [("ينجح:", Some(0)), (" 5", None)]);
+        assert_eq!(arabic_pieces("المكتب, Fontconfig"), [("المكتب,", Some(0)), (" Fontconfig", None)]);
+        assert_eq!(arabic_pieces("5 (خط) MB"), [("5 ", None), ("(خط)", Some(0)), (" MB", None)]);
+        assert_eq!(arabic_pieces("الخطوط…"), [("الخطوط…", Some(0))]);
+        assert_eq!(arabic_pieces("أول «Inter»"), [("أول", Some(0)), (" «Inter»", None)]);
+        // Nothing Arabic beside it: left alone.
+        assert_eq!(arabic_pieces("Size: 5"), [("Size: 5", None)]);
+    }
+
+    // Mandara patch 27: slot 0 has Arabic but no direction controls, slot 1
+    // has both, as Alexandria and Noto Sans Arabic do.
+    #[test]
+    fn direction_controls_never_choose_a_font() {
+        let primary = fid(0);
+        let fb = chain(&[1, 2]);
+        let pieces = |text: &str| -> Vec<(String, Option<usize>)> {
+            let covers = |id: FontId, ch: char| match id.0 {
+                0 => ch.is_ascii(),
+                1 => is_arabic_codepoint(ch) && ch != '\u{061C}' || ch.is_ascii_punctuation(),
+                _ => is_arabic_codepoint(ch) || is_direction_control(ch) || matches!(ch, '\u{200C}' | '\u{200D}'),
+            };
+            compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers)
+                .iter()
+                .map(|span| (text[span.start..span.end].to_string(), span.slot))
+                .collect()
+        };
+        let controls = ['\u{061C}', '\u{200E}', '\u{200F}'].into_iter().chain('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}');
+        for control in controls {
+            for word in [format!("{control}خط"), format!("خ{control}ط"), format!("خط{control}")] {
+                assert_eq!(pieces(&word), [(word.clone(), Some(0))], "{word:?}");
+            }
+            let latin = format!("a{control}b");
+            assert_eq!(pieces(&latin), [(latin.clone(), None)], "{latin:?}");
+            assert_eq!(pieces(&control.to_string()), [(control.to_string(), None)]);
+        }
+        assert_eq!(pieces("و\u{200E}--all"), [("و\u{200E}--".into(), Some(0)), ("all".into(), None)]);
+        assert_eq!(pieces("stereo/\u{200E}،"), [("stereo".into(), None), ("/\u{200E}،".into(), Some(0))]);
+        // A joiner shapes the letters beside it, so its font still counts.
+        assert!(!is_direction_control('\u{200C}') && !is_direction_control('\u{200D}'));
     }
 
     // Mandara patch 6.

@@ -127,7 +127,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         body = body.child(glass_card(p).p(px(tokens::MD)).text_color(p.warning_amber.hsla()).text_size(px(text::BODY_S)).child(crate::bidi::paragraph(error.clone())));
     }
     if state.changed.as_ref().is_some_and(|changed| state.selected.as_ref().is_some_and(|selected| selected.id == changed.id)) {
-        body = body.child(div().text_size(px(text::BODY_S)).text_color(p.success_emerald.hsla()).child(t("Saved. Restart this app for the new permissions to take effect.")));
+        body = body.child(div().text_size(px(text::BODY_S)).text_color(p.success_emerald.hsla()).child(crate::bidi::paragraph(t("Saved. Restart this app for the new permissions to take effect."))));
     }
     let mut list = div().id("permissions-content").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));
     if let Some(selected) = &state.selected {

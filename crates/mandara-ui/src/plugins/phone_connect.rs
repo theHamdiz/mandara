@@ -98,7 +98,7 @@ fn device_card(device: &Device, pending: bool, confirm: &Rc<RefCell<Option<Strin
     if pending { return card.child(div().text_size(px(text::LABEL)).child(t("Working…"))).into_any_element(); }
     let mut actions = div().row().flex_wrap().gap(px(tokens::SM));
     if device.incoming_pair && !device.paired {
-        card = card.child(div().text_size(px(text::BODY_S)).child(t("This device is asking to pair. Check the name on your phone before accepting.")));
+        card = card.child(div().text_size(px(text::BODY_S)).child(crate::bidi::paragraph(t("This device is asking to pair. Check the name on your phone before accepting."))));
         actions = actions.child(action_button(device, Action::AcceptPair, t("Accept"), "check", p)).child(action_button(device, Action::RejectPair, t("Reject"), "close", p));
     } else if device.reachable && !device.paired {
         card = card.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(device.id.clone()));

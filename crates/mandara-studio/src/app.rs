@@ -42,6 +42,7 @@ mod ddc_writes;
 mod designer;
 mod feeds_editor;
 mod fold;
+mod font_library;
 mod font_picker;
 mod greeter_page;
 mod keyrings_card;
@@ -122,6 +123,8 @@ mod theme_galleries;
 mod themes_page;
 mod times_list;
 mod typography_page;
+pub(crate) use font_library::close as close_fonts;
+pub use typography_page::TypographyTab;
 mod wallgen_logic;
 mod wallgen_page;
 pub mod wallpaper_page;
@@ -303,6 +306,8 @@ pub struct StudioView {
     font_sync_busy: bool,
     font_sync_message: Option<(bool, String)>,
     fontconfig_diag: Option<typography_page::FontconfigDiagState>,
+    /// Typography's tab, and its font library while that is shown.
+    fonts: typography_page::Tabs,
 }
 
 impl StudioView {
@@ -424,6 +429,7 @@ impl StudioView {
             shortcuts_tab: Default::default(),
             auth_tab: Default::default(),
             native_shortcuts: Default::default(),
+            fonts: Default::default(),
             focus: cx.focus_handle(),
             maint: Default::default(),
             depth_model: Default::default(),
@@ -519,6 +525,7 @@ impl StudioView {
             }
             self.studio_looks.release();
             self.native_shortcuts.release();
+            self.leave_fonts(section, cx);
             keybind_conflicts::release(cx);
             self.icon_matches = None;
             self.lock_designs = None;
@@ -2885,6 +2892,7 @@ impl Render for StudioView {
             self.app_templates = Default::default();
             self.studio_looks.release();
             self.native_shortcuts.release();
+            self.hide_font_library(cx);
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;
@@ -3123,7 +3131,8 @@ impl Render for StudioView {
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
             && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor
-            && native_shortcuts::shortcuts_on(&cfg, cx);
+            && native_shortcuts::shortcuts_on(&cfg, cx)
+            || self.font_library_fills(&cfg, cx);
         let content = div()
             .id("studio-content")
             .flex_1()
@@ -3133,6 +3142,8 @@ impl Render for StudioView {
             .when(shortcut_workspace, |el| el.overflow_hidden())
             .track_scroll(&self.content_scroll)
             .px(px(gutter))
+            // The marks stacked on a large Arabic title reach above its line.
+            .pt(px(SPACE_6_PX))
             .pb(px(SPACE_30_PX))
             .child(
                 div()

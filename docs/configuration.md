@@ -43,7 +43,9 @@ ones you switched off; a plugin in neither follows its default. Exports
 older exports are upgraded the same way. An import (and applying a profile)
 never changes `[plugins]` `grants`, `enabled`, `disabled`, `switch_offs`,
 `removed` or `removed_places`: those stay as they are on this machine, and
-permissions are given in Studio → Plugins. `switch_offs` marks each
+permissions are given in Studio → Plugins. Nor does it change
+`[font_library]`: whether fonts may be fetched from the internet, and from
+which added sources, is only yours to say. `switch_offs` marks each
 plugin's latest switch-off or removal with its time (Mandara keeps it, so
 Studio notices a switch-off it never saw, such as `plugins disable` and
 `enable` from the terminal in quick succession, even while it switches the
@@ -334,7 +336,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Themes | **looks** — six one-click looks and *Restore my look* (`looks.*`, see [Looks](#looks)); light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), **Desktop colors** (`theme.desktop_colors`, on by default, under Templates → Mandara apps: the palette written to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls, see [Desktop colors](#desktop-colors-theme-desktop_colors)), palette tuning (`theme.adjustments`), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`, `glass`, `leaf`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`, `slim`, `tile` — *Squared* in Studio), `style.input_design` (`classic`, `filled`, `outlined`, `pill`, `underline`, `inset`), `style.chip_design` (`classic`, `material`, `connected`, `tabs`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`, `dots`, `rail` — *Thin rail* in Studio; bars, meters and progress rings, always at their classic size), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`, `inset`); the ten Components **presets** (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass, Hairline, Soft touch, Playful, Blocks) write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it) (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
 | Wallpaper | folder, picker style / size / focus / names, fill and colour, transitions, random transition each change (`wallpaper.random_transition`), crossfade (`wallpaper.crossfade_ms`), light / dark and per-display variants, depth effect (`wallpaper.depth_effect`) and how its subject is found: `wallpaper.depth.mode` (`hand-tuned` or `model`), `auto_split`, `split` (0.05–0.95, model mode) (`wallpaper.*`); video wallpapers: pause behind windows / on battery, frame-rate limit, first frame only (`wallpaper.video.*`, see [Video wallpapers](#video-wallpapers)); the slideshow (`wallpaper.slideshow.*`, see [Wallpaper slideshow](#wallpaper-slideshow)) |
 | Desktop | clocks (24 faces, including depth, analog, word, split-flap, glass-tube and binary), system monitor, gauges, meters and thermals, weather, world clock, countdown, progress, to-do, sticky note, focus timer, quote, notebook tabs, calendars, sun / moon / globe, profile, shortcuts, toggles, sliders, palette, desk cat, bubbles, photo frame, sticker, six media layouts, machine card, screen time, prayer times, search, at a glance, GitHub, exchange rates, AI usage, games, decorations, plane visualizer, per-widget plate shape, outline, shadow, header, frame, rotation and mirror, alignment, font, numerals, calendar and language, show / hide them all (`desktop.widgets.*`, see [Desktop widgets](#desktop-widgets)); desktop cards and visualizers (`cards.*`, `visualizers.*`); the right-click menu: ring or list, items and their order, custom programs, size, labels, gesture, glass and animation (`desktop.menu.*`, see [Desktop menu](#desktop-menu)) |
-| Typography | interface / display / Arabic / monospace fonts, text scale, weight (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off |
+| Typography | interface / display / Arabic / monospace fonts, text scale, weight (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off; the [font library](#font-library) (`font_library.*`) |
 | Motion | stiffness, damping, mass, animation speed, reduce motion (`motion.*`) |
 
 ### Desktop
@@ -1398,7 +1400,8 @@ looks like the hugging rail.
 `[looks]` remembers which one-click look is applied (`active`: a built-in
 look's id or one of yours, empty = your own setup) and `wallpaper_colors`
 (take the palette from the current wallpaper with the look's scheme
-instead of the look's own seed).
+instead of the look's own seed). `fonts_version` is Mandara's own note of
+which fonts the Looks came with.
 
 **What a Look owns, and what stays yours.** A look
 (`crates/mandara-config/src/looks.rs`) owns exactly what it writes: the
@@ -1500,7 +1503,7 @@ unset = []                 # look-owned settings you unset (dotted paths)
 position = "bottom"
 
 [settings.typography]
-ui_font = "Cairo"
+ui_font = "Rubik"
 
 # [[widgets]] …            # only when the desktop's widgets differ from the parent's
 ```
@@ -1595,6 +1598,58 @@ read. Each distinct grain is one 128 × 128 tile drawn once on a background
 thread and painted pixel for pixel (crisp at fractional scales, and still
 while a surface grows or slides); at most six tiles are kept, the least
 recently used leaving the GPU atlas first.
+
+## Font library
+
+```toml
+[font_library]
+online = false   # true once you agree in Studio → Typography → Font library to browse online
+sources = []     # up to 24 extra font indexes, https:// addresses only
+```
+
+The library belongs to the Typography plugin. Nothing is contacted until you
+turn `online` on, or ask for something that needs it: a button such as
+Install or Add, or `fonts install <family>`, `fonts sources refresh` and
+`fonts sources add`. Mandara's offline mode blocks all of it.
+
+**Where fonts come from.** The lists of Google Fonts and Noto come from the
+public index
+[storytold/craft-font-index](https://github.com/storytold/craft-font-index),
+at one exact revision: from jsDelivr first, then from GitHub. The font files
+come from the same two services, and previews, small pieces of each font,
+from Google Fonts. An index you add is contacted at its own address, and its
+files at the addresses it gives. All of them see your internet address.
+Every file is checked against the size and SHA-256 hash in the list before
+it is installed. An index you add is checked the same way, but nobody at
+Mandara has looked at it, and Studio says so. An index may be up to 24 MiB
+unpacked. No list can lead Mandara to your own computer or local network,
+not through a redirect either; only an index you added at such an address is
+fetched there, with its files, and from that one host. The services named
+above keep working behind a proxy that gives every name a local address. A
+server that sends almost nothing is given up.
+
+**Where they go.** Each family gets a folder in
+`$XDG_DATA_HOME/fonts/mandara/library` (normally
+`~/.local/share/fonts/mandara/library`), written whole or not at all, with a
+`.mandara-font.json` beside the files naming what was installed, from where
+and under which license. Removing a family deletes only the files listed
+there that are unchanged; anything you edited or added stays. Fonts you put
+into the folder yourself work in Mandara too. Your other fonts are never
+touched. Other apps see the fonts as soon as they next ask
+Fontconfig.
+
+**Your own files.** `.ttf`, `.otf`, `.ttc`, `.otc` and `.zip` archives with them.
+Files are checked to be real fonts; folders inside an archive are ignored,
+and links and archives that unpack to more than 2 GiB are refused. A newer
+file of a font you installed before replaces it; other weights and styles
+are added to the family.
+
+**If you close Studio early.** A family being installed is finished first,
+for up to ten seconds. The families still waiting are offered again the next
+time you open the library.
+
+The lists live in `$XDG_CACHE_HOME/mandara/font-library`. They are fetched
+again only when you ask; after a month the library offers to refresh them.
 
 ## Launcher placement
 

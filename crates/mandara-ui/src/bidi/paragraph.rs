@@ -40,6 +40,9 @@ const NBSP: char = '\u{00A0}';
 const ELLIPSIS: &str = "…";
 /// Width slack before a laid-out paragraph is re-wrapped at paint time.
 const REWRAP_EPSILON_PX: f32 = 0.5;
+/// How much narrower than asked a box can come out: both its edges land on
+/// whole device pixels.
+const SNAP_PX: f32 = 1.0;
 
 /// A wrapping paragraph of `text` (see the module docs).
 pub fn paragraph(text: impl Into<SharedString>) -> AnyElement {
@@ -461,7 +464,7 @@ impl Element for Paragraph {
         }
         let mut state = self.layout.borrow_mut();
         let Some(rows) = state.as_ref() else { return };
-        let stale = rows.inputs.wrap && !rows.unwrapped_within(bounds.size.width) && rows.wrap_width.is_none_or(|w| (w - bounds.size.width).abs() > px(REWRAP_EPSILON_PX));
+        let stale = rows.inputs.wrap && !rows_still_fit(rows.wrap_width.map(f32::from), rows.size.width.into(), bounds.size.width.into());
         if stale {
             let rewrapped = wrapped(self.kept.as_ref(), &rows.inputs.clone(), Some(bounds.size.width), rows.line_height, rows.align, window);
             *state = Some(rewrapped);
@@ -668,6 +671,18 @@ impl Rows {
         }
         let glyph = line.runs.iter().flat_map(|r| r.glyphs.iter()).filter(|g| g.position.x <= x).max_by(|a, b| f32::from(a.position.x).total_cmp(&f32::from(b.position.x)))?;
         Some((start + glyph.index).saturating_sub(mark))
+    }
+}
+
+/// Whether rows wrapped at `wrapped` (`None`: unbounded), the widest of
+/// them `widest` px, are the ones a box `room` px wide gets. Wrapping them
+/// again in a box made to measure, but snapped a little narrower by a
+/// fractional display scale, would drop the last word to a row of its own.
+fn rows_still_fit(wrapped: Option<f32>, widest: f32, room: f32) -> bool {
+    match wrapped {
+        Some(w) if (w - room).abs() <= REWRAP_EPSILON_PX => true,
+        Some(w) if w < room => false,
+        _ => widest <= room + SNAP_PX,
     }
 }
 
@@ -1286,6 +1301,26 @@ mod tests {
         assert!(visible_rows(px(-2000.0), px(20.0), 50, mask).is_empty());
         assert!(visible_rows(px(900.0), px(20.0), 50, mask).is_empty());
         assert_eq!(visible_rows(px(0.0), px(0.0), 7, mask), 0..7);
+    }
+
+    #[test]
+    fn a_line_that_fits_is_never_broken() {
+        // Each piece measured alone is a little wider than inside the line.
+        let mut measure = |r: Range<usize>| r.len() as f32 + 0.4;
+        assert_eq!(break_rows("aaa bbb 5", Some(9.5), &mut measure), std::slice::from_ref(&(0..9)));
+        assert_eq!(break_rows("aaa bbb 5", Some(9.0), &mut measure), [0..7, 8..9]);
+    }
+
+    #[test]
+    fn rows_that_fit_are_not_wrapped_again() {
+        // Laid out in 600 px, 101 px wide, in a box snapped to 100.4 px.
+        assert!(rows_still_fit(Some(600.0), 101.0, 100.4));
+        assert!(rows_still_fit(None, 101.0, 101.0));
+        assert!(rows_still_fit(Some(300.0), 290.0, 300.3));
+        // Narrower than its widest row, or room for longer rows: wrap.
+        assert!(!rows_still_fit(Some(600.0), 580.0, 300.0));
+        assert!(!rows_still_fit(None, 580.0, 300.0));
+        assert!(!rows_still_fit(Some(300.0), 290.0, 600.0));
     }
 
     #[test]

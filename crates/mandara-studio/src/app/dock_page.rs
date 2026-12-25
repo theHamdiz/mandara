@@ -565,7 +565,7 @@ impl StudioView {
                         div()
                             .absolute()
                             .top(px(SPACE_6_PX))
-                            .right(px(SPACE_6_PX))
+                            .inset_end(px(SPACE_6_PX))
                             .size(px(PICK_CHECK_PX))
                             .rounded_full()
                             .row()

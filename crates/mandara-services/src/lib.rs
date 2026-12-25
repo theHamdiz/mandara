@@ -49,6 +49,7 @@ pub mod file_chooser;
 mod file_claim;
 pub mod file_engine;
 pub mod file_manager;
+pub mod font_library;
 pub mod font_sync;
 #[cfg(any(test, target_os = "freebsd"))]
 pub mod freebsd;
