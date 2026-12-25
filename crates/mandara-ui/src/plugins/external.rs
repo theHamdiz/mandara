@@ -22,6 +22,7 @@ use mandara_theme::{Color, MandaraPalette};
 use super::plugin_view::{self as plugin_view, Frame};
 use super::fn_view;
 use super::panel_fx::{ViewSet, redraw_in};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
 use crate::state::config;
@@ -707,7 +708,7 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
                     Surface::Panel => {
                         let name = cx.global::<PluginRegistry>().get(&id).map(|f| f.manifest.display_name()).unwrap_or_else(|| declared.name.clone());
                         let by = div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(tokens::XS))
                             .text_size(px(text::CAPTION))

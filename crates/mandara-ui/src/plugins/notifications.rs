@@ -1290,8 +1290,8 @@ mod tests {
         assert_eq!(say(Lang::En, 2), ["2 notifications", "2 unread notifications"]);
         assert_eq!(say(Lang::Ar, 1), ["إشعار واحد", "إشعار واحد غير مقروء"]);
         assert_eq!(say(Lang::Ar, 2), ["إشعاران", "إشعاران غير مقروءين"]);
-        assert_eq!(say(Lang::Ar, 3), ["3 إشعارات", "3 إشعارات غير مقروءة"]);
-        assert_eq!(say(Lang::Ar, 11), ["11 إشعارًا", "11 إشعارًا غير مقروء"]);
+        assert_eq!(say(Lang::Ar, 3), ["\u{200f}3 إشعارات", "\u{200f}3 إشعارات غير مقروءة"]);
+        assert_eq!(say(Lang::Ar, 11), ["\u{200f}11 إشعارًا", "\u{200f}11 إشعارًا غير مقروء"]);
         assert_eq!(say(Lang::Ru, 22), ["22 уведомления", "22 непрочитанных уведомления"]);
     }
 
@@ -1300,11 +1300,12 @@ mod tests {
     fn numbers_match_the_rest_of_the_shell_in_arabic() {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             let now = Local::now().timestamp();
-            assert_eq!([ago(now - 5 * 60), ago(now - 3 * 3600)], ["5 د", "3 س"]);
+            // A mark in front keeps each number on the right of its words.
+            assert_eq!([ago(now - 5 * 60), ago(now - 3 * 3600)], ["\u{200f}5 د", "\u{200f}3 س"]);
             let mut state = NotificationsState { items: vec![Notification::default(); 11], ..Default::default() };
-            assert_eq!(subtitle(&state), "11 إشعارًا غير مقروء");
+            assert_eq!(subtitle(&state), "\u{200f}11 إشعارًا غير مقروء");
             state.items.iter_mut().for_each(|n| n.read = true);
-            assert_eq!(subtitle(&state), "11 إشعارًا");
+            assert_eq!(subtitle(&state), "\u{200f}11 إشعارًا");
         });
     }
 

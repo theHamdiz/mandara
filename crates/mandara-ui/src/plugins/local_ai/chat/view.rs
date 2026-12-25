@@ -493,7 +493,7 @@ fn composer(
     let hint = if bytes == 0 {
         t("Ctrl+Enter to send · Enter for a new line").to_owned()
     } else {
-        tf("{bytes} / 8192 bytes", &[("bytes", &bytes)])
+        crate::bidi::ltr_isolate(&tf("{bytes} / 8192 bytes", &[("bytes", &bytes)]))
     };
     glass_card(p)
         .id("ai-chat-composer")
@@ -527,7 +527,7 @@ fn composer(
                         .text_size(px(text::LABEL))
                         .text_color(p.on_surface_variant.hsla())
                         .font_features(crate::fonts::tabular_nums())
-                        .child(crate::bidi::paragraph(crate::bidi::ltr_isolate(&hint))),
+                        .child(crate::bidi::paragraph(hint)),
                 )
                 .child(action(
                     "ai-chat-submit",

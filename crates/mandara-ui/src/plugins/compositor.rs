@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gpui::{App, AsyncApp};
 use mandara_config::compositor::{BorderColors, Target, include_installed, install_include};
 use mandara_config::doctor::{self, CheckEnv, Report, fix as dfix, state as dstate};
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tn};
 use mandara_config::PluginsConfig;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
 use serde_json::{Value, json};
@@ -325,17 +325,12 @@ async fn announce(report: Report, cx: &mut AsyncApp) {
         return;
     }
     let compositor = report.target.name();
-    let summary = if fresh.len() == 1 {
-        tf(
-            "{compositor} reports a problem in your config",
-            &[("compositor", &compositor)],
-        )
-    } else {
-        tf(
-            "{compositor} reports {count} problems in your config",
-            &[("compositor", &compositor), ("count", &fresh.len())],
-        )
-    };
+    let summary = tn(
+        "{compositor} reports a problem in your config",
+        "{compositor} reports {count} problems in your config",
+        fresh.len(),
+        &[("compositor", &compositor), ("count", &fresh.len())],
+    );
     let place = first.place().map(|p| format!("{p}: ")).unwrap_or_default();
     let body = format!(
         "{place}{}",
@@ -555,13 +550,15 @@ fn backend(cx: &App) -> Result<std::sync::Arc<dyn mandara_compositor::Compositor
 
 fn sync_enabled(manage: bool, kind: mandara_compositor::CompositorKind) -> bool {
     // KWin writes only Mandara's own startup entry, never compositor
-    // settings; Mandara writes nothing at all for Aqueous, labwc or COSMIC.
+    // settings; Mandara writes nothing at all for the ones listed below it.
     match kind {
         mandara_compositor::CompositorKind::KWin => true,
         mandara_compositor::CompositorKind::Aqueous
         | mandara_compositor::CompositorKind::Labwc
         | mandara_compositor::CompositorKind::Cosmic
-        | mandara_compositor::CompositorKind::DriftWM => false,
+        | mandara_compositor::CompositorKind::DriftWM
+        | mandara_compositor::CompositorKind::Jay
+        | mandara_compositor::CompositorKind::Pinnacle => false,
         _ => manage,
     }
 }
@@ -603,10 +600,11 @@ pub fn register(r: &mut PluginRegistry) {
             "compositor status",
             mandara_i18n::tk("Detected compositor and drop-in state"),
             |_, cx| {
-                let kind = backend(cx)?.kind();
+                let backend = backend(cx)?;
+                let kind = backend.kind();
                 let cfg = config(cx).read(cx).get();
                 let managed = on(&cfg.plugins) && sync_enabled(cfg.compositor.manage, kind) && !kind.target().self_configured();
-                Ok(status::pending(kind, managed))
+                Ok(status::pending(kind, managed, backend.missing_access()))
             },
         )
         .works_when_off(),
@@ -700,30 +698,19 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new(
-            "compositor clients",
-            mandara_i18n::tk("All windows"),
-            |_, cx| {
-                Ok(json(
-                    backend(cx)?
-                        .get_all_clients()
-                        .map_err(|e| format!("{e:#}"))?,
-                ))
-            },
-        )
+        CommandSpec::new_output("compositor clients", mandara_i18n::tk("All windows"), |_, cx| {
+            let backend = backend(cx)?;
+            // The compositor may be slow to answer: never on the UI thread.
+            Ok(pending(move || backend.get_all_clients().map(json).map_err(|e| format!("{e:#}"))))
+        })
         .works_when_off(),
     );
     r.command(
         ID,
-        CommandSpec::new(
-            "compositor monitors",
-            mandara_i18n::tk("Outputs as the compositor sees them"),
-            |_, cx| {
-                Ok(json(
-                    backend(cx)?.get_monitors().map_err(|e| format!("{e:#}"))?,
-                ))
-            },
-        )
+        CommandSpec::new_output("compositor monitors", mandara_i18n::tk("Outputs as the compositor sees them"), |_, cx| {
+            let backend = backend(cx)?;
+            Ok(pending(move || backend.get_monitors().map(json).map_err(|e| format!("{e:#}"))))
+        })
         .works_when_off(),
     );
     r.command(
@@ -893,6 +880,8 @@ mod tests {
             CompositorKind::Labwc,
             CompositorKind::Cosmic,
             CompositorKind::DriftWM,
+            CompositorKind::Jay,
+            CompositorKind::Pinnacle,
         ] {
             assert!(
                 !sync_enabled(true, kind),

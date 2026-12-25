@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn constructing_a_driver_never_connects_and_only_serves_its_compositors() {
     let display = Some(std::ffi::OsStr::new("/nonexistent/wayland-fixture"));
-    for kind in [CompositorKind::Labwc, CompositorKind::Cosmic] {
+    for kind in [CompositorKind::Labwc, CompositorKind::Cosmic, CompositorKind::Jay] {
         let driver = ExtWorkspaceDriver::for_display(kind, display).unwrap();
         assert_eq!(driver.kind(), kind);
         assert!(driver.control.lock().unwrap().is_none(), "no thread before first use");
@@ -21,6 +21,7 @@ fn unsupported_requests_fail_at_once_without_a_thread() {
     assert!(driver.dispatch_raw("overview", &[]).is_err());
     assert!(driver.switch_keyboard_layout().is_err());
     assert!(driver.reload_config().is_ok());
+    assert!(ExtWorkspaceDriver::for_display(CompositorKind::Jay, Some(std::ffi::OsStr::new("/nonexistent/wayland-fixture"))).unwrap().reload_config().is_err(), "Jay reloads only by its own means");
     let config = mandara_config::compositor::CompositorConfig::default();
     assert!(driver.sync_managed_config(&config, None).is_err(), "no drop-in for labwc");
     // labwc's state is in: its windows can't be moved.
@@ -28,6 +29,20 @@ fn unsupported_requests_fail_at_once_without_a_thread() {
     assert!(driver.move_client_to(None, 2).is_err());
     assert!(driver.toggle_client_tag(Some(4), 2).is_err());
     assert!(driver.control.lock().unwrap().is_none(), "nothing was queued");
+}
+
+#[test]
+fn jay_says_when_its_config_still_hides_everything() {
+    let driver = |kind| ExtWorkspaceDriver::for_display(kind, Some(std::ffi::OsStr::new("/nonexistent/wayland-fixture"))).unwrap();
+    let jay = driver(CompositorKind::Jay);
+    assert_eq!(jay.missing_access(), None, "not known before the first connection");
+    jay.shared.live().ready = true;
+    assert_eq!(jay.missing_access(), Some(JAY_ACCESS));
+    (jay.shared.live().has_workspaces, jay.shared.live().has_windows) = (true, true);
+    assert_eq!(jay.missing_access(), None);
+    let labwc = driver(CompositorKind::Labwc);
+    labwc.shared.live().ready = true;
+    assert_eq!(labwc.missing_access(), None);
 }
 
 #[test]
@@ -104,4 +119,67 @@ fn real_compositor_lists_switches_and_tracks_windows() {
     }
     eprintln!("clients: {:#?}", driver.get_all_clients().unwrap());
     eprintln!("monitors: {:#?}", driver.get_monitors().unwrap());
+}
+
+fn settled(done: &dyn Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !done() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    done()
+}
+
+/// Runs against a real, isolated, headless Jay with two outputs and one
+/// open `foot` window named in `MANDARA_JAY_WINDOW` (its app id).
+/// `MANDARA_JAY_ACCESS` says how the test was started: `none` (no client
+/// rule), `rule` (the rule Mandara shows) or `privileged`.
+#[test]
+#[ignore = "requires an isolated headless Jay and its marker"]
+fn real_jay_lists_creates_switches_and_places_windows() {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap();
+    assert!(runtime.starts_with("/tmp") || runtime.starts_with("/var/tmp"), "not the desktop's runtime directory");
+    assert_eq!(std::fs::read_to_string(runtime.join(".mandara-ext-workspace-test")).unwrap().trim(), "mandara isolated ext-workspace test");
+    assert_eq!(crate::detect(), Some(CompositorKind::Jay), "the display's owner names it");
+    let access = std::env::var("MANDARA_JAY_ACCESS").unwrap();
+    let app = std::env::var("MANDARA_JAY_WINDOW").unwrap();
+    let driver = ExtWorkspaceDriver::from_env(CompositorKind::Jay).unwrap();
+    let nav = driver.get_navigation_state().unwrap();
+    assert_eq!(nav.len(), 2, "both outputs: {nav:#?}");
+    assert_eq!(driver.get_monitors().unwrap().len(), 2);
+    if access == "none" {
+        assert_eq!(driver.missing_access(), Some(JAY_ACCESS));
+        assert!(driver.get_all_clients().unwrap().is_empty());
+        return;
+    }
+    assert_eq!(driver.missing_access(), None);
+    let on = |monitor: &str, id: u32| driver.get_navigation_state().unwrap().iter().any(|(m, n)| m == monitor && n.contains_active(&[id]));
+    let find = || driver.get_all_clients().unwrap().into_iter().find(|c| c.app_id == app);
+    assert!(settled(&|| find().is_some_and(|c| !c.monitor.is_empty())), "{:#?}", driver.get_all_clients());
+    let window = find().unwrap();
+    eprintln!("window: {window:#?}");
+    let home = driver.get_navigation_state().unwrap().into_iter().find(|(m, _)| *m == window.monitor).unwrap().1.active_ids().next().unwrap();
+    if access == "privileged" {
+        assert_eq!(window.tags, [home], "the tree names the workspace");
+        assert!(window.geometry.is_some_and(|(_, _, w, h)| w > 0 && h > 0));
+    } else {
+        assert!(window.tags.is_empty(), "the standard protocols don't");
+    }
+    // A number that isn't there is created and shown; the one left behind
+    // keeps its window, so it stays and counts as occupied.
+    driver.select_primary(&window.monitor, 7).unwrap();
+    assert!(settled(&|| on(&window.monitor, 7)), "{:#?}", driver.get_navigation_state());
+    assert!(settled(&|| {
+        let nav = driver.get_navigation_state().unwrap();
+        nav.iter().any(|(m, n)| *m == window.monitor && matches!(n, NavigationModel::Workspaces { workspaces } if workspaces.iter().any(|w| w.id == home && w.occupied && !w.active) && workspaces.iter().any(|w| w.id == 7 && !w.occupied)))
+    }), "{:#?}", driver.get_navigation_state());
+    // Back: the empty workspace goes away.
+    driver.select_primary("", home).unwrap();
+    assert!(settled(&|| on(&window.monitor, home)));
+    assert!(settled(&|| !driver.get_navigation_state().unwrap().iter().any(|(_, n)| matches!(n, NavigationModel::Workspaces { workspaces } if workspaces.iter().any(|w| w.id == 7)))), "{:#?}", driver.get_navigation_state());
+    assert!(driver.move_client_to(None, 7).is_err());
+    if access == "privileged" && let Ok(moved) = std::env::var("MANDARA_JAY_MOVED") {
+        // The runner moves the window with Jay's own shortcut meanwhile.
+        std::fs::write(&moved, "ready").unwrap();
+        assert!(settled(&|| find().is_some_and(|c| c.tags != [home])), "the window's new workspace arrived: {:#?}", find());
+    }
 }

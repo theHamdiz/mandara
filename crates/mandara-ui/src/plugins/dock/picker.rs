@@ -15,6 +15,7 @@ use mandara_i18n::{t, tf};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher};
 
+use crate::bidi::Bidi as _;
 use crate::apps::App as DesktopApp;
 use crate::icons::icon;
 use crate::kit::text;
@@ -172,7 +173,7 @@ impl Render for DockPicker {
             let (a, b) = selection_changes(pinned, &self.selected, &self.apps);
             a.len() + b.len()
         };
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(GAP));
+        let mut grid = div().row().flex_wrap().gap(px(GAP));
         for &i in self.results.iter().take(MAX_RESULTS) {
             let a = &self.apps[i];
             let checked = self.selected.contains(&a.id);
@@ -198,7 +199,7 @@ impl Render for DockPicker {
                         div()
                             .absolute()
                             .top(px(CHECK_INSET))
-                            .right(px(CHECK_INSET))
+                            .inset_end(px(CHECK_INSET))
                             .size(px(CHECK_PX))
                             .rounded_full()
                             .flex()
@@ -249,7 +250,7 @@ impl Render for DockPicker {
                     .flex()
                     .flex_col()
                     .gap(px(GAP))
-                    .child(div().flex().items_center().gap(px(GAP)).child(icon("plus", text::BODY, accent)).child(div().font_weight(FontWeight::SEMIBOLD).child(t("Add apps to the Dock"))))
+                    .child(div().row().items_center().gap(px(GAP)).child(icon("plus", text::BODY, accent)).child(div().font_weight(FontWeight::SEMIBOLD).child(t("Add apps to the Dock"))))
                     .child(div().h(px(SEARCH_H)).child(self.search.clone()))
                     .child(
                         div()
@@ -264,7 +265,7 @@ impl Render for DockPicker {
                     .child(
                         div()
                             .h(px(FOOTER_H))
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Checked apps stay in the Dock")))

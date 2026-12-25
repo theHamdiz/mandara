@@ -116,18 +116,16 @@ pub fn apply_in(
         bail!("no problem {id} in the last check; check again")
     };
     let target = report.target;
+    if target.self_configured() {
+        bail!(never_edited(target, d));
+    }
     match fix {
         Fix::Comment | Fix::Remove => {
             if d.owner != Owner::User {
                 bail!("{id} is in Mandara's generated file; regenerate it instead");
             }
             if d.read_only || target == Target::River {
-                bail!(
-                    "Mandara never edits {}: change it yourself",
-                    d.file
-                        .as_deref()
-                        .map_or_else(|| target.name().to_string(), |f| f.display().to_string())
-                );
+                bail!(never_edited(target, d));
             }
             let (Some(file), Some(line), Some(text)) = (d.file.clone(), d.line, d.text.clone())
             else {
@@ -206,6 +204,15 @@ pub fn apply_in(
             Ok(outcome)
         }
     }
+}
+
+/// Why a finding in a file that is only the person's gets no fix.
+fn never_edited(target: Target, d: &super::Diagnostic) -> String {
+    let place = d
+        .file
+        .as_deref()
+        .map_or_else(|| target.name().to_string(), |file| file.display().to_string());
+    format!("Mandara never edits {place}: change it yourself")
 }
 
 /// Re-checks after a change; restores `backup` when the result is worse.
@@ -288,7 +295,9 @@ pub fn node_range(target: Target, file: &Path, lines: &[&str], idx: usize) -> (u
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => (idx, idx),
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => (idx, idx),
     }
 }
 

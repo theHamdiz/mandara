@@ -6,12 +6,27 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Six more parts of Mandara are plugins, a display change you do not confirm
-undoes itself, clocks, dates and emoji follow your language, and every verse
-and hadith shows whole, with as many Jannah reminders a day as you like.
+Jay and Pinnacle are supported, panels read right to left in Arabic, six more
+parts of Mandara are plugins, a display change you do not confirm undoes itself,
+clocks, dates and emoji follow your language, and every verse and hadith shows
+whole, with as many Jannah reminders a day as you like.
 
 ### New
 
+- **Jay is supported.** Mandara follows Jay's workspaces and windows and
+  switches between them. Jay asks you to allow this in its own config: `mandara
+  setup --compositor jay` prints the lines to add, in the way your config is
+  already written, also those that turn off Jay's own bar and notifications,
+  and the Config doctor checks your Jay config in a hidden Jay without starting
+  your programs. Tested with Jay 1.15 in test sessions, not yet on real
+  hardware.
+- **Pinnacle is supported.** The bar shows your tags under the names your
+  config gives them, however many there are. Show several at once, put a
+  window on more than one, switch the keyboard layout, reload your config,
+  and see its shortcuts in the shortcut sheet. `mandara setup --compositor
+  pinnacle` prints the line that starts Mandara from a Rust or Lua config.
+  Every display keeps its own tags. Tested with Pinnacle 0.2.2 in test
+  sessions, two displays only simulated, not yet on real hardware.
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
   Input devices, Default apps & startup, Automations (your event hooks) and
   Users can now be switched off or removed in Studio → Plugins, like the
@@ -29,7 +44,8 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
 
 - **Choose digits and calendar for all desktop clocks at once.** Studio →
   Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
-  widget. One that has a choice of its own in Desktop widgets keeps it.
+  widget. One that has a choice of its own in Desktop widgets keeps it, and
+  so do the digits of Hadith, Qur'an and Jannah.
 - **You always know which hadith you are reading.** Its reference stays in
   sight while you scroll, *End of the hadith* closes it, and the buttons say
   *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same, and
@@ -66,9 +82,8 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
   you see the English keywords. Typing an Arabic word still finds its emoji.
 - **Prayer times and world clocks keep Arabic names to Arabic, Persian and
   Urdu.** The prayer panel writes its dates and the prayers' names in your
-  language. In those three it now reads from the right, names each prayer
-  once in Arabic and no longer cuts the Qibla direction. Feeds name days and
-  months in your language too.
+  language. In those three it names each prayer once in Arabic and no longer
+  cuts the Qibla direction.
 - **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
   sidebar cards and desktop widgets show the whole text in one place, and a
   long one scrolls there. Nothing is folded away or continued elsewhere, and
@@ -168,6 +183,9 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
   to the other end.
+- **Commands stay in one piece.** A command inside a sentence, such as
+  `mandara setup --compositor jay`, is no longer split over two rows when it
+  fits on one.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter. Texts that fit, above all in Hindi
@@ -188,8 +206,9 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
   names wrap instead of losing their end.
 - **One notification is one.** The list, the lock screen and the desktop said
   “1 notifications”, and so did single verses, hadith, books, surahs and
-  search results. Arabic and Russian use the right form for each number of
-  notifications, such as “إشعاران” and “11 إشعارًا”.
+  search results, shortcuts, open windows, config problems and lines of a log.
+  Arabic and Russian use the right form for each number of them, such as
+  “إشعاران” and “11 إشعارًا”.
 - **A repeated notification shows how often it came.** Its “×3” was black on
   dark pop-ups.
 - **“About” in a plugin's settings points back**, to the page it returns to.
@@ -199,6 +218,9 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
   letters, words such as “في” keep the space before them, and quotes,
   brackets, dashes and ellipses stay on their own side of the word, also next
   to a number or ﷺ.
+- **Brackets and quotes hold their Arabic word.** They no longer swap sides
+  when the word between them is bold, or when your Arabic font has none of its
+  own.
 - **Arabic settings read from the right throughout.** Hints inside text
   fields, and sentences that open with a program’s name, start at the right
   edge. A switch that is on has its knob at the left, and dialog buttons sit
@@ -220,6 +242,102 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
+- The shortcuts sheet keeps a short group's heading together with its
+  shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
+  a shortcut by itself.
+- On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
+  DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
+  to add them for you. It says where they go instead.
+- On those compositors the shortcuts sheet no longer lists Mandara's default
+  shortcuts, which did nothing there. On Jay and Pinnacle it shows all of your
+  own, and on Aqueous, labwc, COSMIC and DriftWM those that run Mandara. KWin
+  keeps its shortcuts to itself, so the sheet says where to find them.
+- A shortcut that turns the screens on no longer reads “Turn the screens off”,
+  tabbed and stacked layouts are told apart, and a shell command that a
+  shortcut runs is always shown as you wrote it. This is for every
+  compositor, in the sheet and in Studio.
+- `mandara msg panel open` no longer says a panel is open for a plugin that
+  has none, such as quick settings. It names the command to run instead.
+- Asking for the open windows or displays from the terminal no longer holds up
+  the shell when the compositor is slow to answer.
+- On DriftWM, Studio and the Config doctor say that Mandara can change the
+  compositor's colours, and only after you turn on DriftWM in App themes. They
+  used to say it never writes there.
+- The Config doctor no longer says the same thing twice about a problem.
+- On Jay, the Config doctor in Studio says when Jay keeps Mandara from seeing
+  workspaces and windows, and how to allow it, also beside other problems.
+- The Config doctor puts the names of settings in your language's own
+  quotation marks.
+- The Config doctor stops at once when a compositor's checker ends, and ends
+  everything a stuck checker started. However Mandara itself ends, with
+  Ctrl+C or in a crash, no checker keeps running.
+- The ring around a search box that has the focus goes round the whole box,
+  magnifier included, and the glow of the chosen window in the switcher fades
+  out instead of ending at a hard edge.
+- A long shortcuts sheet fades out at the end instead of cutting its last row.
+- On those compositors you can switch off the notice about config problems.
+- The shortcuts sheet reads right to left in Arabic and the other
+  right-to-left languages: columns, rows and titles are mirrored, and
+  brackets and slashes sit where they belong. So do the search boxes in
+  Mandara's panels.
+- The shortcuts sheet lists numbered shortcuts by number, so workspace 2
+  comes before workspace 10, and has room for the whole name.
+- On wide Studio pages in right-to-left languages, the second column of cards
+  starts at the top beside the first instead of far below it.
+- The window switcher reads right to left in Arabic and the other
+  right-to-left languages.
+- Studio → Keyboard Shortcuts no longer offers an empty editor when the
+  compositor's config lists no shortcuts.
+- Studio and the shortcuts sheet write COSMIC and labwc as those projects do.
+- Studio → Displays no longer says that every display is off when the
+  compositor reports none to arrange, as in a nested session, and leaves out
+  the resolution of a display that has no choice of it.
+- The bar's processor and memory figures no longer touch their rings at 100%.
+- Studio's home page shows the theme, its mode and your compositor in the right
+  order in Arabic, Persian and Urdu.
+- In Studio, the reason a setting is locked wraps beside its switch instead
+  of pushing the switch over the edge of the card.
+- The panels run from right to left in Arabic, Persian and Urdu, down to every
+  row, button and arrow: Processes, Services, Containers, Crash reports, Ports,
+  Updates, Clipboard, Network, Bluetooth, Power, Resources, Prayer times, World
+  clock and some twenty more, the views of plugins you install, and the dock's
+  menus, app grid and app picker. The language list starts at the right too.
+  Versions, codes, logs, graphs and player buttons still read left to right.
+  The captions of their tiles are no longer cut at the bottom, and the longest
+  ones got shorter words in Arabic.
+- In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
+  to the English name before it, as in “Podman 6.2.1 · 0 running”. Values
+  keep their unit behind them, as in “4.5 kB/s” and “2.4 GHz”.
+- The bar's shortcuts menu shows its words in your theme's text colour. They
+  were black on a dark card, and its first entry had no icon.
+- Ages and dates in the panels, Feeds too, use one kind of digits and the day
+  and month names of your language, instead of “٤٢ د” beside “0:26” or “23 Dec” in Arabic.
+- Time runs from the right in Arabic, Persian and Urdu wherever its steps have
+  names: the days of Screen time, in its panel and on the desktop, the battery
+  history, and World clock's meeting planner with the day of every city under
+  it.
+- “+2” and “−6” keep their sign on the left in Arabic, Persian and Urdu, as in
+  World clock's time differences and “+3 more”. It stood behind the number.
+- The Screen time desktop widget names apps like its panel does: *GIMP*, not
+  *org.gimp.GIMP*.
+- Tailscale shows this device's address on a line of its own. It ran under the
+  *Disconnect* button.
+- A long folder or disk name no longer pushes a disk's usage and percentage
+  out of the System panel and its sidebar card: the name ends in “…” and the
+  figures stay whole. A long Tailscale exit node name stays inside its panel.
+- The buttons in Backups and App permissions, and *Refresh* in Home Assistant
+  and Phone Connect, are as wide as their words, instead of as wide as the
+  panel.
+- Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
+  place, instead of ending in “…”.
+- A dock icon's label steps aside while its stack or menu is open, so the first
+  file of a stack is no longer covered.
+- The color picker's details change with the language at once, and the mark on
+  its black contrast card is readable in the light theme too.
+- Text lined up at the right or in the middle reaches its edge in every row.
+  Rows that went on below stood a few pixels short of it.
+- The dot that marks the running compositor in Studio shows in the light
+  theme too.
 
 ### Under the hood
 

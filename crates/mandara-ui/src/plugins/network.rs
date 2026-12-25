@@ -369,7 +369,7 @@ fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, view: gpui::Entity
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .cursor_pointer()
@@ -478,7 +478,7 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
         .bg(oklab_gradient(HERO_ANGLE_DEG, bg_a, bg_b))
         .shadow(panel_fx::rim(palette))
         .px(px(HERO_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(HERO_GAP_PX))
         .child(glyph)
@@ -495,13 +495,13 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
                     el.child(
                         div()
                             .mt(px(RATES_TOP_PX))
-                            .flex()
+                            .row()
                             .gap(px(RATES_GAP_PX))
                             .font_features(tabular_nums())
                             .text_size(px(text::LABEL))
                             .text_color(palette.on_surface_variant.hsla())
-                            .child(div().flex().items_center().gap(px(RATE_ARROW_GAP_PX)).child(div().text_color(accent.hsla()).child("↓")).child(down))
-                            .child(div().flex().items_center().gap(px(RATE_ARROW_GAP_PX)).child(div().text_color(readable(palette.tertiary, palette).hsla()).child("↑")).child(up)),
+                            .child(div().row().items_center().gap(px(RATE_ARROW_GAP_PX)).child(div().text_color(accent.hsla()).child("↓")).child(down))
+                            .child(div().row().items_center().gap(px(RATE_ARROW_GAP_PX)).child(div().text_color(readable(palette.tertiary, palette).hsla()).child("↑")).child(up)),
                     )
                 }),
         )
@@ -518,7 +518,7 @@ fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> AnyElement {
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .cursor_pointer()
@@ -533,13 +533,13 @@ fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> AnyElement {
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(ap.ssid.clone()))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(ROW_DETAIL_GAP_PX))
                         .text_size(px(text::LABEL))
                         .text_color(palette.on_surface_variant.hsla())
                         .when(ap.secured, |el| el.child(icon("lock", LOCK_ICON_PX, palette.on_surface_variant)))
-                        .child(format!("{} · {}", if ap.secured { t("Secured") } else { t("Open network") }, band(ap))),
+                        .child(crate::bidi::paragraph(format!("{} · {}", if ap.secured { t("Secured") } else { t("Open network") }, band(ap)))),
                 ),
         )
         .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
@@ -574,7 +574,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
         size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + HERO_H + vpn_block + list_block)));
         let accent = readable(palette.primary, palette);
         let controls = div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(CONTROLS_GAP_PX))
             .when(state.wifi_enabled, |el| el.child(icon_button("net-scan", "refresh", SCAN_BUTTON_PX, palette.on_surface_variant, None, |_, cx| send(cx, NetworkCommand::Scan))))

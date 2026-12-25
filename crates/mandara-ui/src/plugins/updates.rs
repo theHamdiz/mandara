@@ -50,6 +50,7 @@ use super::panel_fx::{
     PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
     glow, header, partner, readable, redraw_in,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -139,8 +140,8 @@ const OLD_VERSION_ALPHA: f32 = 0.85;
 const ARROW_ICON_PX: f32 = 11.0;
 /// Package rows: inset past the guide line, right padding, guide inset
 /// from the row height and its alpha.
-const ROW_PAD_L_PX: f32 = 16.0;
-const ROW_PAD_R_PX: f32 = 10.0;
+const ROW_PAD_START_PX: f32 = 16.0;
+const ROW_PAD_END_PX: f32 = 10.0;
 const ROW_INNER_GAP_PX: f32 = 10.0;
 const GUIDE_INSET_PX: f32 = 12.0;
 const GUIDE_ALPHA: f32 = 0.09;
@@ -176,16 +177,16 @@ const NEWS_ICON_FILL_ALPHA: f32 = 0.14;
 const NEWS_ICON_PX: f32 = 15.0;
 const NEWS_LINK_ICON_PX: f32 = 13.0;
 /// Search field: left / right padding, radius, glyph, clear button.
-const SEARCH_PAD_L_PX: f32 = 12.0;
-const SEARCH_PAD_R_PX: f32 = 2.0;
+const SEARCH_PAD_START_PX: f32 = 12.0;
+const SEARCH_PAD_END_PX: f32 = 2.0;
 const SEARCH_RADIUS_PX: f32 = 12.0;
 const SEARCH_GAP_PX: f32 = 2.0;
 const SEARCH_ICON_PX: f32 = 14.0;
 const CLEAR_BUTTON_PX: f32 = 26.0;
 /// Toast: height, padding, shadow (alpha pair, blur, y), icon disc.
 const TOAST_H_PX: f32 = 36.0;
-const TOAST_PAD_L_PX: f32 = 6.0;
-const TOAST_PAD_R_PX: f32 = 14.0;
+const TOAST_PAD_START_PX: f32 = 6.0;
+const TOAST_PAD_END_PX: f32 = 14.0;
 const TOAST_SHADOW: (f32, f32) = (0.45, 0.14);
 const TOAST_SHADOW_BLUR_PX: f32 = 14.0;
 const TOAST_SHADOW_DY_PX: f32 = 4.0;
@@ -601,7 +602,7 @@ fn checked_label(ts: i64) -> String {
             let date = chrono::Local
                 .timestamp_opt(ts, 0)
                 .single()
-                .map(|d| d.format("%d %b").to_string())
+                .map(|d| crate::widgets::clock::localized(&d, "%d %b"))
                 .unwrap_or_default();
             tf("Checked {date}", &[("date", &date)])
         }
@@ -644,7 +645,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) 
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .bg(tint.with_alpha(alpha(BADGE_TINT, palette)).hsla())
         .font_features(tabular_nums())
@@ -881,7 +882,7 @@ fn update_button(
                 .hover(|s| s.opacity(BUTTON_HOVER_OPACITY))
         },
     )
-    .flex()
+    .row()
     .items_center()
     .gap(px(BUTTON_GAP_PX))
     .cursor_pointer()
@@ -904,9 +905,10 @@ fn update_button(
 fn version_cell(p: &Package, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let dim = palette.on_surface_variant;
+    // Old → new reads left to right in every language, like the numbers.
     let cell = div()
         .flex_none()
-        .flex()
+        .ltr_row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
         .font_features(tabular_nums())
@@ -930,7 +932,7 @@ fn version_cell(p: &Package, palette: &MandaraPalette) -> AnyElement {
     })
     .child(
         div()
-            .flex()
+            .ltr_row()
             .whitespace_nowrap()
             .child(
                 div()
@@ -955,10 +957,10 @@ fn package_row(index: usize, p: &Package, radius: f32, palette: &MandaraPalette)
         .id(ElementId::named_usize("upd-pkg", index))
         .h(px(ROW_H))
         .flex_none()
-        .pl(px(ROW_PAD_L_PX))
-        .pr(px(ROW_PAD_R_PX))
+        .pad_start(px(ROW_PAD_START_PX))
+        .pad_end(px(ROW_PAD_END_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .hover(move |s| s.bg(hover.hsla()))
@@ -975,7 +977,7 @@ fn package_row(index: usize, p: &Package, radius: f32, palette: &MandaraPalette)
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(
@@ -994,27 +996,6 @@ fn package_row(index: usize, p: &Package, radius: f32, palette: &MandaraPalette)
         .into_any_element()
 }
 
-fn chevron(expanded: bool, palette: &MandaraPalette) -> AnyElement {
-    div()
-        .size(px(CHEVRON_BOX_PX))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            gpui::svg()
-                .path("icons/chevron-right.svg")
-                .size(px(SMALL_ICON_PX))
-                .flex_none()
-                .text_color(palette.on_surface_variant.hsla())
-                .with_transformation(gpui::Transformation::rotate(gpui::radians(if expanded {
-                    std::f32::consts::FRAC_PI_2
-                } else {
-                    0.0
-                }))),
-        )
-        .into_any_element()
-}
 
 fn group_row(
     report: &SourceReport,
@@ -1054,7 +1035,7 @@ fn group_row(
         .flex_none()
         .px(px(GROUP_PAD_X_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .when(n > 0, |el| el.cursor_pointer())
@@ -1072,7 +1053,7 @@ fn group_row(
                     readable(lead_tint, palette).with_alpha(AVATAR_FILL.0),
                     readable(partner(lead_tint), palette).with_alpha(AVATAR_FILL.1),
                 ))
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .child(icon(
@@ -1090,7 +1071,7 @@ fn group_row(
                 .gap(px(LINE_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .child(
@@ -1106,7 +1087,7 @@ fn group_row(
                                 n.to_string()
                             };
                             el.child(badge(label, accent, palette))
-                                .child(chevron(expanded, palette))
+                                .child(crate::bidi::disclosure(expanded, CHEVRON_BOX_PX, SMALL_ICON_PX, palette.on_surface_variant))
                         }),
                 )
                 .child(
@@ -1206,7 +1187,7 @@ fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette, width: f32
         .justify_between()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(icon(source_icon(report.kind), TILE_ICON_PX, tint))
@@ -1220,7 +1201,7 @@ fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette, width: f32
         )
         .child(
             div()
-                .flex()
+                .row()
                 .items_end()
                 .gap(px(TILE_VALUE_GAP_PX))
                 .child(
@@ -1275,7 +1256,7 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
                 chrono::Local
                     .timestamp_opt(ts, 0)
                     .single()
-                    .map(|d| d.format("%d %b %Y").to_string())
+                    .map(|d| crate::widgets::clock::localized(&d, "%d %b %Y"))
                     .unwrap_or_default()
             });
             (
@@ -1298,7 +1279,7 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
         .rounded(px(radius))
         .h(px(NEWS_H))
         .px(px(NEWS_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(NEWS_GAP_PX))
         .when(link.is_some(), |el| {
@@ -1310,7 +1291,7 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
                 .flex_none()
                 .rounded(px(crate::style::radius(NEWS_ICON_RADIUS_PX)))
                 .bg(accent.with_alpha(NEWS_ICON_FILL_ALPHA).hsla())
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .child(icon("bell", NEWS_ICON_PX, accent)),
@@ -1396,7 +1377,7 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
                 .when(!checking, |el| el.hover(move |s| s.bg(hover.hsla())))
         },
     )
-    .flex()
+    .row()
     .items_center()
     .gap(px(CHECK_GAP_PX))
     .text_size(px(BUTTON_TEXT_PX))
@@ -1429,9 +1410,9 @@ fn search_box(
         .flex_1()
         .min_w(px(0.0))
         .h(px(CONTROLS_H))
-        .pl(px(SEARCH_PAD_L_PX))
-        .pr(px(SEARCH_PAD_R_PX))
-        .flex()
+        .pad_start(px(SEARCH_PAD_START_PX))
+        .pad_end(px(SEARCH_PAD_END_PX))
+        .row()
         .items_center()
         .gap(px(SEARCH_GAP_PX))
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
@@ -1466,14 +1447,14 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
         .left(px(PAD))
         .right(px(PAD))
         .bottom(px(PAD))
-        .flex()
+        .row()
         .justify_center()
         .child(
             div()
                 .max_w(px(PANEL_W - PAD * TOAST_SIDE_PADS))
                 .h(px(TOAST_H_PX))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_START_PX))
+                .pad_end(px(TOAST_PAD_END_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(
@@ -1482,7 +1463,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                     0.0,
                     TOAST_SHADOW_DY_PX,
                 )])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(TOAST_GAP_PX))
                 .child(
@@ -1491,7 +1472,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                         .flex_none()
                         .rounded_full()
                         .bg(tint.with_alpha(TOAST_ICON_FILL_ALPHA).hsla())
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .child(icon(
@@ -1721,7 +1702,7 @@ impl View {
             .iter()
             .map(|&count| {
                 div()
-                    .flex()
+                    .row()
                     .justify_center()
                     .gap(px(TILE_GAP))
                     .children(
@@ -1842,7 +1823,7 @@ impl View {
         let all = all_action(&kinds, &cargo_packages, helper, system, true);
         let controls = div()
             .h(px(CONTROLS_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .when(total > SEARCH_MIN, |el| {

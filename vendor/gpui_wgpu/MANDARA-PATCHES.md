@@ -131,6 +131,13 @@ Arabic. Which face that is depends on the machine.
   ﷺ in another face, the comma of "ﷺ،" came out before the sign. A word is
   looked through once: every letter is asked for once per face in the word,
   however many spans it has.
+* `order_right_to_left_glyphs` puts the glyphs of every right-to-left run
+  into reading order after the layout. A word whose runs ask for different
+  fonts, such as a bold name between brackets, can't be one span, so its
+  parts still came out in typing order. Runs already in order cost one
+  comparison per glyph and no allocation.
+  `a_word_that_is_partly_bold_reads_in_order` in `mandara-ui/src/fonts.rs`
+  checks it.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the

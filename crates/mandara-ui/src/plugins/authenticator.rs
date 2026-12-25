@@ -24,6 +24,7 @@ use serde_json::json;
 use super::extras::{CONTROL_H, Flash, caption, monogram, name_color, search_box, toast};
 use super::fn_view;
 use super::panel_fx::{Cached, HEADER_H, PanelShape, ViewSet, WASH_SOFT, chip, empty_state, glass_card, header, pill_button, readable, redraw_in};
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
 use crate::kit::{icon_button, reveal, text};
@@ -279,7 +280,7 @@ fn status_view(status: &AuthStatus, flash: &Flash, palette: &MandaraPalette) -> 
             .flex_col()
             .items_center()
             .child(empty_state(icon_name, title, hint, EMPTY_H - STATUS_ACTION_H, palette))
-            .when_some(action, |el, a| el.child(div().h(px(STATUS_ACTION_H)).flex().items_center().child(a)))
+            .when_some(action, |el, a| el.child(div().h(px(STATUS_ACTION_H)).row().items_center().child(a)))
             .into_any_element(),
     )
 }
@@ -362,7 +363,7 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::concentric(radius, ROW_RADIUS_INSET_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_X_PX))
         .cursor_pointer()
@@ -376,7 +377,7 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
                 .flex_col()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(TITLE_GAP_PX))
                         .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
@@ -426,11 +427,11 @@ fn add_card(uri: &Entity<TextField>, flash: &Flash, palette: &MandaraPalette, ra
         .flex()
         .flex_col()
         .gap(px(ADD_GAP_PX))
-        .child(div().flex().items_center().gap(px(ADD_TITLE_GAP_PX)).child(icon("plus", ADD_ICON_PX, accent)).child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(t("Add an account"))).child(div().flex_1()).child(caption(t("Ctrl+V pastes"), palette)))
+        .child(div().row().items_center().gap(px(ADD_TITLE_GAP_PX)).child(icon("plus", ADD_ICON_PX, accent)).child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(t("Add an account"))).child(div().flex_1()).child(caption(t("Ctrl+V pastes"), palette)))
         .child(div().h(px(CONTROL_H)).child(uri.clone()))
         .child(
             div()
-                .flex()
+                .row()
                 .gap(px(ADD_BUTTONS_GAP_PX))
                 .child(pill_button("auth-add", Some("check"), t("Add link"), accent, palette, move |_, cx| {
                     let text = field.read(cx).value.clone();
@@ -551,7 +552,7 @@ impl View {
             col = col.child(div().h(px(GAP))).child(reveal(p, 1, add_card(&uri, &self.flash, palette, radius)));
         }
         if show_search {
-            col = col.child(div().h(px(GAP))).child(reveal(p, 2, div().flex().child(search_box("auth-search-clear", &search, &query, palette, cx))));
+            col = col.child(div().h(px(GAP))).child(reveal(p, 2, div().row().child(search_box("auth-search-clear", &search, &query, palette, cx))));
         }
         let body: AnyElement = if let Some(s) = status_view(&state.status, &self.flash, palette) {
             s

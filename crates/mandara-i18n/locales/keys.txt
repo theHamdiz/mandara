@@ -10,6 +10,7 @@
 %A, %-d %B %Y
 %B %Y
 %a %-d %b
+%b %-d
 %d/%m
 (stored by NetworkManager)
 +{count} more
@@ -54,6 +55,8 @@
 1 hadith
 1 hour
 1 khatm completed
+1 line
+1 line · {errors} on stderr
 1 match
 1 more in collections that aren't downloaded
 1 notification
@@ -66,6 +69,8 @@
 1 read
 1 session
 1 setting · changes apply live
+1 shortcut
+1 shortcut · Mandara and {compositor}
 1 star
 1 surah
 1 thing to look at
@@ -74,6 +79,7 @@
 1 update
 1 verse
 1 when left out: another at random; negative: that many back through what was shown
+1 window
 100% CPU
 100% GPU
 100% Rust
@@ -1191,7 +1197,6 @@ Browse apps and libraries built with GPUI, in Studio and the launcher
 Browse available app templates; pass refresh to update the catalog
 Browse in the picker
 Browse settings
-Browse the coming days' times
 Browse the marketplace
 Browser
 Browser CSS exceeds the nesting limit
@@ -1534,7 +1539,7 @@ Choose at most 32 source folders, using absolute paths.
 Choose between 1 and {max} reminders a day
 Choose displays
 Choose it again to make it your wallpaper.
-Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
+Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
 Choose shared, sockets, devices or filesystems.
@@ -1629,7 +1634,6 @@ Clipboard history (images)
 Clipboard history sorted by kind, with collections
 Clipboard history, newest first, with each entry's kind and collections
 Clipboard in plain searches
-Clipboard only
 Clipboard prefix
 Clock
 Clock color
@@ -2464,11 +2468,11 @@ Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or
 Drift in on a slant
 Drift: a soft, eased glide
 DriftWM has no bookmark for this place
-DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.
+DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.
 DriftWM reported an error: {error}
 DriftWM sent a reply Mandara couldn't read
 DriftWM settings stay in ~/.config/driftwm/config.toml
-DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there.
+DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.
 Drive
 Drive {n}
 Drives
@@ -3024,8 +3028,10 @@ Focus and close windows
 Focus and cycle its windows, or minimize and restore
 Focus follows the pointer
 Focus next window
+Focus previous window
 Focus running window
 Focus session {count} done
+Focus the parent container
 Focus the running window, or always start another instance. Shift+Enter or Ctrl+Enter always launches; desktop actions always launch
 Focus timer
 Focus timer with breaks and session tracking
@@ -3034,7 +3040,6 @@ Focused app
 Focused display
 Focused opacity
 Focused tile size
-Focused window
 Focused window opacity
 Focused window title
 Focused workspace dim
@@ -3090,7 +3095,7 @@ Fontconfig was restored to its previous state, though restoring other desktop ta
 Fonts and text sizes everywhere
 For Liquid glass
 For developers
-For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it
+For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
@@ -3789,6 +3794,7 @@ Improved
 In Mandara
 In Mandara: progress in the panel and Mandara's password dialog. In a terminal: the update command opens there
 In a terminal
+In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
 In the background
@@ -4029,6 +4035,20 @@ Jannah
 Jannah quote
 Jannah verse
 Japanese proverb
+Jay also starts these programs, and Mandara already does their work. Remove their entries from ~/.config/jay/config.toml:
+Jay can't be asked to reload. Use its own reload shortcut.
+Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run “mandara setup --compositor jay” for the lines to add.
+Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols. It changes nothing there but Jay's colours, and only after you turn on Jay in App themes. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.
+Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:
+Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara to the clients list in ~/.config/jay/config.toml:
+Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Remove your clients setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]:
+Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it.
+Jay settings stay in ~/.config/jay/config.toml
+Jay settings stay in ~/.config/jay/config.toml. Mandara changes nothing there but Jay's colours, and only after you turn on Jay in App themes. It checks a private copy in a hidden Jay, without the programs it starts.
+Jay shows a bar of its own. To see only Mandara's, replace your show-bar line in ~/.config/jay/config.toml with this:
+Jay shows a bar of its own. To see only Mandara's, set this near the top of ~/.config/jay/config.toml, before the first [section]:
+Jay turns displays off itself: set “idle” in ~/.config/jay/config.toml
+Jay's rule for Mandara leaves out: {capabilities}
 Jazz
 Job {id} has no file left to move to the Trash
 Johann Wolfgang von Goethe
@@ -4203,6 +4223,7 @@ Larger screens are scaled down to fit; smaller ones keep their size
 Largest
 Largest image
 Largest text
+Last line
 Last quarter
 Last reminder
 Last signed in on {date}
@@ -4657,8 +4678,11 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
+Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.
+Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml.
 Mandara can't play {name}: {reason}
 Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
+Mandara can't read ~/.config/jay/config.toml, so it can't say which lines are missing. Fix this first, then run this command again:
 Mandara can't run this update here ({command})
 Mandara can't set this on Sway
 Mandara can't set window animations on this compositor yet
@@ -4669,6 +4693,7 @@ Mandara can't update this distribution itself yet; use its own package manager
 Mandara command, e.g. launcher toggle
 Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again
 Mandara couldn't write where this app goes.
+Mandara doesn't change these shortcuts. Edit them in {file}.
 Mandara equalizer
 Mandara fonts
 Mandara handles idle
@@ -4705,7 +4730,7 @@ Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
 Mandara uses the skwir already installed ({path}) and doesn't install a second copy
 Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
-Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
+Mandara wrote “{key}”, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
 Mandara {version} has no language packs to download
 Mandara {version} has no published release (a development build?)
 Mandara {version} has no published release to download languages from
@@ -5449,6 +5474,7 @@ No shelf {id}; see `mandara msg stash list`
 No shell sounds over your music or video
 No shelves
 No shortcut matches “{query}”
+No shortcut runs Mandara yet
 No shortcuts found
 No shortcuts found in your compositor config.
 No shortcuts yet
@@ -5829,6 +5855,7 @@ Open
 Open About
 Open Config doctor
 Open Discover to pick some
+Open Jay's control center
 Open KeePassXC
 Open Mandara Studio from your application menu.
 Open Mandara Studio, optionally on a section
@@ -6204,6 +6231,11 @@ Pin, hide, rename or re-icon apps in the launcher
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
 Ping
 Pink noise
+Pinnacle has no window animations
+Pinnacle settings stay in your own config program in ~/.config/pinnacle
+Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara.
+Pinnacle's settings are your own program in ~/.config/pinnacle. Mandara reads which program pinnacle.toml starts, never runs it, and writes nothing there.
+Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs.
 Pinned
 Pinned & hidden apps
 Pinned apps
@@ -6952,7 +6984,8 @@ Resumed {count} containers
 Resumed {name}
 Resuming…
 Retire
-Retired {n} line(s) — backup in {dir} (undo: mandara setup --restore latest)
+Retired 1 line — backup in {dir} (undo: mandara setup --restore latest)
+Retired {n} lines — backup in {dir} (undo: mandara setup --restore latest)
 Retrieved in {time} ms
 Retro groove, dark and light.
 Retry
@@ -7101,6 +7134,8 @@ Run with sh -c when the action is Command
 Run your own commands when things happen: lock, sleep, wallpaper, Wi-Fi, battery and more
 Run {command}
 Run {program}
+Run “mandara setup --compositor jay” for the lines that start Mandara with Jay
+Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle
 Running
 Running apps
 Running apps count only windows on the dock's own display
@@ -7408,7 +7443,6 @@ Select a region to capture
 Select a screen region with a QR code and add the account it holds
 Select a shortcut to edit its values.
 Select all
-Select an area
 Select area
 Selected
 Selected on open
@@ -7585,6 +7619,7 @@ Shortcuts cheatsheet
 Shortcuts menu
 Shortcuts restored.
 Shortcuts saved.
+Shortcuts you give Mandara in Plasma's System Settings can't be listed here. Look for them there, and add one with a Mandara command such as “mandara msg launcher toggle”.
 Show
 Show / hide desktop widgets
 Show All Windows
@@ -7631,6 +7666,7 @@ Show on the login screen
 Show on-screen displays
 Show one list (or all) in the card and panel
 Show one topic (or all) in the card and panel
+Show one window or all of them
 Show only this tag / focus this workspace
 Show or hide every desktop widget at once (none is switched off)
 Show or hide one side bar
@@ -7886,6 +7922,8 @@ Speed test size
 Spinner
 Splash
 Split horizontally
+Split side by side
+Split top and bottom
 Split toward the pointer
 Split vertically
 Split-flap clock
@@ -8135,9 +8173,11 @@ Switch on the Prayer times plugin to see today's times
 Switch on the Screen time plugin to record your day
 Switch the interface language instantly
 Switch the login screen to {name}?
+Switch the split direction
 Switch to
 Switch to a saved profile
 Switch to a theme preset (OKLCH crossfade)
+Switch to console {n}
 Switch to dark mode
 Switch to generation {n} now?
 Switch to it
@@ -8529,6 +8569,7 @@ The compositor has too many shortcuts to edit at once.
 The compositor rejected the theme; previous settings were kept.
 The compositor rejected these shortcuts.
 The compositor rejected this display configuration
+The compositor reports no displays to arrange, as when it runs in a window of another desktop.
 The compositor shortcuts changed while they were being checked. Refresh the list and try again.
 The compositor's configuration path is missing.
 The compositor's environment is too large to inspect.
@@ -8605,6 +8646,7 @@ The equalizer stopped; starting it again
 The feed address
 The feed belongs to another address
 The feed server returned no content
+The file begins with an invisible byte-order mark, so Jay misreads its first line. Save the file as UTF-8 without a byte-order mark.
 The file chooser failed: {error}
 The file is larger than this location allows.
 The files were restored, but the compositor could not reload them: {error}
@@ -9033,6 +9075,7 @@ This compositor manages shortcuts in its own settings.
 This computer
 This computer installs software with {manager}, which can't install it.
 This computer runs on mains power
+This config starts programs in a way Mandara can't leave out, so it wasn't checked.
 This configuration is read-only. Edit its source or create a writable user override.
 This container hasn't written anything to stdout or stderr
 This database uses a hardware key (YubiKey challenge-response), which Mandara can't pass to KeePassXC. Unlock it in KeePassXC's window.
@@ -9199,6 +9242,11 @@ To live is so startling, it leaves but little room for other occupations.
 To start Mandara with Aqueous, add {command} to Aqueous's own startup settings.
 To start Mandara with COSMIC, add {command} in COSMIC Settings → Applications → Startup applications.
 To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml.
+To start Mandara with Jay, add this at the end of ~/.config/jay/config.toml:
+To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:
+To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:
+To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
+To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To use bitter words, when kind words are at hand, is like picking unripe fruit when the ripe fruit is there.
 To-do
@@ -10158,6 +10206,7 @@ You copy a new plugin.wasm, plugin.toml or translation into the folder
 You could not step twice into the same river.
 You declare [[settings]] in plugin.toml
 You give but little when you give of your possessions. It is when you give of yourself that you truly give.
+You have no Jay config yet, and a new one replaces all of Jay's defaults. Run “jay config init” first, then this command again.
 You have the most stations Mandara keeps; remove one first
 You have {version}
 You made 2048!
@@ -10262,6 +10311,7 @@ Your session starts these (systemd's xdg-autostart).
 Your session's units
 Your settings couldn't be saved
 Your shell at a glance
+Your shortcuts are in System Settings
 Your sound theme
 Your status (empty: Online / Do not disturb)
 Your subscriptions with their folders and unread counts
@@ -10288,8 +10338,6 @@ Zoom
 `{action}` ends the session; repeat as `session do {action} confirm`
 `{command}` failed
 `{command}` hit an internal error (logged); the shell kept running
-`{key}` still works, but {compositor} has deprecated it and a future version may drop it.
-`{key}` worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.
 a .mandara-look.toml file
 a .toml preset file
 a Mandara or icon-theme icon name
@@ -10985,12 +11033,12 @@ your default
 {command} failed ({status})
 {compositor} (installed)
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
-{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or `=`), so it may skip everything after it.
-{compositor} doesn't know `{key}`. It may be misspelled, or it was renamed or removed in a newer version.
+{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
+{compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
 {compositor} has no config file here yet.
 {compositor} isn't installed here, so its config can't be checked.
 {compositor} keeps its own settings
-{compositor} knows `{key}`, but not the value it is given here.
+{compositor} knows “{key}”, but not the value it is given here.
 {compositor} only
 {compositor} reported a problem here.
 {compositor} reports a problem in your config
@@ -11058,7 +11106,6 @@ your default
 {count} selected
 {count} sessions
 {count} settings on the {page} page
-{count} shortcuts
 {count} staged
 {count} stars
 {count} stopped containers — show All to start one
@@ -11222,6 +11269,7 @@ your default
 {n} found
 {n} from radio-browser.info
 {n} good steps this week
+{n} h
 {n} hadith
 {n} items
 {n} items · right-click copies
@@ -11230,6 +11278,7 @@ your default
 {n} kbit/s
 {n} khatms completed
 {n} lines
+{n} m
 {n} matches
 {n} min
 {n} more in collections that aren't downloaded
@@ -11327,6 +11376,7 @@ your default
 {plugin} can't run on this system: {reason}
 {plugin} failed to start
 {plugin} has no panel
+{plugin} has no panel. Run “mandara msg {command}” instead.
 {plugin} is not floating
 {plugin} is off. Turn it on in Studio → Plugins or with `mandara msg plugins enable {id}`
 {plugin} is off: its settings wait until it is on again
@@ -11377,7 +11427,6 @@ your default
 {system} keeps its system image read-only, and the next system update removes packages added to it, so Mandara installs only into your home folder. Not available here: {packages}
 {system} replaces its system files with every update, so the admin helper and Mandara Login are skipped; Studio's administrator actions stay unavailable.
 {taken} taken
-{taken} taken · {skipped} skipped
 {target} has no valid host
 {target} has no valid port
 {target} isn't a valid URL
@@ -11444,9 +11493,12 @@ your default
 “Add a task” row
 “Clear all” asks once more
 “Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.
+“run” must list your config program and its arguments, like ["cargo", "run"].
 “{change}” would use an edge where Stash catches drags. Which one keeps the edge?
 “{code}” isn't a currency code
 “{id}” is a built-in plugin id, and built-ins can't be overridden: rename it
+“{key}” still works, but {compositor} has deprecated it and a future version may drop it.
+“{key}” worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.
 “{name}” is not a valid container name
 “{name}” isn't a theme folder name Mandara installs
 “{prefix}” GPUI Universe

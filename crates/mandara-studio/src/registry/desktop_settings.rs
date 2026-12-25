@@ -249,7 +249,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(DateTime, tk("Calendar"), "/datetime/weekend", tk("Weekend"), tk("Days the calendar sets apart; automatic picks Friday and Saturday for a Saturday-first week or an Arabic interface"), Choice(WEEKEND)),
         s(DateTime, tk("Calendar"), "/datetime/hijri_dates", tk("Hijri dates in the clock panel"), tk("Islamic day numbers under each day and the Hijri month in the clock panel's calendar (Prayer times' adjustment applies)"), Toggle),
         s(DateTime, tk("Calendar"), "/datetime/eastern_numerals", tk("Eastern Arabic numerals in the clock panel"), tk("٠١٢٣ instead of 0123 in the clock panel and its calendar"), Toggle),
-        s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_numerals", tk("Digits"), tk("For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it"), Choice(DESKTOP_NUMERALS)),
+        s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_numerals", tk("Digits"), tk("For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it"), Choice(DESKTOP_NUMERALS)),
         s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_calendar", tk("Calendar"), tk("The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu"), Choice(DESKTOP_CALENDAR)),
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Show events"), tk("Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]"), Toggle),
         s(DateTime, tk("Calendar"), "/calendar/agenda_days", tk("Agenda length"), tk("Upcoming days listed under the month"), slider(1.0, 31.0, 1.0, " d")),

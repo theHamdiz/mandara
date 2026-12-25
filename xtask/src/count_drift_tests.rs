@@ -2,15 +2,16 @@
 //! compositors it supports. Those numbers drift whenever a plugin lands on
 //! one branch and the docs on another, so they are checked here against the
 //! sources of truth: the plugin artwork catalog plus built-ins that use app
-//! icons, and the eleven compositor drivers.
+//! icons, and the thirteen compositor drivers.
 //!
 //! The website (`index.html`) has its own check in `pages_tests`.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC and DriftWM.
-const COMPOSITORS: usize = 11;
+/// MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc,
+/// COSMIC, DriftWM, Jay and Pinnacle.
+const COMPOSITORS: usize = 13;
 
 /// Taskbar draws the pinned and running applications' icons. It has no
 /// standalone artwork entry in the embedded plugin-art catalog.
@@ -42,6 +43,7 @@ const NUMBER_WORDS: &[(&str, usize)] = &[
     ("ten", 10),
     ("eleven", 11),
     ("twelve", 12),
+    ("thirteen", 13),
     ("eighteen", 18),
     ("nineteen", 19),
     ("twenty", 20),

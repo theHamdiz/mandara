@@ -25,6 +25,7 @@ pub use edit::{PreparedEdit, UndoEdit, prepare};
 pub use encoding::Encoding;
 pub use formats::aqueous::normalized as aqueous_chord;
 pub(crate) use formats::hyprland_lua;
+pub(crate) use formats::jay::actions as jay_actions;
 pub use formats::labwc_keyboard;
 pub use kwin_settings::same_settings as kwin_same_settings;
 pub use kwin_settings::same_shortcut_settings as kwin_same_shortcut_settings;

@@ -602,13 +602,13 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
             div()
                 .flex()
                 .flex_col()
-                .map(|el| if txt.key.lang.is_rtl() { el.items_start() } else { el.items_end() })
+                .cross_end()
                 .flex_none()
                 .child(
                     // Laid out right-to-left by hand (day · month · year) so
                     // mixed Arabic words and digits never depend on bidi.
                     div()
-                        .flex()
+                        .ltr_row()
                         .items_center()
                         .gap(px(HIJRI_GAP_PX))
                         .when(txt.key.lang.is_rtl(), |el| el.font_family(arabic))
@@ -806,7 +806,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                                 .px(px(BADGE_PAD_PX))
                                 .rounded_full()
                                 .bg(accent.with_alpha(BADGE_ALPHA).hsla())
-                                .flex()
+                                .row()
                                 .items_center()
                                 .text_size(px(BADGE_TEXT_PX))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -913,7 +913,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             });
             // The browsed day's date.
             let away = (offset != 0).then(|| SharedString::from(plugin_lang::date(date, tk("%a %-d %b"))));
-            plugin_lang::peek_bar("prayer-day", offset, t("Browse the coming days' times").into(), away, tk("Back to today"), (tk("Previous day"), tk("Next day")), readable(palette.primary, palette), palette, step)
+            plugin_lang::peek_bar("prayer-day", offset, t("Today").into(), away, tk("Back to today"), (tk("Previous day"), tk("Next day")), readable(palette.primary, palette), palette, step)
         };
         let adhan_row = adhan::row(palette, cx);
         let height = PANEL_H + if adhan_row.is_some() { ADHAN_ROW_H + GAP } else { 0.0 };

@@ -1846,7 +1846,8 @@ impl Render for DockView {
         let removing = self.drag.as_ref().filter(|d| d.active && d.remove).map(|d| d.key.clone());
         // `dock.tooltip_delay_ms`: the label waits for the pointer to rest
         // (one wake-up, no frames meanwhile); once up, it follows the
-        // pointer from icon to icon at once.
+        // pointer from icon to icon at once. An open popover (a stack, a
+        // menu) sits where the label would, so it waits until that closes.
         let delay = Duration::from_millis(cfg.tooltip_delay_ms);
         let rested = self.hover_since.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
         let tip_ready = delay.is_zero() || rested >= delay;
@@ -1863,7 +1864,7 @@ impl Render for DockView {
             }));
         }
         let cfg = &self.cfg;
-        let tip_key = removing.clone().or_else(|| self.hovered.clone().filter(|_| dragging.is_none() && shown > 0.5 && cfg.tooltips && tip_ready));
+        let tip_key = removing.clone().or_else(|| self.hovered.clone().filter(|_| dragging.is_none() && !self.reveal.pinned && shown > 0.5 && cfg.tooltips && tip_ready));
         if let Some(h) = tip_key
             && let Some((_, r)) = rects.iter().find(|(k, _)| *k == h)
             && let Some(item) = list.iter().find(|i| i.key == h)

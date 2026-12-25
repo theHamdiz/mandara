@@ -598,7 +598,7 @@ impl StudioView {
         };
         let theme = mandara_core::theme_entity(cx).read(cx).target().name.clone();
         let mode = if cfg.theme.mode.is_dark() { t("Dark") } else { t("Light") };
-        let compositor = mandara_compositor::detected().map(|k| format!("{k:?}")).unwrap_or_else(|| t("no compositor detected").into());
+        let compositor = mandara_compositor::detected().map(|k| k.target().name().to_string()).unwrap_or_else(|| t("no compositor detected").into());
         // Legible text on the reading-start side, the wallpaper showing
         // through towards the end.
         let wash = mandara_core::oklab_gradient(if rtl { HERO_WASH_RTL_DEG } else { HERO_WASH_DEG }, p.surface_base.with_alpha(ALPHA_88), p.primary.with_alpha(ALPHA_15));
@@ -623,7 +623,7 @@ impl StudioView {
                     .gap(px(SPACE_6_PX))
                     .child(div().text_size(px(TEXT_13_PX)).font_weight(NAV_STRONG).text_color(p.primary.hsla()).child(mandara_ui::widgets::clock::long_date(&now)))
                     .child(div().font_family(fonts.display.clone()).text_size(px(HERO_GREETING_PX)).font_weight(FontWeight::SEMIBOLD).child(greeting))
-                    .child(div().text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(format!("{theme} · {}", tf("{mode} theme · {compositor}", &[("mode", &mode), ("compositor", &compositor)]))))
+                    .child(div().text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(desktop_line(&theme, mode, &compositor)))
                     .child(
                         div()
                             .pt(px(SPACE_14_PX))
@@ -659,7 +659,7 @@ impl StudioView {
             let history: Vec<f32> = monitor.shell.iter().skip(monitor.shell.len().saturating_sub(SPARK_BARS)).map(|u| u.cpu).collect();
             (monitor.latest(), history)
         };
-        let compositor = mandara_compositor::detected().map(|k| format!("{k:?}")).unwrap_or_else(|| t("no compositor detected").into());
+        let compositor = mandara_compositor::detected().map(|k| k.target().name().to_string()).unwrap_or_else(|| t("no compositor detected").into());
         let (on, total) = cx.try_global::<PluginRegistry>().map(|r| (r.manifests().filter(|m| r.is_enabled(&m.id, &cfg.plugins)).count(), r.manifests().count())).unwrap_or_default();
         let state = match usage {
             Some(_) => badge(t("Running"), p.success_emerald),
@@ -1016,6 +1016,13 @@ impl StudioView {
     }
 }
 
+/// "Mandara Corniche · Dark theme · Jay". A right-to-left line has to start
+/// at the theme too: the name is set apart, or its letters would turn the
+/// whole line round.
+fn desktop_line(theme: &str, mode: &str, compositor: &str) -> String {
+    format!("{} · {}", mandara_ui::bidi::ltr_isolate(theme), tf("{mode} theme · {compositor}", &[("mode", &mode), ("compositor", &compositor)]))
+}
+
 /// A Home widget card.
 fn widget(p: &MandaraPalette) -> gpui::Div {
     div().flex_1().clip_rounded().rounded(px(RADIUS_26_PX)).bg(p.surface_container.hsla()).p(px(WIDGET_PAD_PX)).row().flex_col().gap(px(SPACE_14_PX))
@@ -1115,6 +1122,14 @@ mod tests {
         assert!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher).is_some_and(|&n| n > 0));
         mandara_plugins::lifecycle::set_enabled(&mut cfg, mandara_ui::plugins::window_switcher::ID, "Window switcher", false, None).unwrap();
         assert_eq!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher), None);
+    }
+
+    #[test]
+    fn the_desktop_line_reads_from_the_theme_in_both_directions() {
+        use mandara_i18n::{with_language, Lang};
+        let line = || desktop_line("Mandara Corniche", t("Dark"), "Jay");
+        assert_eq!(with_language(Some(Lang::En), line), "Mandara Corniche · Dark theme · Jay");
+        assert_eq!(with_language(Some(Lang::Ar), line), "\u{2066}Mandara Corniche\u{2069} · الوضع: داكن · \u{200f}\u{200e}Jay");
     }
 
     fn page(plugin: &str, id: &str) -> StudioPage {

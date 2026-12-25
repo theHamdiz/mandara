@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Mandara treats MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic,
-        KWin, Aqueous, labwc and COSMIC as first-class. Use this form when the
+        KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle as first-class. Use this form when the
         bug or missing capability is clearly compositor-bound (tags vs
         workspaces, layer rules, generated config, IPC).
 
@@ -29,6 +29,9 @@ body:
         - Aqueous
         - labwc
         - COSMIC
+        - DriftWM
+        - Jay
+        - Pinnacle
         - Other / unsure
     validations:
       required: true

@@ -123,6 +123,10 @@ pub fn key_label(key: &str) -> String {
     if let Some(rest) = k.strip_prefix("xf86") {
         return title_case(rest);
     }
+    // A modifier pressed by itself, by its key's name (`Super_L`).
+    if let Some((_, label)) = k.strip_suffix("_l").or(k.strip_suffix("_r")).and_then(|side| MODS.iter().find(|(name, _)| *name == side || (*name == "ctrl" && side == "control"))) {
+        return t(label).to_string();
+    }
     if let Some(n) = k.strip_prefix("kp_") {
         return tf("Keypad {key}", &[("key", &key_label(n))]);
     }
@@ -188,11 +192,46 @@ impl Group {
 /// What a bind does, read from its config text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BindText {
-    /// The action as written, tidied (`spawn ghostty`, `focus-column-left`).
-    pub action: String,
+    /// The actions as written, tidied (`spawn ghostty`, `focus-column-left`),
+    /// one after the other: a `;` in one is its own.
+    pub actions: Vec<String>,
     /// The bind's own description (Hyprland `bindd`, Niri
     /// `hotkey-overlay-title`), when it has one.
     pub description: Option<String>,
+}
+
+impl BindText {
+    fn one(action: String, description: Option<String>) -> Self {
+        Self { actions: Some(action).filter(|action| !action.is_empty()).into_iter().collect(), description }
+    }
+
+    /// Everything the bind does, on one line.
+    pub fn action(&self) -> String {
+        self.actions.join("; ")
+    }
+}
+
+/// The parts of `text` between the characters `ends` names, quoted ones
+/// aside. `ends` also gets the part so far.
+fn split_unquoted(text: &str, ends: impl Fn(&str, char) -> bool) -> Vec<&str> {
+    let (mut parts, mut from) = (Vec::new(), 0);
+    let (mut quote, mut escaped) = (None::<char>, false);
+    for (at, c) in text.char_indices() {
+        if std::mem::take(&mut escaped) {
+            continue;
+        }
+        match quote {
+            _ if c == '\\' => escaped = true,
+            Some(open) => quote = (c != open).then_some(open),
+            None if ends(&text[from..at], c) => {
+                parts.push(&text[from..at]);
+                from = at + c.len_utf8();
+            }
+            None => quote = matches!(c, '"' | '\'').then_some(c),
+        }
+    }
+    parts.push(&text[from..]);
+    parts
 }
 
 /// Collapses whitespace runs to single spaces.
@@ -205,19 +244,24 @@ fn squash(s: &str) -> String {
 pub fn bind_text(target: Target, body: &str) -> BindText {
     let body = body.trim();
     match target {
-        Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift => {
-            BindText {
-                action: squash(body),
-                description: None,
-            }
+        Target::KWin
+        | Target::Aqueous
+        | Target::Labwc
+        | Target::Cosmic
+        | Target::Drift
+        | Target::Pinnacle => {
+            BindText::one(squash(body), None)
         }
         Target::Niri => niri_text(body),
+        // `alt-q = "quit"`, `alt-F1 = { type = "show-workspace", name = "1" }`.
+        Target::Jay => BindText {
+            actions: mandara_config::jay::bound_actions(body).unwrap_or_else(|| vec![squash(body)]),
+            description: None,
+        },
+        // `"mod+q" = "close"`.
         Target::Umbriel => {
             let value = body.split_once('=').map(|(_, v)| v.trim()).unwrap_or(body);
-            BindText {
-                action: squash(value.trim_matches(|c| c == '"' || c == '\'')),
-                description: None,
-            }
+            BindText::one(squash(value.trim_matches(|c| c == '"' || c == '\'')), None)
         }
         // `bindsym [--flags] Mod4+q kill`, or `Mod4+q kill` inside a
         // `bindsym { … }` block.
@@ -228,8 +272,12 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
                 .split_whitespace()
                 .skip_while(|w| w.starts_with("--"))
                 .skip(1);
+            let commands = words.collect::<Vec<_>>().join(" ");
+            // Sway takes several, after a `;` or `,`. A program's own comma
+            // stays with it.
+            let parts = split_unquoted(&commands, |so_far, c| c == ';' || (c == ',' && !is_spawn(&verb(so_far).0)));
             BindText {
-                action: words.collect::<Vec<_>>().join(" "),
+                actions: parts.into_iter().map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect(),
                 description: None,
             }
         }
@@ -249,18 +297,12 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
                     rest.next();
                 }
             }
-            BindText {
-                action: rest.skip(3).collect::<Vec<_>>().join(" "),
-                description: None,
-            }
+            BindText::one(rest.skip(3).collect::<Vec<_>>().join(" "), None)
         }
         Target::Hyprland if body.contains("hl.bind(") => lua_text(body),
         Target::Hyprland | Target::Mango => {
             let Some((keyword, value)) = body.split_once('=') else {
-                return BindText {
-                    action: squash(body),
-                    description: None,
-                };
+                return BindText::one(squash(body), None);
             };
             let keyword = keyword.trim();
             // Hyprland `bindd` / `binded` …: a description after the key.
@@ -280,8 +322,8 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
             } else {
                 (None, fields.get(2..).unwrap_or_default())
             };
-            BindText {
-                action: squash(
+            BindText::one(
+                squash(
                     &rest
                         .iter()
                         .filter(|s| !s.is_empty())
@@ -289,33 +331,30 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
                         .collect::<Vec<_>>()
                         .join(" "),
                 ),
-                description: description.filter(|d| !d.is_empty()),
-            }
+                description.filter(|d| !d.is_empty()),
+            )
         }
     }
 }
 
 /// `Mod+T hotkey-overlay-title="Open a terminal" { spawn "alacritty"; }`.
 fn niri_text(body: &str) -> BindText {
-    let head = body.split('{').next().unwrap_or_default();
+    let head = split_unquoted(body, |_, c| c == '{')[0];
     let description = head.find("hotkey-overlay-title=").and_then(|at| {
         let rest = head[at + "hotkey-overlay-title=".len()..]
             .trim_start()
             .strip_prefix('"')?;
         rest.find('"').map(|end| rest[..end].to_string())
     });
-    let inner = match (body.find('{'), body.rfind('}')) {
-        (Some(open), Some(close)) if close > open => &body[open + 1..close],
-        _ => "",
-    };
-    let action = inner
-        .split(';')
-        .map(|s| squash(s.trim()))
+    let inner = body.get(head.len() + 1..).unwrap_or_default();
+    let inner = split_unquoted(inner, |_, c| c == '}')[0];
+    let actions = split_unquoted(inner, |_, c| matches!(c, ';' | '\n'))
+        .into_iter()
+        .map(squash)
         .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("; ");
+        .collect();
     BindText {
-        action,
+        actions,
         description,
     }
 }
@@ -347,10 +386,7 @@ fn lua_text(body: &str) -> BindText {
     let action = start
         .map(|s| squash(args[s..end.max(s)].trim().trim_start_matches("hl.")))
         .unwrap_or_default();
-    BindText {
-        action,
-        description: None,
-    }
+    BindText::one(action, None)
 }
 
 /// The first word of an action, lowercased with `-` / `.` read as `_`,
@@ -401,6 +437,48 @@ const SYSTEM_PROGRAMS: &[&str] = &[
     "swaync_client",
 ];
 
+/// What a spawn / exec action runs, as it was written: only the quotes
+/// around the whole of it, those of Niri's list of words and a `sh -c` go.
+fn command_line(action: &str) -> String {
+    let action = action.trim().trim_start_matches("hl.");
+    let rest = action.find(|c: char| c.is_whitespace() || c == '(').map_or("", |at| &action[at..]);
+    // `exec("kitty")`, but not the brackets of a shell's own.
+    let rest = match rest.strip_prefix('(') {
+        Some(call) => call.strip_suffix(')').unwrap_or(call),
+        None => rest,
+    }
+    .trim();
+    let listed = split_unquoted(rest, |_, c| c == ' ');
+    let line = if listed.len() > 1 && listed.iter().all(|word| unquoted(word).is_some()) {
+        listed.iter().filter_map(|word| unquoted(word)).collect::<Vec<_>>().join(" ")
+    } else {
+        unquoted(rest).unwrap_or(rest).to_string()
+    };
+    if !matches!(program(&line).as_str(), "sh" | "bash") {
+        return line;
+    }
+    let mut words = line.splitn(3, ' ').skip(1);
+    match (words.next(), words.next()) {
+        (Some(flag), Some(script)) if flag.starts_with('-') && !flag.starts_with("--") && flag.ends_with('c') => {
+            unquoted(script).unwrap_or(script).trim().to_string()
+        }
+        _ => line,
+    }
+}
+
+/// What is inside `text` when one pair of quotes holds all of it.
+fn unquoted(text: &str) -> Option<&str> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inside = text[1..].strip_suffix(quote)?;
+    let mut escaped = false;
+    let closed_before = inside.chars().any(|c| {
+        let ends = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends
+    });
+    (!closed_before && !escaped).then_some(inside)
+}
+
 /// The program a spawn / exec action runs (`spawn "sh" "-c" "…"` keeps `sh`).
 fn program(rest: &str) -> String {
     let first = rest
@@ -449,6 +527,12 @@ pub fn group_of(action: &str, chord: &str) -> Group {
     }
     if key.starts_with("xf86") || key == "print" {
         return Group::Media;
+    }
+    // Jay's names that read as another group's below.
+    match v.as_str() {
+        "open_control_center" | "switch_to_vt" => return Group::Media,
+        "toggle_mono" | "show_single" | "show_all" => return Group::Windows,
+        _ => {}
     }
     let has = |needles: &[&str]| needles.iter().any(|n| v.contains(n));
     if has(&[
@@ -604,15 +688,7 @@ pub fn describe(action: &str) -> Option<String> {
     };
     Some(match v.as_str() {
         _ if is_spawn(&v) => {
-            let name = rest.trim().trim_matches(|c| c == '"' || c == '\'');
-            let name = if program(name) == "sh" || program(name) == "bash" {
-                name.rsplit(['"', '\''])
-                    .find(|s| !s.trim().is_empty() && !s.contains("-c"))
-                    .unwrap_or(name)
-                    .trim()
-            } else {
-                name
-            };
+            let name = command_line(action);
             if name.is_empty() {
                 return None;
             }
@@ -622,11 +698,16 @@ pub fn describe(action: &str) -> Option<String> {
             t("Close window").to_string()
         }
         "quit" | "exit" => t("Quit the compositor").to_string(),
-        "reload_config" | "load_config_file" | "reload" => t("Reload the config").to_string(),
-        "togglefloating" | "toggle_window_floating" | "setfloating" | "toggle_float" => {
+        "reload_config" | "load_config_file" | "reload" | "reload_config_toml"
+        | "reload_config_so" => t("Reload the config").to_string(),
+        "togglefloating" | "toggle_window_floating" | "setfloating" | "toggle_float"
+        | "toggle_floating" => {
             t("Toggle floating").to_string()
         }
         "floating" if arg == "toggle" => t("Toggle floating").to_string(),
+        // Sway: `fullscreen disable`; Hyprland: 1 keeps the bar and gaps.
+        "fullscreen" if !matches!(rest.as_str(), "" | "toggle" | "0" | "1") => return None,
+        "fullscreen" if rest == "1" => t("Maximize").to_string(),
         "togglefullscreen"
         | "fullscreen"
         | "fullscreen_window"
@@ -649,17 +730,37 @@ pub fn describe(action: &str) -> Option<String> {
         "focusdir" | "movefocus" | "focus" if dir().is_some() => {
             tf("Focus {direction}", &[("direction", &dir()?)])
         }
+        "focus_left" | "focus_right" | "focus_up" | "focus_down" => {
+            tf("Focus {direction}", &[("direction", &suffix_dir(&v)?)])
+        }
+        "move_left" | "move_right" | "move_up" | "move_down" => {
+            tf("Move window {direction}", &[("direction", &suffix_dir(&v)?)])
+        }
         "exchange_client" | "swapwindow" | "movewindow" | "move"
             if sway_move.is_none() && dir().is_some() =>
         {
             tf("Move window {direction}", &[("direction", &dir()?)])
         }
-        "move" if sway_move.is_some() && !ws_name.is_empty() => tf(
+        "move" | "move_to_workspace"
+            if (sway_move.is_some() || v != "move") && !ws_name.is_empty() => tf(
             "Move window to {place} {n}",
             &[("place", &t("workspace")), ("n", &ws_name)],
         ),
-        "focusstack" | "cyclenext" => t("Focus next window").to_string(),
-        "workspace" if !ws_name.is_empty() => tf(
+        "focusstack" | "cyclenext" => match rest.as_str() {
+            "" | "next" => t("Focus next window").to_string(),
+            "prev" => t("Focus previous window").to_string(),
+            _ => return None,
+        },
+        "focus_next" => t("Focus next window").to_string(),
+        "focus_prev" => t("Focus previous window").to_string(),
+        "focus_parent" => t("Focus the parent container").to_string(),
+        "split_horizontal" => t("Split side by side").to_string(),
+        "split_vertical" => t("Split top and bottom").to_string(),
+        "toggle_split" => t("Switch the split direction").to_string(),
+        "toggle_mono" => t("Show one window or all of them").to_string(),
+        "open_control_center" => t("Open Jay's control center").to_string(),
+        "switch_to_vt" if !arg.is_empty() => tf("Switch to console {n}", &[("n", &arg)]),
+        "workspace" | "show_workspace" if !ws_name.is_empty() => tf(
             "Go to {place} {n}",
             &[("place", &t("workspace")), ("n", &ws_name)],
         ),
@@ -694,8 +795,11 @@ pub fn describe(action: &str) -> Option<String> {
         }
         "toggleview" if !arg.is_empty() => tf("Also show tag {n}", &[("n", &arg)]),
         "toggletag" if !arg.is_empty() => tf("Also put the window on tag {n}", &[("n", &arg)]),
-        "setlayout" | "switch_layout" | "layout" => t("Switch layout").to_string(),
-        "power_off_monitors" | "dpms" => t("Turn the screens off").to_string(),
+        // One layout by name (`layout tabbed`) is shown as written.
+        "layout" if arg == "toggle" => t("Switch layout").to_string(),
+        "switch_layout" if matches!(arg.as_str(), "" | "next") => t("Switch layout").to_string(),
+        "power_off_monitors" => t("Turn the screens off").to_string(),
+        "dpms" if rest == "off" => t("Turn the screens off").to_string(),
         "screenshot" | "screenshot_screen" | "screenshot_window" => {
             t("Take a screenshot").to_string()
         }
@@ -711,6 +815,13 @@ pub fn describe(action: &str) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// What a shortcut does in words: each of its actions described on its own,
+/// as written when there are no words for it.
+pub fn in_words<A: AsRef<str>>(actions: &[A]) -> String {
+    let each = actions.iter().map(AsRef::as_ref);
+    each.map(|action| describe(action).unwrap_or_else(|| action.to_owned())).collect::<Vec<_>>().join("; ")
 }
 
 /// A short name for a Mandara command a key runs (`panel toggle clipboard`
@@ -821,15 +932,12 @@ impl Entry {
 /// An entry for a user's bind (`body` from the config file).
 pub fn user_entry(target: Target, chord: &str, body: &str, source: String, line: usize) -> Entry {
     let text = bind_text(target, body);
-    let description = text
-        .description
-        .clone()
-        .or_else(|| describe(&text.action))
-        .unwrap_or_else(|| text.action.clone());
-    let group = group_of(&text.action, chord);
+    let action = text.action();
+    let description = text.description.unwrap_or_else(|| in_words(&text.actions));
+    let group = group_of(&action, chord);
     Entry::new(
         chord.to_string(),
-        text.action,
+        action,
         description,
         group,
         source,
@@ -837,19 +945,75 @@ pub fn user_entry(target: Target, chord: &str, body: &str, source: String, line:
     )
 }
 
-/// Groups `entries` in sheet order (each group's entries sorted by
-/// description), dropping empty groups.
-pub fn grouped(entries: &[Entry]) -> Vec<(Group, Vec<&Entry>)> {
+/// The binds in a compositor's own config that run a Mandara command
+/// (`mandara msg …`), in the words Mandara uses for its own shortcuts.
+pub fn mandara_binds(scan: &mandara_config::keybinds::Scan) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for source in &scan.sources {
+        for bind in &source.bindings {
+            // A key whose modifier only the compositor's config defines
+            // (DriftWM's `mod+space`) is shown as it is written.
+            let written = || bind.fields.iter().find(|field| field.label == "Shortcut").map(|field| field.value.to_lowercase());
+            let Some(chord) = bind.chord.clone().or_else(written).filter(|chord| !chord.is_empty()) else { continue };
+            let words = bind
+                .fields
+                .iter()
+                .filter(|field| matches!(field.label, "Action" | "Argument"))
+                .find_map(|field| mandara_words(&field.value));
+            let Some(words) = words else { continue };
+            let description = mandara_label(words).unwrap_or(words).to_string();
+            let action = format!("{MANDARA_MSG}{words}");
+            let group = group_of(&action, &chord);
+            entries.push(Entry::new(chord, action, description, group, source.file.display().to_string(), Some(bind.line)));
+        }
+    }
+    entries
+}
+
+const MANDARA_MSG: &str = "mandara msg ";
+
+/// The Mandara command in a command line, in whatever quotes or call the
+/// compositor's config wraps it.
+fn mandara_words(command: &str) -> Option<&str> {
+    let at = command.match_indices(MANDARA_MSG).map(|(at, _)| at).find(|at| {
+        // `/usr/bin/mandara`, not `mymandara`.
+        !command[..*at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    })?;
+    let words = &command[at + MANDARA_MSG.len()..];
+    let end = words.find(['"', '\'', ')', ';', '&', '|', '<', '>', '\n']).unwrap_or(words.len());
+    Some(words[..end].trim()).filter(|words| !words.is_empty())
+}
+
+/// `text` for sorting: lowercase, with numbers by value ("Go to workspace
+/// 2" before "Go to workspace 10").
+fn sort_key(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut key = String::with_capacity(lower.len() + NUMBER_WIDTH);
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        let digits = &rest[at..];
+        let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+        key.push_str(&rest[..at]);
+        key.extend(std::iter::repeat_n('0', NUMBER_WIDTH.saturating_sub(end)));
+        key.push_str(&digits[..end]);
+        rest = &digits[end..];
+    }
+    key.push_str(rest);
+    key
+}
+
+/// Digits a number is padded to in a [`sort_key`].
+const NUMBER_WIDTH: usize = 6;
+
+/// The places in `entries` of those matching `query`, by group in sheet
+/// order (each group's sorted by description), dropping empty groups.
+pub fn grouped(entries: &[Entry], query: &str) -> Vec<(Group, Vec<usize>)> {
+    let mut matching: Vec<usize> = (0..entries.len()).filter(|i| entries[*i].matches(query)).collect();
+    matching.sort_by_cached_key(|i| (sort_key(&entries[*i].description), entries[*i].chord.as_str()));
     Group::ALL
         .into_iter()
         .filter_map(|g| {
-            let mut list: Vec<&Entry> = entries.iter().filter(|e| e.group == g).collect();
-            list.sort_by(|a, b| {
-                a.description
-                    .to_lowercase()
-                    .cmp(&b.description.to_lowercase())
-                    .then_with(|| a.chord.cmp(&b.chord))
-            });
+            let list: Vec<usize> = matching.iter().copied().filter(|i| entries[*i].group == g).collect();
             (!list.is_empty()).then_some((g, list))
         })
         .collect()
@@ -858,6 +1022,63 @@ pub fn grouped(entries: &[Entry]) -> Vec<(Group, Vec<&Entry>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jays_default_shortcuts_read_as_words_in_their_group() {
+        for (body, description, group) in [
+            ("alt-h = \"focus-left\"", "Focus left", Group::Windows),
+            ("alt-shift-j = \"move-down\"", "Move window down", Group::Windows),
+            ("alt-d = \"split-horizontal\"", "Split side by side", Group::Windows),
+            ("alt-v = \"split-vertical\"", "Split top and bottom", Group::Windows),
+            ("alt-t = \"toggle-split\"", "Switch the split direction", Group::Windows),
+            ("alt-m = \"toggle-mono\"", "Show one window or all of them", Group::Windows),
+            ("alt-f = \"focus-parent\"", "Focus the parent container", Group::Windows),
+            ("alt-shift-f = \"toggle-floating\"", "Toggle floating", Group::Windows),
+            ("alt-c = \"open-control-center\"", "Open Jay's control center", Group::Media),
+            ("alt-shift-r = \"reload-config-toml\"", "Reload the config", Group::Media),
+            ("alt-p = { type = \"exec\", exec = \"bemenu-run\" }", "Run bemenu-run", Group::Apps),
+            ("ctrl-alt-F2 = { type = \"switch-to-vt\", num = 2 }", "Switch to console 2", Group::Media),
+            ("alt-F3 = { type = \"show-workspace\", name = \"3\" }", "Go to workspace 3", Group::Workspaces),
+            ("alt-shift-F3 = { type = \"move-to-workspace\", name = \"dev ops\" }", "Move window to workspace dev ops", Group::Workspaces),
+        ] {
+            let entry = user_entry(Target::Jay, "alt+x", body, String::new(), 1);
+            assert_eq!((entry.description.as_str(), entry.group), (description, group), "{body}");
+        }
+    }
+
+    /// Mandara binds nothing on the compositors that keep their own
+    /// settings: the sheet lists what the person bound there to a Mandara
+    /// command, read from the compositor's own file.
+    #[test]
+    fn a_persons_own_binds_that_run_mandara_are_found_in_every_native_format() {
+        let samples = [
+            (Target::Labwc, "<labwc_config><keyboard><keybind key='W-space'><action name='Execute' command='mandara msg launcher toggle'/></keybind><keybind key='W-q'><action name='Close'/></keybind><keybind key='W-n'><action name='Execute'><command>mandara msg notes add x &amp;&amp; foot</command></action></keybind></keyboard></labwc_config>", vec![("super+space", "Launcher", 1), ("super+n", "notes add x", 1)]),
+            (Target::Cosmic, "{\n (modifiers: [Super], key: \"space\"): Spawn(\"/usr/bin/mandara msg launcher toggle\"),\n (modifiers: [Super], key: \"q\"): Close,\n}\n", vec![("super+space", "Launcher", 2)]),
+            (Target::Drift, "[keybindings]\n\"mod+space\" = \"exec mandara msg launcher toggle\"\n\"mod+q\" = \"close-window\"\n", vec![("mod+space", "Launcher", 2)]),
+            (Target::Aqueous, "[keybinds.custom]\n\"Super+Space\" = \"spawn:mandara msg launcher toggle\"\n\"Super+M\" = \"spawn:mymandara msg x\"\n", vec![("super+space", "Launcher", 2)]),
+            (Target::KWin, "[kwin]\nWindow Close=Meta+Q,Alt+F4,Close\n", vec![]),
+        ];
+        for (target, text, wanted) in samples {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("config");
+            std::fs::write(&file, text).unwrap();
+            let scan = mandara_config::keybinds::scan_from(target, &file);
+            assert!(scan.errors.is_empty(), "{target:?}: {:?}", scan.errors);
+            let found = mandara_binds(&scan);
+            let seen: Vec<_> = found.iter().map(|e| (e.chord.as_str(), e.description.as_str(), e.line.unwrap())).collect();
+            assert_eq!(seen, wanted, "{target:?}");
+            assert!(found.iter().all(|e| e.source == file.display().to_string() && e.action.starts_with("mandara msg ")));
+        }
+    }
+
+    #[test]
+    fn numbered_shortcuts_are_listed_by_their_number() {
+        let entries: Vec<Entry> = ["10", "2", "1"]
+            .map(|n| user_entry(Target::Sway, "alt+x", &format!("bindsym Mod1+x workspace {n}"), String::new(), 1))
+            .into();
+        let sorted: Vec<&str> = grouped(&entries, "")[0].1.iter().map(|i| entries[*i].action.as_str()).collect();
+        assert_eq!(sorted, ["workspace 1", "workspace 2", "workspace 10"]);
+    }
 
     #[test]
     fn every_default_bind_has_a_short_name() {
@@ -889,6 +1110,8 @@ mod tests {
         assert_eq!(keycaps("super+mouse:272"), ["Super", "Left click"]);
         assert_eq!(keycaps("alt+f4"), ["Alt", "F4"]);
         assert_eq!(keycaps("super+prior"), ["Super", "PgUp"]);
+        assert_eq!(keycaps("super_l"), ["Super"]);
+        assert_eq!(keycaps("control_r"), ["Ctrl"]);
         assert_eq!(keycaps("ctrl+comma"), ["Ctrl", ","]);
         assert_eq!(keycaps("super+code:24"), ["Super", "Key 24"]);
         assert_eq!(keycaps("super+xf86launch1"), ["Super", "Launch1"]);
@@ -898,15 +1121,15 @@ mod tests {
     #[test]
     fn bind_text_reads_each_compositor() {
         assert_eq!(
-            bind_text(Target::Mango, "bind=SUPER,Return,spawn,ghostty").action,
+            bind_text(Target::Mango, "bind=SUPER,Return,spawn,ghostty").action(),
             "spawn ghostty"
         );
         assert_eq!(
-            bind_text(Target::Mango, "bind=SUPER,q,killclient,").action,
+            bind_text(Target::Mango, "bind=SUPER,q,killclient,").action(),
             "killclient"
         );
         assert_eq!(
-            bind_text(Target::Mango, "bind=SUPER,1,view,1").action,
+            bind_text(Target::Mango, "bind=SUPER,1,view,1").action(),
             "view 1"
         );
         let d = bind_text(
@@ -914,7 +1137,7 @@ mod tests {
             "bindd = SUPER, Q, Open a terminal, exec, kitty --single",
         );
         assert_eq!(
-            (d.action.as_str(), d.description.as_deref()),
+            (d.action().as_str(), d.description.as_deref()),
             ("exec kitty --single", Some("Open a terminal"))
         );
         assert_eq!(
@@ -922,7 +1145,7 @@ mod tests {
                 Target::Hyprland,
                 "bind = SUPER SHIFT, 2, movetoworkspace, 2"
             )
-            .action,
+            .action(),
             "movetoworkspace 2"
         );
         let n = bind_text(
@@ -930,11 +1153,11 @@ mod tests {
             "Mod+T hotkey-overlay-title=\"Open a Terminal\" { spawn \"alacritty\"; }",
         );
         assert_eq!(
-            (n.action.as_str(), n.description.as_deref()),
+            (n.action().as_str(), n.description.as_deref()),
             ("spawn \"alacritty\"", Some("Open a Terminal"))
         );
         assert_eq!(
-            bind_text(Target::Niri, "    Mod+Shift+E {\n        quit;\n    }").action,
+            bind_text(Target::Niri, "    Mod+Shift+E {\n        quit;\n    }").action(),
             "quit"
         );
         assert_eq!(
@@ -942,11 +1165,11 @@ mod tests {
                 Target::Hyprland,
                 "hl.bind(mod .. \" + Return\", hl.exec(\"kitty\"))"
             )
-            .action,
+            .action(),
             "exec(\"kitty\")"
         );
         assert_eq!(
-            bind_text(Target::Umbriel, "\"Mod+T\" = \"spawn foot\"").action,
+            bind_text(Target::Umbriel, "\"Mod+T\" = \"spawn foot\"").action(),
             "spawn foot"
         );
         assert_eq!(
@@ -954,11 +1177,11 @@ mod tests {
                 Target::Sway,
                 "bindsym --locked --no-warn $mod+Return exec foot -e btop"
             )
-            .action,
+            .action(),
             "exec foot -e btop"
         );
         assert_eq!(
-            bind_text(Target::Sway, "Mod4+Shift+q kill").action,
+            bind_text(Target::Sway, "Mod4+Shift+q kill").action(),
             "kill",
             "a line of a `bindsym {{ … }}` block"
         );
@@ -967,15 +1190,15 @@ mod tests {
                 Target::River,
                 "riverctl map -repeat normal Super+Shift Return spawn 'foot -e btop'"
             )
-            .action,
+            .action(),
             "spawn foot -e btop"
         );
         // `-layout` takes a value: both go, the action stays whole.
         assert_eq!(
-            bind_text(Target::River, "riverctl map -layout 1 normal Super Q close").action,
+            bind_text(Target::River, "riverctl map -layout 1 normal Super Q close").action(),
             "close"
         );
-        assert_eq!(bind_text(Target::River, "riverctl map -release -layout 0 normal Super H send-layout-cmd rivertile main-ratio -0.05").action, "send-layout-cmd rivertile main-ratio -0.05");
+        assert_eq!(bind_text(Target::River, "riverctl map -release -layout 0 normal Super H send-layout-cmd rivertile main-ratio -0.05").action(), "send-layout-cmd rivertile main-ratio -0.05");
         for (action, want) in [
             ("close", "Close window"),
             ("toggle-float", "Toggle floating"),
@@ -1011,6 +1234,64 @@ mod tests {
             ("reload", "Reload the config"),
         ] {
             assert_eq!(describe(action).as_deref(), Some(want), "sway `{action}`");
+        }
+    }
+
+    #[test]
+    fn an_argument_that_changes_the_meaning_is_never_dropped() {
+        for (action, want) in [
+            ("dpms off", Some("Turn the screens off")),
+            ("dpms on", None),
+            ("dpms toggle", None),
+            ("dpms", None),
+            ("dpms off eDP-1", None),
+            ("power-off-monitors", Some("Turn the screens off")),
+            ("power-on-monitors", None),
+            ("layout tabbed", None),
+            ("layout stacking", None),
+            ("layout splith", None),
+            ("layout toggle all", Some("Switch layout")),
+            ("setlayout tile", None),
+            ("switch_layout", Some("Switch layout")),
+            ("switch-layout \"next\"", Some("Switch layout")),
+            ("switch-layout \"prev\"", None),
+            ("fullscreen", Some("Toggle fullscreen")),
+            ("fullscreen toggle", Some("Toggle fullscreen")),
+            ("fullscreen 0", Some("Toggle fullscreen")),
+            ("fullscreen 1", Some("Maximize")),
+            ("fullscreen disable", None),
+            ("focusstack next", Some("Focus next window")),
+            ("focusstack prev", Some("Focus previous window")),
+            ("cyclenext", Some("Focus next window")),
+            ("cyclenext prev", Some("Focus previous window")),
+            ("cyclenext floating", None),
+        ] {
+            assert_eq!(describe(action).as_deref(), want, "`{action}`");
+        }
+    }
+
+    /// A command is a person's own text: its `;`, quotes and words stay.
+    #[test]
+    fn shell_commands_are_shown_as_written() {
+        for (target, body, want) in [
+            (Target::Sway, "bindsym Mod4+x exec 'grim; kill'", "Run grim; kill"),
+            (Target::Sway, "bindsym Mod4+x exec foot -T \"a; close\"", "Run foot -T \"a; close\""),
+            (Target::Sway, "bindsym Mod4+x exec sh -c 'notify-send \"hi\"; kill'", "Run notify-send \"hi\"; kill"),
+            (Target::Sway, "bindsym Mod4+x exec grim -g 1,2", "Run grim -g 1,2"),
+            (Target::Sway, "bindsym Mod4+x layout tabbed; dpms on, kill; exec foot", "layout tabbed; dpms on; Close window; Run foot"),
+            (Target::Sway, "bindsym Mod4+x workspace 3; focus left", "Go to workspace 3; Focus left"),
+            (Target::Niri, "Mod+X { spawn \"sh\" \"-c\" \"grim; quit\"; }", "Run grim; quit"),
+            (Target::Niri, "Mod+X { spawn \"foot\" \"-e\" \"vi\"; }", "Run foot -e vi"),
+            (Target::Niri, "Mod+X { spawn-sh \"echo {a}; quit\"; }", "Run echo {a}; quit"),
+            (Target::Niri, "Mod+X {\n    close-window\n    quit\n}", "Close window; Quit the compositor"),
+            (Target::Mango, "bind=SUPER,x,spawn_shell,(sleep 1; quit)", "Run (sleep 1; quit)"),
+            (Target::Hyprland, "bind = SUPER, X, exec, grim; close", "Run grim; close"),
+            (Target::River, "riverctl map normal Super X spawn 'grim; close'", "Run grim; close"),
+            (Target::Umbriel, "\"mod+x\" = \"spawn grim; close\"", "Run grim; close"),
+            (Target::Jay, "logo-x = { type = \"exec\", exec = { shell = \"grim; close\" } }", "Run grim; close"),
+            (Target::Jay, "logo-x = [\"close\", { type = \"exec\", exec = { shell = \"grim; close\" } }, \"focus-left\"]", "Close window; Run grim; close; Focus left"),
+        ] {
+            assert_eq!(user_entry(target, "super+x", body, String::new(), 1).description, want, "{body}");
         }
     }
 
@@ -1122,7 +1403,7 @@ mod tests {
         assert!(a.matches("ghostty") && a.matches("SUPER enter") && !a.matches("firefox"));
         assert!(b.matches("close win"));
         let entries = vec![a, b, c];
-        let groups: Vec<Group> = grouped(&entries).into_iter().map(|(g, _)| g).collect();
+        let groups: Vec<Group> = grouped(&entries, "").into_iter().map(|(g, _)| g).collect();
         assert_eq!(groups, [Group::Mandara, Group::Windows, Group::Apps]);
     }
 }

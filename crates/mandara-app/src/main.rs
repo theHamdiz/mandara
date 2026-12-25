@@ -138,8 +138,8 @@ enum Cmd {
         /// Also start Mandara with the compositor (from the drop-in).
         #[arg(long)]
         autostart: bool,
-        /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc or cosmic (default: the running one, else every
-        /// compositor that has a config file).
+        /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: the
+        /// running one, else every compositor that has a config file).
         #[arg(long)]
         compositor: Option<String>,
         /// Only report: the Config doctor's check of your compositor config

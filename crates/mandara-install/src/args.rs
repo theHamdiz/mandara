@@ -23,6 +23,8 @@ pub const COMPOSITORS: &[&str] = &[
     "cosmic-comp",
     "driftwm",
     "drift",
+    "jay",
+    "pinnacle",
 ];
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -56,12 +58,12 @@ pub struct InstallArgs {
     /// install it later).
     #[arg(long, help = mandara_i18n::t("Don't install skwir, Mandara's Files app (Studio → About can install it later)."))]
     pub no_skwir: bool,
-    /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected).
+    /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected).
     /// Missing compositors can be installed after asking. KWin requires an
     /// existing Plasma installation.
     #[arg(long, value_name = "NAME", value_parser = clap::builder::PossibleValuesParser::new(COMPOSITORS),
         help = mandara_i18n::t("Compositor (default: detected)"),
-        long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
+        long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
     pub compositor: Option<String>,
     /// GitHub repository releases and sources come from (default
     /// theHamdiz/mandara, or $MANDARA_REPO). $MANDARA_RELEASE_BASE=<url>
@@ -246,11 +248,10 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(help.contains("KWin requires an existing Plasma installation."));
-        for compositor in [
-            "mango", "niri", "hyprland", "umbriel", "sway", "river", "kwin", "aqueous", "labwc",
-            "cosmic",
-        ] {
-            assert!(help.contains(compositor));
+        let names: Vec<&str> = help.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        for compositor in crate::compositors::SUPPORTED {
+            assert!(names.contains(&compositor.id), "{} is missing: {help}", compositor.id);
+            assert!(COMPOSITORS.contains(&compositor.id), "{} isn't accepted", compositor.id);
         }
     }
 }

@@ -336,7 +336,7 @@ impl StudioView {
         let hero = page_section(
             section_head(t("Desktop widgets"), t("Clocks, weather, a system monitor, decorations and more on the wallpaper — behind its subject or in front. Each kind comes from a plugin; nothing runs until you add one."), vec![edit_here.into_any_element()], display.clone(), p),
             [card(p)
-                .child(div().row().flex_wrap().cross_start().gap(px(SPACE_18_PX)).child(preview).child(div().flex_1().min_w(px(LIST_MIN_W_PX)).child(list)))
+                .child(div().row().flex_wrap().items_start().gap(px(SPACE_18_PX)).child(preview).child(div().flex_1().min_w(px(LIST_MIN_W_PX)).child(list)))
                 .child(div().row().items_center().gap(px(SPACE_8_PX)).child(mandara_ui::icons::icon("pointer", ICON_12_PX, p.on_surface_variant)).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Or right-click the desktop and choose Edit desktop")))))
                 .into_any_element()],
         );
@@ -634,7 +634,7 @@ impl StudioView {
                         .px(px(SPACE_4_PX))
                         .overflow_hidden()
                         .row()
-                        .cross_start()
+                        .items_start()
                         .gap(px(SPACE_4_PX))
                         .child(div().flex_1().min_w_0()
                             .text_size(px(TEXT_12_PX)).line_height(px(LEADING_16_PX))
@@ -856,7 +856,7 @@ impl StudioView {
                     b = b.child(card);
                 }
             }
-            vec![div().row().cross_start().gap(px(SPACE_14_PX)).child(a).child(b).into_any_element()]
+            vec![div().row().items_start().gap(px(SPACE_14_PX)).child(a).child(b).into_any_element()]
         } else {
             cards.into_iter().map(|(_, c)| c).collect()
         };

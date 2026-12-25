@@ -19,6 +19,7 @@ use mandara_services::clipboard::{ClipClass, ClipCollection, ClipContent, ClipEn
 use mandara_theme::{Color, MandaraPalette};
 
 use super::tint::{self, Tok};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{icon_button, text, tokens};
 use crate::markdown;
@@ -114,7 +115,7 @@ pub fn ago(ts: i64) -> String {
         ..SECS_PER_MIN => t("now").to_string(),
         SECS_PER_MIN..SECS_PER_HOUR => tf("{n}m", &[("n", &(secs / SECS_PER_MIN))]),
         SECS_PER_HOUR..SECS_PER_DAY => tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))]),
-        _ => Local.timestamp_opt(ts, 0).single().map(|d| d.format("%d %b").to_string()).unwrap_or_default(),
+        _ => Local.timestamp_opt(ts, 0).single().map(|d| crate::widgets::clock::localized(&d, "%d %b")).unwrap_or_default(),
     }
 }
 
@@ -590,16 +591,16 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
     let group = SharedString::from(format!("clip-row-{i}"));
     let marks = div()
         .absolute()
-        .right(px(ROW_PAD_X_PX + ACTIONS_PAD_PX))
+        .inset_end(px(ROW_PAD_X_PX + ACTIONS_PAD_PX))
         .when(preview, |el| el.top(px(ROW_PAD_Y_PX + ACTIONS_PAD_PX)))
         .when(!preview, |el| el.top_0().bottom_0())
-        .flex()
+        .row()
         .items_center()
         .gap(px(MARK_GAP_PX))
         .when(e.pinned, |el| el.child(icon("pin", MARK_ICON_PX, readable(palette.primary, palette))))
         .children(e.collections.iter().take(MAX_MARK_DOTS).map(|c| div().size(px(MARK_DOT_PX)).rounded_full().bg(collection_tint(*c, palette).hsla())));
     let actions_pill = div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(ACTIONS_GAP_PX))
         .p(px(ACTIONS_PAD_PX))
@@ -635,10 +636,10 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         }));
     let overlay = div()
         .absolute()
-        .right(px(ROW_PAD_X_PX))
+        .inset_end(px(ROW_PAD_X_PX))
         .when(preview, |el| el.top(px(ROW_PAD_Y_PX)))
         .when(!preview, |el| el.top_0().bottom_0())
-        .flex()
+        .row()
         .items_center()
         .when(!rcx.picking, |el| el.invisible().group_hover(group.clone(), |s| s.visible()))
         .child(actions_pill);
@@ -650,7 +651,7 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         .px(px(ROW_PAD_X_PX))
         .when(preview, |el| el.py(px(ROW_PAD_Y_PX)))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .when(preview, |el| el.items_start())
         .when(!preview, |el| el.items_center())
         .gap(px(ROW_GAP_PX))
@@ -658,7 +659,7 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         .when(rcx.selected, |el| el.bg(palette.primary.with_alpha(alpha(SELECTED_ALPHA, palette)).hsla()))
         .hover(move |s| s.bg(hover.hsla()))
         .child(lead(e, rcx, palette))
-        .child(body.when(e.pinned || in_collection, |el| el.pr(px(MARK_ROOM_PX))))
+        .child(body.when(e.pinned || in_collection, |el| el.pad_end(px(MARK_ROOM_PX))))
         .when(!rcx.picking, |el| el.child(marks.group_hover(group.clone(), |s| s.invisible())))
         .child(overlay)
         .on_click(move |_, _, cx| restore.run(RowAction::Restore(false), cx))
@@ -685,7 +686,7 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
             .px(px(PICKER_PAD_X_PX))
             .flex_none()
             .rounded_full()
-            .flex()
+            .row()
             .items_center()
             .gap(px(PICKER_GAP_PX))
             .cursor_pointer()
@@ -704,7 +705,7 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
         .px(px(PICKER_PAD_X_PX))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::XS))
         .cursor_pointer()
@@ -718,9 +719,9 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
     div()
         .id(("clip-picker", e.id))
         .h(px(PICKER_H))
-        .pl(px(ROW_PAD_X_PX + BADGE_PX + ROW_GAP_PX))
+        .pad_start(px(ROW_PAD_X_PX + BADGE_PX + ROW_GAP_PX))
         .overflow_x_scroll()
-        .flex()
+        .row()
         .items_center()
         .gap(px(PICKER_GAP_PX))
         .children(chips)

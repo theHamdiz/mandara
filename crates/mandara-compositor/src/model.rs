@@ -1,6 +1,6 @@
 //! Compositor-neutral navigation model.
 //!
-//! MangoWM's and River's bitmask tags and Niri/Hyprland/Umbriel/Sway/KWin/Aqueous/labwc/COSMIC's workspaces are
+//! MangoWM's, River's and Pinnacle's tags and Niri/Hyprland/Umbriel/Sway/KWin/Aqueous/labwc/COSMIC/Jay's workspaces are
 //! modelled natively rather than squeezed into a lowest-common-denominator
 //! struct.
 
@@ -19,6 +19,8 @@ pub enum CompositorKind {
     Labwc,
     Cosmic,
     DriftWM,
+    Jay,
+    Pinnacle,
 }
 
 impl CompositorKind {
@@ -37,15 +39,22 @@ impl CompositorKind {
             CompositorKind::Labwc => Target::Labwc,
             CompositorKind::Cosmic => Target::Cosmic,
             CompositorKind::DriftWM => Target::Drift,
+            CompositorKind::Jay => Target::Jay,
+            CompositorKind::Pinnacle => Target::Pinnacle,
         }
     }
 }
 
-/// One MangoWM or River tag.
+/// One MangoWM, River or Pinnacle tag.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagStatus {
-    /// `1..=9`.
+    /// `1..=9` on MangoWM and River. On Pinnacle, whose outputs each have
+    /// their own list of any length, the tag's place in it from 1.
     pub id: u32,
+    /// The tag's own name where the compositor gives tags one (Pinnacle);
+    /// empty elsewhere, and when the name is just its number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub active: bool,
     pub occupied: bool,
     pub urgent: bool,
@@ -155,6 +164,18 @@ pub struct MonitorInfo {
     pub height: i32,
     pub scale: f32,
     pub active: bool,
+}
+
+/// A shortcut as the running compositor holds it, for a compositor whose
+/// config is a program and can't be read as a file (Pinnacle).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveBind {
+    /// Normalized like every other chord Mandara compares.
+    pub chord: String,
+    /// What the person's config says it does; empty when it says nothing.
+    pub description: String,
+    /// The group the config filed it under; may be empty.
+    pub group: String,
 }
 
 /// Events pushed by a driver's watch streams.

@@ -423,7 +423,7 @@ fn disc(icon_name: &'static str, tint: Color) -> AnyElement {
         .flex_none()
         .rounded_full()
         .bg(tint.with_alpha(TINT_FILL.0).hsla())
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(icon(icon_name, ICON_GLYPH_PX, tint))
@@ -436,7 +436,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) 
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .bg(tint.with_alpha(alpha(BADGE_TINT, palette)).hsla())
         .font_features(tabular_nums())
@@ -465,7 +465,7 @@ fn primary_button(
         .px(px(MODE_CHIP_PAD_X_PX + 2.0))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
         .bg(oklab_gradient(ANGLE_RIGHT_DEG, from, to))
@@ -495,7 +495,7 @@ fn ago(ts: i64) -> String {
     chrono::Local
         .timestamp_opt(ts, 0)
         .single()
-        .map(|d| d.format("%d %b %Y").to_string())
+        .map(|d| crate::widgets::clock::localized(&d, "%d %b %Y"))
         .unwrap_or_default()
 }
 
@@ -710,7 +710,7 @@ fn running_card(
         .child(
             div()
                 .h(px(TITLE_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(CARD_GAP_PX))
                 .child(disc(phase_icon(phase), accent))
@@ -747,7 +747,7 @@ fn running_card(
         .child(
             div()
                 .h(px(META_ROW_H))
-                .flex()
+                .row()
                 .justify_between()
                 .font_features(tabular_nums())
                 .text_size(px(text::LABEL))
@@ -758,7 +758,7 @@ fn running_card(
         .child(
             div()
                 .h(px(BUTTON_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(PILL_GAP_PX))
                 .child(log_toggle(m, log_open, palette))
@@ -772,7 +772,7 @@ fn running_card(
                     .px(px(BANNER_PAD_X_PX))
                     .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
                     .bg(warn.with_alpha(alpha(TINT_FILL, palette)).hsla())
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(CARD_GAP_PX))
                     .child(icon("refresh", SMALL_ICON_PX, warn))
@@ -874,7 +874,7 @@ fn finished_card(
         .child(
             div()
                 .h(px(TITLE_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(CARD_GAP_PX))
                 .child(disc(glyph, tint))
@@ -944,7 +944,7 @@ fn finished_card(
                             .unwrap_or_default();
                         div()
                             .h(px(INPUT_ROW_H))
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(INLINE_GAP_PX))
                             .text_size(px(text::BODY_S))
@@ -972,7 +972,7 @@ fn finished_card(
                     .px(px(BANNER_PAD_X_PX))
                     .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
                     .bg(warn.with_alpha(alpha(TINT_FILL, palette)).hsla())
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(CARD_GAP_PX))
                     .child(icon("refresh", SMALL_ICON_PX, warn))
@@ -1007,7 +1007,7 @@ fn finished_card(
         .child(
             div()
                 .h(px(BUTTON_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(PILL_GAP_PX))
                 .child(log_toggle(m, log_open, palette))
@@ -1325,7 +1325,7 @@ pub(super) fn nix_view(
         .rounded(px(card_r))
         .h(px(SETUP_H))
         .px(px(CARD_PAD_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(CARD_GAP_PX))
         .child(disc(setup_icon, accent))
@@ -1362,7 +1362,7 @@ pub(super) fn nix_view(
     push(setup_card, SETUP_H, &mut out, &mut h);
 
     // ── Modes and update ─────────────────────────────────────────────────
-    let modes = div().flex().items_center().gap(px(PILL_GAP_PX)).children(
+    let modes = div().row().items_center().gap(px(PILL_GAP_PX)).children(
         RebuildMode::ALL.into_iter().map(|md| {
             let on = md == mode;
             let m = m.clone();
@@ -1377,7 +1377,7 @@ pub(super) fn nix_view(
                 .h(px(MODES_H - 4.0))
                 .px(px(MODE_CHIP_PAD_X_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .cursor_pointer()
                 .text_size(px(text::LABEL))
@@ -1397,7 +1397,7 @@ pub(super) fn nix_view(
     let (mu, mr) = (m.clone(), m.clone());
     let actions = div()
         .h(px(MODES_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(PILL_GAP_PX))
         .child(modes)
@@ -1477,7 +1477,7 @@ pub(super) fn nix_view(
             .px(px(CARD_PAD_PX))
             .rounded(px(row_r))
             .bg(danger.with_alpha(alpha(TINT_FILL, palette)).hsla())
-            .flex()
+            .row()
             .items_center()
             .gap(px(CARD_GAP_PX))
             .child(icon("alert", SMALL_ICON_PX, danger))
@@ -1605,7 +1605,7 @@ pub(super) fn nix_view(
     };
     let clean_row = div()
         .h(px(CLEAN_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
         .text_size(px(text::BODY_S))
@@ -1670,7 +1670,7 @@ pub(super) fn nix_view(
             .children(shown.into_iter().map(|g| {
                 div()
                     .h(px(HOME_ROW_H))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(INLINE_GAP_PX))
                     .text_size(px(text::BODY_S))
@@ -1722,7 +1722,7 @@ fn gen_row(
         .flex_none()
         .px(px(CARD_GAP_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(CARD_GAP_PX))
         .cursor_pointer()
@@ -1801,8 +1801,8 @@ fn gen_actions(
     div()
         .h(px(GEN_ACTIONS_H))
         .flex_none()
-        .pl(px(GEN_BADGE_PX + CARD_GAP_PX * 2.0))
-        .flex()
+        .pad_start(px(GEN_BADGE_PX + CARD_GAP_PX * 2.0))
+        .row()
         .items_center()
         .gap(px(PILL_GAP_PX))
         .when(!g.current && !busy, |el| {
@@ -1887,7 +1887,7 @@ fn diff_card(
                     );
                     div()
                         .h(px(DIFF_ROW_H))
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .text_size(px(text::BODY_S))
@@ -1931,7 +1931,7 @@ fn diff_card(
         .child(
             div()
                 .h(px(TITLE_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(CARD_GAP_PX))
                 .child(disc("sliders", accent))

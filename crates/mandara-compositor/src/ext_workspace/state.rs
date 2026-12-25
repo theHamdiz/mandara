@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
 
-use crate::{ClientInfo, CompositorEvent, MonitorInfo, NavigationModel, WorkspaceStatus};
+use crate::{ClientInfo, CompositorEvent, MonitorInfo, NavigationModel, UNNUMBERED_ID_BASE, WorkspaceStatus};
 
 /// `ext_workspace_handle_v1.state` bits.
 pub const STATE_ACTIVE: u32 = 1;
@@ -80,6 +80,24 @@ pub struct Window {
     pub geometry: Option<(i32, i32, i32, i32)>,
 }
 
+/// A window as Jay's tree places it ([`super::jay`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Placed {
+    pub id: u64,
+    pub title: String,
+    pub app_id: String,
+    pub output: String,
+    pub workspace: String,
+    /// On Jay's overlay workspace, which shows over the others.
+    pub overlay: bool,
+    pub visible: bool,
+    pub floating: bool,
+    pub urgent: bool,
+    pub focused: bool,
+    pub fullscreen: bool,
+    pub rect: (i32, i32, i32, i32),
+}
+
 /// One protocol event, by object id.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -114,10 +132,12 @@ pub enum Event {
 }
 
 /// What a command becomes on the wire, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// `ext_workspace_handle_v1.activate`.
     Activate { workspace: u32 },
+    /// `ext_workspace_group_handle_v1.create_workspace`.
+    Create { group: u32, name: String },
     /// `ext_workspace_manager_v1.commit`: the requests before it apply
     /// together.
     Commit,
@@ -133,10 +153,25 @@ pub struct State {
     pending: Workspaces,
     pub windows: BTreeMap<u32, Window>,
     pub idle: bool,
+    /// Workspaces are known by name, not by place (Jay, where they come and
+    /// go): workspace `3` is number 3 wherever it stands.
+    pub by_name: bool,
+    /// Every window with its workspace, where the compositor tells.
+    pub placed: Option<Vec<Placed>>,
     serial: u64,
 }
 
+/// The number of a workspace known by name: its own when the name is one,
+/// else a made-up id that stays the same for that name.
+pub fn name_id(name: &str) -> u32 {
+    name.parse::<u32>().ok().filter(|n| (1..UNNUMBERED_ID_BASE).contains(n) && n.to_string() == name).unwrap_or_else(|| crate::drift::bookmark_id(name))
+}
+
 impl State {
+    pub fn new(by_name: bool) -> Self {
+        Self { by_name, ..Self::default() }
+    }
+
     /// Applies `event`; `true` when it completes a batch worth publishing.
     pub fn apply(&mut self, event: Event) -> bool {
         use Event::*;
@@ -265,6 +300,15 @@ impl State {
             .filter_map(|id| self.current.workspaces.get(id).map(|w| (*id, w)))
             .filter(|(_, w)| !w.has(STATE_HIDDEN))
             .collect();
+        if self.by_name {
+            // Numbers in order, then names as they appeared.
+            list.sort_by_key(|(_, w)| {
+                let id = name_id(&w.name);
+                if crate::is_unnumbered(id) { (UNNUMBERED_ID_BASE, w.serial) } else { (id, w.serial) }
+            });
+            list.dedup_by_key(|(id, _)| *id);
+            return list;
+        }
         list.sort_by(|a, b| a.1.coordinates.cmp(&b.1.coordinates).then(a.1.serial.cmp(&b.1.serial)));
         list.dedup_by_key(|(id, _)| *id);
         list
@@ -287,13 +331,32 @@ impl State {
 
     /// The focused window's output, else the first named output.
     pub fn focused_output(&self) -> Option<u32> {
+        let placed = self.placed.iter().flatten().find(|w| w.focused).and_then(|w| self.output_named(&w.output));
+        if placed.is_some() {
+            return placed;
+        }
         let focused = self.windows.values().find(|w| w.activated).and_then(|w| w.outputs.first().copied()).filter(|o| self.outputs.contains_key(o));
         focused.or_else(|| self.named_outputs().first().map(|(id, _)| *id))
     }
 
     /// Workspace `workspace`'s number on `output` (1-based), if shown there.
     fn number_on(&self, output: u32, workspace: u32) -> Option<u32> {
-        self.workspaces_on(output).iter().position(|(id, _)| *id == workspace).and_then(|i| u32::try_from(i + 1).ok())
+        self.workspaces_on(output).iter().zip(1u32..).find(|((id, _), _)| *id == workspace).map(|((_, w), place)| self.id_of(w, place))
+    }
+
+    /// The id of the workspace at `place` (from 1) on its output.
+    fn id_of(&self, workspace: &Workspace, place: u32) -> u32 {
+        if self.by_name { name_id(&workspace.name) } else { place }
+    }
+
+    /// Whether anything is on a workspace. Without a window's workspace, a
+    /// Jay workspace out of sight still tells: Jay removes empty ones.
+    fn occupied(&self, output: &str, key: u32, workspace: &Workspace) -> bool {
+        match &self.placed {
+            Some(placed) => placed.iter().any(|w| w.workspace == workspace.name && !w.overlay),
+            None if self.by_name => !workspace.has(STATE_ACTIVE) || self.windows.values().any(|w| w.activated && w.outputs.iter().any(|o| self.output_name(*o) == output)),
+            None => self.windows.values().any(|w| w.workspaces.contains(&key)),
+        }
     }
 
     pub fn navigation(&self) -> Vec<(String, NavigationModel)> {
@@ -304,11 +367,11 @@ impl State {
                     .workspaces_on(output)
                     .into_iter()
                     .zip(1u32..)
-                    .map(|((key, w), id)| WorkspaceStatus {
-                        id,
-                        name: if w.name.is_empty() { id.to_string() } else { w.name.clone() },
+                    .map(|((key, w), place)| WorkspaceStatus {
+                        id: self.id_of(w, place),
+                        name: if w.name.is_empty() { place.to_string() } else { w.name.clone() },
                         active: w.has(STATE_ACTIVE),
-                        occupied: self.windows.values().any(|win| win.workspaces.contains(&key)),
+                        occupied: self.occupied(&o.name, key, w),
                         urgent: w.has(STATE_URGENT),
                         layout: String::new(),
                     })
@@ -340,16 +403,39 @@ impl State {
         }
     }
 
+    fn placed_client(&self, w: &Placed) -> ClientInfo {
+        ClientInfo {
+            id: w.id,
+            title: w.title.clone(),
+            app_id: w.app_id.clone(),
+            monitor: w.output.clone(),
+            tags: if w.overlay || w.workspace.is_empty() { Vec::new() } else { vec![name_id(&w.workspace)] },
+            focused: w.focused,
+            floating: w.floating,
+            fullscreen: w.fullscreen,
+            minimized: false,
+            geometry: Some(w.rect),
+            on_special: w.overlay,
+            special_shown: w.overlay && w.visible,
+        }
+    }
+
     pub fn clients(&self) -> Vec<ClientInfo> {
+        if let Some(placed) = &self.placed {
+            return placed.iter().map(|w| self.placed_client(w)).collect();
+        }
         self.windows.iter().map(|(id, w)| self.client(*id, w)).collect()
     }
 
     pub fn focused(&self) -> Option<ClientInfo> {
+        if let Some(placed) = &self.placed {
+            return placed.iter().find(|w| w.focused).map(|w| self.placed_client(w));
+        }
         self.windows.iter().find(|(_, w)| w.activated).map(|(id, w)| self.client(*id, w))
     }
 
     pub fn monitors(&self) -> Vec<MonitorInfo> {
-        let focused = self.windows.values().find(|w| w.activated).and_then(|w| w.outputs.first().copied());
+        let focused = if self.placed.iter().flatten().any(|w| w.focused) { self.focused_output() } else { self.windows.values().find(|w| w.activated).and_then(|w| w.outputs.first().copied()) };
         self.named_outputs()
             .into_iter()
             .filter(|(_, o)| o.width > 0 && o.height > 0)
@@ -378,9 +464,18 @@ impl State {
     }
 
     /// Requests that show workspace `number` of `monitor` (the focused
-    /// output when empty): activate, then commit.
+    /// output when empty): activate, then commit. A numbered workspace that
+    /// isn't there yet is created first where workspaces go by name (Jay);
+    /// it can be shown once the compositor announced it ([`Self::numbered`]).
     pub fn plan_activate(&self, monitor: &str, number: u32) -> Result<[Request; 2]> {
         let output = if monitor.is_empty() { self.focused_output() } else { self.output_named(monitor) }.ok_or_else(|| anyhow!("ext-workspace: no output {monitor:?}"))?;
+        if self.by_name
+            && self.numbered(number).is_none()
+            && (1..UNNUMBERED_ID_BASE).contains(&number)
+            && let Some((group, _)) = self.current.groups.iter().find(|(_, g)| g.outputs.contains(&output))
+        {
+            return Ok([Request::Create { group: *group, name: number.to_string() }, Request::Commit]);
+        }
         let (workspace, ws) = self.workspace_number(output, number)?;
         if ws.capabilities & CAN_ACTIVATE == 0 {
             bail!("{}", mandara_i18n::t("Not supported by this compositor"));
@@ -397,7 +492,15 @@ impl State {
         Ok(Request::MoveWindow { window, workspace, output })
     }
 
+    /// The workspace known by name as `number`, on whichever output.
+    pub fn numbered(&self, number: u32) -> Option<(u32, &Workspace)> {
+        self.current.workspaces.iter().find(|(_, w)| name_id(&w.name) == number).map(|(id, w)| (*id, w))
+    }
+
     fn workspace_number(&self, output: u32, number: u32) -> Result<(u32, &Workspace)> {
+        if self.by_name {
+            return self.numbered(number).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Workspace not found")));
+        }
         let index = usize::try_from(number).ok().and_then(|n| n.checked_sub(1));
         index.and_then(|i| self.workspaces_on(output).get(i).copied()).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Workspace not found")))
     }
@@ -415,7 +518,12 @@ pub struct Diff {
 impl Diff {
     /// Appends the events since the last call to `out`.
     pub fn events(&mut self, state: &State, out: &mut Vec<CompositorEvent>) {
-        for (monitor, model) in state.navigation() {
+        self.push(state.navigation(), state.clients(), state.focused(), state.monitors(), out);
+    }
+
+    /// The same for any driver's whole state.
+    pub fn push(&mut self, navigation: Vec<(String, NavigationModel)>, clients: Vec<ClientInfo>, focused: Option<ClientInfo>, monitors: Vec<MonitorInfo>, out: &mut Vec<CompositorEvent>) {
+        for (monitor, model) in navigation {
             match self.navigation.iter_mut().find(|(m, _)| *m == monitor) {
                 Some((_, last)) if *last == model => {}
                 Some((_, last)) => {
@@ -428,17 +536,14 @@ impl Diff {
                 }
             }
         }
-        let clients = state.clients();
         if self.clients.as_ref() != Some(&clients) {
             self.clients = Some(clients.clone());
             out.push(CompositorEvent::Clients(clients));
         }
-        let focused = state.focused();
         if self.focused.as_ref() != Some(&focused) {
             self.focused = Some(focused.clone());
             out.push(CompositorEvent::FocusedClient(focused));
         }
-        let monitors = state.monitors();
         if self.monitors.as_ref() != Some(&monitors) {
             self.monitors = Some(monitors.clone());
             out.push(CompositorEvent::Monitors(monitors));
@@ -610,6 +715,69 @@ mod tests {
         assert!(s.apply(WindowClosed { window: 50 }));
         assert!(s.focused().is_none() && s.clients().is_empty());
         assert!(!s.apply(WindowClosed { window: 50 }), "a second close changes nothing");
+    }
+
+    /// Jay's shape: a group per output, workspaces that exist only while
+    /// shown or in use, known by name.
+    fn jay() -> State {
+        let mut s = State::new(true);
+        output(&mut s, 10, "DP-1", 0);
+        output(&mut s, 11, "DP-2", 1707);
+        for (group, out, list) in [(20, 10, vec![(30, "web", 0), (31, "10", STATE_ACTIVE), (32, "2", 0)]), (21, 11, vec![(40, "3", STATE_ACTIVE)])] {
+            s.apply(GroupCreated { group });
+            s.apply(GroupOutput { group, output: out, entered: true });
+            for (id, name, state) in list {
+                feed(&mut s, workspace(id, name, state));
+                s.apply(GroupWorkspace { group, workspace: id, entered: true });
+            }
+        }
+        s.apply(Done);
+        s
+    }
+
+    #[test]
+    fn workspaces_known_by_name_keep_their_own_numbers() {
+        let mut s = jay();
+        let web = name_id("web");
+        assert!(crate::is_unnumbered(web));
+        assert_eq!(names(&s.navigation()[0].1), [(2, "2".into(), false), (10, "10".into(), true), (web, "web".into(), false)]);
+        assert_eq!(names(&s.navigation()[1].1), [(3, "3".into(), true)]);
+        assert_eq!(s.plan_activate("DP-1", 2).unwrap()[0], Request::Activate { workspace: 32 });
+        assert_eq!(s.plan_activate("DP-1", web).unwrap()[0], Request::Activate { workspace: 30 });
+        // Names are unique across outputs: 3 is shown where it is.
+        assert_eq!(s.plan_activate("DP-1", 3).unwrap()[0], Request::Activate { workspace: 40 });
+        // 7 doesn't exist yet: made on the output asked for, shown when announced.
+        assert_eq!(s.plan_activate("DP-2", 7).unwrap(), [Request::Create { group: 21, name: "7".into() }, Request::Commit]);
+        feed(&mut s, workspace(41, "7", 0));
+        feed(&mut s, [GroupWorkspace { group: 21, workspace: 41, entered: true }, Done]);
+        assert_eq!(s.plan_activate("DP-2", 7).unwrap()[0], Request::Activate { workspace: 41 });
+        // A name that went away and 0 aren't created.
+        assert!(s.plan_activate("DP-1", name_id("gone")).is_err());
+        assert!(s.plan_activate("DP-1", 0).is_err());
+        assert!(crate::is_unnumbered(name_id("0")) && crate::is_unnumbered(name_id("03")));
+    }
+
+    #[test]
+    fn a_window_tree_places_windows_and_its_absence_claims_nothing() {
+        let mut s = jay();
+        feed(&mut s, [WindowTitle { window: 50, title: "t".into() }, WindowOutput { window: 50, output: 10, entered: true }, WindowDone]);
+        assert!(s.clients()[0].tags.is_empty(), "the standard protocols don't name the workspace");
+        let occupied = |s: &State| {
+            let NavigationModel::Workspaces { workspaces } = &s.navigation()[0].1 else { unreachable!() };
+            workspaces.iter().map(|w| w.occupied).collect::<Vec<_>>()
+        };
+        assert_eq!(occupied(&s), [true, false, true], "Jay keeps a hidden workspace only while it has windows");
+        s.placed = Some(vec![
+            Placed { id: 7, app_id: "foot".into(), output: "DP-1".into(), workspace: "10".into(), focused: true, visible: true, rect: (0, 0, 8, 6), ..Default::default() },
+            Placed { id: 8, output: "DP-1".into(), workspace: "scratch".into(), overlay: true, visible: true, ..Default::default() },
+            Placed { id: 9, output: "DP-1".into(), workspace: "web".into(), floating: true, ..Default::default() },
+        ]);
+        let clients = s.clients();
+        assert_eq!(clients.iter().map(|c| (c.id, c.tags.clone(), c.on_special, c.floating)).collect::<Vec<_>>(), [(7, vec![10], false, false), (8, vec![], true, false), (9, vec![name_id("web")], false, true)]);
+        assert!(clients[1].special_shown);
+        assert_eq!(s.focused().unwrap().geometry, Some((0, 0, 8, 6)));
+        assert_eq!(s.focused_output(), Some(10));
+        assert_eq!(occupied(&s), [false, true, true]);
     }
 
     #[test]

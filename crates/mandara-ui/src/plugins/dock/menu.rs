@@ -27,6 +27,7 @@ use mandara_services::toplevels::ToplevelCommand;
 
 use super::model::{Item, Kind};
 use super::sheet::{self, Sheet};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::text;
 use crate::plugins::panel_fx::{elevation, readable, rim};
@@ -523,17 +524,17 @@ impl DockMenu {
                     .h(px(row_height(&r)))
                     .px(px(ROW_PAD))
                     .rounded(px(crate::style::radius(ROW_RADIUS)))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(ROW_GAP))
                     .when(!disabled, |el| el.cursor_pointer().hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                     .when(disabled, |el| el.opacity(DISABLED_ALPHA))
-                    .child(icon(if r.unavailable.is_some() { "lock" } else { r.glyph }, GLYPH_PX, tint))
-                    .child(div().flex_1().min_w(px(0.0)).flex().flex_col()
+                    .child(icon(if r.unavailable.is_some() { "lock" } else { crate::bidi::dir_icon(r.glyph) }, GLYPH_PX, tint))
+                    .child(div().flex_1().min_w(px(0.0)).text_start().flex().flex_col()
                         .child(div().truncate().text_size(px(text::BODY_S)).when(r.danger || confirm, |el| el.text_color(palette.urgent_coral.hsla())).child(label))
                         .when_some(r.unavailable, |el, reason| el.child(div().text_size(px(text::LABEL)).child(crate::bidi::paragraph(reason)))))
                     .when_some(r.check, |el, on| el.child(div().size(px(GLYPH_PX)).when(on, |el| el.child(icon("check", GLYPH_PX, accent)))))
-                    .when(submenu, |el| el.child(icon("chevron-right", GLYPH_PX, palette.on_surface_variant)))
+                    .when(submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), GLYPH_PX, palette.on_surface_variant)))
                     .when(!disabled, |el| el.on_click(cx.listener(move |this, _, window, cx| this.run(action.clone(), window, cx)))),
             );
         }
@@ -622,11 +623,11 @@ impl Render for DockMenu {
                             div()
                                 .h(px(MENU_HEADER_H))
                                 .px(px(HEADER_PAD))
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(ROW_GAP))
                                 .child(header_glyph)
-                                .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).child(title))
+                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
                                 .when_some(count, |el, c| el.child(div().text_size(px(text::LABEL)).text_color(accent.hsla()).font_features(crate::fonts::tabular_nums()).child(c))),
                         )
                     })

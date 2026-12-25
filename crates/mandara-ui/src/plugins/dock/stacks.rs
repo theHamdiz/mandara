@@ -495,9 +495,11 @@ impl StackPopover {
         let up_is_older = self.view == StackView::Fan;
         let pos = self.selected.and_then(|s| shown.iter().position(|&i| i == s));
         let key = e.keystroke.key.as_str();
+        // The next file is to the left where reading runs that way.
+        let forward = if crate::bidi::rtl() { -1 } else { 1 };
         let step: Option<isize> = match key {
-            "left" => Some(-1),
-            "right" => Some(1),
+            "left" => Some(-forward),
+            "right" => Some(forward),
             "up" => Some(if up_is_older { 1 } else { -(cols as isize) }),
             "down" => Some(if up_is_older { -1 } else { cols as isize }),
             "home" => Some(isize::MIN),
@@ -734,7 +736,7 @@ impl StackPopover {
             .hover(|s| s.bg(hover))
             .child(icon_el)
             .when(self.names, |el| {
-                el.child(div().w_full().px(px(GRID_NAME_PAD)).text_center().clamp_text(GRID_NAME_LINES).text_size(px(text::LABEL)).line_height(px(GRID_NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::paragraph(name)))
+                el.child(div().w_full().px(px(GRID_NAME_PAD)).text_center().clamp_text(GRID_NAME_LINES).text_size(px(text::LABEL)).line_height(px(GRID_NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(name)))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.open_file(i, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -805,7 +807,7 @@ impl Render for StackPopover {
             let mut body = div().flex();
             match self.view {
                 StackView::Grid => {
-                    body = body.flex_row().flex_wrap().w(px(w - POP_PAD * 2.0));
+                    body = body.row().flex_wrap().w(px(w - POP_PAD * 2.0));
                     for &i in &shown {
                         body = body.child(self.file_tile(i, &palette, scale, hover, cx));
                     }
@@ -821,7 +823,7 @@ impl Render for StackPopover {
                                 .id(("stack-row", i))
                                 .h(px(LIST_ROW_H))
                                 .px(px(ROW_PAD))
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(ROW_GAP))
                                 .rounded(px(crate::style::radius(ROW_RADIUS)))
@@ -829,7 +831,7 @@ impl Render for StackPopover {
                                 .when(selected, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
                                 .hover(|s| s.bg(hover))
                                 .child(icon_el)
-                                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(e.name.clone()))
+                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).child(e.name.clone()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_file(i, cx)))
                                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
@@ -851,25 +853,25 @@ impl Render for StackPopover {
             let bar = (max > 0.0).then(|| {
                 let len = (track * track / (track + max)).max(SCROLLBAR_MIN);
                 let top = (track - len) * (offset / max).clamp(0.0, 1.0);
-                div().absolute().right(px(SCROLLBAR_INSET)).top(px(POP_HEADER_H + POP_PAD + top)).w(px(SCROLLBAR_W)).h(px(len)).rounded_full().bg(palette.on_surface.with_alpha(SCROLLBAR_ALPHA).hsla())
+                div().absolute().inset_end(px(SCROLLBAR_INSET)).top(px(POP_HEADER_H + POP_PAD + top)).w(px(SCROLLBAR_W)).h(px(len)).rounded_full().bg(palette.on_surface.with_alpha(SCROLLBAR_ALPHA).hsla())
             });
             let dir = stack_dir(&self.stack);
             let title = stack_name(&self.stack);
             let header = div()
                 .h(px(POP_HEADER_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(ROW_GAP))
                 .child(icon("folder", text::TITLE, accent))
-                .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(text::TITLE)).child(title))
-                .when(!self.filter.is_empty(), |el| el.child(div().px(px(FILTER_PAD)).h(px(FILTER_H)).rounded_full().flex().items_center().gap(px(FILTER_GAP)).bg(accent.with_alpha(SELECTED_ALPHA).hsla()).text_size(px(text::LABEL)).child(icon("search", text::LABEL, accent)).child(self.filter.clone())))
+                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(text::TITLE)).child(title))
+                .when(!self.filter.is_empty(), |el| el.child(div().px(px(FILTER_PAD)).h(px(FILTER_H)).rounded_full().row().items_center().gap(px(FILTER_GAP)).bg(accent.with_alpha(SELECTED_ALPHA).hsla()).text_size(px(text::LABEL)).child(icon("search", text::LABEL, accent)).child(self.filter.clone())))
                 .child(
                     div()
                         .id("stack-open-folder")
                         .h(px(BUTTON_H))
                         .px(px(BUTTON_PAD))
                         .rounded_full()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(FILTER_GAP))
                         .cursor_pointer()

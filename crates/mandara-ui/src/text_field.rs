@@ -122,8 +122,8 @@ impl TextField {
     }
 
     /// The field sits inside a search box ([`crate::plugins::extras::search_box`]):
-    /// in the non-classic input designs the box draws the field's shape and
-    /// the field itself draws only its text.
+    /// the box draws the field's shape and its focus edge, and the field
+    /// itself draws only its text.
     pub fn embedded(mut self) -> Self {
         self.embedded = true;
         self
@@ -897,7 +897,7 @@ impl Render for TextField {
         // the other designs draw theirs, or none inside a search box.
         let design = self.design.unwrap_or_else(crate::style::input_design);
         let classic = design == crate::components::InputDesign::Classic;
-        let bare = self.bare || (!classic && self.embedded);
+        let bare = self.bare || self.embedded;
         // The outlined design's hint floats into its edge once the field is
         // focused or holds text (single-line fields with a hint).
         let label = (design == crate::components::InputDesign::Outlined

@@ -218,14 +218,15 @@ fn lists_use_the_comma_of_their_language() {
 }
 
 /// Arabic has a singular, a dual, and one form for 3 to 10 and another for
-/// 11 to 99; Russian goes by the last digits, except for 11 to 14.
+/// 11 to 99; Russian goes by the last digits, except for 11 to 14. An Arabic
+/// text that opens with the number starts with a right-to-left mark.
 #[test]
 fn counts_agree_with_their_number() {
     let say = |lang, n: usize| with_language(Some(lang), || tn("1 notification", "{n} notifications", n, &[("n", &n)]));
     assert_eq!([1, 2, 21].map(|n| say(Lang::En, n)), ["1 notification", "2 notifications", "21 notifications"]);
     assert_eq!(
         [1, 2, 3, 10, 11, 99, 100, 102, 103, 111].map(|n| say(Lang::Ar, n)),
-        ["إشعار واحد", "إشعاران", "3 إشعارات", "10 إشعارات", "11 إشعارًا", "99 إشعارًا", "100 إشعار", "102 إشعار", "103 إشعارات", "111 إشعارًا"]
+        ["إشعار واحد", "إشعاران", "\u{200f}3 إشعارات", "\u{200f}10 إشعارات", "\u{200f}11 إشعارًا", "\u{200f}99 إشعارًا", "\u{200f}100 إشعار", "\u{200f}102 إشعار", "\u{200f}103 إشعارات", "\u{200f}111 إشعارًا"]
     );
     assert_eq!(
         [1, 2, 5, 11, 12, 21, 22, 25, 111, 121].map(|n| say(Lang::Ru, n)),
@@ -311,9 +312,11 @@ fn catalogs_parse_and_keep_placeholders() {
         let c = source_catalog(lang);
         for k in c.keys() {
             let v = c.get(k).unwrap();
-            // A dual says the number in the word itself.
+            // A dual says the number in the word itself, and only that.
             if let Some(counted) = k.strip_prefix("two:") {
-                assert!(c.get(counted).is_some() && !v.contains('{'), "{}: {k:?} → {v:?}", lang.code());
+                let (all, said) = (placeholders(counted), placeholders(v));
+                assert!(c.get(counted).is_some() && said.len() + 1 == all.len() && said.iter().all(|p| all.contains(p)), "{}: {k:?} → {v:?}", lang.code());
+                assert!(!said.iter().any(|p| matches!(p.as_str(), "n" | "count")), "{}: {k:?} → {v:?}", lang.code());
                 continue;
             }
             assert_eq!(placeholders(k), placeholders(v), "{}: placeholders differ in {k:?} → {v:?}", lang.code());
@@ -404,6 +407,29 @@ fn every_key_is_translated() {
     assert!(report.is_empty(), "untranslated strings:\n{}", report.join("\n"));
 }
 
+/// The Config doctor names an option of a person's config between the
+/// quotation marks of their language, never between backticks.
+#[test]
+fn the_config_doctor_quotes_names_as_each_language_does() {
+    let keys: Vec<String> = source_keys().into_iter().filter(|key| key.contains("{compositor}") && (key.contains("{key}") || key.contains("quote or"))).collect();
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    for lang in Lang::ALL {
+        let quoted = |name: &str| match lang {
+            Lang::Ar | Lang::Fa | Lang::Ru => format!("«{name}»"),
+            Lang::Fr => format!("« {name} »"),
+            Lang::De => format!("„{name}“"),
+            Lang::Ja => format!("「{name}」"),
+            _ => format!("“{name}”"),
+        };
+        let catalog = (lang != Lang::En).then(|| source_catalog(lang));
+        for key in &keys {
+            let text = catalog.as_ref().map_or(key.as_str(), |catalog| catalog.get(key).unwrap_or_default());
+            let name = if key.contains("{key}") { "{key}" } else { "=" };
+            assert!(!text.contains('`') && text.contains(&quoted(name)), "{}: {text}", lang.code());
+        }
+    }
+}
+
 #[test]
 fn fill_replaces_known_placeholders_in_one_pass() {
     use super::fill;
@@ -422,7 +448,7 @@ fn every_catalog_compiles_into_a_pack_that_answers_like_it() {
         let p = pack::Pack::parse(&bytes, "9.9.9", lang).unwrap();
         assert_eq!(p.len(), c.len(), "{}", lang.code());
         for (k, v) in c.iter() {
-            assert_eq!(p.get(k), Some(v), "{}: {k:?}", lang.code());
+            assert_eq!(p.get(k), Some(pack::directed(lang, v).as_ref()), "{}: {k:?}", lang.code());
         }
     }
 }

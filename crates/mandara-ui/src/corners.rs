@@ -416,7 +416,9 @@ pub fn overview_dispatch(
         | CompositorKind::KWin
         | CompositorKind::Labwc
         | CompositorKind::Cosmic
-        | CompositorKind::DriftWM => return None,
+        | CompositorKind::DriftWM
+        | CompositorKind::Jay
+        | CompositorKind::Pinnacle => return None,
     })
 }
 

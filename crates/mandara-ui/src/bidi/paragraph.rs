@@ -32,9 +32,10 @@ use gpui::{
 use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-/// Right-to-left / left-to-right marks (zero width, strong direction).
-const RLM: char = '\u{200F}';
-const LRM: char = '\u{200E}';
+use super::{LRM, RLM};
+
+/// The space that keeps the words beside it on one row.
+const NBSP: char = '\u{00A0}';
 /// Appended to a clamped paragraph's last row.
 const ELLIPSIS: &str = "…";
 /// Width slack before a laid-out paragraph is re-wrapped at paint time.
@@ -48,11 +49,98 @@ pub fn paragraph(text: impl Into<SharedString>) -> AnyElement {
 /// [`paragraph`] with styled byte ranges (bold, links, …), sorted and
 /// non-overlapping, on char boundaries.
 pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
-    let text = text.into();
+    let (text, highlights) = hold_commands(text.into(), highlights);
     if !super::has_rtl(&text) {
-        return StyledText::new(text).with_highlights(highlights).into_any_element();
+        return Latin { text, highlights }.into_any_element();
     }
-    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
+    let (text, highlights) = mark_latin(text, highlights);
+    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
+}
+
+/// The name every command a sentence can tell you to run starts with.
+const COMMAND: &str = "mandara ";
+/// The longest command (in bytes) kept on one row. A longer one breaks at
+/// its spaces, as it could be wider than the text's column.
+const HELD_COMMAND_MAX: usize = 48;
+/// Quotation marks around a command, opening or closing.
+const QUOTES: [char; 12] = ['`', '"', '“', '”', '„', '«', '»', '‹', '›', '「', '」', '\''];
+
+/// `text` with no-break spaces inside the commands it tells you to run, so
+/// `mandara setup --compositor jay` isn't split over two rows, and
+/// `highlights` moved along. For drawing only: what a button copies is the
+/// command itself.
+fn hold_commands(text: SharedString, mut highlights: Vec<(Range<usize>, HighlightStyle)>) -> (SharedString, Vec<(Range<usize>, HighlightStyle)>) {
+    let mut spaces: Vec<usize> = Vec::new();
+    for (at, _) in text.match_indices(COMMAND) {
+        let before = text[..at].trim_end_matches(NBSP);
+        if spaces.last().is_some_and(|&last| at < last) || before.ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let command = &text[at..at + command_len(&text[at..], before.ends_with(QUOTES))];
+        if command.len() <= HELD_COMMAND_MAX {
+            spaces.extend(command.match_indices(' ').map(|(i, _)| at + i));
+        }
+    }
+    if spaces.is_empty() {
+        return (text, highlights);
+    }
+    let mut held = String::with_capacity(text.len() + spaces.len());
+    let mut from = 0;
+    for &at in &spaces {
+        held.push_str(&text[from..at]);
+        held.push(NBSP);
+        from = at + 1;
+    }
+    held.push_str(&text[from..]);
+    for (range, _) in &mut highlights {
+        let moved = |at: usize| at + spaces.partition_point(|&space| space < at) * (NBSP.len_utf8() - 1);
+        *range = moved(range.start)..moved(range.end);
+    }
+    (held.into(), highlights)
+}
+
+/// How long the command at the start of `text` is: up to the closing mark
+/// when it is `quoted`, else its subcommand and the options after it.
+fn command_len(text: &str, quoted: bool) -> usize {
+    if quoted && let Some(end) = text.find(QUOTES) && text[..end].trim_end_matches(NBSP).is_ascii() {
+        return text[..end].trim_end_matches(NBSP).len();
+    }
+    let mut len = COMMAND.trim_end().len();
+    let mut takes_value = true;
+    for word in text[len..].split(' ').skip(1) {
+        let option = word.starts_with('-');
+        if word.is_empty() || !word.is_ascii() || !(option || takes_value) {
+            break;
+        }
+        len += 1 + word.len();
+        takes_value = option && word.starts_with("--") && !word.contains('=');
+    }
+    len
+}
+
+/// `text` with the marks its paths, flags, values and items need (see
+/// [`super::mark_points`]), and `highlights` moved along.
+fn mark_latin(text: SharedString, mut highlights: Vec<(Range<usize>, HighlightStyle)>) -> (SharedString, Vec<(Range<usize>, HighlightStyle)>) {
+    if !super::paragraph_is_rtl(&text, super::rtl()) {
+        return (text, highlights);
+    }
+    let points = super::mark_points(&text);
+    if points.is_empty() {
+        return (text, highlights);
+    }
+    let mut marked = String::with_capacity(text.len() + points.len() * LRM.len_utf8());
+    let mut from = 0;
+    for &(at, mark) in &points {
+        marked.push_str(&text[from..at]);
+        marked.push(mark);
+        from = at;
+    }
+    marked.push_str(&text[from..]);
+    for (range, _) in &mut highlights {
+        let moved = |at: usize| at + points.partition_point(|&(p, _)| p <= at) * LRM.len_utf8();
+        *range = moved(range.start)..moved(range.end);
+    }
+    (marked.into(), highlights)
 }
 
 /// Wrapped paragraphs one surface keeps between frames, so a long text is
@@ -101,14 +189,14 @@ fn forget_other_fonts(kept: &mut Vec<Rc<Rows>>, now: usize) {
 /// (a translation reads like the Arabic beside it), its rows kept in `kept`
 /// between frames.
 pub fn reading_paragraph(text: &str, kept: &Kept) -> AnyElement {
-    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true }.into_any_element()
+    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true, full_width: false }.into_any_element()
 }
 
 /// [`paragraph`] with this module's own layout whatever the direction, for
 /// a few clamped lines: they end on a whole word with an ellipsis, never
 /// inside a word. Only the rows shown are measured.
 pub fn clamped_paragraph(text: impl Into<SharedString>) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
 }
 
 /// The laid-out rows of an editable paragraph, shared with its editor:
@@ -123,7 +211,7 @@ pub struct ParagraphLayout {
 /// An editor's text: always this module's own layout (whatever the
 /// direction), reporting its rows through `layout`.
 pub fn editable_paragraph(text: impl Into<SharedString>, layout: &ParagraphLayout) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false }.into_any_element()
 }
 
 impl ParagraphLayout {
@@ -172,7 +260,7 @@ pub fn linked_paragraph_with_layout(
     layout: &ParagraphLayout,
 ) -> AnyElement {
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true }.into_any_element()
+    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false }.into_any_element()
 }
 
 /// [`styled_paragraph`] with font families for byte ranges (`families`,
@@ -198,7 +286,7 @@ pub fn linked_paragraph(
         return InteractiveText::new(id, styled).on_click(links, move |ix, window, cx| on_click(ix, window, cx)).into_any_element();
     }
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
+    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
 }
 
 /// The element behind [`paragraph`] for text with right-to-left characters.
@@ -216,6 +304,65 @@ pub struct Paragraph {
     /// Text that reads left to right starts at the left even where the
     /// interface starts at the right.
     own_side: bool,
+    /// Asked for the least room it needs, it names the width of its longest
+    /// line, as GPUI's text does ([`Latin`]).
+    full_width: bool,
+}
+
+/// [`styled_paragraph`]'s text without right-to-left characters: GPUI's own
+/// text, unless its rows are lined up at the right or in the middle. GPUI
+/// counts the space a row breaks at as part of it, so those rows stood a few
+/// pixels short of the edge; [`Paragraph`] ends a row at its last word.
+struct Latin {
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+/// Whether left-to-right `text` in this alignment is wrapped by
+/// [`Paragraph`]. A word alone, or text kept on one row, has no such space
+/// and stays GPUI's.
+fn needs_own_rows(text: &str, align: TextAlign, white_space: WhiteSpace) -> bool {
+    align != TextAlign::Left && white_space == WhiteSpace::Normal && text.contains(' ')
+}
+
+impl IntoElement for Latin {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Latin {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
+        let (text, highlights) = (self.text.clone(), std::mem::take(&mut self.highlights));
+        let style = window.text_style();
+        let mut drawn = if needs_own_rows(&text, style.text_align, style.white_space) {
+            Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: true }.into_any_element()
+        } else {
+            StyledText::new(text).with_highlights(highlights).into_any_element()
+        };
+        (drawn.request_layout(window, cx), drawn)
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, drawn: &mut AnyElement, window: &mut Window, cx: &mut App) {
+        drawn.prepaint(window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, drawn: &mut AnyElement, _: &mut (), window: &mut Window, cx: &mut App) {
+        drawn.paint(window, cx);
+    }
 }
 
 /// What a layout pass needs to (re)wrap the paragraph.
@@ -228,6 +375,9 @@ struct Inputs {
     wrap: bool,
     max_lines: Option<usize>,
     ellipsize: bool,
+    /// Left-to-right text on one line ([`Latin`]): shaped once as a whole,
+    /// its rows cut where its words stand in it.
+    whole: bool,
 }
 
 /// The paragraph wrapped at one width.
@@ -281,20 +431,26 @@ impl Element for Paragraph {
             wrap: style.white_space == WhiteSpace::Normal,
             max_lines: style.line_clamp,
             ellipsize: style.line_clamp.is_some() || style.text_overflow.is_some(),
+            whole: self.full_width && !self.text.contains('\n'),
         });
         let align = paragraph_align(style.text_align, super::rtl(), rtl, self.own_side);
         let state = self.layout.clone();
         let kept = self.kept.clone();
+        let full_width = self.full_width;
         let id = window.request_measured_layout(Default::default(), move |known, available, window, _| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(w) => Some(w),
-                AvailableSpace::MinContent => Some(Pixels::ZERO),
-                AvailableSpace::MaxContent => None,
+                AvailableSpace::MinContent if !full_width => Some(Pixels::ZERO),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             });
-            let rows = wrapped(kept.as_ref(), &inputs, width, line_height, align, window);
-            let size = rows.size;
-            state.replace(Some(rows));
-            size
+            // One frame asks more than once; the last answer often still holds.
+            let held = state.borrow().as_ref().filter(|rows| rows.hold_at(&inputs, width, line_height, align)).map(|rows| rows.size);
+            held.unwrap_or_else(|| {
+                let rows = wrapped(kept.as_ref(), &inputs, width, line_height, align, window);
+                let size = rows.size;
+                state.replace(Some(rows));
+                size
+            })
         });
         (id, ())
     }
@@ -305,7 +461,7 @@ impl Element for Paragraph {
         }
         let mut state = self.layout.borrow_mut();
         let Some(rows) = state.as_ref() else { return };
-        let stale = rows.inputs.wrap && rows.wrap_width.is_none_or(|w| (w - bounds.size.width).abs() > px(REWRAP_EPSILON_PX));
+        let stale = rows.inputs.wrap && !rows.unwrapped_within(bounds.size.width) && rows.wrap_width.is_none_or(|w| (w - bounds.size.width).abs() > px(REWRAP_EPSILON_PX));
         if stale {
             let rewrapped = wrapped(self.kept.as_ref(), &rows.inputs.clone(), Some(bounds.size.width), rows.line_height, rows.align, window);
             *state = Some(rewrapped);
@@ -378,6 +534,18 @@ impl Rows {
         // Text that doesn't wrap still ends at the width it is given, which
         // its rows don't record.
         inputs.wrap && self.wrap_width == width && self.line_height == line_height && self.align == align && (Rc::ptr_eq(&self.inputs, inputs) || self.inputs == *inputs)
+    }
+
+    /// Whether these rows of whole text ([`Inputs::whole`]) were laid out
+    /// without a width and fit `width` as they are.
+    fn unwrapped_within(&self, width: Pixels) -> bool {
+        self.inputs.whole && self.wrap_width.is_none() && self.size.width <= width
+    }
+
+    /// Whether these rows, laid out for the very same `inputs`, are what
+    /// `width` would give.
+    fn hold_at(&self, inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign) -> bool {
+        Rc::ptr_eq(&self.inputs, inputs) && (self.wrapped_for(inputs, width, line_height, align) || (self.line_height == line_height && self.align == align && width.is_some_and(|w| self.unwrapped_within(w))))
     }
 
     /// See [`ParagraphLayout::first_in_sight`].
@@ -593,13 +761,19 @@ fn slice_runs(runs: &[TextRun], range: Range<usize>) -> SmallVec<[TextRun; 4]> {
 fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign, ts: &gpui::WindowTextSystem) -> Rows {
     let text = inputs.text.as_ref();
     let font_size = inputs.font_size;
+    let wrap_width = if inputs.wrap { width } else { None };
+    let stops = (inputs.whole && wrap_width.is_some()).then(|| Stops::new(&ts.layout_line(text, font_size, &inputs.runs, None)));
     let mut measure = |r: Range<usize>| -> f32 {
         if r.is_empty() {
             return 0.0;
         }
+        // Inside a word, letters move closer to their neighbours: a piece of
+        // one is as wide as it is on its own.
+        if let Some(stops) = stops.as_ref().filter(|_| beside_space(text, r.start) && beside_space(text, r.end)) {
+            return stops.x(r.end) - stops.x(r.start);
+        }
         f32::from(ts.layout_line(&text[r.clone()], font_size, &slice_runs(&inputs.runs, r), None).width)
     };
-    let wrap_width = if inputs.wrap { width } else { None };
     let mut ranges = break_rows_past(text, wrap_width.map(f32::from), inputs.max_lines.filter(|&m| m > 0), &mut measure);
     let mut clipped_last = false;
     if let Some(max) = inputs.max_lines.filter(|&m| m > 0)
@@ -631,6 +805,31 @@ fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, 
     }
     let size = Size { width: widest.ceil(), height: line_height * lines.len().max(1) as f32 };
     Rows { inputs: inputs.clone(), wrap_width, lines, starts, ends, line_height, align, size, fonts: ts.fonts_generation() }
+}
+
+/// Whether byte `at` of `text` is one of its ends or has a space beside it.
+fn beside_space(text: &str, at: usize) -> bool {
+    text[..at].chars().next_back().is_none_or(char::is_whitespace) || text[at..].chars().next().is_none_or(char::is_whitespace)
+}
+
+/// Where the characters of a left-to-right line stand in it.
+struct Stops {
+    /// Byte index and left edge of each glyph, in reading order.
+    glyphs: Vec<(usize, f32)>,
+    width: f32,
+}
+
+impl Stops {
+    fn new(line: &gpui::LineLayout) -> Self {
+        let mut glyphs = Vec::with_capacity(line.runs.iter().map(|r| r.glyphs.len()).sum());
+        glyphs.extend(line.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))));
+        Self { glyphs, width: f32::from(line.width) }
+    }
+
+    /// The left edge of the character at byte `index`, or the line's end.
+    fn x(&self, index: usize) -> f32 {
+        self.glyphs.get(self.glyphs.partition_point(|g| g.0 < index)).map_or(self.width, |g| g.1)
+    }
 }
 
 /// Width of `s` styled like the text at byte `at`.
@@ -693,6 +892,9 @@ fn fit_prefix(text: &str, range: Range<usize>, room: f32, measure: &mut impl FnM
 fn shape_row(ts: &gpui::WindowTextSystem, inputs: &Inputs, body: Range<usize>, suffix: &str) -> ShapedLine {
     let row = &inputs.text[body.clone()];
     let mark = row_mark(row, inputs.rtl);
+    if mark.is_none() && suffix.is_empty() && body == (0..inputs.text.len()) && !row.is_empty() {
+        return ts.shape_line(inputs.text.clone(), inputs.font_size, &inputs.runs, None);
+    }
     let mut runs = slice_runs(&inputs.runs, body.clone());
     let mut s = String::with_capacity(row.len() + suffix.len() + RLM.len_utf8());
     if let Some(m) = mark {
@@ -789,8 +991,10 @@ fn break_rows_past(text: &str, max_width: Option<f32>, limit: Option<usize>, mea
                 acc = 0.0;
                 continue;
             }
-            // A word wider than a whole row: split it between characters.
+            // A word wider than a whole row: split it after a no-break space
+            // when it has one, else between characters.
             let piece = fit_chars(text, from..w.end, max, measure);
+            let piece = if piece < w.end { text[from..piece].rfind(NBSP).map_or(piece, |at| from + at + NBSP.len_utf8()) } else { piece };
             rows.push(from..piece);
             row_start = piece;
             if piece >= w.end {
@@ -854,7 +1058,73 @@ mod tests {
         break_rows_past(text, max_width, None, measure)
     }
 
-    /// Every character is one unit wide.
+    #[test]
+    fn a_marked_path_keeps_its_highlight() {
+        let bold = HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() };
+        let text = "في ~/.config/ ثم";
+        let word = text.find("ثم").unwrap();
+        let (marked, styles) = mark_latin(text.into(), vec![(word..text.len(), bold)]);
+        assert_eq!(marked.as_ref(), "في \u{200e}~/.config/\u{200e} ثم");
+        assert_eq!(&marked[styles[0].0.clone()], "ثم");
+        // A left-to-right sentence with an Arabic name in it is left alone.
+        assert_eq!(mark_latin("in ~/.config: المندرة".into(), Vec::new()).0.as_ref(), "in ~/.config: المندرة");
+    }
+
+    /// Rows lined up at the right or in the middle end at their last word:
+    /// the space they break at isn't counted, whatever the direction.
+    #[test]
+    fn rows_that_line_up_at_the_end_leave_their_space_out() {
+        for align in [TextAlign::Right, TextAlign::Center] {
+            assert!(needs_own_rows("Run it", align, WhiteSpace::Normal));
+            assert!(!needs_own_rows("Run it", align, WhiteSpace::Nowrap), "one row has no such space");
+            assert!(!needs_own_rows("100%", align, WhiteSpace::Normal));
+        }
+        assert!(!needs_own_rows("Run it", TextAlign::Left, WhiteSpace::Normal), "text at the left stays GPUI's");
+        for text in ["Run it for the lines that start it", "شغّل الأمر لعرض الأسطر"] {
+            let rows = break_rows(text, Some(12.0), &mut chars(text));
+            assert!(rows.len() > 1 && rows.iter().all(|r| !text[r.clone()].ends_with(' ')), "{rows:?}");
+        }
+    }
+
+    /// A command in a sentence keeps to one row when it fits on one.
+    #[test]
+    fn a_command_in_a_sentence_stays_on_one_row() {
+        let shown = |text: &str| hold_commands(text.to_string().into(), Vec::new()).0.to_string();
+        let command = "mandara setup --compositor jay";
+        let held = command.replace(' ', "\u{a0}");
+        for (before, after) in [
+            ("شغّل «", "» لعرض الأسطر"),
+            ("برای دیدن خط‌ها «", "» را اجرا کنید."),
+            ("سطریں دیکھنے کے لیے “", "” چلائیں"),
+            ("Run “", "” for the lines"),
+            ("Lancez «\u{a0}", "\u{a0}» pour les lignes"),
+            ("运行“", "”可查看"),
+            ("Exécutez `", "` pour la réparer"),
+            ("Add them later with: ", ""),
+        ] {
+            assert_eq!(shown(&format!("{before}{command}{after}")), format!("{before}{held}{after}"));
+        }
+        // Without quotes a command ends where the sentence goes on.
+        assert_eq!(shown("run mandara setup and wait"), "run mandara\u{a0}setup and wait");
+        assert_eq!(shown("mandara setup --restore latest."), "mandara\u{a0}setup\u{a0}--restore\u{a0}latest.");
+        // Nothing else is touched.
+        for text in ["Welcome to Mandara Shell", "add “mandara &” to autostart", "a mandara", "شغّل المندرة"] {
+            assert_eq!(shown(text), text.replace("mandara &", "mandara\u{a0}&"));
+        }
+        // A styled range after a command moves along with its text.
+        let bold = HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() };
+        let text = format!("شغّل «{command}» ثم");
+        let word = text.find("ثم").unwrap();
+        let (kept, styles) = hold_commands(text.clone().into(), vec![(word..text.len(), bold)]);
+        assert_eq!(&kept[styles[0].0.clone()], "ثم");
+
+        // The row before it ends early; a row too narrow for the command
+        // breaks it at a space, not inside a word.
+        let text = shown("شغّل «mandara setup --compositor jay» الآن");
+        assert_eq!(rows(&text, Some(34.0)), ["شغّل", &format!("«{held}»"), "الآن"]);
+        assert_eq!(rows(&held, Some(15.0)), ["mandara\u{a0}setup\u{a0}", "--compositor\u{a0}", "jay"]);
+    }
+
     fn chars(text: &str) -> impl FnMut(Range<usize>) -> f32 + '_ {
         move |r| text[r].chars().count() as f32
     }
@@ -942,7 +1212,31 @@ mod tests {
 
     fn inputs(text: &str, size: f32) -> Rc<Inputs> {
         let style = TextStyle::default();
-        Rc::new(Inputs { runs: vec![style.to_run(text.len())], text: SharedString::from(text.to_string()), font_size: px(size), rtl: super::super::text_is_rtl(text), wrap: true, max_lines: None, ellipsize: false })
+        Rc::new(Inputs { runs: vec![style.to_run(text.len())], text: SharedString::from(text.to_string()), font_size: px(size), rtl: super::super::text_is_rtl(text), wrap: true, max_lines: None, ellipsize: false, whole: false })
+    }
+
+    /// Cut from one shaped line, the rows are those of words measured one by
+    /// one, at every width.
+    #[test]
+    fn a_text_shaped_whole_breaks_where_its_words_do() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        let ranges = |rows: &Rows| rows.starts.iter().map(|s| s.0).zip(rows.ends.iter().copied()).collect::<Vec<_>>();
+        for text in ["Backups run every night at two and keep the last seven copies.", "Up to date", "To AWAY: 1,204 files (~/.config/mandara) — a-very-long-word-that-is-split"] {
+            let words = inputs(text, 13.0);
+            let whole = Rc::new(Inputs { runs: words.runs.clone(), text: words.text.clone(), font_size: words.font_size, whole: true, ..*words });
+            let natural = layout_rows(&whole, None, px(18.0), TextAlign::Right, &ts);
+            assert_eq!((natural.lines.len(), natural.unwrapped_within(natural.size.width)), (1, true));
+            for width in (30..500).step_by(7).map(|w| px(w as f32)) {
+                let rows = layout_rows(&whole, Some(width), px(18.0), TextAlign::Right, &ts);
+                let old = layout_rows(&words, Some(width), px(18.0), TextAlign::Right, &ts);
+                assert_eq!(ranges(&rows), ranges(&old), "{text} in {width:?}");
+                assert_eq!(rows.size, old.size, "{text} in {width:?}");
+                if natural.unwrapped_within(width) {
+                    assert_eq!(ranges(&rows), ranges(&natural), "{text} in {width:?}");
+                }
+            }
+        }
     }
 
     #[test]

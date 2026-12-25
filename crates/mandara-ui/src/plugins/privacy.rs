@@ -16,6 +16,7 @@ use mandara_theme::MandaraPalette;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glass_card, glow, header, partner, readable, section};
 use super::{fn_view, json};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
 
@@ -55,7 +56,7 @@ fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyEl
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .child(
@@ -111,7 +112,7 @@ pub fn register(r: &mut PluginRegistry) {
             move |palette, _, cx| {
                 let st = crate::alerts::privacy_state(cx);
                 let accent = readable(if st.any() { palette.urgent_coral } else { palette.primary }, palette);
-                let subtitle = crate::alerts::privacy_summary(&st);
+                let subtitle = if st.any() { crate::alerts::privacy_summary(&st) } else { t("Nothing in use").into() };
                 let mut col = div().flex().flex_col().gap(px(tokens::MD)).child(reveal(&p, 0, header("shield", accent, t("Privacy"), subtitle, palette, None)));
                 let mut h = PAD * 2.0 + HEADER_H;
                 if !st.any() {

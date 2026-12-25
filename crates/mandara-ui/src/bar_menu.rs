@@ -183,7 +183,7 @@ fn glyph_of(item: &BarMenuItem) -> &'static str {
         return crate::desktop_menu::icon_named(item.icon.trim());
     }
     match item.id {
-        BarMenuItemId::MainMenu => "menu",
+        BarMenuItemId::MainMenu => "grid",
         BarMenuItemId::Studio => "sliders",
         BarMenuItemId::Launcher => "search",
         BarMenuItemId::Screenshot => "camera",
@@ -292,6 +292,8 @@ impl Render for BarMenu {
             .id("bar-menu-root")
             .size_full()
             .relative()
+            .font_family(crate::fonts::fonts(cx).ui.clone())
+            .text_color(palette.on_surface.hsla())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 let n = this.rows.len();
@@ -419,5 +421,13 @@ mod tests {
         let items = BarMenuConfig::default().items();
         assert_eq!(items.len(), BarMenuItemId::BUILTIN.len());
         assert!(items.iter().all(|i| i.enabled));
+    }
+
+    #[test]
+    fn every_shortcut_has_an_icon_that_exists() {
+        for item in BarMenuConfig::default().items() {
+            let glyph = glyph_of(&item);
+            assert!(crate::icons::ICON_NAMES.contains(&glyph), "{glyph}");
+        }
     }
 }

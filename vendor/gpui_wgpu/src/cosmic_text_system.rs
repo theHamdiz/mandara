@@ -1284,6 +1284,11 @@ impl CosmicTextSystemState {
             cosmic_text::Hinting::Disabled,
         );
 
+        // Mandara patch 6: a right-to-left word in two weights.
+        if let Some(line) = layout_lines.first_mut() {
+            order_right_to_left_glyphs(&mut line.glyphs);
+        }
+
         let Some(layout) = layout_lines.first() else {
             return LineLayout {
                 font_size,
@@ -1872,6 +1877,50 @@ fn absorb_neutral_spans(
         }
     }
     *spans = merged;
+}
+
+/// Mandara patch 6: puts the glyphs of each right-to-left run into reading
+/// order. [`unify_arabic_words`] keeps a word in one span where one font
+/// was asked for; a word with a bold part has two, and cosmic-text lays
+/// them out in typing order: the brackets around a bold name were drawn as
+/// ")تابع(". Runs already in order are only looked at.
+fn order_right_to_left_glyphs(glyphs: &mut [cosmic_text::LayoutGlyph]) {
+    for run in glyphs.chunk_by_mut(|a, b| a.level == b.level) {
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            continue;
+        };
+        if !first.level.is_rtl() {
+            continue;
+        }
+        // A right-to-left line stores its glyphs from the right edge, a
+        // left-to-right one from the left.
+        let from_right = first.x > last.x;
+        let mut edge = if from_right { first.x + first.w } else { first.x };
+        let in_order = if from_right {
+            run.is_sorted_by_key(|glyph| glyph.start)
+        } else {
+            run.is_sorted_by_key(|glyph| std::cmp::Reverse(glyph.start))
+        };
+        if in_order {
+            continue;
+        }
+        // Stable: the glyphs of one cluster (a letter and its marks) keep
+        // the order their font gave them.
+        if from_right {
+            run.sort_by_key(|glyph| glyph.start);
+        } else {
+            run.sort_by_key(|glyph| std::cmp::Reverse(glyph.start));
+        }
+        for glyph in run {
+            if from_right {
+                edge -= glyph.w;
+                glyph.x = edge;
+            } else {
+                glyph.x = edge;
+                edge += glyph.w;
+            }
+        }
+    }
 }
 
 /// Splits the punctuation touching a right-to-left word off a primary-font

@@ -559,13 +559,16 @@ fn screens_via_compositor(on: bool, cx: &App) {
             backend.dispatch_raw("output", &["*", "power", if on { "on" } else { "off" }])
         }
         // Aqueous's IPC has no output power action; labwc and COSMIC have
-        // no IPC (both offer wlr-output-power-management, tried first).
+        // no IPC (both offer wlr-output-power-management, tried first). Jay
+        // has neither: only its own `idle` setting turns displays off.
         CompositorKind::MangoWM
         | CompositorKind::River
         | CompositorKind::Aqueous
         | CompositorKind::Labwc
         | CompositorKind::Cosmic
-        | CompositorKind::DriftWM => {
+        | CompositorKind::DriftWM
+        | CompositorKind::Jay
+        | CompositorKind::Pinnacle => {
             tracing::warn!(
                 "idle: {:?} without wlr-output-power-management; screens stay on",
                 backend.kind()
