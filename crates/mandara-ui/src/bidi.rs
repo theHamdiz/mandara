@@ -176,11 +176,11 @@ pub fn keep_signs(text: &str) -> Cow<'_, str> {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         // Inside a word or a number no other one starts.
-        let number = if before.is_some_and(char::is_alphanumeric) { None } else { signed_number(rest) };
+        let number = if before.is_some_and(char::is_alphanumeric) { None } else { number_run(rest) };
         // What is already kept in one piece stays as it is.
         let isolated = if c == LRI { rest.find(PDI).map(|end| end + PDI.len_utf8()) } else { None };
-        let (piece, after) = rest.split_at(number.or(isolated).unwrap_or(c.len_utf8()));
-        if number.is_some() {
+        let (piece, after) = rest.split_at(number.map(|(len, _)| len).or(isolated).unwrap_or(c.len_utf8()));
+        if number.is_some_and(|(_, signed)| signed) {
             out.push(LRI);
             out.push_str(piece);
             out.push(PDI);
@@ -193,17 +193,21 @@ pub fn keep_signs(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The length of the number with its sign that `text` starts with.
-fn signed_number(text: &str) -> Option<usize> {
+/// The number that `text` starts with: its length, and whether a sign
+/// follows it, which the length then includes. Without one, no number that
+/// starts further into it has one either, so it is looked at once.
+fn number_run(text: &str) -> Option<(usize, bool)> {
     let digits = text.strip_prefix(MINUS).unwrap_or(text);
-    let after = digits.trim_start_matches(|c: char| c.is_numeric() || matches!(c, '.' | ',' | '٫' | '٬'));
     if !digits.starts_with(char::is_numeric) {
         return None;
     }
-    let unit = after.strip_prefix(SIGNS)?;
+    let after = digits.trim_start_matches(|c: char| c.is_numeric() || matches!(c, '.' | ',' | '٫' | '٬'));
+    let Some(unit) = after.strip_prefix(SIGNS) else {
+        return Some((text.len() - after.len(), false));
+    };
     // "°C" and "°F" are one unit.
     let unit = unit.strip_prefix(['C', 'F']).filter(|_| after.starts_with('°')).unwrap_or(unit);
-    Some(text.len() - unit.len())
+    Some((text.len() - unit.len(), true))
 }
 
 /// `text`, a line of an interface that reads right to left, marked so that
@@ -615,6 +619,23 @@ mod tests {
             assert_eq!(shown, marked);
             assert!(!has_rtl(line) || text_is_rtl(&shown));
         }
+    }
+
+    /// A track title can be this long. Without a sign right after them, its
+    /// digits and separators stay as they are, and each is looked at once,
+    /// not again from every place in the run (seconds, in a debug build).
+    #[test]
+    fn long_runs_of_digits_and_separators_are_looked_at_once() {
+        const N: usize = 40_000;
+        let started = std::time::Instant::now();
+        for title in ["٫".repeat(N) + " %", "٫".repeat(N) + "%", "1٫".repeat(N) + " %", "-1٫".repeat(N) + " %"] {
+            assert!(keep_signs(&title) == title, "{}", &title[..8]);
+        }
+        let number = "1٫".repeat(N) + "%";
+        assert!(keep_signs(&number) == format!("{LRI}{number}{PDI}"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        // A number that starts after another still gets its own.
+        assert_eq!(keep_signs("سمة 5-6%"), "سمة 5-\u{2066}6%\u{2069}");
     }
 
     #[test]
