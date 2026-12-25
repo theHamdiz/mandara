@@ -4,6 +4,7 @@
 //! multiply logical sizes by the surface scale.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 mod line;
 pub mod paragraph;
@@ -246,6 +247,11 @@ const MAX_SHAPED: usize = 96;
 /// Family weights remembered before that cache starts over (a few families
 /// at a few weights each in practice).
 const MAX_FAMILY_WEIGHTS: usize = 64;
+/// Requested families remembered before that list starts over.
+const MAX_FAMILIES: usize = 16;
+/// Characters that share an answer of [`TextPainter::family_weight`]: a
+/// face has a script or lacks it.
+const CHARACTER_BLOCK: u32 = 0x100;
 
 /// Shapes and rasterizes text; shaped buffers and glyph bitmaps are cached.
 pub struct TextPainter {
@@ -258,10 +264,12 @@ pub struct TextPainter {
     /// Last `(language, arabic)` applied to [`Self::fallbacks`] so repeat calls
     /// are O(1) without rescanning `fontdb`.
     arabic_key: Option<(mandara_i18n::Lang, String)>,
-    /// [`Self::family_weight`]'s answers by family and requested weight, so
-    /// the font database is scanned once per pair (the family is kept to
-    /// tell a hash collision from a hit).
+    /// [`Self::family_weight`]'s answers by family, requested weight and
+    /// block of characters, so the font database is scanned once for each
+    /// (the family is kept to tell a hash collision from a hit).
     family_weights: HashMap<u64, (Box<str>, u16)>,
+    /// The installed family each requested one is drawn in ([`Self::family`]).
+    families: Vec<(Box<str>, Arc<str>)>,
     line: line::LinePainter,
 }
 
@@ -287,7 +295,7 @@ impl TextPainter {
         let lang = mandara_i18n::language();
         let arabic = mandara_config::TypographyConfig::default().arabic_font;
         let fallbacks = crate::fonts::language_chain(lang, &arabic, &installed);
-        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new(), line: line::LinePainter::default() }
+        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new(), families: Vec::new(), line: line::LinePainter::default() }
     }
 
     /// Frees the cached glyph bitmaps and the line buffer (the shaped text stays). For painters
@@ -331,15 +339,39 @@ impl TextPainter {
         self.fonts.get_font(id, Weight::NORMAL).is_some_and(|font| font.as_swash().charmap().map(ch) != 0)
     }
 
+    /// The family `wanted` is drawn in: itself, or the one the shell's own
+    /// text takes when it isn't installed. cosmic-text would pick any face of
+    /// the exact weight instead, a monospace or decorative one among them.
+    fn family(&mut self, wanted: &str) -> Arc<str> {
+        if let Some((_, family)) = self.families.iter().find(|(name, _)| **name == *wanted) {
+            return family.clone();
+        }
+        let named = |face: &cosmic_text::fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == wanted);
+        let family: Arc<str> = if self.fonts.db().faces().any(named) {
+            wanted.into()
+        } else {
+            let installed: Vec<String> = self.fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
+            crate::fonts::ui_family(&installed, wanted).as_ref().into()
+        };
+        if self.families.len() >= MAX_FAMILIES {
+            self.families.clear();
+        }
+        self.families.push((wanted.into(), family.clone()));
+        family
+    }
+
     /// The weight to ask `family` for: exact on a variable axis, else the
     /// nearest static weight it ships (cosmic-text would otherwise skip the
-    /// family and pick any face of that exact weight).
-    fn family_weight(&mut self, family: &str, weight: u16) -> u16 {
+    /// family and pick any face of that exact weight). With `sample`, only
+    /// weights that have it: DejaVu Sans ExtraLight has no Arabic, and light
+    /// Arabic was drawn in DejaVu Sans Mono.
+    fn family_weight(&mut self, family: &str, weight: u16, sample: Option<char>) -> u16 {
         let key = {
             use std::hash::{Hash as _, Hasher as _};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             family.hash(&mut hasher);
             weight.hash(&mut hasher);
+            sample.map(|ch| ch as u32 / CHARACTER_BLOCK).hash(&mut hasher);
             hasher.finish()
         };
         if let Some((name, known)) = self.family_weights.get(&key)
@@ -347,17 +379,45 @@ impl TextPainter {
         {
             return *known;
         }
-        let ids: Vec<(cosmic_text::fontdb::ID, u16)> = self
+        let mut ids: Vec<(cosmic_text::fontdb::ID, u16)> = self
             .fonts
             .db()
             .faces()
             .filter(|face| face.style == cosmic_text::Style::Normal && face.families.iter().any(|(name, _)| name == family))
             .map(|face| (face.id, face.weight.0))
             .collect();
+        let mut nearest = None;
+        let found = loop {
+            let (found, faces) = self.nearest_weight(&ids, weight);
+            if sample.is_none_or(|ch| faces.iter().any(|id| self.covers(*id, ch))) {
+                break found;
+            }
+            // None of these has it: the next weight, or the nearest after
+            // all where no face of the family does.
+            nearest.get_or_insert(found);
+            ids.retain(|(id, _)| !faces.contains(id));
+            if ids.is_empty() {
+                break nearest.unwrap_or(weight);
+            }
+        };
+        if self.family_weights.len() >= MAX_FAMILY_WEIGHTS {
+            self.family_weights.clear();
+        }
+        self.family_weights.insert(key, (family.into(), found));
+        found
+    }
+
+    /// The weight nearest to `weight` among the faces `ids`, and those that
+    /// draw it: a variable face its whole axis, a static one its own.
+    fn nearest_weight(&mut self, ids: &[(cosmic_text::fontdb::ID, u16)], weight: u16) -> (u16, Vec<cosmic_text::fontdb::ID>) {
+        let at = |weight: u16| ids.iter().filter(|(_, w)| *w == weight).map(|(id, _)| *id).collect::<Vec<_>>();
         // A face of exactly this weight is found as it is, without loading
         // any of the family's files to look for a weight axis.
-        let exact = ids.iter().any(|(_, w)| *w == weight);
-        let variable = !exact && ids.iter().any(|(id, _)| {
+        let exact = at(weight);
+        if !exact.is_empty() {
+            return (weight, exact);
+        }
+        let variable = ids.iter().map(|(id, _)| *id).find(|id| {
             self.fonts.get_font(*id, Weight(weight)).is_some_and(|font| {
                 font.as_swash()
                     .variations()
@@ -365,13 +425,12 @@ impl TextPainter {
                     .is_some_and(|axis| (axis.min_value()..=axis.max_value()).contains(&f32::from(weight)))
             })
         });
-        let available: Vec<u16> = ids.iter().map(|(_, w)| *w).collect();
-        let found = if exact || variable { weight } else { gpui_wgpu::css_nearest_weight(weight, &available).unwrap_or(weight) };
-        if self.family_weights.len() >= MAX_FAMILY_WEIGHTS {
-            self.family_weights.clear();
+        if let Some(id) = variable {
+            return (weight, vec![id]);
         }
-        self.family_weights.insert(key, (family.into(), found));
-        found
+        let available: Vec<u16> = ids.iter().map(|(_, w)| *w).collect();
+        let nearest = gpui_wgpu::css_nearest_weight(weight, &available).unwrap_or(weight);
+        (nearest, at(nearest))
     }
 
     /// Splits `text` into `(range, family index)` runs: `None` for the
@@ -467,20 +526,28 @@ impl TextPainter {
     /// Shapes `text` into a new buffer, wrapping to `width` when given, with
     /// each script run in the first family of the chain that covers it.
     fn shape_buffer(&mut self, text: &str, font: &Font<'_>, width: Option<f32>, line_height: f32, alignment: Option<cosmic_text::Align>) -> Buffer {
-        let primary = self.face(font.family, font.weight);
-        let runs = self.script_runs(text, primary, font.family);
+        // Without any font (a bare system) there is nothing to draw with,
+        // and cosmic-text would panic: a lock screen without words still
+        // locks.
+        if self.fonts.db().is_empty() {
+            return Buffer::new_empty(Metrics::new(font.size, line_height));
+        }
+        let family = self.family(font.family);
+        let primary = self.face(&family, font.weight);
+        let runs = self.script_runs(text, primary, &family);
         // The requested family at its nearest weight, like the fallbacks: a
         // static face (Amiri, Bangers) asked for a weight it lacks would
         // otherwise be swapped for another family's face of that weight.
-        let primary_weight = self.family_weight(font.family, font.weight);
+        let primary_weight = self.family_weight(&family, font.weight, None);
         // Only the fallback families this text reaches: asking a family for
         // its weight loads its faces (all five Arabic families' files for an
         // English clock otherwise).
         let weights: Vec<u16> = (0..self.fallbacks.len())
             .map(|i| {
-                if runs.iter().any(|(_, slot)| *slot == Some(i)) {
+                if let Some((range, _)) = runs.iter().find(|(_, slot)| *slot == Some(i)) {
                     let family = self.fallbacks[i].clone();
-                    self.family_weight(&family, font.weight)
+                    let sample = text[range.clone()].chars().find(|ch| ch.is_alphabetic());
+                    self.family_weight(&family, font.weight, sample)
                 } else {
                     font.weight
                 }
@@ -495,7 +562,7 @@ impl TextPainter {
             features.enable(FeatureTag::new(b"tnum"));
         }
         let attrs = Attrs::new()
-            .family(Family::Name(font.family))
+            .family(Family::Name(&family))
             .weight(Weight(primary_weight))
             .font_features(features)
             .letter_spacing(font.tracking);
@@ -710,6 +777,29 @@ mod tests {
         }
     }
 
+    /// A family that isn't installed is drawn in the one the shell's own
+    /// text takes, at every weight, never in whichever face has that weight.
+    #[test]
+    fn a_missing_family_is_drawn_in_the_shells_own() {
+        let mut painter = TextPainter::new();
+        if painter.fonts.db().is_empty() {
+            return;
+        }
+        let installed: Vec<String> = painter.fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
+        let own = crate::fonts::ui_family(&installed, "Not Installed");
+        for weight in [100, 200, 300, 400, 500, 600, 700, 800, 900] {
+            let font = Font { family: "Not Installed", size: 16.0, weight, tabular: false, tracking: 0.0 };
+            let key = painter.shape("Friday 25", &font);
+            for run in painter.shaped[&key].buffer.layout_runs() {
+                for glyph in run.glyphs {
+                    let face = painter.fonts.db().face(glyph.font_id).expect("face");
+                    assert!(face.families.iter().any(|(name, _)| **name == *own), "weight {weight}: drawn in {}, not {own}", face.post_script_name);
+                }
+            }
+        }
+        assert_eq!(painter.families.len(), 1, "looked up once");
+    }
+
     /// A static family asked for a weight it does not ship (a Black clock
     /// numeral in Amiri or Bangers) keeps its own face at its nearest
     /// weight instead of turning into another family's Black.
@@ -771,7 +861,11 @@ mod tests {
         let mut width = |text: &str, tracking| painter.measure(text, &Font { family: "Inter", size: 16.0, weight: 600, tabular: true, tracking }).0;
         assert_eq!(width("25 ديسمبر", 0.2), width("25 ديسمبر", 0.0));
         assert!(width("25 December", 0.2) > width("25 December", 0.0));
-        assert!(width("GNU ديسمبر", 0.2) > width("GNU ديسمبر", 0.0));
+        // A word of its own only in a font that lacks Arabic.
+        if &*painter.family("Inter") == "Inter" {
+            let mut width = |text: &str, tracking| painter.measure(text, &Font { family: "Inter", size: 16.0, weight: 600, tabular: true, tracking }).0;
+            assert!(width("GNU ديسمبر", 0.2) > width("GNU ديسمبر", 0.0));
+        }
     }
 
     #[test]

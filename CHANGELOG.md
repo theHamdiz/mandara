@@ -267,6 +267,10 @@ you like.
   and routines are translated too. The card that installs an app keeps
   names, sizes and folders in order as well, and names in the launcher's
   grid no longer lose the lowest part of their letters.
+- **The lock screen and desktop widgets never pick a random font.** When the
+  font you chose isn't installed, they use the one the rest of Mandara uses.
+  Light Arabic text no longer changes font on systems that only have DejaVu
+  Sans, and the lock screen works even without any font.
 - **Arabic is set in Alexandria alone.** Mandara no longer uses or downloads
   Cairo. The Montaza Crimson and Raml Line looks switch to Alexandria, and
   Cairo stays wherever you picked it yourself.
