@@ -97,6 +97,10 @@ fn revert_retry_delay(attempts: usize) -> Option<Duration> {
     (attempts < MAX_REVERT_ATTEMPTS).then(|| Duration::from_secs(REVERT_RETRY_SECONDS << attempts.saturating_sub(1)))
 }
 
+/// How long until a monitor that is back is looked at again while another
+/// process tests a change.
+const ANOTHER_TEST_POLL: Duration = Duration::from_secs(2);
+
 /// Some links drop their monitor for a moment when its mode changes: the
 /// trial goes on when it is back this soon.
 const LINK_DROP_GRACE: Duration = Duration::from_secs(2);
@@ -1064,7 +1068,12 @@ impl<S: Screens> Trials<S> {
             }
             attempts += 1;
             due = match self.screens.unblock(|| self.restore_those_back()).await {
-                Ok(()) => None,
+                Ok(true) => None,
+                // That is no failed attempt, and ends by itself.
+                Ok(false) => {
+                    attempts = 0;
+                    Some(self.screens.now() + ANOTHER_TEST_POLL)
+                }
                 Err(error) => {
                     tracing::debug!("displays: restoring a monitor that is back: {error}");
                     revert_retry_delay(attempts).map(|delay| self.screens.now() + delay)
@@ -1073,11 +1082,14 @@ impl<S: Screens> Trials<S> {
         }
     }
 
-    fn restore_those_back(&'static self) -> Result<(), String> {
+    /// Whether it could: not while another process tests a change.
+    fn restore_those_back(&'static self) -> Result<bool, String> {
         let _operation = self.operation.lock();
         // Another process may have ended meanwhile, and left its way back
         // where this one notes its own.
-        self.take_over();
+        if self.take_over() {
+            return Ok(false);
+        }
         let heads = self.screens.heads()?;
         let back = self.those_back(&heads);
         if !back.is_empty() {
@@ -1085,7 +1097,7 @@ impl<S: Screens> Trials<S> {
             self.sort_away(&[], &heads);
             self.note();
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn next_event(&self, cancelled: &Receiver<()>, monitors: Option<&Receiver<BTreeSet<Link>>>, wake: Option<Instant>) -> Event {

@@ -839,6 +839,25 @@ fn a_monitor_that_is_back_does_not_cost_another_process_its_way_back() {
 }
 
 #[test]
+fn a_monitor_that_is_back_waits_for_the_test_of_another_process() {
+    let rig = docked(Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let studio = rig.beside();
+    studio.test(&[scaled("eDP-1", 2.0)]);
+    let tried = rig.desk.tries.lock().len();
+    rig.plug(vec![Head { scale: 2.0, ..head("eDP-1") }, head("DP-1")]);
+    rig.pass(WAIT - SECOND);
+    assert_eq!(rig.desk.tries.lock().len(), tried, "nobody touches the screens meanwhile");
+    studio.quiet();
+    assert!(studio.keep());
+    rig.pass(WAIT);
+    assert_eq!(rig.on(), [("eDP-1".to_string(), 2.0), ("DP-1".to_string(), 1.5)]);
+    assert!(rig.due().is_none() && !rig.desk.undo_file().exists());
+}
+
+#[test]
 fn a_refused_test_does_not_hide_that_the_monitor_of_the_first_is_gone() {
     // It goes before the second test, or while that is being refused.
     for (before, expected) in [(true, SECOND), (false, LINK_DROP_GRACE)] {
