@@ -10,7 +10,7 @@ use gpui::{
     UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_services::font_library::catalog::{FontFile, SourceMeta};
 use mandara_services::font_library::preview::Look;
 use mandara_services::font_library::{Category, Env, FamilyRef, JobState, Key, Sort, State, Work, source, store};
@@ -164,11 +164,11 @@ fn styles(files: &[FontFile]) -> String {
 }
 
 pub(super) fn count_styles(count: usize) -> String {
-    if count == 1 { t("1 style").into() } else { tf("{count} styles", &[("count", &count)]) }
+    tn("1 style", "{count} styles", count, &[("count", &count)])
 }
 
 fn count_families(count: usize) -> String {
-    if count == 1 { t("1 family").into() } else { tf("{count} families", &[("count", &count)]) }
+    tn("1 family", "{count} families", count, &[("count", &count)])
 }
 
 /// The fonts that failed and why, a line each; the rest is counted.
@@ -204,8 +204,7 @@ fn axes(files: &[FontFile]) -> String {
 fn updated(meta: &SourceMeta) -> String {
     match source::age(meta.fetched_at).as_secs() / DAY {
         0 => t("Updated today").into(),
-        1 => t("Updated yesterday").into(),
-        days => tf("Updated {count} days ago", &[("count", &days)]),
+        days => tn("Updated yesterday", "Updated {count} days ago", days as usize, &[("count", &days)]),
     }
 }
 

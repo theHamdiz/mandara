@@ -126,7 +126,7 @@ const CHIP_SNAP_BELOW: f32 = 0.15;
 const CHIP_RING_D_PX: f32 = 13.0;
 const CHIP_RING_STROKE_PX: f32 = 2.0;
 const CHIP_RING_GAP_PX: f32 = 6.0;
-/// Fixed width of the percentage so `9%` → `10%` never shifts neighbours.
+/// Least width of the percentage so `9%` → `10%` never shifts neighbours.
 const CHIP_VALUE_W_PX: f32 = 28.0;
 const CHIP_GAP_PX: f32 = 10.0;
 const CHIP_TRACK_ALPHA: f32 = 0.12;

@@ -467,6 +467,10 @@ fn dispatch(
     f(backend.as_ref()).map_err(|e| format!("{e:#}"))
 }
 
+fn pinnacle(hub: &crate::hub::Hub) -> bool {
+    hub.compositor.as_ref().is_some_and(|c| c.kind() == mandara_compositor::CompositorKind::Pinnacle)
+}
+
 /// The tag / workspace after (`forward`) or before the active one on
 /// `monitor`, in bar order; `None` at either end (it doesn't wrap).
 pub fn neighbour(model: &NavigationModel, forward: bool) -> Option<u32> {
@@ -519,6 +523,8 @@ fn number_label(id: u32) -> SharedString {
 struct Pill<'a> {
     id: u32,
     label: SharedString,
+    /// Known by a name rather than a number.
+    named: bool,
     active: bool,
     urgent: bool,
     /// Windows are on it (shown or not as icons).
@@ -657,14 +663,15 @@ fn pills<'a>(
         let extra = seen.len().saturating_sub(MAX_ICONS);
         (seen.into_iter().take(MAX_ICONS).collect(), extra)
     };
-    let label = |id: u32, name: Option<&str>| -> SharedString {
+    let label = |id: u32, name: &str, named: bool| -> SharedString {
         match (look.labels, name) {
             (Labels::Dots, _) => DOT_LABEL.into(),
-            (Labels::Auto, Some(n)) if !n.is_empty() && n.chars().count() <= SHORT_NAME_CHARS => {
+            (Labels::Auto, n) if !n.is_empty() && n.chars().count() <= SHORT_NAME_CHARS => {
                 n.to_string().into()
             }
-            // Named places, including DriftWM bookmarks, show their name.
-            (Labels::Auto, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
+            // Named places, including DriftWM bookmarks and Pinnacle tags,
+            // show their name.
+            (Labels::Auto, n) if named && !n.is_empty() => {
                 use unicode_segmentation::UnicodeSegmentation as _;
                 n.graphemes(true)
                     .take(NAME_LABEL_CHARS)
@@ -673,13 +680,13 @@ fn pills<'a>(
             }
             // A workspace without a number (Sway's `web`): its id is made
             // up, so the start of its name stands in for the number.
-            (_, Some(n)) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
+            (_, n) if mandara_compositor::is_unnumbered(id) && !n.is_empty() => {
                 n.chars().take(SHORT_NAME_CHARS).collect::<String>().into()
             }
             _ => number_label(id),
         }
     };
-    let mk = |id: u32, label: SharedString, active: bool, urgent: bool, occupied: bool| {
+    let mk = |id: u32, name: &str, named: bool, active: bool, urgent: bool, occupied: bool| {
         let (apps, extra) = apps_on(id);
         // Hidden when empty: no windows, not shown, not asking for you.
         if look.hide_empty && !active && !urgent && !occupied && apps.is_empty() {
@@ -693,7 +700,8 @@ fn pills<'a>(
         };
         Some(Pill {
             id,
-            label,
+            label: label(id, name, named),
+            named,
             active,
             urgent,
             occupied,
@@ -704,14 +712,15 @@ fn pills<'a>(
     match model {
         NavigationModel::BitmaskTags { tags, .. } => tags
             .iter()
-            .filter_map(|t| mk(t.id, label(t.id, None), t.active, t.urgent, t.occupied))
+            .filter_map(|t| mk(t.id, &t.name, !t.name.is_empty(), t.active, t.urgent, t.occupied))
             .collect(),
         NavigationModel::Workspaces { workspaces } => workspaces
             .iter()
             .filter_map(|w| {
                 mk(
                     w.id,
-                    label(w.id, Some(&w.name)),
+                    &w.name,
+                    mandara_compositor::is_unnumbered(w.id),
                     w.active,
                     w.urgent,
                     w.occupied,
@@ -1108,7 +1117,7 @@ fn shaped_strip(
             ));
         let button = match face(p, square) {
             Face::Icon(app) => button.child(app_icon(app, icon_px, fg, monochrome, palette)),
-            Face::Label if square && mandara_compositor::is_unnumbered(p.id) => {
+            Face::Label if square && p.named => {
                 use unicode_segmentation::UnicodeSegmentation as _;
                 button.child(SharedString::from(
                     p.label
@@ -1296,7 +1305,7 @@ pub fn register(r: &mut PluginRegistry) {
                                             }))
                                             .child(
                                                 if vertical
-                                                    && mandara_compositor::is_unnumbered(p.id)
+                                                    && p.named
                                                 {
                                                     use unicode_segmentation::UnicodeSegmentation as _;
                                                     SharedString::from(
@@ -1342,6 +1351,9 @@ pub fn register(r: &mut PluginRegistry) {
                     // workspace's own layout (click cycles either), and a badge
                     // for non-default keymodes / submaps.
                     let active_layout = match model {
+                        // Pinnacle's layouts belong to the user's config program,
+                        // which names none and takes no request.
+                        NavigationModel::BitmaskTags { active_layout, .. } if active_layout.is_empty() && h.keymode.is_empty() && pinnacle(h) => return strip,
                         NavigationModel::BitmaskTags { active_layout, .. } => active_layout,
                         NavigationModel::Workspaces { workspaces } => match workspaces
                             .iter()
@@ -1565,6 +1577,7 @@ mod tests {
     fn tag(id: u32, active: bool) -> TagStatus {
         TagStatus {
             id,
+            name: String::new(),
             active,
             occupied: false,
             urgent: false,
@@ -1818,6 +1831,34 @@ mod tests {
     }
 
     #[test]
+    fn named_tags_show_their_name_and_more_than_nine_all_have_a_pill() {
+        let model = NavigationModel::BitmaskTags {
+            tags: (1..=12)
+                .map(|id| TagStatus {
+                    name: match id {
+                        1 => "terminal".into(),
+                        12 => "ab".into(),
+                        _ => String::new(),
+                    },
+                    ..tag(id, id == 1 || id == 11)
+                })
+                .collect(),
+            active_layout: String::new(),
+            keymode: String::new(),
+        };
+        let shown = |labels| {
+            pills(&model, &[], "M", Look { labels, ..Look::default() })
+                .iter()
+                .map(|p| p.label.to_string())
+                .collect::<Vec<_>>()
+        };
+        let auto = shown(Labels::Auto);
+        assert_eq!((auto.len(), auto[0].as_str(), auto[1].as_str(), auto[10].as_str(), auto[11].as_str()), (12, "terminal", "2", "11", "ab"));
+        assert_eq!(shown(Labels::Number)[0], "1", "a tag always has its place's number");
+        assert_eq!(neighbour(&model, true), Some(2));
+    }
+
+    #[test]
     fn pills_carry_unique_apps_capped_at_three() {
         let model = NavigationModel::BitmaskTags {
             tags: vec![tag(1, true), tag(2, false)],
@@ -1948,6 +1989,7 @@ mod tests {
         let wide = Pill {
             id: mandara_compositor::UNNUMBERED_ID_BASE,
             label: "界界界界界界界界界界界界界界界界".into(),
+            named: true,
             active: false,
             urgent: false,
             occupied: false,
@@ -1958,6 +2000,7 @@ mod tests {
         let latin = Pill {
             id: mandara_compositor::UNNUMBERED_ID_BASE,
             label: "web".into(),
+            named: true,
             active: false,
             urgent: false,
             occupied: false,

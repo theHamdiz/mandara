@@ -118,8 +118,9 @@ impl Head {
     }
 
     /// Refresh rates offered at one resolution, fastest first (mHz).
+    /// A display in a window or without a screen reports 0, no rate at all.
     pub fn refresh_rates(&self, width: i32, height: i32) -> Vec<i32> {
-        let mut out: Vec<i32> = self.modes.iter().filter(|m| m.width == width && m.height == height).map(|m| m.refresh_mhz).collect();
+        let mut out: Vec<i32> = self.modes.iter().filter(|m| m.width == width && m.height == height && m.refresh_mhz > 0).map(|m| m.refresh_mhz).collect();
         out.sort_unstable_by(|a, b| b.cmp(a));
         out.dedup();
         out
@@ -994,6 +995,10 @@ mod tests {
         assert_eq!(h.logical_size(), (1440.0, 2560.0));
         assert_eq!(h.resolutions(), vec![(3840, 2160), (1920, 1080)]);
         assert_eq!(h.refresh_rates(3840, 2160), vec![60_000, 30_000]);
+        // A nested session reports a mode without a rate.
+        let mut nested = h.clone();
+        nested.modes.iter_mut().for_each(|m| m.refresh_mhz = 0);
+        assert!(nested.refresh_rates(3840, 2160).is_empty());
         let c = h.to_config();
         assert_eq!((c.width, c.refresh_mhz, c.vrr), (Some(3840), Some(60_000), Some(VrrMode::Off)));
     }

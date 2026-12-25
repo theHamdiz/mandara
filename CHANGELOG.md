@@ -6,8 +6,26 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Jay and Pinnacle are supported, Studio has a library of free fonts, six more
+parts of Mandara are plugins, Jannah reminds you as often as you like and shows
+every text whole, and Arabic reads right in many more places.
+
 ### New
 
+- **Jay is supported.** Mandara follows Jay's workspaces and windows and
+  switches between them. Jay asks you to allow this in its own config: `mandara
+  setup --compositor jay` prints the lines to add, in the way your config is
+  already written, also those that turn off Jay's own bar and notifications,
+  and the Config doctor checks your Jay config in a hidden Jay without starting
+  your programs. Tested with Jay 1.15 in test sessions, not yet on real
+  hardware.
+- **Pinnacle is supported.** The bar shows your tags under the names your
+  config gives them, however many there are. Show several at once, put a
+  window on more than one, switch the keyboard layout, reload your config,
+  and see its shortcuts in the shortcut sheet. `mandara setup --compositor
+  pinnacle` prints the line that starts Mandara from a Rust or Lua config.
+  Every display keeps its own tags. Tested with Pinnacle 0.2.2 in test
+  sessions, two displays only simulated, not yet on real hardware.
 - **A font library in Studio.** Typography → Font library lists the free Google
   Fonts and Noto families, each drawn in its own face. Search, filter by
   kind or script (Arabic included), pick as many as you like and install or
@@ -24,9 +42,83 @@ About → What's new shows it too.
   rest. All six are on, so nothing changes until you decide. Switching one
   off stops its background work and leaves your settings, screens, accounts
   and startup apps exactly as they are.
+- **As many Jannah reminders a day as you want.** Studio → Plugins → Jannah →
+  Reminders sends a fresh verse or hadith each morning, spread evenly between
+  two times, or at exact times: add a row for each and set it with the
+  arrows. `mandara msg jannah reminders`
+  shows when the next one comes and lets you add and remove times. If you had
+  the morning reminder on, it stays as it was.
+
+### Improved
+
+- **You always know which hadith you are reading.** Its reference stays in
+  sight while you scroll, *End of the hadith* closes it, and the buttons say
+  *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
+- **A reminder opens what it shows.** Click a Jannah notification to read that
+  very verse or hadith in full.
+- **You can tell when the narrators are left out.** Cards, desktop widgets,
+  reminders, copied text and copied images of a hadith now say when its chain
+  of narrators isn't shown, and one click shows it.
+- **One number for one hadith.** The Hadith reader shows its place in the book
+  and no second, slightly different count beside it.
+- **Hadith in Arabic, down to the reference.** The books of al-Bukhari and
+  Muslim have their Arabic names, and a reference reads صحيح مسلم ١٨٠٧أ. You
+  can type it that way too, and البقرة ٢٥٥ or ٢:٢٥٥ in the Qur'an.
 
 ### Fixed
 
+- **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
+  sidebar cards and desktop widgets show the whole text in one place, and a
+  long one scrolls there. Nothing is folded away or continued elsewhere, and
+  each new one starts at its top.
+- **A hadith starts where it starts.** With the chain of narrators hidden, a
+  long narration used to open at its first quoted words and end at its last
+  ones, so the story before and after them was missing. Now only the names of
+  the narrators are set aside, in the Hadith and Jannah plugins alike.
+- **You always see who is speaking.** A hadith opens with the one who tells it
+  from the Prophet ﷺ, as it is usually quoted: *From Abu Hurayra: the Messenger
+  of Allah ﷺ said*. When someone further on says "I" and it could be another
+  narrator, such as *I asked Nafi'*, you see the whole text with all of its
+  narrators, so nobody's words are taken for someone else's. Every
+  hadith of al-Bukhari and Muslim went through a check of this; the other
+  collections show the whole text, narrators included.
+- **You can tell that a meaning follows.** When the Arabic filled a card exactly
+  to its edge, the blank strip under it looked like the end. The first line of
+  the meaning now shows there.
+- **Shared images are as clear as the panel.** The light behind the ornament
+  no longer shows as a brown stain, most of all in light mode.
+- **Notifications read from the right in Arabic.** The icon, the text, the
+  buttons and the countdown start at the right edge, in pop-ups, the
+  notification center and the sidebar. An English message starts there too,
+  also when it has an Arabic name or ﷺ in it.
+- **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
+  icons and links in the sidebar cards are on the correct side, and one card no
+  longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
+  right edge.
+- **Every mark of a verse has its room.** Pause signs no longer run into the
+  line above, vowel marks aren't cut off in lists, and a line never starts with
+  a pause sign, a full stop, a closing quotation mark or the dash that closes a
+  phrase, whatever language the shell speaks.
+- **A hadith's grade is readable on every wallpaper.** Its green, amber or red
+  in the desktop widget now turns light or dark with the rest of the text.
+- **Long texts fit narrow desktop widgets.** Japanese, Chinese and very long
+  words go on over the next line, so no letter is cut off.
+- **Nothing peeks out under a fading line.** Scrolled partway, a sidebar card
+  could show a thin row of dark dots, the feet of the letters, under the soft
+  edge of a long text. The edge now covers the last row too.
+- **Jannah's arch stays whole while you scroll.** The soft edge of the text no
+  longer paints over its gold lines.
+- **Jannah notifications show the whole text.** A verse or hadith is no longer
+  cut to two lines, in the pop-up or in the list. A very long one ends in an
+  ellipsis, and its button says *Read it all*.
+- **A reminder never repeats what you are looking at.** With only a few short
+  texts to choose from, it could bring the one already on your desktop.
+- **No text is cut for its last line.** A verse or hadith only a little taller
+  than its card is now shown whole instead of fading out at the very end.
+- **Closing marks stay in order in Arabic reminders.** The full stop at the end
+  of some hadith was drawn on the wrong side of the quotation mark.
+- **Desktop widgets answer to touch.** Drag a long text with your finger to
+  read on, and tap a widget to open it.
 - **Unplugging a monitor while you test a display change never leaves you
   without a screen.** The countdown ends at once and the profile for the
   displays you still have applies. Without a profile, Mandara turns on a
@@ -64,17 +156,19 @@ About → What's new shows it too.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
   to the other end, and a file path or a size filled into a text, such as
-  “184 MB”, keeps its order too. A number after a Latin name, such as a
-  plugin's stars after its author, stands where it belongs.
+  “184 MB”, keeps its order too.
 - **A shortened Arabic text keeps its lowest dots.** The dots under a final
   “ي” were cut off in titles and in a text's last line, such as in
   notifications, and it read as “ى”. The marks on top of Studio's large
   page titles are whole as well.
 - **Long Arabic texts no longer break inside a word.** The descriptions of
-  the lock and login screen designs ran out of their cards, and other long
-  notes did the same in narrow windows.
+  plugins and of the lock and login screen designs ran out of their cards,
+  and other long notes did the same in narrow windows.
 - **A notification's repeat count is readable in dark mode.** The “×2” in a
   pop-up was black on dark.
+- **Commands stay in one piece.** A command inside a sentence, such as
+  `mandara setup --compositor jay`, is no longer split over two rows when it
+  fits on one.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter. Texts that fit, above all in Hindi
@@ -93,10 +187,21 @@ About → What's new shows it too.
   the version of Mandara they came with, one area of settings reads “1 area”
   and one setting “1 setting”, with the right plural in Arabic too. Long
   names wrap instead of losing their end.
+- **One notification is one.** The list, the lock screen and the desktop said
+  “1 notifications”, and so did single verses, hadith, books, surahs and
+  search results, shortcuts, open windows, config problems and lines of a log.
+  Arabic and Russian use the right form for each number of them, such as
+  “إشعاران” and “11 إشعارًا”.
+- **“About” in a plugin's settings points back**, to the page it returns to.
+- **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
+  plugin.
 - **Arabic text sits right.** Vowel marks and the shadda stand on their
   letters, words such as “في” keep the space before them, and quotes,
   brackets, dashes and ellipses stay on their own side of the word, also next
-  to a number.
+  to a number or ﷺ.
+- **Brackets and quotes hold their Arabic word.** They no longer swap sides
+  when the word between them is bold, or when your Arabic font has none of its
+  own.
 - **Arabic settings read from the right throughout.** Hints inside text
   fields, and sentences that open with a program’s name, start at the right
   edge. A switch that is on has its knob at the left, and dialog buttons sit
@@ -107,8 +212,6 @@ About → What's new shows it too.
 - **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
   the first chip and scroll on to the last one; before, a button covered the
   first and the last ones were out of reach.
-- **Plugin cards read in Arabic.** A long description no longer breaks inside
-  its first word or runs out of the card.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
@@ -123,6 +226,69 @@ About → What's new shows it too.
   Cairo stays wherever you picked it yourself.
 - **Short Arabic lines stay on one row.** On scaled displays, a line that fits
   no longer drops its last word to a second one.
+- The shortcuts sheet keeps a short group's heading together with its
+  shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
+  a shortcut by itself.
+- On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
+  DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
+  to add them for you. It says where they go instead.
+- On those compositors the shortcuts sheet no longer lists Mandara's default
+  shortcuts, which did nothing there. On Jay and Pinnacle it shows all of your
+  own, and on Aqueous, labwc, COSMIC and DriftWM those that run Mandara. KWin
+  keeps its shortcuts to itself, so the sheet says where to find them.
+- A shortcut that turns the screens on no longer reads “Turn the screens off”,
+  tabbed and stacked layouts are told apart, and a shell command that a
+  shortcut runs is always shown as you wrote it. This is for every
+  compositor, in the sheet and in Studio.
+- `mandara msg panel open` no longer says a panel is open for a plugin that
+  has none, such as quick settings. It names the command to run instead.
+- Asking for the open windows or displays from the terminal no longer holds up
+  the shell when the compositor is slow to answer.
+- On DriftWM, Studio and the Config doctor say that Mandara can change the
+  compositor's colours, and only after you turn on DriftWM in App themes. They
+  used to say it never writes there.
+- The Config doctor no longer says the same thing twice about a problem.
+- On Jay, the Config doctor in Studio says when Jay keeps Mandara from seeing
+  workspaces and windows, and how to allow it, also beside other problems.
+- The Config doctor puts the names of settings in your language's own
+  quotation marks.
+- The Config doctor stops at once when a compositor's checker ends, and ends
+  everything a stuck checker started. However Mandara itself ends, with
+  Ctrl+C or in a crash, no checker keeps running.
+- The ring around a search box that has the focus goes round the whole box,
+  magnifier included, and the glow of the chosen window in the switcher fades
+  out instead of ending at a hard edge.
+- A long shortcuts sheet fades out at the end instead of cutting its last row.
+- On those compositors you can switch off the notice about config problems.
+- The shortcuts sheet reads right to left in Arabic and the other
+  right-to-left languages: columns, rows and titles are mirrored, and
+  brackets and slashes sit where they belong. So do the search boxes in
+  Mandara's panels.
+- The shortcuts sheet lists numbered shortcuts by number, so workspace 2
+  comes before workspace 10, and has room for the whole name.
+- On wide Studio pages in right-to-left languages, the second column of cards
+  starts at the top beside the first instead of far below it.
+- The window switcher reads right to left in Arabic and the other
+  right-to-left languages.
+- Studio → Keyboard Shortcuts no longer offers an empty editor when the
+  compositor's config lists no shortcuts.
+- Studio and the shortcuts sheet write COSMIC and labwc as those projects do.
+- Studio → Displays no longer says that every display is off when the
+  compositor reports none to arrange, as in a nested session, and leaves out
+  the resolution of a display that has no choice of it.
+- The bar's processor and memory figures no longer touch their rings at 100%.
+- In Studio, the reason a setting is locked wraps beside its switch instead
+  of pushing the switch over the edge of the card.
+- The Processes, Services, Containers and Updates panels run from right to left
+  in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
+  and logs still read left to right. The captions of their tiles are no
+  longer cut at the bottom.
+- In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
+  to the English name before it, as in “Podman 6.2.1 · 0 running”.
+- Text lined up at the right or in the middle reaches its edge in every row.
+  Rows that went on below stood a few pixels short of it.
+- The dot that marks the running compositor in Studio shows in the light
+  theme too.
 
 ### Under the hood
 

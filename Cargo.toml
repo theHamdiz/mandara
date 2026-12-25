@@ -175,6 +175,13 @@ pure-onnx-ocr = "0.3.2"
 tract-onnx = "0.23.10"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 async-channel = "2.5"
+# Pinnacle's gRPC socket: HTTP/2 frames over tokio (already linked by
+# wasmtime-wasi) and Mandara's own few messages; no generated client.
+h2 = "0.4"
+http = "1.5"
+bytes = "1.12"
+prost = { version = "0.14", default-features = false, features = ["derive"] }
+tokio = { version = "1.54", default-features = false, features = ["rt", "net", "sync", "time", "macros"] }
 futures = "0.3"
 anyhow = "1"
 thiserror = "2"

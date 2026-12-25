@@ -17,6 +17,11 @@
 
 use crate::family::Family;
 
+/// Every supported compositor's name, for a message.
+pub fn names() -> String {
+    SUPPORTED.iter().map(|c| c.label).collect::<Vec<_>>().join(", ")
+}
+
 /// A compositor Mandara supports.
 #[derive(Debug)]
 pub struct Compositor {
@@ -123,7 +128,7 @@ pub const SUPPORTED: &[Compositor] = &[
         packages: &[],
     },
     // Workspaces need labwc 0.8.3 or later (ext-workspace); Debian 13 has
-    // 0.8.3. Mandara writes nothing into its configuration.
+    // 0.8.3. The installer writes nothing into its configuration.
     Compositor {
         id: "labwc",
         aliases: &[],
@@ -148,13 +153,32 @@ pub const SUPPORTED: &[Compositor] = &[
         programs: &["cosmic-comp"],
         packages: &[],
     },
-    // DriftWM is installed by its own packages. Mandara writes nothing into
-    // its configuration.
+    // DriftWM is installed by its own packages. The installer writes nothing
+    // into its configuration.
     Compositor {
         id: "driftwm",
         aliases: &["drift"],
         label: "DriftWM",
         programs: &["driftwm"],
+        packages: &[],
+    },
+    // Jay is in the AUR and CachyOS's repositories, not in Arch's own:
+    // supported once installed. Mandara writes nothing into its
+    // configuration.
+    Compositor {
+        id: "jay",
+        aliases: &[],
+        label: "Jay",
+        programs: &["jay"],
+        packages: &[],
+    },
+    // Pinnacle is built from source: supported once installed. Its config is
+    // the user's own program, which Mandara never touches.
+    Compositor {
+        id: "pinnacle",
+        aliases: &[],
+        label: "Pinnacle",
+        programs: &["pinnacle"],
         packages: &[],
     },
 ];
@@ -283,6 +307,15 @@ mod tests {
         ] {
             assert!(names(f).is_empty(), "{f}");
         }
+    }
+
+    #[test]
+    fn the_message_names_every_compositor() {
+        let names = super::names();
+        for c in SUPPORTED {
+            assert!(names.split(", ").any(|name| name == c.label), "{}: {names}", c.label);
+        }
+        assert!(names.ends_with("DriftWM, Jay, Pinnacle"), "{names}");
     }
 
     #[test]

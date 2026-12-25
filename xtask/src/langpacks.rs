@@ -117,7 +117,10 @@ mod tests {
             let greeter = std::fs::read_to_string(root().join("crates/mandara-greeter/locales").join(format!("{}.toml", lang.code()))).unwrap();
             let catalog = mandara_i18n::Catalog::parse(&greeter).unwrap();
             for (key, value) in catalog.iter() {
-                assert_eq!(pack.get_prefixed(mandara_i18n::bundle::GREETER_PREFIX, key), Some(value), "{}: {key}", lang.code());
+                // Right-to-left packs may add a leading direction mark.
+                let packed = pack.get_prefixed(mandara_i18n::bundle::GREETER_PREFIX, key);
+                let text = packed.map(|v| if lang.is_rtl() { v.trim_start_matches('\u{200f}') } else { v });
+                assert_eq!(text, Some(value.trim_start_matches('\u{200f}')), "{}: {key}", lang.code());
             }
         }
     }

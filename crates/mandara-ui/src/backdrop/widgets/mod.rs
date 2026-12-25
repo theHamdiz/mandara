@@ -24,6 +24,7 @@ pub mod draw;
 pub mod empty;
 pub mod faces;
 pub mod feeds;
+pub mod flow;
 pub mod frame;
 pub mod fun;
 pub mod gallery;
@@ -290,8 +291,9 @@ pub struct HadithInfo {
 /// The hadith of the day as the desktop shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HadithCard {
-    /// The words without the chain, verbatim.
+    /// The words without the chain, verbatim, and whether there is one.
     pub words: String,
+    pub chain_aside: bool,
     /// The meaning (without "Narrated X:") when shown, and its narrator.
     pub meaning: Option<String>,
     /// English stands in for the interface language.
@@ -325,8 +327,10 @@ pub struct HadithProgress {
 /// today's step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JannahInfo {
-    /// The Arabic (a hadith's words without its chain), verbatim.
+    /// The Arabic (a hadith's words without its chain), verbatim, and
+    /// whether there is a chain.
     pub arabic: String,
+    pub chain_aside: bool,
     /// A verse's ornate number (`﴿٢٥﴾`); none for a hadith.
     pub ayah_mark: Option<String>,
     /// The meaning in the interface language, when shown and known.
@@ -799,6 +803,35 @@ struct State {
     inks: Option<Inks>,
     /// Where a click does something, as last painted.
     hits: Option<HitMap>,
+    /// A text longer than the widget, where it was scrolled to.
+    reading: Option<Reading>,
+}
+
+impl State {
+    /// Puts another row of the widget's long text on top: `to` picks it from
+    /// the text and the row there now. `true` when it moved.
+    fn move_text(&mut self, to: impl FnOnce(&flow::Flow, usize) -> usize) -> bool {
+        let Some(reading) = self.reading.as_mut() else { return false };
+        let Some(flow) = reading.laid.as_ref().and_then(|(_, l)| l.comp.flow.as_ref()) else { return false };
+        let first = to(flow, reading.first);
+        let moved = first != reading.first;
+        if moved {
+            reading.first = first;
+            self.static_key = None;
+        }
+        moved
+    }
+}
+
+/// A widget whose text scrolls ([`flow`]). Kept only while it does, so a
+/// wheel step shows other rows of the same layout.
+struct Reading {
+    /// [`data_key`]: another text starts at its top.
+    text: u64,
+    /// The `static_key` the layout was made for; `None` once it moved.
+    laid: Option<(u64, Laid)>,
+    /// The first row in sight.
+    first: usize,
 }
 
 /// A painted widget's clickable areas and how it was placed and turned.
@@ -845,6 +878,8 @@ impl HitMap {
 #[derive(Default)]
 pub struct OutWidgets {
     states: Vec<State>,
+    /// The widget a finger drags, and the first row it had in sight then.
+    grab: Option<(String, usize)>,
 }
 
 impl OutWidgets {
@@ -897,6 +932,31 @@ impl OutWidgets {
             .rev()
             .filter(|st| !st.id.is_empty())
             .find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
+    }
+
+    /// The widget under `p` (physical px), the topmost first.
+    fn under(&mut self, p: (f32, f32)) -> Option<&mut State> {
+        self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.hits.as_ref().is_some_and(|h| h.hit(p).is_some()))
+    }
+
+    /// A wheel step over `p` (physical px): moves the text of the widget
+    /// there when it scrolls. `true` when it is to be painted again.
+    pub fn scroll(&mut self, p: (f32, f32), down: bool) -> bool {
+        self.under(p).is_some_and(|st| {
+            st.move_text(|flow, first| if down { (first + flow::STEP_ROWS).min(flow.last_step()) } else { first.saturating_sub(flow::STEP_ROWS) })
+        })
+    }
+
+    /// A finger that went down on `p` is now `dy` further down (physical
+    /// px; `begins`: the first report of its drag). The text of the widget
+    /// there follows it. `true` when it is to be painted again.
+    pub fn swipe(&mut self, p: (f32, f32), dy: f32, begins: bool) -> bool {
+        if begins {
+            self.grab = self.under(p).and_then(|st| Some((st.id.clone(), st.reading.as_ref()?.first)));
+        }
+        let Some((id, from)) = self.grab.as_ref() else { return false };
+        let Some(st) = self.states.iter_mut().find(|st| st.id == *id) else { return false };
+        st.move_text(|flow, _| flow.dragged(*from, dy))
     }
 
     /// Removes every widget plane of output `id` (buffers and surfaces)
@@ -2008,10 +2068,12 @@ pub fn lay_out(
         }
         WidgetKind::Card(_) => return None,
     };
-    let comp = match look {
+    let mut comp = match look {
         Some(l) => layout::with_plate(comp, l, k, align, &mut m),
         None => comp,
     };
+    // A long text starts at its top.
+    comp.show(0);
     let rotation = own_turn + w.place.rotation();
     let flip = (w.place.flip_x, w.place.flip_y);
     let margin = draw::look_margin(look, k);
@@ -2342,12 +2404,22 @@ pub fn step_static(
                 } else {
                     st.static_key = None;
                 }
+                // The kept layout is where the widget was.
+                if let Some(r) = &mut st.reading {
+                    r.laid = None;
+                }
             }
         }
         if st.static_key != Some(skey) {
-            let Some(laid) = lay_out(w, o, scene, shared.sampler.as_ref(), &now, text) else {
+            // A wheel step: the same layout, other rows of its text.
+            let reading = st.reading.take();
+            let text_key = data_key(w, scene);
+            let first = reading.as_ref().filter(|r| r.text == text_key).map_or(0, |r| r.first);
+            let kept = reading.and_then(|r| r.laid).filter(|(key, _)| *key == skey).map(|(_, laid)| laid);
+            let Some(mut laid) = kept.or_else(|| lay_out(w, o, scene, shared.sampler.as_ref(), &now, text)) else {
                 continue;
             };
+            laid.comp.show(first);
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
             st.outer = laid.outer;
@@ -2400,6 +2472,9 @@ pub fn step_static(
                 }
             }
             st.envelope = st.envelope.union(&rect).union(&live_rect);
+            if let Some(last) = laid.comp.flow.as_ref().map(flow::Flow::last_step) {
+                st.reading = Some(Reading { text: text_key, laid: Some((skey, laid)), first: first.min(last) });
+            }
         }
         st.behind = behind_subject(w, o, &st.envelope);
         let live = (!st.live_rect.is_empty()).then_some(p_live);

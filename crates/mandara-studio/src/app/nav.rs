@@ -603,7 +603,7 @@ impl StudioView {
         };
         let theme = mandara_core::theme_entity(cx).read(cx).target().name.clone();
         let mode = if cfg.theme.mode.is_dark() { t("Dark") } else { t("Light") };
-        let compositor = mandara_compositor::detected().map(|k| format!("{k:?}")).unwrap_or_else(|| t("no compositor detected").into());
+        let compositor = mandara_compositor::detected().map(|k| k.target().name().to_string()).unwrap_or_else(|| t("no compositor detected").into());
         // Legible text on the reading-start side, the wallpaper showing
         // through towards the end.
         let wash = mandara_core::oklab_gradient(if rtl { HERO_WASH_RTL_DEG } else { HERO_WASH_DEG }, p.surface_base.with_alpha(ALPHA_88), p.primary.with_alpha(ALPHA_15));
@@ -664,7 +664,7 @@ impl StudioView {
             let history: Vec<f32> = monitor.shell.iter().skip(monitor.shell.len().saturating_sub(SPARK_BARS)).map(|u| u.cpu).collect();
             (monitor.latest(), history)
         };
-        let compositor = mandara_compositor::detected().map(|k| format!("{k:?}")).unwrap_or_else(|| t("no compositor detected").into());
+        let compositor = mandara_compositor::detected().map(|k| k.target().name().to_string()).unwrap_or_else(|| t("no compositor detected").into());
         let (on, total) = cx.try_global::<PluginRegistry>().map(|r| (r.manifests().filter(|m| r.is_enabled(&m.id, &cfg.plugins)).count(), r.manifests().count())).unwrap_or_default();
         let state = match usage {
             Some(_) => badge(t("Running"), p.success_emerald),

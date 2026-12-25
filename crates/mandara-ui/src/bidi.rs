@@ -14,10 +14,12 @@
 //! Windows set [`Bidi::text_start`] at their root, so every text block aligns
 //! to the reading start unless it asks otherwise.
 
-use gpui::{DefiniteLength, Length, Styled};
+use gpui::{DefiniteLength, IntoElement as _, Length, ParentElement as _, Styled, div, px};
+use mandara_core::material::ToGpui as _;
 
+pub(crate) mod breaks;
 mod paragraph;
-pub use paragraph::{Clip, LinkHandler, Paragraph, ParagraphLayout, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
+pub use paragraph::{Kept, LinkHandler, Paragraph, ParagraphLayout, clamped_paragraph, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
 
 /// Whether the UI language reads right to left.
 pub fn rtl() -> bool {
@@ -41,24 +43,46 @@ fn mirrored_icon(name: &'static str, rtl: bool) -> &'static str {
     }
 }
 
+/// The chevron of a row that opens: it points in the reading direction, and
+/// down once the row is `expanded`.
+pub fn disclosure(expanded: bool, side: f32, icon_side: f32, color: mandara_theme::Color) -> gpui::AnyElement {
+    let turn = if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 };
+    let (path, turn) = if rtl() { ("icons/chevron-left.svg", -turn) } else { ("icons/chevron-right.svg", turn) };
+    div()
+        .size(px(side))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(gpui::svg().path(path).size(px(icon_side)).flex_none().text_color(color.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(turn))))
+        .into_any_element()
+}
+
 /// Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic and Arabic
 /// Extended blocks, plus the Hebrew/Arabic presentation forms.
 const RTL_RANGES: [std::ops::RangeInclusive<u32>; 3] = [0x0590..=0x08FF, 0xFB1D..=0xFDFF, 0xFE70..=0xFEFF];
 
 /// Whether `text` reads right to left: its first letter is from a
 /// right-to-left script (UAX #9 P2, simplified to letters), or a direction
-/// mark before it says so: a translated sentence can open with a Latin name.
+/// mark before it says so, as in translations that open with a Latin name
+/// (see `mandara_i18n::pack`).
 /// A left-to-right mark on a number or a sign ("-1 to 1") only keeps that in
 /// order, so the letters after it decide. Text without letters (numbers,
 /// paths of symbols) follows the UI language.
 pub fn text_is_rtl(text: &str) -> bool {
-    let Some((at, first)) = text.char_indices().find(|(_, c)| c.is_alphabetic() || matches!(*c, LRM | RLM)) else { return rtl() };
+    let Some((at, first)) = text.char_indices().find(|(_, c)| is_letter(c) || matches!(*c, LRM | RLM)) else { return rtl() };
     if first != LRM {
         return first == RLM || is_rtl_char(first);
     }
     let marked = &text[at + LRM.len_utf8()..];
-    let on_a_word = marked.split_whitespace().next().is_some_and(|word| word.contains(char::is_alphabetic));
-    !on_a_word && marked.chars().find(|c| c.is_alphabetic()).is_some_and(is_rtl_char)
+    let on_a_word = marked.split_whitespace().next().is_some_and(|word| word.contains(|c: char| is_letter(&c)));
+    !on_a_word && marked.chars().find(is_letter).is_some_and(is_rtl_char)
+}
+
+/// Whether `c` says which way its text reads. The signs ﷺ and ﷻ are letters
+/// to Unicode, but stand in texts of any language.
+fn is_letter(c: &char) -> bool {
+    c.is_alphabetic() && !matches!(c, '\u{FDFA}' | '\u{FDFB}')
 }
 
 /// Left-to-right and right-to-left marks (zero width).
@@ -77,7 +101,7 @@ pub(crate) fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
         return false;
     }
     let (mut rtl_words, mut ltr_words) = (0, 0);
-    for first in text.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic())) {
+    for first in text.split_whitespace().filter_map(|word| word.chars().find(is_letter)) {
         if is_rtl_char(first) { rtl_words += 1 } else { ltr_words += 1 }
     }
     rtl_words > 0 && rtl_words >= ltr_words
@@ -131,6 +155,34 @@ pub fn typed_mark(text: &str) -> &'static str {
 
 fn only_numbers(text: &str) -> bool {
     text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
+}
+
+/// Opening punctuation a path or flag can follow within its word.
+const OPENERS: [char; 8] = ['(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
+
+/// Where `text` (a right-to-left sentence) needs a left-to-right mark so a
+/// path or a flag reads as one: before its leading `~/.`, `/`, `./` or `--`,
+/// and after a closing `/`. Those have no direction of their own, so they
+/// would jump to the other side of the Latin word they belong to.
+fn latin_mark_points(text: &str) -> Vec<usize> {
+    let mut points = Vec::new();
+    let mut start = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let body = word.trim_end().trim_start_matches(OPENERS);
+        let at = start + word.trim_end().len() - body.len();
+        start += word.len();
+        let lead = body.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(0);
+        if lead == 0 || !body[..lead].bytes().all(|b| b"~/.-$".contains(&b)) || !body[lead..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        points.push(at);
+        // The last Latin character and the slash that closes it.
+        let end = body.rfind(|c: char| c.is_ascii_alphanumeric()).map_or(body.len(), |i| i + 1);
+        if body[end..].starts_with('/') {
+            points.push(at + end + 1);
+        }
+    }
+    points
 }
 
 /// Reading-direction aware layout for any GPUI element.
@@ -268,8 +320,37 @@ mod tests {
         assert_eq!(isolate("26 px", false), "26 px");
     }
 
+    /// `justify_end` in a reversed row means the reading end: a switch that
+    /// is on and a dialog's buttons sit at the left in Arabic.
+    #[test]
+    fn packing_follows_a_reversed_row() {
+        use gpui::JustifyContent;
+        assert_eq!(gpui::div().justify_end().style().justify_content, Some(JustifyContent::FlexEnd));
+        assert_eq!(gpui::div().justify_start().style().justify_content, Some(JustifyContent::FlexStart));
+    }
+
+    #[test]
+    fn paths_and_flags_in_a_right_to_left_sentence_are_marked() {
+        let marked = |text: &str| {
+            let mut out = text.to_string();
+            for at in latin_mark_points(text).into_iter().rev() {
+                out.insert(at, '|');
+            }
+            out
+        };
+        assert_eq!(marked("في ~/.config/pinnacle. يقرأ"), "في |~/.config/pinnacle. يقرأ");
+        assert_eq!(marked("إلى ~/.config/mandara/، ثم"), "إلى |~/.config/mandara/|، ثم");
+        assert_eq!(marked("شغّل (--dry-run) أو «/etc/pam.d»"), "شغّل (|--dry-run) أو «|/etc/pam.d»");
+        // A slash between words, numbers and Latin names keep their place.
+        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "من -5 إلى 5", "ملف config.toml", "24/7", "…", ""] {
+            assert_eq!(marked(plain), plain);
+        }
+    }
+
     #[test]
     fn text_direction_follows_the_first_letter() {
+        assert!(text_is_rtl("\u{200f}MangoWM وNiri"));
+        assert!(!text_is_rtl("MangoWM وNiri"));
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
         // An Arabic sentence that opens with a Latin name.
@@ -285,6 +366,14 @@ mod tests {
         assert!(text_is_rtl("\u{200F}Fira Code: وضع عدم الاتصال"));
         assert!(!text_is_rtl("\u{200E}خط.ttf") && !text_is_rtl("\u{200E}(3+4)/2"));
         assert!(text_is_rtl("\u{200E}-999 إلى 999"));
+        // A sign such as ﷺ is a letter to Unicode, but no word of the text.
+        for text in ["ﷺ said to them", "Muhammad ﷺ", "Allah ﷻ"] {
+            assert!(!text_is_rtl(text) && !paragraph_is_rtl(text, true), "{text}");
+        }
+        assert!(text_is_rtl("ﷺ قال"));
+        for (lang, right) in [(mandara_i18n::Lang::Ar, true), (mandara_i18n::Lang::En, false)] {
+            mandara_i18n::with_language(Some(lang), || assert_eq!(text_is_rtl("ﷺ"), right, "alone it goes with the interface"));
+        }
     }
 
     /// Lines beside an icon on the right start there, whatever they open

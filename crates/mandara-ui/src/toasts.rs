@@ -38,6 +38,7 @@ use mandara_core::{
 use mandara_services::{Notification, NotificationCommand};
 use smallvec::SmallVec;
 
+use crate::bidi::Bidi as _;
 use crate::plugins::notifications::{CardStyle, notification_card_styled};
 use crate::plugins::panel_fx::{partner, readable};
 use crate::state::config;
@@ -295,6 +296,14 @@ struct SurfaceKey {
     /// surface's height cap can't hold that many (a short display). The
     /// rest wait their turn, their countdown not yet started.
     cards: usize,
+    /// Room beyond the common cards, for texts that are never cut.
+    extra: f32,
+}
+
+/// The room `popups` need beyond [`TOAST_MAX_H_PX`] each. An open surface
+/// keeps what it `had`: a leaving text never reopens it under the others.
+fn extra_room<'a>(popups: impl Iterator<Item = &'a Notification>, width: f32, had: f32) -> f32 {
+    popups.map(|n| crate::plugins::notifications::extra_height(n, width)).sum::<f32>().ceil().max(had)
 }
 
 /// How many cards of `card_h` (gap included) fit in a stack capped at
@@ -308,7 +317,7 @@ fn cards_that_fit(max_visible: usize, card_h: f32, cap: f32) -> usize {
 
 impl SurfaceKey {
     /// Size the visible stack against its own output, including joined-bar geometry.
-    fn of(shell: &ShellConfig, output: Option<&PopupOutput>, cx: &App) -> Self {
+    fn of(shell: &ShellConfig, output: Option<&PopupOutput>, extra: f32, cx: &App) -> Self {
         let cfg = &shell.notifications;
         let scale = cfg.scale.clamp(
             crate::plugins::notifications::TOAST_SCALE.0,
@@ -325,8 +334,9 @@ impl SurfaceKey {
         };
         let output_h = output.map_or_else(first_h, |o| o.height);
         let card_h = TOAST_MAX_H_PX * scale + STACK_GAP_PX;
-        let cards = cards_that_fit(cfg.max_visible, card_h, output_h * MAX_SURFACE_SHARE);
-        let stack_h = cards as f32 * card_h + EDGE_GAP_PX * 2.0;
+        let room = extra * scale;
+        let cards = cards_that_fit(cfg.max_visible, card_h, output_h * MAX_SURFACE_SHARE - room);
+        let stack_h = cards as f32 * card_h + room + EDGE_GAP_PX * 2.0;
         let display = surface_display(
             joined.is_some(),
             || output.and_then(|o| crate::outputs::display_for(&o.name, cx)),
@@ -371,6 +381,7 @@ impl SurfaceKey {
             display,
             pull: pull.round(),
             cards,
+            extra,
         }
     }
 
@@ -452,9 +463,14 @@ fn sync(cx: &mut App) {
         return;
     }
     let output = popup_output(cx);
-    let key = SurfaceKey::of(&cfg, output.as_ref(), cx);
-    host.update(cx, |t, _| t.output = output);
     let current = host.read(cx).key.clone();
+    let extra = {
+        let hub = crate::hub::hub(cx).read(cx);
+        let popups = hub.notifications.items.iter().filter(|n| n.popup).take(cfg.notifications.max_visible.max(1));
+        extra_room(popups, cfg.notifications.width, current.as_ref().filter(|_| alive).map_or(0.0, |k| k.extra))
+    };
+    let key = SurfaceKey::of(&cfg, output.as_ref(), extra, cx);
+    host.update(cx, |t, _| t.output = output);
     if alive && current.as_ref() == Some(&key) {
         return;
     }
@@ -1135,6 +1151,7 @@ impl Render for ToastView {
                                 .left(px(PROGRESS_INSET_PX * scale))
                                 .right(px(PROGRESS_INSET_PX * scale))
                                 .h(px(PROGRESS_H_PX))
+                                .row()
                                 .child(
                                     div().h_full().w(gpui::relative(1.0 - f)).rounded_full().bg(
                                         oklab_gradient(
@@ -1738,6 +1755,7 @@ mod tests {
             display: None,
             pull: 0.0,
             cards: 3,
+            extra: 0.0,
         };
         let spec = key.spec();
         assert_eq!(spec.anchor, Anchor::BOTTOM | Anchor::LEFT);
@@ -1762,6 +1780,19 @@ mod tests {
         };
         assert_eq!(bottom.spec().margin.2, px(-36.0));
         assert_eq!(bottom.spec().margin.0, px(0.0));
+    }
+
+    /// A verse or a hadith shown whole has its room, and an open surface
+    /// neither grows for common cards nor shrinks when the text leaves.
+    #[test]
+    fn a_text_that_is_never_cut_widens_the_surface_once() {
+        let common = Notification { body: "words of it ".repeat(23), ..Default::default() };
+        let text = Notification { whole: true, ..common.clone() };
+        assert_eq!(extra_room([&common, &common].into_iter(), 360.0, 0.0), 0.0);
+        let room = extra_room([&common, &text].into_iter(), 360.0, 0.0);
+        assert!(room > 0.0);
+        assert_eq!(extra_room([&common].into_iter(), 360.0, room), room);
+        assert!(extra_room([&text, &text].into_iter(), 360.0, room) > room);
     }
 
     #[test]

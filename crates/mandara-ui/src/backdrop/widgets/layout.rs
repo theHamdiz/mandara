@@ -51,6 +51,9 @@ pub enum InkRole {
     OnPlate,
     /// A colour of its own (`0xRRGGBB`): palette swatches, tiles.
     Rgb(u32),
+    /// Text in a colour that means something (`0xRRGGBB`: a hadith's
+    /// grade): its hue, as light or dark as the accent is over the backdrop.
+    Tinted(u32),
     /// A light pastel of the accent, its hue turned by this many degrees
     /// (sticky notes, tabs, tiles); ink on it is [`InkRole::OnPaper`].
     Pastel(u16),
@@ -200,6 +203,8 @@ pub struct Composition {
     pub marks: Vec<Mark>,
     pub size: (f32, f32),
     pub hits: Vec<Hit>,
+    /// A text longer than the widget, scrolled in place.
+    pub flow: Option<super::flow::Flow>,
 }
 
 /// A clickable area of a widget (composition px) and what it does.
@@ -244,7 +249,12 @@ impl Composition {
 
     /// [`Self::of`] with clickable areas (in the marks' coordinates).
     pub fn with_hits(marks: Vec<Mark>, hits: Vec<Hit>) -> Self {
-        let mut c = Self { marks, hits, ..Self::default() };
+        Self::flowing(marks, hits, None)
+    }
+
+    /// [`Self::with_hits`] around a text that may be longer than it.
+    pub fn flowing(marks: Vec<Mark>, hits: Vec<Hit>, flow: Option<super::flow::Flow>) -> Self {
+        let mut c = Self { marks, hits, flow, ..Self::default() };
         c.normalize();
         c
     }
@@ -252,7 +262,7 @@ impl Composition {
     /// Moves everything so the marks start at the origin and recomputes
     /// the size.
     pub fn normalize(&mut self) {
-        let all = self.marks.iter().map(Mark::bounds).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+        let all = self.marks.iter().map(Mark::bounds).chain(self.flow.as_ref().map(|f| f.bounds())).reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
         let Some((x0, y0, x1, y1)) = all else {
             self.size = (0.0, 0.0);
             return;
@@ -263,6 +273,9 @@ impl Composition {
         for h in &mut self.hits {
             h.rect.0 -= x0;
             h.rect.1 -= y0;
+        }
+        if let Some(f) = &mut self.flow {
+            f.shift(-x0, -y0);
         }
         self.size = ((x1 - x0).max(0.0), (y1 - y0).max(0.0));
     }
@@ -275,6 +288,9 @@ impl Composition {
         for h in &mut self.hits {
             h.rect.0 += dx;
             h.rect.1 += dy;
+        }
+        if let Some(f) = &mut self.flow {
+            f.shift(dx, dy);
         }
     }
 
@@ -502,12 +518,6 @@ pub(super) fn tracked(mut s: TextStyle, tracking: f32) -> TextStyle {
 /// longer than a line is cut), at most `max` lines, the last one ending in
 /// `…` when text was left over.
 pub fn wrap(text: &str, st: &TextStyle, width: f32, max: usize, m: &mut dyn Measure) -> Vec<String> {
-    wrap_cut(text, st, width, max, m).0
-}
-
-/// [`wrap`], and whether text was left out (the last line was cut short
-/// at a whole word with `…`).
-pub fn wrap_cut(text: &str, st: &TextStyle, width: f32, max: usize, m: &mut dyn Measure) -> (Vec<String>, bool) {
     let mut lines: Vec<String> = Vec::new();
     for para in text.lines() {
         let mut cur = String::new();
@@ -530,14 +540,59 @@ pub fn wrap_cut(text: &str, st: &TextStyle, width: f32, max: usize, m: &mut dyn 
     while lines.last().is_some_and(String::is_empty) {
         lines.pop();
     }
-    let cut = lines.len() > max;
-    if cut {
+    if lines.len() > max {
         lines.truncate(max);
         if let Some(last) = lines.last_mut() {
             *last = ellipsize(last, st, width, m);
         }
     }
-    (lines, cut)
+    lines
+}
+
+/// `text` broken into lines no wider than `width`, all of it: a word wider
+/// than a line goes on over the next ones, broken where that reads best
+/// ([`crate::bidi::breaks`]). Nothing is cut and nothing is added.
+pub fn wrap_whole(text: &str, st: &TextStyle, width: f32, m: &mut dyn Measure) -> Vec<String> {
+    use crate::bidi::breaks;
+    let mut lines: Vec<String> = Vec::new();
+    for para in text.lines() {
+        let mut cur = String::new();
+        for word in breaks::words(para) {
+            let mut rest = word;
+            if !cur.is_empty() {
+                let next = format!("{cur} {word}");
+                if m.measure(&next, st).0 <= width {
+                    cur = next;
+                    continue;
+                }
+                // Chinese and Japanese fill the line they start on.
+                let from = cur.len() + 1;
+                if breaks::breaks_anywhere(word)
+                    && let Some(end) = breaks::good_end(word, |end| m.measure(&next[..from + end], st).0 <= width)
+                {
+                    cur = next[..from + end].to_string();
+                    rest = &word[end..];
+                }
+                lines.push(std::mem::take(&mut cur));
+            }
+            loop {
+                let end = breaks::row_end(rest, |end| m.measure(&rest[..end], st).0 <= width);
+                if end == rest.len() {
+                    break;
+                }
+                lines.push(rest[..end].to_string());
+                rest = &rest[end..];
+            }
+            cur.push_str(rest);
+        }
+        if !cur.is_empty() || para.trim().is_empty() {
+            lines.push(cur);
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
 }
 
 const ELLIPSIS: char = '…';
@@ -1717,13 +1772,11 @@ pub(crate) mod tests {
     #[test]
     fn a_cut_line_ends_on_a_whole_word() {
         let text = "one two three four five six seven";
-        let (lines, cut) = wrap_cut(text, &unit(), 10.0, 2, &mut Fixed);
-        assert!(cut);
+        let lines = wrap(text, &unit(), 10.0, 2, &mut Fixed);
         // "three four" fills the second line; its ellipsis needs room, so
         // the whole word "four" goes, never a part of it.
         assert_eq!(lines, ["one two", "three…"]);
-        let (lines, cut) = wrap_cut("one two", &unit(), 10.0, 2, &mut Fixed);
-        assert!(!cut && lines == ["one two"]);
+        assert_eq!(wrap("one two", &unit(), 10.0, 2, &mut Fixed), ["one two"]);
         // Separators before the ellipsis go.
         assert_eq!(ellipsize("alpha, beta", &unit(), 7.0, &mut Fixed), "alpha…");
     }
@@ -1733,7 +1786,7 @@ pub(crate) mod tests {
         let text = "إِنَّمَا الْأَعْمَالُ بِالنِّيَّاتِ وَإِنَّمَا لِكُلِّ امْرِئٍ مَا نَوَى";
         let mark = |c: char| matches!(c, '\u{064B}'..='\u{065F}');
         for width in 6..30 {
-            let (lines, _) = wrap_cut(text, &unit(), width as f32, 2, &mut Fixed);
+            let lines = wrap(text, &unit(), width as f32, 2, &mut Fixed);
             for l in &lines {
                 let body = l.trim_end_matches('…');
                 let at = text.find(body).unwrap_or_else(|| panic!("width {width}: {l:?} is not the text's"));

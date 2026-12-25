@@ -22,9 +22,10 @@
 //!   ([`river_commands`]; `river.conf` keeps a record of them). The one
 //!   line a user adds is the one that starts Mandara from `init`
 //!   ([`river_spawn_line`]).
-//! * KWin, Aqueous, labwc and COSMIC — none ([`Target::self_configured`]):
-//!   their settings stay in Plasma System Settings, Aqueous's own TOML
-//!   files, labwc's `rc.xml` and COSMIC Settings.
+//! * KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle — none
+//!   ([`Target::self_configured`]): their settings stay in Plasma System
+//!   Settings, Aqueous's own TOML files, labwc's `rc.xml`, COSMIC Settings,
+//!   DriftWM's and Jay's `config.toml` and Pinnacle's config program.
 //!
 //! Keybinds that collide with binds already in the user's config are
 //! skipped and reported instead of silently overriding them.
@@ -77,10 +78,12 @@ pub enum Target {
     Cosmic,
     #[serde(rename = "driftwm")]
     Drift,
+    Jay,
+    Pinnacle,
 }
 
 impl Target {
-    pub const ALL: [Target; 11] = [
+    pub const ALL: [Target; 13] = [
         Target::Mango,
         Target::Niri,
         Target::Hyprland,
@@ -92,10 +95,12 @@ impl Target {
         Target::Labwc,
         Target::Cosmic,
         Target::Drift,
+        Target::Jay,
+        Target::Pinnacle,
     ];
 
     /// This compositor's column in the `[MangoWM, Niri, Hyprland, Umbriel,
-    /// Sway, River, KWin, Aqueous, labwc, COSMIC]` support tables ([`RULE_OPTIONS`], `input::INPUT_OPTIONS`).
+    /// Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle]` support tables ([`RULE_OPTIONS`], `input::INPUT_OPTIONS`).
     pub const fn index(self) -> usize {
         match self {
             Target::Mango => 0,
@@ -109,6 +114,8 @@ impl Target {
             Target::Labwc => 8,
             Target::Cosmic => 9,
             Target::Drift => 10,
+            Target::Jay => 11,
+            Target::Pinnacle => 12,
         }
     }
 
@@ -116,13 +123,21 @@ impl Target {
     /// writes no drop-in for them: KWin (Plasma System Settings),
     /// Aqueous (its hot-reloaded TOML files in `~/.config/aqueous`, which
     /// document no include directive), labwc (`rc.xml` has no include
-    /// Mandara's drop-in could use safely) and COSMIC (COSMIC Settings,
-    /// stored in its own files under `~/.config/cosmic`). Mandara drives
-    /// them over their native protocols only.
+    /// Mandara's drop-in could use safely), COSMIC (COSMIC Settings,
+    /// stored in its own files under `~/.config/cosmic`), DriftWM and Jay
+    /// (one TOML file each, without includes) and Pinnacle (its config is
+    /// the user's own Rust or Lua program). Mandara drives them over their
+    /// native protocols only.
     pub const fn self_configured(self) -> bool {
         matches!(
             self,
-            Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift
+            Target::KWin
+                | Target::Aqueous
+                | Target::Labwc
+                | Target::Cosmic
+                | Target::Drift
+                | Target::Jay
+                | Target::Pinnacle
         )
     }
 
@@ -135,6 +150,8 @@ impl Target {
             Target::Labwc => Some(LABWC_SETTINGS),
             Target::Cosmic => Some(COSMIC_SETTINGS),
             Target::Drift => Some(DRIFT_SETTINGS),
+            Target::Jay => Some(JAY_SETTINGS),
+            Target::Pinnacle => Some(PINNACLE_SETTINGS),
             _ => None,
         }
     }
@@ -154,6 +171,8 @@ impl Target {
             "labwc" => Some(Target::Labwc),
             "cosmic" | "cosmic-comp" => Some(Target::Cosmic),
             "drift" | "driftwm" => Some(Target::Drift),
+            "jay" => Some(Target::Jay),
+            "pinnacle" => Some(Target::Pinnacle),
             _ => None,
         }
     }
@@ -172,6 +191,8 @@ impl Target {
             Target::Labwc => "labwc",
             Target::Cosmic => "cosmic",
             Target::Drift => "driftwm",
+            Target::Jay => "jay",
+            Target::Pinnacle => "pinnacle",
         }
     }
 
@@ -189,6 +210,8 @@ impl Target {
             Target::Labwc => "labwc",
             Target::Cosmic => "COSMIC",
             Target::Drift => "DriftWM",
+            Target::Jay => "Jay",
+            Target::Pinnacle => "Pinnacle",
         }
     }
 
@@ -217,6 +240,8 @@ impl Target {
             Target::Labwc => "labwc.conf",
             Target::Cosmic => "cosmic.conf",
             Target::Drift => "driftwm.conf",
+            Target::Jay => "jay.conf",
+            Target::Pinnacle => "pinnacle.conf",
         })
     }
 
@@ -254,6 +279,10 @@ impl Target {
             // value in this directory.
             Target::Cosmic => config.join("cosmic/com.system76.CosmicComp/v1"),
             Target::Drift => config.join("driftwm/config.toml"),
+            Target::Jay => config.join("jay/config.toml"),
+            // How Pinnacle starts the user's config program (`run`), next
+            // to that program.
+            Target::Pinnacle => config.join("pinnacle/pinnacle.toml"),
         }
     }
 
@@ -280,9 +309,13 @@ impl Target {
             ),
             Target::Sway => sway_include_line(&self.generated_file().display().to_string()),
             Target::River => river_spawn_line(&paths::self_exe().display().to_string()),
-            Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift => {
-                String::new()
-            }
+            Target::KWin
+            | Target::Aqueous
+            | Target::Labwc
+            | Target::Cosmic
+            | Target::Drift
+            | Target::Jay
+            | Target::Pinnacle => String::new(),
         }
     }
 }
@@ -302,6 +335,11 @@ pub const COSMIC_SETTINGS: &str =
 /// [`Target::settings_elsewhere`] for DriftWM.
 pub const DRIFT_SETTINGS: &str =
     mandara_i18n::tk("DriftWM settings stay in ~/.config/driftwm/config.toml");
+/// [`Target::settings_elsewhere`] for Jay.
+pub const JAY_SETTINGS: &str = mandara_i18n::tk("Jay settings stay in ~/.config/jay/config.toml");
+/// [`Target::settings_elsewhere`] for Pinnacle.
+pub const PINNACLE_SETTINGS: &str =
+    mandara_i18n::tk("Pinnacle settings stay in your own config program in ~/.config/pinnacle");
 
 /// The line that starts Mandara from River's `init` (which Mandara never
 /// edits: the user adds it; `riverctl spawn` runs it through `/bin/sh -c`).
@@ -485,13 +523,17 @@ pub fn installed_version(target: Target) -> Option<(u32, u32)> {
         // `cosmic-comp 1.0.0 (git commit …)`.
         Target::Cosmic => "cosmic-comp",
         Target::Drift => "driftwm",
+        // `jay version`: `1.15.1` (a subcommand, handled below).
+        Target::Jay => "jay",
+        // `pinnacle 0.2.2`, then its build details.
+        Target::Pinnacle => "pinnacle",
     };
     let slot = &CACHE[target.index()];
     *slot.get_or_init(|| {
-        let flag = if matches!(target, Target::River | Target::Aqueous) {
-            "-version"
-        } else {
-            "--version"
+        let flag = match target {
+            Target::River | Target::Aqueous => "-version",
+            Target::Jay => "version",
+            _ => "--version",
         };
         let out = std::process::Command::new(program)
             .arg(flag)
@@ -542,7 +584,7 @@ pub struct TagRule {
 }
 
 /// Window-rule options and the compositors whose drop-in honours them
-/// (`[MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC]`). Studio greys out the rest.
+/// (a column each, by [`Target::index`]). Studio greys out the rest.
 /// Umbriel's `global` is its `default_pinned` (above other windows on every
 /// workspace of the output, like Hyprland's `pin`); Sway's is `sticky` (a
 /// floating window shown on every workspace of its output); River's is a
@@ -553,54 +595,63 @@ pub const RULE_OPTIONS: &[(&str, [bool; Target::ALL.len()])] = &[
         "floating",
         [
             true, true, true, true, true, true, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "global",
         [
             true, false, true, true, true, true, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "overlay",
         [
             true, false, false, false, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "focused_opacity",
         [
             true, true, true, true, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "unfocused_opacity",
         [
             true, true, true, true, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "no_blur",
         [
             true, false, true, true, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "no_shadow",
         [
             true, true, true, true, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "confine_pointer",
         [
             true, false, false, true, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
     (
         "force_tiled_state",
         [
             true, false, false, false, false, false, false, false, false, false, false,
+            false, false,
         ],
     ),
 ];
@@ -1007,8 +1058,8 @@ pub(crate) fn normalize_mod(m: &str) -> Option<&'static str> {
 }
 
 /// The modifiers a Studio-captured chord may carry, as each compositor
-/// spells them: `(normalized, [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC])`.
-/// Aqueous, labwc and COSMIC binds stay in their own settings, which
+/// spells them: `(normalized, [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle])`.
+/// From Aqueous on, binds stay in their own settings, which
 /// Mandara never writes: their columns only name the modifiers for display.
 /// Umbriel documents Super, Ctrl, Alt and Shift only (its `Mod` follows
 /// `general.mod_key`, so Mandara spells Super out). Sway takes xkb's
@@ -1020,33 +1071,34 @@ const MOD_NAMES: &[(&str, [&str; Target::ALL.len()])] = &[
         "super",
         [
             "SUPER", "Mod", "SUPER", "Super", "Mod4", "Super", "Meta", "Super", "Super", "Super",
-            "Super",
+            "Super", "logo", "super",
         ],
     ),
     (
         "ctrl",
         [
             "CTRL", "Ctrl", "CTRL", "Ctrl", "Ctrl", "Control", "Ctrl", "Ctrl", "Ctrl", "Ctrl",
-            "Ctrl",
+            "Ctrl", "ctrl", "ctrl",
         ],
     ),
     (
         "alt",
         [
             "ALT", "Alt", "ALT", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt",
+            "alt", "alt",
         ],
     ),
     (
         "shift",
         [
             "SHIFT", "Shift", "SHIFT", "Shift", "Shift", "Shift", "Shift", "Shift", "Shift",
-            "Shift", "Shift",
+            "Shift", "Shift", "shift", "shift",
         ],
     ),
     (
         "hyper",
         [
-            "HYPER", "Mod3", "MOD3", "", "Mod3", "Mod3", "Hyper", "", "", "", "",
+            "HYPER", "Mod3", "MOD3", "", "Mod3", "Mod3", "Hyper", "", "", "", "", "mod3", "",
         ],
     ),
     (
@@ -1062,6 +1114,8 @@ const MOD_NAMES: &[(&str, [&str; Target::ALL.len()])] = &[
             "",
             "",
             "",
+            "",
+            "mod5",
             "",
         ],
     ),
@@ -1376,7 +1430,10 @@ pub fn user_autostarts(target: Target) -> bool {
     }
     // Mandara writes nothing Aqueous, labwc or COSMIC reads, so it starts
     // nothing there (users add it to their own startup settings).
-    if matches!(target, Target::Aqueous | Target::Labwc | Target::Cosmic) {
+    if matches!(
+        target,
+        Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Pinnacle
+    ) {
         return false;
     }
     // The main file and every file it sources / includes (never Mandara's
@@ -1387,6 +1444,9 @@ pub fn user_autostarts(target: Target) -> bool {
         .collect();
     if target == Target::River {
         return texts.iter().any(|t| river_starts_mandara(t));
+    }
+    if target == Target::Jay {
+        return texts.iter().any(|t| crate::jay::starts_mandara(t));
     }
     if target == Target::Umbriel {
         // `general.autostart` entries (an array, possibly over several
@@ -3144,9 +3204,13 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
         // labwc's rc.xml has no include Mandara's drop-in could use safely,
         // and COSMIC keeps its settings in COSMIC Settings: no line could
         // be checker-verified, so nothing is written for either.
-        Target::Labwc => Emitted { text: "# labwc settings remain in ~/.config/labwc. Mandara reads the ext-workspace protocol and writes nothing for it.\n".into(), skipped: Vec::new() },
+        Target::Labwc => Emitted { text: "# labwc settings remain in ~/.config/labwc. Mandara reads the ext-workspace protocol and writes only its colours there (themerc-override), once you turn on labwc in App themes.\n".into(), skipped: Vec::new() },
         Target::Cosmic => Emitted { text: "# COSMIC settings remain in COSMIC Settings. Mandara reads the ext-workspace protocol and writes nothing for it.\n".into(), skipped: Vec::new() },
-        Target::Drift => Emitted { text: "# DriftWM settings remain in ~/.config/driftwm/config.toml. Mandara reads its IPC socket and writes nothing for it.\n".into(), skipped: Vec::new() },
+        Target::Drift => Emitted { text: "# DriftWM settings remain in ~/.config/driftwm/config.toml. Mandara reads its IPC socket and changes only its colours there, once you turn on DriftWM in App themes.\n".into(), skipped: Vec::new() },
+        // Jay reads one config.toml without includes; Pinnacle's config is a
+        // program. Neither has a file Mandara could own.
+        Target::Jay => Emitted { text: "# Jay settings remain in ~/.config/jay/config.toml. Mandara follows Jay over Wayland and changes only its colours there, once you turn on Jay in App themes.\n".into(), skipped: Vec::new() },
+        Target::Pinnacle => Emitted { text: "# Pinnacle settings remain in your config program in ~/.config/pinnacle. Mandara talks to its gRPC socket and writes nothing for it.\n".into(), skipped: Vec::new() },
     }
 }
 
@@ -3210,7 +3274,9 @@ fn include_load(target: Target, line: &str) -> Option<(String, Load)> {
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => None,
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => None,
         // `include <path>`: a shell word (`~`, `$VAR`, globs), expanded by
         // [`included_files`].
         Target::Sway => line
@@ -3847,9 +3913,18 @@ pub fn chords_by_line(target: Target, text: &str) -> Vec<(usize, String)> {
             .into_iter()
             .map(|b| (b.line, b.chord))
             .collect(),
-        Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift => {
-            Vec::new()
-        }
+        Target::KWin
+        | Target::Aqueous
+        | Target::Labwc
+        | Target::Cosmic
+        | Target::Drift
+        | Target::Pinnacle => Vec::new(),
+        // A file that doesn't parse has no binds to show; the doctor says why.
+        Target::Jay => crate::keybinds::parse(target, Path::new("config.toml"), text)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|bind| Some((bind.line - 1, bind.chord?)))
+            .collect(),
     }
 }
 
@@ -5389,6 +5464,17 @@ mod look_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where App themes can change a compositor's own colours, its note says
+    /// so instead of claiming that nothing is ever written.
+    #[test]
+    fn notes_name_the_colours_app_themes_can_change() {
+        for (target, name) in [(Target::Labwc, "labwc"), (Target::Drift, "DriftWM"), (Target::Jay, "Jay")] {
+            let note = emit(target, &managed(&CompositorConfig::default(), &[])).text;
+            assert!(note.contains("only its colours there") && note.contains(&format!("once you turn on {name} in App themes")), "{note}");
+            assert!(!note.contains("nothing"), "{note}");
+        }
+    }
 
     #[test]
     fn sparse_globs_limit_final_sources_instead_of_parent_directories() {

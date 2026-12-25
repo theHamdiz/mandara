@@ -58,7 +58,7 @@ impl StudioView {
             .filter(|m| m.origin == PluginOrigin::Builtin)
             .count();
         let compositor = mandara_compositor::detected()
-            .map(|k| format!("{k:?}"))
+            .map(|k| k.target().name().to_string())
             .unwrap_or_else(|| t("none").into());
 
         // Hero: the mark and the name over the accent wash; one quiet line

@@ -1141,6 +1141,6 @@ mod tests {
         let wind = |lang, unit| mandara_i18n::with_language(Some(lang), || wind(Units::Metric, 36.0, unit));
         let (en, ar) = (mandara_i18n::Lang::En, mandara_i18n::Lang::Ar);
         assert_eq!([wind(en, WindUnit::MetersPerSecond), wind(en, WindUnit::Knots)], ["10 m/s", "19 kn"]);
-        assert_eq!([wind(ar, WindUnit::MetersPerSecond), wind(ar, WindUnit::Knots)], ["10 م/ث", "19 عقدة"]);
+        assert_eq!([wind(ar, WindUnit::MetersPerSecond), wind(ar, WindUnit::Knots)], ["\u{200f}10 م/ث", "\u{200f}19 عقدة"]);
     }
 }

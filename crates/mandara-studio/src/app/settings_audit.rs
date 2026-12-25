@@ -34,6 +34,7 @@ const CONSUMER_CRATES: &[&str] = &[
 const UNEXPOSED_READS: &[(&str, &str, &str)] = &[
     // Retired by `general.units`; still read so old configs keep working.
     ("weather", "fahrenheit", "legacy flag replaced by General → Units"),
+    ("jannah", "morning_reminder", "legacy switch replaced by Reminders; read until that is set"),
     ("local-ai", "url", "legacy Ollama address replaced by Local AI → Server address"),
 ];
 
@@ -170,6 +171,22 @@ fn setting_reads() -> BTreeSet<(String, String)> {
 }
 
 /// Borrowed and lazy reads keep the same coverage as eager reads, excluding test code.
+/// `cross_start` / `cross_end` place a column's children along the reading
+/// direction. On a row they mean top and bottom, which must not swap: a
+/// page's shorter column sank out of sight in Arabic.
+#[test]
+fn rows_never_use_the_column_only_alignment() {
+    for source in sources() {
+        let code: String = source.text.split_whitespace().collect();
+        for (at, _) in code.match_indices(".cross_start()").chain(code.match_indices(".cross_end()")) {
+            let element = &code[code[..at].rfind("div()").unwrap_or(0)..at];
+            let after = &code[at..];
+            let column = element.contains(".flex_col()") || after.split(".child").next().is_some_and(|chain| chain.contains(".flex_col()"));
+            assert!(column || !element.contains(".row()"), "{}: {element}", source.path.display());
+        }
+    }
+}
+
 #[test]
 fn scanner_tracks_each_settings_accessor_without_counting_test_only_keys() {
     let text = r#"
@@ -387,6 +404,7 @@ pub(super) fn changed_value(s: &Setting, current: &Value) -> Option<Value> {
         Control::Choice(choices) => choices.iter().map(|(raw, _)| registry::choice_value(raw)).find(|v| v != current && !v.is_null()),
         Control::Text { .. } | Control::OptionalText { .. } | Control::Font { .. } => Some(Value::from(format!("{}-audit", current.as_str().unwrap_or("x")))),
         Control::List { .. } => Some(Value::from(vec!["audit.example"])),
+        Control::Times => Some(Value::from(vec!["06:15"])),
         Control::Time => Some(Value::from(if current.as_str() == Some("06:15") { "06:45" } else { "06:15" })),
         Control::Device { .. } | Control::Display => Some(Value::from(format!("{}-audit", current.as_str().unwrap_or("x")))),
         Control::Icon | Control::Command { .. } | Control::DepthModel | Control::RecorderBackends | Control::StashEdges => None,

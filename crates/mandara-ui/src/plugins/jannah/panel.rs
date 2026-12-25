@@ -15,7 +15,7 @@ use gpui::{
     Styled, Window, canvas, div, prelude::FluentBuilder as _, px, size, svg, uniform_list,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{PanelCx, PanelSpec};
 use mandara_services::jannah::catalog::{self, Item, ItemId, catalog};
 use mandara_services::jannah::meanings;
@@ -25,9 +25,11 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
 use super::super::fn_view;
-use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
+use super::super::plugin_lang::digits;
+use super::super::reading;
+use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
 use super::art;
-use super::{ARABIC_LINE_EM, Fetch, Shared, arabic_ui, chip_text, ensure_meanings, ensure_timer, gold, meaning_of, model, open_link, settings, toggle_saved, wants_meaning};
+use super::{ARABIC_LINE_EM, Fetch, Shared, arabic_ui, chip_text, ensure_meanings, ensure_timer, gold, line_em, meaning_of, model, open_link, settings, toggle_saved, wants_meaning};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -81,19 +83,22 @@ const CONTENT_BOTTOM: f32 = 18.0;
 const BLOCK_GAP: f32 = 10.0;
 /// Gap between a line and its caption.
 const LINE_GAP: f32 = 2.0;
-/// Corner buttons (previous / next) and the action buttons.
+/// The buttons of a page's head, and the action buttons.
 const NAV_BTN: f32 = 28.0;
 const ACTION_BTN: f32 = 30.0;
-/// A corner button at the end of its list rests this faint, its glyph
-/// this share of the button (as an icon button draws it).
-const NAV_REST_ALPHA: f32 = 0.3;
-const NAV_GLYPH_SHARE: f32 = crate::kit::metrics::ICON_BUTTON_GLYPH;
 /// The reference chip.
 const CHIP_H: f32 = 26.0;
 const CHIP_PAD_X: f32 = 10.0;
 pub(crate) const CHIP_FILL: (f32, f32) = (0.16, 0.14);
 /// Meaning: line height and the alpha of its credit.
 pub(crate) const MEANING_LINE_EM: f32 = 1.5;
+/// The tallest the text may be under the arch on Today and in the reader
+/// (longer items scroll), and what the page keeps around it: the panel's
+/// header and tabs, the title, the crown, the reference row, previous /
+/// next.
+const HERO_TEXT_MAX: f32 = 300.0;
+const READER_TEXT_MAX: f32 = 360.0;
+const READER_CHROME: f32 = 360.0;
 /// The reader's chain of narrators.
 const CHAIN_PX: f32 = 14.5;
 /// Slide on previous / next: distance, how long it may run, fade.
@@ -111,13 +116,9 @@ const DOT_PX: f32 = 9.0;
 const DOT_TODAY_PX: f32 = 13.0;
 const DOT_GAP: f32 = 14.0;
 const DOT_OFF: (f32, f32) = (0.16, 0.14);
-/// Lines of the step's evidence shown folded (Read more unfolds it).
-const EVIDENCE_LINES: usize = 3;
 
 // Lists.
 const LIST_ARABIC_PX: f32 = 16.5;
-/// One list line of Arabic: tall enough for its marks above and below.
-const LIST_ARABIC_LINE_PX: f32 = LIST_ARABIC_PX * 1.75;
 const HEAD_ARABIC_PX: f32 = 20.0;
 const ROW_PAD_X: f32 = 10.0;
 const ROW_RADIUS: f32 = 12.0;
@@ -276,7 +277,7 @@ impl View {
                 Tab::Saved => saved(&c),
             }
         } else {
-            sheet(&c, window)
+            sheet(&c, window, cx)
         };
         // The body measures itself; the panel springs to it.
         let size_cell = self.size.clone();
@@ -428,24 +429,27 @@ fn today(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let mut col = div().flex().flex_col().gap(px(GAP));
     match item {
         Some(item) => {
-            let prev = super::has_prev(c.shared).then(|| {
+            let prev: Option<reading::Go> = super::has_prev(c.shared).then(|| {
                 let (shared, ui) = (c.shared.clone(), c.ui.clone());
-                Rc::new(move |cx: &mut App| {
+                let go = Rc::new(move |cx: &mut App| {
                     ui.borrow_mut().slide = Some((Instant::now(), -1.0));
                     super::prev(&shared, cx);
-                }) as Rc<dyn Fn(&mut App)>
+                });
+                (t("Previous reminder").into(), go as Rc<dyn Fn(&mut App)>)
             });
-            let next: Rc<dyn Fn(&mut App)> = {
+            let next: reading::Go = {
                 let (shared, ui) = (c.shared.clone(), c.ui.clone());
-                Rc::new(move |cx| {
+                let go = Rc::new(move |cx: &mut App| {
                     ui.borrow_mut().slide = Some((Instant::now(), 1.0));
                     super::next(&shared, cx);
-                })
+                });
+                (t("Next reminder").into(), go)
             };
             // The reminder's own fixed number among the ones it is drawn
             // from (the same item always shows the same one).
             let place = super::number(&s, item.id).map(|(n, of)| number_label(n, of));
-            col = col.child(hero(c, item, false, Some((prev, Some(next))), place, window));
+            let nav = reading::nav("jannah-nav", prev, Some(next), None, gold(c.palette), c.palette);
+            col = col.child(hero(c, item, false, place, window, cx)).child(nav);
         }
         None => col = col.child(empty_state("arch", t("Nothing to show"), t("Choose Qur'an, hadith or both in Studio"), BODY_MIN, c.palette)),
     }
@@ -463,23 +467,25 @@ fn peek_bar(c: &Ctx, id: &'static str, offset: i64, here: &'static str, field: f
         }
         refresh(&shared, cx);
     });
-    super::plugin_lang::peek_bar(id, offset, here.into(), None, tk("Back to today"), gold(c.palette), c.palette, step)
+    super::plugin_lang::peek_bar(id, offset, here.into(), None, tk("Back to today"), (tk("Previous step"), tk("Next step")), gold(c.palette), c.palette, step)
 }
-
-/// Previous / next of a hero (`None` for a side: that end of a list).
-type Nav = Option<(Option<Rc<dyn Fn(&mut App)>>, Option<Rc<dyn Fn(&mut App)>>)>;
 
 /// `#104 of 230`, in the interface's words and digits: which item this
 /// is, not a place in any order.
 pub(crate) fn number_label(n: usize, of: usize) -> String {
     let s = tf("#{n} of {total}", &[("n", &n), ("total", &of)]);
-    if arabic_ui() { super::super::panel_fx::arabic_digits(&s) } else { s }
+    digits(s)
 }
 
 /// The step to `at + step` in a list of `len`, or `None` past either end
 /// (paging stops there; it never wraps round to what you just read).
 pub(crate) fn step_within(at: usize, step: isize, len: usize) -> Option<usize> {
     at.checked_add_signed(step).filter(|n| *n < len)
+}
+
+/// What closes `item`'s text.
+pub(crate) fn end_label(item: &Item) -> &'static str {
+    if item.is_verse() { t("End of the verse") } else { t("End of the hadith") }
 }
 
 /// The verse's or hadith's words with a verse's ornate number.
@@ -491,9 +497,10 @@ pub(super) fn words(item: &Item) -> String {
 }
 
 /// The hero card: the arch with its crown, sides and base, dawn light and
-/// the lattice; the Arabic, its meaning and the reference row. `nav` adds
-/// previous / next in the top corners; `full` shows a hadith's chain too.
-fn hero(c: &Ctx, item: &Item, full: bool, nav: Nav, place: Option<String>, window: &mut Window) -> AnyElement {
+/// the lattice; the Arabic and its meaning, whole and scrolling inside the
+/// arch ([`reading::view`]), between the item's number and the reference
+/// row, which stay in sight. `full` shows a hadith's chain too.
+fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Window, cx: &mut App) -> AnyElement {
     let palette = c.palette;
     let g = gold(palette);
     let tones = if palette.is_dark { HERO_DARK } else { HERO_LIGHT };
@@ -526,31 +533,44 @@ fn hero(c: &Ctx, item: &Item, full: bool, nav: Nav, place: Option<String>, windo
             c.ui.borrow_mut().slide = None;
         }
     }
+    let (view_id, view_max) = if full { ("jannah-reader-text", READER_TEXT_MAX) } else { ("jannah-hero-text", HERO_TEXT_MAX) };
+    let page = reading::page(view_id, &item.key, window, cx);
+    let view_max = reading::room(view_max, READER_CHROME, window);
     let m = c.shared.borrow();
     let meaning = if c.show_meaning { meaning_of(&m, item) } else { None };
     let fetch = m.fetch.clone();
     let saved = m.state.is_saved(&item.key);
     drop(m);
+    let item_words = words(item);
     let arabic = div()
         .w_full()
         .font_family(c.scripture.clone())
         .text_size(px(c.arabic_px))
-        .line_height(gpui::relative(ARABIC_LINE_EM))
+        .line_height(gpui::relative(line_em(&item_words)))
         .text_center()
         .text_color(palette.on_surface.hsla())
-        .child(crate::bidi::paragraph(words(item)));
+        .child(page.paragraph(&item_words));
+    let arabic = page.words(arabic);
     let meaning_el: Option<AnyElement> = match (&meaning, c.show_meaning, item.is_verse()) {
-        (Some(m), _, _) => Some(meaning_block(m, palette)),
-        (None, true, true) => Some(meaning_status(c, &fetch, palette)),
+        (Some(m), _, _) => Some(meaning_block(m, &page, palette)),
+        (None, true, true) => Some(page.then(div().child(meaning_status(c, &fetch, palette))).into_any_element()),
         _ => None,
     };
-    let chain = (full && !item.is_verse() && item.full_arabic() != item.arabic).then(|| {
+    let chain = item.chain().filter(|_| full).map(|chain| {
         div()
             .flex()
             .flex_col()
             .gap(px(tokens::XS))
-            .child(caption(t("With its chain of narrators"), palette))
-            .child(div().font_family(c.scripture.clone()).text_size(px(CHAIN_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right().text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(item.full_arabic())))
+            .child(caption(t("Chain of narrators"), palette))
+            .child(div().font_family(c.scripture.clone()).text_size(px(CHAIN_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right().text_color(palette.on_surface_variant.hsla()).child(page.paragraph(chain)))
+    });
+    // On Today the words begin after their narrators; the reader has both.
+    let to_chain = item.chain().filter(|_| !full).map(|_| {
+        let (ui, shared, id) = (c.ui.clone(), c.shared.clone(), item.id);
+        reading::chain_toggle("jannah-chain", false, g, move |cx| {
+            ui.borrow_mut().stack.push(Sheet::Reader { list: Rc::from([id]), at: 0 });
+            refresh(&shared, cx);
+        })
     });
     let actions = reference_row(c, item, meaning, saved, full);
     let content = div()
@@ -562,16 +582,29 @@ fn hero(c: &Ctx, item: &Item, full: bool, nav: Nav, place: Option<String>, windo
         .pb(px(ARCH_INSET + CONTENT_BOTTOM))
         .flex()
         .flex_col()
-        .items_center()
         .gap(px(BLOCK_GAP))
         // The reminder's number ("#104 of 230"), a quiet kicker over the
         // words.
-        .when_some(place, |el, p| el.child(caption(p, palette).font_features(tabular_nums())))
-        .child(arabic)
-        .when_some(meaning_el, |el, m| el.child(m))
-        .when_some(chain, |el, ch| el.child(ch))
+        .when_some(place, |el, p| el.child(caption(p, palette).font_features(tabular_nums()).text_center()))
+        .child(reading::view(
+            view_id,
+            &page,
+            view_max,
+            (bg_a, bg_b),
+            palette,
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(BLOCK_GAP))
+                .when_some(to_chain, |el, x| el.child(x))
+                .child(arabic)
+                .when_some(meaning_el, |el, m| el.child(m))
+                .when_some(chain, |el, ch| el.child(ch))
+                .child(reading::end_mark(end_label(item), g, palette)),
+        ))
         .child(actions);
-    let mut card = div()
+    div()
         .relative()
         .w_full()
         .rounded(px(c.radius))
@@ -591,32 +624,19 @@ fn hero(c: &Ctx, item: &Item, full: bool, nav: Nav, place: Option<String>, windo
                 .rounded_full()
                 .shadow(vec![glow(g.with_alpha(DAWN_GLOW.0), DAWN_GLOW.1, DAWN_GLOW.2, 0.0)]),
         )
+        .child(content)
+        // The arch stands over the scrolling words and their fades.
         .child(svg().path(art::CROWN_PATH).absolute().top(px(ARCH_INSET)).left(px(ARCH_INSET)).w(px(crown_w)).h(px(crown_h)).text_color(arch.hsla()))
         .child(side(outer_l, stroke, arch, ARCH_INSET))
         .child(side(INNER_W - outer_l - stroke, stroke, arch, ARCH_INSET))
         .child(side(ARCH_INSET + inner_off, inner_w, inner, ARCH_INSET + art::CROWN_INNER * scale))
         .child(side(INNER_W - ARCH_INSET - inner_off - inner_w, inner_w, inner, ARCH_INSET + art::CROWN_INNER * scale))
         .child(div().absolute().left(px(outer_l)).w(px(outer_r - outer_l + stroke)).bottom(px(ARCH_INSET)).h(px(stroke)).bg(arch.hsla()))
-        .child(content);
-    if let Some((prev, next)) = nav {
-        let ink = palette.on_surface_variant;
-        // Reading order: "previous" sits at the start corner. At either end
-        // of a list the button rests, dimmed: paging never wraps back.
-        let corner = |id: &'static str, glyph: &'static str, go: Option<Rc<dyn Fn(&mut App)>>| -> AnyElement {
-            match go {
-                Some(go) => icon_button(id, glyph, NAV_BTN, ink, None, move |_, cx| go(cx)).into_any_element(),
-                None => div().size(px(NAV_BTN)).flex().items_center().justify_center().opacity(NAV_REST_ALPHA).child(icon(glyph, NAV_BTN * NAV_GLYPH_SHARE, ink)).into_any_element(),
-            }
-        };
-        card = card
-            .child(div().absolute().top(px(ARCH_INSET)).inset_start(px(ARCH_INSET)).child(corner("jannah-prev", crate::bidi::dir_icon("chevron-left"), prev)))
-            .child(div().absolute().top(px(ARCH_INSET)).inset_end(px(ARCH_INSET)).child(corner("jannah-next", crate::bidi::dir_icon("chevron-right"), next)));
-    }
-    card.into_any_element()
+        .into_any_element()
 }
 
 /// The meaning, its translator or source, and the AI label when it is one.
-fn meaning_block(m: &meanings::Meaning, palette: &MandaraPalette) -> AnyElement {
+fn meaning_block(m: &meanings::Meaning, page: &reading::Page, palette: &MandaraPalette) -> AnyElement {
     let foot: Option<AnyElement> = if m.ai {
         Some(
             div()
@@ -638,7 +658,7 @@ fn meaning_block(m: &meanings::Meaning, palette: &MandaraPalette) -> AnyElement 
         .flex_col()
         .items_center()
         .gap(px(tokens::XS))
-        .child(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(m.text.clone())))
+        .child(page.then(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(&m.text))))
         .when_some(foot, |el, f| el.child(f))
         .into_any_element()
 }
@@ -676,7 +696,7 @@ fn reference_row(c: &Ctx, item: &Item, meaning: Option<meanings::Meaning>, saved
     let g = gold(palette);
     let arabic = arabic_ui();
     let citation = catalog::citation(item, arabic);
-    let copied = catalog::copy_text(item, meaning.as_ref().map(|meaning| meaning.text.as_str()), arabic);
+    let copied = catalog::copy_text(item, meaning.as_ref().map(|meaning| meaning.text.as_str()), t(super::super::reading::CHAIN_NOTE), arabic);
     let link = catalog::link(item);
     let key = item.key.clone();
     let (ui1, ui2, shared) = (c.ui.clone(), c.ui.clone(), c.shared.clone());
@@ -742,7 +762,7 @@ pub(super) fn check(done: bool, side: f32, palette: &MandaraPalette) -> AnyEleme
 }
 
 /// A path's first evidence, whole: its meaning in your language, or the
-/// Arabic in Arabic (or when the meaning isn't there); the card folds it.
+/// Arabic in Arabic (or when the meaning isn't there).
 fn evidence_text(c: &Ctx, p: &Path) -> Option<(&'static Item, String, bool, String)> {
     let id = catalog::evidence(p).into_iter().next()?;
     let item = catalog().get(id)?;
@@ -770,21 +790,20 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     };
     let (_, group) = catalog::group_label(&p.group);
     let evidence = evidence_text(c, p).map(|(item, text_, is_arabic, reference)| {
-        use super::super::reading::{Block, fold, link};
         let style = if is_arabic {
-            div().font_family(c.scripture.clone()).text_size(px(text::BODY + 2.0)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right()
+            div().font_family(c.scripture.clone()).text_size(px(text::BODY + 2.0)).line_height(gpui::relative(line_em(&text_))).text_right()
         } else {
-            div().italic().text_size(px(text::BODY_S)).text_color(palette.on_surface.hsla())
+            div().text_size(px(text::BODY_S)).text_color(palette.on_surface.hsla())
         };
         let ids: Rc<[ItemId]> = catalog::evidence(p).into();
         let at = ids.iter().position(|x| *x == item.id).unwrap_or_default();
         let (ui, shared) = (c.ui.clone(), c.shared.clone());
-        let open = link("jannah-step-evidence", t("Open in the reader"), g, move |cx| {
+        let open = reading::link("jannah-step-evidence", t("Open in the reader"), g, move |cx| {
             ui.borrow_mut().stack.push(Sheet::Reader { list: ids.clone(), at });
             refresh(&shared, cx);
         });
-        let folded = fold("jannah-step-fold", &item.key, [Block::new(style, text_, EVIDENCE_LINES)], 0.0, g, Some(open), window, cx);
-        (folded, reference)
+        let words = reading::compact("jannah-step-text", &item.key, [(style, text_)], end_label(item), g, glass_card_top(palette), is_arabic && item.chain().is_some(), open, palette, window, cx);
+        (words, reference)
     });
     // The calm glow after ticking it.
     let glow_shadow = c.ui.borrow().glow.and_then(|at| {
@@ -827,7 +846,7 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             .when(!*on, |el| el.bg(wash(DOT_OFF, palette).hsla()))
             .when(today && !*on, |el| el.bg(g.with_alpha(alpha(CHECK_FILL, palette)).hsla()))
     }));
-    let week_line = if done_days > 0 { tf("{n} good steps this week", &[("n", &done_days)]) } else { t("Every day is a new beginning").to_string() };
+    let week_line = if done_days > 0 { digits(tn("1 good step this week", "{n} good steps this week", done_days, &[("n", &done_days)])) } else { t("Every day is a new beginning").to_string() };
     let mut card = glass_card(palette)
         .rounded(px(c.radius))
         .p(px(STEP_PAD))
@@ -842,13 +861,13 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).text_color(g.hsla()).child(if peek == 0 {
                     t("TODAY'S STEP").to_string()
                 } else {
-                    tf("STEP FOR {date}", &[("date", &super::plugin_lang::date(peeked, tk("%a %-d %b")).to_uppercase())])
+                    digits(tf("STEP FOR {date}", &[("date", &super::plugin_lang::caps(&super::plugin_lang::date(peeked, tk("%a %-d %b"))))]))
                 }))
                 .child(caption(t(group), palette)),
         )
         .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
         .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t(p.line))))
-        .when_some(evidence, |el, (folded, reference)| el.child(div().pl(px(tokens::SM)).flex().flex_col().gap(px(LINE_GAP)).child(caption(reference, palette)).child(folded)))
+        .when_some(evidence, |el, (words, reference)| el.child(div().pad_start(px(tokens::SM)).flex().flex_col().gap(px(LINE_GAP)).child(caption(reference, palette)).child(words)))
         .child(div().pt(px(tokens::XS)).child(action))
         .child(peek_bar(c, "jannah-step-peek", peek, t("Peek at the coming days' steps"), |u| &mut u.step_peek))
         .child(div().pt(px(tokens::SM)).row().items_center().justify_between().child(dots).child(caption(week_line, palette).font_features(tabular_nums())));
@@ -914,7 +933,8 @@ fn paths(c: &Ctx) -> AnyElement {
                     refresh(&shared, cx);
                 })
         });
-        col = col.child(section(t(label), palette, Some(caption(tf("{n} paths", &[("n", &PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count())]), palette).font_features(tabular_nums()).into_any_element()))).child(
+        let paths = PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count();
+        col = col.child(section(t(label), palette, Some(caption(digits(tn("1 path", "{n} paths", paths, &[("n", &paths)])), palette).font_features(tabular_nums()).into_any_element()))).child(
             glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(rows),
         );
     }
@@ -945,17 +965,21 @@ fn group_rows(items: &[&Item], quran: bool) -> Vec<Row> {
 }
 
 fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &SharedString) -> AnyElement {
+    // In Arabic the heading is the Arabic name; it isn't said twice.
     let (name, arabic) = catalog::surah_names(n);
+    let (name, arabic) = if arabic_ui() { (arabic, None) } else { (name, Some(arabic)) };
     let meaning = mandara_services::jannah::data::surah(n).map(|s| s.meaning.clone()).unwrap_or_default();
+    let verses = tn("1 verse", "{n} verses", count, &[("n", &count)]);
     let g = gold(palette);
     div()
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .row()
         .items_end()
         .pb(px(tokens::SM))
         .gap(px(tokens::MD))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(n.to_string()))
+        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(digits(n.to_string())))
         .child(
             div()
                 .flex_1()
@@ -963,9 +987,9 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { tf("{n} verses", &[("n", &count)]) } else { format!("{meaning} · {}", tf("{n} verses", &[("n", &count)])) })),
+                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(verses) } else { format!("{meaning} · {verses}") })),
         )
-        .child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic))
+        .when_some(arabic, |el, arabic| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
 }
 
@@ -973,6 +997,7 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
     let g = gold(palette);
     let (name, arabic) = catalog::collection_name(col);
     div()
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .row()
@@ -986,9 +1011,9 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(name)))
-                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(tf("{n} hadith", &[("n", &count)]))),
+                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tn("1 hadith", "{n} hadith", count, &[("n", &count)])))),
         )
-        .child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic))
+        .when(!arabic_ui(), |el| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
 }
 
@@ -1013,6 +1038,7 @@ fn item_row(
     let (ui, shared) = (ui.clone(), shared.clone());
     div()
         .id(id)
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -1023,18 +1049,9 @@ fn item_row(
         .justify_center()
         .gap(px(LINE_GAP))
         // One right-aligned line of Arabic, laid out right to left (the bidi
-        // paragraph), the rest of it clipped.
-        .child(
-            div()
-                .w_full()
-                .h(px(LIST_ARABIC_LINE_PX))
-                .overflow_hidden()
-                .font_family(scripture.clone())
-                .text_size(px(LIST_ARABIC_PX))
-                .line_height(px(LIST_ARABIC_LINE_PX))
-                .text_right()
-                .child(crate::bidi::paragraph(item.arabic.to_string())),
-        )
+        // paragraph), ending on a whole word with an ellipsis when there is
+        // more: it is a way in, not the text.
+        .child(reading::list_line(item.arabic, scripture, LIST_ARABIC_PX, reading::SCRIPTURE_TRIM))
         .child(
             div()
                 .w_full()
@@ -1153,7 +1170,7 @@ fn sheet_head(c: &Ctx, title: SharedString, trailing: Option<AnyElement>) -> Any
         .into_any_element()
 }
 
-fn sheet(c: &Ctx, window: &mut Window) -> AnyElement {
+fn sheet(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     enum Top {
         Reader(Rc<[ItemId]>, usize),
         Path(&'static Path),
@@ -1165,22 +1182,29 @@ fn sheet(c: &Ctx, window: &mut Window) -> AnyElement {
         Some(Sheet::About) | None => Top::About,
     };
     match top {
-        Top::Reader(list, at) => reader(c, list, at, window),
+        Top::Reader(list, at) => reader(c, list, at, window, cx),
         Top::Path(p) => path_sheet(c, p),
         Top::About => about(c),
     }
 }
 
-fn reader(c: &Ctx, list: Rc<[ItemId]>, at: usize, window: &mut Window) -> AnyElement {
+fn reader(c: &Ctx, list: Rc<[ItemId]>, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let at = at.min(list.len().saturating_sub(1));
     let Some(item) = list.get(at).and_then(|id| catalog().get(*id)) else { return div().into_any_element() };
     let n = list.len();
-    let position = (n > 1).then(|| caption(tf("{n} of {total}", &[("n", &(at + 1)), ("total", &n)]), c.palette).font_features(tabular_nums()).into_any_element());
+    let position = (n > 1).then(|| caption(digits(tf("{n} of {total}", &[("n", &(at + 1)), ("total", &n)])), c.palette).font_features(tabular_nums()).into_any_element());
     let nav = (n > 1).then(|| {
         // Paging stops at either end: Next never wraps round to the first.
-        let go = |step: isize, ui: Rc<RefCell<Ui>>, shared: Shared| -> Option<Rc<dyn Fn(&mut App)>> {
-            step_within(at, step, n)?;
-            Some(Rc::new(move |cx| {
+        let go = |step: isize| -> Option<reading::Go> {
+            let to = step_within(at, step, n).and_then(|i| catalog().get(*list.get(i)?))?;
+            let label = match (step < 0, to.is_verse()) {
+                (true, true) => t("Previous verse"),
+                (true, false) => t("Previous hadith"),
+                (false, true) => t("Next verse"),
+                (false, false) => t("Next hadith"),
+            };
+            let (ui, shared) = (c.ui.clone(), c.shared.clone());
+            let go = Rc::new(move |cx: &mut App| {
                 if let Some(Sheet::Reader { list, at }) = ui.borrow_mut().stack.last_mut()
                     && let Some(to) = step_within(*at, step, list.len())
                 {
@@ -1188,16 +1212,18 @@ fn reader(c: &Ctx, list: Rc<[ItemId]>, at: usize, window: &mut Window) -> AnyEle
                 }
                 ui.borrow_mut().slide = Some((Instant::now(), step as f32));
                 refresh(&shared, cx);
-            }))
+            });
+            Some((label.into(), go))
         };
-        (go(-1, c.ui.clone(), c.shared.clone()), go(1, c.ui.clone(), c.shared.clone()))
+        reading::nav("jannah-reader-nav", go(-1), go(1), None, gold(c.palette), c.palette)
     });
     div()
         .flex()
         .flex_col()
         .gap(px(GAP))
         .child(sheet_head(c, catalog::reference(item, arabic_ui()).into(), position))
-        .child(hero(c, item, true, nav, None, window))
+        .child(hero(c, item, true, None, window, cx))
+        .when_some(nav, |el, n| el.child(n))
         .into_any_element()
 }
 
@@ -1222,7 +1248,7 @@ fn path_sheet(c: &Ctx, p: &'static Path) -> AnyElement {
                 .child(div().row().items_center().gap(px(tokens::SM)).child(icon(group_icon(&p.group), PATH_ICON, g)).child(caption(t(group), palette)))
                 .child(div().text_size(px(text::BODY)).child(crate::bidi::paragraph(t(p.line)))),
         )
-        .child(section(t("EVIDENCE"), palette, Some(caption(ids.len().to_string(), palette).font_features(tabular_nums()).into_any_element())))
+        .child(section(t("EVIDENCE"), palette, Some(caption(digits(ids.len().to_string()), palette).font_features(tabular_nums()).into_any_element())))
         .child(glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(ids.iter().enumerate().map(|(i, id)| item_row(("jannah-evidence", i), *id, &m, palette, &c.scripture, c.shared, c.ui, ids.clone(), i))))
         .into_any_element()
 }

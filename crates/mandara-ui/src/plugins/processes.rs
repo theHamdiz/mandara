@@ -37,6 +37,7 @@ use super::panel_fx::{
     glow, header, meter, partner, percent_text, readable, redraw_in, sparkline,
 };
 use super::resources::demo;
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -48,7 +49,7 @@ pub const ID: &str = "processes";
 const PANEL_W: f32 = 560.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = tokens::MD;
-const TILE_H: f32 = 78.0;
+const TILE_H: f32 = 80.0;
 const SEARCH_H: f32 = 36.0;
 const COLS_H: f32 = 18.0;
 const ROW_H: f32 = 52.0;
@@ -216,8 +217,8 @@ const SEG_HOVER_ALPHA: f32 = 0.05;
 const SEG_ACTIVE: (f32, f32) = (0.18, 0.13);
 const SEG_TRACK: (f32, f32) = (0.05, 0.045);
 const CONTROL_RADIUS_PX: f32 = 12.0;
-const SEARCH_PAD_L_PX: f32 = 12.0;
-const SEARCH_PAD_R_PX: f32 = 2.0;
+const SEARCH_PAD_START_PX: f32 = 12.0;
+const SEARCH_PAD_END_PX: f32 = 2.0;
 const SEARCH_ICON_PX: f32 = 14.0;
 const CLEAR_BUTTON_PX: f32 = 26.0;
 /// Gap between the controls row and the column labels.
@@ -240,8 +241,8 @@ const BAR_ICON_PX: f32 = 15.0;
 
 // Toast.
 const TOAST_H: f32 = 36.0;
-const TOAST_PAD_L_PX: f32 = 6.0;
-const TOAST_PAD_R_PX: f32 = 14.0;
+const TOAST_PAD_START_PX: f32 = 6.0;
+const TOAST_PAD_END_PX: f32 = 14.0;
 /// Toast drop shadow: alpha `(dark, light)`, blur and dy.
 const TOAST_SHADOW: (f32, f32) = (0.45, 0.14);
 const TOAST_SHADOW_BLUR_PX: f32 = 14.0;
@@ -632,7 +633,7 @@ fn avatar(name: &str, side: f32, dot: Option<Color>, palette: &MandaraPalette) -
         .flex_none()
         .rounded(px(crate::style::radius(side * AVATAR_RADIUS_FRAC)))
         .bg(palette.on_surface.with_alpha(alpha(AVATAR_FILL, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(super::workspaces::app_icon(name, side * AVATAR_GLYPH_FRAC, palette.on_surface_variant, false, palette))
@@ -640,7 +641,7 @@ fn avatar(name: &str, side: f32, dot: Option<Color>, palette: &MandaraPalette) -
             el.child(
                 div()
                     .absolute()
-                    .right(px(STATE_DOT_OFFSET_PX))
+                    .inset_end(px(STATE_DOT_OFFSET_PX))
                     .bottom(px(STATE_DOT_OFFSET_PX))
                     .size(px(STATE_DOT_PX))
                     .rounded_full()
@@ -658,7 +659,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) 
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .bg(tint.with_alpha(alpha(BADGE_FILL, palette)).hsla())
         .font_features(tabular_nums())
@@ -684,7 +685,7 @@ fn cpu_cell(cpu: f32, scale: CpuScale, primed: bool, palette: &MandaraPalette) -
         .flex_none()
         .flex()
         .flex_col()
-        .items_end()
+        .cross_end()
         .gap(px(CPU_CELL_GAP_PX))
         .child(
             div()
@@ -702,7 +703,7 @@ fn mem_cell(rss: u64, palette: &MandaraPalette) -> AnyElement {
     div()
         .w(px(MEM_COL_W_PX))
         .flex_none()
-        .flex()
+        .row()
         .justify_end()
         .font_features(tabular_nums())
         .text_size(px(text::BODY_S))
@@ -740,7 +741,7 @@ fn action(key: Key, name: &str, pids: Vec<u32>, h: &Shared, palette: &MandaraPal
         .px(px(ACTION_PAD_X_PX))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .text_size(px(ACTION_TEXT_PX))
@@ -830,7 +831,7 @@ fn row_shell(id: ElementId, height: f32, radius: f32, selected: bool, armed: boo
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .cursor_pointer()
@@ -842,7 +843,7 @@ fn row_shell(id: ElementId, height: f32, radius: f32, selected: bool, armed: boo
 /// Name line: name, optional count / owner / PID badges.
 fn title_line(name: &str, count: usize, owner: Option<&str>, pid: Option<u32>, palette: &MandaraPalette) -> AnyElement {
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(TITLE_GAP_PX))
         .min_w(px(0.0))
@@ -875,7 +876,7 @@ fn single_row(p: &Process, h: &Shared, palette: &MandaraPalette, scale: CpuScale
             .w(px(AVATAR_PX))
             .h_full()
             .flex_none()
-            .flex()
+            .row()
             .justify_center()
             .child(div().w(px(GUIDE_W_PX)).h_full().rounded_full().bg(palette.on_surface.with_alpha(GUIDE_ALPHA).hsla()))
             .into_any_element()
@@ -893,7 +894,7 @@ fn single_row(p: &Process, h: &Shared, palette: &MandaraPalette, scale: CpuScale
                 .gap(px(1.0))
                 .child(if child {
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(TITLE_GAP_PX))
                         .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(tf("PID {pid}", &[("pid", &p.pid)])))
@@ -907,7 +908,7 @@ fn single_row(p: &Process, h: &Shared, palette: &MandaraPalette, scale: CpuScale
         )
         .child(cpu_cell(p.cpu, scale, primed, palette))
         .child(mem_cell(p.rss, palette))
-        .child(div().w(px(ACTION_COL_W_PX)).flex_none().flex().justify_end().child(action(key, &p.name, vec![p.pid], h, palette, selected || armed)))
+        .child(div().w(px(ACTION_COL_W_PX)).flex_none().row().justify_end().child(action(key, &p.name, vec![p.pid], h, palette, selected || armed)))
         .on_click(move |_, _, cx| {
             let views = {
                 let mut hb = h2.borrow_mut();
@@ -933,20 +934,7 @@ fn group_row(g: &Group, results: &[Process], h: &Shared, palette: &MandaraPalett
     let detail = tf("{count} processes · PIDs {pids}{more}", &[("count", &g.members.len()), ("pids", &pids.join(", ")), ("more", &more)]);
     let busiest = members().map(|p| p.state).find(|s| *s == 'R').unwrap_or('S');
     let (h2, name) = (h.clone(), g.name.clone());
-    let chevron = div()
-        .size(px(CHEVRON_BOX_PX))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            gpui::svg()
-                .path("icons/chevron-right.svg")
-                .size(px(SMALL_ICON_PX))
-                .flex_none()
-                .text_color(palette.on_surface_variant.hsla())
-                .with_transformation(gpui::Transformation::rotate(gpui::radians(if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 }))),
-        );
+    let chevron = crate::bidi::disclosure(expanded, CHEVRON_BOX_PX, SMALL_ICON_PX, palette.on_surface_variant);
     let head = row_shell(name_id("grp", &g.name), ROW_H, radius, selected || expanded, armed, palette)
         .child(avatar(&g.name, AVATAR_PX, state_dot(busiest, palette), palette))
         .child(
@@ -956,12 +944,12 @@ fn group_row(g: &Group, results: &[Process], h: &Shared, palette: &MandaraPalett
                 .flex()
                 .flex_col()
                 .gap(px(1.0))
-                .child(div().flex().items_center().gap(px(CHEVRON_GAP_PX)).min_w(px(0.0)).child(title_line(&g.name, g.members.len(), owner, None, palette)).child(chevron))
+                .child(div().row().items_center().gap(px(CHEVRON_GAP_PX)).min_w(px(0.0)).child(title_line(&g.name, g.members.len(), owner, None, palette)).child(chevron))
                 .child(sub_line(&detail, palette)),
         )
         .child(cpu_cell(g.cpu, scale, primed, palette))
         .child(mem_cell(g.rss, palette))
-        .child(div().w(px(ACTION_COL_W_PX)).flex_none().flex().justify_end().child(action(key, &g.name, g.pids(results), h, palette, selected || armed)))
+        .child(div().w(px(ACTION_COL_W_PX)).flex_none().row().justify_end().child(action(key, &g.name, g.pids(results), h, palette, selected || armed)))
         .on_click(move |_, _, cx| {
             let views = {
                 let mut hb = h2.borrow_mut();
@@ -989,7 +977,7 @@ fn tile(icon_name: &'static str, label: &'static str, value: SharedString, detai
         .h(px(TILE_H))
         .px(px(TILE_PAD_X_PX))
         .py(px(TILE_PAD_Y_PX))
-        .flex()
+        .row()
         .gap(px(TILE_GAP_PX))
         .child(
             div()
@@ -1000,7 +988,7 @@ fn tile(icon_name: &'static str, label: &'static str, value: SharedString, detai
                 .justify_between()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(TILE_LABEL_GAP_PX))
                         .child(icon(icon_name, TILE_ICON_PX, from))
@@ -1009,7 +997,7 @@ fn tile(icon_name: &'static str, label: &'static str, value: SharedString, detai
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(value))
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_DETAIL_PX)).text_color(palette.on_surface_variant.hsla()).whitespace_nowrap().truncate().child(detail)),
         )
-        .child(div().w(px(TILE_SPARK_W_PX)).flex_none().flex().items_end().child(sparkline(history, TILE_SPARK_H_PX, from.with_alpha(TILE_SPARK_FROM_ALPHA), to, palette)))
+        .child(div().w(px(TILE_SPARK_W_PX)).flex_none().row().items_end().child(sparkline(history, TILE_SPARK_H_PX, from.with_alpha(TILE_SPARK_FROM_ALPHA), to, palette)))
         .into_any_element()
 }
 
@@ -1026,7 +1014,7 @@ fn segmented(h: &Shared, palette: &MandaraPalette) -> AnyElement {
             .h(px(SEARCH_H - SEG_INSET_PX * 2.0))
             .px(px(SEG_PAD_X_PX))
             .rounded(px(crate::style::radius(SEG_RADIUS_PX)))
-            .flex()
+            .row()
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
@@ -1051,7 +1039,7 @@ fn segmented(h: &Shared, palette: &MandaraPalette) -> AnyElement {
         .p(px(SEG_INSET_PX))
         .rounded(px(crate::style::radius(CONTROL_RADIUS_PX)))
         .bg(palette.on_surface.with_alpha(alpha(SEG_TRACK, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .gap(px(SEG_TRACK_GAP_PX))
         .child(seg(tk("CPU"), "cpu", SortBy::Cpu))
@@ -1067,9 +1055,9 @@ fn search_box(field: &Entity<TextField>, query: &str, views: &ViewSet, palette: 
         .flex_1()
         .min_w(px(0.0))
         .h(px(SEARCH_H))
-        .pl(px(SEARCH_PAD_L_PX))
-        .pr(px(SEARCH_PAD_R_PX))
-        .flex()
+        .pad_start(px(SEARCH_PAD_START_PX))
+        .pad_end(px(SEARCH_PAD_END_PX))
+        .row()
         .items_center()
         .gap(px(SEG_TRACK_GAP_PX))
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
@@ -1090,18 +1078,18 @@ fn toast(ok: bool, msg: SharedString, palette: &MandaraPalette) -> AnyElement {
         .left(px(PAD))
         .right(px(PAD))
         .bottom(px(PAD))
-        .flex()
+        .row()
         .justify_center()
         .child(
             div()
                 .max_w(px(PANEL_W - PAD * TOAST_SIDE_PADS))
                 .h(px(TOAST_H))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_START_PX))
+                .pad_end(px(TOAST_PAD_END_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)), TOAST_SHADOW_BLUR_PX, 0.0, TOAST_SHADOW_DY_PX)])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .child(
@@ -1110,7 +1098,7 @@ fn toast(ok: bool, msg: SharedString, palette: &MandaraPalette) -> AnyElement {
                         .flex_none()
                         .rounded_full()
                         .bg(tint.with_alpha(TOAST_BADGE_ALPHA).hsla())
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
@@ -1235,7 +1223,7 @@ impl View {
                 .px(px(ACTION_PAD_X_PX))
                 .flex_none()
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(ACTION_GAP_PX))
                 .cursor_pointer()
@@ -1270,7 +1258,7 @@ impl View {
             t("sampling…").to_string()
         };
         let strip = div()
-            .flex()
+            .row()
             .gap(px(TILE_GAP_PX))
             .child(tile("cpu", t("CPU"), percent_text(sys.cpu), cpu_detail, &hb.cpu, pair(palette.primary), card_r, palette))
             .child(tile("memory", t("Memory"), percent_text(sys.mem), mem_detail, &hb.mem, pair(palette.tertiary), card_r, palette));
@@ -1281,19 +1269,19 @@ impl View {
         }
 
         // ── Search + sort ────────────────────────────────────────────────
-        let controls = div().flex().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, &views, palette, cx)).child(segmented(h, palette));
+        let controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, &views, palette, cx)).child(segmented(h, palette));
 
         let label = |s: &'static str| div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.with_alpha(COLUMN_LABEL_ALPHA).hsla()).child(s);
         let columns = div()
             .h(px(COLS_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(ROW_INNER_GAP_PX))
             .px(px(ROW_PAD_X_PX))
             .child(div().w(px(AVATAR_PX)).flex_none())
             .child(div().flex_1().child(label(if grouping { t("APP") } else { t("PROCESS") })))
-            .child(div().w(px(CPU_COL_W_PX)).flex().justify_end().child(label(t("CPU"))))
-            .child(div().w(px(MEM_COL_W_PX)).flex().justify_end().child(label(t("MEMORY"))))
+            .child(div().w(px(CPU_COL_W_PX)).row().justify_end().child(label(t("CPU"))))
+            .child(div().w(px(MEM_COL_W_PX)).row().justify_end().child(label(t("MEMORY"))))
             .child(div().w(px(ACTION_COL_W_PX)).flex_none());
 
         let list: AnyElement = if empty {
@@ -1342,7 +1330,7 @@ impl View {
                         el.child(
                             div()
                                 .h(px(FOOTER_H - FOOTER_INSET_PX))
-                                .flex()
+                                .row()
                                 .items_center()
                                 .justify_center()
                                 .gap(px(FOOTER_GAP_PX))

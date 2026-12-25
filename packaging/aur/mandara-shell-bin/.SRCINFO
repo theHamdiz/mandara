@@ -1,5 +1,5 @@
 pkgbase = mandara-shell-bin
-	pkgdesc = GPU-accelerated, design-first Wayland desktop shell for MangoWM, Niri and Hyprland, written in Rust
+	pkgdesc = GPU-accelerated, design-first desktop shell for thirteen Wayland compositors, written in Rust
 	pkgver = 0.63.0
 	pkgrel = 1
 	url = https://github.com/theHamdiz/mandara

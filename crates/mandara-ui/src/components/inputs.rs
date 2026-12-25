@@ -142,11 +142,16 @@ pub fn dress_labelled<E: Styled + ParentElement + FluentBuilder>(el: E, design: 
 
 /// A search box's frame `el` around an embedded field (see
 /// [`crate::text_field::TextField::embedded`]): the classic one is rounded by
-/// `classic_radius` (before the corner scale) on the tonal container; the
-/// other designs draw the field's own shape, `focused` or not.
+/// `classic_radius` (before the corner scale) on the tonal container, with
+/// the focus edge round all of it; the other designs draw the field's own
+/// shape, `focused` or not.
 pub fn search_frame(el: gpui::Div, classic_radius: f32, focused: bool, palette: &MandaraPalette) -> gpui::Div {
     match crate::style::input_design() {
-        InputDesign::Classic => el.rounded(px(crate::style::radius(classic_radius))).bg(palette.surface_container_high.hsla()),
+        InputDesign::Classic => el
+            .rounded(px(crate::style::radius(classic_radius)))
+            .bg(palette.surface_container_high.hsla())
+            .border_1()
+            .border_color(if focused { palette.primary } else { palette.surface_container_high }.hsla()),
         design => dress(el.relative(), design, focused, false, palette),
     }
 }
@@ -223,6 +228,20 @@ pub fn sample(design: InputDesign, text: impl Into<SharedString>, hint: impl Int
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The edge of a classic search box goes round the magnifier and the
+    /// field together, and appears without moving anything.
+    #[test]
+    fn a_classic_search_box_draws_its_own_focus_edge() {
+        let p = mandara_theme::engine::default_palette(true);
+        let edge = |focused| {
+            let mut frame = search_frame(div(), FIELD_RADIUS_PX, focused, &p);
+            (frame.style().border_color, frame.style().border_widths.left)
+        };
+        assert_eq!(edge(true).0, Some(p.primary.hsla()));
+        assert_eq!(edge(false).0, Some(p.surface_container_high.hsla()));
+        assert_eq!(edge(true).1, edge(false).1);
+    }
 
     #[test]
     fn focus_thickens_the_edge_in_the_accent() {

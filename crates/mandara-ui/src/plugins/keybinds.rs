@@ -25,13 +25,13 @@ use std::time::{Duration, Instant};
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{
     AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, point, prelude::FluentBuilder as _, px,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
 };
 use mandara_compositor::CompositorKind;
 use mandara_config::ShellConfig;
-use mandara_config::compositor::{BindAction, Target};
+use mandara_config::compositor::{BindAction, Keybind, Target};
 use mandara_core::{LayerSurfaceSpec, SurfaceRole, ToGpui};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::keybinds::{self as kb, Entry, Group};
 use mandara_theme::{Color, MandaraPalette};
@@ -40,6 +40,7 @@ use serde_json::json;
 use super::extras::{CONTROL_H, caption, search_box};
 use super::fn_view;
 use super::panel_fx::{CARD_RADIUS_PX, HEADER_H, chip, elevation, empty_state, header, readable, rim};
+use crate::bidi::{Bidi as _, paragraph};
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::text;
@@ -52,7 +53,7 @@ pub const ID: &str = "keybinds";
 
 /// The sheet card: width, padding, gap, the share of the screen it may
 /// take and its fade / rise on opening.
-const SHEET_W: f32 = 920.0;
+const SHEET_W: f32 = 1080.0;
 const SCREEN_MARGIN_PX: f32 = 32.0;
 const SCREEN_SHARE_H: f32 = 0.72;
 const PAD: f32 = 20.0;
@@ -87,6 +88,9 @@ const KEY_GAP_PX: f32 = 3.0;
 const KEY_TEXT_PX: f32 = 10.5;
 const KEY_EDGE: (f32, f32, f32) = (0.22, 1.5, 1.5);
 const KEY_EDGE_LIGHT: f32 = 0.6;
+/// Rows running on past the sheet's edge fade into the card there.
+const SCROLL_FADE_PX: f32 = 28.0;
+const SCROLL_EPSILON_PX: f32 = 0.5;
 /// Bar chip glyph.
 const BAR_ICON_PX: f32 = 15.0;
 
@@ -99,13 +103,9 @@ fn compositor(cx: &App) -> Option<CompositorKind> {
 
 /// Mandara's own binds, described by the commands they run (only the ones
 /// its drop-in writes; `skip` holds chords your config binds itself).
-fn mandara_entries(cfg: &ShellConfig, skip: &[String], cx: &App) -> Vec<Entry> {
-    if !cfg.compositor.manage {
-        return Vec::new();
-    }
+fn mandara_entries(cfg: &ShellConfig, target: Option<Target>, skip: &[String], cx: &App) -> Vec<Entry> {
     let registry = &cx.global::<PluginRegistry>().commands;
-    cfg.compositor
-        .keybinds
+    written(cfg, target)
         .iter()
         .filter(|b| b.problem().is_none() && !skip.contains(&b.chord()))
         .map(|b| {
@@ -125,12 +125,67 @@ fn mandara_entries(cfg: &ShellConfig, skip: &[String], cx: &App) -> Vec<Entry> {
         .collect()
 }
 
+/// The shortcuts Mandara writes for the running compositor: none for one
+/// that keeps its own settings.
+fn written(cfg: &ShellConfig, target: Option<Target>) -> &[Keybind] {
+    if cfg.compositor.manage && !target.is_some_and(Target::self_configured) { &cfg.compositor.keybinds } else { &[] }
+}
+
+/// Whether the sheet shows of `target`'s own shortcuts only those that run
+/// Mandara. KWin's can't even say that: `kglobalshortcutsrc` names a key's
+/// action, never the command behind it.
+fn only_mandaras(target: Target) -> bool {
+    target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle)
+}
+
+/// The words for a sheet without a single shortcut.
+fn nothing_listed(target: Option<Target>) -> (&'static str, String) {
+    match target {
+        Some(Target::KWin) => (
+            t("Your shortcuts are in System Settings"),
+            t("Shortcuts you give Mandara in Plasma's System Settings can't be listed here. Look for them there, and add one with a Mandara command such as “mandara msg launcher toggle”.").into(),
+        ),
+        Some(target) if only_mandaras(target) => (
+            t("No shortcut runs Mandara yet"),
+            tf(
+                "Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.",
+                &[("target_name", &target.name())],
+            ),
+        ),
+        _ => (t("No shortcuts found"), t("Mandara's shortcuts and your compositor's appear here").into()),
+    }
+}
+
 /// The user's binds for `target` (reads files: call off the UI thread).
 fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConfig) -> Vec<Entry> {
+    if target == Target::KWin {
+        return Vec::new();
+    }
+    // Aqueous, labwc, COSMIC and DriftWM: the keys the person gave Mandara's
+    // commands in the compositor's own shortcuts, by hand or in Studio's
+    // Compositor tab.
+    if only_mandaras(target) {
+        return match mandara_services::shortcuts::load() {
+            Ok(session) => kb::mandara_binds(&session.scan),
+            Err(err) => {
+                tracing::warn!("shortcuts: {err:#}");
+                Vec::new()
+            }
+        };
+    }
     mandara_config::conflicts::user_binds(target, cfg)
         .into_values()
         .map(|b| kb::user_entry(target, &b.chord, &b.body, b.file.display().to_string(), b.line))
         .collect()
+}
+
+/// A shortcut the running compositor listed, under the heading its own
+/// description fits.
+fn live_entry(bind: mandara_compositor::LiveBind) -> Entry {
+    let words = format!("{} {}", bind.group, bind.description).to_lowercase().replace(' ', "-");
+    let group = if ["process", "spawn", "launch"].iter().any(|word| words.contains(word)) { Group::Apps } else { kb::group_of(&words, &bind.chord) };
+    let text = if bind.description.is_empty() { bind.group } else { bind.description };
+    Entry::new(bind.chord, text.clone(), text, group, String::new(), None)
 }
 
 /// Reads every bind on the background executor; `done` gets the entries.
@@ -138,12 +193,23 @@ fn load(cx: &mut App, done: impl FnOnce(Vec<Entry>, &mut App) + 'static) {
     let cfg = config(cx).read(cx).snapshot();
     let target = compositor(cx).map(CompositorKind::target);
     let compositor_cfg = cfg.compositor.clone();
-    let scan = cx.background_executor().spawn(async move { target.map(|t| user_entries(t, &compositor_cfg)).unwrap_or_default() });
+    let backend = crate::hub::hub(cx).read(cx).compositor.clone();
+    let scan = mandara_services::runtime::unblock(move || {
+        let mut entries = target.map(|t| user_entries(t, &compositor_cfg)).unwrap_or_default();
+        // A config that is a program (Pinnacle) can't be read: the running
+        // compositor lists its shortcuts instead.
+        match backend.map(|b| b.live_binds()) {
+            Some(Ok(binds)) => entries.extend(binds.into_iter().map(live_entry)),
+            Some(Err(err)) => tracing::warn!("shortcuts: {err:#}"),
+            None => {}
+        }
+        entries
+    });
     cx.spawn(async move |cx| {
         let user = scan.await;
         cx.update(|cx| {
             let chords: Vec<String> = user.iter().map(|e| e.chord.clone()).collect();
-            let mut all = mandara_entries(&cfg, &chords, cx);
+            let mut all = mandara_entries(&cfg, target, &chords, cx);
             all.extend(user);
             done(all, cx);
         });
@@ -195,7 +261,10 @@ fn columns(groups: &[(Group, Vec<usize>)], columns: usize) -> Vec<Vec<Slot>> {
         // A header needs room for its first row too (groups are never
         // empty), so it never ends a column.
         let need = slot.height(col.is_empty()) + if head { ROW_H } else { 0.0 };
-        if !col.is_empty() && out.len() + 1 < columns && h + need > target {
+        // Nor does a short sheet leave its header behind: a header's first
+        // row always follows it.
+        let after_head = matches!(col.last(), Some(Slot::Head { .. }));
+        if !col.is_empty() && !after_head && out.len() + 1 < columns && h + need > target {
             out.push(std::mem::take(&mut col));
             h = 0.0;
             if let (false, Some((group, count))) = (head, current) {
@@ -220,8 +289,9 @@ fn column_height(col: &[Slot]) -> f32 {
 fn keycaps(keys: &[String], palette: &MandaraPalette) -> AnyElement {
     let (edge_alpha, edge_dy, edge_blur) = KEY_EDGE;
     let edge = BoxShadow { color: palette.on_surface.with_alpha(edge_alpha * if palette.is_dark { 1.0 } else { KEY_EDGE_LIGHT }).hsla(), offset: point(px(0.0), px(edge_dy)), blur_radius: px(edge_blur), spread_radius: px(0.0), inset: false };
+    // A chord reads left to right in every language.
     div()
-        .flex()
+        .ltr_row()
         .flex_none()
         .items_center()
         .gap(px(KEY_GAP_PX))
@@ -251,11 +321,11 @@ fn group_head(group: Group, count: usize, continued: bool, top: bool, tags: bool
     div()
         .h(px(GROUP_H))
         .when(!top, |el| el.mt(px(GROUP_GAP)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX / 2.0))
         .child(icon(group.icon(), GROUP_ICON_PX, accent))
-        .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label))
+        .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(paragraph(label)))
         .child(caption(count.to_string(), palette).font_features(tabular_nums()))
         .into_any_element()
 }
@@ -266,12 +336,32 @@ fn bind_row(e: &Entry, palette: &MandaraPalette) -> AnyElement {
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
         .hover(|s| s.bg(palette.on_surface.with_alpha(ROW_HOVER_ALPHA).hsla()))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(SharedString::from(e.description.clone())))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(paragraph(SharedString::from(e.description.clone()))))
         .child(keycaps(&e.keys, palette))
         .into_any_element()
+}
+
+/// The card's colour over the rows at the sheet's top or bottom edge.
+fn scroll_fade(top: bool, palette: &MandaraPalette) -> AnyElement {
+    let card = palette.surface_container_low;
+    let angle = if top { 0.0 } else { 180.0 };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(SCROLL_FADE_PX))
+        .map(|el| if top { el.top_0() } else { el.bottom_0() })
+        .bg(linear_gradient(angle, linear_color_stop(card.with_alpha(0.0).hsla(), 0.0), linear_color_stop(card.hsla(), 1.0)))
+        .into_any_element()
+}
+
+/// Which edges of a sheet `content` px tall, `shown` px of it visible and
+/// scrolled down by `scrolled`, have more rows past them.
+fn more_rows(content: f32, shown: f32, scrolled: f32) -> (bool, bool) {
+    (scrolled > SCROLL_EPSILON_PX, content - shown - scrolled > SCROLL_EPSILON_PX)
 }
 
 /// The loaded sheet.
@@ -290,18 +380,8 @@ struct Laid {
     entries: Rc<[Entry]>,
     cols: Rc<[Vec<Slot>]>,
     shown: usize,
-}
-
-fn grouped_indices(entries: &[Entry], query: &str) -> Vec<(Group, Vec<usize>)> {
-    let mut idx: Vec<usize> = (0..entries.len()).filter(|i| entries[*i].matches(query)).collect();
-    idx.sort_by(|a, b| entries[*a].description.to_lowercase().cmp(&entries[*b].description.to_lowercase()).then_with(|| entries[*a].chord.cmp(&entries[*b].chord)));
-    Group::ALL
-        .into_iter()
-        .filter_map(|g| {
-            let list: Vec<usize> = idx.iter().copied().filter(|i| entries[*i].group == g).collect();
-            (!list.is_empty()).then_some((g, list))
-        })
-        .collect()
+    /// The tallest column.
+    height: f32,
 }
 
 fn sheet_height(cols: &[Vec<Slot>]) -> f32 {
@@ -317,6 +397,7 @@ pub struct SheetView {
     /// The output's logical size (the card fits inside it).
     output: (f32, f32),
     focused: bool,
+    scroll: ScrollHandle,
 }
 
 #[derive(Default)]
@@ -340,13 +421,13 @@ impl SheetView {
         let this = cx.entity().downgrade();
         let kind = compositor(cx);
         load(cx, move |entries, cx| {
-            let height = sheet_height(&columns(&grouped_indices(&entries, ""), COLUMNS));
+            let height = sheet_height(&columns(&kb::grouped(&entries, ""), COLUMNS));
             let _ = this.update(cx, |v, cx| {
                 v.sheet = Some(Sheet { entries: entries.into(), compositor: kind, height });
                 cx.notify();
             });
         });
-        Self { field, sheet: None, laid: None, opened: Instant::now(), output, focused: false }
+        Self { field, sheet: None, laid: None, opened: Instant::now(), output, focused: false, scroll: ScrollHandle::new() }
     }
 
     /// The columns for `query`, laid out once per query (not per frame).
@@ -355,9 +436,12 @@ impl SheetView {
         if let Some(l) = self.laid.as_ref().filter(|l| l.query == query && Rc::ptr_eq(&l.entries, &entries)) {
             return l.clone();
         }
-        let groups = grouped_indices(&entries, query);
+        let groups = kb::grouped(&entries, query);
         let shown = groups.iter().map(|(_, l)| l.len()).sum();
-        let laid = Laid { query: query.to_string(), entries, cols: columns(&groups, COLUMNS).into(), shown };
+        let cols = columns(&groups, COLUMNS);
+        let laid = Laid { query: query.to_string(), entries, height: sheet_height(&cols), cols: cols.into(), shown };
+        // Another search starts at its first rows.
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.laid = Some(laid.clone());
         laid
     }
@@ -376,13 +460,13 @@ impl Render for SheetView {
         }
         let eased = p * p * (3.0 - 2.0 * p);
         let query = self.field.read(cx).value.trim().to_string();
-        let Laid { entries, cols, shown, .. } = self.laid(&query);
+        let Laid { entries, cols, shown, height: content_h, .. } = self.laid(&query);
         let (kind, height) = self.sheet.as_ref().map_or((compositor(cx), EMPTY_H), |s| (s.compositor, s.height));
-        let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River));
+        let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle));
         let accent = readable(palette.primary, &palette);
         let subtitle = match kind {
-            Some(k) => tf("{n} shortcuts · Mandara and {compositor}", &[("n", &entries.len()), ("compositor", &format!("{k:?}"))]),
-            None => tf("{n} shortcuts", &[("n", &entries.len())]),
+            Some(k) => tn("1 shortcut · Mandara and {compositor}", "{n} shortcuts · Mandara and {compositor}", entries.len(), &[("n", &entries.len()), ("compositor", &k.target().name())]),
+            None => tn("1 shortcut", "{n} shortcuts", entries.len(), &[("n", &entries.len())]),
         };
         let trailing = (!query.is_empty()).then(|| chip("search", tf("{n} found", &[("n", &shown)]), accent, &palette).into_any_element());
         let room = self.output.1 * SCREEN_SHARE_H - (PAD * 2.0 + HEADER_H + GAP + CONTROL_H + GAP);
@@ -390,15 +474,19 @@ impl Render for SheetView {
         let body: AnyElement = if self.sheet.is_none() {
             div().h(px(sheet_h)).into_any_element()
         } else if entries.is_empty() {
-            empty_state("keyboard", t("No shortcuts found"), t("Mandara's shortcuts and your compositor's appear here"), sheet_h, &palette).into_any_element()
+            let (title, text) = nothing_listed(kind.map(CompositorKind::target));
+            empty_state("keyboard", title, text, sheet_h, &palette).into_any_element()
         } else if shown == 0 {
             empty_state("search", t("Nothing matches"), tf("No shortcut matches \u{201c}{query}\u{201d}", &[("query", &query)]), sheet_h, &palette).into_any_element()
         } else {
-            div()
+            let (above, below) = more_rows(content_h, sheet_h, -f32::from(self.scroll.offset().y));
+            let rows = div()
                 .id("keybinds-sheet")
                 .h(px(sheet_h))
                 .overflow_y_scroll()
-                .flex()
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
+                .row()
                 .items_start()
                 .gap(px(COLUMN_GAP_PX))
                 .children(cols.iter().map(|col| {
@@ -408,7 +496,12 @@ impl Render for SheetView {
                     }))
                 }))
                 // Fewer columns than the layout holds keep their width.
-                .children((cols.len()..COLUMNS).map(|_| div().flex_1()))
+                .children((cols.len()..COLUMNS).map(|_| div().flex_1()));
+            div()
+                .relative()
+                .child(rows)
+                .when(above, |el| el.child(scroll_fade(true, &palette)))
+                .when(below, |el| el.child(scroll_fade(false, &palette)))
                 .into_any_element()
         };
         let card = div()
@@ -434,6 +527,7 @@ impl Render for SheetView {
             .opacity(eased)
             .font_family(fonts(cx).ui.clone())
             .text_color(palette.on_surface.hsla())
+            .text_start()
             .flex()
             .items_center()
             .justify_center()
@@ -523,17 +617,51 @@ pub fn register(r: &mut PluginRegistry) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rows_fade_only_at_an_edge_that_hides_more() {
+        assert_eq!(more_rows(500.0, 560.0, 0.0), (false, false), "everything shows");
+        assert_eq!(more_rows(900.0, 560.0, 0.0), (false, true));
+        assert_eq!(more_rows(900.0, 560.0, 100.0), (true, true));
+        assert_eq!(more_rows(900.0, 560.0, 340.0), (true, false), "scrolled to the end");
+    }
+
+    #[test]
+    fn mandaras_shortcuts_are_listed_only_where_it_writes_them() {
+        let mut cfg = ShellConfig::default();
+        assert!(cfg.compositor.manage && !cfg.compositor.keybinds.is_empty());
+        for target in Target::ALL {
+            assert_eq!(written(&cfg, Some(target)).is_empty(), target.self_configured(), "{target:?}");
+        }
+        cfg.compositor.manage = false;
+        assert!(written(&cfg, Some(Target::Niri)).is_empty());
+    }
+
     fn entry(group: Group, desc: &str) -> Entry {
         Entry::new("super+x".into(), "x".into(), desc.into(), group, "mandara".into(), None)
+    }
+
+    /// The words are Pinnacle's own default config's.
+    #[test]
+    fn shortcuts_the_compositor_lists_get_a_fitting_heading() {
+        let group = |chord: &str, description: &str, group: &str| {
+            let entry = live_entry(mandara_compositor::LiveBind { chord: chord.into(), description: description.into(), group: group.into() });
+            assert_eq!(entry.description, if description.is_empty() { group } else { description });
+            entry.group
+        };
+        assert_eq!(group("alt+return", "Spawn a terminal", "Process"), Group::Apps);
+        assert_eq!(group("alt+shift+1", "Move the focused window to tag 1", "Tag"), Group::Workspaces);
+        assert_eq!(group("alt+shift+c", "Close the focused window", "Window"), Group::Windows);
+        assert_eq!(group("xf86audiomute", "Toggle mute", "Media"), Group::Media);
+        assert_eq!(group("alt+space", "", "Layout"), Group::Workspaces);
     }
 
     #[test]
     fn groups_follow_sheet_order_and_filter() {
         let entries = vec![entry(Group::Apps, "Run firefox"), entry(Group::Mandara, "Open the launcher"), entry(Group::Apps, "Run alacritty"), entry(Group::Windows, "Close window")];
-        let g = grouped_indices(&entries, "");
+        let g = kb::grouped(&entries, "");
         assert_eq!(g.iter().map(|(g, _)| *g).collect::<Vec<_>>(), [Group::Mandara, Group::Windows, Group::Apps]);
         assert_eq!(g[2].1, [2, 0], "sorted by description");
-        let g = grouped_indices(&entries, "run");
+        let g = kb::grouped(&entries, "run");
         assert_eq!(g.len(), 1);
     }
 
@@ -553,5 +681,32 @@ mod tests {
         let (lo, hi) = heights.iter().fold((f32::MAX, 0.0f32), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
         assert!(hi - lo <= GROUP_H + GROUP_GAP + ROW_H * 2.0, "{heights:?}");
         assert!(columns(&[], 3).iter().all(Vec::is_empty));
+    }
+
+    /// A sheet of one or two shortcuts (Pinnacle's, before a config adds
+    /// more) once left its header alone in the first column.
+    #[test]
+    fn a_short_sheet_keeps_its_header_with_its_rows() {
+        for binds in 1..=4 {
+            let cols = columns(&[(Group::Other, (0..binds).collect())], 3);
+            assert_eq!(cols.iter().flatten().filter(|c| matches!(c, Slot::Bind(_))).count(), binds);
+            for col in &cols {
+                assert!(!matches!(col.last(), Some(Slot::Head { .. })), "{binds} shortcuts: {cols:?}");
+            }
+            assert!(matches!(cols[0][..2], [Slot::Head { continued: false, .. }, Slot::Bind(0)]), "{binds} shortcuts: {cols:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_sheet_says_what_to_do_on_each_compositor() {
+        let (title, text) = nothing_listed(Some(Target::KWin));
+        assert!(title.contains("System Settings") && text.contains("mandara msg launcher toggle"), "{title}: {text}");
+        for target in [Target::Aqueous, Target::Labwc, Target::Cosmic, Target::Drift] {
+            let (title, text) = nothing_listed(Some(target));
+            assert!(title.contains("runs Mandara") && text.contains(target.name()), "{target:?} {title}: {text}");
+        }
+        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Sway), None] {
+            assert_eq!(nothing_listed(target).0, "No shortcuts found", "{target:?}");
+        }
     }
 }

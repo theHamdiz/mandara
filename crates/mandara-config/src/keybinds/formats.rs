@@ -2,6 +2,7 @@
 
 pub(crate) mod aqueous;
 pub(crate) mod cosmic;
+pub(crate) mod jay;
 mod kwin;
 pub(super) use kwin::shortcut_group as kwin_shortcut_group;
 mod labwc;
@@ -9,6 +10,7 @@ pub use labwc::keyboard as labwc_keyboard;
 mod lines;
 pub(crate) mod lua;
 pub(crate) mod niri;
+mod pinnacle;
 mod toml;
 
 use std::path::Path;
@@ -30,6 +32,8 @@ pub(super) fn format(target: Target, file: &Path, source: &str) -> &'static dyn 
         Target::Labwc => &labwc::Labwc,
         Target::Cosmic => &cosmic::Cosmic,
         Target::Drift => &toml::Toml(Target::Drift),
+        Target::Jay => &jay::Jay,
+        Target::Pinnacle => &pinnacle::Pinnacle,
     }
 }
 

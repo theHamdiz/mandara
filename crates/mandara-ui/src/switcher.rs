@@ -31,7 +31,7 @@ use gpui::{
 };
 use mandara_config::workflow::{SwitcherConfig, SwitcherStyle};
 use mandara_core::{FrameClock, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::toplevels::Toplevel;
 use serde_json::json;
@@ -70,9 +70,11 @@ const CARD_RADIUS: f32 = 20.0;
 const THUMB_RADIUS: f32 = 12.0;
 /// Width of the selection ring.
 const RING_PX: f32 = 2.5;
-/// Selection: glow alpha and blur, fill alpha.
+/// Selection: glow alpha and blur, fill alpha. A shadow reaches three times
+/// its blur, so the glow has faded out where the panel's padding ends and
+/// nothing cuts it.
 const RING_GLOW_ALPHA: f32 = 0.35;
-const RING_GLOW_BLUR: f32 = 18.0;
+const RING_GLOW_BLUR: f32 = PANEL_PAD / 3.0;
 const RING_FILL_ALPHA: f32 = 0.12;
 /// Minimized windows are drawn faded.
 const MINIMIZED_ALPHA: f32 = 0.7;
@@ -1290,11 +1292,11 @@ impl Render for SwitcherView {
                         el.child(
                             div()
                                 .h(px(CAPTION_H - CARD_PAD / 2.0))
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(crate::plugins::workspaces::app_icon(&t.app_id, CAPTION_ICON_PX, palette.on_surface, monochrome, &palette))
-                                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).when(selected, |el| el.font_weight(FontWeight::MEDIUM)).child(caption))
+                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).when(selected, |el| el.font_weight(FontWeight::MEDIUM)).child(crate::bidi::paragraph(caption)))
                                 .when(t.minimized, |el| el.child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("minimized")))),
                         )
                     })
@@ -1366,7 +1368,7 @@ impl Render for SwitcherView {
         let current = self.list.get(sel);
         let header = div()
             .h(px(header_h))
-            .flex()
+            .row()
             .items_center()
             .gap(px(10.0))
             .when(sc.show_count, |el| {
@@ -1383,17 +1385,18 @@ impl Render for SwitcherView {
                         .text_size(px(text::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_features(tabular_nums())
-                        .child(tf("{n} windows", &[("n", &self.list.len())])),
+                        .child(window_count(self.list.len())),
                 )
             })
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
+                    .text_start()
                     .truncate()
                     .text_size(px(text::BODY))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(current.map(|t| if compact && !t.title.is_empty() { t.title.clone() } else { crate::plugins::window::app_name(&t.app_id) }).unwrap_or_default()),
+                    .child(crate::bidi::paragraph(current.map(|t| if compact && !t.title.is_empty() { t.title.clone() } else { crate::plugins::window::app_name(&t.app_id) }).unwrap_or_default())),
             );
         let mut shadow = elevation(&palette, p);
         shadow.extend(rim(&palette));
@@ -1425,13 +1428,18 @@ impl Render for SwitcherView {
                     .flex_col()
                     .child(header)
                     .child(if grid.is_some() {
-                        // The grouped sections scroll inside a clip below the header.
+                        // The grouped sections scroll inside a clip below the
+                        // header. It takes in the panel's padding, so the
+                        // selection's glow fades out before its edge.
                         div()
                             .relative()
+                            .flex_none()
                             .overflow_hidden()
-                            .w(px(content_w))
-                            .h(px(visible_h))
-                            .child(div().absolute().left(px(0.0)).top(px(-self.scroll.value())).w(px(content_w)).h(px(content_h)).child(ring).children(cards))
+                            .mx(px(-PANEL_PAD))
+                            .mb(px(-PANEL_PAD))
+                            .w(px(panel_w))
+                            .h(px(visible_h + PANEL_PAD))
+                            .child(div().absolute().left(px(PANEL_PAD)).top(px(-self.scroll.value())).w(px(content_w)).h(px(content_h)).child(ring).children(cards))
                     } else {
                         div().relative().w(px(panel_w - PANEL_PAD * 2.0)).h(px(panel_h - PANEL_PAD * 2.0 - header_h)).child(ring).children(cards)
                     }),
@@ -1463,9 +1471,22 @@ impl Render for SwitcherView {
     }
 }
 
+/// "3 windows", in words for a single one.
+fn window_count(n: usize) -> String {
+    tn("1 window", "{n} windows", n, &[("n", &n)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_window_is_counted_in_words() {
+        assert_eq!(window_count(1), "1 window");
+        assert_eq!(window_count(3), "3 windows");
+        let arabic = |n| mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || window_count(n));
+        assert_eq!([1, 2, 3, 11].map(arabic), ["نافذة واحدة", "نافذتان", "\u{200f}3 نوافذ", "\u{200f}11 نافذة"]);
+    }
 
     fn win(id: u64, app: &str, out: &str) -> Toplevel {
         Toplevel { id, app_id: app.into(), title: format!("{app} {id}"), outputs: vec![out.into()], activated: id == 1, ..Default::default() }

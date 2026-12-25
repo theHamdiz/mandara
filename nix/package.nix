@@ -121,7 +121,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Design-first Wayland desktop shell for MangoWM, Niri, Hyprland, Umbriel, Sway and River Classic";
+    description = "Design-first desktop shell for thirteen Wayland compositors";
     homepage = "https://github.com/theHamdiz/mandara";
     changelog = "https://github.com/theHamdiz/mandara/blob/main/CHANGELOG.md";
     license = lib.licenses.gpl3Plus;

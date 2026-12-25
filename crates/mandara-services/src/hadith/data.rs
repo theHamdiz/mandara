@@ -141,15 +141,21 @@ pub struct Hadith {
 }
 
 impl Hadith {
-    /// The words without the chain.
+    /// The hadith without the chain, to its very end.
     pub fn words(&self) -> &str {
         &self.arabic[self.words.0 as usize..self.words.1 as usize]
     }
 
-    /// The chain before the words and what follows them (empty when the
-    /// text has no separable chain).
-    pub fn chain(&self) -> (&str, &str) {
-        (self.arabic[..self.words.0 as usize].trim(), self.arabic[self.words.1 as usize..].trim())
+    /// The chain before the words (empty when the text has no separable
+    /// chain).
+    pub fn chain(&self) -> &str {
+        chain::before(&self.arabic, self.words.0 as usize)
+    }
+
+    /// What follows the words: a closing mark or nothing, as they run to the
+    /// hadith's end.
+    pub fn after_words(&self) -> &str {
+        self.arabic[self.words.1 as usize..].trim()
     }
 
     /// The meaning without an opening "Narrated X:" (the narrator is shown
@@ -261,7 +267,7 @@ impl Library {
             });
             let index = hadith.len() as u32;
             books[at as usize].hadith.push(index);
-            let (s, e) = chain::split(&raw.text);
+            let (s, e) = chain::split_of(c, &raw.text);
             let (narrator, narrator_len) = text.as_deref().filter(|_| english).and_then(narrator).map_or((None, 0), |(n, len)| (Some(n), len as u32));
             hadith.push(Hadith {
                 number: raw.hadithnumber,
@@ -405,7 +411,9 @@ pub(crate) mod tests {
         assert_eq!((lib.books[0].number, lib.books[0].name.as_str(), lib.books[0].hadith.len()), (1, "First", 4));
         let h = &lib.hadith[5];
         assert_eq!(h.reference, "6");
-        assert_eq!(h.words(), "كَلاَمٌ طَيِّبٌ رَقْمُ 5");
+        // Nobody audited this collection's chains: the text is whole.
+        assert_eq!((h.words(), h.chain(), h.after_words()), (h.arabic.as_str(), "", ""));
+        assert!(!crate::hadith::state::Card::of(&lib, 5).unwrap().chain_aside());
         assert_eq!(h.narrator.as_deref(), Some("Someone 5"));
         assert_eq!(h.meaning_body(), Some("words 5"));
         assert_eq!(h.class(c), Some(GradeClass::Hasan));
@@ -415,6 +423,20 @@ pub(crate) mod tests {
         assert_eq!(lib.step(4, -1), None, "the first of its book");
         assert_eq!(lib.key(5).as_deref(), Some("nawawi:6"));
         assert_eq!(lib.url(5).as_deref(), Some("https://sunnah.com/nawawi40:6"));
+    }
+
+    #[test]
+    fn only_an_audited_collection_sets_its_chains_apart() {
+        for c in Collection::ALL {
+            let mut raw = parse(&sample(c, info(c).entries, "ara")).unwrap();
+            raw.hadiths[5].text = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، قَالَ \" كَلاَمٌ طَيِّبٌ \"".into();
+            let lib = Library::build(c, raw, None).unwrap();
+            let h = &lib.hadith[5];
+            let apart = chain::AUDITED.contains(&c);
+            assert_eq!(h.words(), if apart { "عَنْ فُلاَنٍ، قَالَ \" كَلاَمٌ طَيِّبٌ \"" } else { h.arabic.as_str() }, "{c:?}");
+            // The card knows whether narrators come before its words.
+            assert_eq!(crate::hadith::state::Card::of(&lib, 5).unwrap().chain_aside(), apart, "{c:?}");
+        }
     }
 
     #[test]

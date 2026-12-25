@@ -60,10 +60,11 @@ fn literal(s: &str) -> Option<String> {
     None
 }
 
-/// Keys used through `t("…")`, `tf("…"`, `tr("…")` and `tk("…")`.
+/// Keys used through `t("…")`, `tf("…"`, `tr("…")`, `tk("…")` and, both of
+/// them, `tn("…", "…"`.
 fn keys_in(source: &str) -> Vec<String> {
     let mut keys = Vec::new();
-    for marker in ["t(", "tf(", "tr(", "tk("] {
+    for marker in ["t(", "tf(", "tr(", "tk(", "tn("] {
         let mut from = 0;
         while let Some(pos) = source[from..].find(marker) {
             let at = from + pos;
@@ -71,6 +72,9 @@ fn keys_in(source: &str) -> Vec<String> {
             let ident_before = prev.is_some_and(|c| c.is_alphanumeric() || c == '_');
             let argument = source[at + marker.len()..].trim_start();
             if !ident_before && let Some(k) = argument.strip_prefix('"').and_then(literal) {
+                if marker == "tn(" && let Some(other) = argument.split_once("\",").and_then(|(_, rest)| rest.trim_start().strip_prefix('"')).and_then(literal) {
+                    keys.push(other);
+                }
                 keys.push(k);
             }
             from = at + marker.len();
@@ -171,6 +175,11 @@ fn scanner_reads_literals() {
 }
 
 #[test]
+fn scanner_reads_both_texts_of_a_count() {
+    assert_eq!(keys_in(r#"tn("1 file", "{n} files", n, &[]); column("x", "y")"#), vec!["{n} files", "1 file"]);
+}
+
+#[test]
 fn scanner_keeps_translation_coverage_after_multiline_formatting() {
     assert_eq!(
         keys_in(
@@ -206,6 +215,29 @@ fn lists_use_the_comma_of_their_language() {
             assert_eq!(list::<&str>(&[]), "");
         });
     }
+}
+
+/// Arabic has a singular, a dual, and one form for 3 to 10 and another for
+/// 11 to 99; Russian goes by the last digits, except for 11 to 14. An Arabic
+/// text that opens with the number starts with a right-to-left mark.
+#[test]
+fn counts_agree_with_their_number() {
+    let say = |lang, n: usize| with_language(Some(lang), || tn("1 notification", "{n} notifications", n, &[("n", &n)]));
+    assert_eq!([1, 2, 21].map(|n| say(Lang::En, n)), ["1 notification", "2 notifications", "21 notifications"]);
+    assert_eq!(
+        [1, 2, 3, 10, 11, 99, 100, 102, 103, 111].map(|n| say(Lang::Ar, n)),
+        ["إشعار واحد", "إشعاران", "\u{200f}3 إشعارات", "\u{200f}10 إشعارات", "\u{200f}11 إشعارًا", "\u{200f}99 إشعارًا", "\u{200f}100 إشعار", "\u{200f}102 إشعار", "\u{200f}103 إشعارات", "\u{200f}111 إشعارًا"]
+    );
+    assert_eq!(
+        [1, 2, 5, 11, 12, 21, 22, 25, 111, 121].map(|n| say(Lang::Ru, n)),
+        ["1 уведомление", "2 уведомления", "5 уведомлений", "11 уведомлений", "12 уведомлений", "21 уведомление", "22 уведомления", "25 уведомлений", "111 уведомлений", "121 уведомление"]
+    );
+    for (lang, one, more) in [(Lang::De, "1 Benachrichtigung", "3 Benachrichtigungen"), (Lang::Fr, "1 notification", "3 notifications"), (Lang::Ja, "1 件の通知", "3 件の通知")] {
+        assert_eq!([say(lang, 1), say(lang, 3)], [one, more]);
+    }
+    // A text without forms of its own keeps the one it has.
+    assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 6, &[("n", &6)])), "الآيات: 6");
+    assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 2, &[("n", &2)])), "آيتان");
 }
 
 #[test]
@@ -280,7 +312,29 @@ fn catalogs_parse_and_keep_placeholders() {
         let c = source_catalog(lang);
         for k in c.keys() {
             let v = c.get(k).unwrap();
+            // A dual says the number in the word itself, and only that.
+            if let Some(counted) = k.strip_prefix("two:") {
+                let (all, said) = (placeholders(counted), placeholders(v));
+                assert!(c.get(counted).is_some() && said.len() + 1 == all.len() && said.iter().all(|p| all.contains(p)), "{}: {k:?} → {v:?}", lang.code());
+                assert!(!said.iter().any(|p| matches!(p.as_str(), "n" | "count")), "{}: {k:?} → {v:?}", lang.code());
+                continue;
+            }
             assert_eq!(placeholders(k), placeholders(v), "{}: placeholders differ in {k:?} → {v:?}", lang.code());
+        }
+    }
+}
+
+/// A number form belongs to a counted text the code asks for, in a language
+/// that has such forms: a typo would never be shown.
+#[test]
+fn number_forms_belong_to_a_counted_text() {
+    let keys = source_keys();
+    for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::En) {
+        let used: BTreeSet<&str> = (0..200).filter_map(|n| form(lang, n)).collect();
+        for key in source_catalog(lang).keys() {
+            if let Some((form, counted)) = FORMS.iter().find_map(|form| Some((*form, key.strip_prefix(form)?))) {
+                assert!(keys.contains(counted) && used.contains(form), "{}: {key}", lang.code());
+            }
         }
     }
 }
@@ -308,15 +362,13 @@ fn filled_in_values_keep_their_order_in_right_to_left_texts() {
     let size = |text: &str, v: &str| fill(text, &[("v", &v)]);
     assert_eq!(size("الحجم {v}", "184 MB"), "الحجم \u{200E}184 MB");
     assert_eq!(size("في {v}، ثم", "/home/you/plugins/"), "في \u{200E}/home/you/plugins/\u{200E}، ثم");
-    assert_eq!(size("{v} لا يتضمن", "~/.config/x.conf"), "\u{200F}\u{200E}~/.config/x.conf لا يتضمن");
-    assert_eq!(size("{v}، تطبيق الملفات", "skwir"), "\u{200F}skwir، تطبيق الملفات");
+    assert_eq!(size("\u{200F}{v} لا يتضمن", "~/.config/x.conf"), "\u{200F}\u{200E}~/.config/x.conf لا يتضمن");
     assert_eq!(size("تعذّرت القراءة ({v}). تابع", "bad \"x\"\n"), "تعذّرت القراءة (bad \"x\"\u{200E}\n). تابع");
     // A list goes on to the left: the number after a Latin name would stay
     // in the name's own row and change places with it.
     let card = |text: &str| fill(text, &[("author", &"tekwiz99"), ("n", &0)]);
-    assert_eq!(card("بواسطة {author} · {n} نجمة"), "بواسطة tekwiz99\u{200F} · 0 نجمة");
     assert_eq!(card("بواسطة {author}، {n}"), "بواسطة tekwiz99\u{200F}، 0");
-    assert_eq!(card("{n} · {author} · خط"), "0 · tekwiz99 · خط");
+    assert_eq!(card("{n}، {author}، خط"), "0، tekwiz99، خط");
     // Numbers, Arabic values and names inside a sentence need no mark.
     assert_eq!(size("العائلات: {v}", "2070"), "العائلات: 2070");
     assert_eq!(size("غير موجود: {v}", "خط"), "غير موجود: خط");
@@ -378,6 +430,29 @@ fn every_key_is_translated() {
     assert!(report.is_empty(), "untranslated strings:\n{}", report.join("\n"));
 }
 
+/// The Config doctor names an option of a person's config between the
+/// quotation marks of their language, never between backticks.
+#[test]
+fn the_config_doctor_quotes_names_as_each_language_does() {
+    let keys: Vec<String> = source_keys().into_iter().filter(|key| key.contains("{compositor}") && (key.contains("{key}") || key.contains("quote or"))).collect();
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    for lang in Lang::ALL {
+        let quoted = |name: &str| match lang {
+            Lang::Ar | Lang::Fa | Lang::Ru => format!("«{name}»"),
+            Lang::Fr => format!("« {name} »"),
+            Lang::De => format!("„{name}“"),
+            Lang::Ja => format!("「{name}」"),
+            _ => format!("“{name}”"),
+        };
+        let catalog = (lang != Lang::En).then(|| source_catalog(lang));
+        for key in &keys {
+            let text = catalog.as_ref().map_or(key.as_str(), |catalog| catalog.get(key).unwrap_or_default());
+            let name = if key.contains("{key}") { "{key}" } else { "=" };
+            assert!(!text.contains('`') && text.contains(&quoted(name)), "{}: {text}", lang.code());
+        }
+    }
+}
+
 #[test]
 fn fill_replaces_known_placeholders_in_one_pass() {
     use super::fill;
@@ -396,7 +471,7 @@ fn every_catalog_compiles_into_a_pack_that_answers_like_it() {
         let p = pack::Pack::parse(&bytes, "9.9.9", lang).unwrap();
         assert_eq!(p.len(), c.len(), "{}", lang.code());
         for (k, v) in c.iter() {
-            assert_eq!(p.get(k), Some(v), "{}: {k:?}", lang.code());
+            assert_eq!(p.get(k), Some(pack::directed(lang, v).as_ref()), "{}: {k:?}", lang.code());
         }
     }
 }

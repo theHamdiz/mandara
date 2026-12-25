@@ -1086,11 +1086,13 @@ fn compositors_and_languages_match_the_project() {
             "Aqueous",
             "labwc",
             "COSMIC",
-            "DriftWM"
+            "DriftWM",
+            "Jay",
+            "Pinnacle"
         ]
     );
     let readme = std::fs::read_to_string(crate::root().join("README.md")).unwrap();
-    assert!(readme.contains("**MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC and DriftWM**"));
+    assert!(readme.contains("**MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle**"));
     let rail = page
         .descendants()
         .find(|n| has_class(*n, "rail-2"))

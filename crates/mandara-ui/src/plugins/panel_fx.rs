@@ -60,7 +60,7 @@ pub const SMALL_ICON_PX: f32 = 12.0;
 /// Height of a [`pill_button`].
 pub const PILL_H_PX: f32 = 28.0;
 const PILL_PAD_X_PX: f32 = 11.0;
-const PILL_ICON_PX: f32 = 13.0;
+pub(crate) const PILL_ICON_PX: f32 = 13.0;
 /// Pill label size: half a step above the label size.
 const PILL_TEXT_PX: f32 = text::LABEL + 0.5;
 /// Height of a text link / "show more" pill.
@@ -898,11 +898,14 @@ pub fn meter_as(
         );
     }
     let v = value.clamp(0.0, 1.0);
+    // It fills from where reading starts.
+    let (from, to) = if crate::bidi::rtl() { (to, from) } else { (from, to) };
     div()
         .w_full()
         .h(px(height))
         .rounded_full()
         .bg(wash(WASH_TRACK, palette).hsla())
+        .row()
         .child(
             div()
                 .h_full()
@@ -1056,14 +1059,14 @@ pub fn header(
                         .font_weight(FontWeight::SEMIBOLD)
                         .whitespace_nowrap()
                         .truncate()
-                        .child(title.into()),
+                        .child(crate::bidi::paragraph(title)),
                 )
                 .child(
                     div()
                         .text_size(px(text::LABEL))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
-                        .child(subtitle.into()),
+                        .child(crate::bidi::paragraph(subtitle)),
                 ),
         )
         .when_some(trailing, |el, t| el.child(t))
@@ -1319,6 +1322,8 @@ pub fn empty_state(
         .child(
             div()
                 .flex_none()
+                .max_w_full()
+                .text_center()
                 .text_size(px(text::BODY_S))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .text_color(palette.on_surface_variant.hsla())

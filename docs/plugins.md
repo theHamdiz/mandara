@@ -100,7 +100,7 @@ The 108 first-party plugins (54 of them ship switched off, marked *opt-in*):
 | **Icon themes** | Install, preview and apply icon themes, live, from a curated gallery or your own files *(opt-in)* |
 | **Boot look** | Restyle the boot menu (GRUB, Limine, rEFInd) and the boot splash (Plymouth) with popular themes or your own SVG or picture: a plan first, your approval, backups, the tools' own checkers and one-step restore ([Boot look](boot-look.md)) *(opt-in)* |
 | **Sound themes** | Install, preview and apply desktop sound themes for Mandara's own sounds and your apps *(opt-in)* |
-| **Shortcuts cheatsheet** | Every keyboard shortcut, Mandara's and your compositor's, in one searchable sheet (`mandara msg keybinds toggle`) *(opt-in)* |
+| **Shortcuts cheatsheet** | Every keyboard shortcut, Mandara's and your compositor's, in one searchable sheet (`mandara msg keybinds toggle`). On Aqueous, labwc, COSMIC and DriftWM it lists those that run Mandara; KWin's can't be read, so the sheet points to System Settings *(opt-in)* |
 | **Keyboard shortcuts** | Studio → Keyboard Shortcuts: Mandara's own shortcuts (press the keys to set one; chords your compositor already uses are flagged) and the Compositor tab that edits your compositor's native shortcuts with a backup and undo. Not the cheatsheet above. Shortcuts must keep working, so switching it off or removing it never touches a binding: Mandara's stay in its compositor drop-in and your compositor's stay in its config (River's live mappings stay applied; its `init` is never changed). Only the editing stops: the page offers the plugin and the shortcut scan, conflict lists and any unsaved edit are released at once (the undo of a saved edit is kept). A **Save** or **Undo** in the Compositor tab still waiting to write when it goes off, from Studio or the terminal (even off and straight back on), stops and writes nothing of its own; one already writing is published completely or rolled back and keeps its undo. If a file can't be put back, the transaction record is kept and the next save or undo puts it back first, even one the switch-off stops, and the error (with the backup) still reaches you as a notification. A save that applied but couldn't remove that record reports the error and offers no undo |
 | **On-screen displays** | The brief pill for volume, brightness, the keyboard layout, lock keys and more, plus Studio → On-screen displays and `osd`. Switched off or removed, no pill shows, and the shell stops listening for changes and ends its lock-key watcher. `osd …` still answers (`"shown": false`; `osd kinds` lists every kind as off), so a script, hook or skill with a pill step carries on; external plugins get the same answer. Battery alerts set to show only as a pill arrive as notifications instead. Volume and brightness keys and the `brightness` and `volume` commands work as before |
 | **Displays** | Studio → Displays: arrange your screens, with a keep-or-revert countdown, saved profiles that apply when the same monitors connect, and external monitor brightness, plus `display`. Switched off or removed, nothing moves: your screens keep their arrangement and the compositor drop-in stays as written. The shell stops watching for connected monitors and no profile applies by itself (nor does one while a change is being tested, on or off). A change still being tested counts down, and can be kept or undone in Studio or with `display confirm` and `display revert`; `display list` and `display unpersist` work too. Where each part of the shell shows, the brightness keys, the *External brightness* and *Software dimming* settings (on the page and in search) and the night light stay |
@@ -418,16 +418,55 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   round in a shuffled order, and a new round never starts with any of the
   previous round's last eight. The Jannah and Hadith readers stop at
   either end of a list instead of wrapping round.
-- **Every word, one click away.** The sidebar cards, the Hadith panel's
-  hadith of the day and Jannah's step evidence fold long text to a few
-  lines, ending after a whole word (never inside one, never between a
-  letter and its vowel marks). *Read more*, or a click on the text,
-  unfolds the card in place, and *Show less* folds it back; both work from
-  the keyboard (Tab, then Enter or Space). *Open in the reader* opens the
-  item itself, with a hadith's chain and grades. On the desktop, a widget
-  that had to shorten its item says *Read more*, and a click opens that
-  item in its plugin's reader (`mandara msg desktop widgets press <widget>
+- **A verse or hadith is always whole.** Wherever you read one, all of it
+  is in one place from its first word to its last: the panel, the reader,
+  the sidebar card, a step's evidence. A long one scrolls right there. Its
+  reference stays in sight while you scroll, a soft fade shows there is
+  more, and *End of the hadith* (or *verse*, or *surah*) closes it. The
+  buttons under it say where they go: *Previous hadith*, *Next hadith*,
+  *Next verse*. The wheel moves the text first; at its end it moves the
+  panel or sidebar around it. Lists show one line of each, ending in an
+  ellipsis, and open the whole of it.
+- **The narrators, when you want them.** A hadith opens with the one who
+  tells it: "From Abu Hurayra: the Messenger of Allah ﷺ said". Only the chain
+  of narrators before that is set aside, and never a mention of the Prophet ﷺ.
+  Where the chain isn't shown, a quiet line says so (on the cards, the desktop
+  widgets, reminders, copied text and copied images too), and *Show the chain
+  of narrators* or a click opens the full text. If Mandara can't tell who tells
+  it, or several do and only one would show, it shows everything. The same goes
+  for a text where someone later says "I" ("I asked Nafi'") and it may be
+  another narrator than the one shown. Every hadith
+  of al-Bukhari and Muslim went through a check of this; the other collections
+  always show the whole text.
+- **On the desktop too.** A widget shows the whole text when it fits. A
+  longer one scrolls in place under the wheel or your finger, with a slim
+  mark for where you are and its own *End of the hadith*, and a click opens it in its
+  reader (`desktop widgets press <id>
   read:<jannah|quran|hadith>:<ref>` does the same).
+
+**Jannah's reminders.** Studio → Plugins → Jannah → *Reminders* sends a
+quiet notification with a fresh verse or hadith:
+
+- *Each morning*: one, from 7 in the morning until noon.
+- *Spread through the day*: as many as you like, evenly apart from the first
+  time to the last. A last time earlier than the first runs past midnight,
+  and the same time twice means the whole day.
+- *At exact times*: one row for each time, as many as you like. **Add time**
+  adds one, the arrows change it and the cross removes it. With no times
+  listed, Studio says that no reminder comes. In the config file, times may
+  also be written `٠٨:٠٠، ١٣:٣٠` or `08：00、13：30`; one that can't be read is
+  named in Studio and the others still work.
+
+Each one follows your sources, your language and Do not disturb. The
+notification shows the whole text; a very long one ends in an ellipsis with
+the button *Read it all*. A click on it opens that very verse or hadith in
+full. After sleep or a late
+start at most one missed reminder is sent, and a restart never repeats one. A
+time the clocks skip in spring comes right after the change, and one that
+happens twice in autumn comes once. From the command line: `jannah reminders`
+lists them with the next one due, `jannah reminders count 5 08:00 22:00`,
+`jannah reminders add 13:30`, `jannah reminders remove 13:30`, `jannah
+reminders morning` and `jannah reminders off`.
 
 **Copy a complete card.** In Qur’an, Hadith and Jannah, the **Image** button
 beside text copy puts the current entry on the clipboard as a PNG, using its

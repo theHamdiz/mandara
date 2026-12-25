@@ -91,7 +91,12 @@ pub const TERMINAL_CANDIDATES: &[&str] = &["ghostty", "kitty", "foot", "alacritt
 pub const FILE_MANAGER_CANDIDATES: &[&str] = &["nautilus", "dolphin", "thunar", "nemo", "pcmanfm-qt", "pcmanfm", "yazi"];
 
 fn on_path(bin: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(bin).is_file()))
+    find_program(bin).is_some()
+}
+
+/// The absolute path of a program on `PATH`.
+pub(crate) fn find_program(bin: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|folder| folder.join(bin)).find(|file| file.is_absolute() && file.is_file())
 }
 
 impl AppsConfig {

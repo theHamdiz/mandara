@@ -117,7 +117,9 @@ struct State {
 }
 
 fn wlr_can_minimize(compositor: Option<mandara_compositor::CompositorKind>) -> bool {
-    compositor != Some(mandara_compositor::CompositorKind::Niri)
+    use mandara_compositor::CompositorKind;
+    // Both accept the request and ignore it.
+    !matches!(compositor, Some(CompositorKind::Niri | CompositorKind::Jay))
 }
 
 impl State {
@@ -399,6 +401,7 @@ mod tests {
     fn a_wlr_manager_does_not_imply_minimize_support_on_niri() {
         use mandara_compositor::CompositorKind;
         assert!(!wlr_can_minimize(Some(CompositorKind::Niri)));
+        assert!(!wlr_can_minimize(Some(CompositorKind::Jay)));
         assert!(wlr_can_minimize(Some(CompositorKind::MangoWM)));
         let state = State { seat: None, handles: Vec::new(), order: Vec::new(), idle: false, dirty: true, can_minimize: false };
         assert!(!state.snapshot().can_minimize);

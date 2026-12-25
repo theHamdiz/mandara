@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Global, SharedString, WeakEntity};
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_services::font_library::queue::Summary;
 use mandara_services::font_library::{Env, Event, JobState, Key, Left, Outcome, Queue, Work, left};
 use mandara_ui::state::{config, update_config};
@@ -443,10 +443,8 @@ fn note(outcome: &Outcome, cx: &App) -> Option<Note> {
             Some(Note { ok: true, text: tf("Kept {file}: it isn't the file Mandara installed.", &[("file", &kept.display())]).into() })
         }
         Outcome::Imported(report) => {
-            let mut text = match report.installed.len() {
-                1 => t("Installed from your files: 1 family").to_string(),
-                count => tf("Installed from your files: {count} families", &[("count", &count)]),
-            };
+            let count = report.installed.len();
+            let mut text = tn("Installed from your files: 1 family", "Installed from your files: {count} families", count, &[("count", &count)]);
             if let Some((file, why)) = report.skipped.first() {
                 text.push_str(". ");
                 text.push_str(&tf("Left out {file}: {reason}", &[("file", file), ("reason", why)]));

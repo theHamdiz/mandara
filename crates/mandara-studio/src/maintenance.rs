@@ -594,8 +594,10 @@ pub fn fix_in(
                 store.flush().map_err(|e| format!("{e:#}"))?;
             }
             Ok((
-                tf(
-                    "Retired {n} line(s) — backup in {dir} (undo: mandara setup --restore latest)",
+                mandara_i18n::tn(
+                    "Retired 1 line — backup in {dir} (undo: mandara setup --restore latest)",
+                    "Retired {n} lines — backup in {dir} (undo: mandara setup --restore latest)",
+                    found.len(),
                     &[("n", &found.len()), ("dir", &backup.display())],
                 ),
                 vec![cmd(&["config", "reload"]), cmd(&["compositor", "sync"])],
