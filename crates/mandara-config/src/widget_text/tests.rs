@@ -418,6 +418,18 @@ fn assert_same_scripture(before: &[DesktopWidget], after: &[DesktopWidget], inte
     }
 }
 
+/// They show no clock and no date: what is chosen for those would put
+/// Western digits beside a reference in Arabic ones.
+#[test]
+fn verse_and_hadith_widgets_dont_take_the_clocks_digits() {
+    for desktop_numerals in Numerals::ALL {
+        let chosen = DateTimeConfig { desktop_numerals, desktop_calendar: Calendar::Hijri, ..Default::default() };
+        for widget in verses_and_hadith() {
+            assert_eq!(widget.clone().following(&chosen), widget, "{desktop_numerals:?}");
+        }
+    }
+}
+
 #[test]
 fn verse_and_hadith_widgets_pass_through_the_upgrade_unchanged() {
     let before = verses_and_hadith();

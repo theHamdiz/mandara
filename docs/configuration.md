@@ -568,7 +568,7 @@ text remains public on the login or lock screen. See the
 | `look.shadow` | `none`, `soft` or `hard` (a solid offset copy, the sticker look); `shadow_x`, `shadow_y` (−40 … 40), `shadow_blur` (0 … 60), `shadow_opacity` (0 … 1), `shadow_tone` / `shadow_color` |
 | `look.header`, `header_size`, `header_rule` | a title line over the widget, its size and a rule under it |
 | `look.chrome` | `none`, `window` (a classic title bar with the header in it), `tape` (washi tape across the top, `tape_angle` 0 … 60) or `polaroid` (a white border with a deeper bottom); `chrome_tone` / `chrome_color` |
-| `locale.numerals` | `auto` (as `datetime.desktop_numerals`, and with that on `auto` too Eastern Arabic in Arabic, else Western), `western`, `eastern-arabic` |
+| `locale.numerals` | `auto` (as `datetime.desktop_numerals`, and with that on `auto` too Eastern Arabic in Arabic, else Western; the Hadith, Quran and Jannah widgets always go by the language here), `western`, `eastern-arabic` |
 | `locale.calendar` | `auto` (as `datetime.desktop_calendar`, and with that on `auto` too the Gregorian date, which the depth faces pair with the Hijri one in Arabic, Persian and Urdu; the prayer widget keeps its Hijri date), `gregorian`, `hijri`, `both` or `none` (clocks and the countdown; the Hijri day begins at Maghrib and follows Prayer times' correction) |
 | `locale.language` | a language code for names and words (`ar`, `de`, …; empty = the interface's); it also sets the reading direction |
 | `locale.hijri_in_arabic` | write the Hijri date in Arabic with its own digits (left out: only in Arabic, Persian and Urdu) |

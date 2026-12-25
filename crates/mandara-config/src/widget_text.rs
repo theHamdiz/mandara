@@ -112,8 +112,13 @@ impl ClockWidget {
 }
 
 impl DesktopWidget {
-    /// The widget as the desktop shows it: [`TextOptions::following`].
+    /// The widget as the desktop shows it: [`TextOptions::following`]. Verses
+    /// and hadith show no clock and no date, so they keep the digits of
+    /// their language, those of the reference beside them.
     pub fn following(mut self, chosen: &DateTimeConfig) -> Self {
+        if matches!(self.kind, WidgetKind::Hadith(_) | WidgetKind::Quran(_) | WidgetKind::Jannah(_)) {
+            return self;
+        }
         if let Some(text) = self.kind.locale_mut() {
             *text = text.following(chosen);
         }
