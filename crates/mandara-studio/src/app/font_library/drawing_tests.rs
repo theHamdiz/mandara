@@ -343,8 +343,11 @@ fn a_family_opens_at_its_top() {
         assert_eq!(scroll.offset(), down);
         wait(cx, "the details again", |cx| library.read_with(cx, |l, _| l.detail.is_some()));
         assert_eq!(scroll.offset(), down);
-        open(1, library, cx);
-        assert_eq!(scroll.offset(), point(px(0.0), px(0.0)));
+        // At once: its details may be there before the next frame is.
+        library.update(cx, |l, cx| {
+            l.open(l.shown[1], cx);
+            assert_eq!(scroll.offset(), point(px(0.0), px(0.0)));
+        });
     });
 }
 
