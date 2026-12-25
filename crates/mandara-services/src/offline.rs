@@ -111,14 +111,35 @@ impl Drop for OnlineFixture {
     }
 }
 
+/// Holds the switch for a test that turns it: no fixture runs meanwhile.
+#[cfg(test)]
+pub(crate) struct Switching {
+    previous: u8,
+    _alone: parking_lot::MutexGuard<'static, Fixtures>,
+}
+
+/// The switch, off, once no fixture needs it any more.
+#[cfg(test)]
+pub(crate) fn switching() -> Switching {
+    let mut gate = TEST_GATE.lock();
+    LAST_FIXTURE_GONE.wait_while(&mut gate, |gate| gate.running > 0);
+    Switching { previous: STATE.swap(ONLINE, Ordering::Relaxed), _alone: gate }
+}
+
+#[cfg(test)]
+impl Drop for Switching {
+    fn drop(&mut self) {
+        STATE.store(self.previous, Ordering::Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn switch_blocks_requests() {
-        let mut gate = TEST_GATE.lock();
-        LAST_FIXTURE_GONE.wait_while(&mut gate, |gate| gate.running > 0);
+        let _switch = switching();
         set(true);
         assert!(is_offline());
         assert!(check().is_err());

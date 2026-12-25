@@ -35,8 +35,9 @@ static AT_WORK: AtomicUsize = AtomicUsize::new(0);
 struct Place;
 
 impl Place {
-    fn take() -> Option<Self> {
-        AT_WORK.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < AT_ONCE).then_some(n + 1)).ok().map(|_| Self)
+    fn take() -> Result<Self, String> {
+        let taken = AT_WORK.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < AT_ONCE).then_some(n + 1));
+        taken.map(|_| Self).map_err(|_| t("Too many font commands are running; try again when one is done").into())
     }
 }
 
@@ -52,7 +53,12 @@ type Answer = Result<Value, String>;
 /// Runs `work` on a thread of its own; `after` answers with its result, in
 /// the shell. When the plugin goes off meanwhile, `work` is told to stop.
 fn job(cx: &mut App, work: impl FnOnce(&Halt) -> Answer + Send + 'static, after: impl FnOnce(Answer, Reply, &mut App) + 'static) -> Result<Output, String> {
-    let place = Place::take().ok_or_else(|| t("Too many font commands are running; try again when one is done"))?;
+    Ok(job_in(Place::take()?, cx, work, after))
+}
+
+/// Like [`job`], for a command that changes something first: it takes its
+/// place before that.
+fn job_in(place: Place, cx: &mut App, work: impl FnOnce(&Halt) -> Answer + Send + 'static, after: impl FnOnce(Answer, Reply, &mut App) + 'static) -> Output {
     let halt = Arc::new(Halt::default());
     let watching = {
         let (halt, offs) = (halt.clone(), config(cx).read(cx).get().plugins.switch_offs(super::ID));
@@ -78,7 +84,7 @@ fn job(cx: &mut App, work: impl FnOnce(&Halt) -> Answer + Send + 'static, after:
         cx.update(|cx| after(result, reply, cx));
     })
     .detach();
-    Ok(Output::Pending(out))
+    Output::Pending(out)
 }
 
 fn answer(result: Answer, reply: Reply, _: &mut App) {
@@ -432,16 +438,18 @@ pub(super) fn register(r: &mut PluginRegistry) {
         CommandSpec::new_output("fonts sources remove", tk("Take an added font index off the list; its installed fonts stay"), |a, cx| {
             let env = env(cx);
             let address = find_added(&env.added, a.str(0)?).ok_or_else(|| t("This address isn't one of your sources").to_string())?.clone();
+            let place = Place::take()?;
             let gone = address.clone();
             update_config(cx, move |c| c.font_library.sources.retain(|s| *s != gone));
-            job(
+            Ok(job_in(
+                place,
                 cx,
                 move |_| {
                     env.sources().forget(&address);
                     Ok(json!({ "removed": address }))
                 },
                 answer,
-            )
+            ))
         })
         .arg(ArgSpec::required("address", ArgKind::String, tk("https address of the index"))),
     );
@@ -460,6 +468,12 @@ pub(super) fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Held by tests that take places: all of them share the count.
+    fn turn() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 
     #[test]
     fn search_words_and_options_are_told_apart() {
@@ -530,6 +544,7 @@ mod tests {
     /// A few at a time, and none goes on once the plugin is off.
     #[test]
     fn commands_are_few_and_stop_with_the_plugin() {
+        let _turn = turn();
         let dir = tempfile::tempdir().unwrap();
         let mut cx = gpui::TestAppContext::single();
         cx.executor().allow_parking();
@@ -574,6 +589,28 @@ mod tests {
         crate::plugins::register_builtin(&mut registry);
         let when_off: Vec<&str> = registry.commands.all().iter().filter(|c| c.owner == super::super::ID && c.works_when_off).map(|c| c.path).collect();
         assert_eq!(when_off, ["fonts reload"]);
+    }
+
+    /// With no place left, a source stays in the settings.
+    #[test]
+    fn a_source_is_removed_only_when_there_is_a_place_for_it() {
+        let _turn = turn();
+        let dir = tempfile::tempdir().unwrap();
+        let cx = gpui::TestAppContext::single();
+        cx.executor().allow_parking();
+        let address = "https://fonts.example.com/index.json";
+        cx.update(|cx| {
+            crate::init_state(mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap(), cx);
+            update_config(cx, |c| c.font_library.sources = vec![address.into()]);
+            let mut registry = PluginRegistry::default();
+            register(&mut registry);
+            let remove = registry.commands.all().iter().find(|c| c.path == "fonts sources remove").unwrap().handler.clone();
+            let args = mandara_plugins::Args(vec![address.into()]);
+            let places: Vec<_> = (0..AT_ONCE).map(|_| Place::take().unwrap()).collect();
+            assert!(remove(&args, cx).is_err_and(|e| e.contains("Too many")));
+            assert_eq!(config(cx).read(cx).get().font_library.sources, [address]);
+            drop(places);
+        });
     }
 
     #[test]

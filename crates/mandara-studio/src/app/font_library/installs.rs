@@ -48,8 +48,8 @@ pub(super) struct Installs {
     /// Counts how often everything was stopped: answers from before a stop
     /// are dropped.
     stops: u64,
-    /// The source being added.
-    adding: Option<Fetching>,
+    /// The source being added, and its address.
+    adding: Option<(Fetching, String)>,
     /// What an earlier Studio left was asked for.
     restored: bool,
     /// The file that notes what was left, while it may exist.
@@ -193,20 +193,20 @@ pub(super) fn add_source(env: Env, address: String, cx: &mut App) {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
-    cx.default_global::<Installs>().adding = Some(Fetching(stop.clone()));
+    cx.default_global::<Installs>().adding = Some((Fetching(stop.clone()), address.clone()));
     let work = {
         let (env, address, stop) = (env.clone(), address.clone(), stop.clone());
-        move || {
-            let added = env.sources().fetch_added(&env.net, &address, &stop);
-            if stop.load(Ordering::Acquire) {
-                env.sources().forget(&address);
-            }
-            added
-        }
+        move || env.sources().fetch_added(&env.net, &address, &stop)
     };
     on_thread(cx, work, move |result, cx| {
         if stop.load(Ordering::Acquire) {
-            return forget_source(env, address);
+            // Stopped just as it was put in place. Added again meanwhile,
+            // it belongs to that.
+            let again = cx.default_global::<Installs>().adding.as_ref().is_some_and(|(_, of)| *of == address);
+            if !again && !config(cx).read(cx).get().font_library.sources.contains(&address) {
+                forget_source(env, address);
+            }
+            return;
         }
         cx.default_global::<Installs>().adding = None;
         let result = result.map(|(name, _)| {
@@ -277,7 +277,7 @@ pub(super) fn go_on(env: &Env, left: Vec<Left>, cx: &mut App) {
     let taken_off: Vec<_> = left.into_iter().filter(|job| state(&job.key, cx).is_none()).map(|job| (job.key, job.work, job.bytes)).collect();
     if !taken_off.is_empty() {
         add(&current(env.clone(), cx), taken_off, cx);
-        show(cx);
+        on_page(cx, |page, cx| page.jobs_changed(cx));
     }
 }
 

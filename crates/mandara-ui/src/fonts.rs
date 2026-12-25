@@ -60,6 +60,12 @@ fn pick(installed: &[String], wanted: &str, fallbacks: &[&str]) -> SharedString 
         .into()
 }
 
+/// The family interface text is drawn in: `wanted` when installed, else the
+/// first installed one of the usual interface fonts.
+pub fn ui_family(installed: &[String], wanted: &str) -> SharedString {
+    pick(installed, wanted, &["Inter", "Inter Display", "Cantarell", "Noto Sans", "DejaVu Sans"])
+}
+
 /// Resolve a display face for a preview without changing global font fallbacks.
 pub fn display_family(installed: &[String], wanted: &str) -> SharedString {
     pick(installed, wanted, &["Alexandria", "Inter Display", "Inter", "Noto Sans", "DejaVu Sans"])
@@ -247,9 +253,8 @@ impl Fonts {
     pub fn resolve(cfg: &TypographyConfig, cx: &App) -> Self {
         let installed = cx.text_system().all_font_names();
         gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), &cfg.arabic_font, &installed));
-        const UI_FALLBACKS: [&str; 5] = ["Inter", "Inter Display", "Cantarell", "Noto Sans", "DejaVu Sans"];
-        let ui = pick(&installed, &cfg.ui_font, &UI_FALLBACKS);
-        let surface = |family: &str| if family.trim().is_empty() { ui.clone() } else { pick(&installed, family.trim(), &UI_FALLBACKS) };
+        let ui = ui_family(&installed, &cfg.ui_font);
+        let surface = |family: &str| if family.trim().is_empty() { ui.clone() } else { ui_family(&installed, family.trim()) };
         let display = display_family(&installed, &cfg.display_font);
         let arabic = arabic_family(&installed, &cfg.arabic_font);
         Self {
@@ -258,7 +263,7 @@ impl Fonts {
             studio: surface(&cfg.studio_font),
             // Desktop widgets were designed in the display face: it is
             // theirs until a widgets font is chosen.
-            widgets: if cfg.widgets_font.trim().is_empty() { display.clone() } else { pick(&installed, cfg.widgets_font.trim(), &UI_FALLBACKS) },
+            widgets: if cfg.widgets_font.trim().is_empty() { display.clone() } else { ui_family(&installed, cfg.widgets_font.trim()) },
             ui: ui.clone(),
             display,
             scripture: pick_scripture(&installed, &arabic),
@@ -326,6 +331,20 @@ pub(crate) mod tests {
         }
         gpui_wgpu::set_default_font_fallbacks(chain.clone());
         Some((lock, system, chain))
+    }
+
+    /// [`system_with_chain`] for a test whose expectations rest on `faces`.
+    pub(crate) fn system_with_faces(faces: &[&str]) -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem, Vec<String>)> {
+        system_with_chain().filter(|(_, system, _)| installed_all(system, faces))
+    }
+
+    fn installed_all(system: &CosmicTextSystem, faces: &[&str]) -> bool {
+        let installed = system.all_font_names();
+        let missing = faces.iter().find(|face| !installed.iter().any(|f| f == *face));
+        if let Some(face) = missing {
+            eprintln!("{face} not installed; skipping");
+        }
+        missing.is_none()
     }
 
     /// Lays out the sample in `family` at `weight`; returns the faces
@@ -429,7 +448,7 @@ pub(crate) mod tests {
 
     #[test]
     fn punctuation_inside_arabic_keeps_its_place() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         // RTL: the colon sits left of "مجدول" (its logical predecessor) and
         // right of "التبديل", never past either end of the line.
         let text = "مجدول: التبديل";
@@ -448,7 +467,7 @@ pub(crate) mod tests {
     /// mirrored and ordered with it, not left to right on their own.
     #[test]
     fn marks_beyond_ascii_join_the_arabic_run() {
-        let Some((_chain_lock, system, chain)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, chain)) = system_with_faces(&["Inter"]) else { return };
         let text = "خيار «سكون» · النوم…";
         let glyphs = positions(&system, text);
         let at = |c: char| {
@@ -469,7 +488,7 @@ pub(crate) mod tests {
     /// number or a Latin word shares the rest of its run.
     #[test]
     fn marks_touching_an_arabic_word_stay_beside_it() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         let at = |text: &str, c: char| {
             let index = text.find(c).expect("mark");
             positions(&system, text).iter().find(|g| g.0 == index).expect("glyph").1
@@ -486,7 +505,7 @@ pub(crate) mod tests {
     /// word before it.
     #[test]
     fn glyphs_are_drawn_where_their_font_puts_them() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter", "Alexandria"]) else { return };
         // Vowel marks count as alphabetic, so letters are told apart by range.
         let is_letter = |c: &char| !('\u{064B}'..='\u{0652}').contains(c);
         for text in ["معيَّن", "المُضمَّن"] {
@@ -515,7 +534,7 @@ pub(crate) mod tests {
     /// Quotes and other marks Inter also has stay where Arabic reads them.
     #[test]
     fn quotes_and_dashes_inside_arabic_keep_their_place() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         for text in ["عند ضغط «تطبيق»، وتعود", "«المندرة»، أو", "اختر صورة…", "صورة – لعبة"] {
             let mut glyphs: Vec<(usize, f32)> = positions(&system, text).iter().map(|g| (g.0, g.1)).collect();
             glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -580,7 +599,7 @@ pub(crate) mod tests {
     /// brackets, is shaped in pieces. They still read from the right.
     #[test]
     fn a_word_that_is_partly_bold_reads_in_order() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         let regular = system.font_id(&gpui::font("Inter")).expect("font");
         let bold = system.font_id(&gpui::Font { weight: FontWeight::BOLD, ..gpui::font("Inter") }).expect("font");
         // Right-to-left lines, then a word in a left-to-right one.
@@ -608,7 +627,7 @@ pub(crate) mod tests {
     /// when a number or a Latin word is next.
     #[test]
     fn punctuation_between_arabic_and_numbers_stays_with_its_word() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         // (text, the mark, a letter of its word, the mark reads before it)
         for (text, mark, letter, before) in [("عادةً 6500 (دون تلوين)", '(', 'د', true), ("عادةً 6500 K (دون تلوين)", '(', 'د', true), ("الأفضل: 0:06", ':', 'ل', false)] {
             let glyphs = positions(&system, text);
@@ -621,7 +640,7 @@ pub(crate) mod tests {
 
     #[test]
     fn numbers_before_arabic_are_laid_out() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         // "5 min" in Arabic: the digit run differs from the line's direction.
         let text = "5 د";
         let id = system.font_id(&gpui::font("Inter")).expect("font");
@@ -637,7 +656,7 @@ pub(crate) mod tests {
     /// two faces must still read in order, its comma after the sign.
     #[test]
     fn a_word_in_two_arabic_faces_reads_in_order() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter", "Alexandria", "Noto Sans Arabic"]) else { return };
         for text in ["قال النبي ﷺ، ثم", "قال النبي ﷺ. ثم", "ﷺ، ثم", "قال (ﷺ) ثم", "قال ﷺ؛ ثم", "(ﷺ)،", "وﷺ"] {
             let mut glyphs = positions(&system, text);
             glyphs.sort_by_key(|g| g.0);
@@ -679,7 +698,7 @@ pub(crate) mod tests {
 
     #[test]
     fn arabic_glued_to_latin_is_shaped_and_ordered() {
-        let Some((_chain_lock, system, chain)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, chain)) = system_with_faces(&["Inter"]) else { return };
         // (text, the word before و, the word after it, right-to-left paragraph)
         let cases = [
             ("الشبكة وBluetooth", "الشبكة", "Bluetooth", true),
@@ -737,7 +756,7 @@ pub(crate) mod tests {
 
     #[test]
     fn arabic_word_spaces_stay_open() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         // «البحث في الإعدادات»: a font's narrow space made the first two words touch.
         let text = "البحث في الإعدادات";
         let glyphs = positions(&system, text);
@@ -795,6 +814,9 @@ pub(crate) mod tests {
         use mandara_i18n::Lang;
         let _chain_lock = lock_chain();
         let system = CosmicTextSystem::new("IBM Plex Sans");
+        if !installed_all(&system, &["Inter"]) {
+            return;
+        }
         let installed = system.all_font_names();
         let cases = [
             (Lang::Fa, "تنظیمات پچژگکی ۰۱۲۳۴۵۶۷۸۹"),
@@ -805,7 +827,8 @@ pub(crate) mod tests {
         for (lang, text) in cases {
             let chain = language_chain(lang, "Alexandria", &installed);
             let Some(script_face) = (match lang {
-                Lang::Fa | Lang::Ur => chain.first().cloned(),
+                // Another Arabic font may lack their letters.
+                Lang::Fa | Lang::Ur => chain.first().filter(|first| *first == "Alexandria").cloned(),
                 _ => script_families(lang).iter().find_map(|n| chain.iter().find(|c| c.eq_ignore_ascii_case(n)).cloned()),
             }) else {
                 eprintln!("{lang:?}: no face for its script installed; skipping");
@@ -894,9 +917,7 @@ pub(crate) mod tests {
     fn alexandria_before_noto() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem)> {
         let chain_lock = lock_chain();
         let system = CosmicTextSystem::new("IBM Plex Sans");
-        let installed = system.all_font_names();
-        if !["Inter", "Alexandria", "Noto Sans Arabic"].iter().all(|n| installed.iter().any(|f| f == n)) {
-            eprintln!("Inter, Alexandria or Noto Sans Arabic not installed; skipping");
+        if !installed_all(&system, &["Inter", "Alexandria", "Noto Sans Arabic"]) {
             return None;
         }
         gpui_wgpu::set_default_font_fallbacks(vec!["Alexandria".into(), "Noto Sans Arabic".into()]);

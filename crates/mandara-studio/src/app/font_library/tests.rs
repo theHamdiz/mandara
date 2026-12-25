@@ -349,15 +349,20 @@ fn what_was_stopped_and_typed_waits_for_ones_return() {
     });
 }
 
-/// A source is added whether its page stays or not, and stops when asked.
-#[test]
-fn adding_a_source_outlives_the_page() {
+/// The index of a source called My Foundry.
+fn foundry() -> String {
     let commit = "a".repeat(40);
-    let index = format!(
+    format!(
         r#"{{"schema":1,"version":"1","source":"mine","commit":"{commit}","repo":"","ref":"{commit}","languages":[],"source_info":{{"id":"mine","name":"My Foundry","homepage":"","file_urls":["https://fonts.example/{{path}}"]}},"scripts":[],"samples":{{}},
         "families":[{{"family":"Extra","designer":"","categories":["SERIF"],"languages":[],"scripts":[],"license":"OFL","files":[{{"path":"x/Extra.ttf","size":4,"sha256":"{}","style":"normal","weight":400,"axes":[]}}]}}]}}"#,
         "0".repeat(64)
-    );
+    )
+}
+
+/// A source is added whether its page stays or not, and stops when asked.
+#[test]
+fn adding_a_source_outlives_the_page() {
+    let index = foundry();
     in_app(async move |dir, cx| {
         let env = one_family(dir.path(), "127.0.0.1:9", 4);
         let sources = |cx: &AsyncApp| cx.update(|cx| mandara_ui::state::config(cx).read(cx).get().font_library.sources.clone());
@@ -381,6 +386,59 @@ fn adding_a_source_outlives_the_page() {
         cx.background_executor().timer(PIECE_PAUSE * 3).await;
         assert_eq!(sources(&cx), [address]);
         assert!(!Env { added: vec![other.clone()], ..env.clone() }.sources().added_file(&other).exists());
+    });
+}
+
+/// A request that was stopped can end long after the same address was added
+/// again; it leaves that one's list alone.
+#[test]
+fn a_stopped_source_leaves_the_one_added_after_it() {
+    let index = foundry();
+    // Holds the first request back until it is told to answer; hears when
+    // that one's connection was closed.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/index.json", listener.local_addr().unwrap());
+    let (go, held) = std::sync::mpsc::channel::<()>();
+    let (asked, first_asked) = async_channel::unbounded();
+    let (gone, first_gone) = async_channel::unbounded();
+    std::thread::spawn(move || {
+        let answer = move |stream: &mut std::net::TcpStream| {
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{index}", index.len());
+        };
+        let request = |stream: &std::net::TcpStream| {
+            let (mut request, mut line) = (BufReader::new(stream.try_clone().unwrap()), String::new());
+            while request.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+        };
+        let (mut first, _) = listener.accept().unwrap();
+        request(&first);
+        asked.try_send(()).unwrap();
+        let (mut second, _) = listener.accept().unwrap();
+        request(&second);
+        answer(&mut second);
+        drop(second);
+        held.recv().unwrap();
+        answer(&mut first);
+        let _ = first.shutdown(std::net::Shutdown::Write);
+        let _ = std::io::copy(&mut first, &mut std::io::sink());
+        gone.try_send(()).unwrap();
+    });
+    in_app(async move |dir, cx| {
+        let env = one_family(dir.path(), "127.0.0.1:9", 4);
+        let add = |cx: &AsyncApp| cx.update(|cx| installs::add_source(env.clone(), address.clone(), cx));
+        add(&cx);
+        first_asked.recv().await.unwrap();
+        cx.update(installs::stop_adding);
+        add(&cx);
+        until(&cx, "the second one", |cx| !installs::adding(cx)).await;
+        assert_eq!(cx.update(|cx| mandara_ui::state::config(cx).read(cx).get().font_library.sources.clone()), std::slice::from_ref(&address));
+        let file = env.sources().added_file(&address);
+        assert!(file.exists());
+        go.send(()).unwrap();
+        first_gone.recv().await.unwrap();
+        cx.background_executor().timer(PIECE_PAUSE * 3).await;
+        assert!(file.exists(), "the stopped request deleted the list");
     });
 }
 

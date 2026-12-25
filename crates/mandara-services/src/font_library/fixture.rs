@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
 use sha2::Digest as _;
 
 use super::net::{Hosts, Net};
-use crate::offline::{OnlineFixture, online_fixture};
+use crate::offline::{OnlineFixture, Switching, online_fixture};
 
 const UNITS: u16 = 1000;
 
@@ -26,6 +26,15 @@ fn be16(out: &mut Vec<u8>, values: &[i32]) {
 /// box. Covers printable ASCII.
 pub fn font(family: &str, weight: u16, italic: bool) -> Vec<u8> {
     sfnt(&tables(family, weight, italic))
+}
+
+/// [`font`] with slanted upright letters.
+pub fn oblique_font(family: &str, weight: u16) -> Vec<u8> {
+    let mut tables = tables(family, weight, false);
+    let (_, os2) = tables.iter_mut().find(|(tag, _)| *tag == b"OS/2").unwrap();
+    // `fsSelection`: only its bit for that.
+    os2[62..64].copy_from_slice(&0x200u16.to_be_bytes());
+    sfnt(&tables)
 }
 
 /// [`font`] in its regular style, as a variable font (by name only: it has
@@ -116,15 +125,18 @@ struct Served {
     /// Paths that only point somewhere else.
     moved: Mutex<HashMap<String, String>>,
     asked: Mutex<Vec<String>>,
+    /// Offline mode goes on just before the next one is sent on.
+    then_offline: AtomicBool,
     /// Sends bodies a little at a time while set.
     slow: AtomicBool,
+    connections: AtomicUsize,
 }
 
 /// A web server on this machine.
 pub struct Server {
     served: Arc<Served>,
     port: u16,
-    _online: OnlineFixture,
+    _online: Option<OnlineFixture>,
 }
 
 /// Piece and pause of a slow answer.
@@ -146,6 +158,9 @@ fn answer(stream: TcpStream, served: &Served) -> std::io::Result<()> {
         let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
         served.asked.lock().push(path.clone());
         if let Some(to) = served.moved.lock().get(&path).cloned() {
+            if served.then_offline.swap(false, Ordering::Relaxed) {
+                crate::offline::set(true);
+            }
             write!(stream, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n")?;
             continue;
         }
@@ -167,7 +182,15 @@ fn answer(stream: TcpStream, served: &Served) -> std::io::Result<()> {
 
 impl Server {
     pub fn start() -> Self {
-        let online = online_fixture();
+        Self::serve(Some(online_fixture()))
+    }
+
+    /// For a test that turns offline mode on and off itself.
+    pub fn start_with(_: &Switching) -> Self {
+        Self::serve(None)
+    }
+
+    fn serve(online: Option<OnlineFixture>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let served = Arc::new(Served::default());
@@ -175,6 +198,7 @@ impl Server {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let served = shared.clone();
+                served.connections.fetch_add(1, Ordering::Relaxed);
                 std::thread::spawn(move || {
                     let _ = answer(stream, &served);
                 });
@@ -196,6 +220,11 @@ impl Server {
         self.served.moved.lock().insert(path.into(), to.into());
     }
 
+    /// Turns offline mode on while answering the next one it sends on.
+    pub fn then_offline(&self) {
+        self.served.then_offline.store(true, Ordering::Relaxed);
+    }
+
     pub fn slow(&self, on: bool) {
         self.served.slow.store(on, Ordering::Relaxed);
     }
@@ -203,6 +232,11 @@ impl Server {
     /// Every path asked for so far.
     pub fn asked(&self) -> Vec<String> {
         self.served.asked.lock().clone()
+    }
+
+    /// How often anyone connected so far.
+    pub fn connections(&self) -> usize {
+        self.served.connections.load(Ordering::Relaxed)
     }
 
     /// The same server by its other name.

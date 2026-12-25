@@ -114,7 +114,10 @@ Arabic. Which face that is depends on the machine.
   Alexandria, Noto Sans Arabic, and so on.
 * Chain spans ask each family for the weight it actually has (CSS Fonts 4
   § 5.2 matching, `css_nearest_weight`), or the exact weight when the family is
-  variable, so cosmic-text never skips a chain family.
+  variable, so cosmic-text never skips a chain family. Weights whose face
+  lacks the text's script don't count (DejaVu Sans ExtraLight has no Arabic,
+  so light Arabic was drawn in another family), and only the families a text
+  reaches are asked.
 * ASCII spaces and punctuation between two chain spans join them
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end

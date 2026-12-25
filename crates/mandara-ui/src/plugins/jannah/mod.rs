@@ -1715,7 +1715,7 @@ mod tests {
     /// collections put between the two.
     #[test]
     fn a_reminder_keeps_the_order_of_its_closing_marks() {
-        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_faces(&["Inter"]) else { return };
         let item = catalog().get(catalog().find("bukhari-2826").unwrap()).unwrap();
         let mandara_services::NotificationCommand::PostActions { body, .. } = reminder(item, &panel::words(item)) else { panic!("a reminder has actions") };
         let at = body.rfind(' ').unwrap();

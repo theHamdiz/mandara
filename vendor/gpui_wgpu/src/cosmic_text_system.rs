@@ -141,6 +141,10 @@ pub fn system_font_system() -> FontSystem {
 /// uses 0.26 em, Alexandria 0.27 em and Inter 0.28 em.
 const FALLBACK_MIN_WORD_SPACE_EM: f32 = 0.34;
 
+/// Characters that share one answer of `fallback_weight` (Mandara patch 6):
+/// a face has a script or lacks it.
+const CHARACTER_BLOCK: u32 = 0x100;
+
 /// The `wght` axis tag.
 const WGHT: [u8; 4] = *b"wght";
 /// CSS font matching: requests in `[400, 500]` first look upward to 500.
@@ -213,7 +217,7 @@ struct CosmicTextSystemState {
     default_chain: Arc<[(FontId, SharedString)]>,
     default_chain_generation: u64,
     /// `(family, requested weight, italic)` → weight to request from that family.
-    fallback_weight_cache: HashMap<(SharedString, u16, bool), Weight>,
+    fallback_weight_cache: HashMap<(SharedString, u16, bool, u32), Weight>,
     /// `wght` axis range per face (`None`: not a variable-weight face).
     wght_axis_cache: HashMap<cosmic_text::fontdb::ID, Option<(f32, f32)>>,
     /// `(static font, weight)` → its variable-weight instance.
@@ -956,12 +960,23 @@ impl CosmicTextSystemState {
         axis
     }
 
+    /// Mandara patch 6: whether a face has a glyph for `ch`, read without
+    /// keeping the face loaded.
+    fn face_has(&self, id: cosmic_text::fontdb::ID, ch: char) -> bool {
+        self.font_system
+            .db()
+            .with_face_data(id, |data, index| swash::FontRef::from_index(data, index as usize).is_some_and(|font| font.charmap().map(ch) != 0))
+            .unwrap_or(false)
+    }
+
     /// Mandara patch 6: the weight to request from fallback `family` for a
     /// run at `weight`. cosmic-text only uses a family at an exact weight (or
     /// on a variable axis) and otherwise falls through to any face of that
-    /// weight, e.g. a decorative Kufi for semibold Arabic.
-    fn fallback_weight(&mut self, family: &SharedString, weight: Weight, italic: bool) -> Weight {
-        let key = (family.clone(), weight.0, italic);
+    /// weight, e.g. a decorative Kufi for semibold Arabic. Only weights that
+    /// have `sample` count: DejaVu Sans ExtraLight has no Arabic, so light
+    /// Arabic escaped from DejaVu Sans to any other face.
+    fn fallback_weight(&mut self, family: &SharedString, weight: Weight, italic: bool, sample: char) -> Weight {
+        let key = (family.clone(), weight.0, italic, sample as u32 / CHARACTER_BLOCK);
         if let Some(weight) = self.fallback_weight_cache.get(&key) {
             return *weight;
         }
@@ -973,21 +988,32 @@ impl CosmicTextSystemState {
             .map(|face| (face.id, face.weight.0, !matches!(face.style, Style::Normal)))
             .collect();
         let same_style = faces.iter().any(|(_, _, slanted)| *slanted == italic);
-        let mut available: SmallVec<[u16; 16]> = SmallVec::new();
-        let mut variable = false;
+        let mut candidates: SmallVec<[(cosmic_text::fontdb::ID, u16, bool); 16]> = SmallVec::new();
         for (id, face_weight, slanted) in faces {
             if same_style && slanted != italic {
                 continue;
             }
-            available.push(face_weight);
-            if let Some((min, max)) = self.wght_axis(id) {
-                variable |= (min..=max).contains(&f32::from(weight.0));
-            }
+            let variable = self.wght_axis(id).is_some_and(|(min, max)| (min..=max).contains(&f32::from(weight.0)));
+            candidates.push((id, face_weight, variable));
         }
-        let resolved = if variable {
-            weight
-        } else {
-            css_nearest_weight(weight.0, &available).map_or(weight, Weight)
+        let mut nearest = None;
+        let resolved = loop {
+            let found = if candidates.iter().any(|(_, _, variable)| *variable) {
+                weight.0
+            } else {
+                let available: SmallVec<[u16; 16]> = candidates.iter().map(|(_, weight, _)| *weight).collect();
+                match css_nearest_weight(weight.0, &available) {
+                    Some(found) => found,
+                    // No face of the family has it: the nearest after all.
+                    None => break nearest.unwrap_or(weight),
+                }
+            };
+            let draws = |(_, face_weight, variable): &(_, u16, bool)| *variable || *face_weight == found;
+            if candidates.iter().filter(|face| draws(face)).any(|(id, ..)| self.face_has(*id, sample)) {
+                break Weight(found);
+            }
+            nearest.get_or_insert(Weight(found));
+            candidates.retain(|face| !draws(face));
         };
         self.fallback_weight_cache.insert(key, resolved);
         resolved
@@ -1322,24 +1348,6 @@ impl CosmicTextSystemState {
                     chain_families.push(family.clone());
                 }
             }
-            // Mandara patch 6: ask each fallback family for a weight it has.
-            let italic = !matches!(properties.style, Style::Normal);
-            let fallback_weights: SmallVec<[Weight; 4]> = properties
-                .fallback_chain
-                .iter()
-                .map(|(_, family_name)| {
-                    self.fallback_weight(family_name, properties.weight, italic)
-                })
-                .collect();
-            let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
-                .fallback_chain
-                .iter()
-                .zip(&fallback_weights)
-                .map(|((font_id, family_name), weight)| {
-                    properties.attributes(*font_id, family_name).weight(*weight)
-                })
-                .collect();
-
             let spans = if properties.fallback_chain.is_empty() {
                 let mut spans = SmallVec::<[RunSpan; 4]>::new();
                 spans.push(RunSpan {
@@ -1371,6 +1379,31 @@ impl CosmicTextSystemState {
                     &covers,
                 )
             };
+
+            // Mandara patch 6: ask each fallback family this text reaches
+            // for a weight it has.
+            let italic = !matches!(properties.style, Style::Normal);
+            let fallback_weights: SmallVec<[Weight; 4]> = properties
+                .fallback_chain
+                .iter()
+                .enumerate()
+                .map(|(ix, (_, family_name))| {
+                    let Some(span) = spans.iter().find(|span| span.slot == Some(ix)) else {
+                        return properties.weight;
+                    };
+                    let drawn = &text[span.start..span.end];
+                    let sample = drawn.chars().find(|ch| ch.is_alphabetic()).or_else(|| drawn.chars().next());
+                    self.fallback_weight(family_name, properties.weight, italic, sample.unwrap_or(' '))
+                })
+                .collect();
+            let fallback_attrs: SmallVec<[Attrs<'_>; 4]> = properties
+                .fallback_chain
+                .iter()
+                .zip(&fallback_weights)
+                .map(|((font_id, family_name), weight)| {
+                    properties.attributes(*font_id, family_name).weight(*weight)
+                })
+                .collect();
 
             for span in spans {
                 let attrs = match span.slot {
