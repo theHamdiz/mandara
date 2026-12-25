@@ -507,6 +507,7 @@ fn the_wiki_is_built_without_a_token_and_published_from_main_alone() {
     assert_eq!(job["if"], "github.ref == 'refs/heads/main'");
     let steps = job["steps"].as_sequence().unwrap();
     assert_eq!(steps[0]["with"]["persist-credentials"], false);
+    assert_eq!(steps[0]["with"]["ref"], "main");
     let (publish, before) = steps.split_last().unwrap();
     assert!(before.iter().all(|step| no_token(&step["env"])));
     assert!(before.iter().any(|step| step["run"].as_str().is_some_and(|run| run.starts_with("cargo xtask wiki"))));

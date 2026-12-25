@@ -38,6 +38,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A run repeated later must not bring back older pages.
+          ref: main
           persist-credentials: false
 
       - name: Fetch the wiki
@@ -58,6 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          guides=$(git rev-parse --short=9 HEAD)
           cd "$RUNNER_TEMP/wiki"
           git add --all
           if git diff --cached --quiet; then
@@ -66,5 +69,5 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit --quiet -m "docs: follow the guides at ${GITHUB_SHA::9}"
+          git commit --quiet -m "docs: follow the guides at ${guides}"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --quiet origin HEAD

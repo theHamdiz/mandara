@@ -80,6 +80,14 @@ fn a_link_that_leads_nowhere_and_a_renamed_heading_are_errors() {
 fn anchors_are_githubs() {
     let slugs: Vec<String> = markdown::headings("## Side bars (`[side_bars]`)\n## Look & feel\n## GTK apps, including X\n## Look & feel\n## Studio’s own look\n").into_iter().map(|h| h.slug).collect();
     assert_eq!(slugs, ["side-bars-side_bars", "look--feel", "gtk-apps-including-x", "look--feel-1", "studios-own-look"]);
+    let numbered: Vec<String> = markdown::headings("## Foo\n## Foo-1\n## Foo\n## Foo\n").into_iter().map(|h| h.slug).collect();
+    assert_eq!(numbered, ["foo", "foo-1", "foo-2", "foo-3"], "a number another heading has is passed over");
+}
+
+#[test]
+fn comments_in_code_never_become_headings() {
+    let text = "### Setup\n\n```sh\n# comment\n```\n\n### After\n";
+    assert_eq!(markdown::shift_headings(text, -1), "## Setup\n\n```sh\n# comment\n```\n\n## After\n");
 }
 
 #[test]
@@ -87,11 +95,39 @@ fn only_its_own_pages_are_replaced() {
     let out = tempfile::tempdir().unwrap();
     std::fs::write(out.path().join("Old.md"), format!("{MARK} from x -->\n")).unwrap();
     std::fs::write(out.path().join("Mine.md"), "written by hand\n").unwrap();
-    let files = BTreeMap::from([("New.md".to_owned(), "text\n".to_owned())]);
+    let files = BTreeMap::from([("New.md".to_owned(), format!("{MARK} from x -->\n"))]);
     assert_eq!(write(&files, out.path()).unwrap(), 1);
     assert_eq!(write(&files, out.path()).unwrap(), 0, "nothing changed");
     let names: BTreeSet<String> = std::fs::read_dir(out.path()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(names, ["Mine.md", "New.md"].map(String::from).into());
+}
+
+#[test]
+fn a_page_written_by_hand_is_never_overwritten() {
+    let out = tempfile::tempdir().unwrap();
+    std::fs::write(out.path().join("Install.md"), "written by hand\n").unwrap();
+    std::fs::write(out.path().join(HOME), "Welcome!\n").unwrap();
+    let files = BTreeMap::from([(HOME.to_owned(), format!("{MARK} -->\n")), ("Install.md".to_owned(), format!("{MARK} from x -->\n"))]);
+    let refused = write(&files, out.path()).unwrap_err();
+    assert!(refused.contains("Install.md"), "{refused}");
+    assert_eq!(std::fs::read_to_string(out.path().join("Install.md")).unwrap(), "written by hand\n");
+    assert_eq!(std::fs::read_to_string(out.path().join(HOME)).unwrap(), "Welcome!\n", "nothing is written when one page is refused");
+    // The page that creates the wiki is always saved by hand first.
+    std::fs::remove_file(out.path().join("Install.md")).unwrap();
+    assert_eq!(write(&files, out.path()).unwrap(), 2);
+}
+
+#[test]
+fn a_guide_the_plan_leaves_out_is_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("docs")).unwrap();
+    for name in ["guide.md", "README.md", "picture.png"] {
+        std::fs::write(root.path().join("docs").join(name), "").unwrap();
+    }
+    covers_every_guide(&plan_of(SPLIT), root.path()).unwrap();
+    std::fs::write(root.path().join("docs/new-guide.md"), "").unwrap();
+    let missing = covers_every_guide(&plan_of(SPLIT), root.path()).unwrap_err();
+    assert!(missing.contains("docs/new-guide.md"), "{missing}");
 }
 
 /// Every guide is in the wiki, whole, and every link in it leads somewhere.
@@ -99,11 +135,7 @@ fn only_its_own_pages_are_replaced() {
 fn the_wiki_holds_every_guide_and_every_link_works() {
     let plan = plan().unwrap();
     let files = build(&plan, &crate::root()).unwrap();
-    let whole: BTreeSet<&str> = pages(&plan).flat_map(|p| &p.parts).filter(|p| p.rest).map(|p| p.file.as_str()).collect();
-    for entry in std::fs::read_dir(crate::root().join("docs")).unwrap().flatten() {
-        let name = format!("docs/{}", entry.file_name().to_string_lossy());
-        assert!(!name.ends_with(".md") || name == INDEX || whole.contains(name.as_str()), "{name} is missing from wiki/plan.toml");
-    }
+    covers_every_guide(&plan, &crate::root()).unwrap();
     let mut titles = BTreeSet::new();
     for page in pages(&plan) {
         assert!(titles.insert(page.slug().to_lowercase()), "{} twice", page.title);
