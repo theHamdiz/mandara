@@ -1,0 +1,378 @@
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 0 1 0 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 0 1 0 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 0 1 0 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title second: a=b 100%
+HEADLESS-2 appid two
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title second: a=b 100%
+HEADLESS-2 appid two
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title second: a=b 100%
+HEADLESS-2 appid two
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title second: a=b 100%
+HEADLESS-2 appid two
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 1 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 1 1 0
+HEADLESS-2 layout []=
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 1 1 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 4 0 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 4 0 0
+HEADLESS-2 layout [M]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [M]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 1
+HEADLESS-1 tags 0 1 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 0
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 1
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 0
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 1
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 0
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 0
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [1]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title first window
+HEADLESS-2 appid one
+HEADLESS-2 fullscreen 1
+HEADLESS-2 floating 0
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 3 5 1 0
+HEADLESS-2 layout [M]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 2 5 0 0
+HEADLESS-2 layout [M]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 2 5 0 0
+HEADLESS-2 layout [M]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 0 5 0 0
+HEADLESS-2 layout [M]
+HEADLESS-1 title 
+HEADLESS-1 appid 
+HEADLESS-1 fullscreen 
+HEADLESS-1 floating 
+HEADLESS-1 selmon 0
+HEADLESS-1 tags 0 8 0 0
+HEADLESS-1 layout []=
+HEADLESS-2 title 
+HEADLESS-2 appid 
+HEADLESS-2 fullscreen 
+HEADLESS-2 floating 
+HEADLESS-2 selmon 1
+HEADLESS-2 tags 0 5 0 0
+HEADLESS-2 layout [M]

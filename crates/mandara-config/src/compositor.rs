@@ -2,7 +2,7 @@
 //!
 //! Mandara never rewrites the user's own compositor config. Rules, keybinds
 //! and live border colors go to `~/.config/mandara/generated/{mango.conf,
-//! niri.kdl, hyprland.conf, umbriel.toml, sway.conf, river.conf}`, and the user's main file only
+//! niri.kdl, hyprland.conf, umbriel.toml, sway.conf, scroll.conf, river.conf}`, and the user's main file only
 //! ever gains one include line (installed on request, verified at startup):
 //!
 //! * MangoWM — `source_optional=~/.config/mandara/generated/mango.conf`
@@ -16,16 +16,19 @@
 //!   [`umbriel_add_include`])
 //! * Sway — `include <abs path>/sway.conf` (sway reads its config in order,
 //!   so the line goes at the end; see [`sway_include_line`])
+//! * scroll — `include <abs path>/scroll.conf`, as on Sway, whose config
+//!   language it shares
 //! * River — none: its config is an executable `init` program, which
 //!   Mandara never edits. Mandara's settings are River commands it sends
 //!   over `river-control` when the shell starts and whenever they change
 //!   ([`river_commands`]; `river.conf` keeps a record of them). The one
 //!   line a user adds is the one that starts Mandara from `init`
 //!   ([`river_spawn_line`]).
-//! * KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle — none
+//! * KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl — none
 //!   ([`Target::self_configured`]): their settings stay in Plasma System
 //!   Settings, Aqueous's own TOML files, labwc's `rc.xml`, COSMIC Settings,
-//!   DriftWM's and Jay's `config.toml` and Pinnacle's config program.
+//!   DriftWM's and Jay's `config.toml`, Pinnacle's config program and the
+//!   `config.h` dwl is built with.
 //!
 //! Keybinds that collide with binds already in the user's config are
 //! skipped and reported instead of silently overriding them.
@@ -45,6 +48,8 @@ mod mango_config;
 mod mango_includes;
 mod mango_read;
 mod read_budget;
+mod scroll_probe;
+pub use scroll_probe::has_blur as scroll_has_blur;
 pub(crate) use mango_config::is_toml as mango_toml;
 mod mango_seed;
 pub use mango_seed::seed_user_config as seed_mango_user_config;
@@ -80,10 +85,12 @@ pub enum Target {
     Drift,
     Jay,
     Pinnacle,
+    Scroll,
+    Dwl,
 }
 
 impl Target {
-    pub const ALL: [Target; 13] = [
+    pub const ALL: [Target; 15] = [
         Target::Mango,
         Target::Niri,
         Target::Hyprland,
@@ -97,10 +104,13 @@ impl Target {
         Target::Drift,
         Target::Jay,
         Target::Pinnacle,
+        Target::Scroll,
+        Target::Dwl,
     ];
 
     /// This compositor's column in the `[MangoWM, Niri, Hyprland, Umbriel,
-    /// Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle]` support tables ([`RULE_OPTIONS`], `input::INPUT_OPTIONS`).
+    /// Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle,
+    /// scroll, dwl]` support tables ([`RULE_OPTIONS`], `input::INPUT_OPTIONS`).
     pub const fn index(self) -> usize {
         match self {
             Target::Mango => 0,
@@ -116,7 +126,15 @@ impl Target {
             Target::Drift => 10,
             Target::Jay => 11,
             Target::Pinnacle => 12,
+            Target::Scroll => 13,
+            Target::Dwl => 14,
         }
+    }
+
+    /// Compositors with Sway's config language and IPC: Sway, and scroll,
+    /// a fork of it.
+    pub const fn speaks_sway(self) -> bool {
+        matches!(self, Target::Sway | Target::Scroll)
     }
 
     /// Compositors whose settings stay in their own tools, so Mandara
@@ -125,8 +143,9 @@ impl Target {
     /// document no include directive), labwc (`rc.xml` has no include
     /// Mandara's drop-in could use safely), COSMIC (COSMIC Settings,
     /// stored in its own files under `~/.config/cosmic`), DriftWM and Jay
-    /// (one TOML file each, without includes) and Pinnacle (its config is
-    /// the user's own Rust or Lua program). Mandara drives them over their
+    /// (one TOML file each, without includes), Pinnacle (its config is
+    /// the user's own Rust or Lua program) and dwl (its settings are
+    /// compiled into it from `config.h`). Mandara drives them over their
     /// native protocols only.
     pub const fn self_configured(self) -> bool {
         matches!(
@@ -138,6 +157,7 @@ impl Target {
                 | Target::Drift
                 | Target::Jay
                 | Target::Pinnacle
+                | Target::Dwl
         )
     }
 
@@ -152,6 +172,7 @@ impl Target {
             Target::Drift => Some(DRIFT_SETTINGS),
             Target::Jay => Some(JAY_SETTINGS),
             Target::Pinnacle => Some(PINNACLE_SETTINGS),
+            Target::Dwl => Some(DWL_SETTINGS),
             _ => None,
         }
     }
@@ -173,6 +194,8 @@ impl Target {
             "drift" | "driftwm" => Some(Target::Drift),
             "jay" => Some(Target::Jay),
             "pinnacle" => Some(Target::Pinnacle),
+            "scroll" => Some(Target::Scroll),
+            "dwl" => Some(Target::Dwl),
             _ => None,
         }
     }
@@ -193,6 +216,8 @@ impl Target {
             Target::Drift => "driftwm",
             Target::Jay => "jay",
             Target::Pinnacle => "pinnacle",
+            Target::Scroll => "scroll",
+            Target::Dwl => "dwl",
         }
     }
 
@@ -212,6 +237,8 @@ impl Target {
             Target::Drift => "DriftWM",
             Target::Jay => "Jay",
             Target::Pinnacle => "Pinnacle",
+            Target::Scroll => "scroll",
+            Target::Dwl => "dwl",
         }
     }
 
@@ -242,6 +269,9 @@ impl Target {
             Target::Drift => "driftwm.conf",
             Target::Jay => "jay.conf",
             Target::Pinnacle => "pinnacle.conf",
+            Target::Scroll => "scroll.conf",
+            // Never written: dwl reads no file at all.
+            Target::Dwl => "dwl.conf",
         })
     }
 
@@ -283,6 +313,10 @@ impl Target {
             // How Pinnacle starts the user's config program (`run`), next
             // to that program.
             Target::Pinnacle => config.join("pinnacle/pinnacle.toml"),
+            Target::Scroll => scroll_user_config(config, home),
+            // dwl reads no file: this is the header it is built from, which
+            // has no fixed place. Never opened.
+            Target::Dwl => config.join("dwl/config.h"),
         }
     }
 
@@ -307,7 +341,9 @@ impl Target {
                 "[include.optional]\nfiles = [{}]",
                 toml_str(&self.generated_file().display().to_string())
             ),
-            Target::Sway => sway_include_line(&self.generated_file().display().to_string()),
+            Target::Sway | Target::Scroll => {
+                sway_include_line(&self.generated_file().display().to_string())
+            }
             Target::River => river_spawn_line(&paths::self_exe().display().to_string()),
             Target::KWin
             | Target::Aqueous
@@ -315,7 +351,8 @@ impl Target {
             | Target::Cosmic
             | Target::Drift
             | Target::Jay
-            | Target::Pinnacle => String::new(),
+            | Target::Pinnacle
+            | Target::Dwl => String::new(),
         }
     }
 }
@@ -340,6 +377,9 @@ pub const JAY_SETTINGS: &str = mandara_i18n::tk("Jay settings stay in ~/.config/
 /// [`Target::settings_elsewhere`] for Pinnacle.
 pub const PINNACLE_SETTINGS: &str =
     mandara_i18n::tk("Pinnacle settings stay in your own config program in ~/.config/pinnacle");
+/// [`Target::settings_elsewhere`] for dwl.
+pub const DWL_SETTINGS: &str =
+    mandara_i18n::tk("dwl's settings are part of dwl itself: change config.h and build it again");
 
 /// The line that starts Mandara from River's `init` (which Mandara never
 /// edits: the user adds it; `riverctl spawn` runs it through `/bin/sh -c`).
@@ -426,6 +466,19 @@ pub fn sway_user_config(config_dir: &Path, home: &Path) -> PathBuf {
         .cloned()
         .unwrap_or_else(|| config_dir.join("sway/config"))
 }
+
+/// The config file scroll reads, in its own search order: Sway's, with
+/// `scroll` for `sway`.
+pub fn scroll_user_config(config_dir: &Path, home: &Path) -> PathBuf {
+    let own = config_dir.join("scroll/config");
+    [home.join(".scroll/config"), own.clone(), home.join(".i3/config"), config_dir.join("i3/config")]
+        .into_iter()
+        .find(|path| path.is_file())
+        .unwrap_or(own)
+}
+
+/// The system-wide config scroll falls back to (see [`SWAY_SYSTEM_CONFIG`]).
+pub const SCROLL_SYSTEM_CONFIG: &str = "/etc/scroll/config";
 
 /// The system-wide config sway falls back to. When the user has no config
 /// of their own, `mandara setup` starts theirs as a copy of this one (what
@@ -527,12 +580,17 @@ pub fn installed_version(target: Target) -> Option<(u32, u32)> {
         Target::Jay => "jay",
         // `pinnacle 0.2.2`, then its build details.
         Target::Pinnacle => "pinnacle",
+        // `scroll version 1.13-dev`.
+        Target::Scroll => "scroll",
+        // `dwl v0.9`, on standard error.
+        Target::Dwl => "dwl",
     };
     let slot = &CACHE[target.index()];
     *slot.get_or_init(|| {
         let flag = match target {
             Target::River | Target::Aqueous => "-version",
             Target::Jay => "version",
+            Target::Dwl => "-v",
             _ => "--version",
         };
         let out = std::process::Command::new(program)
@@ -540,7 +598,8 @@ pub fn installed_version(target: Target) -> Option<(u32, u32)> {
             .stdin(std::process::Stdio::null())
             .output()
             .ok()?;
-        parse_version(&String::from_utf8_lossy(&out.stdout))
+        let text = if target == Target::Dwl { &out.stderr } else { &out.stdout };
+        parse_version(&String::from_utf8_lossy(text))
     })
 }
 
@@ -589,69 +648,69 @@ pub struct TagRule {
 /// workspace of the output, like Hyprland's `pin`); Sway's is `sticky` (a
 /// floating window shown on every workspace of its output); River's is a
 /// `tags` rule putting new windows on every tag. Sway and River have no
-/// per-focus opacity, blur or shadows.
+/// per-focus opacity, blur or shadows; scroll is Sway with shadows.
 pub const RULE_OPTIONS: &[(&str, [bool; Target::ALL.len()])] = &[
     (
         "floating",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "global",
         [
             true, false, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "overlay",
         [
             true, false, false, false, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "focused_opacity",
         [
             true, true, true, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "unfocused_opacity",
         [
             true, true, true, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "no_blur",
         [
             true, false, true, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "no_shadow",
         [
             true, true, true, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "confine_pointer",
         [
             true, false, false, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "force_tiled_state",
         [
             true, false, false, false, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
 ];
@@ -1070,53 +1129,43 @@ const MOD_NAMES: &[(&str, [&str; Target::ALL.len()])] = &[
     (
         "super",
         [
-            "SUPER", "Mod", "SUPER", "Super", "Mod4", "Super", "Meta", "Super", "Super", "Super",
-            "Super", "logo", "super",
+            "SUPER", "Mod", "SUPER", "Super", "Mod4", "Super", "Meta", "Super", "Super",
+            "Super", "Super", "logo", "super", "Mod4", "Super",
         ],
     ),
     (
         "ctrl",
         [
             "CTRL", "Ctrl", "CTRL", "Ctrl", "Ctrl", "Control", "Ctrl", "Ctrl", "Ctrl", "Ctrl",
-            "Ctrl", "ctrl", "ctrl",
+            "Ctrl", "ctrl", "ctrl", "Ctrl", "Ctrl",
         ],
     ),
     (
         "alt",
         [
-            "ALT", "Alt", "ALT", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt",
-            "alt", "alt",
+            "ALT", "Alt", "ALT", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "alt",
+            "alt", "Alt", "Alt",
         ],
     ),
     (
         "shift",
         [
             "SHIFT", "Shift", "SHIFT", "Shift", "Shift", "Shift", "Shift", "Shift", "Shift",
-            "Shift", "Shift", "shift", "shift",
+            "Shift", "Shift", "shift", "shift", "Shift", "Shift",
         ],
     ),
     (
         "hyper",
         [
             "HYPER", "Mod3", "MOD3", "", "Mod3", "Mod3", "Hyper", "", "", "", "", "mod3", "",
+            "Mod3", "",
         ],
     ),
     (
         "mod5",
         [
-            "",
-            "ISO_Level3_Shift",
-            "MOD5",
-            "",
-            "Mod5",
-            "Mod5",
-            "Mod5",
-            "",
-            "",
-            "",
-            "",
-            "mod5",
-            "",
+            "", "ISO_Level3_Shift", "MOD5", "", "Mod5", "Mod5", "Mod5", "", "", "", "", "mod5",
+            "", "Mod5", "",
         ],
     ),
 ];
@@ -1428,11 +1477,11 @@ pub fn user_autostarts(target: Target) -> bool {
     if target == Target::KWin {
         return crate::kwin::autostart_installed();
     }
-    // Mandara writes nothing Aqueous, labwc or COSMIC reads, so it starts
+    // Mandara writes nothing Aqueous, labwc, COSMIC or dwl reads, so it starts
     // nothing there (users add it to their own startup settings).
     if matches!(
         target,
-        Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Pinnacle
+        Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Pinnacle | Target::Dwl
     ) {
         return false;
     }
@@ -2838,6 +2887,42 @@ fn sway_exec(cmd: &str) -> Option<String> {
 /// Sway has no rounded corners, blur, shadows, animations, opacity rules or
 /// hot corners: those Studio settings are left out (and locked in Studio).
 pub fn emit_sway(cfg: &ManagedConfig) -> Emitted {
+    emit_sway_family(Target::Sway, cfg, "")
+}
+
+/// `~/.config/mandara/generated/scroll.conf`: Sway's lines, which scroll
+/// takes as they are, with the window looks it adds: rounded corners,
+/// shadows, animations and, where the installed version has it, blur
+/// (checked with `scroll --validate`). Its opacity is a per-window command
+/// like Sway's, and its layer-surface blur fills a surface's whole
+/// rectangle, which would show around Mandara's rounded ones: both are left
+/// alone.
+fn emit_scroll(cfg: &ManagedConfig) -> Emitted {
+    let l = &cfg.config.look;
+    let blur = l.blur.filter(|_| scroll_probe::has_blur());
+    emit_sway_family(Target::Scroll, cfg, &scroll_look(l, blur))
+}
+
+fn scroll_look(l: &CompositorLook, blur: Option<bool>) -> String {
+    let mut look = String::new();
+    if let Some(r) = l.rounding {
+        let _ = writeln!(look, "default_decoration border_radius {r}");
+    }
+    if let Some(on) = l.shadows {
+        let _ = writeln!(look, "default_decoration shadow {on}");
+    }
+    if let Some(on) = blur {
+        let _ = writeln!(look, "default_decoration blur {on}");
+    }
+    if let Some(on) = l.animations {
+        let _ = writeln!(look, "animations enabled {}", if on { "yes" } else { "no" });
+    }
+    look
+}
+
+/// The drop-in of a compositor that [speaks Sway](Target::speaks_sway);
+/// `extra_look` is what it adds to Sway's window look.
+fn emit_sway_family(target: Target, cfg: &ManagedConfig, extra_look: &str) -> Emitted {
     let c = cfg.config;
     let l = &c.look;
     let mut s = String::new();
@@ -2856,6 +2941,7 @@ pub fn emit_sway(cfg: &ManagedConfig) -> Emitted {
         let d = outer as i64 - l.gaps_inner.unwrap_or(SWAY_DEFAULT_GAP) as i64;
         let _ = writeln!(look, "gaps outer {d}");
     }
+    look.push_str(extra_look);
     if !look.is_empty() {
         let _ = write!(s, "\n# Window look (Studio → Compositor)\n{look}");
     }
@@ -2897,6 +2983,9 @@ pub fn emit_sway(cfg: &ManagedConfig) -> Emitted {
         if let Some(g) = r.global {
             commands.push(format!("sticky {}", if g { "enable" } else { "disable" }));
         }
+        if target == Target::Scroll && let Some(none) = r.no_shadow {
+            commands.push(format!("decoration shadow {}", !none));
+        }
         if commands.is_empty() {
             continue;
         }
@@ -2922,11 +3011,11 @@ pub fn emit_sway(cfg: &ManagedConfig) -> Emitted {
         let _ = write!(s, "\n# Window rules\n{rules}");
     }
     s.push_str(&crate::outputs::emit_outputs(
-        Target::Sway,
+        target,
         &c.outputs,
         false,
     ));
-    let (binds, mut skipped) = split_binds(cfg, Target::Sway);
+    let (binds, mut skipped) = split_binds(cfg, target);
     let _ = writeln!(s, "\n# Mandara keybinds");
     for k in binds {
         let combo = k
@@ -2941,7 +3030,7 @@ pub fn emit_sway(cfg: &ManagedConfig) -> Emitted {
             Some(exec) => {
                 let _ = writeln!(s, "bindsym {combo} {exec}");
             }
-            None => skipped.push(format!("{} → `{command}` skipped: sway can't quote a command with both `\"` and `;` or `,`", k.bind.display())),
+            None => skipped.push(format!("{} → `{command}` skipped: {} can't quote a command with both `\"` and `;` or `,`", k.bind.display(), target.id())),
         }
     }
     for note in &skipped {
@@ -3195,6 +3284,7 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
         Target::Hyprland => emit_hyprland(cfg),
         Target::Umbriel => emit_umbriel(cfg),
         Target::Sway => emit_sway(cfg),
+        Target::Scroll => emit_scroll(cfg),
         Target::River => emit_river(cfg),
         Target::KWin => Emitted { text: "# KWin settings remain in Plasma System Settings. Mandara reads native Plasma protocols.\n".into(), skipped: Vec::new() },
         // Aqueous documents no include directive, so no drop-in line could
@@ -3211,6 +3301,8 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
         // program. Neither has a file Mandara could own.
         Target::Jay => Emitted { text: "# Jay settings remain in ~/.config/jay/config.toml. Mandara follows Jay over Wayland and changes only its colours there, once you turn on Jay in App themes.\n".into(), skipped: Vec::new() },
         Target::Pinnacle => Emitted { text: "# Pinnacle settings remain in your config program in ~/.config/pinnacle. Mandara talks to its gRPC socket and writes nothing for it.\n".into(), skipped: Vec::new() },
+        // dwl has no config file: config.h is compiled in.
+        Target::Dwl => Emitted { text: "# dwl settings remain in the config.h it is built from. Mandara follows dwl over Wayland and its status lines and writes nothing for it.\n".into(), skipped: Vec::new() },
     }
 }
 
@@ -3276,10 +3368,11 @@ fn include_load(target: Target, line: &str) -> Option<(String, Load)> {
         | Target::Cosmic
         | Target::Drift
         | Target::Jay
-        | Target::Pinnacle => None,
+        | Target::Pinnacle
+        | Target::Dwl => None,
         // `include <path>`: a shell word (`~`, `$VAR`, globs), expanded by
         // [`included_files`].
-        Target::Sway => line
+        Target::Sway | Target::Scroll => line
             .strip_prefix("include")
             .filter(|r| r.starts_with(char::is_whitespace))
             .map(|r| r.trim().to_string())
@@ -3488,7 +3581,7 @@ pub(crate) fn include_base<'a>(lua: bool, root: &'a Path, file: &'a Path) -> &'a
 }
 
 /// The files `file` (whose contents are `text`) includes, resolved: one per
-/// include line, or, on Sway, every file a shell-word path names (sway
+/// include line, or, on Sway and scroll, every file a shell-word path names (sway
 /// expands `~`, `$VAR` and globs such as `/etc/sway/config.d/*`, and skips
 /// a pattern that matches nothing).
 pub(crate) fn included_files(target: Target, file: &Path, text: &str) -> Vec<PathBuf> {
@@ -3508,7 +3601,7 @@ pub(crate) fn included_files(target: Target, file: &Path, text: &str) -> Vec<Pat
     includes_in(target, text)
         .into_iter()
         .flat_map(|raw| match target {
-            Target::Sway => sway_include_files(file, &raw),
+            Target::Sway | Target::Scroll => sway_include_files(file, &raw),
             _ => vec![resolve_include(file, &raw)],
         })
         .collect()
@@ -3532,7 +3625,7 @@ pub(crate) fn included_files_bounded_in(
     }
     let mut files = Vec::new();
     for (raw, optional, load) in include_specs(target, text) {
-        if target == Target::Sway {
+        if target.speaks_sway() {
             files.extend(sway_include_files_bounded_in(
                 file,
                 &raw,
@@ -3782,7 +3875,7 @@ pub fn existing_chords_checked_in(
             .filter_map(|binding| binding.chord)
             .collect());
     }
-    if target == Target::Sway {
+    if target.speaks_sway() {
         return sway_read::checked_in(root, environment);
     }
     if target == Target::Hyprland {
@@ -3905,7 +3998,7 @@ pub fn chords_by_line(target: Target, text: &str) -> Vec<(usize, String)> {
         Target::Niri => niri_chords(text),
         Target::Hyprland => hyprland_chords(text),
         Target::Umbriel => umbriel_chords(text),
-        Target::Sway => sway_binds(text)
+        Target::Sway | Target::Scroll => sway_binds(text)
             .into_iter()
             .map(|b| (b.line, b.chord))
             .collect(),
@@ -3918,7 +4011,8 @@ pub fn chords_by_line(target: Target, text: &str) -> Vec<(usize, String)> {
         | Target::Labwc
         | Target::Cosmic
         | Target::Drift
-        | Target::Pinnacle => Vec::new(),
+        | Target::Pinnacle
+        | Target::Dwl => Vec::new(),
         // A file that doesn't parse has no binds to show; the doctor says why.
         Target::Jay => crate::keybinds::parse(target, Path::new("config.toml"), text)
             .unwrap_or_default()
@@ -4662,8 +4756,8 @@ fn install_include_text(target: Target, path: &Path) -> Result<Option<String>> {
         );
         anyhow::bail!("{msg}");
     }
-    if target == Target::Sway && !path.exists() {
-        seed_sway_config(path, Path::new(SWAY_SYSTEM_CONFIG))?;
+    if let Some(system) = system_config(target).filter(|_| !path.exists()) {
+        seed_sway_config(path, Path::new(system))?;
     }
     let lock = mandara_theme::templates::WriteLock::new(path)?;
     let original =
@@ -4711,10 +4805,23 @@ fn install_include_text(target: Target, path: &Path) -> Result<Option<String>> {
     Ok(Some(updated))
 }
 
-/// Starts the user's sway config as a copy of [`SWAY_SYSTEM_CONFIG`] when
-/// they have none (`Ok(false)` when they do, or there is nothing to copy).
-pub fn seed_sway_user_config() -> Result<bool> {
-    let (user, system) = (Target::Sway.user_config(), Path::new(SWAY_SYSTEM_CONFIG));
+/// The system-wide config Sway or scroll runs with while a person has none.
+fn system_config(target: Target) -> Option<&'static str> {
+    match target {
+        Target::Sway => Some(SWAY_SYSTEM_CONFIG),
+        Target::Scroll => Some(SCROLL_SYSTEM_CONFIG),
+        _ => None,
+    }
+}
+
+/// Starts the user's Sway or scroll config as a copy of the system-wide one
+/// ([`SWAY_SYSTEM_CONFIG`], [`SCROLL_SYSTEM_CONFIG`]) when they have none
+/// (`Ok(false)` when they do, or there is nothing to copy).
+pub fn seed_sway_user_config(target: Target) -> Result<bool> {
+    let Some(system) = system_config(target).map(Path::new) else {
+        return Ok(false);
+    };
+    let user = target.user_config();
     if user.exists() || !system.is_file() {
         return Ok(false);
     }
@@ -4727,7 +4834,7 @@ pub fn seed_sway_user_config() -> Result<bool> {
 fn seed_sway_config(path: &Path, system: &Path) -> Result<()> {
     let text = std::fs::read_to_string(system).with_context(|| {
         format!(
-            "no sway config at {} and no {} to start one from",
+            "no config at {} and no {} to start one from",
             path.display(),
             system.display()
         )
@@ -7321,6 +7428,107 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         }
     }
 
+    /// scroll's drop-in is Sway's, with the window looks scroll adds.
+    #[test]
+    fn scroll_takes_sways_lines_and_adds_its_own() {
+        let mut cfg = sway_full_config();
+        cfg.window_rules.push(WindowRule {
+            app_id: Some("^mpv$".into()),
+            floating: Some(true),
+            no_shadow: Some(true),
+            ..Default::default()
+        });
+        // Whether blur is written depends on the installed scroll.
+        cfg.look.blur = None;
+        let m = managed(&cfg, &[]);
+        let (sway, scroll) = (emit(Target::Sway, &m), emit(Target::Scroll, &m));
+        let (theirs, own): (Vec<&str>, Vec<&str>) = scroll
+            .text
+            .lines()
+            .partition(|l| !l.starts_with("default_decoration ") && !l.starts_with("animations "));
+        assert_eq!(own, ["default_decoration border_radius 9", "default_decoration shadow true", "animations enabled no"]);
+        let theirs = theirs.join("\n") + "\n";
+        assert!(theirs.contains("for_window [app_id=\"^mpv$\"] floating enable, decoration shadow false\n"));
+        assert_eq!(theirs.replace(", decoration shadow false", "").replace("scroll can't quote", "sway can't quote"), sway.text);
+        assert_eq!(scroll.skipped.len(), sway.skipped.len());
+
+        let look = |on| CompositorLook { blur: Some(on), animations: Some(on), ..Default::default() };
+        assert_eq!(scroll_look(&look(true), Some(true)), "default_decoration blur true\nanimations enabled yes\n");
+        assert_eq!(scroll_look(&look(false), None), "animations enabled no\n", "a scroll without blur isn't told about it");
+        // Nothing chosen, nothing written.
+        assert_eq!(emit(Target::Scroll, &managed(&CompositorConfig::default(), &[])).text, emit(Target::Sway, &managed(&CompositorConfig::default(), &[])).text);
+        assert_eq!(Target::Scroll.include_line().rsplit('/').next(), Some("scroll.conf"));
+    }
+
+    /// Every line, through the include line and scroll's own checker, when
+    /// scroll is installed.
+    #[test]
+    fn scroll_itself_accepts_the_drop_in() {
+        let mut cfg = sway_full_config();
+        cfg.window_rules.push(WindowRule {
+            app_id: Some("^mpv$".into()),
+            no_shadow: Some(false),
+            ..Default::default()
+        });
+        let existing = parse_chords(Target::Scroll, SWAY_USER);
+        let existing: Vec<&str> = existing.iter().map(String::as_str).collect();
+        let user = SWAY_USER.replace("swaynag", "scrollnag");
+        for (blur, animations) in [(true, true), (false, false)] {
+            (cfg.look.blur, cfg.look.animations) = (Some(blur), Some(animations));
+            let text = emit(Target::Scroll, &managed(&cfg, &existing)).text;
+            let Some(problems) = family_check(Target::Scroll, &user, &text) else {
+                eprintln!("scroll isn't installed: its checker was skipped");
+                return;
+            };
+            assert!(problems.is_empty(), "{problems:#?}\n{text}");
+            assert_eq!(text.contains("default_decoration blur"), scroll_has_blur());
+        }
+        // The checker does refuse what scroll doesn't know.
+        assert!(!family_check(Target::Scroll, "", "frobnicate on\n").unwrap().is_empty());
+        // The config scroll ships: its shortcuts are read, and Mandara's
+        // drop-in fits on top of it.
+        if let Ok(text) = std::fs::read_to_string(SCROLL_SYSTEM_CONFIG) {
+            let chords = parse_chords(Target::Scroll, &text);
+            assert!(chords.len() > 50 && chords.iter().any(|c| c == "super+return"), "{chords:?}");
+            let chords: Vec<&str> = chords.iter().map(String::as_str).collect();
+            let drop_in = emit(Target::Scroll, &managed(&CompositorConfig::default(), &chords)).text;
+            assert_eq!(family_check(Target::Scroll, &text, &drop_in).unwrap(), Vec::<String>::new());
+        }
+        eprintln!("scroll accepted every line (blur: {})", scroll_has_blur());
+    }
+
+    #[test]
+    fn scroll_finds_its_config_like_sway() {
+        let home = tempfile::tempdir().unwrap();
+        let config = home.path().join(".config");
+        let own = config.join("scroll/config");
+        let found = || Target::Scroll.user_config_in(&config, home.path());
+        let make = |path: &Path| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        assert_eq!(found(), own, "where a new one goes");
+        make(&config.join("sway/config"));
+        assert_eq!(found(), own, "Sway's own config isn't scroll's");
+        make(&config.join("i3/config"));
+        assert_eq!(found(), config.join("i3/config"));
+        make(&own);
+        assert_eq!(found(), own);
+        make(&home.path().join(".scroll/config"));
+        assert_eq!(found(), home.path().join(".scroll/config"));
+    }
+
+    #[test]
+    fn dwl_has_nothing_to_write() {
+        assert!(Target::Dwl.self_configured() && Target::Dwl.settings_elsewhere().is_some());
+        assert_eq!(Target::Dwl.include_line(), "");
+        let cfg = sway_full_config();
+        let text = emit(Target::Dwl, &managed(&cfg, &[])).text;
+        assert!(text.lines().all(|l| l.starts_with('#')), "{text}");
+        assert!(RULE_OPTIONS.iter().all(|(_, s)| !s[Target::Dwl.index()]));
+        assert!(!user_autostarts(Target::Dwl));
+    }
+
     #[test]
     fn sway_include_lines_and_files() {
         assert_eq!(
@@ -7488,6 +7696,11 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
     /// every problem it reports, or `None` when sway isn't installed (CI's
     /// `compositor-checkers` job installs it).
     fn sway_check(user: &str, generated: &str) -> Option<Vec<String>> {
+        family_check(Target::Sway, user, generated)
+    }
+
+    /// [`sway_check`] with Sway's or scroll's checker.
+    fn family_check(target: Target, user: &str, generated: &str) -> Option<Vec<String>> {
         let dir = tempfile::tempdir().unwrap();
         let dropin = dir.path().join("generated/sway.conf");
         std::fs::create_dir_all(dropin.parent().unwrap()).unwrap();
@@ -7505,7 +7718,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             home: Some(dir.path().to_path_buf()),
             ..Default::default()
         };
-        let report = crate::doctor::check_with(Target::Sway, &root, &env);
+        let report = crate::doctor::check_with(target, &root, &env);
         if report.status == crate::doctor::CheckerStatus::NotInstalled {
             return None;
         }

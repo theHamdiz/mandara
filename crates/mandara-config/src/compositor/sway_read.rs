@@ -94,7 +94,7 @@ impl Reader<'_> {
 
     fn read_file(&mut self, file: &Path, main: bool) -> Result<()> {
         let key = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-        if file == Target::Sway.generated_file() || is_generated(file) || is_generated(&key) {
+        if file == Target::Sway.generated_file() || file == Target::Scroll.generated_file() || is_generated(file) || is_generated(&key) {
             if let Some(sources) = &mut self.sources
                 && !sources.generated.iter().any(|path| path == file)
             {

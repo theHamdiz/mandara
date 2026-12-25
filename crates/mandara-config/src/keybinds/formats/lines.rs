@@ -49,7 +49,7 @@ impl ShortcutFormat for Lines {
         let mut sway_block = None;
         let resolved = match self.0 {
             Target::River | Target::Hyprland => Vec::new(),
-            Target::Sway => crate::compositor::sway_binds_checked(source)?
+            Target::Sway | Target::Scroll => crate::compositor::sway_binds_checked(source)?
                 .into_iter()
                 .map(|bind| (bind.line, bind.chord))
                 .collect(),
@@ -63,7 +63,7 @@ impl ShortcutFormat for Lines {
         let mut resolved = resolved.into_iter().peekable();
         let continuation = match self.0 {
             Target::Hyprland => crate::keybinds::logical_lines::Continuation::Hyprland,
-            Target::Sway => crate::keybinds::logical_lines::Continuation::Sway,
+            Target::Sway | Target::Scroll => crate::keybinds::logical_lines::Continuation::Sway,
             _ => crate::keybinds::logical_lines::Continuation::None,
         };
         for logical in crate::keybinds::logical_lines::LogicalLines::new(source, continuation) {
@@ -77,7 +77,7 @@ impl ShortcutFormat for Lines {
             if text.starts_with('#') || text.is_empty() {
                 continue;
             }
-            let next_brace = self.0 == Target::Sway
+            let next_brace = self.0.speaks_sway()
                 && crate::keybinds::logical_lines::followed_by_brace(source, logical.end);
             let origin = offset + start;
             let mut binding = match self.0 {
@@ -103,7 +103,7 @@ impl ShortcutFormat for Lines {
                         None
                     }
                 }
-                Target::Sway => {
+                Target::Sway | Target::Scroll => {
                     if text.starts_with("mode ") && (text.ends_with('{') || next_brace) {
                         scope = text[5..]
                             .trim_end_matches('{')

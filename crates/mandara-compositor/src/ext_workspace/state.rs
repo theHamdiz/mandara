@@ -158,6 +158,8 @@ pub struct State {
     pub by_name: bool,
     /// Every window with its workspace, where the compositor tells.
     pub placed: Option<Vec<Placed>>,
+    /// dwl's tags and focused windows, on dwl.
+    pub dwl: Option<crate::dwl::View>,
     serial: u64,
 }
 
@@ -280,6 +282,53 @@ impl State {
         false
     }
 
+    /// Takes over dwl's report; whether anything changed. With `focus`, the
+    /// window list doesn't say which window is focused or where one is, and
+    /// the windows dwl names as focused are found by app id and title.
+    pub fn set_dwl(&mut self, view: crate::dwl::View, focus: bool) -> bool {
+        let mut changed = self.dwl.as_ref() != Some(&view);
+        if focus {
+            let mut placed: Vec<(u32, u32, bool, bool)> = Vec::new();
+            for (name, o) in view.focused_windows() {
+                let Some(output) = self.output_named(name) else { continue };
+                let free = |id: &u32| placed.iter().all(|(taken, ..)| taken != id);
+                let named = || self.windows.iter().filter(|(id, w)| free(id) && w.app_id == o.app_id);
+                // Two windows that look the same: the one already there stays.
+                let same = || named().filter(|(_, w)| w.title == o.title);
+                let found = same().find(|(_, w)| w.outputs == [output]).or_else(|| same().next()).map(|(id, _)| *id);
+                // A title still on its way: the app's only window is it.
+                let found = found.or_else(|| {
+                    let mut all = named().map(|(id, _)| *id);
+                    all.next().filter(|_| all.next().is_none())
+                });
+                placed.extend(found.map(|id| (id, output, o.selected, o.fullscreen)));
+            }
+            for (id, w) in &mut self.windows {
+                let at = placed.iter().find(|(window, ..)| window == id);
+                let outputs: Vec<u32> = at.map(|(_, output, ..)| vec![*output]).unwrap_or_default();
+                let activated = at.is_some_and(|(_, _, selected, _)| *selected);
+                let fullscreen = at.is_some_and(|(.., fullscreen)| *fullscreen);
+                if w.outputs != outputs || w.activated != activated || w.fullscreen != fullscreen {
+                    (w.outputs, w.activated, w.fullscreen) = (outputs, activated, fullscreen);
+                    changed = true;
+                }
+            }
+        }
+        self.dwl = Some(view);
+        changed
+    }
+
+    /// What dwl says about the focused window of the output it is on.
+    fn dwl_window(&self, w: &Window) -> Option<&crate::dwl::Output> {
+        let dwl = self.dwl.as_ref()?;
+        w.outputs.iter().filter_map(|o| dwl.outputs.get(self.output_name(*o))).find(|o| o.app_id == w.app_id && o.title == w.title)
+    }
+
+    /// Whether dwl has `window` as the focused one of its output.
+    pub fn focused_on_its_output(&self, window: &Window) -> bool {
+        self.dwl_window(window).is_some()
+    }
+
     fn pending_workspace(&mut self, workspace: u32) -> &mut Workspace {
         self.pending.workspaces.entry(workspace).or_default()
     }
@@ -331,6 +380,9 @@ impl State {
 
     /// The focused window's output, else the first named output.
     pub fn focused_output(&self) -> Option<u32> {
+        if let Some((name, _)) = self.dwl.as_ref().and_then(crate::dwl::View::selected) {
+            return self.output_named(name);
+        }
         let placed = self.placed.iter().flatten().find(|w| w.focused).and_then(|w| self.output_named(&w.output));
         if placed.is_some() {
             return placed;
@@ -360,6 +412,9 @@ impl State {
     }
 
     pub fn navigation(&self) -> Vec<(String, NavigationModel)> {
+        if let Some(dwl) = &self.dwl {
+            return self.named_outputs().into_iter().map(|(_, o)| (o.name.clone(), dwl.navigation(&o.name))).collect();
+        }
         self.named_outputs()
             .into_iter()
             .map(|(output, o)| {
@@ -388,17 +443,18 @@ impl State {
             .iter()
             .filter_map(|ws| output.and_then(|o| self.number_on(o, *ws)).or_else(|| self.outputs.keys().find_map(|o| self.number_on(*o, *ws))))
             .collect();
+        let dwl = self.dwl_window(w);
         ClientInfo {
             id: u64::from(id),
             title: w.title.clone(),
             app_id: w.app_id.clone(),
             monitor: output.map(|o| self.output_name(o).to_string()).unwrap_or_default(),
-            tags,
+            tags: dwl.map_or(tags, crate::dwl::Output::window_tags),
             focused: w.activated,
-            floating: false,
+            floating: dwl.is_some_and(|o| o.floating),
             fullscreen: w.fullscreen,
             minimized: w.minimized,
-            geometry: w.geometry,
+            geometry: w.geometry.or_else(|| dwl.and_then(|o| o.geometry)),
             ..Default::default()
         }
     }
@@ -431,11 +487,26 @@ impl State {
         if let Some(placed) = &self.placed {
             return placed.iter().find(|w| w.focused).map(|w| self.placed_client(w));
         }
-        self.windows.iter().find(|(_, w)| w.activated).map(|(id, w)| self.client(*id, w))
+        let listed = self.windows.iter().find(|(_, w)| w.activated).map(|(id, w)| self.client(*id, w));
+        // A dwl without a window list still names its focused window.
+        listed.or_else(|| {
+            let (monitor, o) = self.dwl.as_ref()?.focused_windows().next().filter(|(_, o)| o.selected)?;
+            Some(ClientInfo {
+                title: o.title.clone(),
+                app_id: o.app_id.clone(),
+                monitor: monitor.to_string(),
+                tags: o.window_tags(),
+                focused: true,
+                floating: o.floating,
+                fullscreen: o.fullscreen,
+                geometry: o.geometry,
+                ..Default::default()
+            })
+        })
     }
 
     pub fn monitors(&self) -> Vec<MonitorInfo> {
-        let focused = if self.placed.iter().flatten().any(|w| w.focused) { self.focused_output() } else { self.windows.values().find(|w| w.activated).and_then(|w| w.outputs.first().copied()) };
+        let focused = if self.dwl.is_some() || self.placed.iter().flatten().any(|w| w.focused) { self.focused_output() } else { self.windows.values().find(|w| w.activated).and_then(|w| w.outputs.first().copied()) };
         self.named_outputs()
             .into_iter()
             .filter(|(_, o)| o.width > 0 && o.height > 0)

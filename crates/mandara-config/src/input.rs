@@ -242,217 +242,217 @@ pub const INPUT_OPTIONS: &[(&str, [bool; crate::compositor::Target::ALL.len()])]
         "keyboard.layouts",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "keyboard.repeat",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "keyboard.numlock",
         [
             true, true, true, true, true, false, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "keyboard.per_window_layout",
         [
             false, true, false, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "mouse.accel_profile",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "mouse.speed",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "mouse.natural_scroll",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "mouse.left_handed",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "mouse.scroll_method",
         [
             true, true, true, false, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "mouse.scroll_factor",
         [
             true, true, true, false, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "mouse.middle_emulation",
         [
             true, true, false, false, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.accel_profile",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.speed",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.natural_scroll",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.left_handed",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.scroll_method",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.scroll_factor",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.middle_emulation",
         [
             true, true, true, false, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.tap_to_click",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.tap_and_drag",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.drag_lock",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.disable_while_typing",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.click_method",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "touchpad.disable_with_mouse",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "cursor.theme",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "cursor.size",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "cursor.hide_when_typing",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "cursor.hide_after_secs",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
     (
         "cursor.no_hardware_cursors",
         [
             false, false, true, true, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "cursor.hide_on_touch",
         [
             false, false, true, false, false, false, false, false, false, false, false,
-            false, false,
+            false, false, false, false,
         ],
     ),
     (
         "focus_follows_mouse",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false,
+            false, false, true, false,
         ],
     ),
 ];
@@ -2690,23 +2690,27 @@ mod dropin_tests {
             );
             river_all.extend(super::river_commands(&input));
         }
-        // Sway's own checker over every case at once (later lines win).
+        // Sway's and scroll's own checkers over every case at once (later
+        // lines win).
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config");
         std::fs::write(&path, &sway_all).unwrap();
-        let report = crate::doctor::check_with(
-            crate::compositor::Target::Sway,
-            &path,
-            &crate::doctor::CheckEnv {
-                home: Some(dir.path().to_path_buf()),
-                ..Default::default()
-            },
-        );
-        if report.status != crate::doctor::CheckerStatus::NotInstalled {
-            assert!(
-                report.is_clean(),
-                "sway --validate rejected an input option:\n{report:#?}\n{sway_all}"
+        for target in [crate::compositor::Target::Sway, crate::compositor::Target::Scroll] {
+            let report = crate::doctor::check_with(
+                target,
+                &path,
+                &crate::doctor::CheckEnv {
+                    home: Some(dir.path().to_path_buf()),
+                    ..Default::default()
+                },
             );
+            if report.status != crate::doctor::CheckerStatus::NotInstalled {
+                assert!(
+                    report.is_clean(),
+                    "{} --validate rejected an input option:\n{report:#?}\n{sway_all}",
+                    target.id()
+                );
+            }
         }
         // River itself, over every case (it has no config checker: each
         // command goes to a headless River through riverctl).

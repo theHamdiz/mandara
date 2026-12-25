@@ -121,6 +121,7 @@ pub(super) fn inspect(
             Target::Mango => ["/etc/mango/config.conf", "/etc/mango/config.toml"].as_slice(),
             Target::Niri => ["/etc/niri/config.kdl"].as_slice(),
             Target::Sway => [mandara_config::compositor::SWAY_SYSTEM_CONFIG].as_slice(),
+            Target::Scroll => [mandara_config::compositor::SCROLL_SYSTEM_CONFIG].as_slice(),
             _ => &[],
         };
         system

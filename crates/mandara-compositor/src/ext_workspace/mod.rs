@@ -1,13 +1,15 @@
 //! labwc, COSMIC and Jay: the standard `ext-workspace-v1` Wayland protocol.
+//! And dwl, whose windows and outputs are read the same way and whose tags
+//! have a source of their own ([`crate::dwl`]).
 //!
-//! None of them has an IPC socket. They publish their workspaces
+//! None of them has an IPC socket. The first three publish their workspaces
 //! with `ext_workspace_manager_v1` (labwc since 0.8.3: one group on every
 //! output; cosmic-comp: a group per output, or one for all when workspaces
 //! span displays; Jay: a group per output, to programs its config allows),
-//! so one driver serves all three:
+//! so one driver serves them all:
 //!
 //! * one owned thread (`labwc-workspaces`, `cosmic-workspaces`,
-//!   `jay-workspaces`) holds one
+//!   `jay-workspaces`, `dwl-tags`) holds one
 //!   Wayland connection and the [`state::State`] of every group, workspace,
 //!   output and window, installed atomically on the manager's `done`; a
 //!   copy is published to queries after each completed batch, and only
@@ -27,7 +29,7 @@
 //!   number that isn't there creates it.
 //!
 //! All keep their settings in their own files and apps (labwc's rc.xml,
-//! COSMIC Settings, Jay's config.toml): Mandara writes no drop-in for any
+//! COSMIC Settings, Jay's config.toml, dwl's config.h): Mandara writes no drop-in for any
 //! ([`mandara_config::compositor::Target::self_configured`]).
 
 pub mod cosmic;
@@ -43,6 +45,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 
 use crate::backend::CompositorBackend;
+use crate::dwl::{self, ipc::Ask};
 use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel};
 pub use session::{Options, Session};
 use state::{Diff, Request, State};
@@ -63,6 +66,11 @@ enum Job {
     /// A window (the focused one for `None`) to workspace `number` of its
     /// output.
     Move { client: Option<u64>, number: u32 },
+    /// dwl: change what output `monitor` (the selected one when empty)
+    /// shows.
+    Ask { monitor: String, ask: Ask },
+    /// dwl: change the tags of a window (the focused one for `None`).
+    Retag { client: Option<u64>, ask: Ask },
     /// A new subscriber: send it everything once.
     Resend,
 }
@@ -77,6 +85,9 @@ struct Live {
     /// The compositor shows this program its workspaces and windows.
     has_workspaces: bool,
     has_windows: bool,
+    /// dwl reports its tags, and takes requests.
+    has_dwl: bool,
+    can_ask_dwl: bool,
     /// Connection attempts that failed, so a first query stops waiting.
     failures: u32,
 }
@@ -110,14 +121,14 @@ pub struct ExtWorkspaceDriver {
 }
 
 impl ExtWorkspaceDriver {
-    /// A driver for labwc, COSMIC or Jay. Construction runs on the UI thread and
+    /// A driver for labwc, COSMIC, Jay or dwl. Construction runs on the UI thread and
     /// never connects: the thread starts on first use.
     pub fn from_env(kind: CompositorKind) -> Option<Self> {
         Self::for_display(kind, std::env::var_os("WAYLAND_DISPLAY").as_deref())
     }
 
     fn for_display(kind: CompositorKind, display: Option<&std::ffi::OsStr>) -> Option<Self> {
-        if !matches!(kind, CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay) {
+        if !matches!(kind, CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay | CompositorKind::Dwl) {
             return None;
         }
         display.filter(|d| !d.is_empty())?;
@@ -129,6 +140,7 @@ impl ExtWorkspaceDriver {
         match self.kind {
             CompositorKind::Cosmic => "cosmic-workspaces",
             CompositorKind::Jay => "jay-workspaces",
+            CompositorKind::Dwl => "dwl-tags",
             _ => "labwc-workspaces",
         }
     }
@@ -152,11 +164,27 @@ impl ExtWorkspaceDriver {
         let (jobs, rx) = std::sync::mpsc::sync_channel(COMMAND_QUEUE);
         let (wake_rx, wake) = std::io::pipe().context("ext-workspace: wake pipe")?;
         let shared = self.shared.clone();
-        let options = Options { workspaces: true, jay: self.kind == CompositorKind::Jay };
+        let dwl = self.kind == CompositorKind::Dwl;
+        let options = Options { workspaces: !dwl, jay: self.kind == CompositorKind::Jay, dwl };
         std::thread::Builder::new().name(self.thread_name().into()).spawn(move || run(&shared, options, &rx, &wake_rx)).context("ext-workspace: starting its thread")?;
         jobs.try_send(job).map_err(|_| anyhow!("ext-workspace: the thread stopped"))?;
         *control = Some(Control { jobs, wake });
         Ok(started)
+    }
+
+    fn is_dwl(&self) -> bool {
+        self.kind == CompositorKind::Dwl
+    }
+
+    /// Queues a request to dwl, refused at once where dwl is known not to
+    /// take any.
+    fn ask(&self, job: Job) -> Result<()> {
+        let live = self.shared.live();
+        if live.ready && !live.can_ask_dwl {
+            bail!("{}", mandara_i18n::t(dwl::NEEDS_PATCH));
+        }
+        drop(live);
+        self.submit(job).map(drop)
     }
 
     /// `f` over the published state. The call that starts the thread (the
@@ -231,8 +259,11 @@ fn pause(wake: &std::io::PipeReader, delay: Duration) -> bool {
 /// One connection, until it breaks (`Err`) or the driver is gone (`Ok`).
 fn serve(shared: &Shared, options: Options, jobs: &Receiver<Job>, wake: &std::io::PipeReader, delay: &mut Duration) -> Result<()> {
     let mut session = Session::open(options)?;
-    if !session.has_workspaces() {
+    if options.workspaces && !session.has_workspaces() {
         tracing::warn!("ext-workspace: the compositor offers no ext_workspace_manager_v1; the bar shows no workspaces");
+    }
+    if options.dwl && !session.has_dwl() {
+        tracing::warn!("dwl: no ipc patch, and Mandara wasn't started with dwl -s; the bar shows no tags");
     }
     *delay = crate::RECONNECT_DELAY;
     let mut diff = Diff::default();
@@ -248,6 +279,8 @@ fn serve(shared: &Shared, options: Options, jobs: &Receiver<Job>, wake: &std::io
                     session.execute(&r)
                 }),
                 Job::Move { client, number } => session.state().plan_move(client, number).and_then(|r| session.execute(&[r])),
+                Job::Ask { monitor, ask } => session.ask_dwl(&monitor, ask),
+                Job::Retag { client, ask } => session.retag_dwl(client, ask),
                 Job::Resend => {
                     diff = Diff::default();
                     publish = true;
@@ -271,6 +304,8 @@ fn serve(shared: &Shared, options: Options, jobs: &Receiver<Job>, wake: &std::io
                 live.can_move = session.can_move_windows();
                 live.has_workspaces = session.has_workspaces();
                 live.has_windows = session.has_windows();
+                live.has_dwl = session.has_dwl();
+                live.can_ask_dwl = session.can_ask_dwl();
                 live.ready = true;
             }
             shared.changed.notify_all();
@@ -309,6 +344,13 @@ impl CompositorBackend for ExtWorkspaceDriver {
 
     fn missing_access(&self) -> Option<&'static str> {
         let live = self.shared.live();
+        if self.is_dwl() {
+            return match (live.ready, live.has_dwl, live.can_ask_dwl) {
+                (true, false, _) => Some(dwl::NO_REPORT),
+                (true, true, false) => Some(dwl::NEEDS_PATCH),
+                _ => None,
+            };
+        }
         (self.kind == CompositorKind::Jay && live.ready && !(live.has_workspaces && live.has_windows)).then_some(JAY_ACCESS)
     }
 
@@ -329,15 +371,24 @@ impl CompositorBackend for ExtWorkspaceDriver {
     }
 
     fn select_primary(&self, monitor: &str, id: u32) -> Result<()> {
+        if self.is_dwl() {
+            return self.ask(Job::Ask { monitor: monitor.to_string(), ask: Ask::View(id) });
+        }
         self.submit(Job::Activate { monitor: monitor.to_string(), number: id }).map(drop)
     }
 
     fn toggle_secondary(&self, monitor: &str, id: u32) -> Result<()> {
+        if self.is_dwl() {
+            return self.ask(Job::Ask { monitor: monitor.to_string(), ask: Ask::ToggleView(id) });
+        }
         // No composite views: a workspace switch.
         self.select_primary(monitor, id)
     }
 
     fn move_client_to(&self, client_id: Option<u64>, id: u32) -> Result<()> {
+        if self.is_dwl() {
+            return self.ask(Job::Retag { client: client_id, ask: Ask::Move(id) });
+        }
         // labwc's and Jay's window protocols can't move a window to a workspace;
         // COSMIC's manager can (version 4).
         let live = self.shared.live();
@@ -349,10 +400,16 @@ impl CompositorBackend for ExtWorkspaceDriver {
     }
 
     fn toggle_client_tag(&self, client_id: Option<u64>, tag: u32) -> Result<()> {
+        if self.is_dwl() {
+            return self.ask(Job::Retag { client: client_id, ask: Ask::ToggleTag(tag) });
+        }
         self.move_client_to(client_id, tag)
     }
 
-    fn cycle_layout(&self, _monitor: &str) -> Result<()> {
+    fn cycle_layout(&self, monitor: &str) -> Result<()> {
+        if self.is_dwl() {
+            return self.ask(Job::Ask { monitor: monitor.to_string(), ask: Ask::NextLayout });
+        }
         bail!("{}", mandara_i18n::t("Not supported by this compositor"))
     }
 
@@ -361,8 +418,8 @@ impl CompositorBackend for ExtWorkspaceDriver {
     }
 
     fn reload_config(&self) -> Result<()> {
-        // Nothing can ask Jay to reload its config.
-        if self.kind == CompositorKind::Jay {
+        // Nothing can ask Jay to reload its config, and dwl's is compiled in.
+        if matches!(self.kind, CompositorKind::Jay | CompositorKind::Dwl) {
             bail!("{}", mandara_i18n::t("Not supported by this compositor"));
         }
         // Mandara writes nothing labwc or COSMIC reads.

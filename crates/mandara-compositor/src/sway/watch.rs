@@ -10,7 +10,7 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
 
-use super::{EVENTS, SwayDriver, SwayState, SwayWorkspace, encode, event, keyboard_layout_name, msg, parse_header, read_message};
+use super::{SwayDriver, SwayState, SwayWorkspace, encode, event, keyboard_layout_name, msg, parse_header, read_message};
 use crate::backend::CompositorBackend;
 use crate::model::CompositorEvent;
 use crate::stream::{Backoff, Burst, Dedup, Inbox, Next, Pending, SkipLog};
@@ -69,6 +69,7 @@ impl Dirty {
                 self.inline.extend(body.get("input").filter(|_| layout_change).and_then(keyboard_layout_name).map(CompositorEvent::KeyboardLayout));
             }
             event::SHUTDOWN => self.shutdown = true,
+            crate::scroll::SCROLLER_EVENT => self.tree |= crate::scroll::changes_layout(payload)?,
             _ => {}
         }
         Ok(())
@@ -102,7 +103,7 @@ pub(super) fn watch(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEv
         match connected(driver, tx, &mut dedup) {
             Ok(true) => return,
             Ok(false) => {}
-            Err(err) => tracing::debug!("sway event stream ended: {err:#}"),
+            Err(err) => tracing::debug!("{} event stream ended: {err:#}", driver.name()),
         }
         if tx.is_closed() {
             return;
@@ -115,11 +116,11 @@ pub(super) fn watch(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEv
 fn connected(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEvent>, dedup: &mut Dedup) -> Result<bool> {
     let mut stream = UnixStream::connect(&driver.socket).with_context(|| format!("connecting {}", driver.socket.display()))?;
     stream.set_read_timeout(Some(crate::REQUEST_TIMEOUT))?;
-    stream.write_all(&encode(msg::SUBSCRIBE, serde_json::to_string(&EVENTS)?.as_bytes()))?;
+    stream.write_all(&encode(msg::SUBSCRIBE, serde_json::to_string(driver.events())?.as_bytes()))?;
     let (kind, body) = read_message(&mut stream)?;
     let reply: Value = serde_json::from_slice(&body)?;
     if kind != msg::SUBSCRIBE || reply.get("success").and_then(Value::as_bool) != Some(true) {
-        bail!("sway: subscription refused: {reply}");
+        bail!("{}: subscription refused: {reply}", driver.name());
     }
     let mut inbox = Inbox::new(stream);
     let mut state = SwayState::default();
@@ -129,6 +130,7 @@ fn connected(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEvent>, d
         return Ok(true);
     }
     let mut skipped = SkipLog::default();
+    let what = if driver.is_scroll() { "scroll event" } else { "sway event" };
     loop {
         let (kind, payload) = match inbox.next(None, take_frame)? {
             Next::Item(frame) => frame,
@@ -137,7 +139,7 @@ fn connected(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEvent>, d
         };
         let mut dirty = Dirty::default();
         if let Err(err) = dirty.note(kind, &payload) {
-            skipped.skip("sway event", &err);
+            skipped.skip(what, &err);
         }
         if dirty.is_empty() {
             continue;
@@ -147,7 +149,7 @@ fn connected(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEvent>, d
             take_frame,
             |(kind, payload)| {
                 if let Err(err) = dirty.note(kind, &payload) {
-                    skipped.skip("sway event", &err);
+                    skipped.skip(what, &err);
                 }
             },
         )?;
@@ -156,7 +158,7 @@ fn connected(driver: &SwayDriver, tx: &async_channel::Sender<CompositorEvent>, d
             return Ok(true);
         }
         if dirty.shutdown {
-            bail!("sway is shutting down");
+            bail!("{} is shutting down", driver.name());
         }
         if !open {
             return Ok(false);
@@ -172,19 +174,19 @@ impl SwayDriver {
         if dirty.outputs {
             match self.get_monitors() {
                 Ok(monitors) => out.push(CompositorEvent::Monitors(monitors)),
-                Err(err) => tracing::debug!("sway outputs: {err:#}"),
+                Err(err) => tracing::debug!("{} outputs: {err:#}", self.name()),
             }
         }
         if dirty.workspaces {
             match self.workspaces() {
                 Ok(fresh) => *workspaces = fresh,
-                Err(err) => tracing::debug!("sway workspaces: {err:#}"),
+                Err(err) => tracing::debug!("{} workspaces: {err:#}", self.name()),
             }
         }
         if dirty.tree || dirty.workspaces {
             match self.tree() {
                 Ok(tree) => out.extend(state.update(workspaces, &tree)),
-                Err(err) => tracing::debug!("sway tree: {err:#}"),
+                Err(err) => tracing::debug!("{} tree: {err:#}", self.name()),
             }
         }
         out.extend(dirty.inline.iter().cloned());

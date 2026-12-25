@@ -38,9 +38,14 @@ const MAX_LAUNCH_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(target_os = "linux")]
 pub fn running(target: Target) -> Result<NativeConfig> {
     let pid = super::display_server_pid();
-    let sway_file = if target == Target::Sway {
+    let sway_file = if target.speaks_sway() {
         let pid = pid.context(t("The running compositor could not be identified safely."))?;
-        crate::sway::SwayDriver::from_env()
+        let driver = if target == Target::Scroll {
+            crate::sway::SwayDriver::scroll_from_env()
+        } else {
+            crate::sway::SwayDriver::from_env()
+        };
+        driver
             .map(|driver| driver.config_file_for(pid))
             .transpose()?
     } else {
@@ -82,7 +87,10 @@ pub fn running(_: Target) -> Result<NativeConfig> {
 
 #[cfg(any(target_os = "linux", test))]
 fn from_arguments(target: Target, arguments: &[OsString], cwd: &Path) -> Result<Option<PathBuf>> {
-    if matches!(target, Target::KWin | Target::Cosmic | Target::Aqueous) {
+    if matches!(
+        target,
+        Target::KWin | Target::Cosmic | Target::Aqueous | Target::Dwl
+    ) {
         return Ok(None);
     }
     let mut file = None;
@@ -189,6 +197,13 @@ mod tests {
         assert_eq!(read(Target::Pinnacle, &["pinnacle", "--session"]), None);
     }
 
+    /// dwl takes no config; what `-s` starts may have flags of its own.
+    #[test]
+    fn dwl_names_no_config() {
+        let words = arguments(&["dwl", "-s", "mandara", "-c", "/other"]);
+        assert_eq!(from_arguments(Target::Dwl, &words, Path::new("/work")).unwrap(), None);
+    }
+
     #[test]
     fn explicit_files_directories_and_relative_paths_follow_native_launch_flags() {
         for target in [
@@ -197,6 +212,7 @@ mod tests {
             Target::Hyprland,
             Target::Umbriel,
             Target::Sway,
+            Target::Scroll,
         ] {
             for flag in [
                 vec!["compositor", "-c", "keys/my.conf"],

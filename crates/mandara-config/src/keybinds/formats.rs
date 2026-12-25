@@ -3,6 +3,7 @@
 pub(crate) mod aqueous;
 pub(crate) mod cosmic;
 pub(crate) mod jay;
+mod dwl;
 mod kwin;
 pub(super) use kwin::shortcut_group as kwin_shortcut_group;
 mod labwc;
@@ -26,6 +27,7 @@ pub(super) fn format(target: Target, file: &Path, source: &str) -> &'static dyn 
         Target::Hyprland => &lines::Lines(Target::Hyprland),
         Target::Umbriel => &toml::Toml(Target::Umbriel),
         Target::Sway => &lines::Lines(Target::Sway),
+        Target::Scroll => &lines::Lines(Target::Scroll),
         Target::River => &lines::Lines(Target::River),
         Target::KWin => &kwin::KWin,
         Target::Aqueous => &toml::Toml(Target::Aqueous),
@@ -34,6 +36,7 @@ pub(super) fn format(target: Target, file: &Path, source: &str) -> &'static dyn 
         Target::Drift => &toml::Toml(Target::Drift),
         Target::Jay => &jay::Jay,
         Target::Pinnacle => &pinnacle::Pinnacle,
+        Target::Dwl => &dwl::Dwl,
     }
 }
 
