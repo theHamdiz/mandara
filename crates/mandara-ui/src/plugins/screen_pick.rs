@@ -12,7 +12,7 @@ use gpui::layer_shell::KeyboardInteractivity;
 use gpui::{
     App, AppContext as _, Bounds, Context, Corners, FocusHandle, FontWeight, Hsla, ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollEvent, Styled, StyledImage as _, Window, canvas, div,
-    fill, img, point, px, size,
+    fill, img, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::t;
@@ -66,6 +66,12 @@ const SWATCH_PX: f32 = 16.0;
 const SWATCH_RADIUS_PX: f32 = 5.0;
 const SWATCH_EDGE_ALPHA: f32 = 0.25;
 const RGB_TEXT_ALPHA: f32 = 0.6;
+/// Narrowest grid whose footer holds the swatch, the hex code and the widest
+/// RGB numbers on one line; below it the numbers go under the code.
+const FOOTER_ONE_LINE_W: f32 = 165.0;
+/// Line heights of the two stacked texts: together inside the footer.
+const FOOTER_HEX_LINE_PX: f32 = 16.0;
+const FOOTER_RGB_LINE_PX: f32 = 13.0;
 /// Region mode: dim alpha outside the selection, selection radius.
 const DIM_ALPHA: f32 = 0.45;
 const SELECTION_RADIUS_PX: f32 = 4.0;
@@ -315,12 +321,24 @@ impl PickView {
                     .row()
                     .items_center()
                     .gap(px(FOOTER_GAP_PX))
-                    .child(div().size(px(SWATCH_PX)).rounded(px(crate::style::radius(SWATCH_RADIUS_PX))).bg(swatch).border_1().border_color(gpui::white().opacity(SWATCH_EDGE_ALPHA)))
-                    .child(div().font_family(mono).font_features(tabular_nums()).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(hex))
-                    .child(div().flex_1())
-                    .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(gpui::white().opacity(RGB_TEXT_ALPHA)).child(rgb_text)),
+                    .child(div().flex_none().size(px(SWATCH_PX)).rounded(px(crate::style::radius(SWATCH_RADIUS_PX))).bg(swatch).border_1().border_color(gpui::white().opacity(SWATCH_EDGE_ALPHA)))
+                    .map(|footer| {
+                        let hex = div().flex_none().whitespace_nowrap().font_family(mono).font_features(tabular_nums()).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(hex);
+                        let rgb = div().flex_none().whitespace_nowrap().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(gpui::white().opacity(RGB_TEXT_ALPHA)).child(rgb_text);
+                        if footer_fits_one_line(cell) {
+                            footer.child(hex).child(rgb.push_end())
+                        } else {
+                            footer.child(div().flex().flex_col().cross_start().child(hex.line_height(px(FOOTER_HEX_LINE_PX))).child(rgb.line_height(px(FOOTER_RGB_LINE_PX))))
+                        }
+                    }),
             )
     }
+}
+
+/// Whether the loupe's footer has room for one line at this cell size. It
+/// goes by the zoom, not by the numbers, so it holds still under the pointer.
+fn footer_fits_one_line(cell: f32) -> bool {
+    cell * LOUPE_CELLS as f32 >= FOOTER_ONE_LINE_W
 }
 
 impl Render for PickView {
@@ -511,6 +529,12 @@ pub fn pick_region(cx: &mut App, done: impl FnOnce(image::RgbaImage, &mut App) +
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_footer_stacks_its_texts_at_the_small_zoom_steps() {
+        assert_eq!(ZOOM_STEPS.map(footer_fits_one_line), [false, false, true, true]);
+        const { assert!(FOOTER_HEX_LINE_PX + FOOTER_RGB_LINE_PX <= LOUPE_FOOTER_H) };
+    }
 
     #[test]
     fn loupe_flips_at_screen_edges() {

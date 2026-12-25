@@ -113,6 +113,10 @@ many more places.
   side their own words start on: an English list keeps its bullets on the left
   in an Arabic interface, and an Arabic one has them on the right in an English
   interface.
+- **The colour picker's loupe shows its colour again.** The swatch beside the
+  hex code was squeezed to a thin line, and the RGB numbers of lighter colours
+  ran out of the card. The swatch has its full size now, and at the smaller zoom
+  steps the numbers sit under the code.
 - **Arabic counts agree with their number.** The number of apps, drives, files
   and databases now reads “تطبيقان”, “3 تطبيقات” and “31 تطبيقًا”.
 - **One wheel step moves a row of chips once.** It went twice as far as it
