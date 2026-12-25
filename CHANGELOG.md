@@ -164,8 +164,6 @@ every text whole, and Arabic reads right in many more places.
 - **Long Arabic texts no longer break inside a word.** The descriptions of
   plugins and of the lock and login screen designs ran out of their cards,
   and other long notes did the same in narrow windows.
-- **A notification's repeat count is readable in dark mode.** The “×2” in a
-  pop-up was black on dark.
 - **Commands stay in one piece.** A command inside a sentence, such as
   `mandara setup --compositor jay`, is no longer split over two rows when it
   fits on one.
@@ -192,6 +190,8 @@ every text whole, and Arabic reads right in many more places.
   search results, shortcuts, open windows, config problems and lines of a log.
   Arabic and Russian use the right form for each number of them, such as
   “إشعاران” and “11 إشعارًا”.
+- **A repeated notification shows how often it came.** Its “×3” was black on
+  dark pop-ups.
 - **“About” in a plugin's settings points back**, to the page it returns to.
 - **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
   plugin.

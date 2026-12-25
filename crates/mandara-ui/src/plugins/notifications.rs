@@ -30,7 +30,6 @@ use super::panel_fx::{
     redraw_in,
 };
 use crate::hub::Domains;
-use super::plugin_lang::digits;
 use super::{domain_view, domain_view_observing, json};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -201,8 +200,8 @@ pub fn ago(ts: i64) -> String {
     let secs = Local::now().timestamp() - ts;
     match secs {
         ..SECS_PER_MIN => t("now").to_string(),
-        SECS_PER_MIN..SECS_PER_HOUR => digits(tf("{n}m", &[("n", &(secs / SECS_PER_MIN))])),
-        SECS_PER_HOUR..SECS_PER_DAY => digits(tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))])),
+        SECS_PER_MIN..SECS_PER_HOUR => tf("{n}m", &[("n", &(secs / SECS_PER_MIN))]),
+        SECS_PER_HOUR..SECS_PER_DAY => tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))]),
         _ => Local.timestamp_opt(ts, 0).single().map(|d| d.format("%d %b").to_string()).unwrap_or_default(),
     }
 }
@@ -537,12 +536,6 @@ pub fn notification_card(n: &Notification, palette: &MandaraPalette, compact: bo
     notification_card_styled(n, palette, &style)
 }
 
-/// A card's glass, with the ink of what names none of its own (the count of
-/// repeats): a pop-up has no panel around it to take one from.
-fn card_surface(palette: &MandaraPalette) -> gpui::Div {
-    panel_fx::glass_card(palette).text_color(palette.on_surface.hsla())
-}
-
 /// One notification card drawn with `style` (toasts use their settings).
 pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, style: &CardStyle) -> AnyElement {
     let id = n.id;
@@ -604,7 +597,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     let has_actions = (style.show_actions || goes_on(n)) && (reply || n.actions.iter().any(|(k, _)| k != "default"));
     let can_open = style.click_action && activation::available(n);
     let target = activation::Source::from(n);
-    let base = card_surface(palette).rounded(z(CARD_RADIUS_PX));
+    let base = panel_fx::glass_card(palette).rounded(z(CARD_RADIUS_PX));
     let base = if critical {
         base.bg(oklab_gradient(ANGLE_DOWN_DEG, palette.urgent_coral.with_alpha(CRITICAL_FILL.0), palette.urgent_coral.with_alpha(CRITICAL_FILL.1)))
     } else {
@@ -641,7 +634,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                         .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(accent.hsla())))
                         .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(n.summary.clone())))
                         .when(n.repeats > 0, |el| {
-                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).child(digits(format!("×{}", n.repeats + 1))))
+                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(format!("×{}", n.repeats + 1)))
                         })
                         .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
@@ -722,7 +715,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
                 .text_size(px(COUNT_TEXT_PX))
                 .font_features(tabular_nums())
                 .text_color(palette.on_surface_variant.hsla())
-                .child(digits(list.len().to_string())),
+                .child(list.len().to_string()),
         )
         .child(div().flex_1())
         .child(
@@ -743,11 +736,6 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
         )
 }
 
-/// The grouped list used by the panel and the sidebar card. Returns the
-/// element and its estimated height.
-/// The grouped list used by the panel and the sidebar card, showing at
-/// most `limit` cards. Returns the element, its estimated height and
-/// whether more cards exist past the limit.
 /// How many notifications there are, in words.
 pub(crate) fn count_label(n: usize) -> String {
     tn("1 notification", "{n} notifications", n, &[("n", &n)])
@@ -758,24 +746,31 @@ pub(crate) fn unread_label(n: usize) -> String {
     tn("1 unread notification", "{n} unread notifications", n, &[("n", &n)])
 }
 
-fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
-    let dnd = state.dnd;
-    let quiet = state.quiet();
-    let accent = readable(palette.primary, palette);
+/// What the list's header says under its title.
+fn subtitle(state: &NotificationsState) -> SharedString {
     let unread = state.unread();
-    let subtitle: SharedString = if dnd && let Some(until) = state.dnd_until {
+    if state.dnd && let Some(until) = state.dnd_until {
         tf("Do not disturb until {time}", &[("time", &Local.timestamp_opt(until, 0).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default())]).into()
-    } else if dnd {
+    } else if state.dnd {
         t("Do not disturb is on").into()
     } else if let Some(reason) = state.auto_dnd.first() {
         auto_reason(*reason).into()
     } else if state.items.is_empty() {
         t("You're all caught up").into()
     } else if unread > 0 {
-        digits(tn("1 unread", "{n} unread", unread, &[("n", &unread)])).into()
+        tn("1 unread", "{n} unread", unread, &[("n", &unread)]).into()
     } else {
-        digits(count_label(state.items.len())).into()
-    };
+        count_label(state.items.len()).into()
+    }
+}
+
+/// The grouped list used by the panel and the sidebar card, showing at
+/// most `limit` cards. Returns the element, its estimated height and
+/// whether more cards exist past the limit.
+fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
+    let dnd = state.dnd;
+    let quiet = state.quiet();
+    let accent = readable(palette.primary, palette);
     let controls = div()
         .row()
         .items_center()
@@ -784,7 +779,7 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
             send(cx, NotificationCommand::SetDnd(!dnd))
         }))
         .when(!state.items.is_empty(), |el| el.child(icon_button("notif-clear", "trash", CLEAR_ALL_PX, palette.on_surface_variant, None, |_, cx| send(cx, NotificationCommand::DismissAll))));
-    let head = header(if quiet { "moon" } else { "bell" }, accent, t("Notifications"), subtitle, palette, Some(controls.into_any_element()));
+    let head = header(if quiet { "moon" } else { "bell" }, accent, t("Notifications"), subtitle(state), palette, Some(controls.into_any_element()));
     let mut h = HEADER_H;
     let mut col = div().flex().flex_col().gap(px(tokens::MD)).child(match p {
         Some(p) => reveal(p, 0, head),
@@ -1262,15 +1257,6 @@ mod tests {
     }
 
     #[test]
-    fn a_card_brings_its_own_ink() {
-        use gpui::Styled as _;
-        for palette in [true, false].map(mandara_theme::engine::default_palette) {
-            let ink = card_surface(&palette).style().text.color;
-            assert_eq!(ink, Some(palette.on_surface.hsla()), "the count of repeats was black on a dark pop-up");
-        }
-    }
-
-    #[test]
     fn vowel_marks_get_their_room() {
         assert_eq!(body_line_px("New message"), BODY_LINE_PX);
         assert_eq!(body_line_px("رسالة جديدة"), BODY_LINE_PX);
@@ -1302,6 +1288,19 @@ mod tests {
         assert_eq!(say(Lang::Ar, 3), ["\u{200f}3 إشعارات", "\u{200f}3 إشعارات غير مقروءة"]);
         assert_eq!(say(Lang::Ar, 11), ["\u{200f}11 إشعارًا", "\u{200f}11 إشعارًا غير مقروء"]);
         assert_eq!(say(Lang::Ru, 22), ["22 уведомления", "22 непрочитанных уведомления"]);
+    }
+
+    /// The bar's badge and the other panels write 0 to 9 in every language.
+    #[test]
+    fn numbers_match_the_rest_of_the_shell_in_arabic() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            let now = Local::now().timestamp();
+            assert_eq!([ago(now - 5 * 60), ago(now - 3 * 3600)], ["\u{200f}5 د", "\u{200f}3 س"]);
+            let mut state = NotificationsState { items: vec![Notification::default(); 11], ..Default::default() };
+            assert_eq!(subtitle(&state), "\u{200f}11 إشعارًا غير مقروء");
+            state.items.iter_mut().for_each(|n| n.read = true);
+            assert_eq!(subtitle(&state), "\u{200f}11 إشعارًا");
+        });
     }
 
     #[test]
