@@ -843,23 +843,33 @@ impl WindowTextSystem {
     }
 
     /// Mandara patch: whether `text` takes at most `max_lines` lines once it
-    /// is shaped and wrapped at `wrap_width`. `cut` is what was left of it by
-    /// the widths of its single characters: a text far longer than that isn't
-    /// even shaped. Asks the cached lines, and leaves nothing in the cache of
-    /// wrapped ones, whose keys don't tell a clamped layout from a whole one.
+    /// is shaped and wrapped at `wrap_width`. One far longer than there is
+    /// room for isn't even shaped. Asks the cached lines, and leaves nothing
+    /// in the cache of wrapped ones, whose keys don't tell a clamped layout
+    /// from a whole one.
     pub fn fits_wrapped(
         &self,
         text: &str,
-        cut: &str,
         font_size: Pixels,
         runs: &[TextRun],
         wrap_width: Pixels,
         max_lines: usize,
     ) -> bool {
-        /// Joined letters take half the width of single ones at the least.
-        const JOINED: usize = 2;
-        if text.trim_end().len() > cut.len() * JOINED {
-            return false;
+        // The least a character takes, in ems: half of what it does in
+        // plain text or less, with marks and joined letters allowed for,
+        // and for an emoji its share of a whole family in one glyph.
+        let mut room = wrap_width / font_size * max_lines as f32;
+        for c in text.trim_end().chars() {
+            room -= match u32::from(c) {
+                0..0x80 => 1. / 4.,
+                0x200B..=0x200F | 0xFE00..=0xFE0F => 0.,
+                0x2E80..0xFB00 => 1. / 2.,
+                0x1F000.. => 1. / 12.,
+                _ => 1. / 6.,
+            };
+            if room < 0. {
+                return false;
+            }
         }
         let mut left = max_lines;
         let mut start = 0;
@@ -874,6 +884,11 @@ impl WindowTextSystem {
                 let within = runs_within(runs, start..start + line.len());
                 self.layout_line(line, font_size, &within, None)
             };
+            // Also what tells for right-to-left lines, whose glyphs don't
+            // come in the order the wrapping below counts on.
+            if layout.width > wrap_width * left as f32 {
+                return false;
+            }
             if layout.width > wrap_width {
                 let rows = 1 + layout
                     .compute_wrap_boundaries(line, wrap_width, Some(left + 1))

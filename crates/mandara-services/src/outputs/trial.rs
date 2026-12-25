@@ -139,8 +139,8 @@ struct Trial {
     monitors: Vec<String>,
     /// Those it shows something on: without one of them it can't be judged.
     needs: BTreeSet<Link>,
-    /// What was asked for, if nobody said that it is on the screens.
-    in_doubt: Option<Vec<OutputConfig>>,
+    /// How the screens were before it, if nobody said that it is on them.
+    in_doubt: Option<Vec<Head>>,
     /// Dropping it wakes the countdown.
     wake: Sender<()>,
 }
@@ -796,11 +796,12 @@ impl<S: Screens> Trials<S> {
             }
         };
         let deadline = self.screens.now() + wait;
+        let (slot, heads) = earlier;
         if let Slot::Trial(trial) = &mut *self.slot.lock() {
             trial.deadline = deadline;
-            trial.in_doubt = in_doubt.then(|| configs.to_vec());
+            // What nobody can see on the screens isn't waited for.
+            trial.in_doubt = (in_doubt && !shows(&heads, configs)).then(|| heads.clone());
         }
-        let (slot, heads) = earlier;
         self.sort_away(slot.before().filter(|_| slot.failed()).unwrap_or_default(), &heads);
         self.note();
         self.screens.spawn(self.countdown(generation, deadline, cancelled));
@@ -835,8 +836,10 @@ impl<S: Screens> Trials<S> {
             Slot::Trial(trial) => (trial.monitors.clone(), trial.in_doubt.clone()),
             _ => return Ok(None),
         };
-        // It is still on its way: nobody has seen it yet.
-        if in_doubt.is_some_and(|asked| !shows(&heads, &asked)) {
+        // It is still on its way: nobody has seen it yet. A compositor may
+        // adjust what it was asked for, so any change will do.
+        let unchanged = |before: Vec<Head>| heads.iter().all(|now| before.iter().find(|head| head.name == now.name).is_none_or(|head| head == now));
+        if in_doubt.is_some_and(unchanged) {
             return Err(mandara_i18n::t("Display controls are busy; try again in a moment").into());
         }
         // All of it stays, also on a monitor that went meanwhile.
@@ -951,9 +954,10 @@ impl<S: Screens> Trials<S> {
 
     /// Whether the trial `generation` can't finish with `connected`: a
     /// monitor it shows something on is gone. With none connected there is
-    /// nothing to restore it on yet.
+    /// nothing to restore it on yet. While another test is being applied it
+    /// may miss one: that test may still be refused.
     fn misses(&self, generation: u64, connected: &BTreeSet<Link>) -> bool {
-        !connected.is_empty() && matches!(&*self.slot.lock(), Slot::Trial(t) if t.generation == generation && !t.needs.is_subset(connected))
+        !connected.is_empty() && matches!(&*self.slot.lock(), Slot::Trial(t) if t.generation != generation || !t.needs.is_subset(connected))
     }
 
     /// The monitors from now on, starting with those connected now.
@@ -1005,7 +1009,10 @@ impl<S: Screens> Trials<S> {
                 Event::Due if wake == due => false,
                 Event::Due => {
                     grace = None;
-                    let gone = move || self.screens.heads().map_or(true, |heads| self.misses(generation, &links(&heads)));
+                    let gone = move || {
+                        let _operation = self.operation.lock();
+                        self.screens.heads().map_or(true, |heads| self.misses(generation, &links(&heads)))
+                    };
                     if !self.screens.unblock(gone).await {
                         continue;
                     }
@@ -1068,6 +1075,9 @@ impl<S: Screens> Trials<S> {
 
     fn restore_those_back(&'static self) -> Result<(), String> {
         let _operation = self.operation.lock();
+        // Another process may have ended meanwhile, and left its way back
+        // where this one notes its own.
+        self.take_over();
         let heads = self.screens.heads()?;
         let back = self.those_back(&heads);
         if !back.is_empty() {

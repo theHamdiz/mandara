@@ -43,7 +43,7 @@ struct Desk {
     unanswered: AtomicUsize,
     /// What these come to, some time.
     landing: Mutex<Option<Vec<Head>>>,
-    /// Runs while the screens change.
+    /// Runs while the screens change, or refuse to.
     meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Where the way back is noted.
     folder: tempfile::TempDir,
@@ -130,6 +130,10 @@ impl Screens for Arc<Process> {
         let refused = take_one(&self.refuse);
         self.tries.lock().push((self.now(), !refused));
         if refused {
+            let meanwhile = self.meanwhile.lock().take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
             return Err("not now".to_string().into());
         }
         let mut heads = before.clone();
@@ -628,10 +632,24 @@ fn a_change_is_kept_only_once_it_is_on_the_screens() {
     rig.test(&[scaled("DP-1", 2.0)]);
     rig.trials.confirm_and_snapshot().unwrap_err();
     assert_eq!(rig.trials.state(), TestState::Counting);
+    // Another monitor that came doesn't show it either.
+    rig.plug(vec![head("DP-1"), head("eDP-1")]);
+    rig.trials.confirm_and_snapshot().unwrap_err();
+    // The compositor made something of its own of it.
+    *rig.desk.landing.lock() = Some(vec![Head { scale: 1.875, x: 10, ..head("DP-1") }]);
     rig.lands();
     assert!(rig.keep());
     rig.pass(WAIT);
-    assert_eq!(rig.on(), is_on("DP-1", 2.0));
+    assert_eq!(rig.on(), is_on("DP-1", 1.875));
+}
+
+#[test]
+fn what_cannot_be_seen_on_the_screens_does_not_keep_anyone_waiting() {
+    let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
+    let rig = Rig::new(vec![screen.clone()], Vec::new());
+    rig.desk.unanswered.store(1, Ordering::SeqCst);
+    rig.test(&[OutputConfig { vrr: Some(VrrMode::On), ..screen.to_config() }]);
+    assert!(rig.keep());
 }
 
 #[test]
@@ -804,6 +822,48 @@ fn waiting_for_a_monitor_keeps_no_other_process_from_testing() {
     studio.quiet();
     assert_eq!(rig.on(), [("eDP-1".to_string(), 2.0), ("DP-1".to_string(), 1.5)]);
     assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn a_monitor_that_is_back_does_not_cost_another_process_its_way_back() {
+    let rig = Rig::new(vec![head("DP-1"), head("DP-2"), head("eDP-1")], Vec::new());
+    rig.test(&[scaled("DP-1", 2.0), scaled("DP-2", 2.0)]);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let mut studio = rig.beside();
+    studio.dies_during(&[scaled("eDP-1", 2.0)]);
+    assert_eq!(rig.on(), is_on("eDP-1", 2.0));
+    rig.plug(vec![Head { scale: 2.0, ..head("eDP-1") }, Head { scale: 2.0, ..head("DP-1") }]);
+    rig.quiet();
+    assert_eq!(rig.on(), [("eDP-1".to_string(), 1.5), ("DP-1".to_string(), 1.5)]);
+}
+
+#[test]
+fn a_refused_test_does_not_hide_that_the_monitor_of_the_first_is_gone() {
+    // It goes before the second test, or while that is being refused.
+    for (before, expected) in [(true, SECOND), (false, LINK_DROP_GRACE)] {
+        let rig: &'static Rig = Box::leak(Box::new(docked(Vec::new())));
+        if before {
+            rig.plug(vec![off("eDP-1")]);
+            rig.pass(LINK_DROP_GRACE - expected);
+        }
+        rig.refuse(1);
+        *rig.desk.meanwhile.lock() = Some(Box::new(move || rig.plug(if before { vec![off("eDP-1"), off("HDMI-1")] } else { vec![off("eDP-1")] })));
+        rig.trials.try_change(&[OutputConfig { enabled: true, ..scaled("eDP-1", 1.0) }], WAIT).unwrap_err();
+        rig.pass(expected - MOMENT);
+        assert_eq!(rig.on(), [], "{before}");
+        rig.pass(MOMENT);
+        assert_eq!(rig.on().len(), 1, "{before}: no screen stays dark");
+    }
+    // Back in time, it stays on trial.
+    let rig: &'static Rig = Box::leak(Box::new(docked(Vec::new())));
+    let here = rig.desk.heads.lock().clone();
+    rig.refuse(1);
+    *rig.desk.meanwhile.lock() = Some(Box::new(|| rig.plug(vec![off("eDP-1")])));
+    rig.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).unwrap_err();
+    rig.plug(here);
+    rig.pass(LINK_DROP_GRACE);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 2.0), TestState::Counting));
 }
 
 #[test]

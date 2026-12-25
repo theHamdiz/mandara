@@ -722,7 +722,7 @@ impl TextLayout {
                         );
                         if cut.0 != text
                             && window.text_system().fits_wrapped(
-                                &text, &cut.0, font_size, &runs, wrap_width, max_lines,
+                                &text, font_size, &runs, wrap_width, max_lines,
                             )
                         {
                             (text.clone(), Cow::Borrowed(&*runs))
@@ -1364,10 +1364,12 @@ mod tests {
     }
 
     /// Mandara patch: letters take half their width once they stand together,
-    /// as joined ones may.
+    /// as joined ones may, and an emoji family (seven characters) is one glyph.
     #[derive(Default)]
     struct Joining {
         shaped: std::sync::atomic::AtomicUsize,
+        /// The last character is at the left.
+        rtl: bool,
     }
 
     impl crate::PlatformTextSystem for Joining {
@@ -1423,9 +1425,13 @@ mod tests {
             if text.chars().count() > 1 {
                 self.shaped
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                layout.width = layout.width / 2.;
+                let joined = if text.contains('\u{200d}') { 7. } else { 2. };
+                layout.width = layout.width / joined;
                 for glyph in layout.runs.iter_mut().flat_map(|run| &mut run.glyphs) {
-                    glyph.position.x = glyph.position.x / 2.;
+                    glyph.position.x = glyph.position.x / joined;
+                    if self.rtl {
+                        glyph.position.x = layout.width - glyph.position.x;
+                    }
                 }
             }
             layout
@@ -1472,6 +1478,10 @@ mod tests {
         };
         for whole in ["one two", "seventeen letters", "one\ntwo", "ten here x\n\n"] {
             assert_eq!(shown(whole).0.trim_end(), whole.trim_end());
+        }
+        // Many bytes to a letter are no reason to cut it.
+        for whole in ["Features\nحروف عربية", "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦"] {
+            assert_eq!(shown(whole).0, whole);
         }
         for cut in ["seventeen letters and then many more", "one\ntwo\nthree"] {
             let (text, rows) = shown(cut);
@@ -1520,12 +1530,28 @@ mod tests {
 
     /// Mandara patch.
     #[test]
+    fn a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs() {
+        let system = std::sync::Arc::new(Joining {
+            rtl: true,
+            ..Default::default()
+        });
+        let text_system = std::sync::Arc::new(crate::TextSystem::new(system));
+        let window = crate::WindowTextSystem::new(text_system);
+        let fits = |text: &str| {
+            window.fits_wrapped(text, crate::px(16.), &[], crate::px(48.), 2)
+        };
+        assert!(fits("حروف عربية"));
+        assert!(!fits("حروف عربية كثيرة جدا"));
+    }
+
+    /// Mandara patch.
+    #[test]
     fn a_text_far_too_long_is_not_shaped_as_a_whole() {
         let system = std::sync::Arc::new(Joining::default());
         let text_system = std::sync::Arc::new(crate::TextSystem::new(system.clone()));
         let window = crate::WindowTextSystem::new(text_system);
         let long = "word ".repeat(200);
-        assert!(!window.fits_wrapped(&long, "word word…", crate::px(16.), &[], crate::px(48.), 2));
+        assert!(!window.fits_wrapped(&long, crate::px(16.), &[], crate::px(48.), 2));
         assert_eq!(system.shaped.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 }
