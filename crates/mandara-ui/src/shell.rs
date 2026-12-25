@@ -2657,6 +2657,7 @@ impl Render for ShellView {
             .hsla();
         // Drop-down panels / side panels carry their own opacity.
         let menu_glass = menu_frost.is_some();
+        mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
         let panel_alpha = ranges::OPACITY.clamp(
             if menu_glass {
                 cfg.panels.menu_opacity.min(cfg.panels.opacity)
