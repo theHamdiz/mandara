@@ -47,6 +47,15 @@ MiB.
 | 4K video wallpaper (its decoder included) | 692 | 332 | 105 | 107 |
 | Studio (its own process included) | 157 | 138 | 102 | 104 |
 
+The steps were measured again that evening on the same work merged with 0.66,
+with the whole program already in the system's cache. Then more of its code
+counts, and the sums read higher: 105 to 112 MiB for a start, 97 to 100
+settled, 108 for the main menu, 103 for the three copied pictures, 125 to 130
+for the wallpaper picker, 174 for the lock screen, 135 for a screenshot, 150
+to 158 for a wallpaper change, 125 to 129 for the Qur'an, Hadith and Jannah
+panels, 345 for a 4K video wallpaper and 150 with Studio open. What Mandara
+allocates itself was the same as in the table.
+
 What still goes past 100 MiB, and why:
 
 - **The program itself.** About 70 MiB of an idle shell is code and
