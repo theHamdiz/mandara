@@ -223,3 +223,13 @@ fn what_dwl_cannot_do_is_refused() {
     assert_eq!(view.output("").unwrap().0, "DP-1", "the selected one");
     assert!(view.output("DP-2").is_err());
 }
+
+/// A display that takes the connection and never says a word.
+#[test]
+fn a_silent_display_offers_nothing_in_time() {
+    let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let conn = wayland_client::Connection::from_socket(ours).unwrap();
+    let began = std::time::Instant::now();
+    assert!(!super::ipc::offered_on(&conn));
+    assert!(began.elapsed() < crate::REQUEST_TIMEOUT * 2);
+}

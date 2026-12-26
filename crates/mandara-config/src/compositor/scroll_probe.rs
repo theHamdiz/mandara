@@ -8,35 +8,43 @@ use std::sync::OnceLock;
 
 static BLUR: OnceLock<bool> = OnceLock::new();
 
-/// Whether the installed scroll can blur behind windows. Asked once per
-/// process, with the doctor's private runtime dir and time limit; `false`
-/// without scroll. Runs a program the first time: keep it off the UI
-/// thread.
+/// Whether the installed scroll can blur behind windows, with the doctor's
+/// private runtime dir and time limit; `false` when it can't be asked. Its
+/// answer is kept for this process; without one the next call asks again.
+/// Runs a program: keep it off the UI thread.
 pub fn has_blur() -> bool {
-    *BLUR.get_or_init(|| accepts("default_decoration blur true\n"))
+    remember(&BLUR, || accepts("default_decoration blur true\n")).unwrap_or_default()
 }
 
-/// [`has_blur`] for the UI thread: `None` until the answer is known, which
-/// the first call asks for in the background.
+/// What [`has_blur`] has learned so far; `None` before it was answered.
 pub fn blur_known() -> Option<bool> {
-    static ASKED: std::sync::Once = std::sync::Once::new();
-    if let Some(known) = BLUR.get() {
-        return Some(*known);
-    }
-    ASKED.call_once(|| {
-        let _ = std::thread::Builder::new().name("scroll-probe".into()).spawn(has_blur);
-    });
-    None
+    BLUR.get().copied()
 }
 
-/// Whether `scroll --validate` accepts `config`.
-fn accepts(config: &str) -> bool {
-    let Ok(dir) = crate::doctor::PrivateDir::new() else { return false };
+fn remember(known: &OnceLock<bool>, ask: impl FnOnce() -> Option<bool>) -> Option<bool> {
+    known.get().copied().or_else(|| ask().map(|answer| *known.get_or_init(|| answer)))
+}
+
+/// Whether `scroll --validate` accepts `config`; `None` when it couldn't be
+/// started or didn't finish.
+fn accepts(config: &str) -> Option<bool> {
+    let dir = crate::doctor::PrivateDir::new().ok()?;
     let file = dir.path().join("config");
-    if std::fs::write(&file, config).is_err() {
-        return false;
-    }
+    std::fs::write(&file, config).ok()?;
     let argv: [OsString; 4] = ["scroll".into(), "--validate".into(), "--config".into(), file.into()];
     crate::doctor::run_isolated(&argv, crate::doctor::SWAY_CHECK_ENV)
-        .is_some_and(|out| out.success && !crate::doctor::sway_has_error(&format!("{}{}", out.stdout, out.stderr)))
+        .map(|out| out.success && !crate::doctor::sway_has_error(&format!("{}{}", out.stdout, out.stderr)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_answer_is_kept() {
+        let known = OnceLock::new();
+        assert_eq!(remember(&known, || None), None, "it timed out");
+        assert_eq!(remember(&known, || Some(true)), Some(true), "asked again");
+        assert_eq!(remember(&known, || unreachable!()), Some(true));
+    }
 }

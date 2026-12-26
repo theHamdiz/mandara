@@ -206,14 +206,20 @@ pub(super) fn section_head(title: impl Into<SharedString>, detail: impl Into<Sha
         .into_any_element()
 }
 
-/// The wallpaper colour under the mock's clock: `tone` covers the `w` × `h`
-/// mock, and the clock starts on its right in a right-to-left language.
+/// The wallpaper colour under the mock's clock: `tone`'s picture covers the
+/// `w` × `h` mock, so its edges may be out of sight, and the clock starts on
+/// the right in a right-to-left language.
 fn mock_clock_ground(tone: &image::RgbImage, w: f32, h: f32, rtl: bool) -> Color {
     let k = w / MOCK_REF_W_PX;
     let (cw, ch) = (MOCK_CLOCK_W * k / w, (MOCK_CLOCK_TEXT + MOCK_DATE_TEXT) * k / h.max(1.0));
     let x = MOCK_CLOCK_LEFT * k / w + cw / 2.0;
     let y = MOCK_CLOCK_TOP * k / h.max(1.0) + ch / 2.0;
-    mandara_ui::desktop::region_tone(tone, (if rtl { 1.0 - x } else { x }, y), (cw / 2.0, ch / 2.0))
+    let x = if rtl { 1.0 - x } else { x };
+    let (tw, th) = (tone.width().max(1) as f32, tone.height().max(1) as f32);
+    let scale = (w / tw).max(h / th).max(f32::EPSILON);
+    let (seen_w, seen_h) = (w / (tw * scale), h / (th * scale));
+    let center = (0.5 + (x - 0.5) * seen_w, 0.5 + (y - 0.5) * seen_h);
+    mandara_ui::desktop::region_tone(tone, center, (cw / 2.0 * seen_w, ch / 2.0 * seen_h))
 }
 
 /// A mock of the shell in `tp`, `w` × `h` logical px: the bar, desktop
@@ -696,6 +702,18 @@ mod preview_tests {
         let light_ink = |rtl| mandara_ui::desktop::ink_for(Some(mock_clock_ground(&halves, 480.0, 288.0, rtl)), Color::from_rgba8(20, 140, 180, 255)).light;
         assert!(light_ink(false), "light digits on the dark side");
         assert!(!light_ink(true), "dark digits on the light side");
+    }
+
+    /// The mock is wider than the thumbnail, whose top and bottom it hides.
+    #[test]
+    fn what_the_mock_hides_does_not_colour_its_clock() {
+        const HIDDEN: u32 = 10;
+        let bands = image::RgbImage::from_fn(160, 100, |_, y| if (HIDDEN..100 - HIDDEN).contains(&y) { image::Rgb([240, 236, 230]) } else { image::Rgb([0, 0, 0]) });
+        let at = |tone: &image::RgbImage| mock_clock_ground(tone, 480.0, 240.0, false);
+        let seen = mandara_ui::wallpaper::tone_shown(&bands, 0.5);
+        assert_eq!(seen.dimensions(), (160, 80));
+        assert_eq!(at(&bands).to_rgba8(), [240, 236, 230, 255]);
+        assert_eq!(at(&bands).to_rgba8(), at(&seen).to_rgba8());
     }
 
     /// Build a retained gallery without reading any user theme files.

@@ -88,6 +88,12 @@ impl Output {
         !self.title.is_empty() || !self.app_id.is_empty()
     }
 
+    /// Whether `title`, from the window list, is the focused window's: only
+    /// the start of a very long one is kept here.
+    pub fn titled(&self, title: &str) -> bool {
+        status::kept(&self.title) == status::kept(title)
+    }
+
     /// The tags of the focused window, from 1.
     pub fn window_tags(&self) -> Vec<u32> {
         (1..).zip(&self.tags).filter(|(_, t)| t.focused).map(|(id, _)| id).collect()

@@ -404,6 +404,11 @@ impl SwayState {
     }
 }
 
+/// Whether the socket's name is one scroll gives (`scroll-ipc.<uid>.<pid>.sock`).
+pub(crate) fn names_scroll(socket: &std::path::Path) -> bool {
+    socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("scroll-ipc."))
+}
+
 #[derive(Clone)]
 pub struct SwayDriver {
     pub(crate) socket: PathBuf,

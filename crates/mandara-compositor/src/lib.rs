@@ -229,7 +229,15 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
     let niri_outer = set("NIRI_SOCKET") && set("WAYLAND_DISPLAY") && !niri_here;
     // scroll gives its socket's path in Sway's variable too, so the same
     // path in both is scroll's session and two paths are Sway inside scroll.
-    let scroll_here = var("SCROLLSOCK").filter(|v| !v.is_empty()).is_some_and(|scroll| var("SWAYSOCK").is_none_or(|sway| sway.is_empty() || sway == scroll));
+    // A session's user services may have been given only Sway's variable;
+    // the socket's own name tells them apart then.
+    let (scroll, sway) = (var("SCROLLSOCK").filter(|v| !v.is_empty()), var("SWAYSOCK").filter(|v| !v.is_empty()));
+    let scroll_here = match (&scroll, &sway) {
+        (Some(scroll), Some(sway)) => scroll == sway,
+        (Some(_), None) => true,
+        (None, Some(sway)) => sway::names_scroll(std::path::Path::new(sway)),
+        (None, None) => false,
+    };
     if desktop("umbriel") {
         Some(CompositorKind::Umbriel)
     } else if scroll_here && (desktop("scroll") || desktop("sway")) {
@@ -403,6 +411,11 @@ mod tests {
             let vars = [own.as_slice(), &[("XDG_CURRENT_DESKTOP", desktop)]].concat();
             assert_eq!(detect_with(&vars), Some(CompositorKind::Scroll), "{desktop}");
         }
+        // A user service may know Sway's variable only.
+        let shared = [("SWAYSOCK", SCROLL)];
+        assert_eq!(detect_with(&shared), Some(CompositorKind::Scroll));
+        assert_eq!(detect_with(&[shared.as_slice(), &[("XDG_CURRENT_DESKTOP", "scroll")]].concat()), Some(CompositorKind::Scroll));
+        assert_eq!(detect_with(&[("SWAYSOCK", SWAY), ("XDG_CURRENT_DESKTOP", "sway")]), Some(CompositorKind::Sway));
         // Sway inside scroll sets its own two and inherits the third.
         let sway = [("SCROLLSOCK", SCROLL), ("SWAYSOCK", SWAY), ("I3SOCK", SWAY)];
         assert_eq!(detect_with(&sway), Some(CompositorKind::Sway));

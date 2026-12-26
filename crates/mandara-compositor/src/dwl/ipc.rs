@@ -13,8 +13,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow};
-use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::{wl_output, wl_registry};
+use wayland_client::protocol::{wl_callback, wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
 use super::{MAX_TAGS, NO_WINDOW, ONE_LAYOUT, Output, Tag, View};
@@ -41,17 +40,42 @@ const TAG_URGENT: u32 = 2;
 const MAX_LAYOUTS: usize = 64;
 
 /// Reads the display's globals and nothing else.
-struct Probe;
-
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Probe {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+#[derive(Default)]
+struct Probe {
+    found: bool,
+    synced: u64,
 }
 
-/// Whether this display offers the patch's object.
+impl Dispatch<wl_registry::WlRegistry, ()> for Probe {
+    fn event(state: &mut Self, _: &wl_registry::WlRegistry, event: wl_registry::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_registry::Event::Global { interface, .. } = event {
+            state.found |= interface == ZdwlIpcManagerV2::interface().name;
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Probe {
+    fn event(state: &mut Self, _: &wl_callback::WlCallback, _: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        state.synced += 1;
+    }
+}
+
+impl crate::roundtrip::Synced for Probe {
+    fn synced(&self) -> u64 {
+        self.synced
+    }
+}
+
+/// Whether this display offers the patch's object; `false` for one that
+/// doesn't answer in time.
 pub fn offered() -> bool {
-    let Ok(conn) = Connection::connect_to_env() else { return false };
-    let Ok((globals, _)) = registry_queue_init::<Probe>(&conn) else { return false };
-    globals.contents().with_list(|list| list.iter().any(|g| g.interface == ZdwlIpcManagerV2::interface().name))
+    Connection::connect_to_env().is_ok_and(|conn| offered_on(&conn))
+}
+
+pub(super) fn offered_on(conn: &Connection) -> bool {
+    let (mut queue, mut probe) = (conn.new_event_queue::<Probe>(), Probe::default());
+    conn.display().get_registry(&queue.handle(), ());
+    crate::roundtrip::roundtrip(conn, &mut queue, &mut probe).is_ok() && probe.found
 }
 
 /// What the bar can ask of dwl.

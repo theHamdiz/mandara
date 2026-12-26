@@ -335,6 +335,16 @@ impl StudioView {
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
         profiles_page::track_history(cx);
+        if registry::running_compositor() == Some(mandara_config::compositor::Target::Scroll) {
+            // Scroll says whether it can blur: its setting locks then.
+            let asked = cx.background_executor().spawn(async { mandara_config::compositor::scroll_has_blur() });
+            cx.spawn(async move |this, cx| {
+                if !asked.await {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
         let perf = perf::new(cx);
         cx.observe(&perf, |this: &mut Self, _, cx| {
             if matches!(this.section, Section::Performance | Section::Home) && this.query.is_empty()

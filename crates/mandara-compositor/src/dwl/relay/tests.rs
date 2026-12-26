@@ -142,14 +142,91 @@ fn only_the_writing_end_makes_a_pipe_dwls() {
 #[test]
 fn only_a_dwl_may_keep_its_descriptors_to_itself() {
     use crate::model::CompositorKind::{Dwl, MangoWM};
-    assert_eq!(whose(Some(Dwl), Some(true)), Input::Dwl);
-    assert_eq!(whose(None, Some(true)), Input::Dwl, "a renamed dwl");
-    assert_eq!(whose(Some(Dwl), None), Input::Likely);
-    assert_eq!(whose(None, None), Input::Other);
-    for writes in [Some(true), None] {
-        assert_eq!(whose(Some(MangoWM), writes), Input::Other);
+    for terminal in [false, true] {
+        assert_eq!(whose(Some(Dwl), Some(true), terminal), Input::Dwl);
+        assert_eq!(whose(None, Some(true), terminal), Input::Dwl, "a renamed dwl");
+        assert_eq!(whose(None, None, terminal), Input::Other);
+        for writes in [Some(true), None] {
+            assert_eq!(whose(Some(MangoWM), writes, terminal), Input::Other);
+        }
+        assert_eq!(whose(Some(Dwl), Some(false), terminal), Input::Other);
     }
-    assert_eq!(whose(Some(Dwl), Some(false)), Input::Other);
+    assert_eq!(whose(Some(Dwl), None, false), Input::Likely);
+    assert_eq!(whose(Some(Dwl), None, true), Input::Other, "a pipeline typed in a terminal");
+}
+
+#[test]
+fn displays_with_the_same_name_do_not_share_a_socket() {
+    let run = Some(Path::new("/run/user/1000"));
+    let name = |display: &str| socket_name(Path::new(display), run).unwrap();
+    assert_eq!(name("wayland-0"), "mandara-dwl-wayland-0.sock");
+    assert_eq!(name("/run/user/1000/wayland-0"), name("wayland-0"), "the same display");
+    assert_ne!(name("/tmp/a/wayland-0"), name("wayland-0"));
+    assert_ne!(name("/tmp/a/wayland-0"), name("/tmp/b/wayland-0"));
+    assert_eq!(name(&format!("/tmp/{}/wayland-0", "x".repeat(90))).len(), name("/tmp/a/wayland-0").len());
+}
+
+/// Without a pipe to read, the thread made for it ends.
+#[test]
+fn a_reader_without_a_pipe_ends() {
+    let Starting { reader, give } = Starting::new().unwrap();
+    drop(give);
+    assert!(reader.thread.join().unwrap().is_none());
+}
+
+/// A window's title can name outputs that don't exist, as many as it likes.
+#[test]
+fn invented_outputs_never_push_out_a_real_one() {
+    let mut dwl = Dwl::start();
+    let b = |tags: &str| block(tags).replace("A ", "B ");
+    dwl.write(&(block("1 1 1 0") + &b("0 256 0 0")));
+    let mut shell = dwl.connect();
+    until(&mut shell, 1);
+    // dwl writes A's block, title and all, then B's as it was.
+    let invented: String = (0..100).map(|i| format!("X{i} tags 1 1 0 0\nX{i} layout x\n")).collect();
+    dwl.write(&(block("1 2 1 0").replace("title w", &format!("title w\n{invented}")) + &b("0 256 0 0")));
+    until(&mut shell, 2);
+    let shown = |shell: &mut Relay| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let view = shell.status.view(|name| name.len() == 1);
+            if view.outputs.len() == 2 && view.outputs["B"].shown() == 256 {
+                return view.tags;
+            }
+            assert!(Instant::now() < deadline, "B is gone");
+            shell.read().unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    assert_eq!(shown(&mut shell), 9);
+    assert_eq!(shown(&mut dwl.connect()), 9);
+    // Nor an output that comes later.
+    dwl.write(&(block("1 1 1 0") + &b("0 256 0 0") + &block("1 4 0 0").replace("A ", "C ")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !shell.status.view(|_| true).outputs.contains_key("C") {
+        assert!(Instant::now() < deadline, "C never came");
+        shell.read().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// A shell that comes later has as many tags as the one before it.
+#[test]
+fn the_highest_tag_seen_is_passed_on() {
+    let mut dwl = Dwl::start();
+    dwl.write(&block("0 256 0 0"));
+    let mut first = dwl.connect();
+    until(&mut first, 256);
+    dwl.write(&block("0 1 0 0"));
+    until(&mut first, 1);
+    let mut second = dwl.connect();
+    until(&mut second, 1);
+    assert_eq!((first.status.view(|_| true).tags, second.status.view(|_| true).tags), (9, 9));
+    let mut restarted = Status::default();
+    second.status.lines().lines().for_each(|line| {
+        restarted.line(line);
+    });
+    assert_eq!(restarted.view(|_| true).tags, 9);
 }
 
 #[test]

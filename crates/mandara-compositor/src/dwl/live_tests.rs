@@ -54,6 +54,7 @@ fn live_dwl_round_trip() {
     // The patched dwl writes nothing to its pipe, but it is still dwl's.
     assert!(claimed, "dwl's pipe was recognised");
     assert!(!relay::claim_stdin(), "and is claimed once");
+    #[cfg(target_os = "linux")]
     assert_eq!(std::fs::read_link("/proc/self/fd/0").unwrap(), std::path::Path::new("/dev/null"));
 
     let driver = ExtWorkspaceDriver::from_env(CompositorKind::Dwl).unwrap();
