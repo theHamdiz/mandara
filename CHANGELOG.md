@@ -25,6 +25,12 @@ now a searchable wiki too.
   layouts from the bar needs dwl's `ipc` patch, and Mandara says so where it
   matters. Tested with dwl 0.9 in test sessions, not yet on real hardware.
 
+### Fixed
+
+- Tags and workspaces with windows stand out from empty ones in the bar
+  when app icons are off, and on River, which doesn't say which windows are on a
+  tag.
+
 ## 0.64.0 — 2026-12-25
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are

@@ -583,6 +583,21 @@ fn label_span(label: &str) -> f32 {
 }
 
 impl Pill<'_> {
+    /// The number's colour, and whether it is bold: a place with windows
+    /// stands out from an empty one, also when the compositor doesn't say
+    /// which windows they are (River, dwl) or app icons are off.
+    fn number_ink(&self, under: bool, palette: &MandaraPalette) -> (Color, bool) {
+        if under {
+            (palette.on_primary, true)
+        } else if self.urgent {
+            (palette.urgent_coral, self.occupied)
+        } else if self.occupied {
+            (palette.on_surface, true)
+        } else {
+            (palette.on_surface_variant.with_alpha(EMPTY_ALPHA), false)
+        }
+    }
+
     fn width(&self) -> f32 {
         if self.apps.is_empty() {
             label_span(&self.label)
@@ -1283,15 +1298,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 let (px0, pw) = xs[i];
                                 let centre = px0 + pw / 2.0;
                                 let under = blobs.covers(centre);
-                                let fg = if under {
-                                    palette.on_primary
-                                } else if p.urgent {
-                                    palette.urgent_coral
-                                } else if p.apps.is_empty() {
-                                    palette.on_surface_variant.with_alpha(EMPTY_ALPHA)
-                                } else {
-                                    palette.on_surface
-                                };
+                                let (fg, strong) = p.number_ink(under, palette);
                                 let mut pill = div()
                                     .id(("tag", i))
                                     .h(px(PILL_H))
@@ -1304,7 +1311,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .gap(px(ICON_GAP))
                                     .cursor_pointer()
                                     .text_size(px(text::LABEL))
-                                    .font_weight(if under || !p.apps.is_empty() {
+                                    .font_weight(if strong {
                                         gpui::FontWeight::SEMIBOLD
                                     } else {
                                         gpui::FontWeight::NORMAL
@@ -2044,6 +2051,19 @@ mod tests {
             extra: 0,
         };
         assert_eq!(latin.width(), 3.0 * LABEL_CHAR_W_PX + LABEL_PAD_PX);
+    }
+
+    /// dwl and River say that a tag has windows, not which ones.
+    #[test]
+    fn a_tag_with_unnamed_windows_stands_out_from_an_empty_one() {
+        let palette = mandara_theme::engine::default_palette(true);
+        let tag = |id: u32, occupied: bool, active: bool| TagStatus { id, name: String::new(), active, occupied, urgent: false, client_count: 0, layout: String::new() };
+        let model = NavigationModel::BitmaskTags { tags: vec![tag(1, false, true), tag(2, true, false), tag(3, false, false)], active_layout: String::new(), keymode: String::new() };
+        let list = pills(&model, &[], "M", Look::default());
+        let ink: Vec<_> = list.iter().map(|p| p.number_ink(p.active, &palette)).collect();
+        assert_eq!(ink[0], (palette.on_primary, true));
+        assert_eq!(ink[1], (palette.on_surface, true));
+        assert!(!ink[2].1 && ink[2].0 != ink[1].0);
     }
 
     #[test]

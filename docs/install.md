@@ -1315,8 +1315,9 @@ far.
 
 The dock and the window switcher list your windows on dwl 0.9 and later. To
 focus and close windows from them, dwl also needs its
-`foreign-toplevel-management` patch. dwl doesn't say which tag a window is on,
-so tags show no app icons and Alt+Tab can't group by tag.
+`foreign-toplevel-management` patch. dwl says which tag the focused
+window is on, but not the others, so a tag shows only that window's icon and
+Alt+Tab can't group by tag.
 
 To open Mandara with a key, add one to `config.h` that runs a command such as
 `mandara msg launcher toggle`, then build dwl again. The Overview action,

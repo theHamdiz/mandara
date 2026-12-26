@@ -31,6 +31,11 @@ impl CompositorCheck for Dwl {
     fn needs_config(&self) -> bool {
         false
     }
+    // What there is to say doesn't depend on the program, which many people
+    // run from the folder they built it in.
+    fn reads_without_program(&self, _: &Path) -> bool {
+        true
+    }
     // `dwl -v` prints its version to standard error and exits with 1.
     fn rejected(&self, _: &Output) -> bool {
         false
@@ -53,6 +58,7 @@ mod tests {
     fn the_check_only_asks_for_the_version() {
         assert_eq!(Dwl.args(Path::new("/nowhere")), [OsString::from("-v")]);
         assert!(!Dwl.needs_config());
+        assert!(Dwl.reads_without_program(Path::new("/nowhere")), "a dwl that isn't on PATH gets the note too");
         let out = Output { stdout: String::new(), stderr: "dwl v0.9\n".into(), success: false };
         assert!(!Dwl.rejected(&out), "dwl exits with 1 after printing its version");
         let found = Dwl.parse(&out, &ParseContext::new(Target::Dwl, Path::new("/nowhere")));
