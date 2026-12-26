@@ -969,9 +969,13 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
     // this repository's: stopped at any point, the next try does it again.
     // Marked as changing hands first, so a failed or interrupted try leaves
     // the next one to take back whatever the id was given meanwhile.
-    let handover = handover_file(&id);
-    if let Some(before) = before {
-        std::fs::write(&handover, handover_text(full_name, before)).map_err(|e| format!("{}: {e}", handover.display()))?;
+    let marker = handover_file(&id);
+    // One an earlier try left already says this (see [`before`]), and a
+    // rewrite could only lose it. Any other is replaced whole, never cut short.
+    if let Some(before) = before
+        && handover(&id).is_none_or(|(repo, _)| !repo.eq_ignore_ascii_case(full_name))
+    {
+        mandara_config::store::write_atomic(&marker, handover_text(full_name, before).as_bytes()).map_err(|e| format!("{}: {e:#}", marker.display()))?;
     }
     if let Some(before) = before {
         take_back(&id, before)?;
@@ -997,8 +1001,8 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
     // In place: from now on what the id has is this repository's, also when
     // an earlier handover to another one was left unfinished. A marker that
     // stays only makes a later first install from it start clean again.
-    match std::fs::remove_file(&handover) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!("{}: {e}", handover.display()),
+    match std::fs::remove_file(&marker) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!("{}: {e}", marker.display()),
         _ => {}
     }
     if let Some((_, old)) = renamed {

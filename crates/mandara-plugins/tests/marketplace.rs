@@ -369,6 +369,9 @@ fn marketplace_search_install_load_uninstall() {
         std::fs::create_dir_all(&rollback).unwrap();
         std::fs::write(rollback.join("plugin.toml"), from).unwrap();
         std::fs::write(&handover, format!("{PLUGIN_REPO}\n{from}\n")).unwrap();
+        // Read-only: the retry keeps it as it is, never rewrites it, so being
+        // stopped meanwhile can't lose it.
+        std::fs::set_permissions(&handover, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
         marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
         assert_eq!(asked(), [expected]);
         assert!(!handover.exists(), "done once the plugin is in place");
