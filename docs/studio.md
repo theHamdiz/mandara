@@ -20,7 +20,7 @@ The compositor still controls window placement and tiling.
 </p>
 
 <p align="center">
-  <img src="screenshots/studio-themes.webp" alt="Studio Themes: a live preview of the shell in the current theme with its palette and text contrast, light / dark, and the first six Looks" width="100%"/>
+  <img src="screenshots/studio-themes.webp" alt="Studio Themes: a live preview of the shell in the current theme with its palette and text contrast, light / dark, and the first Looks with their previews" width="100%"/>
   <br/><sub><b>Themes</b>: a live preview of the shell in the current theme, its palette and contrast, light / dark, then the Looks, designed themes, wallpaper colors and cursors</sub>
 </p>
 
