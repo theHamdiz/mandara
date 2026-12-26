@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Installing a plugin that reuses another one's id is safer.
+
 ### Fixed
 
 - **A plugin that takes over an id starts clean in more cases.** Permissions

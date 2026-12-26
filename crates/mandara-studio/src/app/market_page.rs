@@ -767,11 +767,13 @@ async fn take_back(id: String, before: Before, cx: &mut gpui::AsyncApp) -> Resul
     // Studio's own edits first, so they aren't written back over the file.
     cx.update(mandara_ui::state::save_now).await?;
     let taken = id.clone();
-    cx.background_executor()
+    let saved = cx
+        .background_executor()
         .spawn(async move {
-            // Nothing saved yet: the defaults give nobody anything.
+            // Nothing saved yet: the defaults give nobody anything, and there
+            // is nothing to read back.
             if !path.exists() {
-                return Ok(());
+                return Ok(false);
             }
             let edited = mandara_config::store::edit_file(&path, |config| {
                 if let Some(Some(settings)) = take_from(&mut config.plugins, &taken, before) {
@@ -779,9 +781,12 @@ async fn take_back(id: String, before: Before, cx: &mut gpui::AsyncApp) -> Resul
                 }
                 Ok::<_, String>(())
             });
-            edited.map_err(|error| format!("{error:#}"))?.map(|_| ())
+            edited.map_err(|error| format!("{error:#}"))?.map(|_| true)
         })
         .await?;
+    if !saved {
+        return Ok(());
+    }
     cx.update(mandara_ui::state::reload_config_from_disk).await?;
     // Something gave the earlier plugin something again meanwhile: a new try
     // takes that too.
@@ -790,12 +795,16 @@ async fn take_back(id: String, before: Before, cx: &mut gpui::AsyncApp) -> Resul
         return Err(t("Plugin permissions changed. Try again.").to_string());
     }
     // The running shell reads it too before the new plugin is put in place,
-    // not when its file watcher gets to it. One that isn't running reads the
-    // file when it starts.
-    if let Some(ipc) = cx.update(|cx| cx.try_global::<crate::perf::ShellIpc>().cloned()) {
-        let reloaded = mandara_services::runtime::unblock(move || (ipc.0)(vec!["config".into(), "reload".into()])).await;
-        if let Err(error) = reloaded {
-            tracing::warn!("the shell didn't re-read its config before plugin {id} was replaced: {error}");
+    // not when its file watcher gets to it, or the plugin isn't put there.
+    // One that isn't running reads the file when it starts.
+    if let Some(query) = cx.update(|cx| cx.try_global::<crate::perf::ShellQuery>().cloned()) {
+        let reloaded = mandara_services::runtime::unblock(move || (query.0)(vec!["config".into(), "reload".into()])).await;
+        match reloaded {
+            Ok(_) | Err(crate::perf::QueryError::Unavailable(_)) => {}
+            Err(crate::perf::QueryError::Failed(error)) => {
+                tracing::warn!("the shell didn't re-read its config before plugin {id} was replaced: {error}");
+                return Err(t("The shell couldn't re-read its settings. Try again.").to_string());
+            }
         }
     }
     Ok(())

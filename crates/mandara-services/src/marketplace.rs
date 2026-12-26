@@ -804,6 +804,15 @@ fn before(id: &str, full_name: &str) -> Result<Option<Before>, InstallError> {
     if !here.is_empty() {
         return Ok(None);
     }
+    // A handover to this repository that never finished: the record may
+    // already name it, but nothing of it was in place, so whatever the id was
+    // given meanwhile is taken back again, as the first try would have. One
+    // to another repository says nothing about this one.
+    if let Some((repo, before)) = handover(id)
+        && same(&repo)
+    {
+        return Ok(Some(before));
+    }
     // A distribution's copy says nothing about whose it is, and it ran while
     // none was installed.
     if system_dirs().iter().any(|dir| !copies_in(dir, id).is_empty()) {
@@ -823,6 +832,34 @@ fn before(id: &str, full_name: &str) -> Result<Option<Before>, InstallError> {
         None if storage_file(id).exists() || !copies_in(&development_dir(), id).is_empty() => Some(Before::Other),
         None => Some(Before::Unknown),
     })
+}
+
+/// Says that plugin `id` is changing hands, to which repository and from
+/// what (see [`before`]): written before the record names that repository,
+/// removed once a plugin of the id is in place. Dot-named, so it never reads
+/// as a plugin.
+fn handover_file(id: &str) -> PathBuf {
+    install_dir().join(format!(".{id}.handover"))
+}
+
+/// What [`handover_file`] holds for `before`.
+fn handover_text(full_name: &str, before: Before) -> String {
+    let from = match before {
+        Before::Other => "other",
+        Before::Unknown => "unknown",
+    };
+    format!("{full_name}\n{from}\n")
+}
+
+/// The unfinished handover of plugin `id`: the repository it goes to, and
+/// whose the id was before. Anything unreadable counts as another
+/// publisher's, the safe side.
+fn handover(id: &str) -> Option<(String, Before)> {
+    let text = std::fs::read_to_string(handover_file(id)).ok()?;
+    let mut lines = text.lines();
+    let repo = lines.next()?.trim().to_string();
+    let before = if lines.next() == Some("unknown") { Before::Unknown } else { Before::Other };
+    Some((repo, before))
 }
 
 fn storage_file(id: &str) -> PathBuf {
@@ -853,14 +890,26 @@ pub fn keep_settings(id: &str, settings: &toml::Table) -> Result<(), String> {
 }
 
 /// Puts the files an earlier plugin called `id` left out of a new
-/// publisher's reach: its private storage is kept elsewhere, and its previous
-/// version can't be rolled back to.
+/// publisher's reach: its private storage and the previous version kept for
+/// rollback are kept elsewhere, so nothing is lost should the install stop
+/// after this, and that version can't be rolled back to.
 fn set_aside(id: &str) -> Result<(), String> {
     let file = storage_file(id);
-    if file.exists() {
-        std::fs::rename(&file, kept_dir(id)?.join("storage.json")).map_err(|e| format!("{}: {e}", file.display()))?;
+    let backup = crate::self_update::plugins::rollback_path(id);
+    if !file.exists() && !backup.exists() {
+        return Ok(());
     }
-    crate::self_update::plugins::forget_rollback(id)
+    let kept = kept_dir(id)?;
+    if file.exists() {
+        std::fs::rename(&file, kept.join("storage.json")).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    if backup.exists()
+        && let Err(e) = std::fs::rename(&backup, kept.join("previous-version"))
+    {
+        tracing::warn!("{}: {e}; dropping it instead", backup.display());
+        crate::self_update::plugins::forget_rollback(id)?;
+    }
+    Ok(())
 }
 
 /// Installs (or updates) the newest release of `full_name` that carries a
@@ -918,6 +967,12 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
     let parked = staging_dir(&install_dir(), &id).map_err(|e| e.to_string())?;
     // Before the new plugin is in place, and before anything says the id is
     // this repository's: stopped at any point, the next try does it again.
+    // Marked as changing hands first, so a failed or interrupted try leaves
+    // the next one to take back whatever the id was given meanwhile.
+    let handover = handover_file(&id);
+    if let Some(before) = before {
+        std::fs::write(&handover, handover_text(full_name, before)).map_err(|e| format!("{}: {e}", handover.display()))?;
+    }
     if let Some(before) = before {
         take_back(&id, before)?;
         set_aside(&id)?;
@@ -938,6 +993,13 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
             let _ = parked.keep();
         }
         return Err(e.into());
+    }
+    // In place: from now on what the id has is this repository's, also when
+    // an earlier handover to another one was left unfinished. A marker that
+    // stays only makes a later first install from it start clean again.
+    match std::fs::remove_file(&handover) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => tracing::warn!("{}: {e}", handover.display()),
+        _ => {}
     }
     if let Some((_, old)) = renamed {
         let _ = std::fs::remove_dir_all(old);

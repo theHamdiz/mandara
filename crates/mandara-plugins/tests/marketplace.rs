@@ -296,6 +296,9 @@ fn marketplace_search_install_load_uninstall() {
     for _ in 0..2 {
         assert_eq!(marketplace::install_with_policy(PRERELEASE_REPO, &forced, &take_back, &|_| {}, &FixturePolicy), Err(InstallError::Failed("not saved".into())));
         assert!(!dir.exists());
+        // Left for the next try, which takes back again.
+        let handover = std::fs::read_to_string(marketplace::install_dir().join(format!(".{PLUGIN_ID}.handover")));
+        assert_eq!(handover.ok(), Some(format!("{PRERELEASE_REPO}\nother\n")));
     }
     assert_eq!(asked(), [Before::Other, Before::Other]);
     saves.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -305,6 +308,7 @@ fn marketplace_search_install_load_uninstall() {
     assert_eq!(marketplace::install_with_policy(PRERELEASE_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).map(|(_, t)| t), Ok(PRERELEASE_TAG.to_string()));
     assert_eq!(asked(), [Before::Other]);
     assert!(!storage.exists(), "another publisher never reads the first one's data");
+    assert!(!marketplace::install_dir().join(format!(".{PLUGIN_ID}.handover")).exists());
     let kept = |n: u32| std::fs::read_to_string(data.join(format!("plugin-kept/{PLUGIN_ID}/{n}/storage.json"))).ok();
     assert_eq!(kept(1).as_deref(), Some("first"));
 
@@ -354,6 +358,33 @@ fn marketplace_search_install_load_uninstall() {
     marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
     assert_eq!(asked(), []);
     std::fs::remove_dir_all(&system).unwrap();
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    // A handover stopped once the record already named the new repository,
+    // but before its plugin was in place, is done again on the next try.
+    // Whose the id was then is what is taken back, and the version the
+    // earlier one kept for rollback is kept aside, not dropped.
+    let handover = marketplace::install_dir().join(format!(".{PLUGIN_ID}.handover"));
+    let rollback = data.join(format!("plugin-rollback/{PLUGIN_ID}"));
+    for (from, expected) in [("other", Before::Other), ("unknown", Before::Unknown)] {
+        std::fs::create_dir_all(&rollback).unwrap();
+        std::fs::write(rollback.join("plugin.toml"), from).unwrap();
+        std::fs::write(&handover, format!("{PLUGIN_REPO}\n{from}\n")).unwrap();
+        marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+        assert_eq!(asked(), [expected]);
+        assert!(!handover.exists(), "done once the plugin is in place");
+        assert!(!rollback.exists());
+        let kept = std::fs::read_dir(data.join(format!("plugin-kept/{PLUGIN_ID}"))).unwrap().flatten();
+        let mut previous = kept.filter_map(|dir| std::fs::read_to_string(dir.path().join("previous-version/plugin.toml")).ok());
+        assert!(previous.any(|text| text == from), "{from}: the previous version is kept");
+        assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    }
+    // One to another repository, never finished, says nothing about this
+    // one, which the record names: what it had stays, and its install ends
+    // the other's handover.
+    std::fs::write(&handover, format!("{PRERELEASE_REPO}\nother\n")).unwrap();
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!(asked(), []);
+    assert!(!handover.exists());
     assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
     let record = marketplace::install_dir().join(".publishers.toml");
     std::fs::write(&record, format!("schema = 2\n{}", std::fs::read_to_string(&record).unwrap())).unwrap();

@@ -12278,3 +12278,4 @@
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} tayari imesakinishwa kutoka {repository}. Iondoe kwanza ili kusakinisha ile ya {other}."
+"The shell couldn't re-read its settings. Try again." = "Ganda halikuweza kusoma upya mipangilio yake. Jaribu tena."

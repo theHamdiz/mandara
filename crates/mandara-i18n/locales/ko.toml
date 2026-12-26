@@ -12379,3 +12379,4 @@
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin}은(는) 이미 {repository}에서 설치되었습니다. {other}의 플러그인을 설치하려면 먼저 제거하세요."
+"The shell couldn't re-read its settings. Try again." = "셸이 설정을 다시 읽지 못했습니다. 다시 시도하세요."

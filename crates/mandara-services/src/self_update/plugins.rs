@@ -201,7 +201,7 @@ pub fn first_announcement(u: &PluginUpdate) -> bool {
     super::first_announcement(&format!("{NOTIFY_PREFIX}{}", u.id), &u.latest)
 }
 
-fn rollback_path(id: &str) -> PathBuf {
+pub(crate) fn rollback_path(id: &str) -> PathBuf {
     mandara_config::paths::data_dir().join(ROLLBACK_DIR).join(id)
 }
 

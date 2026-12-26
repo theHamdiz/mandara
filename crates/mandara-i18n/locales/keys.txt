@@ -9116,6 +9116,7 @@ The shape and motion of buttons in panels, the sidebar, the main menu and Studio
 The shape of icon-sized pill items; the bar's own shape, or a round Material 3 Expressive shape
 The share expired
 The shared location used by weather and prayer times
+The shell couldn't re-read its settings. Try again.
 The shell did not start the job
 The shell didn't answer: {error}
 The shell isn't running
