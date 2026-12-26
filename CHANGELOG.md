@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.66.0 — 2026-12-26
+
 Sliders move with your music from the start, without touching how it sounds,
 your sidebar's tabs get new icons and an Edit action, and panels can have flat
 colours or a softer or stronger glass blur.
