@@ -2,9 +2,11 @@
 //! a new image replaces the old one (`wallpaper.transition`).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::{AnyElement, IntoElement, ObjectFit, ParentElement, Styled, StyledImage as _, div, img, px};
 use mandara_config::desktop::{WallpaperFill, WallpaperTransition};
+use mandara_media::picture::Rows;
 use mandara_theme::Color;
 
 /// Most tiles drawn for [`WallpaperFill::Tile`] (tiny images are scaled up
@@ -27,47 +29,124 @@ pub fn prepare_in(path: &Path, fill: WallpaperFill, w: u32, h: u32, cache: &Path
     // A video is prepared from its poster (first frame).
     let source = crate::wallpaper::still_in(path, cache)?;
     let path = source.as_path();
-    let derived = |tag: &str| cache.join("wallpapers").join(crate::wallpaper::cache_key(path, tag));
-    let (iw, ih) = image::image_dimensions(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    match fill {
-        WallpaperFill::Cover => {
-            // Same as the picker's display copy: no larger than the output.
-            if iw <= w + w / 4 && ih <= h + h / 4 {
-                return Ok((path.to_path_buf(), (iw, ih)));
-            }
-            let out = derived(&format!("{w}x{h}"));
-            if !out.exists() {
-                let img = crate::wallpaper::open_still(path)?;
-                crate::wallpaper::save_jpeg(&crate::wallpaper::cover(&img, w, h), &out, JPEG_QUALITY)?;
-            }
-            Ok((out, (w, h)))
-        }
-        WallpaperFill::Contain | WallpaperFill::Stretch | WallpaperFill::Tile => {
-            if iw <= w && ih <= h {
-                return Ok((path.to_path_buf(), (iw, ih)));
-            }
-            let scale = (w as f32 / iw as f32).min(h as f32 / ih as f32);
-            let (fw, fh) = (((iw as f32 * scale).round() as u32).max(1), ((ih as f32 * scale).round() as u32).max(1));
-            let out = derived(&format!("fit{fw}x{fh}"));
-            if !out.exists() {
-                let img = crate::wallpaper::open_still(path)?;
-                crate::wallpaper::save_jpeg(&crate::wallpaper::shrink(&img, fw, fh), &out, JPEG_QUALITY)?;
-            }
-            Ok((out, (fw, fh)))
-        }
-        WallpaperFill::Center => {
-            if iw <= w && ih <= h {
-                return Ok((path.to_path_buf(), (iw, ih)));
-            }
-            let (cw, ch) = (iw.min(w), ih.min(h));
-            let out = derived(&format!("center{cw}x{ch}"));
-            if !out.exists() {
-                let img = crate::wallpaper::open_still(path)?;
-                crate::wallpaper::save_jpeg(&img.crop_imm((iw - cw) / 2, (ih - ch) / 2, cw, ch), &out, JPEG_QUALITY)?;
-            }
-            Ok((out, (cw, ch)))
-        }
+    let size = mandara_media::picture::dimensions(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let Some(copy) = DisplayCopy::of(path, size, fill, (w, h), cache) else { return Ok((source, size)) };
+    if !copy.file.exists() {
+        let made = mandara_media::picture::shrunk(path, |_| (copy.region, copy.size)).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::wallpaper::save_jpeg(&made, &copy.file, JPEG_QUALITY)?;
     }
+    Ok((copy.file, copy.size))
+}
+
+/// The smaller copy kept of a picture larger than the output.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DisplayCopy {
+    pub file: PathBuf,
+    /// The part of the picture it holds, and the size it holds it at.
+    pub region: mandara_media::picture::Region,
+    pub size: (u32, u32),
+}
+
+impl DisplayCopy {
+    /// `None` when the picture (`iw × ih`) is shown as it is.
+    pub(crate) fn of(path: &Path, (iw, ih): (u32, u32), fill: WallpaperFill, (w, h): (u32, u32), cache: &Path) -> Option<Self> {
+        // Covering, a little larger than the output is close enough.
+        let fits = if fill == WallpaperFill::Cover { iw <= w + w / 4 && ih <= h + h / 4 } else { iw <= w && ih <= h };
+        if fits {
+            return None;
+        }
+        let (region, size, tag) = match fill {
+            WallpaperFill::Cover => (crate::wallpaper::cover_region((iw, ih), w, h), (w, h), format!("{w}x{h}")),
+            WallpaperFill::Contain | WallpaperFill::Stretch | WallpaperFill::Tile => {
+                let scale = (w as f32 / iw as f32).min(h as f32 / ih as f32);
+                let (fw, fh) = (((iw as f32 * scale).round() as u32).max(1), ((ih as f32 * scale).round() as u32).max(1));
+                ((0, 0, iw, ih), (fw, fh), format!("fit{fw}x{fh}"))
+            }
+            WallpaperFill::Center => {
+                let (cw, ch) = (iw.min(w), ih.min(h));
+                (((iw - cw) / 2, (ih - ch) / 2, cw, ch), (cw, ch), format!("center{cw}x{ch}"))
+            }
+        };
+        Some(Self { file: cache.join("wallpapers").join(crate::wallpaper::cache_key(path, &tag)), region, size })
+    }
+}
+
+/// The opaque RGBA pixels of a part of a canvas, as a picture to encode.
+struct Window<'a> {
+    data: &'a [u8],
+    width: u32,
+    at: (u32, u32),
+    size: (u32, u32),
+}
+
+impl image::GenericImageView for Window<'_> {
+    type Pixel = image::Rgb<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let i = ((self.at.1 + y) as usize * self.width as usize + (self.at.0 + x) as usize) * 4;
+        image::Rgb([self.data[i], self.data[i + 1], self.data[i + 2]])
+    }
+}
+
+/// `path` placed for `fill` on a canvas of `w × h` physical pixels
+/// ([`crate::backdrop::paint::place`]), read straight onto it. A picture
+/// larger than the output is shrunk on the way and its display copy, made
+/// from the canvas, saved for the next time. Gives up once `stale` says so.
+pub(crate) fn load(path: &Path, fill: WallpaperFill, size: (u32, u32), color: Color, cache: &Path, stale: &Arc<dyn Fn() -> bool + Send + Sync>) -> Result<crate::backdrop::paint::Background, String> {
+    let source = crate::wallpaper::still_in(path, cache)?;
+    let unread = |path: &Path, e: image::ImageError| format!("{}: {e}", path.display());
+    let whole = mandara_media::picture::dimensions(&source).map_err(|e| unread(&source, e))?;
+    let place = |file: &Path, whole, flat| {
+        crate::backdrop::paint::place(whole, fill, size, color, flat, &mut |rgba| {
+            let stale = stale.clone();
+            Ok(Rows::open(file, rgba).map_err(|e| unread(file, e))?.unless(Box::new(move || stale())))
+        })
+    };
+    let Some(copy) = DisplayCopy::of(&source, whole, fill, size, cache) else { return place(&source, whole, false) };
+    // A damaged copy is made again.
+    if copy.file.exists()
+        && let Ok(bg) = place(&copy.file, copy.size, false)
+    {
+        return Ok(bg);
+    }
+    if matches!(fill, WallpaperFill::Stretch | WallpaperFill::Tile) {
+        // Not on the canvas at the copy's own size: the copy comes first.
+        let made = Rows::open(&source, false).and_then(|rows| rows.into_fitted(copy.region, copy.size)).map_err(|e| unread(&source, e))?;
+        crate::wallpaper::save_jpeg(&made, &copy.file, JPEG_QUALITY)?;
+        drop(made);
+        return place(&copy.file, copy.size, false);
+    }
+    let bg = place(&source, whole, true)?;
+    let at = ((size.0 - copy.size.0) / 2, (size.1 - copy.size.1) / 2);
+    let window = Window { data: bg.frame.data(), width: size.0, at, size: copy.size };
+    if let Err(err) = crate::wallpaper::save_jpeg_view(&window, &copy.file, JPEG_QUALITY) {
+        // Shown all the same; shrunk again next time.
+        tracing::warn!("wallpaper copy: {err}");
+    }
+    Ok(bg)
+}
+
+/// The subject `mask` describes, cut out of `path` covering `size` as
+/// [`load`] shows it.
+pub(crate) fn cut_out(path: &Path, size: (u32, u32), color: Color, mask: &Path, cache: &Path) -> Result<Option<crate::backdrop::paint::CutSource>, String> {
+    let source = crate::wallpaper::still_in(path, cache)?;
+    let unread = |path: &Path, e: image::ImageError| format!("{}: {e}", path.display());
+    let whole = mandara_media::picture::dimensions(&source).map_err(|e| unread(&source, e))?;
+    let (file, whole) = match DisplayCopy::of(&source, whole, WallpaperFill::Cover, size, cache).filter(|c| c.file.exists()) {
+        Some(copy) => (copy.file, copy.size),
+        None => (source, whole),
+    };
+    let mut rows = Some(Rows::open(&file, false).map_err(|e| unread(&file, e))?);
+    if rows.as_ref().is_some_and(Rows::opaque) {
+        return crate::backdrop::paint::cut_reading(whole, size, mask, &mut |_| rows.take().ok_or_else(|| "read twice".to_string()));
+    }
+    drop(rows);
+    let wanted: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| false);
+    crate::backdrop::paint::cut_source(&load(path, WallpaperFill::Cover, size, color, cache, &wanted)?.frame, mask)
 }
 
 /// Tile grid `(columns, rows, tile scale)` covering `vw × vh` logical px
@@ -176,6 +255,46 @@ mod tests {
         let (p, size) = prepare_in(&src, WallpaperFill::Tile, 800, 800, &cache).unwrap();
         assert_eq!((p, size), (src.clone(), (400, 100)), "small enough: drawn as is");
         assert_eq!(fill_color("nope"), Color::hex("#000000"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A picture larger than the output goes onto the canvas while it is
+    /// read; the copy it leaves is the one made without a canvas, and
+    /// loading that shows the same picture again.
+    #[test]
+    fn a_large_picture_is_shown_and_kept_in_one_pass() {
+        let dir = std::env::temp_dir().join(format!("mandara-fill-load-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pixel = |x: u32, y: u32| [(x / 2) as u8, (y * 2) as u8, 90, if x > 300 { 128 } else { 255 }];
+        let (opaque, glass) = (dir.join("opaque.png"), dir.join("glass.png"));
+        let rgba = image::RgbaImage::from_fn(400, 120, |x, y| image::Rgba(pixel(x, y)));
+        rgba.save(&glass).unwrap();
+        image::DynamicImage::ImageRgba8(rgba).to_rgb8().save(&opaque).unwrap();
+        let wanted: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| false);
+        let color = Color::hex("#102030");
+        for src in [&opaque, &glass] {
+            for fill in [WallpaperFill::Cover, WallpaperFill::Contain, WallpaperFill::Center, WallpaperFill::Stretch, WallpaperFill::Tile] {
+                let (one, two) = (dir.join("one"), dir.join("two"));
+                let size = (160, 90);
+                let first = load(src, fill, size, color, &one, &wanted).unwrap();
+                let (made, _) = prepare_in(src, fill, size.0, size.1, &two).unwrap();
+                let kept = one.join("wallpapers").join(made.file_name().unwrap());
+                assert!(std::fs::read(&kept).unwrap() == std::fs::read(&made).unwrap(), "{fill:?}: the same copy");
+                let again = load(src, fill, size, color, &one, &wanted).unwrap();
+                let far = first.frame.data().iter().zip(again.frame.data()).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(far <= Some(12), "{fill:?}: {far:?} levels between the first and later times");
+                // A copy that got damaged is replaced.
+                std::fs::write(&kept, b"not a picture").unwrap();
+                let third = load(src, fill, size, color, &one, &wanted).unwrap();
+                assert!(third.frame.data() == first.frame.data(), "{fill:?}");
+                assert!(std::fs::read(&kept).unwrap() == std::fs::read(&made).unwrap(), "{fill:?}: repaired");
+                std::fs::remove_dir_all(&one).unwrap();
+                std::fs::remove_dir_all(&two).unwrap();
+            }
+        }
+        let gone: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| true);
+        assert!(load(&opaque, WallpaperFill::Cover, (160, 90), color, &dir.join("one"), &gone).is_err(), "no longer wanted");
+        assert!(!dir.join("one/wallpapers").exists(), "and leaves nothing behind");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -100,7 +100,7 @@ pub mod slider_visualizer;
 mod swipe;
 pub mod todo_lists;
 pub mod recorder;
-pub(crate) mod resample;
+pub(crate) use mandara_media::resample;
 pub mod widgets;
 pub mod windows;
 pub mod workflow;

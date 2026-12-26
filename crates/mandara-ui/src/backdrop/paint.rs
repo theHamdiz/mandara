@@ -9,11 +9,13 @@
 //! per-minute redraw only touches the digits.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use image::{DynamicImage, GrayImage, RgbImage, RgbaImage};
+use image::{DynamicImage, GrayImage, RgbImage};
 use mandara_config::desktop::WallpaperFill;
 use mandara_config::{ClockStyle, WallpaperConfig};
-use mandara_core::shm_canvas::{Rect, SCALE_DENOMINATOR, snap};
+use mandara_core::shm_canvas::{Frame, Patch, Rect, SCALE_DENOMINATOR, snap};
+use mandara_media::picture::Rows;
 use mandara_theme::Color;
 use tiny_skia::{FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapMut, PixmapPaint, Transform};
 
@@ -74,110 +76,128 @@ const ICON_VIEWBOX: f32 = 24.0;
 
 /// A wallpaper scaled to the output, with what the clock needs from it.
 pub struct Background {
-    /// Opaque premultiplied RGBA at the output's physical size.
-    pub pixmap: Pixmap,
+    /// Opaque RGBA at the output's physical size, in the memory the
+    /// compositor is given.
+    pub frame: Frame,
     /// Small copy for picking the clock's ink.
     pub tone: RgbImage,
 }
 
+/// Opens a picture to be placed: its rows, asked for as RGBA when they can
+/// go onto the canvas as they are.
+type Opener<'a> = dyn FnMut(bool) -> Result<Rows, String> + 'a;
+
 /// Places `img` on a `w × h` canvas for `fill` (bands in `fill_color`).
+pub fn background(img: DynamicImage, fill: WallpaperFill, size: (u32, u32), fill_color: Color) -> Result<Background, String> {
+    let img = Arc::new(img);
+    let whole = (img.width(), img.height());
+    place(whole, fill, size, fill_color, false, &mut |_| Ok(Rows::of_image(img.clone())))
+}
+
+/// Places the picture `open` gives (`iw × ih`) on a `w × h` canvas for
+/// `fill`, bands in `fill_color`. `flat` takes a see-through picture's
+/// colours as they are (what its display copy, a JPEG, holds).
 ///
-/// Memory: the picture is resampled first and the canvas allocated after,
-/// with the source already dropped when it was resampled, so the source and
-/// the canvas are never alive together; the resampler keeps one filtered
-/// row, not a full-size float copy ([`crate::resample::triangle`]); and the
-/// picture is copied onto the canvas straight from its own pixels (no RGBA
-/// copy of it). At 4K that is one to two full-frame buffers (33 MB each)
-/// less at the moment a wallpaper loads, plus the float copy (63 MB for a
-/// 1080p picture) when it is smaller than the output.
-pub fn background(img: DynamicImage, fill: WallpaperFill, (w, h): (u32, u32), fill_color: Color) -> Result<Background, String> {
-    let (iw, ih) = (img.width().max(1), img.height().max(1));
+/// Memory: the canvas is the only full-size buffer. Rows go onto it as they
+/// are read, resampled one at a time where the sizes differ, so neither the
+/// decoded picture nor a resampled copy of it exists beside it.
+pub(crate) fn place((iw, ih): (u32, u32), fill: WallpaperFill, (w, h): (u32, u32), fill_color: Color, flat: bool, open: &mut Opener<'_>) -> Result<Background, String> {
+    let (iw, ih) = (iw.max(1), ih.max(1));
+    let whole = (0, 0, iw, ih);
     let centered = |cw: u32, ch: u32| ((w as i32 - cw as i32) / 2, (h as i32 - ch as i32) / 2);
-    // What goes on the canvas and where: one placement, or a grid of tiles.
-    let (placed, at, grid) = match fill {
-        // The cached display copy usually has the output's size already.
-        WallpaperFill::Cover | WallpaperFill::Stretch if (iw, ih) == (w, h) => (img, (0, 0), None),
-        WallpaperFill::Cover => (resampled(img, |img| crate::wallpaper::cover(img, w, h)), (0, 0), None),
-        WallpaperFill::Stretch => (resampled(img, |img| crate::resample::triangle(img, (0, 0, iw, ih), w, h)), (0, 0), None),
+    let mut frame = Frame::new(w, h).map_err(|e| format!("{e:#}"))?;
+    // What part of the picture goes on the canvas, at which size and where.
+    let (region, to, at, tiles) = match fill {
+        // The display copy has the output's size already.
+        WallpaperFill::Cover | WallpaperFill::Stretch if (iw, ih) == (w, h) => (whole, (w, h), (0, 0), None),
+        WallpaperFill::Cover => (crate::wallpaper::cover_region((iw, ih), w, h), (w, h), (0, 0), None),
+        WallpaperFill::Stretch => (whole, (w, h), (0, 0), None),
         WallpaperFill::Contain => {
             let s = (w as f32 / iw as f32).min(h as f32 / ih as f32);
-            let (fw, fh) = (((iw as f32 * s).round() as u32).max(1), ((ih as f32 * s).round() as u32).max(1));
-            let fit = if (fw, fh) == (iw, ih) { img } else { resampled(img, |img| crate::resample::triangle(img, (0, 0, iw, ih), fw, fh)) };
-            (fit, centered(fw, fh), None)
+            let fit = (((iw as f32 * s).round() as u32).max(1), ((ih as f32 * s).round() as u32).max(1));
+            (whole, fit, centered(fit.0, fit.1), None)
         }
-        WallpaperFill::Center => (img, centered(iw, ih), None),
+        WallpaperFill::Center => (whole, (iw, ih), centered(iw, ih), None),
         WallpaperFill::Tile => {
             let (cols, rows, k) = crate::wallpaper_fill::tile_grid(w as f32, h as f32, iw as f32, ih as f32);
-            let (tw, th) = (((iw as f32 * k).round() as u32).max(1), ((ih as f32 * k).round() as u32).max(1));
-            let tile = if (tw, th) == (iw, ih) { img } else { resampled(img, |img| crate::resample::triangle(img, (0, 0, iw, ih), tw, th)) };
-            // Copied up to 256 times: a layout `over` can't read in place
-            // (gray, 16-bit) is converted once here, not once per tile.
-            let tile = match tile {
-                DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_) => tile,
-                other => DynamicImage::ImageRgba8(other.to_rgba8()),
-            };
-            (tile, (0, 0), Some((cols, rows, tw, th)))
+            let tile = (((iw as f32 * k).round() as u32).max(1), ((ih as f32 * k).round() as u32).max(1));
+            (whole, tile, (0, 0), Some((cols, rows)))
         }
     };
-    let mut pm = Pixmap::new(w, h).ok_or("bad canvas size")?;
-    let [r, g, b, _] = fill_color.to_rgba8();
-    pm.fill(tiny_skia::Color::from_rgba8(r, g, b, u8::MAX));
-    match grid {
-        Some((cols, rows, tw, th)) => {
-            for row in 0..rows {
-                for col in 0..cols {
-                    over(&mut pm, &placed, (col * tw) as i32, (row * th) as i32);
-                }
+    let covers = at.0 <= 0 && at.1 <= 0 && at.0 + to.0 as i32 >= w as i32 && at.1 + to.1 as i32 >= h as i32;
+    let inside = at.0 >= 0 && at.1 >= 0 && at.0 as u32 + to.0 <= w && at.1 as u32 + to.1 <= h;
+    let direct = region == whole && to == (iw, ih) && inside;
+    let mut rows = open(direct)?;
+    let opaque = flat || rows.opaque();
+    if !covers || !opaque {
+        let [r, g, b, _] = fill_color.to_rgba8();
+        for px in frame.data_mut().as_chunks_mut::<4>().0 {
+            *px = [r, g, b, u8::MAX];
+        }
+    }
+    let failed = |e: image::ImageError| e.to_string();
+    if direct && rows.opaque() && rows.channels() == 4 {
+        let (from, stride) = ((at.1 as usize * w as usize + at.0 as usize) * 4, w as usize * 4);
+        rows.read_into(&mut frame.data_mut()[from..], stride).map_err(failed)?;
+    } else {
+        let (channels, data) = (rows.channels(), frame.data_mut());
+        rows.fitted(region, to, |y, row| {
+            let at = (at.0, at.1 + y as i32);
+            match channels {
+                4 if opaque => over_row::<4, true>(data, (w, h), row, at),
+                4 => over_row::<4, false>(data, (w, h), row, at),
+                _ => over_row::<3, true>(data, (w, h), row, at),
+            }
+        })
+        .map_err(failed)?;
+    }
+    if let Some((cols, rows)) = tiles {
+        repeat_tile(frame.data_mut(), (w as usize, h as usize), (to.0 as usize, to.1 as usize), (cols as usize, rows as usize));
+    }
+    let tone = tone_map(frame.data(), (w, h));
+    Ok(Background { frame, tone })
+}
+
+/// Copies the finished tile in the top left corner of the `w × h` canvas
+/// over the rest of it.
+fn repeat_tile(data: &mut [u8], (w, h): (usize, usize), (tw, th): (usize, usize), (cols, rows): (usize, usize)) {
+    let line = w * 4;
+    for y in 0..th.min(h) {
+        for col in 1..cols {
+            let x = col * tw;
+            if x < w {
+                let from = y * line;
+                data.copy_within(from..from + tw.min(w - x) * 4, from + x * 4);
             }
         }
-        None => over(&mut pm, &placed, at.0, at.1),
     }
-    drop(placed);
-    let tone = tone_map(&pm);
-    Ok(Background { pixmap: pm, tone })
-}
-
-/// `img` resampled by `f`, the source dropped before the canvas exists.
-fn resampled(img: DynamicImage, f: impl FnOnce(&DynamicImage) -> DynamicImage) -> DynamicImage {
-    f(&img)
-}
-
-/// `src` (straight alpha) over the opaque `dst` at `(x, y)`, clipped. RGB
-/// and RGBA pictures are read in place; other layouts are converted to
-/// RGBA first.
-fn over(dst: &mut Pixmap, src: &DynamicImage, x: i32, y: i32) {
-    match src {
-        DynamicImage::ImageRgba8(rgba) => over_pixels::<4>(dst, rgba.as_raw(), (rgba.width() as i32, rgba.height() as i32), x, y),
-        DynamicImage::ImageRgb8(rgb) => over_pixels::<3>(dst, rgb.as_raw(), (rgb.width() as i32, rgb.height() as i32), x, y),
-        other => {
-            let rgba: RgbaImage = other.to_rgba8();
-            over_pixels::<4>(dst, rgba.as_raw(), (rgba.width() as i32, rgba.height() as i32), x, y);
+    for row in 1..rows {
+        let y = row * th;
+        if y < h {
+            data.copy_within(0..th.min(h - y) * line, y * line);
         }
     }
 }
 
-/// [`over`] for `N`-channel pixels (3: opaque RGB, 4: straight RGBA).
-fn over_pixels<const N: usize>(dst: &mut Pixmap, raw: &[u8], (sw, sh): (i32, i32), x: i32, y: i32) {
-    let (dw, dh) = (dst.width() as i32, dst.height() as i32);
-    let (x0, y0, x1, y1) = (x.max(0), y.max(0), (x + sw).min(dw), (y + sh).min(dh));
-    if x1 <= x0 || y1 <= y0 {
+/// One row of `N`-channel pixels (RGB or straight RGBA; `OPAQUE`: whatever
+/// their alpha says) over the opaque canvas `dst` (`w × h`) from `(x, y)`
+/// on, clipped.
+fn over_row<const N: usize, const OPAQUE: bool>(dst: &mut [u8], (w, h): (u32, u32), row: &[u8], (x, y): (i32, i32)) {
+    let src = row.as_chunks::<N>().0;
+    let (x0, x1) = (x.max(0), (x + src.len() as i32).min(w as i32));
+    if y < 0 || y >= h as i32 || x1 <= x0 {
         return;
     }
-    let data = dst.data_mut();
-    let n = N as i32;
-    for dy in y0..y1 {
-        let sy = dy - y;
-        let s_row = &raw[((sy * sw + (x0 - x)) * n) as usize..((sy * sw + (x1 - x)) * n) as usize];
-        let d_row = &mut data[((dy * dw + x0) * 4) as usize..((dy * dw + x1) * 4) as usize];
-        for (d, s) in d_row.as_chunks_mut::<4>().0.iter_mut().zip(s_row.as_chunks::<N>().0) {
-            match if N == 4 { s[3] } else { u8::MAX } {
-                u8::MAX => d.copy_from_slice(&[s[0], s[1], s[2], u8::MAX]),
-                0 => {}
-                a => {
-                    let (a, inv) = (a as u32, 255 - a as u32);
-                    for c in 0..3 {
-                        d[c] = ((s[c] as u32 * a + d[c] as u32 * inv + 127) / 255) as u8;
-                    }
+    let line = y as usize * w as usize;
+    let out = dst[(line + x0 as usize) * 4..(line + x1 as usize) * 4].as_chunks_mut::<4>().0;
+    for (d, s) in out.iter_mut().zip(&src[(x0 - x) as usize..]) {
+        match if OPAQUE { u8::MAX } else { s[3] } {
+            u8::MAX => *d = [s[0], s[1], s[2], u8::MAX],
+            0 => {}
+            a => {
+                let (a, inv) = (a as u32, 255 - a as u32);
+                for c in 0..3 {
+                    d[c] = ((s[c] as u32 * a + d[c] as u32 * inv + 127) / 255) as u8;
                 }
             }
         }
@@ -185,11 +205,9 @@ fn over_pixels<const N: usize>(dst: &mut Pixmap, raw: &[u8], (sw, sh): (i32, i32
 }
 
 /// Box-averaged copy at most [`TONE_MAP_PX`] on its long side.
-fn tone_map(pm: &Pixmap) -> RgbImage {
-    let (w, h) = (pm.width().max(1), pm.height().max(1));
+fn tone_map(data: &[u8], (w, h): (u32, u32)) -> RgbImage {
     let k = (TONE_MAP_PX as f32 / w.max(h) as f32).min(1.0);
     let (tw, th) = (((w as f32 * k).round() as u32).max(1), ((h as f32 * k).round() as u32).max(1));
-    let data = pm.data();
     RgbImage::from_fn(tw, th, |tx, ty| {
         let (x0, x1) = (tx * w / tw, ((tx + 1) * w / tw).max(tx * w / tw + 1).min(w));
         let (y0, y1) = (ty * h / th, ((ty + 1) * h / th).max(ty * h / th + 1).min(h));
@@ -226,39 +244,77 @@ impl CutSource {
     }
 }
 
-/// Cuts the subject described by `mask` out of the scaled background.
-pub fn cut_source(bg: &Pixmap, mask: &Path) -> Result<Option<CutSource>, String> {
-    // The background is a cover crop of the wallpaper; so is the mask.
-    let alpha = crate::depth::align(&crate::depth::load_alpha(mask)?, (bg.width(), bg.height()), true);
-    Ok(cut_from_alpha(bg, &alpha))
+/// The subject's alpha at the size of a `size` background: a cover crop of
+/// the wallpaper, so the mask is one too.
+fn subject_alpha(mask: &Path, size: (u32, u32)) -> Result<GrayImage, String> {
+    Ok(crate::depth::align(&crate::depth::load_alpha(mask)?, size, true))
 }
 
-/// Cuts the subject out of the scaled background with `alpha` (the mask
-/// at the background's size).
-pub fn cut_from_alpha(bg: &Pixmap, alpha: &GrayImage) -> Option<CutSource> {
-    let (w, h) = (bg.width(), bg.height());
-    let map_w = crate::depth::COVERAGE_MAP_W;
-    let map = image::imageops::thumbnail(alpha, map_w, (map_w * h / w.max(1)).max(1));
-    let (x, y, cw, ch) = crate::depth::alpha_bounds(alpha)?;
-    let mut pm = Pixmap::new(cw, ch)?;
-    let src = bg.data();
-    let a_raw = alpha.as_raw();
-    let dst = pm.data_mut();
-    for row in 0..ch {
-        for col in 0..cw {
-            let (sx, sy) = (x + col, y + row);
-            let a = a_raw[(sy * w + sx) as usize] as u32;
-            if a == 0 {
+/// Cuts the subject described by `mask` out of the scaled background.
+pub fn cut_source(bg: &Frame, mask: &Path) -> Result<Option<CutSource>, String> {
+    let size = (bg.width(), bg.height());
+    Ok(cut_from_alpha(bg.data(), size, &subject_alpha(mask, size)?))
+}
+
+/// [`cut_source`] of an opaque covering wallpaper read from `open`
+/// (`iw × ih`), with no background beside the subject: for cutting it out
+/// again.
+pub(crate) fn cut_reading((iw, ih): (u32, u32), (w, h): (u32, u32), mask: &Path, open: &mut Opener<'_>) -> Result<Option<CutSource>, String> {
+    let alpha = subject_alpha(mask, (w, h))?;
+    let Some(mut cut) = Cutter::new(&alpha) else { return Ok(None) };
+    let rows = open(false)?;
+    let region = if (iw, ih) == (w, h) { (0, 0, w, h) } else { crate::wallpaper::cover_region((iw, ih), w, h) };
+    let channels = rows.channels();
+    rows.fitted(region, (w, h), |y, row| if channels == 4 { cut.row::<4>(y, row) } else { cut.row::<3>(y, row) }).map_err(|e| e.to_string())?;
+    Ok(Some(cut.done()))
+}
+
+/// Cuts the subject out of the scaled background `bg` (RGBA, `size`) with
+/// `alpha` (the mask at the background's size).
+pub fn cut_from_alpha(bg: &[u8], size: (u32, u32), alpha: &GrayImage) -> Option<CutSource> {
+    let mut cut = Cutter::new(alpha)?;
+    for (y, row) in bg.chunks_exact(size.0 as usize * 4).enumerate() {
+        cut.row::<4>(y as u32, row);
+    }
+    Some(cut.done())
+}
+
+/// A subject being cut out of a background that comes in rows.
+struct Cutter<'a> {
+    alpha: &'a GrayImage,
+    rect: Rect,
+    pixmap: Pixmap,
+}
+
+impl<'a> Cutter<'a> {
+    fn new(alpha: &'a GrayImage) -> Option<Self> {
+        let (x, y, w, h) = crate::depth::alpha_bounds(alpha)?;
+        Some(Self { alpha, rect: Rect::new(x as i32, y as i32, w, h), pixmap: Pixmap::new(w, h)? })
+    }
+
+    /// Row `y` of the background, opaque pixels of `N` bytes.
+    fn row<const N: usize>(&mut self, y: u32, row: &[u8]) {
+        let (x, w) = (self.rect.x as usize, self.rect.w as usize);
+        let Some(line) = (y as usize).checked_sub(self.rect.y as usize).filter(|l| *l < self.rect.h as usize) else { return };
+        let alpha = &self.alpha.as_raw()[y as usize * self.alpha.width() as usize + x..][..w];
+        let out = &mut self.pixmap.data_mut()[line * w * 4..][..w * 4];
+        for ((d, s), a) in out.as_chunks_mut::<4>().0.iter_mut().zip(&row.as_chunks::<N>().0[x..]).zip(alpha) {
+            if *a == 0 {
                 continue;
             }
-            let si = ((sy * w + sx) * 4) as usize;
-            let di = ((row * cw + col) * 4) as usize;
-            for c in 0..4 {
-                dst[di + c] = ((src[si + c] as u32 * a + 127) / 255) as u8;
+            for c in 0..3 {
+                d[c] = ((s[c] as u32 * *a as u32 + 127) / 255) as u8;
             }
+            d[3] = *a;
         }
     }
-    Some(CutSource { rect: Rect::new(x as i32, y as i32, cw, ch), pixmap: Some(pm), map })
+
+    fn done(self) -> CutSource {
+        let (w, h) = self.alpha.dimensions();
+        let map_w = crate::depth::COVERAGE_MAP_W;
+        let map = image::imageops::thumbnail(self.alpha, map_w, (map_w * h / w.max(1)).max(1));
+        CutSource { rect: self.rect, pixmap: Some(self.pixmap), map }
+    }
 }
 
 // ── Clock layer geometry ────────────────────────────────────────────────
@@ -751,18 +807,50 @@ pub fn paint_cut(pm: &mut PixmapMut<'_>, cut: &CutSource, rect: Rect, opacity: f
     pm.draw_pixmap(cut.rect.x - rect.x, cut.rect.y - rect.y, pixels.as_ref(), &paint, Transform::identity(), None);
 }
 
-/// Draws a plane's pixels over a full-output pixmap the way the compositor
-/// composes it (`dest` absolute; a smaller buffer is scaled bilinearly).
+/// Something the desktop's planes are drawn onto, one over the other, the
+/// way the compositor composes them.
+pub trait Canvas {
+    /// Draws a plane's pixels at `dest` (absolute; a smaller buffer is
+    /// scaled bilinearly).
+    fn compose(&mut self, plane: &Pixmap, dest: Rect, opacity: f32);
+}
+
+impl Canvas for PixmapMut<'_> {
+    fn compose(&mut self, plane: &Pixmap, dest: Rect, opacity: f32) {
+        let (sx, sy) = (dest.w as f32 / plane.width().max(1) as f32, dest.h as f32 / plane.height().max(1) as f32);
+        let quality = if (sx - 1.0).abs() < f32::EPSILON && (sy - 1.0).abs() < f32::EPSILON { FilterQuality::Nearest } else { FilterQuality::Bilinear };
+        let paint = PixmapPaint { opacity, quality, ..PixmapPaint::default() };
+        self.draw_pixmap(0, 0, plane.as_ref(), &paint, Transform::from_row(sx, 0.0, 0.0, sy, dest.x as f32, dest.y as f32), None);
+    }
+}
+
+/// A frame that remembers what was under everything drawn on it, so the
+/// wallpaper alone comes back without a second copy of it.
+pub struct Undoable<'a> {
+    pub frame: &'a mut Frame,
+    pub under: Vec<Patch>,
+}
+
+impl Canvas for Undoable<'_> {
+    fn compose(&mut self, plane: &Pixmap, dest: Rect, opacity: f32) {
+        // A scaled plane's soft edge may reach a pixel past its rectangle.
+        let touched = Rect::new(dest.x - 1, dest.y - 1, dest.w + 2, dest.h + 2);
+        let patch = self.frame.draw_undoably(touched, |pm, top| pm.compose(plane, Rect::new(dest.x, dest.y - top, dest.w, dest.h), opacity));
+        if !patch.is_empty() {
+            self.under.push(patch);
+        }
+    }
+}
+
+/// [`Canvas::compose`] on a pixmap.
 pub fn compose(dst: &mut PixmapMut<'_>, plane: &Pixmap, dest: Rect, opacity: f32) {
-    let (sx, sy) = (dest.w as f32 / plane.width().max(1) as f32, dest.h as f32 / plane.height().max(1) as f32);
-    let quality = if (sx - 1.0).abs() < f32::EPSILON && (sy - 1.0).abs() < f32::EPSILON { FilterQuality::Nearest } else { FilterQuality::Bilinear };
-    let paint = PixmapPaint { opacity, quality, ..PixmapPaint::default() };
-    dst.draw_pixmap(0, 0, plane.as_ref(), &paint, Transform::from_row(sx, 0.0, 0.0, sy, dest.x as f32, dest.y as f32), None);
+    dst.compose(plane, dest, opacity);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::RgbaImage;
 
     /// Every fill already supplies opaque pixels; the canvas root need not
     /// repeat its colour behind the wallpaper plane.
@@ -772,8 +860,8 @@ mod tests {
         for fill in [WallpaperFill::Cover, WallpaperFill::Contain, WallpaperFill::Stretch, WallpaperFill::Center, WallpaperFill::Tile] {
             for size in [(17, 9), (5, 23)] {
                 let painted = background(DynamicImage::ImageRgba8(source.clone()), fill, size, Color::from_rgba8(40, 70, 110, 255)).unwrap();
-                assert_eq!((painted.pixmap.width(), painted.pixmap.height()), size);
-                assert!(painted.pixmap.data().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255), "{fill:?} at {size:?}");
+                assert_eq!((painted.frame.width(), painted.frame.height()), size);
+                assert!(painted.frame.data().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255), "{fill:?} at {size:?}");
             }
         }
     }
@@ -783,16 +871,16 @@ mod tests {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(40, 20, image::Rgba([200, 10, 10, 255])));
         let black = Color::hex("#000000");
         let cover = background(img.clone(), WallpaperFill::Cover, (30, 30), black).unwrap();
-        assert!(cover.pixmap.data().as_chunks::<4>().0.iter().all(|p| p[0] > 190 && p[3] == 255));
+        assert!(cover.frame.data().as_chunks::<4>().0.iter().all(|p| p[0] > 190 && p[3] == 255));
         let contain = background(img.clone(), WallpaperFill::Contain, (40, 40), black).unwrap();
-        let at = |pm: &Pixmap, x: u32, y: u32| pm.pixel(x, y).unwrap().red();
-        assert_eq!(at(&contain.pixmap, 20, 2), 0, "band above");
-        assert!(at(&contain.pixmap, 20, 20) > 190, "image in the middle");
+        let at = |pm: &Frame, x: u32, y: u32| pm.data()[((y * pm.width() + x) * 4) as usize];
+        assert_eq!(at(&contain.frame, 20, 2), 0, "band above");
+        assert!(at(&contain.frame, 20, 20) > 190, "image in the middle");
         let center = background(img.clone(), WallpaperFill::Center, (60, 60), black).unwrap();
-        assert_eq!(at(&center.pixmap, 5, 30), 0);
-        assert!(at(&center.pixmap, 30, 30) > 190);
+        assert_eq!(at(&center.frame, 5, 30), 0);
+        assert!(at(&center.frame, 30, 30) > 190);
         let tile = background(img, WallpaperFill::Tile, (100, 50), black).unwrap();
-        assert!(at(&tile.pixmap, 95, 45) > 190, "tiles reach the far corner");
+        assert!(at(&tile.frame, 95, 45) > 190, "tiles reach the far corner");
         assert!(cover.tone.width() <= TONE_MAP_PX && cover.tone.get_pixel(0, 0).0[0] > 190);
     }
 
@@ -804,7 +892,7 @@ mod tests {
             for size in [(37, 23), (50, 50), (90, 40), (20, 12)] {
                 let from_rgb = background(DynamicImage::ImageRgb8(rgb.clone()), mode, size, fill).unwrap();
                 let from_rgba = background(DynamicImage::ImageRgba8(DynamicImage::ImageRgb8(rgb.clone()).to_rgba8()), mode, size, fill).unwrap();
-                assert_eq!(from_rgb.pixmap.data(), from_rgba.pixmap.data(), "{mode:?} at {size:?}");
+                assert_eq!(from_rgb.frame.data(), from_rgba.frame.data(), "{mode:?} at {size:?}");
             }
         }
     }
@@ -818,7 +906,7 @@ mod tests {
             for size in [(13, 9), (100, 50), (40, 70)] {
                 let ours = background(img.clone(), WallpaperFill::Tile, size, fill).unwrap();
                 let rgba = background(DynamicImage::ImageRgba8(img.to_rgba8()), WallpaperFill::Tile, size, fill).unwrap();
-                assert_eq!(ours.pixmap.data(), rgba.pixmap.data(), "{:?} at {size:?}", img.color());
+                assert_eq!(ours.frame.data(), rgba.frame.data(), "{:?} at {size:?}", img.color());
             }
         }
     }
@@ -827,9 +915,116 @@ mod tests {
     fn translucent_images_blend_over_the_fill() {
         let img = DynamicImage::ImageRgba8(RgbaImage::from_pixel(10, 10, image::Rgba([255, 255, 255, 128])));
         let bg = background(img, WallpaperFill::Stretch, (10, 10), Color::hex("#000000")).unwrap();
-        let p = bg.pixmap.pixel(5, 5).unwrap();
-        assert_eq!(p.alpha(), 255);
-        assert!((120..=135).contains(&p.red()));
+        let p = &bg.frame.data()[55 * 4..][..4];
+        assert_eq!(p[3], 255);
+        assert!((120..=135).contains(&p[0]));
+    }
+
+    /// Placing row by row gives the pixels of placing the whole resized
+    /// picture, one pixel at a time.
+    #[test]
+    fn rows_land_where_whole_pictures_did() {
+        let fill = [32u8, 48, 64];
+        let color = Color::from_rgba8(fill[0], fill[1], fill[2], 255);
+        for alpha in [false, true] {
+            for (iw, ih) in [(64u32, 36u32), (48, 27), (30, 40), (9, 7), (90, 50)] {
+                let pixel = |x: u32, y: u32| [(x * 9 + y) as u8, (y * 13) as u8, (x * y) as u8, if alpha { (x * 31 + y * 17) as u8 } else { 255 }];
+                let rgba = RgbaImage::from_fn(iw, ih, |x, y| image::Rgba(pixel(x, y)));
+                let img = if alpha { DynamicImage::ImageRgba8(rgba) } else { DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(rgba).to_rgb8()) };
+                for mode in [WallpaperFill::Cover, WallpaperFill::Contain, WallpaperFill::Center, WallpaperFill::Stretch, WallpaperFill::Tile] {
+                    let (w, h) = (64u32, 36u32);
+                    let centered = |p: &DynamicImage| ((w as i32 - p.width() as i32) / 2, (h as i32 - p.height() as i32) / 2);
+                    let whole = (0, 0, iw, ih);
+                    let resized = |to: (u32, u32)| crate::wallpaper::shrink_region(&img, whole, to.0, to.1);
+                    let (placed, at) = match mode {
+                        WallpaperFill::Cover | WallpaperFill::Stretch if (iw, ih) == (w, h) => (img.clone(), (0, 0)),
+                        WallpaperFill::Cover => (crate::wallpaper::cover(&img, w, h), (0, 0)),
+                        WallpaperFill::Stretch => (resized((w, h)), (0, 0)),
+                        WallpaperFill::Contain => {
+                            let s = (w as f32 / iw as f32).min(h as f32 / ih as f32);
+                            let fit = resized(((iw as f32 * s).round() as u32, (ih as f32 * s).round() as u32));
+                            let at = centered(&fit);
+                            (fit, at)
+                        }
+                        WallpaperFill::Center => (img.clone(), centered(&img)),
+                        WallpaperFill::Tile => (img.clone(), (0, 0)),
+                    };
+                    let placed = placed.to_rgba8();
+                    let ours = background(img.clone(), mode, (w, h), color).unwrap();
+                    for (i, got) in ours.frame.data().as_chunks::<4>().0.iter().enumerate() {
+                        let (mut x, mut y) = (i as i32 % w as i32 - at.0, i as i32 / w as i32 - at.1);
+                        if mode == WallpaperFill::Tile {
+                            (x, y) = (x % placed.width() as i32, y % placed.height() as i32);
+                        }
+                        let inside = x >= 0 && y >= 0 && x < placed.width() as i32 && y < placed.height() as i32;
+                        let mut want = [fill[0], fill[1], fill[2], 255];
+                        if inside {
+                            let s = placed.get_pixel(x as u32, y as u32).0;
+                            for c in 0..3 {
+                                want[c] = ((s[c] as u32 * s[3] as u32 + fill[c] as u32 * (255 - s[3] as u32) + 127) / 255) as u8;
+                            }
+                        }
+                        assert_eq!(*got, want, "{mode:?} {iw} × {ih} alpha {alpha} pixel {i}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// What is painted onto a frame comes off again without a trace, even
+    /// where the parts overlap or stick out.
+    #[test]
+    fn painted_parts_come_off_again() {
+        let mut frame = Frame::new(50, 30).unwrap();
+        for (i, b) in frame.data_mut().iter_mut().enumerate() {
+            *b = if i % 4 == 3 { 255 } else { (i * 7) as u8 };
+        }
+        let clean = frame.data().to_vec();
+        let mut plane = Pixmap::new(20, 10).unwrap();
+        plane.fill(tiny_skia::Color::from_rgba8(200, 30, 90, 120));
+        let parts = [(Rect::new(5, 5, 20, 10), 1.0), (Rect::new(12, 8, 20, 10), 0.5), (Rect::new(-6, -3, 33, 17), 1.0), (Rect::new(40, 25, 20, 10), 1.0)];
+        let mut plain = Pixmap::from_vec(clean.clone(), tiny_skia::IntSize::from_wh(50, 30).unwrap()).unwrap();
+        for (rect, opacity) in parts {
+            plain.as_mut().compose(&plane, rect, opacity);
+        }
+        for bgra in [false, true] {
+            let mut canvas = Undoable { frame: &mut frame, under: Vec::new() };
+            for (rect, opacity) in parts {
+                canvas.compose(&plane, rect, opacity);
+            }
+            let under = canvas.under;
+            assert_eq!(frame.data(), plain.data(), "the same pixels as painting without undo");
+            assert!(under.iter().map(Patch::len).sum::<usize>() < clean.len() * 2);
+            if bgra {
+                frame.to_bgra();
+            }
+            mandara_core::shm_canvas::restore(&mut frame, &under);
+            let mut want = clean.clone();
+            if bgra {
+                want.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+            }
+            assert!(frame.data() == want);
+        }
+    }
+
+    /// A subject drawn over its own picture changes only what covers it.
+    #[test]
+    fn only_changed_pixels_are_kept_for_undoing() {
+        let mut frame = Frame::new(400, 300).unwrap();
+        frame.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate().for_each(|(i, p)| *p = [i as u8, (i / 400) as u8, 90, 255]);
+        let picture = Pixmap::from_vec(frame.data().to_vec(), tiny_skia::IntSize::from_wh(400, 300).unwrap()).unwrap();
+        let mut clock = Pixmap::new(30, 100).unwrap();
+        clock.fill(tiny_skia::Color::WHITE);
+        let mut canvas = Undoable { frame: &mut frame, under: Vec::new() };
+        canvas.compose(&picture, Rect::new(0, 0, 400, 300), 1.0);
+        assert!(canvas.under.is_empty(), "nothing changed");
+        canvas.compose(&clock, Rect::new(200, 60, 30, 100), 1.0);
+        canvas.compose(&picture, Rect::new(0, 0, 400, 300), 1.0);
+        let under = canvas.under;
+        assert_eq!(under.iter().map(Patch::len).collect::<Vec<_>>(), [30 * 100 * 4; 2]);
+        assert_eq!(under[1].rect(), Rect::new(200, 60, 30, 100));
+        mandara_core::shm_canvas::restore(&mut frame, &under);
+        assert!(frame.data() == picture.data());
     }
 
     #[test]
@@ -988,9 +1183,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mask = dir.join("m.png");
         GrayImage::from_fn(40, 20, |_, y| image::Luma([if y >= 10 { 255 } else { 0 }])).save(&mask).unwrap();
-        let mut bg = Pixmap::new(40, 20).unwrap();
-        bg.fill(tiny_skia::Color::from_rgba8(100, 150, 200, 255));
+        let mut bg = Frame::new(40, 20).unwrap();
+        for px in bg.data_mut().as_chunks_mut::<4>().0 {
+            *px = [100, 150, 200, 255];
+        }
         let cut = cut_source(&bg, &mask).unwrap().unwrap();
+        // Cut out again from the picture's rows, without a background.
+        let img = Arc::new(DynamicImage::ImageRgb8(RgbImage::from_pixel(40, 20, image::Rgb([100, 150, 200]))));
+        let again = cut_reading((40, 20), (40, 20), &mask, &mut |_| Ok(Rows::of_image(img.clone()))).unwrap().unwrap();
+        assert_eq!((again.rect, again.pixmap.as_ref().unwrap().data(), again.map.as_raw()), (cut.rect, cut.pixmap.as_ref().unwrap().data(), cut.map.as_raw()));
         assert_eq!(cut.rect, Rect::new(0, 10, 40, 10));
         assert_eq!(cut.pixmap.as_ref().unwrap().pixel(3, 3).unwrap().green(), 150);
         let released = cut.released();

@@ -2,20 +2,24 @@
 //! (`mandara-wallpaper-transition`, background layer, above the wallpaper,
 //! no input, no exclusive zone) that exists only while a transition plays.
 //!
-//! The renderer thread decides a change should play on the GPU, bakes the
-//! outgoing and incoming desktops (wallpaper, clock layer, subject,
-//! widgets) from pixels it decoded anyway and posts them
-//! ([`Request`]); its own planes keep showing the old desktop, untouched.
-//! Here the surface opens on that output and plays the transition from
-//! exactly the old desktop to exactly the new one: the images are uploaded
-//! on the first frame and their CPU copies dropped. At the end the
-//! renderer is told ([`super::Msg::OverlayDone`]); it puts the new desktop
-//! on its planes in one commit and answers ([`super::Event::OverlaySwapped`]),
-//! and the surface closes, its textures and swapchain with it.
+//! One picture is in memory at a time, and the swap happens out of sight:
+//!
+//! 1. The renderer reads the outgoing wallpaper again, bakes that desktop
+//!    (clock layer, subject, widgets) onto it and posts it ([`Request`]);
+//!    its own planes keep showing the old desktop, untouched. The surface
+//!    opens over them with exactly the same picture, uploads it and lets
+//!    the pixels go ([`Reply::Covered`]).
+//! 2. The renderer reads the incoming wallpaper, bakes the new desktop onto
+//!    it and posts that ([`Incoming`]). The surface uploads it from the
+//!    renderer's own memory, still showing the old one ([`Reply::Taken`]).
+//! 3. The renderer takes the baked parts off again and puts the picture on
+//!    its planes under the surface ([`super::Event::OverlaySwapped`]).
+//! 4. The transition plays, from exactly the old desktop to exactly the
+//!    new one, and the surface closes, its textures and swapchain with it.
 //!
 //! When the surface can't open (no display for the output, no GPU), the
 //! renderer is told at once and plays a fade instead
-//! ([`super::Msg::OverlayFailed`]); after [`FAILURES_BEFORE_OFF`] failures
+//! ([`Reply::Failed`]); after [`FAILURES_BEFORE_OFF`] failures
 //! in a row it stops asking. `MANDARA_WALLPAPER_OVERLAY=0` turns it off.
 
 use std::collections::HashMap;
@@ -25,42 +29,50 @@ use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{AnyWindowHandle, App, AppContext as _, Context, Global, IntoElement, ParentElement as _, Render, Styled as _, Window, div, px, size};
 use mandara_core::{LayerSurfaceSpec, SurfaceRole};
 
-use crate::wallpaper_shader::{Frames, Look, Player, Shared, State, TransitionElement};
+use crate::wallpaper_shader::{Image, Look, Player, Shared, State, TransitionElement};
 
 /// `MANDARA_WALLPAPER_OVERLAY=0` keeps transitions on the software planes.
 pub const OVERLAY_ENV: &str = "MANDARA_WALLPAPER_OVERLAY";
 /// Failed overlays in a row before the renderer stops asking for them.
 pub const FAILURES_BEFORE_OFF: u32 = 3;
-/// After the renderer swapped, the surface stays this long (a frame or
-/// two) so the compositor shows the new planes before it goes.
-const CLOSE_DELAY: Duration = Duration::from_millis(32);
-/// A surface still open this long after its last frame closes anyway.
-const CLOSE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// The transition starts this long after the surface took both pictures
+/// even if the renderer hasn't said that its planes changed.
+const START_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Whether the environment allows the overlay.
 pub fn allowed_by_env() -> bool {
     std::env::var(OVERLAY_ENV).map(|v| !matches!(v.trim(), "0" | "false" | "off" | "no")).unwrap_or(true)
 }
 
-/// A transition to play on one output.
+/// A transition to play on one output: the surface opens showing `from`.
 pub struct Request {
-    /// The renderer's output id and the change's serial.
+    /// The renderer's output id and the surface's serial.
     pub out: u32,
     pub serial: u64,
     /// Connector name, and logical size as the renderer measured it.
     pub output: String,
     pub logical: (u32, u32),
-    pub frames: Frames,
+    pub from: Image,
     pub look: Look,
     pub duration: Duration,
 }
 
-/// What the renderer should do about a decision of the overlay manager.
+/// The second half of a [`Request`]: what the change ends on, and how.
+pub struct Incoming {
+    pub to: Image,
+    pub aux: Option<Image>,
+    pub look: Look,
+}
+
+/// What a surface tells the renderer.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    /// The last frame is on screen: put the new desktop on the planes.
-    Done,
-    /// No surface: play the change without it.
+    /// The old desktop is on the surface; its pixels are free.
+    Covered,
+    /// The new desktop is uploaded; its pixels are free, and the planes
+    /// under the surface may change.
+    Taken,
+    /// No surface (any more): play the change without it.
     Failed,
 }
 
@@ -102,11 +114,11 @@ pub fn open(req: Request, reply: impl Fn(u32, u64, Reply, &mut App) + 'static, c
     spec.layer = Layer::Background;
     spec.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
     spec.keyboard = KeyboardInteractivity::None;
-    let player = std::rc::Rc::new(std::cell::RefCell::new(Player::new(req.look, req.frames, req.duration)));
+    let player = std::rc::Rc::new(std::cell::RefCell::new(Player::covering(req.look, req.from, req.duration)));
     let reply = std::rc::Rc::new(reply);
     let opened = cx.open_window(spec.window_options(), {
         let reply = reply.clone();
-        move |_, cx| cx.new(|_| OverlayView { player, out, serial, input_cleared: false, reported: false, reply: Box::new(move |r, cx| reply(out, serial, r, cx)) })
+        move |_, cx| cx.new(|_| OverlayView { player, out, serial, input_cleared: false, reported: None, reply: Box::new(move |r, cx| reply(out, serial, r, cx)) })
     });
     match opened {
         Ok(handle) => {
@@ -119,14 +131,33 @@ pub fn open(req: Request, reply: impl Fn(u32, u64, Reply, &mut App) + 'static, c
     }
 }
 
-/// The renderer put the new desktop on its planes: the surface goes a
-/// moment later.
+/// Runs `change` on the surface of output `out`'s change `serial`, if it is
+/// still open.
+fn with_view(out: u32, serial: u64, cx: &mut App, change: impl FnOnce(&mut OverlayView, &mut Context<OverlayView>)) -> bool {
+    let Some(window) = cx.try_global::<Overlays>().and_then(|o| o.0.get(&out)).filter(|s| s.serial == serial).map(|s| s.window) else { return false };
+    window
+        .update(cx, |view, _, cx| {
+            let view = view.downcast::<OverlayView>().ok()?;
+            view.update(cx, |v, cx| {
+                change(v, cx);
+                cx.notify();
+            });
+            Some(())
+        })
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+/// Gives the surface the desktop its change ends on. `false` when it is
+/// gone.
+pub fn bring(out: u32, serial: u64, incoming: Incoming, cx: &mut App) -> bool {
+    with_view(out, serial, cx, |v, _| v.player.borrow_mut().bring(incoming.look, incoming.to, incoming.aux))
+}
+
+/// The renderer put the new desktop on its planes: the transition starts.
 pub fn swapped(out: u32, serial: u64, cx: &mut App) {
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(CLOSE_DELAY).await;
-        cx.update(|cx| close(out, Some(serial), cx));
-    })
-    .detach();
+    with_view(out, serial, cx, |v, _| v.player.borrow_mut().go());
 }
 
 /// Closes the surface of output `out` (only that change's, with `serial`),
@@ -158,7 +189,8 @@ struct OverlayView {
     out: u32,
     serial: u64,
     input_cleared: bool,
-    reported: bool,
+    /// The last state told to the renderer.
+    reported: Option<State>,
     reply: Box<dyn Fn(Reply, &mut App)>,
 }
 
@@ -170,19 +202,35 @@ impl Render for OverlayView {
             window.set_input_region(Some(&[]));
             self.input_cleared = true;
         }
-        match self.player.borrow().state() {
-            State::Waiting | State::Playing => window.request_animation_frame(),
-            State::Done | State::Lost if !self.reported => {
-                self.reported = true;
-                (self.reply)(Reply::Done, cx);
+        // The state of the frame before this one, so what it says is on
+        // screen by now.
+        let state = self.player.borrow().state();
+        let news = self.reported != Some(state);
+        match state {
+            State::Covering if news => (self.reply)(Reply::Covered, cx),
+            State::Ready if news => {
+                (self.reply)(Reply::Taken, cx);
                 let (out, serial) = (self.out, self.serial);
                 cx.spawn(async move |_, cx| {
-                    cx.background_executor().timer(CLOSE_TIMEOUT).await;
-                    cx.update(|cx| close(out, Some(serial), cx));
+                    cx.background_executor().timer(START_TIMEOUT).await;
+                    cx.update(|cx| swapped(out, serial, cx));
                 })
                 .detach();
             }
+            State::Done | State::Lost if news => {
+                if state == State::Lost && self.reported.is_none_or(|s| s != State::Playing) {
+                    (self.reply)(Reply::Failed, cx);
+                }
+                let (out, serial) = (self.out, self.serial);
+                // Not from inside its own drawing.
+                cx.defer(move |cx| close(out, Some(serial), cx));
+            }
             _ => {}
+        }
+        self.reported = Some(state);
+        // Waiting for the renderer, nothing is drawn; its next word is.
+        if self.player.borrow().wants_frame() {
+            window.request_animation_frame();
         }
         div().size_full().child(TransitionElement(self.player.clone()))
     }

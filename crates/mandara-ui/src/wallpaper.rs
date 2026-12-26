@@ -19,6 +19,7 @@ use gpui::{
 use mandara_config::ConfigStore;
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf};
+use mandara_media::picture;
 use mandara_services::wallhaven::{self, Wall};
 use mandara_theme::{SchemeVariant, ThemeSource};
 
@@ -125,7 +126,7 @@ pub(crate) fn cover(img: &image::DynamicImage, w: u32, h: u32) -> image::Dynamic
 
 /// The `(x, y, width, height)` part of a `iw × ih` picture that [`cover`]
 /// shows in `w × h`: the largest `w:h` box in its middle.
-fn cover_region((iw, ih): (u32, u32), w: u32, h: u32) -> (u32, u32, u32, u32) {
+pub(crate) fn cover_region((iw, ih): (u32, u32), w: u32, h: u32) -> (u32, u32, u32, u32) {
     let (iw, ih) = (iw.max(1), ih.max(1));
     let target = w.max(1) as f32 / h.max(1) as f32;
     let (cw, ch) = if iw as f32 / ih as f32 > target { ((ih as f32 * target) as u32, ih) } else { (iw, (iw as f32 / target) as u32) };
@@ -202,12 +203,6 @@ fn thumbnail_serves(path: &Path, w: u32, h: u32) -> bool {
     thumbnail_covers(w, h) && source_size(path).is_some_and(|src| thumbnail_frames(src, w, h))
 }
 
-/// From this much smaller on, a picture is box-averaged straight to its
-/// size instead of resampled: the same anti-aliased result for a large
-/// shrink, without the float buffer of `w × source height × 16` bytes a
-/// two-pass resize allocates (265 MB to bring an 8K picture to 4K).
-const BOX_SHRINK: f32 = 1.25;
-
 /// `img` resized to exactly `w × h` (see [`shrink_region`]).
 pub fn shrink(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicImage {
     shrink_region(img, (0, 0, img.width(), img.height()), w, h)
@@ -220,7 +215,7 @@ pub fn shrink(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicImage 
 pub(crate) fn shrink_region(img: &image::DynamicImage, (x, y, cw, ch): (u32, u32, u32, u32), w: u32, h: u32) -> image::DynamicImage {
     use image::{DynamicImage, GenericImageView as _, imageops};
     let (w, h) = (w.max(1), h.max(1));
-    if (cw as f32) < w as f32 * BOX_SHRINK || (ch as f32) < h as f32 * BOX_SHRINK {
+    if (cw as f32) < w as f32 * picture::BOX_SHRINK || (ch as f32) < h as f32 * picture::BOX_SHRINK {
         return crate::resample::triangle(img, (x, y, cw, ch), w, h);
     }
     match img {
@@ -247,6 +242,11 @@ pub(crate) fn save_jpeg(img: &image::DynamicImage, out: &Path, quality: u8) -> R
             &converted
         }
     };
+    save_jpeg_view(rgb, out, quality)
+}
+
+/// [`save_jpeg`] of any RGB pixels, encoded where they are.
+pub(crate) fn save_jpeg_view(rgb: &impl image::GenericImageView<Pixel = image::Rgb<u8>>, out: &Path, quality: u8) -> Result<(), String> {
     cache::write(out, |writer| image::codecs::jpeg::JpegEncoder::new_with_quality(writer, quality).encode_image(rgb).map_err(|e| e.to_string()))
 }
 
@@ -2345,12 +2345,12 @@ fn shader_frames(
             let [r, g, b, _] = shader::sketch_colours(ink, accent, shader::dominant(&to.tone)).0.to_rgba8();
             [r, g, b]
         });
-        aux = Some(shader::build_aux(to.pixmap.data_mut(), size, mask.as_ref(), keep));
+        aux = Some(shader::build_aux(to.frame.data_mut(), size, mask.as_ref(), keep));
     }
-    let to = shader::Image::from_rgba(size, to.pixmap.take());
+    let to = shader::Image::from_frame(to.frame);
     let old = image::open(old).map_err(|e| format!("{}: {e}", old.display()))?;
     let from = crate::backdrop::paint::background(old, fill, size, fill_color)?;
-    let from = shader::Image::from_rgba(size, from.pixmap.take());
+    let from = shader::Image::from_frame(from.frame);
     Ok((shader::Frames { from, to, aux }, subject))
 }
 
