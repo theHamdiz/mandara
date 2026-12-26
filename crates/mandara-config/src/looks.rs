@@ -1042,15 +1042,12 @@ impl LookDef {
         if let Some(style) = c.bar().style {
             style.switch_on_signature(&mut c, &placed);
         }
-        let target = layer
+        let mut target = layer
             .and_then(|l| l.widgets.clone())
-            .unwrap_or_else(|| {
-                let mut own = self.widgets();
-                if c.general.locale.is_rtl() {
-                    own.iter_mut().for_each(mirror);
-                }
-                own
-            });
+            .unwrap_or_else(|| self.widgets());
+        if c.general.locale.is_rtl() {
+            target.iter_mut().for_each(mirror);
+        }
         let widgets = merge_widgets(&mut c, target);
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
@@ -1305,7 +1302,7 @@ impl LookDef {
 /// Moves a widget painted on the wallpaper to the other side. Cards stay:
 /// they turn with the language where they are drawn
 /// ([`cards::card_origin`]).
-fn mirror(w: &mut DesktopWidget) {
+pub(crate) fn mirror(w: &mut DesktopWidget) {
     if cards::as_card(w).is_some() {
         return;
     }
@@ -1317,7 +1314,7 @@ fn mirror(w: &mut DesktopWidget) {
 
 /// Keeps a Look's clock, monitor and decoration on their own side of its
 /// cards when the language changes between left-to-right and right-to-left:
-/// the ones you left as the Look placed them move over, any you changed
+/// the ones you left where the Look placed them move over, any you moved
 /// stay. Returns whether anything changed.
 pub(crate) fn follow_direction(c: &mut ShellConfig) -> bool {
     if c.looks.widgets.is_empty() {
@@ -1327,19 +1324,31 @@ pub(crate) fn follow_direction(c: &mut ShellConfig) -> bool {
     if c.looks.mirrored.unwrap_or(false) == rtl {
         return false;
     }
-    // Before this was recorded, one of your own Looks kept its widgets where
-    // you had put them, in whichever language that was.
-    let yours = c.looks.mirrored.is_none() && find(&c.looks.active).is_none();
+    // Where a built-in Look puts them now, read the way it was until now: a
+    // widget still there is the Look's, whatever else a release or you
+    // changed about it.
+    let was_rtl = !rtl;
+    let places: Vec<Placement> = find(&c.looks.active)
+        .map(|look| look.widgets())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut w| {
+            if was_rtl {
+                mirror(&mut w);
+            }
+            w.place
+        })
+        .collect();
     let as_applied = c.looks.print == crate::user_looks::owned_print(c);
     c.looks.mirrored = Some(rtl);
-    if yours {
-        return true;
-    }
     for owned in &mut c.looks.widgets {
         let Some(w) = c.desktop.widgets.items.iter_mut().find(|w| w.id == owned.id) else { continue };
-        if widget_print(w) == owned.print {
+        let same = widget_print(w) == owned.print;
+        if same || places.contains(&w.place) {
             mirror(w);
-            owned.print = widget_print(w);
+            if same {
+                owned.print = widget_print(w);
+            }
         }
     }
     crate::desktop_widgets::sync_depth_clock(c);
@@ -1347,6 +1356,18 @@ pub(crate) fn follow_direction(c: &mut ShellConfig) -> bool {
         c.looks.print = crate::user_looks::owned_print(c);
     }
     true
+}
+
+/// [`follow_direction`] for a config as it is read. In one from before the
+/// direction was recorded, a Look of your own keeps its widgets where you
+/// had put them in the language you read now.
+pub(crate) fn upgrade_direction(c: &mut ShellConfig) -> bool {
+    let yours = !c.looks.active.is_empty() && find(&c.looks.active).is_none();
+    if c.looks.mirrored.is_none() && yours && c.general.locale.is_rtl() {
+        c.looks.mirrored = Some(true);
+        return true;
+    }
+    follow_direction(c)
 }
 
 /// A comic panel: a solid plate in an ink outline on a hard ink shadow

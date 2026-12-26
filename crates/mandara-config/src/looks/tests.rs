@@ -976,6 +976,8 @@ fn an_older_arabic_setup_is_put_right_when_it_is_read() {
     let mut old = look.apply(&ShellConfig::default(), LookOptions::default());
     old.general.locale = ar.general.locale;
     old.looks.mirrored = None;
+    // A later release changed more about the widgets than their place.
+    old.looks.widgets.iter_mut().for_each(|o| o.print = "stale".into());
     let mut yours = old.clone();
     assert!(crate::upgrade::upgrade(&mut old));
     assert_eq!(old.desktop.widgets, right.desktop.widgets);
@@ -988,4 +990,32 @@ fn an_older_arabic_setup_is_put_right_when_it_is_read() {
     let mut english = look.apply(&ShellConfig::default(), LookOptions::default());
     english.looks.mirrored = None;
     assert!(!crate::upgrade::upgrade(&mut english));
+}
+
+/// A Look you saved holds one layout, turned to the language you pick it in.
+#[test]
+fn your_own_look_turns_with_the_language_too() {
+    use crate::user_looks::{UserLook, delta_over};
+    use mandara_i18n::Lang;
+    let parent = find("corniche-dusk").unwrap();
+    let locale = |lang| crate::Locale::from_lang(lang);
+    let mut en = parent.apply(&in_language(Lang::En), LookOptions::default());
+    en.desktop.widgets.items.iter_mut().find(|w| matches!(w.kind, WidgetKind::Clock(_))).unwrap().place.x += 0.07;
+    // The same desktop, arranged in Arabic.
+    let mut ar = en.clone();
+    ar.general.locale = locale(Lang::Ar);
+    ar.desktop.widgets.items.iter_mut().for_each(mirror);
+    assert_eq!(delta_over(parent, &ar).widgets, delta_over(parent, &en).widgets, "one layout, whichever language it was saved in");
+    let mine = UserLook::child(parent, delta_over(parent, &en), &[], "2026-12-26");
+    for (lang, want) in [(Lang::En, &en), (Lang::Ar, &ar)] {
+        let on = mine.apply(&in_language(lang), LookOptions::default()).unwrap();
+        let places = |c: &ShellConfig| c.desktop.widgets.items.iter().map(|w| w.place.clone()).collect::<Vec<_>>();
+        assert_eq!(places(&on), places(want), "{lang:?}");
+        // Changing the language turns it, and it is still that Look.
+        let mut turned = on.clone();
+        turned.general.locale = locale(if lang == Lang::En { Lang::Ar } else { Lang::En });
+        assert!(follow_direction(&mut turned));
+        assert_eq!(places(&turned), places(if lang == Lang::En { &ar } else { &en }));
+        assert_eq!(turned.looks.print, crate::user_looks::owned_print(&turned));
+    }
 }

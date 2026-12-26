@@ -459,11 +459,11 @@ fn a_look_leaves_verse_and_hadith_widgets_as_they_are() {
             let ours = std::mem::take(&mut cfg.desktop.widgets.items);
             cfg.desktop.widgets.items = [vec![clock(ClockFace::Classic)], ours.clone()].concat();
             let mut look = user_looks::UserLook::child(parent, user_looks::delta_over(parent, &cfg), &[], "2026-12-25");
-            for format in [2, 1] {
-                assert!(format == 1 || look.format == format, "with widgets it is written as format 2");
+            assert_eq!(look.format, user_looks::FORMAT, "with widgets it is written in the newest format");
+            for format in [user_looks::FORMAT, 2, 1] {
                 look.format = format;
                 let look = user_looks::parse(&look.to_text().unwrap()).unwrap();
-                assert_eq!(look.format, 2);
+                assert_eq!(look.format, user_looks::FORMAT);
                 assert_eq!(look.widgets.as_deref().map(|w| w.iter().map(|w| w.id.as_str()).collect::<Vec<_>>()), Some(vec!["clock-classic"]));
                 let applied = look.apply(&cfg, LookOptions::default()).unwrap();
                 let kept: Vec<_> = applied.desktop.widgets.items.into_iter().filter(|w| !user_looks::portable_kind(&w.kind)).collect();

@@ -62,7 +62,12 @@ use crate::looks::{self, LookDef, LookOptions};
 /// The newest file format this build writes and reads (newer files are
 /// refused). Since format 2 a Look's desktop widgets leave their digits and
 /// calendar to the language; older ones hold what the defaults set then.
-pub const FORMAT: u32 = 2;
+/// Since format 3 they are laid out as read from left to right and turned
+/// where the language reads the other way ([`looks::mirror`]); older ones
+/// hold the places they had on screen.
+pub const FORMAT: u32 = 3;
+/// The first format whose widgets leave digits and dates to the language.
+const LANGUAGE_FORMAT: u32 = 2;
 /// The format of a Look that holds no widgets, which older versions read.
 const PLAIN_FORMAT: u32 = 1;
 
@@ -70,14 +75,22 @@ fn format_of(widgets: Option<&Vec<DesktopWidget>>) -> u32 {
     if widgets.is_some() { FORMAT } else { PLAIN_FORMAT }
 }
 
-/// Leaves the digits and dates of an older Look's widgets to the language.
+/// Brings an older Look's widgets to [`FORMAT`]: their digits and dates are
+/// left to the language, and places arranged in the language in use now, if
+/// that reads from right to left, are turned to the ones a file holds.
 fn upgrade(look: &mut UserLook) {
-    if look.format < FORMAT
-        && let Some(widgets) = &mut look.widgets
-        && crate::widget_text::upgrade_items(widgets, 1, mandara_i18n::language(), |_| true)
-    {
-        look.format = FORMAT;
+    if look.format >= FORMAT {
+        return;
     }
+    let Some(widgets) = &mut look.widgets else { return };
+    let language = mandara_i18n::language();
+    if look.format < LANGUAGE_FORMAT {
+        crate::widget_text::upgrade_items(&mut *widgets, 1, language, |_| true);
+    }
+    if language.is_rtl() {
+        widgets.iter_mut().for_each(looks::mirror);
+    }
+    look.format = FORMAT;
 }
 /// Largest Look file read or imported.
 pub const MAX_FILE_BYTES: usize = 64 * 1024;
@@ -159,7 +172,8 @@ pub struct Delta {
     pub settings: Table,
     /// Look-owned settings you unset (dotted paths).
     pub unset: Vec<String>,
-    /// The desktop's widgets, when they differ from the parent's.
+    /// The desktop's widgets, when they differ from the parent's, placed as
+    /// in a language read from left to right.
     pub widgets: Option<Vec<DesktopWidget>>,
 }
 
@@ -345,7 +359,13 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         .map(|w| looks::widget_print(&portable_widget(w)))
         .collect();
     let same = now.iter().map(looks::widget_print).eq(parents);
-    let widgets = (!same).then_some(now);
+    let widgets = (!same).then(|| {
+        let mut held = now;
+        if cfg.general.locale.is_rtl() {
+            held.iter_mut().for_each(looks::mirror);
+        }
+        held
+    });
     Delta {
         settings,
         unset,

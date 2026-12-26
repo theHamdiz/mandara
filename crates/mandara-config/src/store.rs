@@ -375,7 +375,9 @@ impl ConfigStore {
         crate::plugin_grants::reconcile(&self.current.plugins, &mut next.plugins);
         crate::plugin_switches::reconcile(&self.current.plugins, &mut next.plugins);
         crate::bar_styles::settle_side_gap(&self.current, &mut next);
-        crate::looks::follow_direction(&mut next);
+        if next.general.locale != self.current.general.locale || next.looks != self.current.looks {
+            crate::looks::follow_direction(&mut next);
+        }
         if next == *self.current {
             return false;
         }
