@@ -10,12 +10,16 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, FontWeight, HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::FluentBuilder as _, px,
+    MouseUpEvent, ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use super::super::attention::{self, Opening};
+use super::super::chrome::Look;
+use super::super::picker::{Choices, Choosing, Picker};
+use super::super::sidebar_card;
 use super::super::swipe::{SWIPE_PX, Swipe};
 use super::board::{Dir, Game, MAX_CELLS, WIN_EXPONENT};
 use super::model::Tiles;
@@ -48,7 +52,6 @@ const HOVER_OPACITY: f32 = 0.86;
 /// Tile numbers keep at least this contrast (WCAG large text).
 const TEXT_CONTRAST: f32 = 3.0;
 const SLOT_ALPHA: f32 = 0.07;
-const OVERLAY_ALPHA: f32 = 0.9;
 /// Tile text as a share of the tile, by the number of digits.
 const TEXT_FRAC: [f32; 6] = [0.48, 0.48, 0.42, 0.34, 0.27, 0.23];
 /// Tile colour: how far toward the accent the smallest and the 2048 tile go.
@@ -72,8 +75,6 @@ const REST_SCALE: f32 = 0.004;
 /// Element-id slots.
 const ID_UNDO: usize = 0;
 const ID_NEW: usize = 1;
-const ID_KEEP: usize = 2;
-const ID_AGAIN: usize = 3;
 
 /// The view's whole size at width scale `u`.
 pub fn size(u: f32) -> (f32, f32) {
@@ -109,18 +110,57 @@ pub struct TilesView {
     model: Entity<Tiles>,
     focus: FocusHandle,
     surface: Surface,
-    opened: bool,
+    opened: Opening,
     input: Option<(f32, f32)>,
     drawn: Vec<Drawn>,
     /// The model's epoch and move this view shows.
     seen: (u64, u64),
     clock: FrameClock,
     swipe: Swipe,
+    /// The epoch the swipe belongs to.
+    dealt: u64,
+    picker: Picker<Choice>,
     /// The sidebar card's laid-out width.
     measured: std::rc::Rc<std::cell::Cell<f32>>,
     /// The model, theme (and config) observers and the model's hold on
     /// this view, dropped with it.
     _subscriptions: Vec<gpui::Subscription>,
+}
+
+/// What a message over the board offers.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Keep,
+    New,
+}
+
+impl Choosing for TilesView {
+    type Choice = Choice;
+
+    fn picker(&self) -> &Picker<Choice> {
+        &self.picker
+    }
+
+    fn choices(&self, cx: &App) -> Option<Choices<Choice>> {
+        let g = self.model.read(cx).game.as_ref()?;
+        let all = if g.showing_win() {
+            vec![Choice::Keep, Choice::New]
+        } else if g.over() {
+            vec![Choice::New]
+        } else {
+            return None;
+        };
+        Some(Choices { main: all.first().copied(), all })
+    }
+
+    fn take(&mut self, choice: Choice, _: &mut Window, cx: &mut Context<Self>) {
+        self.model.update(cx, |m, cx| match choice {
+            Choice::Keep => {
+                m.keep_going(cx);
+            }
+            Choice::New => m.new_game(None, cx),
+        });
+    }
 }
 
 impl TilesView {
@@ -129,15 +169,21 @@ impl TilesView {
         subscriptions.push(crate::games::join_tiles(cx));
         subscriptions.push(cx.observe(&model, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()));
-        if matches!(surface, Surface::Desktop { .. }) {
+        if matches!(surface, Surface::Panel(_)) {
+            subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut Self, _, cx| {
+                this.opened.followed(attention::panel_open(crate::plugins::tiles::ID, cx));
+            }));
+        }
+        if !matches!(surface, Surface::Panel(_)) {
+            // The card's own look (and, on the desktop, its size).
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), dealt: 0, picker: Picker::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn geometry(&self, cx: &App) -> (f32, GameStyle) {
         if matches!(self.surface, Surface::Sidebar) {
-            return (self.measured.get().max(1.0) / REF_W, GameStyle::Solid);
+            return (self.measured.get().max(1.0) / REF_W, sidebar_card::style(crate::state::config(cx).read(cx).get(), crate::plugins::tiles::ID));
         }
         let Surface::Desktop { widget } = &self.surface else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
@@ -147,11 +193,35 @@ impl TilesView {
         })
     }
 
+    /// Lets go of a drag over another board than the one there is: a
+    /// command may have dealt a new one since.
+    fn catch_up(&mut self, cx: &App) {
+        let epoch = self.model.read(cx).epoch;
+        if std::mem::replace(&mut self.dealt, epoch) != epoch {
+            self.swipe.release();
+        }
+    }
+
+    fn press(&mut self, at: Point<Pixels>, cx: &App) {
+        self.catch_up(cx);
+        self.swipe.press(at.x.into(), at.y.into());
+    }
+
+    fn dragged(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.catch_up(cx);
+        if let Some(dir) = self.swipe.moved(at.x.into(), at.y.into(), SWIPE_PX) {
+            self.slide(dir, cx);
+        }
+    }
+
     fn slide(&mut self, dir: Dir, cx: &mut Context<Self>) {
         self.model.update(cx, |m, cx| m.slide(dir, cx));
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(e, window, cx) {
+            return;
+        }
         let k = &e.keystroke;
         match key_action(&k.key, k.modifiers.control || k.modifiers.platform) {
             Some(TileKey::Move(dir)) => self.slide(dir, cx),
@@ -294,17 +364,14 @@ impl Render for TilesView {
         let (u, style) = self.geometry(cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
-            if p.progress() > 0.0 {
-                if !self.opened {
-                    self.opened = true;
-                    self.focus.focus(window, cx);
-                }
-            } else {
-                self.opened = false;
+            if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::tiles::ID, cx)) {
+                self.focus.focus(window, cx);
             }
         } else if matches!(self.surface, Surface::Desktop { .. }) {
             crate::cards::now_playing::card_input(&mut self.input, w, h, window);
         }
+        self.catch_up(cx);
+        self.forget_choice(cx);
         let s = |v: f32| v * u;
         let model = self.model.clone();
         let m = model.read(cx);
@@ -325,20 +392,17 @@ impl Render for TilesView {
                 div().flex().flex_col().gap(px(s(GAP))).child(header).child(board).into_any_element()
             }
         };
-        let plate = match (style, &self.surface) {
-            (_, Surface::Panel(_)) => div(),
-            (_, Surface::Sidebar) => div().rounded(px(crate::style::card_radius())).bg(palette.surface_container.hsla()),
-            (GameStyle::Minimal, _) => div(),
-            (GameStyle::Glass, _) => crate::cards::now_playing::glass(&palette, crate::style::card_radius() * u, 1.0),
-            (GameStyle::Solid, _) => div().rounded(px(crate::style::card_radius() * u)).bg(palette.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(&palette, 1.0)),
-        };
+        let look = Look { p: &palette, accent, u };
+        let plate = sidebar_card::plate(&self.surface, style, &palette, u);
+        let foot = sidebar_card::has_foot(&self.surface, crate::plugins::tiles::ID, cx).then(|| sidebar_card::foot(crate::plugins::tiles::ID, f32::MAX, look));
+        let h = h + if foot.is_some() { sidebar_card::FOOT_H + s(GAP) } else { 0.0 };
         let root = div()
             .id("tiles")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .font_family(fonts.ui.clone())
             .text_color(palette.on_surface.hsla())
-            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).child(body));
+            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).flex().flex_col().gap(px(s(GAP))).child(body).children(foot));
         match self.surface {
             Surface::Panel(_) => root.size_full(),
             Surface::Desktop { .. } => root.size_full().p(px(crate::cards::SHADOW_PAD_PX)),
@@ -350,6 +414,7 @@ impl Render for TilesView {
 impl TilesView {
     fn header(&self, m: &Tiles, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let score_box = |label: SharedString, v: u64, lit: bool| {
             div()
                 .h_full()
@@ -360,7 +425,7 @@ impl TilesView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .child(div().text_size(px(s(BOX_LABEL))).text_color(p.on_surface_variant.hsla()).child(label))
+                .child(div().text_size(look.small(BOX_LABEL)).text_color(look.quiet_on(p.surface_container_high).hsla()).child(label))
                 .child(div().text_size(px(s(BOX_VALUE))).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(if lit { accent.hsla() } else { p.on_surface.hsla() }).child(SharedString::from(v.to_string())))
         };
         let button = |id: usize, glyph: &'static str, enabled: bool| {
@@ -374,7 +439,7 @@ impl TilesView {
                 .cursor_pointer()
                 .bg(p.surface_container_high.hsla())
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .when(!enabled, |el| el.opacity(HOVER_OPACITY / 2.0))
+                .when(!enabled, |el| el.opacity(super::super::chrome::OFF_OPACITY))
                 .child(icon(glyph, s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, p.on_surface_variant))
         };
         let can_undo = m.settings.undo && g.undo.is_some();
@@ -384,7 +449,7 @@ impl TilesView {
             .items_center()
             .gap(px(s(TILE_GAP)))
             // The game's name is a number: it reads the same in every language.
-            .child(div().flex_1().text_size(px(s(TITLE))).font_weight(FontWeight::BOLD).text_color(accent.hsla()).font_features(tabular_nums()).child("2048"))
+            .child(div().flex_1().text_start().text_size(px(s(TITLE))).font_weight(FontWeight::BOLD).text_color(accent.hsla()).font_features(tabular_nums()).child("2048"))
             .child(score_box(t("Score").into(), g.score, false))
             .child(score_box(t("Best").into(), m.best(), m.new_best))
             .when(m.settings.undo, |el| {
@@ -436,9 +501,9 @@ impl TilesView {
                 .child(label(d.exp))
         });
         let overlay = if g.showing_win() {
-            Some(self.overlay(t("You made 2048!").into(), tf("Score {score}", &[("score", &g.score)]), [(ID_KEEP, t("Keep going").into(), true), (ID_AGAIN, t("New game").into(), false)], accent, p, u, cx))
+            Some(self.overlay(t("You made 2048!").into(), tf("Score {score}", &[("score", &g.score)]), &[(Choice::Keep, t("Keep going")), (Choice::New, t("New game"))], accent, p, u, cx))
         } else if g.over() {
-            Some(self.overlay(t("No moves left").into(), tf("Score {score}", &[("score", &g.score)]), [(ID_AGAIN, t("Try again").into(), true), (usize::MAX, SharedString::default(), false)], accent, p, u, cx))
+            Some(self.overlay(t("No moves left").into(), tf("Score {score}", &[("score", &g.score)]), &[(Choice::New, t("Try again"))], accent, p, u, cx))
         } else {
             None
         };
@@ -449,10 +514,11 @@ impl TilesView {
             .w(px(inner))
             .h(px(inner))
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container_high.hsla())
-            .children(slots)
-            .children(tiles)
-            .when_some(overlay, |el, o| el.child(o))
+            // The message is opaque: the board under it isn't drawn.
+            .map(|el| match overlay {
+                Some(o) => el.child(o),
+                None => el.bg(p.surface_container_high.hsla()).children(slots).children(tiles),
+            })
             // Mouse drags and finger swipes.
             .child(
                 canvas(
@@ -467,24 +533,16 @@ impl TilesView {
                                 TouchPhase::Started if hitbox.is_hovered(window) && !window.default_prevented() => {
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    this.swipe.press(f32::from(e.start_position.x), f32::from(e.start_position.y));
+                                    this.press(e.start_position, cx);
                                 }
-                                TouchPhase::Moved if this.swipe.active() => {
-                                    if let Some(dir) = this.swipe.moved(f32::from(e.position.x), f32::from(e.position.y), SWIPE_PX) {
-                                        this.slide(dir, cx);
-                                    }
-                                }
+                                TouchPhase::Moved if this.swipe.active() => this.dragged(e.position, cx),
                                 TouchPhase::Ended | TouchPhase::Cancelled => this.swipe.release(),
                                 _ => {}
                             });
                         });
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Bubble && e.pressed_button == Some(MouseButton::Left) {
-                                let _ = moved.update(cx, |this, cx| {
-                                    if let Some(dir) = this.swipe.moved(f32::from(e.position.x), f32::from(e.position.y), SWIPE_PX) {
-                                        this.slide(dir, cx);
-                                    }
-                                });
+                                let _ = moved.update(cx, |this, cx| this.dragged(e.position, cx));
                             }
                         });
                         window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
@@ -501,51 +559,45 @@ impl TilesView {
             )
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 this.focus.focus(window, cx);
-                this.swipe.press(f32::from(e.position.x), f32::from(e.position.y));
+                this.press(e.position, cx);
                 cx.notify();
             }))
             .into_any_element()
     }
 
-    fn overlay(&self, title: SharedString, line: String, buttons: [(usize, SharedString, bool); 2], accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
+    /// A message with its `buttons`, the filled one first.
+    fn overlay(&self, title: SharedString, line: String, buttons: &[(Choice, &'static str)], accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
-        let chips = buttons.into_iter().filter(|(id, _, _)| *id != usize::MAX).map(|(id, text, main)| {
-            div()
-                .id(("tiles-choice", id))
+        let look = Look { p, accent, u };
+        let chips = buttons.iter().map(|(choice, text)| {
+            let main = *choice == buttons[0].0;
+            let chip = div()
+                .id(("tiles-choice", *choice as usize))
                 .h(px(s(CHIP_H)))
                 .px(px(s(CHIP_PAD_X)))
                 .rounded_full()
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(s(OVERLAY_TEXT)))
+                .text_size(look.small(OVERLAY_TEXT))
                 .bg(if main { accent.hsla() } else { p.surface_container_high.hsla() })
                 .text_color(if main { accent.best_on(p.on_primary, p.on_surface).hsla() } else { p.on_surface.hsla() })
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .child(text)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.focus.focus(window, cx);
-                    this.model.update(cx, |m, cx| {
-                        if id == ID_KEEP {
-                            m.keep_going(cx);
-                        } else {
-                            m.new_game(None, cx);
-                        }
-                    });
-                }))
+                .child(*text);
+            self.offer(chip, *choice, look, cx)
         });
         div()
             .absolute()
             .inset_0()
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .bg(p.surface_container.hsla())
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(s(GAP)))
             .child(div().text_size(px(s(OVERLAY_TITLE))).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(title))
-            .child(div().text_size(px(s(OVERLAY_TEXT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(line))
+            .child(div().text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(line))
             .child(div().row().gap(px(s(TILE_GAP))).children(chips))
             .into_any_element()
     }
@@ -553,7 +605,81 @@ impl TilesView {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::testing::{Shown, in_shell};
     use super::*;
+
+    fn shown(cx: &gpui::AsyncApp) -> (Entity<Tiles>, Shown<TilesView>) {
+        let model = cx.update(Tiles::create);
+        let card = Shown::new(cx, |window, cx| TilesView::new(model.clone(), Surface::Sidebar, window, cx));
+        model.update(&mut cx.clone(), |m, cx| {
+            m.loaded = true;
+            m.new_game(Some(4), cx);
+        });
+        (model, card)
+    }
+
+    /// Puts `cells` on the board.
+    fn put(model: &Entity<Tiles>, cells: [u8; 16], cx: &gpui::AsyncApp) {
+        model.update(&mut cx.clone(), |m, cx| {
+            let g = m.game.as_mut().unwrap();
+            g.cells[..16].copy_from_slice(&cells);
+            g.won = cells.contains(&WIN_EXPONENT);
+            g.keep_going = false;
+            cx.notify();
+        });
+    }
+
+    #[test]
+    fn a_messages_buttons_are_pressed_with_the_keyboard() {
+        in_shell(async |cx| {
+            let (model, mut card) = shown(&cx);
+            let mut won = [0; 16];
+            (won[0], won[5]) = (WIN_EXPONENT, 1);
+            let full: [u8; 16] = std::array::from_fn(|i| 1 + ((i % 4 + i / 4) % 2) as u8);
+            let game = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.clone().unwrap());
+            put(&model, won, &cx);
+            card.key("enter");
+            assert!(game(&cx).keep_going && game(&cx).cells[0] == WIN_EXPONENT);
+            put(&model, won, &cx);
+            card.key("right");
+            assert_eq!(card.view(|v, _| v.picker.at()), Some(Choice::New));
+            assert_eq!(game(&cx).cells[..16], won, "it moves the ring, no tile");
+            card.key("space");
+            assert!(!game(&cx).won && game(&cx).cells[0] != WIN_EXPONENT);
+            put(&model, full, &cx);
+            assert!(game(&cx).over());
+            card.key("enter");
+            assert!(!game(&cx).over());
+        });
+    }
+
+    /// A command deals a new board while the button is down.
+    #[test]
+    fn a_drag_ends_with_its_board() {
+        in_shell(async |cx| {
+            let (model, mut card) = shown(&cx);
+            card.key("shift");
+            let at = gpui::point(px(170.0), px(240.0));
+            let drags = |card: &mut Shown<TilesView>| {
+                for by in [(60.0, 0.0), (-60.0, 0.0), (0.0, 60.0), (0.0, -60.0)] {
+                    card.view(|v, cx| v.dragged(at + gpui::point(px(by.0), px(by.1)), cx));
+                }
+            };
+            let moves = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().unwrap().moves);
+            for again in [true, false] {
+                let mut corner = [0; 16];
+                corner[5] = 1;
+                put(&model, corner, &cx);
+                card.press(at);
+                if again {
+                    model.update(&mut cx.clone(), |m, cx| m.new_game(Some(4), cx));
+                }
+                drags(&mut card);
+                assert_eq!(moves(&cx), u32::from(!again), "another board: {again}");
+                card.lift(at);
+            }
+        });
+    }
 
     #[test]
     fn tiles_get_more_colourful_toward_2048_in_both_themes() {

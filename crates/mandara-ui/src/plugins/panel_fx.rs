@@ -7,7 +7,7 @@
 //! screen, and the design tokens every built-in plugin shares.
 
 mod redraw;
-pub use redraw::redraw_in;
+pub use redraw::{BEAT, redraw_in, redraw_on_beat};
 pub(super) mod controls;
 pub(super) mod visibility;
 
@@ -29,6 +29,7 @@ use smallvec::SmallVec;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::text;
+use crate::slider_visualizer::External;
 
 // ── Design tokens shared by every built-in plugin ────────────────────────
 //
@@ -1313,11 +1314,13 @@ pub fn empty_state(
         .child(
             div()
                 .flex_none()
+                .max_w_full()
+                .text_center()
                 .mt(px(EMPTY_TITLE_GAP_PX))
                 .text_size(px(text::BODY))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title.into()),
+                .child(crate::bidi::paragraph(title)),
         )
         .child(
             div()
@@ -1327,7 +1330,7 @@ pub fn empty_state(
                 .text_size(px(text::BODY_S))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .text_color(palette.on_surface_variant.hsla())
-                .child(hint.into()),
+                .child(crate::bidi::paragraph(hint)),
         )
 }
 
@@ -1347,9 +1350,25 @@ pub fn big_slider<R: crate::slider_model::IntoWrite>(
     palette: &MandaraPalette,
     on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static,
 ) -> gpui::Stateful<Div> {
+    volume_slider(id, value, icon_name, muted, None, palette, on_change)
+}
+
+/// [`big_slider`] for a volume that can be its own visualizer: `sound` is
+/// what it draws in its track ([`crate::slider_visualizer`]; `None` is the
+/// plain slider).
+pub fn volume_slider<R: crate::slider_model::IntoWrite>(
+    id: impl Into<gpui::ElementId>,
+    value: f32,
+    icon_name: &'static str,
+    muted: bool,
+    sound: Option<crate::slider_visualizer::Sound>,
+    palette: &MandaraPalette,
+    on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static,
+) -> gpui::Stateful<Div> {
     let look = crate::slider::Look {
         icon: Some(icon_name),
         muted,
+        sound,
         ..Default::default()
     };
     crate::slider::slider(
@@ -1434,7 +1453,9 @@ const SPECTRUM_ALPHA: (f32, f32) = (0.55, 0.45);
 /// The audio visualizer: one mirrored, rounded bar per band, tinted along
 /// `from → to`. `bands` are live levels `0..=1`; an empty slice draws the
 /// resting baseline (silence / paused / no capture) — never fake motion.
+/// A panel asks [`crate::slider_visualizer::external`] for its [`External`].
 pub fn spectrum_bars(
+    _: &External,
     bands: &[f32],
     from: Color,
     to: Color,

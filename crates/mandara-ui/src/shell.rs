@@ -3547,7 +3547,7 @@ impl Render for ShellView {
                     .child({
                         let pinned = cfg.sidebar.pinned();
                         let header = div()
-                            .flex()
+                            .row()
                             .flex_none()
                             .items_center()
                             .gap(px(tokens::XS))

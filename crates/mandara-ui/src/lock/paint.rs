@@ -242,6 +242,10 @@ struct Shaped {
     buffer: Buffer,
 }
 
+/// A piece of a text and the fallback family it is drawn in (`None`: the
+/// family asked for).
+type ScriptRun = (std::ops::Range<usize>, Option<usize>);
+
 /// Shaped texts kept before the cache starts over.
 const MAX_SHAPED: usize = 96;
 /// Family weights remembered before that cache starts over (a few families
@@ -268,6 +272,9 @@ pub struct TextPainter {
     /// block of characters, so the font database is scanned once for each
     /// (the family is kept to tell a hash collision from a hit).
     family_weights: HashMap<u64, (Box<str>, u16)>,
+    /// The last text [`Self::shortened`] had to cut (its shaping and the
+    /// room), so a frame that shows it again measures it once.
+    short: Option<((ShapeId, u32), String)>,
     /// The installed family each requested one is drawn in ([`Self::family`]).
     families: Vec<(Box<str>, Arc<str>)>,
     line: line::LinePainter,
@@ -295,7 +302,7 @@ impl TextPainter {
         let lang = mandara_i18n::language();
         let arabic = mandara_config::TypographyConfig::default().arabic_font;
         let fallbacks = crate::fonts::language_chain(lang, &arabic, &installed);
-        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new(), families: Vec::new(), line: line::LinePainter::default() }
+        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new(), short: None, families: Vec::new(), line: line::LinePainter::default() }
     }
 
     /// Frees the cached glyph bitmaps and the line buffer (the shaped text stays). For painters
@@ -438,11 +445,11 @@ impl TextPainter {
     /// ASCII spaces and punctuation join a neighbouring fallback run:
     /// cosmic-text resolves a punctuation-only span's direction on its own,
     /// which would move the ":" of Arabic "مجدول: التبديل" to the line's end.
-    fn script_runs(&mut self, text: &str, primary: Option<cosmic_text::fontdb::ID>, primary_family: &str) -> Vec<(std::ops::Range<usize>, Option<usize>)> {
+    fn script_runs(&mut self, text: &str, primary: Option<cosmic_text::fontdb::ID>, primary_family: &str) -> Vec<ScriptRun> {
         let chain: Vec<Option<cosmic_text::fontdb::ID>> =
             self.fallbacks.clone().iter().map(|family| self.face(family, Weight::NORMAL.0)).collect();
         let prefer_arabic_fallback = !is_arabic_family(primary_family) && !self.fallbacks.iter().any(|f| f.eq_ignore_ascii_case(primary_family));
-        let neutral = |ch: char| ch.is_ascii() && !ch.is_ascii_alphanumeric();
+        let neutral = |ch: char| (ch.is_ascii() && !ch.is_ascii_alphanumeric()) || crate::bidi::is_isolate(ch);
         // Per char: `Err(())` for neutrals (resolved below), else its slot.
         let mut slots: Vec<(usize, char, Result<Option<usize>, ()>)> = Vec::with_capacity(text.len());
         let mut current: Option<usize> = None;
@@ -468,7 +475,7 @@ impl TextPainter {
             }
             slots.push((start, ch, slot));
         }
-        let mut runs: Vec<(std::ops::Range<usize>, Option<usize>)> = Vec::new();
+        let mut runs: Vec<ScriptRun> = Vec::new();
         for ix in 0..slots.len() {
             let (start, ch, slot) = slots[ix];
             let slot = match slot {
@@ -489,7 +496,63 @@ impl TextPainter {
                 _ => runs.push((start..end, slot)),
             }
         }
-        runs
+        if runs.len() > 1 { self.whole_words(text, runs, primary, &chain) } else { runs }
+    }
+
+    /// `runs` with every right-to-left word in one of them. A word is shaped
+    /// once per run and then turned around as a whole, which swaps its parts:
+    /// with a slash from another font, "کلومیٹر/گھنٹہ" was drawn slash first. The
+    /// word takes the font that has the most of it; what that one lacks is
+    /// found while shaping.
+    fn whole_words(&mut self, text: &str, runs: Vec<ScriptRun>, primary: Option<cosmic_text::fontdb::ID>, chain: &[Option<cosmic_text::fontdb::ID>]) -> Vec<ScriptRun> {
+        // Latin letters, digits and isolates are shaped on their own.
+        let apart = |ch: char| ch.is_whitespace() || ch.is_ascii_alphanumeric() || crate::bidi::is_isolate(ch);
+        let mut whole: Vec<ScriptRun> = Vec::with_capacity(runs.len());
+        let mut start = 0;
+        // Runs and words are both in order: the ones behind are done with.
+        let mut ahead = runs.as_slice();
+        for word in text.split_inclusive(apart) {
+            let end = start + word.len();
+            let body = word.strip_suffix(apart).unwrap_or(word);
+            ahead = &ahead[ahead.iter().take_while(|(range, _)| range.end <= start).count()..];
+            let slots = || ahead.iter().take_while(|(range, _)| range.start < start + body.len());
+            let split = slots().nth(1).is_some() && body.chars().any(|ch| crate::bidi::is_rtl_char(ch) && ch.is_alphabetic());
+            let one: Option<Option<usize>> = split.then_some(()).and_then(|()| {
+                let mut covered = |slot: Option<usize>| slot.map_or(primary, |i| chain[i]).map_or(0, |id| body.chars().filter(|ch| self.covers(id, *ch)).count());
+                // Each font once; the first of equals wins.
+                let mut counted: smallvec::SmallVec<[(Option<usize>, usize); 4]> = smallvec::SmallVec::new();
+                for (_, slot) in slots() {
+                    if !counted.iter().any(|(seen, _)| seen == slot) {
+                        counted.push((*slot, covered(*slot)));
+                    }
+                }
+                counted.into_iter().reduce(|best, next| if next.1 > best.1 { next } else { best }).map(|(slot, _)| slot)
+            });
+            // The space or Latin letter after the word keeps its own font.
+            let word_end = start + body.len();
+            for (from, to, one) in [(start, word_end, one), (word_end, end, None)] {
+                for (range, slot) in ahead.iter().take_while(|(range, _)| range.start < to).filter(|(range, _)| range.end > from) {
+                    let (piece, slot) = (range.start.max(from)..range.end.min(to), one.unwrap_or(*slot));
+                    match whole.last_mut() {
+                        Some((last, same)) if *same == slot => last.end = piece.end,
+                        _ => whole.push((piece, slot)),
+                    }
+                }
+            }
+            start = end;
+        }
+        // A space goes with the sign after it, as in "20° / 15°": no line
+        // breaks there, so the two are shaped as one word.
+        for i in 1..whole.len() {
+            let (before, after) = (whole[i - 1].0.clone(), whole[i].0.clone());
+            let kept = text[before.clone()].trim_end_matches(' ').len();
+            if text[after].starts_with(|ch: char| ch.is_ascii_punctuation()) {
+                whole[i - 1].0.end = before.start + kept;
+                whole[i].0.start = before.start + kept;
+            }
+        }
+        whole.retain(|(range, _)| !range.is_empty());
+        whole
     }
 
     /// The font database (e.g. to inspect which face a family resolves to).
@@ -532,6 +595,7 @@ impl TextPainter {
         if self.fonts.db().is_empty() {
             return Buffer::new_empty(Metrics::new(font.size, line_height));
         }
+        let text = &*crate::bidi::keep_signs(text);
         let family = self.family(font.family);
         let primary = self.face(&family, font.weight);
         let runs = self.script_runs(text, primary, &family);
@@ -567,21 +631,47 @@ impl TextPainter {
             .font_features(features)
             .letter_spacing(font.tracking);
         let joined = joins(text);
-        let spans = runs.into_iter().map(|(range, slot)| {
+        let spans = runs.into_iter().flat_map(|(range, slot)| around_isolates(text, range).map(move |piece| (piece, slot))).map(|(range, slot)| {
             let span = match slot {
                 Some(i) => attrs.clone().family(Family::Name(&self.fallbacks[i])).weight(Weight(weights[i])),
                 None => attrs.clone(),
             };
             // Joined scripts are never letter-spaced: spacing pulls their
             // connected letters apart. Nor are the numbers between them,
-            // which would read as two ("2 5 ديسمبر").
-            let part = &text[range.clone()];
-            let span = if joins(part) || joined && !part.contains(char::is_alphabetic) { span.letter_spacing(0.0) } else { span };
+            // which would read as two ("2 5 ديسمبر"), nor an isolate, which
+            // would show as a gap.
+            let piece = &text[range.clone()];
+            let unspaced = joins(piece) || joined && !piece.contains(char::is_alphabetic) || piece.starts_with(|c| crate::bidi::is_isolate(c) || is_mark(c));
+            let span = if unspaced { span.letter_spacing(0.0) } else { span };
             (&text[range], span)
         });
         buffer.set_rich_text(spans, &attrs, Shaping::Advanced, alignment);
         buffer.shape_until_scroll(fonts, false);
         buffer
+    }
+
+    /// The signs of `text` drawn apart from their number, the parts of a word
+    /// that changed places, and any letter without a glyph that a font of the
+    /// chain has.
+    #[cfg(test)]
+    pub(crate) fn faults(&mut self, text: &str, font: &Font<'_>) -> Vec<String> {
+        let key = self.shape(text, font);
+        let buffer = &self.shaped[&key].buffer;
+        let glyphs: Vec<_> = buffer.layout_runs().flat_map(|run| run.glyphs.to_vec()).collect();
+        let shown = &buffer.lines[0].text().to_string();
+        let chain: Vec<_> = self.fallbacks.iter().filter_map(|family| self.face(family, Weight::NORMAL.0)).collect();
+        let mut has = |piece: &str| piece.chars().next().is_some_and(|ch| chain.iter().any(|id| self.covers(*id, ch)));
+        let stray = crate::bidi::stray_signs(shown, &glyphs.iter().map(|g| (g.start, g.x)).collect::<Vec<_>>());
+        let missing = glyphs.iter().filter(|g| g.glyph_id == 0 && has(&shown[g.start..g.end])).map(|g| format!("{text}: no glyph for {:?}", &shown[g.start..g.end]));
+        let wide = glyphs.iter().filter(|g| g.w != 0.0 && shown[g.start..].starts_with(|c| crate::bidi::is_isolate(c) || is_mark(c))).map(|g| format!("{text}: a direction mark takes {} px", g.w));
+        // Within a right-to-left run, what is written later stands further left.
+        let swapped = glyphs.chunk_by(|a, b| a.level == b.level).filter(|run| run[0].level.is_rtl()).filter_map(|run| {
+            let mut drawn: Vec<_> = run.iter().filter(|g| g.w != 0.0).collect();
+            drawn.sort_by(|a, b| b.x.total_cmp(&a.x));
+            let at = drawn.windows(2).find(|w| w[1].start < w[0].start)?[0].start;
+            Some(format!("{text}: byte {at} is drawn out of order"))
+        });
+        stray.into_iter().map(|at| format!("{text}: the sign at byte {at} stands apart")).chain(missing).chain(wide).chain(swapped).collect()
     }
 
     /// `(width, line height)` in physical pixels.
@@ -595,6 +685,23 @@ impl TextPainter {
             h += run.line_height;
         }
         (w, h.max(font.size * 1.25))
+    }
+
+    /// `text`, or as much of it as `room` physical pixels hold and "…".
+    pub fn shortened(&mut self, text: String, font: &Font<'_>, room: f32) -> String {
+        if self.measure(&text, font).0 <= room {
+            return text;
+        }
+        let key = (Self::shape_id(&text, font.family, Style::of(font)), room.to_bits());
+        if let Some((_, short)) = self.short.as_ref().filter(|(k, _)| *k == key) {
+            return short.clone();
+        }
+        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let cut = |end: usize| format!("{}…", text[..end].trim_end());
+        let fits = ends.partition_point(|end| self.measure(&cut(*end), font).0 <= room);
+        let short = cut(fits.checked_sub(1).map_or(0, |i| ends[i]));
+        self.short = Some((key, short.clone()));
+        short
     }
 
     /// Draws `text` with its top-left at `(x, y)`.
@@ -686,6 +793,24 @@ fn is_arabic_family(name: &str) -> bool {
 /// Unicode blocks of scripts whose letters join (Arabic and its
 /// supplements and presentation forms, Syriac, N'Ko, Mongolian).
 const JOINING_SCRIPTS: &[(u32, u32)] = &[(0x0600, 0x06FF), (0x0700, 0x074F), (0x0750, 0x077F), (0x07C0, 0x07FF), (0x0870, 0x08FF), (0x1800, 0x18AF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)];
+
+/// The pieces of `range` in `text`, each isolate ([`crate::bidi::is_isolate`])
+/// on its own, and so the mark a text opens with.
+fn around_isolates(text: &str, range: std::ops::Range<usize>) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut at = range.start;
+    std::iter::from_fn(move || {
+        let rest = &text[at..range.end];
+        let first = rest.chars().next()?;
+        let len = if crate::bidi::is_isolate(first) || at == 0 && is_mark(first) { first.len_utf8() } else { rest.find(crate::bidi::is_isolate).unwrap_or(rest.len()) };
+        at += len;
+        Some(at - len..at)
+    })
+}
+
+/// Whether `c` is a direction mark: like an isolate, it is never drawn.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}')
+}
 
 /// Whether `text` has letters of a joining script.
 fn joins(text: &str) -> bool {
@@ -833,6 +958,39 @@ mod tests {
         let again = painter.family_weights.len();
         painter.shape("18", &font);
         assert_eq!(painter.family_weights.len(), again, "the family's weight is looked up once");
+    }
+
+    /// A degree or percent sign has no direction of its own: next to Arabic
+    /// digits, or to any digits after Arabic words, it goes with the words.
+    #[test]
+    fn a_sign_stays_at_its_number() {
+        let mut painter = TextPainter::new();
+        if painter.fallbacks.is_empty() {
+            return;
+        }
+        let font = Font { family: "Inter", size: 32.0, weight: 500, tabular: true, tracking: 0.08 };
+        let mut faults = Vec::new();
+        let chain = painter.fallbacks.clone();
+        let texts = [
+            "23°", "٢٣°", "-5°", "٢٠° ١٦°", "٢٥° / ١٣°", "-٣° / -١٢°", "٢١° · غائم جزئيًا", "21° · غائم جزئيًا", "غائم · 19°/26°", "غائم · ١٩°/٢٦°", "الرطوبة ٥٨%",
+            "الرطوبة 58% · الرياح 14 كم/س", "المحسوسة -5° · الرطوبة 58%", "رطوبت ۵۸٪ · دمای محسوس ۲۴°", "نمی ٦٨% · ١٤ کلومیٹر/گھنٹہ", "قال ﷺ: «أهلًا» (تحية)…", "Mandara/أهلًا", "\u{200F}18° 13°", "\u{200F}١٨° / -٣°", "\u{200F}٢٠° / ١٥°", "24° محسوس ہوتا ہے · نمی 58%", "٥٨٫٥%",
+        ];
+        // The other faces have no slash, bracket or quote of their own.
+        for family in std::iter::once(chain[0].as_str()).chain(["Noto Sans Arabic", "Noto Naskh Arabic", "Noto Kufi Arabic"]) {
+            if painter.face(family, 400).is_none() {
+                continue;
+            }
+            painter.fallbacks = vec![family.to_string()];
+            painter.shaped.clear();
+            faults.extend(texts.iter().flat_map(|text| painter.faults(text, &font)).map(|fault| format!("{family}: {fault}")));
+        }
+        painter.fallbacks = chain;
+        painter.shaped.clear();
+        assert!(faults.is_empty(), "{faults:#?}");
+        let (one, _) = painter.measure("٢٣°", &font);
+        let (two, _) = painter.measure("٢٣° ٢٣°", &font);
+        let (space, _) = painter.measure(" ٢", &font);
+        assert!(two < one * 2.0 + space, "nothing invisible takes room: {one} {two}");
     }
 
     #[test]

@@ -56,14 +56,15 @@ const PILL_LABEL_OPACITY: f32 = 0.75;
 /// Opacity of the pill's border and separator dots (of the ink colour).
 const PILL_BORDER_ALPHA: f32 = 0.14;
 const PILL_DOT_ALPHA: f32 = 0.45;
-/// Audio ring: segments, stroke widths (logical px), amplitude (fraction
-/// of the radius) and opacities of the resting circle and the spectrum.
-const RING_STEPS: usize = 144;
+/// Audio ring: stroke widths (logical px), amplitude (fraction of the
+/// radius) and opacities of the resting circle and the spectrum.
 const RING_BASE_WIDTH: f32 = 1.0;
 const RING_WAVE_WIDTH: f32 = 2.0;
 pub const RING_AMP: f32 = 0.09;
 const RING_BASE_ALPHA: f32 = 0.16;
 const RING_WAVE_ALPHA: f32 = 0.5;
+/// The ring with nothing over it ([`desktop::ring_arcs`]).
+const WHOLE_RING: (f32, f32) = (0.0, 1.0);
 /// Anti-aliasing margin around stroked shapes, logical px.
 const AA_MARGIN: f32 = 2.0;
 /// Viewbox of the bundled icons.
@@ -464,7 +465,7 @@ impl DecorGeometry {
         let mut pill_items = Vec::new();
         let mut pill = None;
         let mut pill_box = (0.0, 0.0, 0.0, 0.0);
-        if let Some(d) = input.date {
+        if let Some(d) = input.date.filter(|d| !d.is_empty()) {
             let k = l.k;
             let size = px(PILL_TEXT * k);
             let mut measure = |t: &str, arabic: bool| {
@@ -694,23 +695,39 @@ pub fn paint_pill(pm: &mut PixmapMut<'_>, text: &mut TextPainter, geo: &DecorGeo
     }
 }
 
-/// The audio ring (`bands` live levels, `ring` its fade `0..=1`).
+/// The audio ring (`bands` live levels, `ring` its fade `0..=1`), left out
+/// under the date pill: its text shows through the pill's glass.
 pub fn paint_ring(pm: &mut PixmapMut<'_>, geo: &DecorGeometry, bands: &[f32], ring: f32, accent: Color) {
     let s = geo.scale;
     let l = &geo.layout;
     let (cx, cy) = (l.center.0 * s - geo.ring.x as f32, l.center.1 * s - geo.ring.y as f32);
     let r = l.ring_r * s;
+    let (left, top, w, h) = geo.pill_box;
+    let pill = (w > 0.0).then_some((left - geo.ring.x as f32, top - geo.ring.y as f32, w, h));
     // Each line is filled as a band (outer contour, inner contour, even-odd)
     // instead of stroked: same pixels, a fraction of tiny-skia's stroker cost.
     let band = |r_of: &dyn Fn(f32) -> f32, width: f32| {
+        let at = |t: f32, side: f32| {
+            let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let rr = (r_of(t.rem_euclid(1.0)) + side).max(0.0);
+            (cx + rr * a.cos(), cy + rr * a.sin())
+        };
+        let clear = desktop::RING_CLEAR * s;
+        let arcs = pill.map_or_else(|| smallvec::smallvec![WHOLE_RING], |pill| desktop::ring_arcs(|t| desktop::off_pill(at(t, 0.0), pill) - clear));
         let mut pb = PathBuilder::new();
-        for side in [width / 2.0, -width / 2.0] {
-            for i in 0..=RING_STEPS {
-                let t = i as f32 / RING_STEPS as f32;
-                let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                let rr = (r_of(t) + side).max(0.0);
-                let (x, y) = (cx + rr * a.cos(), cy + rr * a.sin());
+        for arc in arcs {
+            for (i, t) in desktop::ring_turns(arc).enumerate() {
+                let (x, y) = at(t, width / 2.0);
                 if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+            }
+            // The whole ring has two contours; an arc turns back at its end.
+            let whole = arc == WHOLE_RING;
+            if whole {
+                pb.close();
+            }
+            for (i, t) in desktop::ring_turns(arc).rev().enumerate() {
+                let (x, y) = at(t, -width / 2.0);
+                if i == 0 && whole { pb.move_to(x, y) } else { pb.line_to(x, y) }
             }
             pb.close();
         }
@@ -886,6 +903,61 @@ mod tests {
             mirrored.reverse();
             assert_eq!(mirrored, gaps, "the spacing goes with the parts");
             assert!((mirrored_box.2 - pill_box.2).abs() < 1.0, "the same width: {mirrored_box:?} {pill_box:?}");
+        }
+    }
+
+    /// Its text shows through the pill's glass, so a line behind it would
+    /// strike it through. Elsewhere the ring is what it was.
+    #[test]
+    fn the_ring_leaves_out_the_date_pill() {
+        let fonts = FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono");
+        let accent = Color::oklch(0.7, 0.12, 200.0);
+        let ink = desktop::ink_for(None, accent);
+        let mut text = TextPainter::new();
+        let line = |gregorian: &str, hijri: bool, weather: bool| DateLine {
+            gregorian: gregorian.into(),
+            hijri_ar: if hijri { ("15".into(), "رجب".into(), "1448".into()) } else { Default::default() },
+            hijri_arabic: hijri,
+            rtl: false,
+            hijri_latin: String::new(),
+            weather: weather.then(|| ("sun", "20°".into(), "Teilweise bewölkt".into())),
+        };
+        let loud: Vec<f32> = (0..32).map(|i| 1.0 - i as f32 / 64.0).collect();
+        for (clock_scale, scale120) in [(1.0, 120), (1.0, 180), (0.6, 120), (1.6, 240)] {
+            let cfg = WallpaperConfig { clock_scale, ..WallpaperConfig::default() };
+            let mut ring = |date: Option<&DateLine>, bands: &[f32]| {
+                let input = DecorInput { logical: (1920.0, 1080.0), scale120, cfg: &cfg, lines: &[], date, ink, fonts: &fonts, safe: Default::default() };
+                let geo = DecorGeometry::new(&input, &mut text);
+                let mut pm = Pixmap::new(geo.ring.w, geo.ring.h).unwrap();
+                paint_ring(&mut pm.as_mut(), &geo, bands, 1.0, accent);
+                (geo, pm)
+            };
+            for bands in [&[][..], &loud] {
+                let (_, whole) = ring(None, bands);
+                // The default line, a short one, and a long German one.
+                for date in [line("Friday, 25 December", false, true), line("25", false, false), line("Donnerstag, 24. Dezember", true, true)] {
+                    let (geo, cut) = ring(Some(&date), bands);
+                    let (left, top, w, h) = geo.pill_box;
+                    let pill = (left - geo.ring.x as f32, top - geo.ring.y as f32, w, h);
+                    // The piece of the ring an edge falls into ends early.
+                    let beside = (geo.layout.ring_r * 0.06 + 2.0) * geo.scale;
+                    let mut hidden = 0;
+                    for (i, (a, b)) in whole.pixels().iter().zip(cut.pixels()).enumerate() {
+                        let at = ((i as u32 % cut.width()) as f32 + 0.5, (i as u32 / cut.width()) as f32 + 0.5);
+                        let away = desktop::off_pill(at, pill);
+                        if away < -1.5 * geo.scale {
+                            assert_eq!(b.alpha(), 0, "{} at {at:?}", date.gregorian);
+                            hidden += u32::from(a.alpha() > 0);
+                        } else if away > beside {
+                            assert_eq!(a, b, "{} at {at:?}", date.gregorian);
+                        }
+                    }
+                    assert!(hidden > 0, "the ring runs under the line");
+                }
+                // No line, or an empty one: the whole ring.
+                let (geo, cut) = ring(Some(&line("", false, false)), bands);
+                assert!(geo.pill.is_none() && cut.data() == whole.data());
+            }
         }
     }
 

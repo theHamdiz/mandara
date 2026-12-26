@@ -480,7 +480,7 @@ pub struct PanelsConfig {
     pub toast_ms: u32,
     /// The main menu is see-through glass with solid cards on it.
     pub menu_translucent: bool,
-    /// Native surface blur mode for bar, panels, and sidebar (`solid` = crisp M3, `frost` = blurred wallpaper).
+    /// Native surface blur mode for glass surfaces (`solid` = default glass sigma, `frost` = custom `blur_intensity`).
     #[serde(default)]
     pub surface_blur: SurfaceBlur,
     /// Gaussian blur sigma (0–30 px) for native frosted wallpaper blur.
@@ -509,7 +509,7 @@ pub struct PanelsConfig {
     pub floating: Vec<crate::floating::FloatingPanel>,
 }
 
-/// Native surface blur mode for bar, panels, and sidebar.
+/// Native surface blur mode for frosted glass surfaces.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SurfaceBlur {

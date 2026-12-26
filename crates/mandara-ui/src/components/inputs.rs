@@ -156,6 +156,10 @@ pub fn search_frame(el: gpui::Div, classic_radius: f32, focused: bool, palette: 
     }
 }
 
+/// Space between a search box's glass and its text: the field inside draws
+/// no edges of its own ([`embed`]), so it brings no space either.
+pub const SEARCH_GAP_PX: f32 = 8.0;
+
 /// Marks `field` as sitting in a search box and says whether it is focused
 /// (as it drew itself last; a field that gains or loses focus redraws its
 /// window, so the box follows on the next frame).

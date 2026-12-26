@@ -36,7 +36,7 @@ pub mod gpui_universe;
 pub mod main_menu;
 pub mod maintenance;
 pub mod media;
-mod render_image;
+pub(crate) mod render_image;
 mod decode_queue;
 pub mod mini_stats;
 pub mod motion;
@@ -45,6 +45,10 @@ pub mod notes;
 pub mod notifications;
 pub mod panel_fx;
 pub mod pomodoro;
+mod game_bar;
+pub mod minesweeper;
+pub mod number_slide;
+pub mod picture_puzzle;
 pub mod sudoku;
 pub mod tiles;
 pub mod performance;
@@ -114,7 +118,7 @@ mod integration;
 pub mod adhan;
 
 mod view;
-pub use view::{FnView, domain_view, domain_view_observing, fn_view, fn_view_observing, model_view};
+pub use view::{FnView, domain_view, domain_view_observing, fn_view, fn_view_observing, model_view, on_panel_open};
 
 use gpui::{AnyView, App};
 use mandara_plugins::PluginRegistry;
@@ -230,6 +234,9 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     pomodoro::register(registry);
     sudoku::register(registry);
     tiles::register(registry);
+    picture_puzzle::register(registry);
+    number_slide::register(registry);
+    minesweeper::register(registry);
     weather::register(registry);
     wallpaper::register(registry);
     wallpaper_generator::register(registry);

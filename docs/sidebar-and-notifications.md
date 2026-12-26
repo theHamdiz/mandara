@@ -14,12 +14,14 @@
   Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the
   Qur'an, Hadith, Radio (now playing, favourite, previous / play / next and
   volume), Feeds (your newest unread articles), Reddit (a community's top
-  posts), and live Sudoku and 2048 boards, plus any third-party plugin's
+  posts), and live boards of the games (Sudoku, 2048, Picture puzzle,
+  Number slide, Minesweeper), plus any third-party plugin's
   card. Pick them under *Add a widget* in Studio → Bars → Sidebars →
   **Tabs**, with *Add to sidebar* on a plugin's page, from an empty tab's
   **Add widgets** button, or with
   `mandara msg sidebar tab widget add Overview feeds`. Placing a card
-  switches its plugin on. A plugin you switch off takes its card out of
+  switches its plugin on. In **Tabs**, a card whose plugin has settings
+  carries a button that opens them. A plugin you switch off takes its card out of
   sight (it stays on the tab and returns when the plugin is back on). While
   the sidebar is hidden the Feeds and Reddit cards let go of their rows and
   fetch nothing.

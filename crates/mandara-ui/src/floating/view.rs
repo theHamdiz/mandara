@@ -699,9 +699,8 @@ impl FloatingView {
         let controls = div()
             .absolute()
             .top(px((STRIP_PX - CONTROL_PX) / 2.0))
-            .when(!crate::bidi::rtl(), |el| el.right(px(CONTROL_INSET_PX)))
-            .when(crate::bidi::rtl(), |el| el.left(px(CONTROL_INSET_PX)))
-            .flex()
+            .inset_end(px(CONTROL_INSET_PX))
+            .row()
             .gap(px(CONTROL_GAP_PX))
             .opacity(reveal)
             // The buttons never start a drag.

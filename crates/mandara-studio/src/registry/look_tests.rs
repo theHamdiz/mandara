@@ -289,3 +289,15 @@ fn look_pages_show_each_group_once() {
     let apps = templates.iter().find(|(t, _)| *t == "App themes").map(|(_, l)| l.len());
     assert!(apps >= Some(17), "every app theme sits in one card");
 }
+
+/// A setting's path is its slider's id, and a slider keeps its drag under
+/// it: the same one twice in a view would share one. (An action row may name
+/// a setting that has its own row.)
+#[test]
+fn no_slider_is_listed_twice() {
+    let mut seen = std::collections::HashSet::new();
+    for setting in settings().iter().filter(|s| matches!(s.control, Control::Slider { .. } | Control::OptionalSlider { .. })) {
+        assert!(seen.insert(setting.path), "{} is listed twice", setting.path);
+    }
+    assert!(!seen.is_empty());
+}

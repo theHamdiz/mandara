@@ -25,6 +25,11 @@ const GRID_ALPHA: f32 = 0.028;
 const HALO_RATIO: f32 = 4.0;
 /// Thin text used below the preset clocks, in reference pixels.
 const DATE_SIZE: f32 = 15.0;
+/// From the date to the line under it (of [`DATE_SIZE`]): the letters of an
+/// Arabic date reach far down.
+const DATE_LINE: f32 = 2.4;
+/// Between that line and the Chrome Halo's ring.
+const INFO_PAD: f32 = 14.0;
 
 #[derive(Copy, Clone)]
 pub(super) struct Layout {
@@ -185,6 +190,8 @@ impl LockScreen {
             clock_y
         };
         let clock_height = if stacked { line_h * 2.0 } else { line_h };
+        // The radius of the Chrome Halo's ring.
+        let halo = clock_size * HALO_RATIO / 2.0;
         match design {
             LockDesign::Ghostline => {
                 let mut x = GRID * unit;
@@ -221,7 +228,7 @@ impl LockScreen {
                 }
             }
             LockDesign::ChromeHalo => {
-                let radius = clock_size * HALO_RATIO / 2.0;
+                let radius = halo;
                 let cy = clock_y + line_h / 2.0;
                 let ring = paint::circle(clock_x, cy, radius);
                 let rim = paint::linear(
@@ -261,12 +268,21 @@ impl LockScreen {
                 alpha,
                 unit,
             );
+            let info_y = clock_y + clock_height + DATE_SIZE * unit * (1.0 + DATE_LINE) + lift;
+            // The Chrome Halo's ring is narrower down here.
+            let room = if design == LockDesign::ChromeHalo {
+                let (inside, below) = (halo - INFO_PAD * unit, info_y + INFO_PAD * unit - clock_y - line_h / 2.0);
+                2.0 * (inside * inside - below * below).max(0.0).sqrt()
+            } else {
+                f32::INFINITY
+            };
             self.draw_info(
                 pm,
                 clock_x,
-                clock_y + clock_height + DATE_SIZE * unit * 3.0 + lift,
+                info_y,
                 alpha,
                 unit,
+                room,
             );
             if info.focused {
                 let pw = layout.card_width;
@@ -307,9 +323,10 @@ impl LockScreen {
             self.draw_info(
                 pm,
                 w / 2.0,
-                (PANEL_PAD + DATE_SIZE * 2.0) * unit,
+                (PANEL_PAD + DATE_SIZE * DATE_LINE) * unit,
                 alpha,
                 unit,
+                f32::INFINITY,
             );
         }
         if info.focused {

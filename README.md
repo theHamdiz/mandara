@@ -30,6 +30,7 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-22D3EE?style=for-the-badge&logo=readthedocs&logoColor=0B1026&labelColor=22D3EE" alt="Documentation"/></a>
   <a href="#license"><img src="https://img.shields.io/badge/GPL--3.0-8B5CF6?style=for-the-badge&logo=gnu&logoColor=E9E5FF&labelColor=0B1026" alt="GPL-3.0-or-later"/></a>
   <a href="https://ko-fi.com/thehamdiz"><img src="https://img.shields.io/badge/Ko--fi-support-22D3EE?style=for-the-badge&logo=ko-fi&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Ko-fi"/></a>
+  <a href="https://patreon.com/theHamdiz"><img src="https://img.shields.io/badge/Patreon-support-8B5CF6?style=for-the-badge&logo=patreon&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Patreon"/></a>
   <a href="#donate-crypto"><img src="https://img.shields.io/badge/crypto-donate-F7931A?style=for-the-badge&logo=bitcoin&logoColor=E9E5FF&labelColor=0B1026" alt="Donate crypto"/></a>
 </p>
 
@@ -38,7 +39,7 @@
   <a href="docs/desktop.md"><img src="https://img.shields.io/badge/Wayland-native-22D3EE?logo=wayland&logoColor=E9E5FF&labelColor=0B1026" alt="Wayland native"/></a>
   <a href="docs/performance.md"><img src="https://img.shields.io/badge/GPU-GPUI%20%C2%B7%20wgpu%20%C2%B7%20Vulkan-8B5CF6?labelColor=0B1026" alt="GPU rendered"/></a>
   <a href="docs/install.md#compositors"><img src="https://img.shields.io/badge/MangoWM%20%C2%B7%20Niri%20%C2%B7%20Hyprland%20%C2%B7%20Umbriel%20%C2%B7%20Sway%20%C2%B7%20River%20Classic%20%C2%B7%20KWin%20%C2%B7%20Aqueous%20%C2%B7%20labwc%20%C2%B7%20COSMIC%20%C2%B7%20DriftWM%20%C2%B7%20Jay%20%C2%B7%20Pinnacle-first--class-22D3EE?labelColor=0B1026" alt="MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle"/></a>
-  <a href="docs/plugins.md"><img src="https://img.shields.io/badge/plugins-108%20built--in%20%2B%20WebAssembly-8B5CF6?labelColor=0B1026" alt="108 built-in plugins plus WebAssembly"/></a>
+  <a href="docs/plugins.md"><img src="https://img.shields.io/badge/plugins-111%20built--in%20%2B%20WebAssembly-8B5CF6?labelColor=0B1026" alt="111 built-in plugins plus WebAssembly"/></a>
   <a href="docs/languages.md"><img src="https://img.shields.io/badge/languages-21%20%C2%B7%20RTL%20Arabic%2C%20Persian%2C%20Urdu-22D3EE?labelColor=0B1026" alt="21 languages"/></a>
   <br/>
   <a href="docs/performance.md"><img src="https://img.shields.io/badge/resources-measured-2DD4BF?labelColor=0B1026" alt="Resource measurements and current limits"/></a>
@@ -52,7 +53,7 @@
 
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> ·
-  <a href="https://thehamdiz.github.io/mandara/">Website</a> ·
+  <a href="https://mandara.sh/">Website</a> ·
   <a href="docs/README.md"><b>Documentation</b></a> ·
   <a href="docs/studio.md">Studio</a> ·
   <a href="docs/plugins.md">Plugins</a> ·
@@ -101,7 +102,7 @@ and tick off tasks where they sit.
 | **Resources** | [Measurements and current limits](docs/performance.md); the 100 MiB startup and operation target remains open |
 | **Settings** | Live in Mandara Studio (`mandara studio`), saved to `~/.config/mandara/config.toml`; [thirteen colour launcher icons](docs/configuration.md#launcher-button-artwork) |
 | **Automation** | JSON replies through `mandara msg`; the full catalog in `mandara commands --json` |
-| **Plugins** | 108 built in, plus third-party Rust plugins in sandboxed WebAssembly |
+| **Plugins** | 111 built in, plus third-party Rust plugins in sandboxed WebAssembly |
 | **Widgets** | Mechanical, word and binary clocks, calendars and weather dials; passive widgets work on lock and login screens too |
 | **Languages** | 21, including right-to-left Arabic, Persian and Urdu |
 | **License** | GPL-3.0-or-later |
@@ -131,7 +132,7 @@ and tick off tasks where they sit.
 5. **Room for your own style.** 20 bar presets, six bar layouts on any edge,
    one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
    for GRUB, Limine, rEFInd and Plymouth.
-6. **Made to extend.** 108 built-in plugins, your own in sandboxed WebAssembly,
+6. **Made to extend.** 111 built-in plugins, your own in sandboxed WebAssembly,
    and documented commands with JSON replies for scripts and AI agents.
    [Automation](docs/agent-ready.md)
 
@@ -164,7 +165,7 @@ and tick off tasks where they sit.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/looks-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/looks-light.webp"/>
-    <img src="docs/screenshots/looks-light.webp" alt="The six Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
+    <img src="docs/screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
   <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Twenty ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>
@@ -226,7 +227,7 @@ Al-Dossary, Abdulrashid Sufi and Abdul Basit Abdul Samad.
 One command, from any shell:
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh
 ```
 
 The download shows size and progress, verifies the signature and checksum, and opens
@@ -272,6 +273,7 @@ from an existing desktop.
 ## Learn more
 
 - **[Documentation](docs/README.md)**: every feature, one topic per page
+- **[Wiki](https://github.com/theHamdiz/mandara/wiki)**: the same guides, searchable and grouped by what you want to do
 - **[FAQ](docs/faq.md)**: common questions about config, updates, scripting and plugins
 - **[Using Mandara](docs/usage.md)**: commands and default shortcuts
 - **[Plugins](docs/plugins.md)** and **[writing your own](PLUGINS.md)**
@@ -297,11 +299,12 @@ Mandara is free, open source and always will be. If it makes your desktop a
 little nicer, you can help cover development time and AI credits:
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/thehamdiz)
+[![Join on Patreon](https://img.shields.io/badge/Patreon-Become%20a%20member-FF424D?logo=patreon&logoColor=white)](https://patreon.com/theHamdiz)
 
 ### Donate crypto
 
 Scan a code with your wallet, or press the copy button on an address below.
-On [the website](https://thehamdiz.github.io/mandara/#support) each address
+On [the website](https://mandara.sh/#support) each address
 also opens straight in your wallet app.
 
 <table>

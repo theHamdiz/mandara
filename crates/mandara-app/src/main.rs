@@ -66,6 +66,9 @@ enum Cmd {
     /// Private panel capture worker; never creates a UI or connects to shell IPC.
     #[command(hide = true)]
     PanelCaptureWorker,
+    /// Private: decodes one large picture for the picture puzzle.
+    #[command(hide = true)]
+    PictureWorker { image: std::path::PathBuf },
     /// Private: the root side of a system update, started by the shell
     /// through pkexec with the root-owned admin helper. Accepts only
     /// fixed actions (`apply`, `nixos …`, `--protocol`).
@@ -277,6 +280,7 @@ fn run() -> Result<()> {
         }
         Some(Cmd::Companion(args)) => companion_cli::main(args),
         Some(Cmd::PanelCaptureWorker) => mandara_services::screencopy::panel::worker_main(),
+        Some(Cmd::PictureWorker { image }) => Ok(mandara_ui::games::jigsaw::worker::main(&image)?),
         Some(Cmd::SystemUpdate { args }) => {
             std::process::exit(mandara_services::sysupdate::helper::main(&args))
         }
@@ -662,7 +666,7 @@ fn run_shell() -> Result<()> {
         // IPC: resolve on the foreground thread, await pending service
         // results without blocking the UI.
         cx.spawn(async move |cx| {
-            while let Ok(Request { args, reply }) = requests.recv().await {
+            while let Ok(Request { args, reply, asker }) = requests.recv().await {
                 // The supervisor's liveness probe: answering from this
                 // foreground task proves the UI thread is running.
                 if ipc::is_watchdog(&args) {
@@ -678,20 +682,9 @@ fn run_shell() -> Result<()> {
                         return Ok(mandara_plugins::Output::Value(cx.global::<PluginRegistry>().commands.catalog_json()));
                     }
                     let registry = cx.global::<PluginRegistry>().commands.clone();
-                    mandara_ui::dismiss::with_origin(mandara_ui::dismiss::Origin::External, cx, |cx| registry.execute(&args, cx))
+                    asker.asking(|| mandara_ui::dismiss::with_origin(mandara_ui::dismiss::Origin::External, cx, |cx| registry.execute(&args, cx)))
                 });
-                cx.background_executor()
-                    .spawn(async move {
-                        let response = match output {
-                            Ok(output) => match output.resolve().await {
-                                Ok(value) => WireResponse::ok(value),
-                                Err(err) => WireResponse::err(err),
-                            },
-                            Err(err) => WireResponse::err(err),
-                        };
-                        let _ = reply.send(response).await;
-                    })
-                    .detach();
+                cx.background_executor().spawn(ipc::answer(output, reply)).detach();
             }
         })
         .detach();
@@ -957,6 +950,18 @@ mod tests {
         let mut command = Cli::command();
         assert!(!command.render_help().to_string().contains("storage-admin"));
         assert!(Cli::try_parse_from(["mandara", "storage-admin", "--command", "rm"]).is_err());
+    }
+
+    /// The picture puzzle's own process: any path is one path, and nobody
+    /// is told of the command.
+    #[test]
+    fn picture_worker_takes_one_path_whatever_it_looks_like() {
+        use clap::CommandFactory as _;
+        for path in ["/a b/$(id).jpg", "--help", "-x.png"] {
+            let cli = Cli::try_parse_from(["mandara", mandara_ui::games::jigsaw::worker::COMMAND, "--", path]).unwrap();
+            assert!(matches!(cli.command, Some(Cmd::PictureWorker { image }) if image.as_os_str() == path));
+        }
+        assert!(!Cli::command().render_help().to_string().contains("picture-worker"));
     }
 
     /// The root side of a system update gets its words untouched (the

@@ -118,7 +118,8 @@ const OWNED: &[&str] = &[
     "hot_corners.bottom_left.action",
     "hot_corners.bottom_right.action",
 ];
-/// Bookkeeping inside the owned sections, never part of a Look.
+/// Bookkeeping and choices of your own inside the owned sections, never
+/// part of a Look.
 const BOOKKEEPING: &[&str] = &[
     "bar.style_items",
     "bar.layout_items",
@@ -126,6 +127,10 @@ const BOOKKEEPING: &[&str] = &[
     "bar.preset_kept",
     "bar.monitors",
     "side_bars.monitors",
+    // Which sliders are visualizers is your choice, like the component
+    // designs you keep: no Look carries it.
+    "style.slider_visualizer",
+    "style.slider_visualizer_style",
 ];
 /// Item lists: your own items are taken out of them.
 const ZONES: &[&str] = &[
@@ -179,7 +184,13 @@ impl Delta {
             crate::profiles::set_path(&mut t, &target, None);
         }
         match Value::Table(t).try_into::<ShellConfig>() {
-            Ok(next) => *c = next,
+            // Which sliders are visualizers is your choice, also when a Look
+            // unsets all of `style`.
+            Ok(mut next) => {
+                next.style.slider_visualizer = c.style.slider_visualizer;
+                next.style.slider_visualizer_style = c.style.slider_visualizer_style;
+                *c = next;
+            }
             Err(err) => tracing::warn!("looks: your look's settings don't fit this version: {err}"),
         }
     }

@@ -27,7 +27,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
 use mandara_services::keepassxc::{self, Database, LockState, Status, UnlockOutcome};
 use serde_json::json;
@@ -626,7 +626,7 @@ impl Render for KeepassDialog {
         };
         let subtitle = match form.db() {
             Some(db) if form.status.databases.len() == 1 => db.name.clone(),
-            Some(_) => tf("{count} databases", &[("count", &form.status.databases.len())]),
+            Some(_) => tn("1 database", "{count} databases", form.status.databases.len(), &[("count", &form.status.databases.len())]),
             None => t("KeePassXC").to_string(),
         };
         let header = div()
@@ -727,8 +727,8 @@ impl Render for KeepassDialog {
                 .id("keepassxc-field")
                 .ml(px(self.shake.value()))
                 .h(px(dim::FIELD_H))
-                .pl(px(dim::FIELD_PAD_L))
-                .pr(px(dim::FIELD_PAD_R))
+                .pad_start(px(dim::FIELD_PAD_L))
+                .pad_end(px(dim::FIELD_PAD_R))
                 .rounded(px(crate::style::radius(dim::FIELD_RADIUS)))
                 .bg(p.surface_container_high.with_alpha(alpha::FIELD).hsla())
                 .border_1()
@@ -743,7 +743,7 @@ impl Render for KeepassDialog {
                 .child(
                     div()
                         .flex_1()
-                        .flex()
+                        .typed_row(if form.reveal { text } else { "" })
                         .items_center()
                         .min_w_0()
                         .overflow_hidden()

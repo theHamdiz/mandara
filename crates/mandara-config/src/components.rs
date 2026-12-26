@@ -475,10 +475,13 @@ mod tests {
             }
             let mut style = StyleConfig { radius_scale: 1.4, shadows: false, borders: false, backdrop_dim: 0.3, ..StyleConfig::default() };
             style.slider_handle = crate::desktop::SliderHandle::None;
+            style.slider_visualizer = crate::desktop::SliderVisualizer::Both;
+            style.slider_visualizer_style = crate::desktop::SliderVisualizerStyle::Wave;
             let before = style.clone();
             a.apply(&mut style);
             assert_eq!(ComponentPreset::current(&style), Some(*a));
             assert_eq!((style.radius_scale, style.shadows, style.borders, style.backdrop_dim, style.slider_handle), (before.radius_scale, before.shadows, before.borders, before.backdrop_dim, before.slider_handle), "{a:?}: only the designs change");
+            assert_eq!((style.slider_visualizer, style.slider_visualizer_style), (before.slider_visualizer, before.slider_visualizer_style), "{a:?}: sliders stay your visualizers");
         }
     }
 }

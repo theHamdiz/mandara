@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Picture puzzle</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#543675"/><stop offset="1" stop-color="#25244A"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="picture-sky" x1="220" y1="194" x2="220" y2="324" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F3B987"/><stop offset="1" stop-color="#F3D69D"/>
+    </linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+    <path id="jigsaw-shape" d="M134 178h69c0-16-19-18-19-36 0-20 16-36 36-36s36 16 36 36c0 18-19 20-19 36h69q28 0 28 28v69c16 0 18-19 36-19 20 0 36 16 36 36s-16 36-36 36c-18 0-20-19-36-19v69q0 28-28 28h-69c0-16 19-18 19-36 0-20-16-36-36-36s-36 16-36 36c0 18 19 20 19 36h-69q-28 0-28-28v-69c16 0 18 19 36 19 20 0 36-16 36-36s-16-36-36-36c-18 0-20 19-36 19v-69q0-28 28-28Z"/>
+    <clipPath id="jigsaw-clip"><use href="#jigsaw-shape"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)">
+    <path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/>
+  </g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <use href="#jigsaw-shape" fill="#FFF2D5"/>
+  <g clip-path="url(#jigsaw-clip)">
+    <rect x="122" y="194" width="196" height="196" rx="8" fill="url(#picture-sky)"/>
+    <path d="M122 330c33-16 65-16 98 0s65 16 98 0v60H122z" fill="#1E7385"/>
+    <circle cx="166" cy="242" r="22" fill="#E98470"/>
+  </g>
+</svg>

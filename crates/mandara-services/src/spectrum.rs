@@ -133,17 +133,31 @@ pub fn subscribe() -> Option<Spectrum> {
     if !s.running.swap(true, Ordering::SeqCst) {
         let worker = s.clone();
         let spawned = std::thread::Builder::new().name("mandara-spectrum".into()).spawn(move || {
-            if let Err(err) = capture(&worker) {
-                tracing::debug!("spectrum capture stopped: {err}");
-            }
-            *worker.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
-            worker.running.store(false, Ordering::SeqCst);
+            work(&worker, |worker| {
+                if let Err(err) = capture(worker) {
+                    tracing::debug!("spectrum capture stopped: {err}");
+                }
+            });
         });
         if spawned.is_err() {
             s.running.store(false, Ordering::SeqCst);
         }
     }
     Some(Spectrum(s))
+}
+
+/// The capture thread: `capture` returns once nobody listens. Whoever
+/// subscribed since then found it `running` and started none, so this one
+/// goes on for them.
+fn work(s: &Shared, mut capture: impl FnMut(&Shared)) {
+    loop {
+        capture(s);
+        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
+        s.running.store(false, Ordering::SeqCst);
+        if s.subscribers.load(Ordering::SeqCst) == 0 || s.running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+    }
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -498,6 +512,25 @@ fn fold(spectrum: &[Complex<f32>], edges: &[(usize, usize)]) -> [f32; BANDS] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One panel closes as another opens: the new one finds the capture
+    /// still running, though it has just seen that nobody listens.
+    #[test]
+    fn a_listener_that_arrives_as_the_capture_ends_is_heard() {
+        let s = Shared { bands: Mutex::new([1.0; BANDS]), subscribers: AtomicUsize::new(0), running: AtomicBool::new(true), last_sound: Mutex::new(None) };
+        let mut captures = 0;
+        work(&s, |s| {
+            captures += 1;
+            if captures == 1 {
+                s.subscribers.fetch_add(1, Ordering::SeqCst);
+                assert!(s.running.swap(true, Ordering::SeqCst), "it starts none of its own");
+            } else {
+                s.subscribers.fetch_sub(1, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(captures, 2, "captured again for it");
+        assert!(!s.running.load(Ordering::SeqCst), "and ended with it");
+    }
 
     #[test]
     fn a_tone_lights_its_band() {

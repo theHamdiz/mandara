@@ -848,10 +848,11 @@ fn a_blank_preview_file_is_fetched_again() {
     assert!(matches!(next(&rx), (1, Drawn::Ready(_))));
     let kept: Vec<PathBuf> = std::fs::read_dir(dir.path().join("previews")).unwrap().flatten().map(|e| e.path()).collect();
     let [kept] = kept.as_slice() else { panic!("{kept:?}") };
-    for spoiled in [Vec::new(), vec![0; 4096]] {
+    // Another id each time: the one just drawn may still count as at work.
+    for (id, spoiled) in [(2, Vec::new()), (3, vec![0; 4096])] {
         std::fs::write(kept, spoiled).unwrap();
-        previews.want(vec![want(2, "Alpha", "Al")], LOOK);
-        assert!(matches!(next(&rx), (2, Drawn::Ready(_))));
+        previews.want(vec![want(id, "Alpha", "Al")], LOOK);
+        assert!(matches!(next(&rx), (drawn, Drawn::Ready(_)) if drawn == id));
     }
 }
 

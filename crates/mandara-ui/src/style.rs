@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use gpui::{App, FontWeight};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::{
-    ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SurfaceCorners,
-    ToggleDesign,
+    ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SliderVisualizer,
+    SliderVisualizerStyle, SurfaceCorners, ToggleDesign,
 };
 use mandara_config::surfaces;
 mod source;
@@ -53,6 +53,9 @@ static INK_BUBBLES: AtomicBool = AtomicBool::new(false);
 static SLIDER_HANDLE: AtomicBool = AtomicBool::new(true);
 /// `style.slider_design`, as its index in [`SliderDesign::ALL`].
 static SLIDER_DESIGN: AtomicU8 = AtomicU8::new(0);
+/// `style.slider_visualizer` and its style, each as its index in `ALL`.
+static SLIDER_VISUALIZER: AtomicU8 = AtomicU8::new(0);
+static SLIDER_VISUALIZER_STYLE: AtomicU8 = AtomicU8::new(0);
 /// The component designs (Themes → Components), each as its index in
 /// its design's `ALL`.
 static BUTTON_DESIGN: AtomicU8 = AtomicU8::new(0);
@@ -211,6 +214,17 @@ pub fn slider_design() -> SliderDesign {
         .unwrap_or_default()
 }
 
+/// Which sliders draw the playing sound (`style.slider_visualizer`). Panels
+/// ask [`crate::slider_visualizer`], never this.
+pub(crate) fn slider_visualizer() -> SliderVisualizer {
+    design(&SLIDER_VISUALIZER, &SliderVisualizer::ALL)
+}
+
+/// How they draw it (`style.slider_visualizer_style`).
+pub(crate) fn slider_visualizer_style() -> SliderVisualizerStyle {
+    design(&SLIDER_VISUALIZER_STYLE, &SliderVisualizerStyle::ALL)
+}
+
 /// `all[i]` for the index stored in `slot` (the first, classic one if
 /// out of range).
 fn design<T: Copy + Default>(slot: &AtomicU8, all: &[T]) -> T {
@@ -324,6 +338,16 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
         .position(|d| *d == st.slider_design)
         .unwrap_or(0);
     SLIDER_DESIGN.store(design as u8, Ordering::Relaxed);
+    store_design(
+        &SLIDER_VISUALIZER,
+        &SliderVisualizer::ALL,
+        &st.slider_visualizer,
+    );
+    store_design(
+        &SLIDER_VISUALIZER_STYLE,
+        &SliderVisualizerStyle::ALL,
+        &st.slider_visualizer_style,
+    );
     store_design(&BUTTON_DESIGN, &ButtonDesign::ALL, &st.button_design);
     store_design(&TOGGLE_DESIGN, &ToggleDesign::ALL, &st.toggle_design);
     store_design(&INPUT_DESIGN, &InputDesign::ALL, &st.input_design);
@@ -510,6 +534,15 @@ mod tests {
             cfg.style.slider_design = design;
             apply(&cfg);
             assert_eq!(slider_design(), design);
+        }
+        assert_eq!(slider_visualizer(), SliderVisualizer::Off);
+        for visualizer in SliderVisualizer::ALL {
+            for style in SliderVisualizerStyle::ALL {
+                cfg.style.slider_visualizer = visualizer;
+                cfg.style.slider_visualizer_style = style;
+                apply(&cfg);
+                assert_eq!((slider_visualizer(), slider_visualizer_style()), (visualizer, style));
+            }
         }
         apply(&ShellConfig::default());
         let classic = (

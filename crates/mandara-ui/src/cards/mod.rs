@@ -170,6 +170,18 @@ pub fn card_size(card: &str, widget: &DesktopWidget, output: (f32, f32)) -> (f32
             card_opts::<dc::GameCardOptions>(widget).width(card) / crate::games::tiles::view::REF_W
                 * k,
         ),
+        dc::NUMBER_SLIDE => crate::games::slide::view::size(
+            card_opts::<dc::GameCardOptions>(widget).width(card) / crate::games::slide::view::REF_W
+                * k,
+        ),
+        // As tall as the field being played needs.
+        dc::MINESWEEPER => crate::games::mines::view::card_size(
+            crate::games::mines::model::live_size(),
+            card_opts::<dc::GameCardOptions>(widget).width(card) * k,
+        ),
+        dc::PICTURE_PUZZLE => crate::games::jigsaw::view::card_size(
+            card_opts::<dc::GameCardOptions>(widget).width(card) * k,
+        ),
         _ => (0.0, 0.0),
     }
 }
@@ -582,6 +594,49 @@ fn reconcile(cx: &mut App) {
                     let model = crate::games::tiles(cx);
                     let view = cx.new(|cx| {
                         crate::games::tiles::view::TilesView::new(
+                            model,
+                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.new(|_| Root(view.into()))
+                })
+                .map(Handle::Other),
+            dc::NUMBER_SLIDE => cx
+                .open_window(opts, move |window, cx| {
+                    let model = crate::games::model::<crate::games::slide::model::Slide>(cx);
+                    let view = cx.new(|cx| {
+                        crate::games::slide::view::SlideView::new(
+                            model,
+                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.new(|_| Root(view.into()))
+                })
+                .map(Handle::Other),
+            dc::MINESWEEPER => cx
+                .open_window(opts, move |window, cx| {
+                    let model = crate::games::model::<crate::games::mines::model::Mines>(cx);
+                    let view = cx.new(|cx| {
+                        crate::games::mines::view::MinesView::new(
+                            model,
+                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            None,
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.new(|_| Root(view.into()))
+                })
+                .map(Handle::Other),
+            dc::PICTURE_PUZZLE => cx
+                .open_window(opts, move |window, cx| {
+                    let model = crate::games::model::<crate::games::jigsaw::model::Jigsaw>(cx);
+                    let view = cx.new(|cx| {
+                        crate::games::jigsaw::view::JigsawView::new(
                             model,
                             crate::games::sudoku::view::Surface::Desktop { widget },
                             window,

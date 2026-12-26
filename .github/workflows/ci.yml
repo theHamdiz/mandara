@@ -8,8 +8,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new push to a pull request replaces its older run. Every commit on main
+# keeps a run of its own, so none of them ends as cancelled.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: true
 
 permissions:

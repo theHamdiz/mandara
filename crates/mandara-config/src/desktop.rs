@@ -738,6 +738,10 @@ pub struct StyleConfig {
     pub slider_handle: SliderHandle,
     /// How the thick volume, brightness and mixer sliders are drawn.
     pub slider_design: SliderDesign,
+    /// Which sliders draw the playing sound in their own track.
+    pub slider_visualizer: SliderVisualizer,
+    /// How those sliders draw it.
+    pub slider_visualizer_style: SliderVisualizerStyle,
     /// Component designs (Themes → Components, [`crate::components`]); the
     /// classic look of each is the default.
     pub button_design: ButtonDesign,
@@ -815,6 +819,8 @@ impl Default for StyleConfig {
             backdrop_dim: 0.0,
             slider_handle: SliderHandle::Line,
             slider_design: SliderDesign::Classic,
+            slider_visualizer: SliderVisualizer::Off,
+            slider_visualizer_style: SliderVisualizerStyle::Bars,
             button_design: ButtonDesign::Classic,
             toggle_design: ToggleDesign::Classic,
             input_design: InputDesign::Classic,
@@ -837,6 +843,55 @@ pub enum SliderHandle {
     Line,
     /// Nothing: the fill's rounded end alone.
     None,
+}
+
+/// Which sliders are their own visualizer (`style.slider_visualizer`): the
+/// track itself is drawn from the sound that is playing. A panel showing
+/// such a slider draws no visualizer of its own.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SliderVisualizer {
+    /// Plain sliders; panels keep their own visualizers.
+    #[default]
+    Off,
+    /// The track position sliders of the media panel and sidebar card.
+    Progress,
+    /// The output volume sliders and the radio's own volume.
+    Volume,
+    /// Both kinds.
+    Both,
+}
+
+impl SliderVisualizer {
+    /// Every choice, in the order Studio offers them.
+    pub const ALL: [SliderVisualizer; 4] = [SliderVisualizer::Off, SliderVisualizer::Progress, SliderVisualizer::Volume, SliderVisualizer::Both];
+
+    /// Track position sliders draw the sound.
+    pub fn progress(self) -> bool {
+        matches!(self, SliderVisualizer::Progress | SliderVisualizer::Both)
+    }
+
+    /// Output volume sliders draw the sound.
+    pub fn volume(self) -> bool {
+        matches!(self, SliderVisualizer::Volume | SliderVisualizer::Both)
+    }
+}
+
+/// How a slider that is its own visualizer draws the sound
+/// (`style.slider_visualizer_style`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SliderVisualizerStyle {
+    /// Rounded bars, bass at the start.
+    #[default]
+    Bars,
+    /// One smooth, mirrored wave.
+    Wave,
+}
+
+impl SliderVisualizerStyle {
+    /// Every style, in the order Studio offers them.
+    pub const ALL: [SliderVisualizerStyle; 2] = [SliderVisualizerStyle::Bars, SliderVisualizerStyle::Wave];
 }
 
 /// The design of the thick volume, brightness and mixer sliders
@@ -1501,6 +1556,29 @@ mod tests {
         }
         assert!(toml::from_str::<StyleConfig>("slider_design = \"zigzag\"").is_err(), "an unknown design is reported, not guessed");
         assert_eq!(SliderDesign::ALL.iter().filter(|d| d.uses_handle()).count(), 3);
+    }
+
+    /// A config from before sliders could be visualizers keeps plain
+    /// sliders, and every choice reads back as written.
+    #[test]
+    fn older_configs_keep_plain_sliders_and_every_visualizer_choice_round_trips() {
+        let old: crate::ShellConfig = toml::from_str("[style]\nslider_handle = \"none\"\nslider_design = \"pill\"").unwrap();
+        assert_eq!((old.style.slider_visualizer, old.style.slider_visualizer_style), (SliderVisualizer::Off, SliderVisualizerStyle::Bars));
+        assert_eq!((old.style.slider_design, old.style.slider_handle), (SliderDesign::Pill, SliderHandle::None), "the rest stays");
+        for (visualizer, raw, progress, volume) in [
+            (SliderVisualizer::Off, "off", false, false),
+            (SliderVisualizer::Progress, "progress", true, false),
+            (SliderVisualizer::Volume, "volume", false, true),
+            (SliderVisualizer::Both, "both", true, true),
+        ] {
+            for (style, raw_style) in SliderVisualizerStyle::ALL.into_iter().zip(["bars", "wave"]) {
+                let read: StyleConfig = toml::from_str(&format!("slider_visualizer = \"{raw}\"\nslider_visualizer_style = \"{raw_style}\"")).unwrap();
+                assert_eq!((read.slider_visualizer, read.slider_visualizer_style), (visualizer, style));
+                assert_eq!((visualizer.progress(), visualizer.volume()), (progress, volume), "{raw}");
+                assert_eq!(toml::from_str::<StyleConfig>(&toml::to_string(&read).unwrap()).unwrap(), read);
+            }
+        }
+        assert!(toml::from_str::<StyleConfig>("slider_visualizer = \"mic\"").is_err(), "an unknown choice is reported, not guessed");
     }
 
     #[test]

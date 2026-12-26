@@ -417,7 +417,7 @@ impl Render for SecretsDialog {
         let shown = self.appear.value().clamp(0.0, 1.0);
         let (title, body, glyph) = texts(&self.request);
         let header = div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(HEADER_GAP_PX))
             .child(
@@ -461,7 +461,7 @@ impl Render for SecretsDialog {
                 .border_1()
                 .border_color(if focused { p.primary.with_alpha(FOCUS_BORDER_ALPHA).hsla() } else { p.outline.with_alpha(OUTLINE_ALPHA).hsla() })
                 .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
-                .ltr_row()
+                .row()
                 .items_center()
                 .gap(px(GAP_PX))
                 .font_family(f.mono.clone())
@@ -471,7 +471,7 @@ impl Render for SecretsDialog {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .flex()
+                        .typed_row(if self.reveal { &text } else { "" })
                         .items_center()
                         .overflow_hidden()
                         .child(if input.is_empty() && !focused {
@@ -507,7 +507,7 @@ impl Render for SecretsDialog {
             .h(px(BUTTON_H_PX))
             .px(px(BUTTON_PAD_PX))
             .rounded(px(crate::style::radius(BUTTON_RADIUS_PX)))
-            .flex()
+            .row()
             .items_center()
             .gap(px(GAP_SMALL_PX))
             .text_size(px(BODY_PX))
@@ -570,7 +570,7 @@ impl Render for SecretsDialog {
             .child(div().text_size(px(BODY_PX)).line_height(px(BODY_LEADING_PX)).child(crate::bidi::paragraph(body)))
             .children(note.map(|(text, color)| div().text_size(px(SMALL_PX)).text_color(color.hsla()).child(crate::bidi::paragraph(text))))
             .child(fields)
-            .child(div().flex().items_center().gap(px(GAP_SMALL_PX)).child(reveal).child(div().flex_1()).child(secondary).child(primary));
+            .child(div().row().items_center().gap(px(GAP_SMALL_PX)).child(reveal).child(div().flex_1()).child(secondary).child(primary));
         let (entity, focus) = (cx.entity(), self.focus.clone());
         let input_handler = canvas(|_, _, _| (), move |bounds, _, window, cx| window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx)).absolute().size_full();
         div()
@@ -580,6 +580,7 @@ impl Render for SecretsDialog {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .font_family(f.ui.clone())
+            .text_start()
             .text_color(p.on_surface.hsla())
             .bg(p.surface_dim.with_alpha(SCRIM_ALPHA * shown).hsla())
             .flex()

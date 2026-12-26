@@ -160,19 +160,22 @@ const RELEASES: &[(&str, fn(&mut App))] = &[
     (super::displays::ID, super::displays::stop),
     (super::soundscapes::ID, |_| super::soundscapes::stop()),
     (super::radio::ID, super::radio::stop),
-    // The games save and let their model go.
-    (super::sudoku::ID, crate::games::stop_sudoku),
-    (super::tiles::ID, crate::games::stop_tiles),
     (crate::productivity::POMODORO_ID, pause_pomodoro),
 ];
 
 /// Releases [`sync`] checks on every config change, ahead of the rest.
-/// Their bar and panel views hold the model they were built with, so only
+/// Their views hold the model they were built with, so only
 /// switching the plugin off (which ends those views) lets it go: a
 /// [`restart`] leaves them running rather than split them from a new one.
 const ALWAYS_CHECKED: &[(&str, fn(&mut App))] = &[
     (super::backups::ID, |_| super::backups::stop()),
     (super::app_permissions::ID, |_| super::app_permissions::stop()),
+    // The games save and let their model go.
+    (super::sudoku::ID, crate::games::stop_sudoku),
+    (super::tiles::ID, crate::games::stop_tiles),
+    (super::picture_puzzle::ID, crate::games::stop::<crate::games::jigsaw::model::Jigsaw>),
+    (super::number_slide::ID, crate::games::stop::<crate::games::slide::model::Slide>),
+    (super::minesweeper::ID, crate::games::stop::<crate::games::mines::model::Mines>),
 ];
 
 /// The running Pomodoro timer pauses.
@@ -278,13 +281,14 @@ mod tests {
         assert!(super::RELEASES.iter().chain(super::ALWAYS_CHECKED).all(|(id, _)| seen.insert(*id)), "each plugin once");
     }
 
-    /// Backups' and App permissions' views keep the model they were built
-    /// with: a restart that let it go would leave them on the old one while
-    /// the next lookup made a second (two backup jobs could then run at
-    /// once). Only switching them off, which ends those views, releases it.
+    /// Backups', App permissions' and the games' views keep the model they
+    /// were built with: a restart that let it go would leave them on the old
+    /// one while the next lookup made a second (two backup jobs could then
+    /// run at once, or two games write the same save). Only switching them off, which ends those views, releases it.
     #[test]
     fn a_restart_leaves_alone_a_model_its_views_hold() {
-        for id in [super::super::backups::ID, super::super::app_permissions::ID] {
+        let games = [super::super::sudoku::ID, super::super::tiles::ID, super::super::picture_puzzle::ID, super::super::number_slide::ID, super::super::minesweeper::ID];
+        for id in [super::super::backups::ID, super::super::app_permissions::ID].into_iter().chain(games) {
             assert!(super::ALWAYS_CHECKED.iter().any(|(owner, _)| *owner == id), "{id} is released when switched off");
             assert!(super::releaser(id).is_none(), "{id} is not released by a restart");
         }
@@ -323,10 +327,13 @@ mod tests {
         "jannah",
         "keybinds",
         "local-ai",
+        "minesweeper",
         "mini-stats",
         "net-speed",
         "notes",
+        "number-slide",
         "phone-connect",
+        "picture-puzzle",
         "pomodoro",
         "ports",
         "prayer-times",

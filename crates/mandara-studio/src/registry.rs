@@ -11,6 +11,7 @@ use mandara_config::ShellConfig;
 use mandara_config::surfaces::ranges;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::jannah::reminders as jannah_reminders;
+use mandara_ui::games::jigsaw::model::NewPicture;
 use serde_json::Value;
 
 pub mod alert_settings;
@@ -617,6 +618,42 @@ const SUDOKU_LEVELS: &[(&str, &str)] = &[
     ("hard", tk("Hard")),
     ("expert", tk("Expert")),
 ];
+/// How many pieces a picture puzzle is cut into, more or less.
+const PUZZLE_PIECES: &[(&str, &str)] = &[("12", "12"), ("24", "24"), ("48", "48"), ("96", "96"), ("150", "150"), ("300", "300")];
+/// The minesweeper levels.
+const MINES_LEVELS: &[(&str, &str)] = &[
+    ("beginner", tk("Beginner")),
+    ("intermediate", tk("Intermediate")),
+    ("expert", tk("Expert")),
+    ("custom", tk("Custom")),
+];
+/// Where the picture of a new puzzle comes from.
+const PUZZLE_PICTURES: &[(&str, &str)] = &[
+    (NewPicture::Online.id(), tk("Online photo")),
+    (NewPicture::Builtin.id(), tk("Built-in picture")),
+    (NewPicture::Wallpaper.id(), tk("My wallpaper")),
+    (NewPicture::Own.id(), tk("One I choose")),
+];
+/// What online photos show.
+const PUZZLE_SUBJECTS: &[(&str, &str)] = {
+    const ALL: [mandara_services::commons::Subject; 9] = mandara_services::commons::Subject::ALL;
+    const CHOICES: [(&str, &str); ALL.len()] = {
+        let mut all = [("", ""); ALL.len()];
+        let mut i = 0;
+        while i < ALL.len() {
+            all[i] = (ALL[i].id(), ALL[i].name());
+            i += 1;
+        }
+        all
+    };
+    &CHOICES
+};
+/// The looks of a game's sidebar card.
+const GAME_STYLES: &[(&str, &str)] = &[
+    ("solid", tk("Solid")),
+    ("glass", tk("Glass")),
+    ("minimal", tk("Minimal")),
+];
 /// Which theme colour a game leans on.
 const GAME_ACCENTS: &[(&str, &str)] = &[
     ("primary", tk("Primary")),
@@ -1143,6 +1180,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
             ) =>
         {
             Some(tk("This design uses its own avatar silhouette."))
+        }
+        "/style/slider_visualizer_style"
+            if cfg.style.slider_visualizer == mandara_config::desktop::SliderVisualizer::Off =>
+        {
+            Some(tk("Turn on Sliders as visualizers first"))
         }
         "/launcher/look/type_in_overview" => overview_typing_locked(running_compositor(), cfg.launcher.enabled),
         "/edges/launcher_bottom" if cfg.dock_enabled() => {
@@ -3262,6 +3304,24 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Sudoku"),
+            "/plugins/settings/sudoku/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Sudoku"),
+            "/plugins/settings/sudoku/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Sudoku"),
             "/plugins/settings/sudoku/bar_time",
             tk("Time in the bar"),
             tk("The bar item shows the clock while you play"),
@@ -3307,9 +3367,333 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             "2048",
+            "/plugins/settings/2048/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            "2048",
+            "/plugins/settings/2048/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            "2048",
             "/plugins/settings/2048/bar_score",
             tk("Score in the bar"),
             tk("The bar item shows your score while you play"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/pieces",
+            tk("Pieces"),
+            tk("About how many pieces a new puzzle has; an untouched puzzle follows at once"),
+            Choice(PUZZLE_PIECES),
+            Value::from("24"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/picture",
+            tk("Picture of a new puzzle"),
+            tk("A picture you choose in the game stays until you pick another"),
+            Choice(PUZZLE_PICTURES),
+            Value::from("online"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/subject",
+            tk("Subject of online photos"),
+            tk("What the photos from Wikimedia Commons show; used for the next puzzle"),
+            Choice(PUZZLE_SUBJECTS),
+            Value::from("surprise"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/turned",
+            tk("Turned pieces"),
+            tk("New puzzles deal their pieces turned; click a piece, or press R, to turn it"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/ghost",
+            tk("Show the picture faintly"),
+            tk("New puzzles start with the finished picture as a guide on the board"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/animations",
+            tk("Animations"),
+            tk("A piece glides the last bit into place (it jumps with reduced motion)"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/undo",
+            tk("Undo"),
+            tk("Take back your last move"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/timer",
+            tk("Timer"),
+            tk("Show the time played; it runs only while the game is open or its desktop widget has the keyboard"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/accent",
+            tk("Accent colour"),
+            tk("The theme colour the game uses"),
+            Choice(GAME_ACCENTS),
+            Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/bar_progress",
+            tk("Progress in the bar"),
+            tk("The bar item shows how many pieces are in place"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/size",
+            tk("Board size"),
+            tk("Tiles per side for a new game (a game in play keeps its size)"),
+            slider(3.0, 8.0, 1.0, ""),
+            Value::from(4),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/mark_placed",
+            tk("Mark tiles in place"),
+            tk("Tiles that are where they belong take the accent colour"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/animations",
+            tk("Animations"),
+            tk("Tiles slide (they jump with reduced motion)"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/undo",
+            tk("Undo"),
+            tk("Take back your last move"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/timer",
+            tk("Timer"),
+            tk("Show the time played; it runs only while the game is open or its desktop widget has the keyboard"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/accent",
+            tk("Accent colour"),
+            tk("The theme colour the game uses"),
+            Choice(GAME_ACCENTS),
+            Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/bar_time",
+            tk("Time in the bar"),
+            tk("The bar item shows the clock while you play"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/level",
+            tk("Level"),
+            tk("What a new game deals; the game's New button can pick another"),
+            Choice(MINES_LEVELS),
+            Value::from("beginner"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/width",
+            tk("Custom width"),
+            tk("Columns of a custom field"),
+            slider(6.0, 30.0, 1.0, ""),
+            Value::from(20),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/height",
+            tk("Custom height"),
+            tk("Rows of a custom field"),
+            slider(6.0, 24.0, 1.0, ""),
+            Value::from(14),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/mines",
+            tk("Custom mines"),
+            tk("Mines in a custom field; at least a few cells always stay free"),
+            slider(1.0, 711.0, 1.0, ""),
+            Value::from(45),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/no_guess",
+            tk("Never needs a guess"),
+            tk("Look for fields that can be cleared by thinking alone; very dense fields may still need a guess"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/questions",
+            tk("Question marks"),
+            tk("Marking a flagged cell again puts a question mark on it"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/chords",
+            tk("Open around a number"),
+            tk("Clicking a number with all its flags set opens the cells around it"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/undo",
+            tk("Undo after a mine"),
+            tk("After a mine goes off you may take that click back; the time no longer counts as a record"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/timer",
+            tk("Timer"),
+            tk("Show the time played; it runs only while the game is open or its desktop widget has the keyboard"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/accent",
+            tk("Accent colour"),
+            tk("The theme colour the game uses"),
+            Choice(GAME_ACCENTS),
+            Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/bar_time",
+            tk("Time in the bar"),
+            tk("The bar item shows the clock while you play"),
             Toggle,
             Value::from(false),
         ),

@@ -1,13 +1,16 @@
 //! Every thick-slider design paints its frames without allocating: the
 //! press spring (and the Wavy design's wave phase) reuse the held slider's
 //! entry, and the canvas-drawn pieces and wave dots are fixed arrays and
-//! iterators turned straight into bounds.
+//! iterators turned straight into bounds. A slider that is its own
+//! visualizer is held to the same.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use gpui::{ElementId, point, px};
-use mandara_ui::slider::{PieceKind, SliderDesign, pill_pieces, press_state, segment_pieces, wave_dots};
+use mandara_config::desktop::SliderVisualizerStyle;
+use mandara_ui::slider::{PieceKind, SliderDesign, pill_pieces, press_state, progress_field, segment_pieces, sound_field, wave_dots};
+use mandara_ui::slider_visualizer::{Field, Sound};
 
 #[path = "support/allocations.rs"]
 mod allocations;
@@ -81,4 +84,40 @@ fn every_slider_design_paints_its_frames_without_allocating() {
     });
     assert!(control.0 >= 2, "the counter sees allocations ({control:?})");
     eprintln!("slider designs: 0 allocations over {FRAMES} frames each; collecting control {control:?}");
+}
+
+/// A slider drawn from the sound: bars and wave, every design and the
+/// progress slider, both directions, fading in and out as the levels move.
+#[test]
+fn a_slider_that_is_the_visualizer_draws_without_allocating() {
+    let (mut most, mut frames) = (0, 0);
+    let counted = allocations(|| {
+        for style in SliderVisualizerStyle::ALL {
+            for design in SliderDesign::ALL.into_iter().map(Some).chain([None]) {
+                for (width, rtl) in WIDTHS.into_iter().flat_map(|w| [(w, false), (w, true)]) {
+                    // At scale 1 and 2.
+                    for (i, column) in (0..FRAMES).flat_map(|i| [(i, 1.0), (i, 0.5)]) {
+                        let share = i as f32 / FRAMES as f32;
+                        let sound = Sound { presence: (share * 4.0).min(1.0), ..Sound::sample(share * 2.0) };
+                        let field = match design {
+                            Some(design) => sound_field(width, share, design, design.uses_handle(), share, sound.presence),
+                            None => progress_field(width, Some(share), i % 2 == 0, true, sound.presence),
+                        };
+                        let field = Field { column, ..field };
+                        let mut pieces = 0;
+                        for bit in field.pieces(style, sound) {
+                            pieces += 1;
+                            black_box(bit.left(width, rtl) + bit.h);
+                        }
+                        most = most.max(pieces);
+                        frames += 1;
+                    }
+                }
+            }
+        }
+    });
+    assert_eq!(counted, (0, 0), "no allocation in {frames} frames");
+    let widest = WIDTHS.into_iter().fold(0.0, f32::max);
+    assert!(most as f32 <= 2.0 * widest, "{most} pieces: a wave has a column for each device pixel, and no more");
+    eprintln!("slider as visualizer: 0 allocations over {frames} frames, at most {most} pieces; Sound {} B", std::mem::size_of::<Sound>());
 }

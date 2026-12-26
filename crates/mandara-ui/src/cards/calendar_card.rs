@@ -16,6 +16,7 @@ use mandara_theme::MandaraPalette;
 
 use super::now_playing::{card_input, glass};
 use super::SHADOW_PAD_PX;
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::plugins::clock::{month_grid, week_start_days};
@@ -153,10 +154,10 @@ impl Render for CalendarView {
         let current = self.offset == 0;
         let header = div()
             .h(px(s(HEADER_PX)))
-            .flex()
+            .row()
             .items_center()
             .gap(px(s(CELL_GAP_PX)))
-            .child(div().flex_1().text_size(px(s(TITLE_PX))).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().flex_1().text_start().text_size(px(s(TITLE_PX))).font_weight(FontWeight::SEMIBOLD).child(title))
             .when(!current, |el| {
                 el.child(
                     div()
@@ -179,7 +180,7 @@ impl Render for CalendarView {
             })
             .child(nav_button("cal-prev", if rtl { "chevron-right" } else { "chevron-left" }, k, &palette, |v, _| v.offset -= 1, cx))
             .child(nav_button("cal-next", if rtl { "chevron-left" } else { "chevron-right" }, k, &palette, |v, _| v.offset += 1, cx));
-        let row = || div().flex().when(rtl, |el| el.flex_row_reverse()).gap(px(s(CELL_GAP_PX)));
+        let row = || div().row().gap(px(s(CELL_GAP_PX)));
         let weekday_row = row().h(px(s(WEEKDAYS_PX))).items_center().children(
             weekdays.into_iter().map(|d| div().w(px(cell_w)).flex().justify_center().text_size(px(s(LABEL_PX))).text_color(muted).child(d)),
         );
@@ -204,14 +205,14 @@ impl Render for CalendarView {
             let line = next_event(cx);
             div()
                 .h(px(s(AGENDA_PX)))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(s(TODAY_PILL_PAD_PX)))
                 .text_size(px(s(LABEL_PX + 1.0)))
                 .child(div().w(px(s(STRIPE_W_PX))).h(px(s(AGENDA_PX) * 0.55)).rounded_full().bg(line.as_ref().and_then(|l| l.2).unwrap_or(palette.primary).hsla()))
                 .child(match line {
                     Some((when, title, _)) => div()
-                        .flex()
+                        .row()
                         .gap(px(s(TODAY_PILL_PAD_PX)))
                         .min_w(px(0.0))
                         .child(div().flex_none().font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(when))

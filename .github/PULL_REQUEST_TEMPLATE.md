@@ -20,7 +20,7 @@
       `CHANGELOG.md`, plus `README.md`, `docs/`, `PLUGINS.md` or the installer's
       package tables wherever they describe this.
 - [ ] **Every new user-visible string** is in `t` / `tf` / `tr` / `tk` and
-      translated in all fourteen catalogs; `cargo test -p mandara-i18n` passes.
+      translated in every catalog; `cargo test -p mandara-i18n` passes.
 - [ ] **No new magic numbers:** sizes, spacing, radii, delays, intervals and
       thresholds are settings with a default and a bounded range, or a named
       `const` with a reason. `cargo test -p mandara-ui --test no_hardcoded`
@@ -36,6 +36,10 @@
       `~/.config/mandara/generated/`, one include line is added to the user's
       file (River: the user adds one startup line themselves), and any edit is validated by the compositor's own checker and rolled
       back if it is worse.
+
+- [ ] **I will look after this pull request:** resolve every CodeRabbit comment
+      and keep the checks green
+      ([what that means](https://github.com/theHamdiz/mandara/blob/main/CONTRIBUTING.md#after-you-open-a-pull-request)).
 
 ## How it was tested
 

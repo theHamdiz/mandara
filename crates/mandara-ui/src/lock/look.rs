@@ -53,13 +53,27 @@ pub fn export(cmd: &mut std::process::Command) {
     }
 }
 
+/// More of a track than any lock screen has room for.
+const MAX_PLAYING_CHARS: usize = 1000;
+
+/// The track for the lock screen, `title — artist`. A player can send names
+/// of any length: a locker isn't started with a variable over 128 KiB, and
+/// would lay a long one out before its first frame.
+fn playing_line(title: &str, artist: &str) -> String {
+    let dash = if artist.is_empty() { "" } else { " — " };
+    let mut chars = title.chars().chain(dash.chars()).chain(artist.chars());
+    let mut line: String = chars.by_ref().take(MAX_PLAYING_CHARS).collect();
+    if chars.next().is_some() {
+        line.push('…');
+    }
+    line
+}
+
 /// Keeps the snapshot current from the hub (shell process).
 pub fn init(cx: &mut gpui::App) {
     let hub = crate::hub::hub(cx);
     let update = |hub: &crate::hub::Hub, cfg: &ShellConfig| {
-        let media = hub.media.as_ref().filter(|m| m.status == mandara_services::PlaybackStatus::Playing && !m.title.is_empty()).map(|m| {
-            if m.artist.is_empty() { m.title.clone() } else { format!("{} — {}", m.title, m.artist) }
-        });
+        let media = hub.media.as_ref().filter(|m| m.status == mandara_services::PlaybackStatus::Playing && !m.title.is_empty()).map(|m| playing_line(&m.title, &m.artist));
         let weather = hub.weather.weather.as_ref().map(|w| cfg.units().format_temperature(w.temp));
         set_snapshot(Snapshot { media, notifications: hub.notifications.unread(), weather });
     };
@@ -192,25 +206,35 @@ impl LockLook {
         (!prompt.is_empty()).then_some(prompt)
     }
 
-    /// The info line under the date: now playing · weather · notifications.
-    pub fn info_line(&self) -> Option<String> {
-        let mut parts: Vec<String> = Vec::new();
-        if let Some(w) = &self.snapshot.weather {
-            parts.push(w.clone());
-        }
-        if let Some(m) = &self.snapshot.media {
-            parts.push(format!("♪ {m}"));
-        }
-        if self.snapshot.notifications > 0 {
-            parts.push(crate::plugins::notifications::count_label(self.snapshot.notifications));
-        }
-        (!parts.is_empty()).then(|| parts.join("   ·   "))
+    /// What stands under the clock, in reading order: weather, now playing and
+    /// notifications. The flag marks the track, the one text that can be long.
+    pub fn info_parts(&self) -> smallvec::SmallVec<[(String, bool); 3]> {
+        let snap = &self.snapshot;
+        let count = (snap.notifications > 0).then(|| crate::plugins::notifications::count_label(snap.notifications));
+        let track = snap.media.as_ref().map(|m| format!("♪ {m}"));
+        [(snap.weather.clone(), false), (track, true), (count, false)].into_iter().filter_map(|(text, track)| Some((text?, track))).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Linux starts no program with a variable of 128 KiB, so a player's
+    /// endless title would leave the session without its lock screen.
+    #[test]
+    fn an_endless_title_still_starts_the_locker() {
+        assert_eq!(playing_line("Low Tide at Dusk", "Harbor Lights"), "Low Tide at Dusk — Harbor Lights");
+        assert_eq!(playing_line("Low Tide at Dusk", ""), "Low Tide at Dusk");
+        let full = "م".repeat(MAX_PLAYING_CHARS);
+        assert_eq!(playing_line(&full, ""), full);
+        for line in [playing_line(&"م".repeat(100_000), "Harbor Lights"), playing_line("a", &"b".repeat(200_000))] {
+            assert_eq!(line.chars().count(), MAX_PLAYING_CHARS + 1);
+            assert!(line.ends_with('…'));
+            let status = std::process::Command::new("true").env(MEDIA_ENV, &line).status();
+            assert!(status.is_ok_and(|s| s.success()));
+        }
+    }
 
     #[test]
     fn background_choice_and_blur() {
@@ -229,12 +253,13 @@ mod tests {
     }
 
     #[test]
-    fn info_line_joins_what_is_shown() {
+    fn the_info_line_holds_what_is_known() {
         let mut look = LockLook::default();
-        assert_eq!(look.info_line(), None);
+        assert!(look.info_parts().is_empty());
         look.snapshot = Snapshot { media: Some("Song — Artist".into()), notifications: 3, weather: Some("23°C".into()) };
-        let line = look.info_line().unwrap();
-        assert!(line.starts_with("23°C") && line.contains("♪ Song — Artist") && line.contains('3'));
+        let parts = look.info_parts();
+        assert_eq!(parts[..2], [("23°C".to_string(), false), ("♪ Song — Artist".to_string(), true)]);
+        assert!(parts[2].0.contains('3') && !parts[2].1);
     }
 
     #[test]

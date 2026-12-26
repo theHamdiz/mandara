@@ -1059,7 +1059,7 @@ fn search_box(field: &Entity<TextField>, query: &str, views: &ViewSet, palette: 
         .pad_end(px(SEARCH_PAD_END_PX))
         .row()
         .items_center()
-        .gap(px(SEG_TRACK_GAP_PX))
+        .gap(px(crate::components::inputs::SEARCH_GAP_PX))
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
         .when(!query.is_empty(), |el| {

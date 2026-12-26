@@ -7,9 +7,9 @@ Thanks for using Mandara. Here is where each kind of help belongs.
 | Bug, feature, improvement, compositor, plugin, docs, translation, collaboration | [Open an issue](https://github.com/theHamdiz/mandara/issues/new/choose) with the matching form |
 | Security vulnerability | [SECURITY.md](../SECURITY.md) — private advisory, never a public issue |
 | “How do I…?” / setup chat | [Discord](https://discord.gg/kPBaS2reQ3) |
-| Install, Studio, plugins, commands, config | [Documentation index](../docs/README.md) |
+| Install, Studio, plugins, commands, config | [Wiki](https://github.com/theHamdiz/mandara/wiki) or [documentation index](../docs/README.md) |
 | Contributing code or a WebAssembly plugin | [CONTRIBUTING.md](../CONTRIBUTING.md), [AGENTS.md](../AGENTS.md), [PLUGINS.md](../PLUGINS.md) |
-| Optional financial support | [Ko-fi](https://ko-fi.com/thehamdiz) |
+| Optional financial support | [Ko-fi](https://ko-fi.com/thehamdiz) or [Patreon](https://patreon.com/theHamdiz) |
 
 ## Before you open an issue
 
