@@ -28,8 +28,19 @@ fn is_locker_cmdline(raw: &[u8]) -> bool {
     args.next() == Some(b"lock") && !args.any(|arg| arg == b"--demo")
 }
 
+/// Whether process `pid` is a real locker. An error, such as running out of
+/// file descriptors, says nothing either way: only a missing process or
+/// another command line is a no.
+fn locker_identity(pid: u32) -> std::io::Result<bool> {
+    match std::fs::read(format!("/proc/{pid}/cmdline")) {
+        Ok(raw) => Ok(is_locker_cmdline(&raw)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
 fn is_locker_process(pid: u32) -> bool {
-    std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|raw| is_locker_cmdline(&raw))
+    locker_identity(pid).unwrap_or(false)
 }
 
 /// Whether process `pid` is a running real locker.
@@ -40,6 +51,14 @@ pub fn is_running_locker(pid: u32) -> bool {
 /// The running real locker the marker names, if any.
 pub fn marker_locker() -> Option<u32> {
     locker_in_marker(&std::fs::read_to_string(locked_marker()).ok()?, is_locker_process)
+}
+
+/// Like [`marker_locker`], but a locker that can't be looked at right now
+/// (out of file descriptors, say) still counts: only one known to be gone,
+/// or to be another program, is left out. For deciding the session is
+/// unlocked, where a wrong yes is the harm.
+pub fn marker_holder() -> Option<u32> {
+    locker_in_marker(&std::fs::read_to_string(locked_marker()).ok()?, |pid| !matches!(locker_identity(pid), Ok(false)))
 }
 
 /// How often a locker without a pidfd to wait on is looked at again: only
@@ -56,15 +75,20 @@ enum Exit {
     Looked,
 }
 
-/// What tells when process `pid`, while `alive` says it is the one meant,
+/// What tells when process `pid`, while `identity` says it is the one meant,
 /// exits. Once its pidfd is open the pid can't name another process, so it
 /// is looked at again then: it may have ended, and its pid been reused, since
 /// it was found.
-fn exit_handle(pid: u32, alive: impl Fn(u32) -> bool) -> Exit {
+fn exit_handle(pid: u32, identity: impl Fn(u32) -> std::io::Result<bool>) -> Exit {
     let Some(raw) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else { return Exit::Gone };
     match rustix::process::pidfd_open(raw, rustix::process::PidfdFlags::empty()) {
-        Ok(fd) if alive(pid) => Exit::Pidfd(fd),
-        Ok(_) | Err(rustix::io::Errno::SRCH) => Exit::Gone,
+        Ok(fd) => match identity(pid) {
+            Ok(false) => Exit::Gone,
+            // Unreadable, it is still the locker it was found to be a moment
+            // ago: its pidfd is kept.
+            Ok(true) | Err(_) => Exit::Pidfd(fd),
+        },
+        Err(rustix::io::Errno::SRCH) => Exit::Gone,
         Err(err) => {
             tracing::warn!("lock screen: no pidfd for the running locker (pid {pid}), looking at it instead: {err}");
             Exit::Looked
@@ -73,8 +97,9 @@ fn exit_handle(pid: u32, alive: impl Fn(u32) -> bool) -> Exit {
 }
 
 /// Blocks until process `pid` has exited. Only an exit ends it: should its
-/// pidfd fail, it is looked at instead while `alive` says it runs.
-fn wait_for_exit(exit: Exit, pid: u32, alive: impl Fn(u32) -> bool) {
+/// pidfd fail, it is looked at instead until `identity` says it is gone, and
+/// a look that fails is tried again.
+fn wait_for_exit(exit: Exit, pid: u32, identity: impl Fn(u32) -> std::io::Result<bool>) {
     use rustix::event::{PollFd, PollFlags, poll};
     if let Exit::Pidfd(fd) = &exit {
         loop {
@@ -91,7 +116,7 @@ fn wait_for_exit(exit: Exit, pid: u32, alive: impl Fn(u32) -> bool) {
     if matches!(exit, Exit::Gone) {
         return;
     }
-    while alive(pid) {
+    while !matches!(identity(pid), Ok(false)) {
         std::thread::sleep(EXIT_POLL);
     }
 }
@@ -114,10 +139,10 @@ pub fn adopt_running_locker() {
 /// of one this shell started. Returns whether it is watched.
 pub fn watch(pid: u32) -> bool {
     // Before it is taken over: only its exit ends the watch.
-    let exit = exit_handle(pid, is_locker_process);
+    let exit = exit_handle(pid, locker_identity);
     ADOPTED_LOCKER.store(true, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("mandara-lock-adopted".into()).spawn(move || {
-        wait_for_exit(exit, pid, is_locker_process);
+        wait_for_exit(exit, pid, locker_identity);
         exited(pid);
     });
     if let Err(err) = spawned {
@@ -177,9 +202,11 @@ mod tests {
     fn waiting_for_a_process_ends_when_it_exits() {
         let mut child = Command::new("sleep").arg("0.3").stdout(Stdio::null()).spawn().expect("sleep");
         let pid = child.id();
-        let alive = |_| true;
+        let alive = |_| Ok(true);
         // Running, but no longer the process meant: as good as gone.
-        assert!(matches!(exit_handle(pid, |_| false), Exit::Gone));
+        assert!(matches!(exit_handle(pid, |_| Ok(false)), Exit::Gone));
+        // One that can't be looked at is not taken for gone: its pidfd stays.
+        assert!(matches!(exit_handle(pid, |_| Err(std::io::Error::from_raw_os_error(rustix::io::Errno::MFILE.raw_os_error()))), Exit::Pidfd(_)));
         let started = Instant::now();
         let exit = exit_handle(pid, alive);
         assert!(matches!(exit, Exit::Pidfd(_)));
@@ -193,14 +220,29 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
-    /// Without a pidfd, only the process's end ends the wait.
+    /// Without a pidfd, only the process's end ends the wait: a look that
+    /// fails is tried again.
     #[test]
     fn a_locker_without_a_pidfd_is_looked_at_until_it_ends() {
         let looks = std::cell::Cell::new(0);
         wait_for_exit(Exit::Looked, 1, |_| {
             looks.set(looks.get() + 1);
-            looks.get() < 3
+            match looks.get() {
+                1 | 3 => Err(std::io::Error::from_raw_os_error(rustix::io::Errno::MFILE.raw_os_error())),
+                2 => Ok(true),
+                _ => Ok(false),
+            }
         });
-        assert_eq!(looks.get(), 3);
+        assert_eq!(looks.get(), 4);
+    }
+
+    #[test]
+    fn a_missing_process_is_no_locker() {
+        assert!(matches!(locker_identity(u32::MAX), Ok(false)));
+        // Not this test process: a `lock` filter makes its command line one.
+        let mut other = Command::new("sleep").arg("5").stdout(Stdio::null()).spawn().expect("sleep");
+        assert!(matches!(locker_identity(other.id()), Ok(false)));
+        let _ = other.kill();
+        let _ = other.wait();
     }
 }

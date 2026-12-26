@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Locking the screen again while it unlocks is more dependable.
+
 ### Fixed
 
 - **Locking the screen while it unlocks always locks it again.** That now

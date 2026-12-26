@@ -402,6 +402,21 @@ fn wait_for_unlock() {
     }
 }
 
+/// How long, after this shell's locker was refused, the locker that holds
+/// the session instead gets to write its marker: it does so as the
+/// compositor confirms its lock, about when the refusal arrives.
+const WINNER_WAIT: Duration = Duration::from_secs(1);
+
+/// Waits, up to [`WINNER_WAIT`], for the marker of the locker that took the
+/// session when this shell's was refused, so that it is watched instead of
+/// the session counting as unlocked.
+fn wait_for_winner() {
+    let deadline = Instant::now() + WINNER_WAIT;
+    while adopt::marker_holder().is_none() && Instant::now() < deadline {
+        std::thread::sleep(UNLOCK_POLL);
+    }
+}
+
 /// Exit code of a locker that failed while the session stayed locked.
 pub const RELOCK_EXIT: i32 = 70;
 
@@ -1742,15 +1757,17 @@ pub fn lock_now() -> Result<bool, String> {
 /// session locked meanwhile), starts another through `relaunch`. Each kind
 /// of locker gets [`MAX_RESTARTS`] within [`RESTART_WINDOW`]: the full look
 /// first, then, in case something in it is what crashes, the bare one.
-/// Returns when a locker ends without crashing (it unlocked), when the bare
-/// one keeps crashing too, or when none can be started.
-fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind) -> std::io::Result<std::process::Child>) {
+/// Returns when a locker ends without crashing (it unlocked, or was
+/// refused), when the bare one keeps crashing too, or when none can be
+/// started: true when it was refused, as when another locker holds the
+/// session.
+fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind) -> std::io::Result<std::process::Child>) -> bool {
     let mut kind = LockerKind::Full;
     let mut restarts: Vec<Instant> = Vec::new();
     loop {
         let status = child.wait();
         if !status.as_ref().is_ok_and(|s| crashed(*s)) {
-            return;
+            return status.is_ok_and(|s| !s.success());
         }
         restarts.retain(|t| t.elapsed() < RESTART_WINDOW);
         if restarts.len() >= MAX_RESTARTS {
@@ -1766,7 +1783,7 @@ fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind
                          run `mandara msg lock` from a TTY to start a new locker",
                         restarts.len()
                     );
-                    return;
+                    return false;
                 }
             }
         }
@@ -1776,7 +1793,7 @@ fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind
             Ok(next) => child = next,
             Err(err) => {
                 tracing::error!("restarting the lock screen: {err}");
-                return;
+                return false;
             }
         }
     }
@@ -1797,8 +1814,16 @@ fn locker_gone(own: bool) {
             return (false, true);
         }
         grace::clear();
-        // It was refused when another one runs, and the marker is that one's.
-        if adopt::marker_locker().is_none() {
+        // It was refused when another one runs (a `mandara lock` that was
+        // waiting for the unlock, say), and the marker is that one's: the
+        // session is still locked, by that one, watched from now on. A
+        // relock is answered by it.
+        if let Some(pid) = adopt::marker_holder() {
+            if adopt::watch(pid) {
+                set_relock(&mut c, false);
+                return (false, true);
+            }
+        } else {
             let _ = std::fs::remove_file(locked_marker());
         }
         // Its flag stays until the next locker runs (see [`relock_now`]), and
@@ -1899,7 +1924,7 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
     let handoff = Arc::clone(&slot);
     let spawned = std::thread::Builder::new().name("mandara-lock-supervisor".into()).spawn(move || {
         let child = handoff.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(child) = child {
+        let refused = child.is_some_and(|child| {
             supervise(child, |kind| {
                 // It crashed instead of unlocking; the next one has no grace.
                 if let Ok(mut c) = CHILDREN.lock() {
@@ -1907,7 +1932,10 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
                     grace::clear();
                 }
                 locker_command(false, kind).spawn()
-            });
+            })
+        });
+        if refused {
+            wait_for_winner();
         }
         locker_gone(true);
     });
@@ -2430,7 +2458,8 @@ mod tests {
     #[test]
     fn a_locker_that_unlocked_or_was_refused_is_not_restarted() {
         for code in [0, 1] {
-            supervise(ends_with(code).unwrap(), |_| -> std::io::Result<std::process::Child> { unreachable!("restarted after exit code {code}") });
+            let refused = supervise(ends_with(code).unwrap(), |_| -> std::io::Result<std::process::Child> { unreachable!("restarted after exit code {code}") });
+            assert_eq!(refused, code == 1, "exit code {code}");
         }
     }
 
