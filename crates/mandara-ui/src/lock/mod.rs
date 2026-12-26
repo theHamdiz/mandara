@@ -47,6 +47,10 @@ mod adopt {
         None
     }
 
+    pub fn marker_holder() -> Option<u32> {
+        None
+    }
+
     /// Without `/proc` a locker can't be told from another process, so one
     /// that claimed a grace is taken at its word.
     pub fn is_running_locker(_pid: u32) -> bool {
