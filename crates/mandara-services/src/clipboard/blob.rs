@@ -60,17 +60,29 @@ impl Write for Writer {
 /// A private file that no name leads to: in `dir`'s file system, or in
 /// memory when nothing can be written there (a full disk, a read-only home).
 fn nameless(dir: &Path) -> io::Result<File> {
-    use rustix::fs::{MemfdFlags, OFlags, memfd_create};
-    let open = |flags: OFlags, path: &Path| std::fs::OpenOptions::new().read(true).write(true).mode(0o600).custom_flags(flags.bits() as i32).open(path);
-    let unlinked = || {
-        // A file system without nameless files: one whose name goes at once.
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = dir.join(format!(".blob.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        let file = open(OFlags::CREATE | OFlags::EXCL, &path)?;
-        std::fs::remove_file(&path)?;
-        io::Result::Ok(file)
-    };
-    crate::private_fs::create_dir(dir).and_then(|()| open(OFlags::TMPFILE, dir).or_else(|_| unlinked())).or_else(|_| Ok(memfd_create("mandara-clipboard", MemfdFlags::CLOEXEC)?.into()))
+    use rustix::fs::{MemfdFlags, memfd_create};
+    #[cfg(target_os = "linux")]
+    let at_once = || create(rustix::fs::OFlags::TMPFILE, dir);
+    #[cfg(not(target_os = "linux"))]
+    let at_once = || unnamed(dir);
+    crate::private_fs::create_dir(dir)
+        .and_then(|()| at_once().or_else(|_| unnamed(dir)))
+        .or_else(|_| Ok(memfd_create("mandara-clipboard", MemfdFlags::CLOEXEC)?.into()))
+}
+
+/// Without nameless files (FreeBSD, some file systems): one in `dir` whose
+/// name goes at once.
+fn unnamed(dir: &Path) -> io::Result<File> {
+    use rustix::fs::OFlags;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let path = dir.join(format!(".blob.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let file = create(OFlags::CREATE | OFlags::EXCL, &path)?;
+    std::fs::remove_file(&path)?;
+    Ok(file)
+}
+
+fn create(flags: rustix::fs::OFlags, path: &Path) -> io::Result<File> {
+    std::fs::OpenOptions::new().read(true).write(true).mode(0o600).custom_flags(flags.bits() as i32).open(path)
 }
 
 impl Blob {
@@ -115,7 +127,7 @@ impl Blob {
     }
 
     /// Writes the data to `dir/name` for good, private and at once: the file
-    /// itself gets the name where that works, otherwise a copy.
+    /// itself gets the name where that works (Linux), otherwise a copy.
     pub(super) fn keep(&self, dir: &Path, name: &str) -> io::Result<()> {
         use rustix::fs::{AtFlags, CWD, linkat};
         crate::private_fs::create_dir(dir)?;
@@ -168,6 +180,19 @@ mod tests {
         blob.keep(&images, "x.png").unwrap();
         assert_eq!(std::fs::read(images.join("x.png")).unwrap(), bytes);
         assert_eq!(std::fs::read_dir(&images).unwrap().count(), 1, "nothing left behind");
+    }
+
+    /// What FreeBSD uses: the data is kept by copying it.
+    #[test]
+    fn a_blob_whose_name_is_gone_is_kept_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = unnamed(dir.path()).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "no name");
+        file.write_all(b"picture").unwrap();
+        let blob = Blob { file, len: 7 };
+        blob.keep(dir.path(), "kept").unwrap();
+        assert_eq!(std::fs::read(dir.path().join("kept")).unwrap(), b"picture");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing left behind");
     }
 
     #[test]

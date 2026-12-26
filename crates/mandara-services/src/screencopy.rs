@@ -451,16 +451,25 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
 /// Moves a finished frame out of its shared buffer, which gives each part
 /// back as soon as it is read: the frame is never there twice.
 fn take_frame(shared: &std::fs::File, frame: &mut [u8]) -> Result<()> {
-    use rustix::fs::{FallocateFlags, fallocate};
     let mut at = 0;
     for part in frame.chunks_mut(FRAME_PART) {
         std::os::unix::fs::FileExt::read_exact_at(shared, part, at)?;
-        // Only saves memory: a kernel that won't leaves it to the end.
-        let _ = fallocate(shared, FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE, at, part.len() as u64);
+        give_back(shared, at, part.len() as u64);
         at += part.len() as u64;
     }
     Ok(())
 }
+
+/// Frees a part of a shared buffer that has been read. It only saves
+/// memory: where that can't be done, the part goes with the buffer.
+#[cfg(target_os = "linux")]
+fn give_back(shared: &std::fs::File, at: u64, len: u64) {
+    use rustix::fs::{FallocateFlags, fallocate};
+    let _ = fallocate(shared, FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE, at, len);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn give_back(_: &std::fs::File, _: u64, _: u64) {}
 
 /// Bytes [`take_frame`] moves at a time.
 const FRAME_PART: usize = 1 << 20;
