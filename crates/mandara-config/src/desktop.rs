@@ -923,7 +923,7 @@ impl SliderVisualizerRate {
     /// Every rate, in the order Studio offers them.
     pub const ALL: [SliderVisualizerRate; 3] = [SliderVisualizerRate::Display, SliderVisualizerRate::Sixty, SliderVisualizerRate::Thirty];
 
-    /// The time between two frames, at least.
+    /// The time wanted between two frames.
     pub const fn frame(self) -> std::time::Duration {
         std::time::Duration::from_micros(match self {
             SliderVisualizerRate::Display => 0,

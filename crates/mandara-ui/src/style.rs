@@ -233,7 +233,7 @@ pub(crate) fn slider_visualizer_style() -> SliderVisualizerStyle {
     design(&SLIDER_VISUALIZER_STYLE, &SliderVisualizerStyle::ALL)
 }
 
-/// The least time between two of their frames
+/// The time wanted between two of their frames
 /// (`style.slider_visualizer_rate`).
 pub(crate) fn slider_visualizer_frame() -> Duration {
     Duration::from_micros(SLIDER_VISUALIZER_FRAME_US.load(Ordering::Relaxed).into())

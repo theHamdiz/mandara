@@ -148,7 +148,7 @@ enum Source {
 pub struct Live {
     source: Source,
     view: EntityId,
-    /// The time between two of its frames, at least.
+    /// The time between two of its frames, as near as the screen allows.
     pub every: Duration,
 }
 
