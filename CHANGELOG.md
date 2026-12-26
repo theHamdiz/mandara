@@ -23,6 +23,11 @@ sooner.
   when you open them. Today's hadith shows without loading whole books.
 - **The lock screen uses less memory.**
 
+## 0.66.1 — 2026-12-26
+
+Installing themes and plugins and leaving your computer locked are safer, and
+Looks keep their clock and cards apart in Arabic, Persian and Urdu.
+
 ### Fixed
 
 - **Theme, icon and app archives stay in their own folder.** An archive could
