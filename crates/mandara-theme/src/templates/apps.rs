@@ -67,17 +67,24 @@ pub fn foot(p: &MandaraPalette) -> String {
     let bare = |c: Color| c.to_hex_rgb_bare();
     let a = ansi(p);
     let mut s = header(p, "#");
-    s.push_str("[colors]\n");
-    s.push_str(&format!("foreground={}\nbackground={}\n", bare(p.on_surface), bare(p.surface_base)));
-    s.push_str(&format!("selection-foreground={}\nselection-background={}\n", bare(p.on_surface), bare(selection(p))));
-    s.push_str(&format!("urls={}\n", bare(p.tertiary)));
+    s.push_str("# Requires foot 1.26+ ([colors-dark] / [colors-light]).\n");
+    let mut body = String::new();
+    body.push_str(&format!("foreground={}\nbackground={}\n", bare(p.on_surface), bare(p.surface_base)));
+    body.push_str(&format!("selection-foreground={}\nselection-background={}\n", bare(p.on_surface), bare(selection(p))));
+    body.push_str(&format!("urls={}\n", bare(p.tertiary)));
     for (i, c) in a.iter().take(8).enumerate() {
-        s.push_str(&format!("regular{i}={}\n", bare(*c)));
+        body.push_str(&format!("regular{i}={}\n", bare(*c)));
     }
     for (i, c) in a.iter().skip(8).enumerate() {
-        s.push_str(&format!("bright{i}={}\n", bare(*c)));
+        body.push_str(&format!("bright{i}={}\n", bare(*c)));
     }
-    s.push_str(&format!("[cursor]\ncolor={} {}\n", bare(p.on_primary), bare(p.primary)));
+    body.push_str(&format!("cursor={} {}\n", bare(p.on_primary), bare(p.primary)));
+    // Populate both sections so the active theme picks up Mandara colors
+    // regardless of whether foot starts in dark or light mode.
+    s.push_str("[colors-dark]\n");
+    s.push_str(&body);
+    s.push_str("[colors-light]\n");
+    s.push_str(&body);
     s
 }
 
@@ -395,8 +402,9 @@ mod tests {
             let k = kitty(&p);
             assert!(k.contains(&format!("color15 {}", hex(a[15]))) && k.contains(&format!("background {}", hex(p.surface_base))));
             let f = foot(&p);
-            assert_eq!(f.lines().filter(|l| l.starts_with("regular") || l.starts_with("bright")).count(), 16);
-            assert!(f.contains("[colors]") && f.contains("[cursor]"));
+            assert_eq!(f.lines().filter(|l| l.starts_with("regular") || l.starts_with("bright")).count(), 32);
+            assert!(f.contains("[colors-dark]") && f.contains("[colors-light]") && f.contains("\ncursor="));
+            assert!(!f.contains("[colors]\n") && !f.contains("[cursor]\n"));
             let al: toml::Table = toml::from_str(&alacritty(&p)).expect("alacritty TOML parses");
             assert_eq!(al["colors"]["bright"]["white"].as_str(), Some(hex(a[15]).as_str()));
             let wz: toml::Table = toml::from_str(&wezterm(&p)).expect("wezterm TOML parses");
