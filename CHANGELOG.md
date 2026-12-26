@@ -14,6 +14,11 @@ The guides are now a searchable wiki too.
   [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
   pages, grouped by what you want to do and searchable.
 
+### Fixed
+
+- **The numbers are right again.** The wallpaper generator says it has thirteen
+  styles, and the guides count the Looks and language packs correctly.
+
 ## 0.64.0 — 2026-12-25
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are
