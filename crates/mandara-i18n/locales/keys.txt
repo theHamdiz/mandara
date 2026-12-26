@@ -4761,7 +4761,7 @@ Make room, with a clear view
 Make tabs, name them, give them an icon and put any widget on any of them. The open sidebar follows at once.
 Make the current recipe a random one (of one style when given)
 Make the wallpaper first: {command}
-Make your own wallpapers and video loops on this machine: twelve styles, any palette, every detail adjustable, up to 8K. A plugin in the store; turn it on to design here.
+Make your own wallpapers and video loops on this machine: thirteen styles, any palette, every detail adjustable, up to 8K. A plugin in the store; turn it on to design here.
 Makki
 Malayalam
 Malicious
@@ -9693,7 +9693,7 @@ Turning on and off, including automatically
 Turning the launcher on, dimming the screen, the keyboard and how apps start
 Turns while playing
 Twelve
-Twelve looks, each with its own controls. Previews use your palette and seed.
+Thirteen looks, each with its own controls. Previews use your palette and seed.
 Twenty past {hour}
 Twenty to {hour}
 Twenty-five past {hour}

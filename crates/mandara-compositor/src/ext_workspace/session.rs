@@ -322,6 +322,11 @@ impl Session {
                 WindowAction::Fullscreen(_) => bail!("{}", mandara_i18n::t("Not supported by this compositor")),
             }
         } else {
+            // A window that is only listed (dwl as shipped) can't be asked.
+            let listed_only = self.wl.cosmic_manager.is_none() && self.wl.state.windows.contains_key(&key);
+            if listed_only {
+                bail!("{}", mandara_i18n::t("Not supported by this compositor"));
+            }
             let h = self.wl.cosmic_windows.get(&key).ok_or_else(gone)?;
             let m = self.wl.cosmic_manager.as_ref().ok_or_else(|| anyhow!("{}", mandara_i18n::t("Not supported by this compositor")))?;
             match *action {

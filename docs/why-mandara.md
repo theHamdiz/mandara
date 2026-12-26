@@ -18,7 +18,7 @@ process, rendered on the GPU and animated with real spring physics.
 <tr><td><b>Extensible</b></td><td>111 first-party plugins built in; third-party plugins in sandboxed WebAssembly, from a GitHub marketplace or a folder</td></tr>
 <tr><td><b>Compositors</b></td><td>MangoWM (tags), Niri, Hyprland, Umbriel, Sway, River (tags), KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle (tags), scroll and dwl (tags), all first-class, configured non-destructively</td></tr>
 <tr><td><b>Complete</b></td><td>bar, dock, launcher, notifications, sound mixer, lock screen, login manager, wallpaper engine, drag-and-drop app installer and uninstaller, and more</td></tr>
-<tr><td><b>Generative</b></td><td>a built-in <a href="wallpapers.md#wallpaper-generator">wallpaper generator</a>: twelve styles, up to 8K, the smallest lossless files and seamless video loops, all in pure Rust</td></tr>
+<tr><td><b>Generative</b></td><td>a built-in <a href="wallpapers.md#wallpaper-generator">wallpaper generator</a>: thirteen styles, up to 8K, the smallest lossless files and seamless video loops, all in pure Rust</td></tr>
 <tr><td><b>Global</b></td><td>21 interface languages, including right-to-left Arabic, Persian and Urdu</td></tr>
 <tr><td><b>Live</b></td><td>Mandara Studio: 34 pages of settings, every change applied instantly</td></tr>
 <tr><td><b>Agent-ready</b></td><td>almost everything the UI does is a documented CLI command with JSON replies, so scripts and AI agents can drive and inspect the desktop (<a href="agent-ready.md">how</a>)</td></tr>

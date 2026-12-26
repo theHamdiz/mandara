@@ -30,6 +30,8 @@ now a searchable wiki too.
 - Tags and workspaces with windows stand out from empty ones in the bar
   when app icons are off, and on River, which doesn't say which windows are on a
   tag.
+- **The numbers are right again.** The wallpaper generator says it has thirteen
+  styles, and the guides count the Looks and language packs correctly.
 
 ## 0.64.0 — 2026-12-25
 

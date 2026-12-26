@@ -452,7 +452,8 @@ impl State {
             tags: dwl.map_or(tags, crate::dwl::Output::window_tags),
             focused: w.activated,
             floating: dwl.is_some_and(|o| o.floating),
-            fullscreen: w.fullscreen,
+            // The window-control patch doesn't report full screen; dwl does.
+            fullscreen: w.fullscreen || dwl.is_some_and(|o| o.fullscreen),
             minimized: w.minimized,
             geometry: w.geometry.or_else(|| dwl.and_then(|o| o.geometry)),
             ..Default::default()
@@ -927,5 +928,29 @@ mod tests {
         assert!(s.apply(Idle(true)));
         assert!(!s.apply(Idle(true)));
         assert!(s.idle);
+    }
+
+    /// With the window-control patch dwl's list says who is focused and
+    /// where, but not that a window fills its screen.
+    #[test]
+    fn dwl_says_which_window_is_full_screen() {
+        let mut s = State::default();
+        feed(&mut s, [
+            OutputName { output: 10, name: "DP-1".into() },
+            OutputDone,
+            WindowTitle { window: 50, title: "video".into() },
+            WindowAppId { window: 50, app_id: "mpv".into() },
+            WindowState { window: 50, activated: true, minimized: false, maximized: false, fullscreen: false },
+            WindowOutput { window: 50, output: 10, entered: true },
+            WindowDone,
+        ]);
+        let view = |fullscreen| {
+            let on = crate::dwl::Output { app_id: "mpv".into(), title: "video".into(), fullscreen, selected: true, ..Default::default() };
+            crate::dwl::View { outputs: [("DP-1".to_string(), on)].into(), control: true, ..Default::default() }
+        };
+        s.set_dwl(view(false), false);
+        assert!(!s.clients()[0].fullscreen);
+        assert!(s.set_dwl(view(true), false));
+        assert!(s.clients()[0].fullscreen);
     }
 }
