@@ -12274,3 +12274,6 @@
 "Blur strength" = "Intensidade do desfoque"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Usada com um desfoque personalizado; em 0 o seu papel de parede fica nítido"
 "Edit" = "Editar"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} já está instalado de {repository}. Desinstale-o primeiro para instalar o de {other}."

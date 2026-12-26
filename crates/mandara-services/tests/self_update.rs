@@ -730,7 +730,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     // overrides compliance findings, never moderation.
     *policy.0.borrow_mut() = "[[publishers]]\ngithub_id = 7\nlogin = 'previous-login'\nreason = 'fixture ban'".into();
     let before = log.lock().unwrap().len();
-    let blocked = marketplace::install_with_policy(PLUGIN_REPO, &Vetting { check: &pass, force: true }, &|_| {}, &policy).unwrap_err();
+    let blocked = marketplace::install_with_policy(PLUGIN_REPO, &Vetting { check: &pass, force: true }, &|_, _| Ok(()), &|_| {}, &policy).unwrap_err();
     assert!(blocked.to_string().contains("fixture ban"));
     assert!(plugins::apply_with_policy(u, ApplyOptions::default(), &PASS, &|_| {}, &policy).unwrap_err().contains("fixture ban"));
     assert_eq!(std::fs::read(dir.join("plugin.wasm")).unwrap(), old_wasm);
@@ -744,9 +744,9 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(log.lock().unwrap().len(), before, "unblocking refilters cached search results");
     *policy.0.borrow_mut() = "[[plugins]]\nrepository_id = 42\nrepository = 'previous/name'".into();
     assert!(marketplace::search_with_policy("policy-fixture", &policy).unwrap().items.is_empty());
-    assert!(marketplace::install_with_policy(PLUGIN_REPO, &PASS, &|_| {}, &policy).is_err());
+    assert!(marketplace::install_with_policy(PLUGIN_REPO, &PASS, &|_, _| Ok(()), &|_| {}, &policy).is_err());
     *policy.0.borrow_mut() = "[[plugins]]\nrepository = 'mock-author/mandara-demo'\ndeny_install = false".into();
-    marketplace::install_with_policy(PLUGIN_REPO, &PASS, &|_| {}, &policy).unwrap();
+    marketplace::install_with_policy(PLUGIN_REPO, &PASS, &|_, _| Ok(()), &|_| {}, &policy).unwrap();
     check_new(&dir);
     install_plugin();
     policy.0.borrow_mut().clear();

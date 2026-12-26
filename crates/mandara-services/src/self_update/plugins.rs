@@ -209,6 +209,16 @@ fn scratch(id: &str) -> PathBuf {
     mandara_config::paths::cache_dir().join("plugin-update").join(id)
 }
 
+/// Whether the folder `u` replaces still holds the release it was made for.
+fn still_installed(u: &PluginUpdate) -> Result<(), String> {
+    let installed = std::fs::read_to_string(u.dir.join(".source")).map_err(|error| error.to_string())?;
+    let mut installed = installed.lines();
+    if installed.next() != Some(u.repo.as_str()) || installed.next() != Some(u.installed.as_str()) {
+        return Err(t("Plugin releases changed. Check for updates again.").to_string());
+    }
+    Ok(())
+}
+
 /// Swaps the unpacked `root` in for the installed folder, keeping the old
 /// one for rollback.
 fn swap_in(root: &Path, u: &PluginUpdate) -> Result<(), String> {
@@ -216,6 +226,12 @@ fn swap_in(root: &Path, u: &PluginUpdate) -> Result<(), String> {
     std::fs::write(root.join(".source"), format!("{}\n{}\n", u.repo, u.latest)).map_err(io)?;
     let parent = u.dir.parent().map(Path::to_path_buf).unwrap_or_else(marketplace::install_dir);
     let staged = marketplace::staging_dir(&parent, &u.id).map_err(io)?;
+    // Uninstalled, or replaced by another repository's, during the download.
+    let _lock = marketplace::lock_folder(&u.dir)?;
+    still_installed(u)?;
+    if let Err(e) = marketplace::record_publisher(&u.id, &u.repo) {
+        tracing::warn!("recording where plugin {} came from: {e}", u.id);
+    }
     let staging = staged.path();
     std::fs::rename(root, staging).or_else(|_| marketplace::copy_tree(root, staging)).map_err(io)?;
     let backup = rollback_path(&u.id);
@@ -280,11 +296,7 @@ fn apply_current(u: &PluginUpdate, opts: ApplyOptions, vetting: &Vetting, progre
         return Ok(ApplyReport { method: if use_patch { Method::Delta } else { Method::Full }, version: u.latest.clone(), downloaded: u.download_size(opts.full_only).unwrap_or_default(), full_size, fallback: None, dry_run: true, companions: Vec::new(), incomplete: None });
     }
     marketplace::moderation::authorize(&u.repo, source)?;
-    let installed = std::fs::read_to_string(u.dir.join(".source")).map_err(|error| error.to_string())?;
-    let mut installed = installed.lines();
-    if installed.next() != Some(u.repo.as_str()) || installed.next() != Some(u.installed.as_str()) {
-        return Err(t("Plugin releases changed. Check for updates again.").to_string());
-    }
+    still_installed(u)?;
     let current = check_one(&u.repo, &u.dir, &u.installed)?;
     if current.latest != u.latest || !current.available_for(&u.dir, &u.installed) {
         return Err(t("Plugin releases changed. Check for updates again.").to_string());
@@ -367,7 +379,8 @@ fn delta_folder(u: &PluginUpdate, plan: &Plan, scratch: &Path, progress: &dyn Fn
 /// Puts a plugin's previous folder back.
 pub fn rollback(id: &str) -> Result<(), String> {
     let backup = rollback_path(id);
-    if !backup.join("plugin.toml").is_file() {
+    let _lock = marketplace::lock_folder(&marketplace::install_dir().join(id))?;
+    if !can_roll_back(id) {
         return Err(tf("No previous version of {plugin} to roll back to", &[("plugin", &id)]));
     }
     let dest = marketplace::install_dir().join(id);
@@ -375,14 +388,43 @@ pub fn rollback(id: &str) -> Result<(), String> {
     std::fs::rename(&backup, &dest).map_err(|e| e.to_string())
 }
 
-/// Whether a previous version of `id` is kept.
+/// Drops the version of `id` kept for rollback.
+pub(crate) fn forget_rollback(id: &str) -> Result<(), String> {
+    let backup = rollback_path(id);
+    match std::fs::remove_dir_all(&backup) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {e}", backup.display())),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a previous version of `id` is kept, from the repository the
+/// installed one came from: another's would get what this one was given. The
+/// record stands in for a folder that an interrupted update left missing.
 pub fn can_roll_back(id: &str) -> bool {
-    rollback_path(id).join("plugin.toml").is_file()
+    let (backup, installed) = (rollback_path(id), marketplace::install_dir().join(id));
+    let owner = if installed.exists() { marketplace::source_of(&installed) } else { marketplace::publisher(id) };
+    backup.join("plugin.toml").is_file() && marketplace::source_of(&backup) == owner
 }
 
 #[cfg(test)]
 mod release_tests {
     use super::*;
+
+    /// An update that took its time never replaces what was installed in the
+    /// same folder meanwhile.
+    #[test]
+    fn a_late_update_leaves_another_repositorys_plugin_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("plugins/notes");
+        let release = dir.path().join("release");
+        for folder in [&installed, &release] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(installed.join(".source"), "mallory/notes\nv1\n").unwrap();
+        let update = PluginUpdate { id: "notes".into(), repo: "alice/notes".into(), dir: installed.clone(), installed: "v1".into(), latest: "v2".into(), ..Default::default() };
+        assert!(swap_in(&release, &update).is_err());
+        assert_eq!(std::fs::read_to_string(installed.join(".source")).unwrap(), "mallory/notes\nv1\n");
+    }
 
     #[test]
     fn update_actions_require_a_newer_release_and_an_applicable_download() {

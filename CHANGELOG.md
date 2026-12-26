@@ -25,10 +25,27 @@ sooner.
 
 ### Fixed
 
+- **Theme, icon and app archives stay in their own folder.** An archive could
+  chain links to write files elsewhere in your home. Mandara now refuses to unpack
+  anything through a link. Thanks to @venator.
+- **Plugins, pictures and archives keep to their limits.** A plugin's 64 MiB now
+  cover all its WebAssembly memories together, an icon or cover can't make Mandara
+  read other files or wait forever, and a small archive or compressed SVG can't
+  unpack into all of your memory. Thanks to @venator.
+- **A plugin can't take over another one's permissions.** A plugin id now belongs
+  to the repository it was installed from. One from elsewhere with the same id is
+  refused while the first is installed, and after you uninstall it starts without
+  the first one's permissions, settings or data, which are kept aside. Thanks to
+  @venator.
+- **The lock grace period ends when the computer sleeps.** With a grace period
+  set, a laptop that slept right after locking itself could wake up and unlock
+  without the password. Sleep, or locking the screen yourself, now ends it, even
+  in the moment it is unlocking. Thanks to @venator.
 - **In Arabic, Persian and Urdu, a Look's calendar no longer covers its
   clock.** The clock, monitor and calligraphy now move to the other side
   together with the cards, in Looks you save or share as well. Anything you
   moved yourself stays where you put it.
+- **The desktop's system monitor** keeps its bars clear of Arabic letters.
 - **Long messages on the Material login stay on their card.**
 
 ## 0.66.0 — 2026-12-26

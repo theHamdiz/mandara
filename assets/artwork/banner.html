@@ -16,12 +16,11 @@
   html, body { margin: 0; background: transparent; }
   body { width: 1280px; height: 400px; }
   .wrap { position: relative; width: 1280px; height: 400px; }
-  /* A soft bloom of the phoenix's own colours: translucent, so it sits on any page. */
-  .bloom {
-    position: absolute; left: 150px; top: 10px; width: 420px; height: 380px; border-radius: 50%;
-    background: radial-gradient(closest-side, rgba(139,92,246,.30), rgba(34,211,238,.10) 60%, transparent);
-    filter: blur(18px);
-  }
+  /* A card of its own, so the words keep their contrast on any page, whichever version it shows. */
+  .card { position: absolute; inset: 0; border-radius: 28px; overflow: hidden; }
+  .card::after { content: ""; position: absolute; inset: 0; border-radius: 28px; }
+  /* A soft bloom of the phoenix's own colours. */
+  .bloom { position: absolute; left: 60px; top: -90px; width: 580px; height: 580px; }
   .phoenix { position: absolute; left: 170px; top: 20px; width: 360px; height: 360px; }
   .text { position: absolute; left: 580px; top: 50%; transform: translateY(-50%); }
   h1 { margin: 0; font: 600 124px/0.92 Alexandria, sans-serif; letter-spacing: -0.035em; }
@@ -41,14 +40,28 @@
   html[data-theme="light"] .tag b { color: #060918; font-weight: 600; }
   html[data-theme="light"] .meta { color: #065F46; }
   html[data-theme="light"] .meta i { color: #5B21B6; }
-  html[data-theme="light"] .bloom {
-    opacity: 0.72;
-    background: radial-gradient(closest-side, rgba(124,58,237,.16), rgba(14,116,144,.06) 60%, transparent);
+  html[data-theme="dark"] .card {
+    background:
+      radial-gradient(900px 420px at 88% 118%, rgba(34,211,238,.20), transparent 70%),
+      radial-gradient(760px 420px at 60% -30%, rgba(139,92,246,.30), transparent 70%),
+      linear-gradient(115deg, #141A3C, #0F1531 55%, #0E1A38);
   }
+  html[data-theme="dark"] .card::after { box-shadow: inset 0 0 0 1.5px rgba(196,181,253,.24), inset 0 1.5px 0 rgba(255,255,255,.16); }
+  html[data-theme="dark"] .bloom { background: radial-gradient(closest-side, rgba(196,190,255,.34), rgba(125,150,240,.16) 52%, transparent); }
+  html[data-theme="dark"] .phoenix { filter: brightness(1.16) saturate(1.06); }
+
+  html[data-theme="light"] .card {
+    background:
+      radial-gradient(900px 420px at 88% 118%, rgba(34,211,238,.20), transparent 70%),
+      radial-gradient(760px 420px at 60% -30%, rgba(139,92,246,.14), transparent 70%),
+      linear-gradient(115deg, #F7F5FF, #FBFCFF 55%, #F0F9FC);
+  }
+  html[data-theme="light"] .card::after { box-shadow: inset 0 0 0 1.5px rgba(76,29,149,.14); }
+  html[data-theme="light"] .bloom { background: radial-gradient(closest-side, rgba(255,255,255,.95), rgba(255,255,255,.5) 55%, transparent); }
 </style></head>
 <body>
 <div class="wrap">
-  <div class="bloom"></div>
+  <div class="card"><div class="bloom"></div></div>
   <img class="phoenix" src="../brand/mandara-1024.png" alt="">
   <div class="text">
     <h1>Mandara</h1>

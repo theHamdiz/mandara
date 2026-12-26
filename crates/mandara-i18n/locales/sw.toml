@@ -12275,3 +12275,6 @@
 "Blur strength" = "Nguvu ya ukungu"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Hutumika na ukungu maalum; kwenye 0 pazia lako hubaki wazi"
 "Edit" = "Hariri"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} tayari imesakinishwa kutoka {repository}. Iondoe kwanza ili kusakinisha ile ya {other}."

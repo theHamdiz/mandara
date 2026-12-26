@@ -332,12 +332,28 @@ fn led(d: f32, color: Hsla) -> gpui::Div {
     div().flex_none().size(px(d)).rounded(px(d * 0.2)).bg(color).shadow(vec![glow(color.opacity(0.55), d * 1.6, 0.0)])
 }
 
+/// The most of a login message shown at once; the rest scrolls.
+const MESSAGE_MAX_H: f32 = 72.0;
+
+/// A login message beside its light or icon. It wraps rather than cut off,
+/// in either direction whatever the interface's own; a longer one than
+/// [`MESSAGE_MAX_H`] scrolls (what the system says can be any length, and
+/// the password field must stay on the screen).
+pub(super) fn status_message(f: &Frame, k: f32, text: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id("login-message")
+        .flex_1()
+        .min_w(px(0.0))
+        .max_h(px(MESSAGE_MAX_H * k))
+        .overflow_y_scroll()
+        .when(f.rtl, |el| el.text_right())
+        .child(mandara_ui::bidi::paragraph(text))
+}
+
 /// The status line under the terminal and recessed fields: a small light
 /// (coral for errors, amber for Caps Lock, the accent otherwise) and the
 /// message, from the field's start edge.
 pub(super) fn led_status(f: &Frame, k: f32, width: f32, status: Option<(Option<&'static str>, String, Hsla)>, error: bool, p: &MandaraPalette) -> AnyElement {
-    // The message wraps rather than cut off (the demo's hint is long);
-    // right-to-left text is cut instead, as wrapping it can strand a letter.
     div()
         .mt(px(STATUS_TOP * k))
         .min_h(px(STATUS_H * k))
@@ -355,7 +371,7 @@ pub(super) fn led_status(f: &Frame, k: f32, width: f32, status: Option<(Option<&
             } else {
                 lit(p.primary).hsla()
             };
-            el.child(div().h(px(STATUS_H * k * 0.8)).flex().items_center().child(led(LED * k, light))).child(div().flex_1().min_w(px(0.0)).line_height(px(STATUS_H * k * 0.8)).when(f.rtl, |el| el.truncate()).text_color(color).child(text))
+            el.child(div().h(px(STATUS_H * k * 0.8)).flex().items_center().child(led(LED * k, light))).child(status_message(f, k, text).line_height(px(STATUS_H * k * 0.8)).text_color(color))
         })
         .into_any_element()
 }

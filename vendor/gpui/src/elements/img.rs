@@ -631,6 +631,30 @@ impl Asset for ImageDecoder {
     }
 }
 
+// Mandara patch 26: image paths come from other programs (tray items, desktop
+// entries), so only a regular file of a bounded size is read: a device never
+// ends and a pipe waits for whoever writes to it.
+pub(crate) fn read_image_file(path: &Path) -> io::Result<Vec<u8>> {
+    use io::Read as _;
+    const MAX_IMAGE_FILE_BYTES: u64 = 256 << 20;
+
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK | libc::O_NOCTTY);
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut bytes = Vec::with_capacity(metadata.len().min(MAX_IMAGE_FILE_BYTES + 1) as usize);
+    file.take(MAX_IMAGE_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_IMAGE_FILE_BYTES {
+        return Err(io::Error::other("the image file is too large"));
+    }
+    Ok(bytes)
+}
+
 /// An image loader for the GPUI asset system
 #[derive(Clone)]
 pub enum ImageAssetLoader {}
@@ -650,7 +674,8 @@ impl Asset for ImageAssetLoader {
         let asset_source = cx.asset_source().clone();
         async move {
             let bytes = match source.clone() {
-                Resource::Path(uri) => fs::read(uri.as_ref())?,
+                // Mandara patch 26: see `read_image_file`.
+                Resource::Path(uri) => read_image_file(uri.as_ref())?,
                 Resource::Uri(uri) => {
                     use anyhow::Context as _;
                     use futures::AsyncReadExt as _;

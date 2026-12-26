@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/mandara-banner-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="assets/brand/mandara-banner-light.webp"/>
-    <img src="assets/brand/mandara-banner-light.webp" alt="Mandara: the phoenix rising from a Mediterranean wave beside the wordmark. A beautiful, fast desktop shell for Wayland, tuned for responsive frames." width="100%"/>
+    <img src="assets/brand/mandara-banner-dark.webp" alt="Mandara: the phoenix rising from a Mediterranean wave beside the wordmark. A beautiful, fast desktop shell for Wayland, tuned for responsive frames." width="100%"/>
   </picture>
 </p>
 
@@ -165,7 +165,7 @@ and tick off tasks where they sit.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/looks-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/looks-light.webp"/>
-    <img src="docs/screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
+    <img src="docs/screenshots/looks-dark.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
   <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Twenty ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>

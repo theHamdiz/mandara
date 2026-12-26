@@ -628,6 +628,22 @@ view is replayed from. The scene is then presented like any other.
 
 Tests: `window::live::tests`.
 
+## 26. Pictures from other programs stay bounded (`svg_renderer.rs`, `elements/img.rs`, `elements/svg.rs`, `Cargo.toml`)
+
+`usvg`'s default options resolve an `<image>` whose `href` is a path by
+reading that file, whole, before looking at what it is. Mandara draws SVGs
+other programs choose (a notification's `image-path`, tray items, app icons),
+so a small SVG could make the shell read any file, or a device that never
+ends. The renderer's options now resolve only `data:` images. A compressed
+SVG unpacks to at most 32 MiB (`parse_bounded`, with `flate2`, which `usvg`
+already brings), and one inside `data:` is skipped. `mandara-ui`'s
+`icon_raster::tests::icons_never_read_other_files` and
+`compressed_svgs_stay_bounded` cover it.
+
+The path itself can also name anything, so `img()` and `svg()` read it with
+`read_image_file`: only a regular file, opened without waiting, of at most
+256 MiB.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

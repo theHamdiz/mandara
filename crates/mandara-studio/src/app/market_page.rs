@@ -16,7 +16,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
-use mandara_services::marketplace::{self, Class, Finding, Flag, InstallError, Listing, Vetting};
+use mandara_services::marketplace::{self, Before, Class, Finding, Flag, InstallError, Listing, Vetting};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
@@ -325,11 +325,18 @@ impl StudioView {
         let r = repo.clone();
         let check = vetting_check(cx);
         let (progress_tx, progress_rx) = async_channel::bounded(1);
+        let (take_back_tx, take_back_rx) = async_channel::bounded::<Handover>(1);
         let task = cx.background_executor().spawn(async move {
           mandara_services::runtime::unblock(move || {
             let result = if install {
                 let s = step.clone();
-                marketplace::install(&r, &Vetting { check: &check, force }, &move |msg| {
+                let take_back = |id: &str, before| {
+                    let (reply, saved) = async_channel::bounded(1);
+                    let closing = || t("Cancelled").to_string();
+                    take_back_tx.send_blocking(Handover { id: id.to_string(), before, reply }).map_err(|_| closing())?;
+                    saved.recv_blocking().map_err(|_| closing())?
+                };
+                marketplace::install(&r, &Vetting { check: &check, force }, &take_back, &move |msg| {
                     *s.lock().unwrap_or_else(|e| e.into_inner()) = msg.to_string();
                     let _ = progress_tx.try_send(());
                 }).map(|(id, tag)| (id, Some(tag)))
@@ -344,6 +351,11 @@ impl StudioView {
                 if this.update(cx, |this, cx| {
                     if this.section == crate::registry::Section::Plugins { cx.notify(); }
                 }).is_err() { break; }
+            }
+        }).detach();
+        cx.spawn(async move |_, cx| {
+            while let Ok(Handover { id, before, reply }) = take_back_rx.recv().await {
+                let _ = reply.send(take_back(id, before, cx).await).await;
             }
         }).detach();
         cx.spawn(async move |this, cx| {
@@ -733,6 +745,52 @@ impl StudioView {
     }
 }
 
+/// An install waiting until what an earlier plugin called `id` was given is
+/// taken back and saved (see [`marketplace::TakeBack`]).
+struct Handover {
+    id: String,
+    before: Before,
+    reply: async_channel::Sender<Result<(), String>>,
+}
+
+/// Takes back what the config gives the earlier plugin called `id`, keeping a
+/// copy of its settings. Done once that is on disk: also when there is nothing
+/// left to take, as an earlier try may have failed to save it.
+async fn take_back(id: String, before: Before, cx: &mut gpui::AsyncApp) -> Result<(), String> {
+    let mut plugins = cx.update(|cx| {
+        let store = mandara_ui::state::config(cx).read(cx);
+        // Then these are the defaults, and what the plugin was given is unknown.
+        store.load_error().map_or_else(|| Ok(store.get().plugins.clone()), |error| Err(error.to_string()))
+    })?;
+    if let Some(Some(settings)) = take_from(&mut plugins, &id, before) {
+        let id = id.clone();
+        cx.background_executor().spawn(async move { marketplace::keep_settings(&id, &settings) }).await?;
+    }
+    cx.update(|cx| {
+        update_config(cx, |c| {
+            take_from(&mut c.plugins, &id, before);
+        });
+        mandara_ui::state::save_now(cx)
+    })
+    .await
+}
+
+/// Removes what `plugins` gives the earlier plugin called `id`: permissions,
+/// others' permission to call it, and settings. Settings alone stay when
+/// nothing says there was an earlier plugin, as they may have been written
+/// ahead of a first install. `None` when there was nothing to remove, else
+/// the removed settings.
+fn take_from(plugins: &mut mandara_config::PluginsConfig, id: &str, before: Before) -> Option<Option<toml::Table>> {
+    let granted = plugins.grants.remove(id).is_some();
+    let call = format!("plugins.call:{id}");
+    let callers: Vec<String> = plugins.grants.iter().filter(|(_, grant)| grant.capabilities.contains(&call)).map(|(caller, _)| caller.clone()).collect();
+    for caller in &callers {
+        plugins.set_granted(caller, &call, false);
+    }
+    let settings = (granted || before == Before::Other).then(|| plugins.settings.remove(id)).flatten();
+    (granted || !callers.is_empty() || settings.is_some()).then_some(settings)
+}
+
 /// Hot-loads the change in Studio's own list and in the running shell (the
 /// shell's folder watcher would catch it too; this makes it immediate).
 pub(super) fn reload_plugins(cx: &mut gpui::App) {
@@ -749,6 +807,29 @@ pub(super) fn reload_plugins(cx: &mut gpui::App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_publisher_starts_without_the_old_ones_permissions() {
+        let mut given = mandara_config::PluginsConfig::default();
+        given.set_granted("notes", "clipboard.read", true);
+        given.set_granted("caller", "clipboard.read", true);
+        given.set_granted("caller", "plugins.call:notes", true);
+        let settings = toml::Table::from_iter([("token".to_string(), "secret".into())]);
+        given.settings.insert("notes".into(), settings.clone());
+        for before in [Before::Other, Before::Unknown] {
+            let mut plugins = given.clone();
+            assert_eq!(take_from(&mut plugins, "notes", before), Some(Some(settings.clone())), "{before:?}");
+            assert!(plugins.granted("notes").is_empty() && !plugins.settings.contains_key("notes"));
+            assert_eq!(plugins.granted("caller"), ["clipboard.read"]);
+            assert_eq!(take_from(&mut plugins, "notes", before), None, "nothing left to save");
+        }
+        // Settings written ahead of a first install stay; another plugin's don't.
+        given.grants.clear();
+        let mut plugins = given.clone();
+        assert_eq!(take_from(&mut plugins, "notes", Before::Unknown), None);
+        assert!(plugins.settings.contains_key("notes"));
+        assert_eq!(take_from(&mut plugins, "notes", Before::Other), Some(Some(settings)));
+    }
 
     #[test]
     fn update_offers_match_the_current_installed_folder_and_release() {

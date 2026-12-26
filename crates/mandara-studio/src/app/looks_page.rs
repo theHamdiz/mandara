@@ -559,8 +559,14 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
     } else {
         THUMB_INSET_PX
     };
+    // The desktop's widgets and cards change sides where the language reads
+    // from right to left; bars and rails don't.
+    let rtl = cfg.general.locale.is_rtl();
+    let start = |el: gpui::Div| if rtl { el.right(px(THUMB_INSET_PX)) } else { el.left(px(left0)) };
+    let end_inset = if rtl { left0 } else { THUMB_INSET_PX };
     // The clock.
     if let Some((face, anchor)) = look.clock {
+        let anchor = if rtl { anchor.mirrored() } else { anchor };
         let text: SharedString = match face {
             ClockFace::Stacked => "12\n45".into(),
             ClockFace::Arabic if mandara_i18n::language().is_rtl() => "١٢:٤٥".into(),
@@ -596,9 +602,7 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
     }
     if look.monitor.is_some() {
         root = root.child(
-            div()
-                .absolute()
-                .left(px(left0))
+            start(div().absolute())
                 .top(px(THUMB_H_PX / 2.0))
                 .row()
                 .flex_col()
@@ -617,7 +621,7 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
             img(image)
                 .absolute()
                 .top_0()
-                .right(px(THUMB_INSET_PX))
+                .map(|el| if rtl { el.left(px(end_inset)) } else { el.right(px(end_inset)) })
                 .w(px(THUMB_DECOR_STRIP_W_PX))
                 .h(px(THUMB_H_PX))
                 .object_fit(gpui::ObjectFit::Fill),
@@ -625,9 +629,7 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
     }
     if look.now_playing.is_some() {
         root = root.child(
-            div()
-                .absolute()
-                .left(px(left0))
+            start(div().absolute())
                 .bottom(px(THUMB_INSET_PX))
                 .w(px(THUMB_CARD.0))
                 .h(px(THUMB_CARD.1))
@@ -648,7 +650,7 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
         root = root.child(
             div()
                 .absolute()
-                .right(px(THUMB_INSET_PX))
+                .map(|el| if rtl { el.left(px(end_inset)) } else { el.right(px(end_inset)) })
                 .top(px(THUMB_INSET_PX * 2.0))
                 .size(px(THUMB_CALENDAR_PX))
                 .rounded(px(RADIUS_6_PX))
@@ -692,9 +694,7 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
                 ),
         ),
         LookVisualizer::Framed => root.child(
-            div()
-                .absolute()
-                .left(px(left0))
+            start(div().absolute())
                 .bottom(px(THUMB_INSET_PX))
                 .w(px(THUMB_BOX.0))
                 .h(px(THUMB_BOX.1))

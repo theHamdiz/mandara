@@ -297,7 +297,8 @@ displays at negative layout coordinates.
   media holds back screens-off and sleep but never the lock; screens go dark sooner on the lock screen; your own commands run
   after N idle seconds with a resume command. Lock before sleeping (a logind
   delay inhibitor waits until the lock is really up), on lid close, at
-  login, with an optional grace period after automatic locks. Sleep can be
+  login, with an optional grace period after automatic locks (it ends when the
+  computer sleeps or something locks the screen outright). Sleep can be
   suspend, hibernate, suspend-then-hibernate or hybrid.
 - **Power menu editor**: pick and order the entries (lock, log out, sleep,
   hibernate, restart, shut down, soft restart, firmware setup, any

@@ -2112,8 +2112,7 @@ pub fn save_current_look(
     if let Some(name) = name {
         look.name = name.trim().chars().take(ul::MAX_NAME_CHARS).collect();
     }
-    let ids: Vec<String> = existing.iter().map(|l| l.id.clone()).collect();
-    look.id = ul::unique_id(&look.name, &ids);
+    look.id = ul::unique_id(&look.name, &ul::taken_ids());
     ul::save(&look)?;
     Ok(look)
 }

@@ -24,7 +24,7 @@ pub fn extract_file(tar_gz: impl Read, wanted: &str, max: u64) -> io::Result<Opt
         if !entry.header().entry_type().is_file() || !entry_matches(&entry.path()?, wanted) {
             continue;
         }
-        if entry.header().size()? > max {
+        if entry.size() > max {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{wanted} in the archive is larger than {max} bytes")));
         }
         let mut out = Vec::new();

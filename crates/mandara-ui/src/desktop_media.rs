@@ -174,13 +174,16 @@ fn state_lyrics(cx: &mut App) -> &mut (Option<String>, Vec<(i64, String)>, bool)
     &mut cx.global_mut::<LyricsCache>().0
 }
 
+/// The largest picture file read: a cover, an avatar or someone's own photo.
+const MAX_PICTURE_BYTES: u64 = 256 << 20;
+
 /// Decodes `path` so its shorter side is at least `edge` px (its longer
 /// side at most [`MAX_EDGE_PX`]).
 fn decode(path: &Path, edge: u32) -> Result<tiny_skia::Pixmap, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = mandara_theme::file::read_regular(path, MAX_PICTURE_BYTES).map_err(|e| e.to_string())?;
     let svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
     if svg {
-        let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).map_err(|e| e.to_string())?;
+        let tree = crate::icon_raster::svg_tree(&bytes).map_err(|e| e.to_string())?;
         let size = tree.size();
         let k = edge as f32 / size.width().min(size.height()).max(1.0);
         let (w, h) = (((size.width() * k).round() as u32).clamp(1, MAX_EDGE_PX), ((size.height() * k).round() as u32).clamp(1, MAX_EDGE_PX));

@@ -12377,3 +12377,6 @@
 "Blur strength" = "Kekuatan buram"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Dipakai dengan buram khusus; pada 0 wallpaper Anda tetap tajam"
 "Edit" = "Edit"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} sudah terpasang dari {repository}. Copot dulu untuk memasang yang dari {other}."

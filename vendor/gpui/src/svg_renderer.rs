@@ -6,7 +6,9 @@ use image::Frame;
 use resvg::tiny_skia::Pixmap;
 use smallvec::SmallVec;
 use std::{
+    borrow::Cow,
     hash::Hash,
+    io::Read as _,
     sync::{Arc, LazyLock, OnceLock},
 };
 
@@ -173,10 +175,25 @@ impl SvgRenderer {
                 default_fallback_selection(ch, fonts, db)
             },
         );
+        let embedded_image = usvg::ImageHrefResolver::default_data_resolver();
         let options = usvg::Options {
             font_resolver: usvg::FontResolver {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,
+            },
+            // Mandara patch 26: an SVG never loads another file. Icons come from
+            // other programs (a notification's `image-path`, tray items, app
+            // icons), and usvg would read whatever path they name, whole.
+            // `data:` images still draw.
+            resources_dir: None,
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: Box::new(move |mime, data, options| {
+                    if data.starts_with(GZIP_MAGIC) {
+                        return None;
+                    }
+                    embedded_image(mime, data, options)
+                }),
+                resolve_string: Box::new(|_, _| None),
             },
             ..Default::default()
         };
@@ -188,7 +205,7 @@ impl SvgRenderer {
 
     /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
     pub fn parse_svg(&self, bytes: &[u8]) -> Result<ParsedSvg, usvg::Error> {
-        usvg::Tree::from_data(bytes, &self.usvg_options).map(ParsedSvg)
+        parse_bounded(bytes, &self.usvg_options).map(ParsedSvg)
     }
 
     /// Rasterizes a previously parsed SVG into an image buffer.
@@ -262,9 +279,31 @@ impl SvgRenderer {
     }
 
     fn render_pixmap(&self, bytes: &[u8], size: SvgSize) -> Result<Pixmap, usvg::Error> {
-        let tree = usvg::Tree::from_data(bytes, &self.usvg_options)?;
+        let tree = parse_bounded(bytes, &self.usvg_options)?;
         rasterize_tree(&tree, size)
     }
+}
+
+// Mandara patch 26: usvg unpacks a compressed SVG of any size, so a small file
+// could take all memory.
+const GZIP_MAGIC: &[u8] = &[0x1f, 0x8b];
+const MAX_UNPACKED_SVG_BYTES: u64 = 32 << 20;
+
+fn parse_bounded(bytes: &[u8], options: &usvg::Options) -> Result<usvg::Tree, usvg::Error> {
+    let mut text = Cow::Borrowed(bytes);
+    if bytes.starts_with(GZIP_MAGIC) {
+        let mut unpacked = Vec::new();
+        flate2::read::GzDecoder::new(bytes)
+            .take(MAX_UNPACKED_SVG_BYTES + 1)
+            .read_to_end(&mut unpacked)
+            .map_err(|_| usvg::Error::MalformedGZip)?;
+        if unpacked.len() as u64 > MAX_UNPACKED_SVG_BYTES {
+            return Err(usvg::Error::MalformedGZip);
+        }
+        text = Cow::Owned(unpacked);
+    }
+    let text = std::str::from_utf8(&text).map_err(|_| usvg::Error::NotAnUtf8Str)?;
+    usvg::Tree::from_str(text, options)
 }
 
 fn rasterize_tree(tree: &usvg::Tree, size: SvgSize) -> Result<Pixmap, usvg::Error> {

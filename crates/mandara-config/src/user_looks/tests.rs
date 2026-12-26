@@ -546,3 +546,38 @@ fn a_look_saved_now_keeps_the_spring_you_gave_it() {
     let plain = delta_over(parent, &parent.apply(&ShellConfig::default(), LookOptions::default()));
     assert!(!plain.settings.contains_key("motion"));
 }
+
+/// A Look from before places were turned keeps the side it was arranged on,
+/// however often and in whichever language it is read again.
+#[test]
+fn an_older_look_is_read_the_same_after_a_change_of_language() {
+    use mandara_i18n::{Lang, with_language};
+    let dir = tempfile::tempdir().unwrap();
+    let parent = looks::find("corniche-dusk").unwrap();
+    let mut cfg = parent.apply(&ShellConfig::default(), LookOptions::default());
+    cfg.desktop.widgets.items[0].place.y += 0.1;
+    let mut old = UserLook::child(parent, delta_over(parent, &cfg), &[], "2026-12-01");
+    old.format = 2;
+    let path = save_in(dir.path(), &old).unwrap();
+    let kept = std::fs::read(&path).unwrap();
+    let read = |lang| with_language(Some(lang), || find_in(dir.path(), &old.id).unwrap());
+    let first = read(Lang::Ar);
+    assert_ne!(first.widgets, old.widgets, "arranged from right to left");
+    assert_eq!(read(Lang::En), first);
+    assert_eq!(with_language(Some(Lang::En), || list_in(dir.path())), vec![first]);
+    assert_eq!(std::fs::read(&path).unwrap(), kept, "an older version still reads the file");
+}
+
+/// A Look file this version can't read is still somebody's Look.
+#[test]
+fn a_new_look_never_replaces_one_that_cannot_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = builtin_file(&looks::LOOKS[0], "2026-12-01").to_text().unwrap();
+    let first = import_in(dir.path(), &text).unwrap();
+    let path = dir.path().join(format!("{}.toml", first.id));
+    std::fs::write(&path, "format = 99\n").unwrap();
+    assert!(list_in(dir.path()).is_empty());
+    let second = import_in(dir.path(), &text).unwrap();
+    assert_ne!(second.id, first.id);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "format = 99\n");
+}

@@ -309,3 +309,34 @@ fn walk_bytes(dir: &Path) -> u64 {
 fn walk_count(dir: &Path) -> usize {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { walk_count(&e.path()) } else { 1 }).sum()
 }
+
+/// The theme moves out of the unpacked archive, so a link that leaves it on
+/// the way to one of its own sounds would lead somewhere else afterwards.
+#[test]
+fn links_through_the_rest_of_the_archive_become_copies() {
+    let root = tempfile::tempdir().unwrap();
+    let env = Env::under(&root.path().join("share"));
+    std::fs::write(root.path().join("decoy"), "private").unwrap();
+    let files: &[(&str, &[u8], u32)] = &[("1/2/3/T/index.theme", b"[Sound Theme]\nName=T\nDirectories=stereo\n", 0o644), ("1/2/3/T/stereo/bell.oga", OGG, 0o644)];
+    let archive = write(root.path(), "t.tar.gz", tar_gz(files, &[("decoy", "1/2/3/T/stereo/bell.oga"), ("1/2/3/T/stereo/message.oga", "../../../../../decoy")]));
+    let sound = import(&archive, &env, &|_| {}, &NO_CANCEL).unwrap().dir.join("stereo/message.oga");
+    assert!(!sound.is_symlink());
+    assert_eq!(std::fs::read(sound).unwrap(), OGG);
+}
+
+/// `dl/../bell.oga`, where `dl` is itself a link, is `sub/bell.oga` on disk
+/// but `bell.oga` by its spelling: the installed theme plays the first.
+#[test]
+fn a_link_through_another_link_keeps_its_sound() {
+    let root = tempfile::tempdir().unwrap();
+    let env = Env::under(&root.path().join("share"));
+    let stereo = root.path().join("T/stereo");
+    std::fs::create_dir_all(stereo.join("sub/deep")).unwrap();
+    std::fs::write(root.path().join("T/index.theme"), "[Sound Theme]\nName=T\nDirectories=stereo\n").unwrap();
+    std::fs::write(stereo.join("bell.oga"), b"OggS\0\x02another-sound").unwrap();
+    std::fs::write(stereo.join("sub/bell.oga"), OGG).unwrap();
+    std::os::unix::fs::symlink("sub/deep", stereo.join("dl")).unwrap();
+    std::os::unix::fs::symlink("dl/../bell.oga", stereo.join("message.oga")).unwrap();
+    let sound = import(&root.path().join("T"), &env, &|_| {}, &NO_CANCEL).unwrap().dir.join("stereo/message.oga");
+    assert_eq!(std::fs::read(sound).unwrap(), OGG);
+}

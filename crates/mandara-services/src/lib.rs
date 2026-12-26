@@ -22,6 +22,7 @@ pub mod backlight;
 pub mod backups;
 pub mod bluetooth;
 pub mod boot;
+pub mod bounded_tar;
 pub mod breaks;
 pub mod bt_agent;
 pub mod calendar;

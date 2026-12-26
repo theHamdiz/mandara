@@ -12647,3 +12647,6 @@
 "Blur strength" = "Сила размытия"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Действует при своём размытии; при 0 обои остаются чёткими"
 "Edit" = "Изменить"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} уже установлен из {repository}. Сначала удалите его, чтобы установить вариант из {other}."

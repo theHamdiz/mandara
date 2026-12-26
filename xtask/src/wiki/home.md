@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/mandara-banner-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="../assets/brand/mandara-banner-light.webp"/>
-    <img src="../assets/brand/mandara-banner-light.webp" alt="Mandara: a beautiful, fast desktop shell for Wayland" width="100%"/>
+    <img src="../assets/brand/mandara-banner-dark.webp" alt="Mandara: a beautiful, fast desktop shell for Wayland" width="100%"/>
   </picture>
 </p>
 

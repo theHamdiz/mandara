@@ -12275,3 +12275,6 @@
 "Blur strength" = "Cường độ mờ"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Dùng với độ mờ tùy chỉnh; ở mức 0 hình nền của bạn vẫn sắc nét"
 "Edit" = "Sửa"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} đã được cài từ {repository}. Hãy gỡ cài đặt trước để cài bản từ {other}."

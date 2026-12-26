@@ -929,7 +929,8 @@ pub fn monitor(w: &MonitorWidget, lines: &[MonitorLine], k: f32, rtl: bool, m: &
         y += line_h;
         if let Some(f) = l.bar {
             let bh = px(BAR_H);
-            let by = y + px(BAR_GAP) - px(ROW_GAP) / 2.0;
+            // Arabic letters reach further below the line: the bar keeps clear of them.
+            let by = y + px(BAR_GAP) - if rtl { 0.0 } else { px(ROW_GAP) / 2.0 };
             marks.push(Mark::new(MarkKind::Rect { x: 0.0, y: by, w: width, h: bh, radius: bh / 2.0, width: 0.0 }, InkRole::Fg).dim(TRACK_ALPHA).live());
             let fw = width * f.clamp(0.0, 1.0);
             if fw > 0.0 {
@@ -1754,6 +1755,23 @@ pub(crate) mod tests {
         let value = a.marks.iter().find(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "4%")).unwrap();
         assert!(value.live && (value.bounds().2 - w.width).abs() < 1e-3, "right-aligned value");
         assert_eq!(a.marks.iter().filter(|m| matches!(m.kind, MarkKind::Graph { .. })).count(), 2);
+    }
+
+    /// Right to left the bar sits lower, clear of Arabic letters' tails, in
+    /// a widget of the same size.
+    #[test]
+    fn a_monitor_bar_keeps_clear_of_arabic_letters() {
+        let w = MonitorWidget::default();
+        let lines = [MonitorLine { label: "القرص".into(), value: "1 / 2 TB".into(), bar: Some(0.5), ..Default::default() }];
+        let of = |rtl| monitor(&w, &lines, 1.0, rtl, &mut Fixed);
+        let gap = |c: &Composition| {
+            let label = c.marks.iter().find(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "القرص")).unwrap();
+            let bar = c.marks.iter().find(|m| matches!(m.kind, MarkKind::Rect { .. }) && m.live).unwrap();
+            bar.bounds().1 - label.bounds().3
+        };
+        let (ltr, rtl) = (of(false), of(true));
+        assert!((gap(&rtl) - monitor::BAR_GAP).abs() < 1e-3 && gap(&ltr) < gap(&rtl));
+        assert_eq!(ltr.size, rtl.size);
     }
 
     #[test]

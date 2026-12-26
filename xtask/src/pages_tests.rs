@@ -205,44 +205,28 @@ fn page_text_links_and_muted_ink_pass_contrast_in_both_themes() {
 }
 
 #[test]
-fn transparent_banners_keep_solid_readable_wordmarks() {
-    for (theme, background) in [("light", "#ffffff"), ("dark", "#0d1117")] {
+fn banners_keep_solid_readable_words_on_their_own_card() {
+    for theme in ["light", "dark"] {
         let banner =
             image::open(crate::root().join(format!("assets/brand/mandara-banner-{theme}.webp")))
                 .unwrap()
                 .to_rgba8();
         assert_eq!(banner.dimensions(), (2560, 800));
-        assert_eq!(banner.get_pixel(0, 0)[3], 0);
-        // The title's interior excludes the logo and the supporting text.
-        let ink = image::imageops::crop_imm(&banner, 1180, 140, 1000, 180).to_image();
-        let mut solid = 0;
-        for pixel in ink.pixels().filter(|p| p[3] == u8::MAX) {
-            let color = format!("#{:02x}{:02x}{:02x}", pixel[0], pixel[1], pixel[2]);
-            assert!(contrast(&color, background) >= 7.0);
-            solid += 1;
+        assert_eq!(banner.get_pixel(0, 0)[3], 0, "{theme}: the card's corners are round");
+        // The wordmark, then the small capitals under the tagline: (x, y, width,
+        // height, least contrast, least pixels that reach it).
+        for (x, y, w, h, least, enough) in [
+            (1180, 140, 1000, 180, 7.0, 20_000),
+            (1180, 642, 900, 28, 4.5, 800),
+        ] {
+            let words = image::imageops::crop_imm(&banner, x, y, w, h).to_image();
+            // The card is opaque, so no page behind it can take the contrast away.
+            assert!(words.pixels().all(|p| p[3] == u8::MAX), "{theme}: the page shows through");
+            let hex = |p: &image::Rgba<u8>| format!("#{:02x}{:02x}{:02x}", p[0], p[1], p[2]);
+            let card = hex(words.get_pixel(0, 0));
+            let read = words.pixels().filter(|p| contrast(&hex(p), &card) >= least).count();
+            assert!(read > enough, "{theme}: {read} readable pixels on {card}");
         }
-        assert!(
-            solid > 20_000,
-            "{theme}: the wordmark lost its solid interior"
-        );
-        // All-caps metadata ("Rust · GPUI · …") sits below the tagline in the export.
-        let meta = image::imageops::crop_imm(&banner, 1180, 642, 900, 28).to_image();
-        let mut meta_solid = 0;
-        for pixel in meta.pixels() {
-            if pixel[3] < 200 {
-                continue;
-            }
-            let color = format!("#{:02x}{:02x}{:02x}", pixel[0], pixel[1], pixel[2]);
-            assert!(
-                contrast(&color, background) >= 4.5,
-                "{theme}: meta strip {color} on {background}"
-            );
-            meta_solid += 1;
-        }
-        assert!(
-            meta_solid > 800,
-            "{theme}: the meta strip lost its letterforms"
-        );
     }
 }
 

@@ -11700,6 +11700,7 @@ your default
 {plugin} failed to start
 {plugin} has no panel
 {plugin} has no panel. Run “mandara msg {command}” instead.
+{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}.
 {plugin} is not floating
 {plugin} is off. Turn it on in Studio → Plugins or with `mandara msg plugins enable {id}`
 {plugin} is off: its settings wait until it is on again

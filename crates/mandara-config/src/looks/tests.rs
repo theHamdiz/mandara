@@ -953,7 +953,7 @@ fn a_looks_clock_and_cards_turn_together() {
 #[test]
 fn a_widget_you_moved_keeps_its_place_in_every_language() {
     let mut store = crate::ConfigStore::open(tempfile::tempdir().unwrap().path().join("c.toml")).unwrap();
-    store.replace(find("corniche-dusk").unwrap().apply(&ShellConfig::default(), LookOptions::default()));
+    store.replace(find("corniche-dusk").unwrap().apply(&in_language(mandara_i18n::Lang::En), LookOptions::default()));
     let clock = |c: &ShellConfig| c.desktop.widgets.items.iter().find(|w| matches!(w.kind, WidgetKind::Clock(_))).unwrap().place.clone();
     let monitor = |c: &ShellConfig| c.desktop.widgets.items.iter().find(|w| matches!(w.kind, WidgetKind::Monitor(_))).unwrap().place.anchor;
     store.update(|c| {
@@ -966,6 +966,63 @@ fn a_widget_you_moved_keeps_its_place_in_every_language() {
     assert_eq!(monitor(store.get()), side.mirrored());
 }
 
+/// Each widget is compared with its own first position: another setting you
+/// changed doesn't hold it back, and moving it to where the Look put a
+/// different widget is still a move of yours.
+#[test]
+fn a_widget_follows_the_language_from_its_own_first_position() {
+    use mandara_i18n::Lang;
+    let look = find("corniche-dusk").unwrap();
+    let on = look.apply(&in_language(Lang::En), LookOptions::default());
+    let at = |c: &ShellConfig, kind: &str| c.desktop.widgets.items.iter().position(|w| w.kind.id() == kind).unwrap();
+    let (clock, monitor) = (at(&on, "clock"), at(&on, "monitor"));
+    for (own, recorded) in [(false, true), (true, true), (false, false)] {
+        let mut c = on.clone();
+        if own {
+            c.looks.active = "mine".into();
+        }
+        if !recorded {
+            c.looks.widgets.iter_mut().for_each(|o| o.at.clear());
+        }
+        c.desktop.widgets.items[clock].place.opacity = 0.8;
+        c.desktop.widgets.items[monitor].place = c.desktop.widgets.items[clock].place.clone();
+        let before = c.desktop.widgets.items.clone();
+        c.general.locale = crate::Locale::from_lang(Lang::Ar);
+        assert!(follow_direction(&mut c));
+        let now = &c.desktop.widgets.items;
+        assert_eq!(now[clock].place.anchor, before[clock].place.anchor.mirrored(), "own {own}, recorded {recorded}");
+        assert_eq!(now[monitor], before[monitor], "own {own}, recorded {recorded}");
+        c.general.locale = crate::Locale::from_lang(Lang::En);
+        assert!(follow_direction(&mut c));
+        assert_eq!(c.desktop.widgets.items, before, "and back");
+    }
+}
+
+/// A Look picked here while another program changed the language in the file
+/// ends up on the right side whichever of the two is read first.
+#[test]
+fn a_look_and_a_language_changed_at_once_agree() {
+    use mandara_i18n::Lang;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let look = |id: &str, lang| find(id).unwrap().apply(&in_language(lang), LookOptions::default());
+    let want = look("pharos-ink", Lang::Ar);
+    let places = |c: &ShellConfig| c.desktop.widgets.items.iter().map(|w| w.place.clone()).collect::<Vec<_>>();
+    for look_is_read_first in [false, true] {
+        let mut store = crate::ConfigStore::open(&path).unwrap();
+        store.replace(look("corniche-dusk", Lang::En));
+        store.flush().unwrap();
+        let mut other = crate::ConfigStore::open(&path).unwrap();
+        store.replace(find("pharos-ink").unwrap().apply(store.get(), LookOptions::default()));
+        other.update(|c| c.general.locale = crate::Locale::from_lang(Lang::Ar));
+        let (first, last) = if look_is_read_first { (&mut store, &mut other) } else { (&mut other, &mut store) };
+        first.flush().unwrap();
+        last.reload_from_disk().unwrap();
+        assert_eq!(places(last.get()), places(&want), "look read first: {look_is_read_first}");
+        assert_eq!(last.get().looks.mirrored, Some(true));
+    }
+}
+
 /// A file from before the clock followed the language is put right once, and
 /// your own Look stays as you arranged it.
 #[test]
@@ -973,11 +1030,14 @@ fn an_older_arabic_setup_is_put_right_when_it_is_read() {
     let ar = in_language(mandara_i18n::Lang::Ar);
     let look = find("pharos-ink").unwrap();
     let right = look.apply(&ar, LookOptions::default());
-    let mut old = look.apply(&ShellConfig::default(), LookOptions::default());
+    let mut old = look.apply(&in_language(mandara_i18n::Lang::En), LookOptions::default());
     old.general.locale = ar.general.locale;
     old.looks.mirrored = None;
     // A later release changed more about the widgets than their place.
-    old.looks.widgets.iter_mut().for_each(|o| o.print = "stale".into());
+    old.looks.widgets.iter_mut().for_each(|o| {
+        o.print = "stale".into();
+        o.at.clear();
+    });
     let mut yours = old.clone();
     assert!(crate::upgrade::upgrade(&mut old));
     assert_eq!(old.desktop.widgets, right.desktop.widgets);
@@ -987,7 +1047,7 @@ fn an_older_arabic_setup_is_put_right_when_it_is_read() {
     assert!(crate::upgrade::upgrade(&mut yours));
     assert_eq!(yours.desktop.widgets, before);
     // Left to right, an older file is as it was.
-    let mut english = look.apply(&ShellConfig::default(), LookOptions::default());
+    let mut english = look.apply(&in_language(mandara_i18n::Lang::En), LookOptions::default());
     english.looks.mirrored = None;
     assert!(!crate::upgrade::upgrade(&mut english));
 }

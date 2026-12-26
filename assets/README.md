@@ -9,12 +9,12 @@ Mandara's logo is a **phoenix rising from a Mediterranean wave**, in violet, cya
 | <img src="brand/mandara-128.png" width="64" alt="Mandara Shell"> | [1024 PNG master](brand/mandara-1024.png) · [512 PNG](brand/mandara-512.png) · [256 PNG](brand/mandara-256.png) · [128 PNG](brand/mandara-128.png) | A phoenix rising from a Mediterranean wave, in violet, cyan and silver |
 | <img src="brand/mandara-128.png" width="64" alt="Mandara Studio"> | [Mandara Studio SVG](../packaging/org.mandara.studio.svg) (installed as `org.mandara.studio`) | The phoenix: the scalable icon wraps the 512 PNG |
 | <img src="brand/mandara-login-128.png" width="64" alt="Mandara Login"> | [Mandara Login SVG](brand/mandara-login.svg) · [512 PNG](brand/mandara-login-512.png) · [256 PNG](brand/mandara-login-256.png) · [128 PNG](brand/mandara-login-128.png) | Montaza Twilight with a dawn keyhole |
-| <img src="brand/mandara-banner-dark.webp" width="160" alt="Mandara banner"> | [Dark-theme banner](brand/mandara-banner-dark.webp) · [Light-theme banner](brand/mandara-banner-light.webp) (2560×800, transparent) | The README header: the phoenix in a soft bloom beside the Alexandria wordmark; GitHub shows the one matching the reader's theme |
+| <img src="brand/mandara-banner-dark.webp" width="160" alt="Mandara banner"> | [Dark-theme banner](brand/mandara-banner-dark.webp) · [Light-theme banner](brand/mandara-banner-light.webp) (2560×800, on a card of its own with transparent corners) | The README header: the phoenix in a soft bloom beside the Alexandria wordmark; GitHub shows the one matching the reader's theme, and either reads well on any page |
 | <img src="brand/mandara-symbolic.svg" width="48" alt="Symbolic phoenix"> | [Symbolic SVG](brand/mandara-symbolic.svg) | The phoenix in one colour (`currentColor`), transparent: panels and the login screen |
 
 The Pages site uses the existing [128 px phoenix](brand/mandara-128.png) as
 its favicon. Its [page colours](css/pages.css) follow the same light or dark
-preference as the transparent banner, including the image background.
+preference as the banner, including the image background.
 The [homepage styles](css/site.css) and [script](js/site.js) draw the
 homepage in the shell's Material You language and palettes, set in
 [Alexandria and JetBrains Mono](fonts/OFL.txt), self-hosted WOFF2 subsets under
@@ -22,7 +22,7 @@ the SIL Open Font License. Its pictures are light and dark pairs of the demo
 screenshots in `docs/screenshots/`, and its footer draws the sea at El-Mandara
 in the page's own palette. The site uses no outside images or fonts.
 The [banner source](artwork/banner.html) renders at 1280×400 CSS pixels
-with a scale factor of two and a transparent background. Run
+with a scale factor of two, transparent outside its card. Run
 `cargo xtask banners` (headless Chromium or `MANDARA_SITE_BROWSER`) after
 the fonts and logo change; it writes lossless WebP so small lettering stays
 clean. Pass `--check` in CI when a browser is available to catch stale exports.

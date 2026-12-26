@@ -206,7 +206,7 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
             let child_id = if s.session.values().any(|c| *c == active) { Some(active.clone()) } else { s.session.get(&active).cloned() };
             let existing = child_id.as_ref().and_then(|id| s.looks.as_deref().and_then(|l| l.iter().find(|x| x.id == *id).cloned()).or_else(|| (Some(id) == Some(&active)).then(|| user.clone()).flatten()));
             let names: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
-            let ids: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
+            let mut ids: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
             let wallpaper_colors = cfg.looks.wallpaper_colors;
             let (look, reverted) = match existing {
                 Some(mut look) => {
@@ -228,6 +228,7 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
                         look.name = name.chars().take(ul::MAX_NAME_CHARS).collect();
                     }
                     look.wallpaper_colors = wallpaper_colors;
+                    ids.extend(ul::taken_ids());
                     look.id = ul::unique_id(&look.name, &ids);
                     let s = st(cx);
                     s.session.insert(active.clone(), look.id.clone());

@@ -12612,3 +12612,6 @@
 "Blur strength" = "模糊强度"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "用于自定义模糊；设为 0 时壁纸保持清晰"
 "Edit" = "编辑"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} 已从 {repository} 安装。要安装 {other} 的版本，请先卸载它。"

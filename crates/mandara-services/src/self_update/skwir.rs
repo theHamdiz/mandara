@@ -881,9 +881,9 @@ pub fn unpack(archive: &Path, into: &Path, limits: &Limits) -> Result<(), String
         Some(Compression::Zstd) => Box::new(ruzstd::decoding::StreamingDecoder::new(file).map_err(|e| format!("{}: {e}", archive.display()))?),
         _ => Box::new(flate2::read::GzDecoder::new(file)),
     };
-    let mut tar = tar::Archive::new(decoder);
-    tar.set_preserve_permissions(false);
-    tar.set_unpack_xattrs(false);
+    let mut tar = crate::bounded_tar::BoundedTar::new(decoder);
+    tar.archive_mut().set_preserve_permissions(false);
+    tar.archive_mut().set_unpack_xattrs(false);
     let mut total = 0u64;
     for (count, entry) in tar.entries().map_err(|e| e.to_string())?.enumerate() {
         if count >= limits.entries {
@@ -903,7 +903,7 @@ pub fn unpack(archive: &Path, into: &Path, limits: &Limits) -> Result<(), String
         if kind.is_dir() {
             fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         } else if kind == tar::EntryType::Regular || kind == tar::EntryType::Continuous {
-            total = total.saturating_add(entry.header().size().map_err(|e| e.to_string())?);
+            total = total.saturating_add(entry.size());
             if total > limits.bytes {
                 return Err(too_large());
             }

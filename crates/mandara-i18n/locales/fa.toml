@@ -12377,3 +12377,6 @@
 "Blur strength" = "شدت محوشدگی"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "با محوشدگی سفارشی به کار می‌رود؛ در 0 تصویر زمینه واضح می‌ماند"
 "Edit" = "ویرایش"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "‏{plugin} از قبل از {repository} نصب شده است. برای نصب نسخهٔ {other}، ابتدا آن را حذف کنید."

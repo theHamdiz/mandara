@@ -12376,3 +12376,6 @@
 "Blur strength" = "흐림 세기"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "사용자 지정 흐림에 쓰입니다. 0이면 배경화면이 선명하게 보입니다"
 "Edit" = "편집"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin}은(는) 이미 {repository}에서 설치되었습니다. {other}의 플러그인을 설치하려면 먼저 제거하세요."

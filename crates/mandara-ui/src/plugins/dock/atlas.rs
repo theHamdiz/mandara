@@ -334,14 +334,7 @@ pub fn normalize_file(path: &Path, edge: u32, auto_squircle: bool) -> Option<ima
     if let Some(hit) = load_cached(&cache, edge) {
         return Some(hit);
     }
-    let meta = fs::metadata(path).ok()?;
-    if meta.len() > ICON_MAX_BYTES {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
-    if bytes.len() as u64 > ICON_MAX_BYTES {
-        return None;
-    }
+    let bytes = mandara_theme::file::read_regular(path, ICON_MAX_BYTES).ok()?;
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
     let mut rgba = if is_svg { render_svg(&bytes, edge)? } else { decode_raster(&bytes, edge)? };
     let tile = if auto_squircle && !looks_like_squircle(&rgba) {
@@ -354,7 +347,7 @@ pub fn normalize_file(path: &Path, edge: u32, auto_squircle: bool) -> Option<ima
 }
 
 fn render_svg(bytes: &[u8], edge: u32) -> Option<image::RgbaImage> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = crate::icon_raster::svg_tree(bytes).ok()?;
     let size = tree.size();
     let k = edge as f32 / size.width().max(size.height()).max(1.0);
     let (w, h) = (((size.width() * k).round() as u32).max(1), ((size.height() * k).round() as u32).max(1));

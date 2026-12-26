@@ -12616,3 +12616,6 @@
 "Blur strength" = "Bulanıklık gücü"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Özel bulanıklıkla kullanılır; 0'da duvar kağıdınız net kalır"
 "Edit" = "Düzenle"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} zaten {repository} deposundan kurulu. {other} deposundakini kurmak için önce onu kaldırın."

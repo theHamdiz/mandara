@@ -266,6 +266,12 @@ impl ConfigStore {
         &self.path
     }
 
+    /// Why the file couldn't be read: until it can, the config here is the
+    /// defaults, and nothing is saved.
+    pub fn load_error(&self) -> Option<&str> {
+        self.load_error.as_deref()
+    }
+
     pub fn get(&self) -> &ShellConfig {
         &self.current
     }
@@ -355,7 +361,7 @@ impl ConfigStore {
         let mut merged = if Arc::ptr_eq(queued, &self.current) {
             disk.clone()
         } else {
-            Arc::new(crate::patch::ConfigPatch::between(queued, &self.current)?.apply(disk)?)
+            Arc::new(crate::looks::merge_edits(queued, &self.current, disk)?)
         };
         if crate::plugin_grants::changed(&self.current.plugins, &merged.plugins) {
             crate::plugin_grants::reconcile(
@@ -529,7 +535,7 @@ impl ConfigStore {
         report_repairs(&self.path, &read.repairs);
         let cfg = Arc::new(read.config);
         let mut next = if self.dirty && self.load_error.is_none() {
-            Arc::new(crate::patch::ConfigPatch::between(&self.saved, &self.current)?.apply(&cfg)?)
+            Arc::new(crate::looks::merge_edits(&self.saved, &self.current, &cfg)?)
         } else {
             cfg.clone()
         };

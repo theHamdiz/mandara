@@ -39,7 +39,7 @@ fn extract(reader: impl Read, expanded_limit: u64) -> std::io::Result<Vec<u8>> {
             (Some(Component::Normal(_)), Some(Component::Normal(name)), None) if name == "plugin.toml" => false,
             _ => continue,
         };
-        let expected = entry.header().size()?;
+        let expected = entry.size();
         if expected > MANIFEST_BYTES {
             return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "plugin manifest exceeds the store limit"));
         }

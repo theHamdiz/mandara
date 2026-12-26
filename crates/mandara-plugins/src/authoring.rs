@@ -392,6 +392,7 @@ mod tests {
             format!("No opacity a plugin sets\ngoes below {}", crate::settings_scope::MIN_PLUGIN_OPACITY),
             format!("answered with\nthe error `{}`", crate::wasm::DROPPED_REPLY),
             format!("under Extend (at most {})", x::MAX_STUDIO_PAGES),
+            format!("{} MiB is the most one plugin may have, all its memories together", crate::wasm::MAX_PLUGIN_MEMORY / MIB),
         ] {
             assert!(guide.contains(&phrase), "PLUGINS.md must say {phrase:?}");
         }

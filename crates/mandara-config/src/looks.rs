@@ -117,6 +117,16 @@ pub const SNAPSHOT_PATHS: &[&str] = &[
 pub struct OwnedWidget {
     pub id: String,
     pub print: String,
+    /// Where the look put it ([`position`]); empty in a record from before
+    /// positions were kept. While it is still there it follows the
+    /// language's direction, whatever else you changed about it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+}
+
+/// A widget's position on the display, as [`OwnedWidget::at`] records it.
+fn position(p: &Placement) -> String {
+    format!("{:?} {} {}", p.anchor, p.x, p.y)
 }
 
 /// A setting a look changed on top of its bar and palette: the value it
@@ -1190,6 +1200,7 @@ fn merge_widgets(c: &mut ShellConfig, target: Vec<DesktopWidget>) -> Vec<OwnedWi
         owned.push(OwnedWidget {
             id: w.id.clone(),
             print: widget_print(&w),
+            at: position(&w.place),
         });
         list.items.insert(at, w);
     }
@@ -1317,35 +1328,41 @@ pub(crate) fn mirror(w: &mut DesktopWidget) {
 /// the ones you left where the Look placed them move over, any you moved
 /// stay. Returns whether anything changed.
 pub(crate) fn follow_direction(c: &mut ShellConfig) -> bool {
+    let rtl = c.general.locale.is_rtl();
+    turn(c, rtl)
+}
+
+/// [`follow_direction`], to right to left (`rtl`) or left to right.
+fn turn(c: &mut ShellConfig, rtl: bool) -> bool {
     if c.looks.widgets.is_empty() {
         return false;
     }
-    let rtl = c.general.locale.is_rtl();
     if c.looks.mirrored.unwrap_or(false) == rtl {
         return false;
     }
-    // Where a built-in Look puts them now, read the way it was until now: a
-    // widget still there is the Look's, whatever else a release or you
-    // changed about it.
+    // For a record without positions: where a built-in Look puts its widget
+    // of each kind (it has one at most), read the way it was until now.
     let was_rtl = !rtl;
-    let places: Vec<Placement> = find(&c.looks.active)
-        .map(|look| look.widgets())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|mut w| {
-            if was_rtl {
-                mirror(&mut w);
-            }
-            w.place
-        })
-        .collect();
+    let mut first: Vec<DesktopWidget> = Vec::new();
+    if c.looks.widgets.iter().any(|owned| owned.at.is_empty()) {
+        first = find(&c.looks.active).map(|look| look.widgets()).unwrap_or_default();
+        if was_rtl {
+            first.iter_mut().for_each(mirror);
+        }
+    }
     let as_applied = c.looks.print == crate::user_looks::owned_print(c);
     c.looks.mirrored = Some(rtl);
     for owned in &mut c.looks.widgets {
         let Some(w) = c.desktop.widgets.items.iter_mut().find(|w| w.id == owned.id) else { continue };
         let same = widget_print(w) == owned.print;
-        if same || places.contains(&w.place) {
+        let there = if owned.at.is_empty() {
+            first.iter().any(|f| f.kind.id() == w.kind.id() && position(&f.place) == position(&w.place))
+        } else {
+            owned.at == position(&w.place)
+        };
+        if same || there {
             mirror(w);
+            owned.at = position(&w.place);
             if same {
                 owned.print = widget_print(w);
             }
@@ -1356,6 +1373,27 @@ pub(crate) fn follow_direction(c: &mut ShellConfig) -> bool {
         c.looks.print = crate::user_looks::owned_print(c);
     }
     true
+}
+
+/// The edits from `base` to `local`, made again on `disk`. A patch works
+/// field by field, so all three first hold their widgets in the same
+/// direction: a language changed on one side never leaves a Look picked on
+/// the other with one side's anchor and the other's offset.
+pub(crate) fn merge_edits(base: &ShellConfig, local: &ShellConfig, disk: &ShellConfig) -> anyhow::Result<ShellConfig> {
+    let turned = |c: &ShellConfig| c.looks.mirrored.unwrap_or(false);
+    let rtl = turned(disk);
+    let mut merged = if turned(base) == rtl && turned(local) == rtl {
+        crate::patch::ConfigPatch::between(base, local)?.apply(disk)?
+    } else {
+        let (mut base, mut local) = (base.clone(), local.clone());
+        turn(&mut base, rtl);
+        turn(&mut local, rtl);
+        let mut merged = crate::patch::ConfigPatch::between(&base, &local)?.apply(disk)?;
+        merged.looks.mirrored = Some(rtl);
+        merged
+    };
+    follow_direction(&mut merged);
+    Ok(merged)
 }
 
 /// [`follow_direction`] for a config as it is read. In one from before the

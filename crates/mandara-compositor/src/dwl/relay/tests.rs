@@ -133,7 +133,8 @@ fn only_the_writing_end_makes_a_pipe_dwls() {
     let inode = pipe_inode(read.as_raw_fd()).unwrap();
     let me = std::process::id();
     assert_eq!(writes_pipe(me, inode), Some(true));
-    assert_eq!(writes_pipe(me, inode.wrapping_add(1)), Some(false));
+    // No pipe has inode 0; the next number may be one another test just made.
+    assert_eq!(writes_pipe(me, 0), Some(false));
     drop(write);
     assert_eq!(writes_pipe(me, inode), Some(false));
 }

@@ -29,6 +29,7 @@ use zune_core::colorspace::ColorSpace;
 use zune_core::options::{DecoderOptions, JpegScale};
 use zune_jpeg::{JpegDecoder, ScanlineReadStatus};
 
+use crate::file::{open_regular, read_regular};
 use crate::resample;
 
 /// Channels of an opaque and of a see-through picture.
@@ -97,12 +98,15 @@ fn jpeg_options() -> DecoderOptions {
     DecoderOptions::default().set_strict_mode(false).set_max_width(usize::MAX).set_max_height(usize::MAX)
 }
 
+/// The largest JPEG file read: the decoder takes all of it at once.
+const MAX_JPEG_BYTES: u64 = 512 << 20;
+
 /// The decoder of a colour JPEG that comes in one pass, with its headers
 /// read. `None` for the layouts the image crate gives as something else than
 /// RGB, and for a picture sent in several passes: a decoder holds twice its
 /// pixels until the last one, so its readers share one ([`open_shared`]).
 fn jpeg(path: &Path) -> ImageResult<Option<Jpeg>> {
-    let mut decoder = JpegDecoder::new_with_options(Cursor::new(std::fs::read(path)?), jpeg_options());
+    let mut decoder = JpegDecoder::new_with_options(Cursor::new(read_regular(path, MAX_JPEG_BYTES)?), jpeg_options());
     decoder.decode_headers().map_err(jpeg_error)?;
     let colour = matches!(decoder.input_colorspace(), Some(ColorSpace::YCbCr | ColorSpace::RGB));
     let one_pass = decoder.buffers_all_coefficients() == Some(false);
@@ -141,7 +145,7 @@ impl Rows {
     /// [`Self::open`] for a file that comes row by row without being held
     /// whole; `None` for any other.
     pub fn streamed(path: &Path, rgba: bool) -> ImageResult<Option<Self>> {
-        let mut file = File::open(path)?;
+        let mut file = open_regular(path)?;
         let format = format_of(&mut file)?;
         if format == Some(ImageFormat::Jpeg)
             && let Some(mut decoder) = jpeg(path)?
@@ -351,7 +355,7 @@ fn plain(img: Arc<DynamicImage>) -> Arc<DynamicImage> {
 
 /// A picture's size from its header.
 pub fn dimensions(path: &Path) -> ImageResult<(u32, u32)> {
-    image::ImageReader::open(path)?.with_guessed_format()?.into_dimensions()
+    image::ImageReader::new(BufReader::new(open_regular(path)?)).with_guessed_format()?.into_dimensions()
 }
 
 /// The part `region` picks of `path` (given the picture's size), resized to
@@ -390,7 +394,7 @@ fn reduction(size: (u32, u32), enough: impl Fn((u32, u32)) -> bool) -> Option<Jp
 /// size. `None` when it has to be read at full size (another format, or
 /// nothing smaller is enough): use [`shrunk`].
 pub fn reduced(path: &Path, enough: impl Fn((u32, u32)) -> bool) -> ImageResult<Option<DynamicImage>> {
-    let mut file = File::open(path)?;
+    let mut file = open_regular(path)?;
     if format_of(&mut file)? != Some(ImageFormat::Jpeg) {
         return Ok(None);
     }
@@ -420,7 +424,7 @@ pub fn small(path: &Path, edge: u32) -> ImageResult<DynamicImage> {
 /// downloads and notification images often have no (or a wrong) extension,
 /// which [`image::open`] would refuse.
 pub fn open_image(path: &Path) -> ImageResult<DynamicImage> {
-    image::ImageReader::open(path)?.with_guessed_format()?.decode()
+    image::ImageReader::new(BufReader::new(open_regular(path)?)).with_guessed_format()?.decode()
 }
 
 /// One decode of a file, shared by everyone who asks for it while it's in
@@ -542,7 +546,7 @@ impl Drop for Room {
 /// pass, two bytes a sample more for one that comes in several, a few rows for a PNG, and the
 /// whole picture for the rest.
 fn decode_bytes(path: &Path) -> Option<u64> {
-    let mut file = File::open(path).ok()?;
+    let mut file = open_regular(path).ok()?;
     let len = file.metadata().ok()?.len();
     let bytes = |w: u32, h: u32| u64::from(w) * u64::from(h) * RGBA as u64;
     match format_of(&mut file).ok()? {

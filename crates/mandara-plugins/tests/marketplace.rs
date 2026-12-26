@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mandara_plugins::wasm::{self, Source, WasmPlugin};
-use mandara_services::marketplace::{self, Class, InstallError, SEARCH_PER_PAGE, Vetting};
+use mandara_services::marketplace::{self, Before, Class, InstallError, SEARCH_PER_PAGE, Vetting};
 
 const PLUGIN_REPO: &str = "mock-author/mandara-moon-phase";
 const NO_RELEASE_REPO: &str = "mock-author/no-release-yet";
@@ -227,14 +227,22 @@ fn marketplace_search_install_load_uninstall() {
     // The compliance check, as Studio runs it (no built-ins reserved here).
     let check = |dir: &Path, repo: &str| mandara_plugins::vet::vet(dir, &[], Some(repo));
     let (strict, forced) = (Vetting { check: &check, force: false }, Vetting { check: &check, force: true });
+    // What Studio is asked to take back, and whether it manages to.
+    let (asked, saves) = (Mutex::new(Vec::new()), std::sync::atomic::AtomicBool::new(true));
+    let take_back = |id: &str, before: Before| {
+        assert_eq!(id, PLUGIN_ID);
+        asked.lock().unwrap().push(before);
+        if saves.load(std::sync::atomic::Ordering::Relaxed) { Ok(()) } else { Err("not saved".to_string()) }
+    };
+    let asked = || std::mem::take(&mut *asked.lock().unwrap());
 
     // A listed repository without a release: a clear state, no crash.
-    assert_eq!(marketplace::install_with_policy(NO_RELEASE_REPO, &strict, &|_| {}, &FixturePolicy), Err(InstallError::NoRelease));
+    assert_eq!(marketplace::install_with_policy(NO_RELEASE_REPO, &strict, &take_back, &|_| {}, &FixturePolicy), Err(InstallError::NoRelease));
 
     // The example republished as it is fails the compliance check: it isn't
     // installed, and that release is flagged.
     let dir = marketplace::install_dir().join(PLUGIN_ID);
-    match marketplace::install_with_policy(PLUGIN_REPO, &strict, &|_| {}, &FixturePolicy) {
+    match marketplace::install_with_policy(PLUGIN_REPO, &strict, &take_back, &|_| {}, &FixturePolicy) {
         Err(InstallError::Rejected { tag, class: Class::Placeholder, .. }) => assert_eq!(tag, TAG),
         other => panic!("the unchanged example was not rejected: {other:?}"),
     }
@@ -243,7 +251,7 @@ fn marketplace_search_install_load_uninstall() {
 
     // Install anyway: it installs and the warning stays on that version.
     let steps = Mutex::new(Vec::new());
-    let (id, tag) = marketplace::install_with_policy(PLUGIN_REPO, &forced, &|s| steps.lock().unwrap().push(s.to_string()), &FixturePolicy).unwrap();
+    let (id, tag) = marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|s| steps.lock().unwrap().push(s.to_string()), &FixturePolicy).unwrap();
     assert_eq!((id.as_str(), tag.as_str()), (PLUGIN_ID, TAG));
     assert_eq!(steps.lock().unwrap().len(), 4);
     assert!(marketplace::flag_for(PLUGIN_REPO, TAG).is_some());
@@ -269,21 +277,110 @@ fn marketplace_search_install_load_uninstall() {
     .unwrap();
     assert_eq!(ran, Ok(((true, true), None)), "the installed plugin's bar and panel render");
 
+    assert_eq!(asked(), [Before::Unknown]);
+
+    // What it stored stays when it is uninstalled.
+    let data = root.join("data/mandara");
+    let storage = data.join("plugin-storage").join(format!("{PLUGIN_ID}.json"));
+    std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
+    std::fs::write(&storage, "first").unwrap();
+
     // Uninstall: gone from disk and from discovery.
     assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
     assert!(!dir.exists() && marketplace::installed(PLUGIN_REPO).is_none());
     assert!(!wasm::discover().iter().any(|d| d.id == PLUGIN_ID));
 
+    // Another repository's plugin with that id isn't installed until what the
+    // first one was given is taken back for good, however often it is tried.
+    saves.store(false, std::sync::atomic::Ordering::Relaxed);
+    for _ in 0..2 {
+        assert_eq!(marketplace::install_with_policy(PRERELEASE_REPO, &forced, &take_back, &|_| {}, &FixturePolicy), Err(InstallError::Failed("not saved".into())));
+        assert!(!dir.exists());
+    }
+    assert_eq!(asked(), [Before::Other, Before::Other]);
+    saves.store(true, std::sync::atomic::Ordering::Relaxed);
+
     // A repository whose only plugin release is a pre-release (and whose
     // newest release is a draft) still installs.
-    assert_eq!(marketplace::install_with_policy(PRERELEASE_REPO, &forced, &|_| {}, &FixturePolicy).map(|(_, t)| t), Ok(PRERELEASE_TAG.to_string()));
-    assert_eq!(marketplace::uninstall(PRERELEASE_REPO).as_deref(), Ok(PLUGIN_ID));
+    assert_eq!(marketplace::install_with_policy(PRERELEASE_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).map(|(_, t)| t), Ok(PRERELEASE_TAG.to_string()));
+    assert_eq!(asked(), [Before::Other]);
+    assert!(!storage.exists(), "another publisher never reads the first one's data");
+    let kept = |n: u32| std::fs::read_to_string(data.join(format!("plugin-kept/{PLUGIN_ID}/{n}/storage.json"))).ok();
+    assert_eq!(kept(1).as_deref(), Some("first"));
+
+    // While it is installed, no other repository can take its id over.
+    match marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy) {
+        Err(InstallError::Failed(e)) => assert!(e.contains(PRERELEASE_REPO) && e.contains("Uninstall"), "{e}"),
+        other => panic!("another repository replaced an installed plugin: {other:?}"),
+    }
+    // Its own can, installed or not, and keeps everything.
+    std::fs::write(&storage, "second").unwrap();
+    for _ in 0..2 {
+        marketplace::install_with_policy(PRERELEASE_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+        assert!(storage.exists());
+        assert_eq!(marketplace::uninstall(PRERELEASE_REPO).as_deref(), Ok(PLUGIN_ID));
+    }
+    assert_eq!(asked(), []);
+    // Going back to the first loses nothing.
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!((asked(), kept(1).as_deref(), kept(2).as_deref()), (vec![Before::Other], Some("first"), Some("second")));
+
+    // A copy without a source isn't replaced, nor is anything else in the
+    // folder. Once it is removed, it was somebody else's, whatever the record
+    // said before.
+    std::fs::remove_file(dir.join(".source")).unwrap();
+    for manifest in [None, Some("id = \"other\""), Some("broken")] {
+        if let Some(manifest) = manifest {
+            std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+        }
+        match marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy) {
+            Err(InstallError::Failed(e)) => assert!(e.contains(dir.to_str().unwrap()), "{e}"),
+            other => panic!("a plugin copied by hand was replaced: {other:?}"),
+        }
+    }
+    assert_eq!(asked(), []);
+    assert_eq!(marketplace::uninstall_unknown(&dir).as_deref(), Ok(PLUGIN_ID));
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!(asked(), [Before::Other]);
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    // A distribution's copy is somebody else's too.
+    let system = root.join("system/mandara/plugins/packaged");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::write(system.join("plugin.toml"), format!("id = \"{PLUGIN_ID}\"\nname = \"Packaged\"\n")).unwrap();
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!(asked(), [Before::Other]);
+    // Its own copy, installed, shadows the distribution's: a reinstall from
+    // the same repository keeps everything.
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!(asked(), []);
+    std::fs::remove_dir_all(&system).unwrap();
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    let record = marketplace::install_dir().join(".publishers.toml");
+    std::fs::write(&record, format!("schema = 2\n{}", std::fs::read_to_string(&record).unwrap())).unwrap();
+    // One entry Mandara doesn't know changes nothing. A record it can't read
+    // gives nothing to anyone, and is left as it is.
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!(asked(), []);
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    let readable = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, "not = = toml").unwrap();
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    assert_eq!(asked(), [Before::Other]);
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), "not = = toml");
+    std::fs::write(&record, readable).unwrap();
+    // Uninstalling works even when the record can't be written.
+    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    std::fs::remove_dir(&record).unwrap();
 
     // Offline mode: nothing reaches the network, cached or not.
     mandara_services::offline::set(true);
     let before = requests(&log);
     assert_eq!(marketplace::search_with_policy("", &FixturePolicy), Err(mandara_services::offline::blocked()));
-    assert_eq!(marketplace::install_with_policy(PLUGIN_REPO, &strict, &|_| {}, &FixturePolicy), Err(InstallError::Failed(mandara_services::offline::blocked())));
+    assert_eq!(marketplace::install_with_policy(PLUGIN_REPO, &strict, &take_back, &|_| {}, &FixturePolicy), Err(InstallError::Failed(mandara_services::offline::blocked())));
     assert_eq!(requests(&log), before, "offline mode sent a request");
     mandara_services::offline::set(false);
 

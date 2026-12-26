@@ -2664,7 +2664,7 @@ impl StudioView {
                 .and_then(|s| s.lines().next().map(str::to_string));
             match source {
                 Some(repo) => mandara_services::marketplace::uninstall(&repo).map(|_| ()),
-                None => std::fs::remove_dir_all(&dir).map_err(|e| e.to_string()),
+                None => mandara_services::marketplace::uninstall_unknown(&dir).map(|_| ()),
             }
         });
         cx.spawn(async move |this, cx| {

@@ -156,7 +156,7 @@ pub fn unpack(archive: &Path, dest: &Path, limits: Limits) -> Result<(), String>
         }
         return Ok(());
     }
-    let mut tar = tar::Archive::new(tar_stream(archive)?);
+    let mut tar = mandara_services::bounded_tar::BoundedTar::new(tar_stream(archive)?);
     for entry in tar.entries().map_err(|e| e.to_string())? {
         let mut entry = entry.map_err(|e| e.to_string())?;
         budget.entry()?;

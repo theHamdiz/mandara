@@ -237,6 +237,16 @@ pub fn install_archive(archive_path: &Path, catalog_id: &str, variant: &CursorVa
     if !source.starts_with(&scratch.0) || !is_cursor_theme(&source) {
         return Err(tf("The download has no cursor theme at {folder}", &[("folder", &variant.asset.folder)]));
     }
+    // Tidied as an imported theme is: links leaving it go (it is about to
+    // move), and so do scripts and repository files at its top.
+    if let (Some(parent), Some(name)) = (source.parent(), source.file_name()) {
+        theme_pkg::tidy_theme(parent, &name.to_string_lossy(), &[], &[], cancel)?;
+    }
+    // Checked again: a cursor that only lived in what was tidied away is gone,
+    // and the theme it was in must not replace the one installed.
+    if !is_cursor_theme(&source) {
+        return Err(tf("The download has no cursor theme at {folder}", &[("folder", &variant.asset.folder)]));
+    }
     let entry = Installed { theme: theme.to_string(), catalog: catalog_id.to_string(), variant: variant.id.to_string(), sha256: sha256.to_string(), dir: target, installed_at: now_secs(), source: None, verified: true };
     let entry = place(&source, theme, entry, &mut manifest, env)?;
     drop(scratch);
@@ -521,6 +531,36 @@ mod tests {
         static BAD_NAME: CursorVariant = variant("../Evil", "pkg/Fancy");
         assert!(install_archive(&good_archive(root.path()), "fancy", &BAD_NAME, "abc", &env, &|_| {}, &NO_CANCEL).is_err());
         assert!(installed(&env).is_empty());
+    }
+
+    /// The theme moves up out of the unpacked archive: a link to elsewhere
+    /// in it would lead out of the icons folder afterwards.
+    #[test]
+    fn links_leaving_the_theme_are_not_installed() {
+        static DEEP: CursorVariant = variant("Fancy-Cursors", "p/q/Fancy");
+        let root = tempfile::tempdir().unwrap();
+        let env = env(root.path());
+        let arrow = cursor_file(0xff00_0000);
+        let files: &[(&str, &[u8], u32)] = &[("p/q/Fancy/index.theme", b"[Icon Theme]\n", 0o644), ("p/q/Fancy/cursors/left_ptr", &arrow, 0o644)];
+        let archive = root.path().join("deep.tar.gz");
+        std::fs::write(&archive, tar_gz(files, &[("p/q/Fancy/cursors/inside", "left_ptr"), ("p/q/Fancy/cursors/outside", "../../../../other")])).unwrap();
+        let cursors = install_archive(&archive, "fancy", &DEEP, "abc", &env, &|_| {}, &NO_CANCEL).unwrap().dir.join("cursors");
+        assert!(cursors.join("inside").is_symlink());
+        assert!(!cursors.join("outside").is_symlink());
+    }
+
+    /// Tidying drops the hidden folders at a theme's top: a theme whose only
+    /// cursor lived in one is refused, and the installed one stays.
+    #[test]
+    fn a_theme_left_without_cursors_by_tidying_is_refused() {
+        static HIDDEN: CursorVariant = variant("Fancy-Cursors", "Fancy");
+        let root = tempfile::tempdir().unwrap();
+        let env = env(root.path());
+        let arrow = cursor_file(0xff00_0000);
+        let files: &[(&str, &[u8], u32)] = &[("Fancy/index.theme", b"[Icon Theme]\n", 0o644), ("Fancy/.real/left_ptr", &arrow, 0o644)];
+        let archive = root.path().join("hidden.tar.gz");
+        std::fs::write(&archive, tar_gz(files, &[("Fancy/cursors/left_ptr", "../.real/left_ptr")])).unwrap();
+        assert!(install_archive(&archive, "fancy", &HIDDEN, "abc", &env, &|_| {}, &NO_CANCEL).is_err());
     }
 
     #[test]

@@ -85,6 +85,8 @@ criterion = { version = "0.8.2", features = ["html_reports"], optional = true }
 ctor = "1.0.12"
 derive_more = { version = "2.1", features = ["deref", "deref_mut", "from_str", "add", "add_assign", "mul", "mul_assign", "not"] }
 etagere = "0.2"
+# Mandara patch 26: compressed SVGs, unpacked up to a limit.
+flate2 = "1.1"
 futures = "0.3.34"
 futures-concurrency = { version = "7.7.1", optional = true }
 gpui_macros = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531" }
@@ -189,6 +191,10 @@ objc2-metal = { version = "0.3", optional = true }
 scap = { git = "https://github.com/zed-industries/scap", rev = "b5c86ec58dd4b6b7732bf6ac8be03d6b1f190a82", default-features = false, package = "zed-scap", version = "0.0.8-zed", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+libc = "0.2"
+
+# Mandara patch 26: opening pictures without waiting on a pipe.
+[target.'cfg(target_os = "freebsd")'.dependencies]
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]

@@ -12615,3 +12615,6 @@
 "Blur strength" = "Stärke der Unschärfe"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Gilt bei benutzerdefinierter Unschärfe; bei 0 bleibt dein Hintergrund scharf"
 "Edit" = "Bearbeiten"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ist bereits aus {repository} installiert. Deinstalliere es zuerst, um das aus {other} zu installieren."

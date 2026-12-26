@@ -12697,3 +12697,6 @@
 "Blur strength" = "قوة التمويه"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "تُستخدم مع التمويه المخصص؛ وعند 0 تبقى خلفيتك واضحة"
 "Edit" = "تحرير"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "‏{plugin} مثبَّت بالفعل من {repository}. أزِله أولًا لتثبيت الإضافة من {other}."

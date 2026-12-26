@@ -10,7 +10,7 @@
 
 use std::sync::atomic::Ordering;
 
-use super::{ADOPTED_LOCKER, CHILDREN, announce, lock_now, locked_marker};
+use super::{ADOPTED_LOCKER, CHILDREN, lock_now, locked_marker, locker_gone};
 
 /// The pid in the marker file, when `alive` says it is a real locker. A
 /// marker a crashed locker (or Plasma) left behind, or whose pid was reused
@@ -30,6 +30,11 @@ fn is_locker_cmdline(raw: &[u8]) -> bool {
 
 fn is_locker_process(pid: u32) -> bool {
     std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|raw| is_locker_cmdline(&raw))
+}
+
+/// Whether process `pid` is a running real locker.
+pub fn is_running_locker(pid: u32) -> bool {
+    is_locker_process(pid)
 }
 
 /// The running real locker the marker names, if any.
@@ -66,6 +71,13 @@ pub fn adopt_running_locker() {
     }
     let Some(pid) = marker_locker() else { return };
     tracing::info!("lock screen: found the running locker (pid {pid}) from before this shell started");
+    watch(pid);
+}
+
+/// Takes over the real locker `pid`, which this shell did not start: until
+/// it ends, [`super::is_locked`] is true, and its end is handled as the end
+/// of one this shell started. Returns whether it is watched.
+pub fn watch(pid: u32) -> bool {
     ADOPTED_LOCKER.store(true, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("mandara-lock-adopted".into()).spawn(move || {
         if let Err(err) = wait_for_exit(pid) {
@@ -76,7 +88,9 @@ pub fn adopt_running_locker() {
     if let Err(err) = spawned {
         tracing::warn!("lock screen: cannot watch the running locker: {err}");
         ADOPTED_LOCKER.store(false, Ordering::Relaxed);
+        return false;
     }
+    true
 }
 
 fn exited(pid: u32) {
@@ -90,8 +104,7 @@ fn exited(pid: u32) {
             Err(err) => tracing::error!("lock screen: {err}"),
         }
     }
-    let _ = std::fs::remove_file(locked_marker());
-    announce(false);
+    locker_gone(false);
 }
 
 #[cfg(test)]

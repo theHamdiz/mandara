@@ -12618,3 +12618,6 @@
 "Blur strength" = "ぼかしの強さ"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "カスタムのぼかしで使います。0 にすると壁紙はぼけません"
 "Edit" = "編集"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} はすでに {repository} からインストールされています。{other} のものをインストールするには、先にアンインストールしてください。"

@@ -12276,3 +12276,6 @@
 "Blur strength" = "ब्लरची तीव्रता"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "सानुकूल ब्लरसोबत वापरले जाते; 0 वर आपला वॉलपेपर स्पष्ट राहतो"
 "Edit" = "संपादित करा"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} आधीच {repository} वरून इंस्टॉल केलेले आहे. {other} वरील इंस्टॉल करण्यासाठी आधी ते अनइंस्टॉल करा."

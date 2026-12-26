@@ -12276,3 +12276,6 @@
 "Blur strength" = "Intensità della sfocatura"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Si usa con una sfocatura personalizzata; a 0 il tuo sfondo resta nitido"
 "Edit" = "Modifica"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} è già installato da {repository}. Disinstallalo prima per installare quello di {other}."

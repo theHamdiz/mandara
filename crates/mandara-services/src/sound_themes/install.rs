@@ -264,8 +264,9 @@ fn copy_file(from: &Path, to: &Path, limit: u64, budget: &mut Budget) -> Result<
 
 /// Copies the theme under `src` into `out`: sound files, `index.theme` at
 /// the top, licence and credit files, and links. A link to a sound inside
-/// the theme stays a link; one to a sound elsewhere in the unpacked archive
-/// (`bounds`) becomes a copy; any other is dropped.
+/// the theme stays a link when it gets there without leaving the theme, which
+/// is about to move; otherwise, and for one to a sound elsewhere in the
+/// unpacked archive (`bounds`), it becomes a copy; any other is dropped.
 fn copy_tree(src: &Path, out: &Path, bounds: &Path, budget: &mut Budget) -> Result<(), String> {
     let src_real = std::fs::canonicalize(src).map_err(|e| e.to_string())?;
     let bounds_real = std::fs::canonicalize(bounds).map_err(|e| e.to_string())?;
@@ -292,8 +293,13 @@ fn copy_tree(src: &Path, out: &Path, bounds: &Path, budget: &mut Budget) -> Resu
                 if !target.is_file() {
                     continue;
                 }
-                if target.starts_with(&src_real) {
-                    let link = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                let link = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                let at = path.strip_prefix(src).map_err(|e| e.to_string())?;
+                // Kept only as spelled: folding `dl/../x`, where `dl` is itself a
+                // link, would name another file. Such a link is copied instead.
+                if target.starts_with(&src_real)
+                    && crate::app_install::archive::contained_link(at, &link).is_some_and(|folded| folded == link)
+                {
                     budget.take(0)?;
                     std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
                     std::os::unix::fs::symlink(link, &to).map_err(|e| e.to_string())?;

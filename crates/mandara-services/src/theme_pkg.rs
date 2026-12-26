@@ -276,7 +276,7 @@ pub fn copy_tree(from: &Path, to: &Path, opts: &ExtractOptions<'_>, cancel: &Ato
                 stack.push(child);
             } else if kind.is_symlink() {
                 if let Ok(target) = std::fs::read_link(e.path())
-                    && archive::link_stays_inside(&child, &target)
+                    && let Some(target) = archive::contained_link(&child, &target)
                 {
                     std::os::unix::fs::symlink(&target, &out).map_err(|e| e.to_string())?;
                 }
@@ -626,9 +626,11 @@ mod tests {
         std::os::unix::fs::symlink("a.svg", src.join("T/48/b.svg")).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", src.join("T/48/c.svg")).unwrap();
         std::os::unix::fs::symlink("../../../outside", src.join("T/48/d.svg")).unwrap();
+        std::os::unix::fs::symlink("b.svg/../a.svg", src.join("T/48/e.svg")).unwrap();
         let out = dir.path().join("out");
         copy_tree(&src, &out, &ExtractOptions::APPS, &NO_CANCEL, &|_| {}).unwrap();
         assert!(out.join("T/48/a.svg").is_file() && out.join("T/48/b.svg").is_symlink());
+        assert_eq!(std::fs::read_link(out.join("T/48/e.svg")).unwrap(), Path::new("a.svg"), "no climbing after a name that may be a link");
         assert!(std::fs::symlink_metadata(out.join("T/48/c.svg")).is_err() && std::fs::symlink_metadata(out.join("T/48/d.svg")).is_err());
         let few = ExtractOptions { max_entries: 2, ..ExtractOptions::APPS };
         assert!(copy_tree(&src, &dir.path().join("out2"), &few, &NO_CANCEL, &|_| {}).is_err());

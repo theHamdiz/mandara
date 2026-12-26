@@ -12378,3 +12378,6 @@
 "Blur strength" = "ব্লারের মাত্রা"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "কাস্টম ব্লারের সঙ্গে ব্যবহৃত হয়; 0 হলে আপনার ওয়ালপেপার স্পষ্ট থাকে"
 "Edit" = "সম্পাদনা করুন"
+
+# ── Marketplace: one publisher per plugin ───────────────────────
+"{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ইতিমধ্যে {repository} থেকে ইনস্টল করা আছে। {other} থেকেরটি ইনস্টল করতে আগে এটি আনইনস্টল করুন।"
