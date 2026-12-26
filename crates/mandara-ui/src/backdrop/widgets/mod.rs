@@ -3138,25 +3138,47 @@ impl PreviewLayer {
             y + self.rect.y as f32 - self.outer.1,
         )
     }
+
+    /// The wallpaper colour (of its small copy `tone`) this picture lies on
+    /// at `place`, as the painter reads it.
+    pub fn ground(
+        &self,
+        place: &mandara_config::desktop_widgets::Placement,
+        frame: (f32, f32),
+        tone: &image::RgbImage,
+    ) -> Color {
+        let (x, y) = self.at(place, frame);
+        let (w, h) = (self.rect.w as f32, self.rect.h as f32);
+        crate::desktop::region_tone(
+            tone,
+            ((x + w / 2.0) / frame.0, (y + h / 2.0) / frame.1),
+            (w / frame.0 * TONE_HALF, h / frame.1 * TONE_HALF),
+        )
+    }
 }
 
 /// `w` alone on a transparent `size` frame, cropped to what it draws (see
 /// [`PreviewLayer`]). Studio and gallery tiles use example scene data.
+/// `tone` is a small copy of the wallpaper it will lie on
+/// ([`crate::wallpaper::thumbnail_tone`]), so its automatic colours are the
+/// desktop's.
 pub fn preview_layer(
     w: &DesktopWidget,
     size: (u32, u32),
     fonts: &FontNames,
     primary: Color,
+    tone: Option<&image::RgbImage>,
     text: &mut TextPainter,
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
     let scene = WidgetScene::preview(vec![w.clone()]);
-    live_layer(
+    layer_over(
         w,
         size,
         fonts,
         primary,
         &scene,
         None,
+        tone,
         text,
         &preview_bands(),
     )
@@ -3176,6 +3198,21 @@ pub fn live_layer(
     text: &mut TextPainter,
     bands: &[f32],
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
+    layer_over(w, size, fonts, primary, scene, sampler, None, text, bands)
+}
+
+/// [`live_layer`] read against the wallpaper in `tone`.
+fn layer_over(
+    w: &DesktopWidget,
+    size: (u32, u32),
+    fonts: &FontNames,
+    primary: Color,
+    scene: &WidgetScene,
+    sampler: Option<&sysmon::Sampler>,
+    tone: Option<&image::RgbImage>,
+    text: &mut TextPainter,
+    bands: &[f32],
+) -> Option<(image::RgbaImage, PreviewLayer)> {
     let names: [&str; 0] = [];
     let o = OutputCx {
         id: 0,
@@ -3183,7 +3220,7 @@ pub fn live_layer(
         logical: (size.0 as f32, size.1 as f32),
         physical: size,
         scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
-        tone: None,
+        tone,
         primary,
         fonts,
         depth: false,
@@ -3423,6 +3460,25 @@ pub(super) mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// A preview's automatic ink is light on a dark wallpaper and dark on a
+    /// light one, as on the desktop.
+    #[test]
+    fn a_preview_takes_its_ink_from_the_wallpaper() {
+        let w = DesktopWidget { id: "c".into(), kind: WidgetKind::Clock(Default::default()), ..DesktopWidget::default() };
+        let mut text = TextPainter::new();
+        let fonts = FontNames::default();
+        let mut brightness = |level: u8| {
+            let tone = image::RgbImage::from_pixel(16, 9, image::Rgb([level; 3]));
+            let (picture, geom) = preview_layer(&w, (640, 360), &fonts, Color::oklch(0.6, 0.12, 220.0), Some(&tone), &mut text).expect("a clock paints");
+            assert_eq!(geom.ground(&w.place, (640.0, 360.0), &tone).to_rgba8()[0], level);
+            let solid: Vec<u32> = picture.pixels().filter(|p| p.0[3] > 200).map(|p| u32::from(p.0[1])).collect();
+            assert!(!solid.is_empty());
+            solid.iter().sum::<u32>() / solid.len() as u32
+        };
+        assert!(brightness(20) > 200);
+        assert!(brightness(240) < 80);
     }
 
     #[test]

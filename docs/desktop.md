@@ -199,7 +199,7 @@ names stay as you wrote them.
   list|install|apply|remove|import` scripts it.
 
 <p align="center">
-  <img src="screenshots/studio-cursors.webp" alt="Studio → Themes → Cursors: the applied cursor drawn at 32 px, the cursor settings and the theme gallery with previews, licences and variants" width="100%"/>
+  <img src="screenshots/studio-cursors.webp" alt="Studio → Themes → Cursors: every shape of the applied cursor, its size and settings, and the gallery of cursor themes" width="100%"/>
   <br/>
   <sub>Studio → Themes → Cursors: the applied cursor, its settings and the theme gallery.</sub>
 </p>
@@ -444,14 +444,14 @@ anything that must stay fixed is a named, documented constant.
 ## Keyboard shortcut cards
 
 <p align="center">
-  <img src="screenshots/studio-shortcuts.webp" alt="Keyboard shortcut cards: Alt+V and Super+Shift+V open the clipboard, Print, Alt+Print and Ctrl+Print take screenshots, with conflict badges" width="100%"/>
+  <img src="screenshots/studio-shortcuts.webp" alt="Keyboard shortcuts: Alt+V and Super+Shift+V open the clipboard, Print, Ctrl+Print and Alt+Print take screenshots" width="100%"/>
   <br/>
-  <sub>Studio → Keyboard shortcuts: Alt+V for the clipboard, Print for screenshots, and the <b>Used by your config</b>, <b>Duplicate</b> and <b>Needs Super, Ctrl or Alt</b> badges.</sub>
+  <sub>Studio → Keyboard shortcuts: Alt+V for the clipboard, Print for screenshots.</sub>
 </p>
 
-Studio → Keyboard shortcuts shows every binding as a card. Click the keycap
-chip and press the keys to record a new chord. Each card checks itself as
-you type: **Duplicate** when two Mandara binds share a chord, **Needs
+Studio → Keyboard shortcuts shows every binding on a row. Click the keys
+and press new ones to record another chord. Each row checks itself as you
+type: **Duplicate** when two Mandara binds share a chord, **Needs
 Super, Ctrl or Alt** when a bind would swallow plain typing, and **Used by
 your config** with the exact file and line when your own compositor config
 already has that chord. Mandara never overrides a key you already use; its

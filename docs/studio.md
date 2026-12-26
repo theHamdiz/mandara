@@ -26,16 +26,16 @@ The compositor still controls window placement and tiling.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/studio-nav.webp" alt="Grouped, collapsible navigation" width="100%"/><br/><sub><b>Navigation</b>: grouped, collapsible, searchable</sub></td>
-<td width="50%" valign="top"><img src="screenshots/studio-desktop-widgets.webp" alt="Desktop, Widgets tab: a live preview of the desktop beside the list of placed widgets, then the Add a widget gallery grouped by plugin as an even grid of same-size tiles" width="100%"/><br/><sub><b>Desktop</b>: the preview, your widgets and the gallery</sub></td>
+<td width="50%" valign="top"><img src="screenshots/studio-nav.webp" alt="The sidebar with two groups folded, beside the Dock page" width="100%"/><br/><sub><b>Navigation</b>: grouped, collapsible, searchable</sub></td>
+<td width="50%" valign="top"><img src="screenshots/studio-desktop-widgets.webp" alt="Desktop, Widgets tab: a live preview of the desktop beside the list of placed widgets, with the settings for all widgets below" width="100%"/><br/><sub><b>Desktop</b>: the preview and your widgets</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/studio-bar.webp" alt="Bar: Shape, Appearance and Capsules sections with item capsules switched on, their colour, strength and outline" width="100%"/><br/><sub><b>Bar</b>: shape, appearance and item capsules</sub></td>
+<td width="50%" valign="top"><img src="screenshots/studio-bar.webp" alt="Bars: the presets, each with a small drawing of its shape and a line about it" width="100%"/><br/><sub><b>Bars</b>: one click for a whole bar</sub></td>
 <td width="50%" valign="top"><img src="screenshots/studio-plugins.webp" alt="Plugins → Installed: the Mandara plugins with on / off counts, filter chips and switches" width="100%"/><br/><sub><b>Plugins → Installed</b></sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="screenshots/studio-power-menu.webp" alt="Power & Idle: session menu editor" width="100%"/><br/><sub><b>Power &amp; Idle</b>: the session menu editor</sub></td>
-<td width="50%" valign="top"><img src="screenshots/studio-about.webp" alt="About: the version, license badges and updates" width="100%"/><br/><sub><b>About</b>: version and binary-patch updates</sub></td>
+<td width="50%" valign="top"><img src="screenshots/studio-about.webp" alt="About: the version, how many plugins, commands and languages are built in, and updates" width="100%"/><br/><sub><b>About</b>: version and binary-patch updates</sub></td>
 </tr>
 <tr>
 <td colspan="2" align="center"><img src="screenshots/studio-home-ar.webp" alt="العربية: right to left, «ستوديو المندرة»" width="100%"/><br/><sub><b>العربية</b>: every page mirrored right to left, «ستوديو المندرة»</sub></td>
@@ -158,7 +158,7 @@ how many of its settings match, and pages without matches fade.
 | ← / → · ↑ / ↓ (a slider focused; ← / → mirrored in RTL) | Step the slider |
 | PgUp / PgDn · Home / End (a slider focused) | A tenth of its range · its ends |
 
-<img src="screenshots/studio-nav.webp" alt="Collapsed groups and the Dock page"/>
+<img src="screenshots/studio-nav.webp" alt="The sidebar with two groups folded, beside the Dock page"/>
 
 ## Pages
 

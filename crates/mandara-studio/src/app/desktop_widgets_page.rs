@@ -120,6 +120,8 @@ struct PageState {
     /// The wallpaper's thumbnail `(wallpaper, thumbnail)`; one that failed
     /// isn't tried again until the wallpaper changes.
     thumb: Option<(PathBuf, PathBuf)>,
+    /// `thumb` in small: the widgets take their automatic colours from it.
+    tone: Option<image::RgbImage>,
     thumb_failed: Option<PathBuf>,
     thumb_loading: bool,
     /// The font picker of the selected widget's own font.
@@ -356,14 +358,16 @@ impl StudioView {
         }
         cx.global_mut::<PageState>().thumb_loading = true;
         let task = cx.background_executor().spawn(async move {
-            let made = mandara_ui::wallpaper::thumbnail(&path);
-            (path, made.ok())
+            let made = mandara_ui::wallpaper::thumbnail(&path).ok();
+            let tone = made.as_deref().and_then(mandara_ui::wallpaper::thumbnail_tone);
+            (path, made, tone)
         });
         cx.spawn(async move |this, cx| {
-            let (path, thumb) = task.await;
+            let (path, thumb, tone) = task.await;
             let _ = this.update(cx, |_, cx| {
                 let s = cx.global_mut::<PageState>();
                 s.thumb_loading = false;
+                s.tone = tone;
                 match thumb {
                     Some(t) => s.thumb = Some((path, t)),
                     None => s.thumb_failed = Some(path),
@@ -390,17 +394,24 @@ impl StudioView {
             }
             keep
         });
+        // The wallpaper under a widget, once its box is known: a widget moved
+        // onto other colours is painted again.
+        let frame_f = (frame.0 as f32, frame.1 as f32);
+        let ground = |w: &DesktopWidget, geom: &PreviewLayer, tone: &Option<image::RgbImage>| tone.as_ref().map(|t| geom.ground(&w.place, frame_f, t).to_rgba8());
         for w in painted {
-            let k = key((mandara_ui::backdrop::widgets::content_key(w), primary.to_rgba8(), &fonts, lang, frame, minute));
+            let content = mandara_ui::backdrop::widgets::content_key(w);
+            let key_on = |under| key((content, primary.to_rgba8(), &fonts, lang, frame, minute, under));
+            let k = key_on(s.layers.get(&w.id).and_then(|l| ground(w, &l.geom, &s.tone)));
             if s.layers.get(&w.id).is_some_and(|l| l.key == k) {
                 continue;
             }
             let text = s.painter.get_or_insert_with(TextPainter::new);
             text.set_arabic_font(&fonts.arabic);
-            match mandara_ui::backdrop::widgets::preview_layer(w, frame, &fonts, primary, text) {
+            match mandara_ui::backdrop::widgets::preview_layer(w, frame, &fonts, primary, s.tone.as_ref(), text) {
                 Some((rgba, geom)) => {
                     let image = render_image(rgba);
-                    if let Some(old) = s.layers.insert(w.id.clone(), Layer { key: k, image, geom }) {
+                    let key = key_on(ground(w, &geom, &s.tone));
+                    if let Some(old) = s.layers.insert(w.id.clone(), Layer { key, image, geom }) {
                         retired.push(old.image);
                     }
                 }

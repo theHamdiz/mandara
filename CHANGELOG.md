@@ -30,6 +30,9 @@ now a searchable wiki too.
 - Tags and workspaces with windows stand out from empty ones in the bar
   when app icons are off, and on River, which doesn't say which windows are on a
   tag.
+- Studio's previews show the desktop clock in the colour it really has on
+  your wallpaper, and "Use the preset's items" on the Bars page is a normal
+  button instead of a bar across the page.
 - **The numbers are right again.** The wallpaper generator says it has thirteen
   styles, and the guides count the Looks and language packs correctly.
 
