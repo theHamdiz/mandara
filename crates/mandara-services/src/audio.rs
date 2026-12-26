@@ -287,7 +287,8 @@ impl StreamPlayback {
 }
 
 /// Returns sorted, deduplicated sink indices carrying active non-loopback
-/// playback on unmuted sinks.
+/// playback on unmuted sinks. The mute of an effects processor's sink never
+/// silences what plays into it (see [`heard`]), so it doesn't count.
 pub(crate) fn active_playback_sinks(streams: &[StreamPlayback], sinks: &[heard::SinkFacts], sink_muted: &[(u32, bool)]) -> Vec<u32> {
     let mut active: Vec<u32> = streams
         .iter()
@@ -302,7 +303,7 @@ pub(crate) fn active_playback_sinks(streams: &[StreamPlayback], sinks: &[heard::
             if is_virtual_loopback {
                 return false;
             }
-            let target_muted = sink_muted.iter().find(|(id, _)| *id == st.sink_index).is_some_and(|(_, muted)| *muted);
+            let target_muted = sink_muted.contains(&(st.sink_index, true)) && !sinks.iter().any(|sf| sf.index == st.sink_index && sf.volume_ignored);
             !target_muted
         })
         .map(|st| st.sink_index)
@@ -966,6 +967,14 @@ mod tests {
             StreamPlayback::new(2, false, false, None),
         ];
         assert!(has_active_playback(&active_ee, &sinks, &unmuted));
+
+        // Its sink is marked muted, which silences nothing: Easy Effects
+        // takes the sound from before the mute.
+        let ee_muted = [(1, false), (2, true)];
+        let [speakers, easy_effects] = sinks.clone();
+        let ignoring = [speakers, heard::SinkFacts { volume_ignored: true, ..easy_effects }];
+        assert!(has_active_playback(&active_ee, &ignoring, &ee_muted), "music plays on");
+        assert!(!has_active_playback(&active_ee, &sinks, &ee_muted), "a sink that does heed its mute is silent");
     }
 
     #[test]

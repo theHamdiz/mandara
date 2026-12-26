@@ -44,8 +44,12 @@ const LOW_HZ: f32 = 40.0;
 const HIGH_HZ: f32 = 16_000.0;
 /// Bytes per `Float32Le` mono sample.
 const SAMPLE_BYTES: usize = 4;
-/// Capture fragments per second requested from the server (~10 ms each).
-const FRAGMENTS_PER_S: u32 = 100;
+/// Samples in one block asked of the server, ~43 ms. PipeWire runs the
+/// whole sound graph, the music player and its effects included, at the
+/// shortest step anyone in it asks for, and short steps crackle on a busy
+/// machine. This is the longest step it takes by itself, so listening never
+/// shortens anyone's; `timeline` moves the levels evenly between two blocks.
+const BLOCK: u32 = 2048;
 /// Socket read timeout: how often a quiet capture re-checks subscribers.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
 /// Samples between two analyses: one [`STEP`] of sound.
@@ -242,7 +246,7 @@ fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Res
                 index: s.index,
                 name: facts.name,
                 running: facts.running,
-                muted: s.muted,
+                muted: s.muted && !facts.volume_ignored,
                 virtual_sink: facts.virtual_sink,
                 link_group: facts.link_group,
             }
@@ -347,6 +351,29 @@ fn capture(s: &Shared) -> Result<(), String> {
     Ok(())
 }
 
+/// Listens to `monitor` without touching what plays: it asks for no
+/// shorter step ([`BLOCK`]) and no lower latency, and a passive stream lets
+/// the output rest once nothing plays.
+fn record_params(monitor: CString) -> protocol::RecordStreamParams {
+    let mut props = protocol::Props::new();
+    props.set(protocol::Prop::MediaName, CString::from(c"Spectrum"));
+    props.set_bytes(c"node.passive", b"true\0");
+    protocol::RecordStreamParams {
+        source_name: Some(monitor),
+        sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 1, sample_rate: RATE },
+        channel_map: protocol::ChannelMap::mono(),
+        buffer_attr: protocol::stream::BufferAttr {
+            max_length: u32::MAX,
+            target_length: u32::MAX,
+            pre_buffering: u32::MAX,
+            minimum_request_length: u32::MAX,
+            fragment_size: BLOCK * SAMPLE_BYTES as u32,
+        },
+        props,
+        ..Default::default()
+    }
+}
+
 enum Reconnect {
     Done,
     SwitchMonitor,
@@ -381,25 +408,7 @@ fn capture_once(
     let monitor_name = resolve_monitor_source(&mut sock, version)?;
     let monitor = CString::new(monitor_name.clone()).map_err(err)?;
 
-    let mut stream_props = protocol::Props::new();
-    stream_props.set(protocol::Prop::MediaName, CString::from(c"Spectrum"));
-    let params = protocol::RecordStreamParams {
-        source_name: Some(monitor),
-        sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 1, sample_rate: RATE },
-        channel_map: protocol::ChannelMap::mono(),
-        buffer_attr: protocol::stream::BufferAttr {
-            max_length: u32::MAX,
-            target_length: u32::MAX,
-            pre_buffering: u32::MAX,
-            minimum_request_length: u32::MAX,
-            // ~10 ms fragments.
-            fragment_size: (RATE / FRAGMENTS_PER_S) * SAMPLE_BYTES as u32,
-        },
-        flags: protocol::stream::StreamFlags { adjust_latency: true, ..Default::default() },
-        props: stream_props,
-        ..Default::default()
-    };
-    protocol::write_command_message(sock.get_mut(), TAG_RECORD, &Command::CreateRecordStream(params), version).map_err(err)?;
+    protocol::write_command_message(sock.get_mut(), TAG_RECORD, &Command::CreateRecordStream(record_params(monitor)), version).map_err(err)?;
     let (_, rec) = protocol::read_reply_message::<protocol::CreateRecordStreamReply>(&mut sock, version).map_err(|e| format!("record {}: {e}", monitor_name))?;
     if rec.sample_spec.format != protocol::SampleFormat::Float32Le {
         return Err(format!("unexpected sample format {:?}", rec.sample_spec.format));
@@ -488,7 +497,8 @@ fn next_part<'a>(rest: &mut &'a [u8], fresh: &mut usize) -> Option<&'a [u8]> {
     (n > 0).then_some(part)
 }
 
-/// Appends little-endian `f32` samples to the sliding analysis window:
+/// Appends little-endian `f32` samples to the sliding analysis window
+/// (a broken one, which would spoil every level after it, as silence):
 /// one block move per fragment (not one shift per sample) and no
 /// allocation.
 fn push_samples(ring: &mut [f32], bytes: &[u8]) {
@@ -499,7 +509,8 @@ fn push_samples(ring: &mut [f32], bytes: &[u8]) {
     let len = ring.len();
     ring.copy_within(keep.., 0);
     for (dst, c) in ring[len - keep..].iter_mut().zip(bytes.as_chunks::<SAMPLE_BYTES>().0.iter().skip(skip)) {
-        *dst = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        let sample = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        *dst = if sample.is_finite() { sample } else { 0.0 };
     }
 }
 
@@ -599,6 +610,27 @@ mod tests {
             }
             assert_eq!(steps, 90 * block / HOP, "{block}");
         }
+    }
+
+    /// Listening never makes the sound server work in shorter steps than
+    /// the music asks for, nor keeps an output awake.
+    #[test]
+    fn listening_leaves_what_plays_alone() {
+        let params = record_params(c"speakers.monitor".into());
+        assert!(!params.flags.adjust_latency && !params.flags.early_requests);
+        let asked = params.buffer_attr.fragment_size / SAMPLE_BYTES as u32;
+        assert!(asked >= 2048 * RATE / 48_000, "PipeWire's longest step by default, not {asked} samples");
+        assert_eq!(crate::audio::heard::raw_prop(&params.props, "node.passive").as_deref(), Some("true"));
+        let most = (NEWEST_HOPS * HOP) as u32;
+        assert!(asked <= most, "a whole block is analysed");
+    }
+
+    #[test]
+    fn a_broken_sample_is_silence() {
+        let mut ring = vec![1.0f32; 4];
+        let bytes: Vec<u8> = [f32::NAN, f32::INFINITY, 0.5].iter().flat_map(|x| x.to_le_bytes()).collect();
+        push_samples(&mut ring, &bytes);
+        assert_eq!(ring, [1.0, 0.0, 0.0, 0.5]);
     }
 
     #[test]
