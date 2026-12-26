@@ -102,6 +102,7 @@ mod tests {
             (Target::Hyprland, "hyprland.lua"),
             (Target::Umbriel, "umbriel.toml"),
             (Target::Sway, "sway.conf"),
+            (Target::Scroll, "scroll.conf"),
         ] {
             let config = CompositorConfig {
                 keybinds: vec![Keybind::new(

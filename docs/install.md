@@ -440,8 +440,8 @@ UPower, AccountsService, GeoClue, BSDisks and GNOME Keyring. Then it:
 - puts the admin helper in `/usr/local/lib/mandara` (owned by
   `root:wheel`), which Studio and the Updates panel run through pkexec.
 
-It can install Niri, Hyprland, Sway or River Classic (`river-classic`)
-from FreeBSD's packages. The Inter font isn't packaged for FreeBSD, so
+It can install Niri, Hyprland, Sway, River Classic (`river-classic`), labwc
+or dwl from FreeBSD's packages. The Inter font isn't packaged for FreeBSD, so
 Mandara falls back to its other fonts. NetworkManager, BlueZ, UDisks2's
 own daemon and power-profiles-daemon don't exist on FreeBSD; Studio shows
 those panels locked with the reason. External monitor brightness over
@@ -766,6 +766,7 @@ include line to your compositor's Home Manager config yourself:
 | **Hyprland ≤ 0.56** | `source = ~/.config/mandara/generated/hyprland.conf`, e.g. `wayland.windowManager.hyprland.settings.source = [ "~/.config/mandara/generated/hyprland.conf" ];` |
 | **Umbriel** | `"/home/you/.config/mandara/generated/umbriel.toml"` in `[include.optional] files` of `config.toml` |
 | **Sway** | `include ~/.config/mandara/generated/sway.conf` at the end, e.g. `wayland.windowManager.sway.extraConfig` |
+| **scroll** | `include ~/.config/mandara/generated/scroll.conf` at the end of `~/.config/scroll/config` |
 | **River Classic** | no include line: add `riverctl spawn mandara` to your `init` |
 
 After `home-manager switch`, run `mandara setup` once: it finds your line
@@ -1271,6 +1272,9 @@ the binding mode and the shortcut sheet. On top of that:
 - Mandara's **Overview** action shows all of scroll's workspaces at once.
 - **Rounded corners and shadows** can be set in Studio. **Blur** needs a newer
   scroll than 1.12.22; where yours can't blur, that row is locked and says so.
+  It also needs scroll's Vulkan renderer, which is its default.
+- scroll puts a gap around every window, so the **gap to the screen edges** is
+  never less than half the gap between windows.
 - Opacity stays locked, as on Sway: it is a command for one window, not a
   setting.
 
@@ -1358,7 +1362,8 @@ What `--fix-conflicts` does:
 - Each conflicting line is commented out with a `mandara-retired:` marker,
   after a timestamped backup of every file it touches. On Umbriel only the
   program's entry leaves the `general.autostart` list; the rest of the list
-  stays. On Sway a `bar { … }` block is retired whole.
+  stays. On Sway and scroll a `bar { … }` block is retired
+  whole.
 - Keys an old tool used (an extra launcher shortcut, say) are re-bound to the
   Mandara equivalent.
 - The compositor then validates the result (`mango -p`, `niri validate`,
@@ -1431,7 +1436,7 @@ against a real Hyprland yet; an output the doctor doesn't recognise is
 still shown as it is.
 
 Sway sets up its backend before it reads a config, even to validate one,
-so the doctor runs `sway --validate` with a headless backend and software
+so the doctor runs `sway --validate` (and `scroll --validate`) with a headless backend and software
 rendering (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`) in its private
 runtime folder: nothing touches your screens, seat or GPU. Sway names no
 line for a key bound twice (it says "Overwriting binding"), so the doctor

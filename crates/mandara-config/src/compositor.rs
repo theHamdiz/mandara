@@ -1117,7 +1117,7 @@ pub(crate) fn normalize_mod(m: &str) -> Option<&'static str> {
 }
 
 /// The modifiers a Studio-captured chord may carry, as each compositor
-/// spells them: `(normalized, [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle])`.
+/// spells them: `(normalized, [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl])`.
 /// From Aqueous on, binds stay in their own settings, which
 /// Mandara never writes: their columns only name the modifiers for display.
 /// Umbriel documents Super, Ctrl, Alt and Shift only (its `Mod` follows
@@ -2825,7 +2825,7 @@ pub fn emit_umbriel(cfg: &ManagedConfig) -> Emitted {
 
 /// Sway's default `gaps inner` (logical px): the edge gap Studio's outer gap
 /// is measured against when the inner gap is left alone.
-const SWAY_DEFAULT_GAP: u32 = 0;
+const SWAY_DEFAULT_GAP: i64 = 0;
 
 /// A colour as sway writes it (`#rrggbbaa`).
 fn sway_color(hex: &str) -> String {
@@ -2921,6 +2921,22 @@ fn scroll_look(l: &CompositorLook, blur: Option<bool>) -> String {
     look
 }
 
+/// `gaps inner` and `gaps outer` for the gaps Studio shows: between two
+/// windows, and from a window to the screen edge. Both compositors add the
+/// outer gap to the inner one at the edges, but Sway puts one inner gap
+/// between two windows and takes a negative outer gap, while scroll puts the
+/// inner gap on every side of each window, so two meet between neighbours,
+/// and reads a negative outer gap as none.
+fn sway_family_gaps(target: Target, l: &CompositorLook) -> (Option<i64>, Option<i64>) {
+    let scroll = target == Target::Scroll;
+    let inner = l.gaps_inner.map(|g| i64::from(if scroll { g.div_ceil(2) } else { g }));
+    let outer = l.gaps_outer.map(|g| {
+        let extra = i64::from(g) - inner.unwrap_or(SWAY_DEFAULT_GAP);
+        if scroll { extra.max(0) } else { extra }
+    });
+    (inner, outer)
+}
+
 /// The drop-in of a compositor that [speaks Sway](Target::speaks_sway);
 /// `extra_look` is what it adds to Sway's window look.
 fn emit_sway_family(target: Target, cfg: &ManagedConfig, extra_look: &str) -> Emitted {
@@ -2934,13 +2950,12 @@ fn emit_sway_family(target: Target, cfg: &ManagedConfig, extra_look: &str) -> Em
         let _ = writeln!(s, "\nexec {}", cfg.mandara_bin);
     }
     let mut look = String::new();
-    if let Some(g) = l.gaps_inner {
+    let (inner, outer) = sway_family_gaps(target, l);
+    if let Some(g) = inner {
         let _ = writeln!(look, "gaps inner {g}");
     }
-    // Sway's outer gap is added to the inner one at the screen edges.
-    if let Some(outer) = l.gaps_outer {
-        let d = outer as i64 - l.gaps_inner.unwrap_or(SWAY_DEFAULT_GAP) as i64;
-        let _ = writeln!(look, "gaps outer {d}");
+    if let Some(g) = outer {
+        let _ = writeln!(look, "gaps outer {g}");
     }
     look.push_str(extra_look);
     if !look.is_empty() {
@@ -7449,6 +7464,9 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             .partition(|l| !l.starts_with("default_decoration ") && !l.starts_with("animations "));
         assert_eq!(own, ["default_decoration border_radius 9", "default_decoration shadow true", "animations enabled no"]);
         let theirs = theirs.join("\n") + "\n";
+        // The same gaps on screen take other numbers on scroll.
+        assert!(theirs.contains("gaps inner 2\ngaps outer 14\n") && sway.text.contains("gaps inner 4\ngaps outer 12\n"));
+        let theirs = theirs.replace("gaps inner 2\ngaps outer 14\n", "gaps inner 4\ngaps outer 12\n");
         assert!(theirs.contains("for_window [app_id=\"^mpv$\"] floating enable, decoration shadow false\n"));
         assert_eq!(theirs.replace(", decoration shadow false", "").replace("scroll can't quote", "sway can't quote"), sway.text);
         assert_eq!(scroll.skipped.len(), sway.skipped.len());
@@ -7459,6 +7477,23 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         // Nothing chosen, nothing written.
         assert_eq!(emit(Target::Scroll, &managed(&CompositorConfig::default(), &[])).text, emit(Target::Sway, &managed(&CompositorConfig::default(), &[])).text);
         assert_eq!(Target::Scroll.include_line().rsplit('/').next(), Some("scroll.conf"));
+    }
+
+    #[test]
+    fn scrolls_gaps_match_what_studio_shows() {
+        let gaps = |target, inner, outer| sway_family_gaps(target, &CompositorLook { gaps_inner: inner, gaps_outer: outer, ..Default::default() });
+        for (inner, outer, sway, scroll) in [
+            (Some(12), Some(10), (Some(12), Some(-2)), (Some(6), Some(4))),
+            (Some(0), Some(8), (Some(0), Some(8)), (Some(0), Some(8))),
+            // A window's own gap reaches the edge: less than that isn't possible.
+            (Some(10), Some(0), (Some(10), Some(-10)), (Some(5), Some(0))),
+            // An odd gap is never lost, and an unset one stays the person's.
+            (Some(1), None, (Some(1), None), (Some(1), None)),
+            (None, Some(9), (None, Some(9)), (None, Some(9))),
+        ] {
+            assert_eq!(gaps(Target::Sway, inner, outer), sway);
+            assert_eq!(gaps(Target::Scroll, inner, outer), scroll);
+        }
     }
 
     /// Every line, through the include line and scroll's own checker, when
