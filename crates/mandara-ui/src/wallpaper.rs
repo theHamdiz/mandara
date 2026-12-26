@@ -558,6 +558,8 @@ pub fn still_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     let out = cache.join("posters").join(cache_key(path, "poster"));
     if !out.exists() {
         save_jpeg(&*open_still(path)?, &out, POSTER_QUALITY)?;
+        // A whole frame was decoded for it, once per clip.
+        mandara_services::memory::request_trim();
     }
     Ok(out)
 }
