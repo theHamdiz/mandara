@@ -886,7 +886,7 @@
           <p>Every release has a FreeBSD 14+ build. One line with FreeBSD’s own <code>fetch</code> downloads it, checks its signature and sets everything up with <code>pkg</code>, except the login screen: greetd isn’t packaged for FreeBSD yet, so <a href="docs/login-manager.html#freebsd">build it first</a>.</p>
           <pre><code>sh -c 'f=$(mktemp) &amp;&amp; trap "rm -f -- \"\$f\"" 0 &amp;&amp; fetch -o "$f" https://mandara.sh/install.sh &amp;&amp; sh "$f" "$@"' sh</code></pre>
           <ul class="bsd-facts">
-            <li>Sway, Hyprland, niri and River from ports</li>
+            <li>Sway, Hyprland, Niri, River, labwc and dwl from packages</li>
             <li>Sound through OSS, PulseAudio or PipeWire</li>
             <li><code>pkg</code> and <code>freebsd-update</code> in the Updates panel</li>
           </ul>

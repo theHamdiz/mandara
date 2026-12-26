@@ -358,7 +358,14 @@ fn every_page_counts_and_names_all_compositors() {
     for page in COMPOSITOR_LIST_PAGES {
         let text = read(page);
         let words: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let missing: Vec<_> = COMPOSITOR_NAMES.iter().filter(|name| !words.contains(**name)).collect();
+        // Whole words: "scrolling" doesn't name scroll.
+        let named = |name: &str| {
+            words.match_indices(name).any(|(at, _)| {
+                let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+                !letter(words[..at].chars().next_back()) && !letter(words[at + name.len()..].chars().next())
+            })
+        };
+        let missing: Vec<_> = COMPOSITOR_NAMES.iter().filter(|name| !named(name)).collect();
         assert!(missing.is_empty(), "{page} doesn't mention {missing:?}");
     }
 }

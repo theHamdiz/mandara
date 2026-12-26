@@ -161,7 +161,7 @@ config, and only for compositors whose own checker accepted them:
 Older Hyprland setups (hyprlang) get none, since no Hyprland that reads that
 format was available to check them; Studio says so. Sway, River, labwc,
 Pinnacle and dwl have no window animations, COSMIC, Plasma, DriftWM and Jay set their
-own, and Mandara can't set them on Umbriel or Aqueous yet: on those the
+own, and Mandara can't set them on Umbriel, Aqueous or scroll yet: on those the
 controls stay visible with the reason instead. With *Compositor → Effects →
 Animations* off, nothing is written. MangoWM picks the edge a window slides from itself, and Niri has no
 slide or zoom of its own, so it gets each style's timing and springs.
