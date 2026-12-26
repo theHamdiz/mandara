@@ -173,6 +173,9 @@ pub struct State {
     /// dwl's window list tells which window is focused, and focuses one when
     /// asked (its window-control patch).
     dwl_window_control: bool,
+    /// Windows shown as focused that may be another one just like it: they
+    /// are never changed by name.
+    guessed: Vec<u32>,
     serial: u64,
 }
 
@@ -301,6 +304,7 @@ impl State {
     pub fn set_dwl(&mut self, view: dwl::View, focus: bool) -> bool {
         let mut changed = self.dwl.as_ref() != Some(&view);
         self.dwl_window_control = !focus;
+        self.guessed.clear();
         if focus {
             let mut placed: Vec<(u32, u32, bool, bool)> = Vec::new();
             for (name, o) in view.focused_windows() {
@@ -315,6 +319,8 @@ impl State {
                     let mut all = named().map(|(id, _)| *id);
                     all.next().filter(|_| all.next().is_none())
                 });
+                let alike = self.windows.values().filter(|w| w.app_id == o.app_id && o.titled(&w.title)).count();
+                self.guessed.extend(found.filter(|_| alike > 1));
                 placed.extend(found.map(|id| (id, output, o.selected, o.fullscreen)));
             }
             for (id, w) in &mut self.windows {
@@ -330,6 +336,12 @@ impl State {
         }
         self.dwl = Some(view);
         changed
+    }
+
+    /// dwl's report ended for good.
+    pub fn forget_dwl(&mut self) {
+        self.set_dwl(dwl::View::default(), !self.dwl_window_control);
+        self.dwl = None;
     }
 
     /// What dwl says about the focused window of the output it is on, when
@@ -368,7 +380,8 @@ impl State {
         let view = self.dwl_control()?;
         let window = self.window(Some(client)).and_then(|id| self.windows.get(&id)).ok_or_else(|| anyhow!("{}", mandara_i18n::t("The window is no longer available")))?;
         let output = window.outputs.first().map(|o| self.output_name(*o)).unwrap_or_default();
-        if self.dwl_window(window).is_some() {
+        let guessed = self.guessed.iter().any(|id| u64::from(*id) == client);
+        if !guessed && self.dwl_window(window).is_some() {
             return self.plan_dwl(output, ask).map(sent);
         }
         let selected = view.selected().is_some_and(|(name, _)| name == output);
@@ -1068,8 +1081,9 @@ mod tests {
         assert!(s.plan_retag(Some(50), Ask::Move(2)).is_err(), "it is gone");
     }
 
-    /// dwl as shipped lists its windows without a word about focus: the one
-    /// taken for the focused one stays it.
+    /// Without the window-control patch the list says nothing about focus.
+    /// One of two windows that look the same is shown as the focused one, and
+    /// stays it, but it may be the other: neither is changed by name.
     #[test]
     fn without_window_control_one_of_two_is_the_focused_one() {
         let mut s = State::default();
@@ -1081,8 +1095,16 @@ mod tests {
         s.set_dwl(dwl::View { outputs: [("DP-1".to_string(), on)].into(), control: true, tags: 2, layouts: Vec::new() }, true);
         let focused = s.focused().unwrap().id;
         assert_eq!(s.clients().iter().filter(|c| c.focused).count(), 1);
+        for id in [50, 51] {
+            assert_eq!(s.plan_retag(Some(id), Ask::Move(2)).unwrap_err().to_string(), dwl::FOCUSED_ONLY);
+        }
+        // "The focused window" is always the right one, as is the only one.
+        assert!(s.plan_retag(None, Ask::Move(2)).unwrap().is_some_and(|plan| plan.focus.is_none()));
+        s.apply(WindowClosed { window: if focused == 50 { 51 } else { 50 } });
+        let view = s.dwl.clone().unwrap();
+        s.set_dwl(view, true);
         assert!(s.plan_retag(Some(focused), Ask::Move(2)).unwrap().is_some_and(|plan| plan.focus.is_none()));
-        let other = if focused == 50 { 51 } else { 50 };
-        assert_eq!(s.plan_retag(Some(other), Ask::Move(2)).unwrap_err().to_string(), dwl::FOCUSED_ONLY);
+        s.forget_dwl();
+        assert!(s.dwl.is_none() && s.clients().iter().all(|c| !c.focused));
     }
 }

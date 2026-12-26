@@ -172,6 +172,16 @@ impl Status {
         None
     }
 
+    /// The highest tag seen in use.
+    pub fn highest_tag(&self) -> usize {
+        self.tags
+    }
+
+    /// Whether any output's state is known.
+    pub fn knows_any(&self) -> bool {
+        self.outputs().next().is_some()
+    }
+
     /// Whether an output was forgotten since the last call.
     pub fn take_forgot(&mut self) -> bool {
         std::mem::take(&mut self.forgot)

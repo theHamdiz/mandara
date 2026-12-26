@@ -219,6 +219,7 @@ fn scan_sway(compositor: Target, roots: &[PathBuf], environment: &IncludeEnviron
             ..Default::default()
         };
         let mut count = 0;
+        let mut inherited = 0_usize;
         for (file, text) in native.files {
             let target = std::fs::canonicalize(&file)?;
             let mut bindings = super::parse(compositor, &target, &text)?;
@@ -228,6 +229,13 @@ fn scan_sway(compositor: Target, roots: &[PathBuf], environment: &IncludeEnviron
                 mandara_i18n::t("The compositor has too many shortcuts to edit at once.")
             );
             let mode = native.modes.get(&file);
+            // A long mode name repeated for every shortcut of the file.
+            let unnamed = bindings.iter().filter(|binding| binding.scope == "default").count();
+            inherited = inherited.saturating_add(mode.map_or(0, |mode| mode.len().saturating_mul(unnamed)));
+            ensure!(
+                inherited <= MAX_TOTAL_BYTES,
+                mandara_i18n::t("The shortcut configuration is too large to edit.")
+            );
             for binding in &mut bindings {
                 // Its own file doesn't say which mode it is included in.
                 if let Some(mode) = mode.filter(|_| binding.scope == "default") {
@@ -306,6 +314,20 @@ mod tests {
             // computed one is shown, and edited at its source.
             assert_eq!(rows, [("default", Some("super+e"), true), ("resize", None, false), ("default", Some("super+q"), false)]);
         }
+    }
+
+    #[test]
+    fn a_long_mode_name_cannot_be_copied_without_end() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("config");
+        let name = "m".repeat(super::super::MAX_FIELD_BYTES);
+        std::fs::write(&root, format!("mode \"{name}\" {{\n include keys\n}}\n")).unwrap();
+        let keys = |count: usize| std::fs::write(directory.path().join("keys"), "bindcode 24 kill\n".repeat(count)).unwrap();
+        keys(MAX_TOTAL_BYTES / name.len() + 1);
+        let scan = scan_from(Target::Sway, &root);
+        assert!(scan.sources.is_empty() && scan.errors.len() == 1, "{:?}", scan.errors);
+        keys(2);
+        assert_eq!(scan_from(Target::Sway, &root).sources[1].bindings[0].scope, name);
     }
 
     #[test]

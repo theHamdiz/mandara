@@ -142,33 +142,38 @@ impl Starting {
 
 /// Replaces this process with `command` (a restart without the supervisor),
 /// handing over dwl's pipe and what it last said, which dwl wouldn't repeat
-/// before something changes. Only returns when that failed; the pipe is then
-/// read here as before.
+/// before something changes. Only returns when that failed, or when the
+/// status couldn't be handed over; the pipe is then read here as before.
 pub fn replace_process(mut command: std::process::Command) -> std::io::Error {
     use std::os::unix::process::CommandExt as _;
-    let reader = READER.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let mut current = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    if current.is_none() {
+        return command.exec();
+    }
+    // What reading on takes, before the reading stops: afterwards there may
+    // be no descriptor or thread left for it.
+    let (starting, null) = match Starting::new().and_then(|starting| Ok((starting, std::fs::File::open("/dev/null")?))) {
+        Ok(ready) => ready,
+        Err(err) => return std::io::Error::other(err),
+    };
     // Nothing is read from here on: the lines still in the pipe are the next
     // process's.
-    let feed = reader.and_then(|mut reader| {
+    let feed = current.take().and_then(|mut reader| {
         let _ = reader.stop.write_all(&[1]);
         reader.thread.join().ok().flatten()
     });
+    drop(current);
     let Some(feed) = feed else { return command.exec() };
     // Open until the process is replaced.
-    let state = feed.write_down();
-    match &state {
-        Ok(file) => {
-            command.env(STATE_VAR, format!("{}:{}", std::process::id(), file.as_raw_fd()));
-        }
-        Err(err) => tracing::warn!("dwl: handing its status over: {err:#}"),
-    }
-    let failed = match feed.pipe.try_clone() {
-        Ok(pipe) => command.stdin(pipe).exec(),
+    let state = feed.write_down().map_err(std::io::Error::other);
+    let failed = match state.and_then(|state| Ok((state, feed.pipe.try_clone()?))) {
+        Ok((state, pipe)) => command.env(STATE_VAR, format!("{}:{}", std::process::id(), state.as_raw_fd())).stdin(pipe).exec(),
         Err(err) => err,
     };
-    if let Err(err) = Starting::new().and_then(|starting| empty_stdin().map(|()| starting.read(feed))) {
-        tracing::warn!("dwl: reading its status again: {err:#}");
+    if let Err(err) = set_stdin(&null) {
+        tracing::warn!("dwl: programs started from here can read its status: {err}");
     }
+    starting.read(feed);
     failed
 }
 
@@ -207,15 +212,14 @@ fn without_signals<T>(spawn: impl FnOnce() -> T) -> T {
 /// started later) and leaves `/dev/null` in its place.
 fn take_stdin() -> Result<OwnedFd> {
     let pipe = std::io::stdin().as_fd().try_clone_to_owned()?;
-    empty_stdin()?;
+    set_stdin(&std::fs::File::open("/dev/null")?)?;
     Ok(pipe)
 }
 
-fn empty_stdin() -> Result<()> {
-    let null = std::fs::File::open("/dev/null")?;
+fn set_stdin(file: &std::fs::File) -> std::io::Result<()> {
     // SAFETY: both descriptors are open; dup2(2) replaces the standard input.
-    if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
-        return Err(std::io::Error::last_os_error().into());
+    if unsafe { libc::dup2(file.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -485,11 +489,14 @@ impl Relay {
     pub fn read(&mut self) -> Result<bool> {
         let mut chunk = [0u8; 4096];
         let mut changed = false;
+        // More tags may be all there is to it: a visit to a tag never used
+        // before that was over when the update went out.
+        let tags = self.status.highest_tag();
         loop {
             match self.stream.read(&mut chunk) {
                 Ok(0) => anyhow::bail!("dwl's status ended"),
                 Ok(n) => self.pending.bytes.extend_from_slice(&chunk[..n]),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(changed),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(changed || self.status.highest_tag() != tags),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(err.into()),
             }
@@ -503,6 +510,84 @@ impl Relay {
 impl AsFd for Relay {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         self.stream.as_fd()
+    }
+}
+
+/// What reading a [`Follower`] brought.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Nothing,
+    Changed,
+    /// It ended, and wasn't found again.
+    Lost,
+}
+
+/// A [`Relay`] that is looked for again when it ends: the process that serves
+/// it is replaced when Mandara restarts without the supervisor. What dwl said
+/// last counts until then.
+pub struct Follower {
+    path: PathBuf,
+    relay: Option<Relay>,
+    last: Status,
+    /// Since it ended: when to look next, and the pause before that.
+    retry: Option<(Instant, Duration)>,
+}
+
+impl Follower {
+    /// `None` when Mandara wasn't started by dwl.
+    pub fn connect() -> Option<Self> {
+        Self::connect_to(socket()?)
+    }
+
+    fn connect_to(path: PathBuf) -> Option<Self> {
+        let relay = Relay::connect_to(&path)?;
+        Some(Self { path, relay: Some(relay), last: Status::default(), retry: None })
+    }
+
+    pub fn status(&self) -> &Status {
+        self.relay.as_ref().map(|relay| &relay.status).filter(|status| status.knows_any()).unwrap_or(&self.last)
+    }
+
+    /// What to wait on for [`Self::read`]; `None` while it is away.
+    pub fn relay(&self) -> Option<&Relay> {
+        self.relay.as_ref()
+    }
+
+    /// How long until it is to be looked for with [`Self::read`]; `None`
+    /// while it is there.
+    pub fn retry_in(&self) -> Option<Duration> {
+        self.retry.filter(|_| self.relay.is_none()).map(|(at, _)| at.saturating_duration_since(Instant::now()))
+    }
+
+    /// Takes in what has arrived, or looks for a relay that ended once that
+    /// is due.
+    pub fn read(&mut self) -> Heard {
+        if self.relay.is_none() {
+            if self.retry_in().is_some_and(|left| !left.is_zero()) {
+                return Heard::Nothing;
+            }
+            self.relay = Relay::connect_to(&self.path);
+        }
+        match self.relay.as_mut().map(Relay::read) {
+            Some(Ok(false)) => Heard::Nothing,
+            Some(Ok(true)) => {
+                self.retry = None;
+                Heard::Changed
+            }
+            Some(Err(_)) | None => self.ended(),
+        }
+    }
+
+    fn ended(&mut self) -> Heard {
+        if let Some(relay) = self.relay.take().filter(|relay| relay.status.knows_any()) {
+            self.last = relay.status;
+        }
+        let pause = self.retry.map_or(crate::RECONNECT_DELAY, |(_, pause)| pause * 2);
+        if pause > crate::stream::MAX_RECONNECT_DELAY {
+            return Heard::Lost;
+        }
+        self.retry = Some((Instant::now() + pause, pause));
+        Heard::Nothing
     }
 }
 
