@@ -796,22 +796,15 @@ pub fn take_grain() -> Option<Arc<RenderImage>> {
 /// (Material's ranking, taken from a small copy of the already-shrunk
 /// picture before it is softened).
 fn load_still(path: &std::path::Path, target: (u32, u32), blur: f32, seed: bool) -> Option<(Arc<RenderImage>, (u32, u32), Option<(Color, f32)>)> {
-    let img = image::ImageReader::open(path)
-        .and_then(|r| r.with_guessed_format())
-        .map_err(image::ImageError::IoError)
-        .and_then(|r| r.decode()).map_err(|e| tracing::warn!("background {}: {e}", path.display())).ok()?;
     let (tw, th) = ((target.0.max(640) as f32 * 1.25) as u32, (target.1.max(360) as f32 * 1.25) as u32);
-    let scale = (tw as f32 / img.width() as f32).max(th as f32 / img.height() as f32);
-    // Shrunk in place (no float copy of the whole picture: 28 MB for a
-    // 1080p still in Studio's preview), and each larger picture dropped as
-    // soon as its smaller one exists.
-    let img = if scale < 1.0 {
-        let smaller = mandara_ui::wallpaper::fit_within(&img, (img.width() as f32 * scale) as u32, (img.height() as f32 * scale) as u32);
-        drop(img);
-        smaller
-    } else {
-        img
-    };
+    // Shrunk while it is read: never the whole picture in memory.
+    let img = mandara_media::picture::shrunk(path, |(w, h)| {
+        let scale = (tw as f32 / w as f32).max(th as f32 / h as f32);
+        let to = if scale < 1.0 { mandara_ui::wallpaper::within((w, h), (w as f32 * scale) as u32, (h as f32 * scale) as u32) } else { (w, h) };
+        ((0, 0, w, h), to)
+    })
+    .map_err(|e| tracing::warn!("background {}: {e}", path.display()))
+    .ok()?;
     let seed = seed
         .then(|| {
             let lead = mandara_theme::material::extract_seeds_from_image(&img, 1).ok()?.first()?.color;

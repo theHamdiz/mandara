@@ -228,8 +228,14 @@ pub(crate) fn shrink_region(img: &image::DynamicImage, (x, y, cw, ch): (u32, u32
 /// `img` scaled to fit within `max_w × max_h`, keeping its shape (like
 /// [`image::DynamicImage::resize`], through [`shrink`]).
 pub fn fit_within(img: &image::DynamicImage, max_w: u32, max_h: u32) -> image::DynamicImage {
-    let scale = (max_w as f32 / img.width().max(1) as f32).min(max_h as f32 / img.height().max(1) as f32);
-    shrink(img, (img.width() as f32 * scale).round() as u32, (img.height() as f32 * scale).round() as u32)
+    let (w, h) = within((img.width(), img.height()), max_w, max_h);
+    shrink(img, w, h)
+}
+
+/// The size [`fit_within`] gives a `w × h` picture.
+pub fn within((w, h): (u32, u32), max_w: u32, max_h: u32) -> (u32, u32) {
+    let scale = (max_w as f32 / w.max(1) as f32).min(max_h as f32 / h.max(1) as f32);
+    (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1))
 }
 
 pub(crate) fn save_jpeg(img: &image::DynamicImage, out: &Path, quality: u8) -> Result<(), String> {
@@ -277,10 +283,42 @@ fn made_thumbnail(path: &Path) -> Result<image::DynamicImage, String> {
 /// for a video native decoding can't read (not converted yet), its first
 /// frame through ffmpeg ([`video_frame`]).
 fn covered_still(path: &Path, w: u32, h: u32) -> Result<image::DynamicImage, String> {
-    match open_still(path) {
-        Ok(img) => Ok(cover(&img, w, h)),
-        Err(e) => video_frame(path, (w, h), w, h, e),
+    still_part(path, |size| (cover_region(size, w, h), (w, h))).or_else(|e| video_frame(path, (w, h), w, h, e))
+}
+
+/// The part of a wallpaper `pick` chooses for its size, at the size it
+/// chooses: for the small pictures that stand for it (thumbnails,
+/// previews). Neither the whole decoded picture nor more than a few others
+/// are held meanwhile: a JPEG is decoded at the smallest scale that still
+/// has the pixels, anything else shrinks as it is read, and jobs wait for
+/// their turn by the memory their files take.
+fn still_part(path: &Path, pick: impl Fn((u32, u32)) -> (picture::Region, (u32, u32))) -> Result<image::DynamicImage, String> {
+    if mandara_media::is_video(path) {
+        let _room = video_size(path).map(|(w, h)| picture::Room::wait(u64::from(w) * u64::from(h) * 4));
+        let frame = open_still(path)?;
+        let (region, (w, h)) = pick((frame.width(), frame.height()));
+        return Ok(shrink_region(&frame, region, w, h));
     }
+    let _room = picture::Room::for_picture(path);
+    let sharp = |size| {
+        let ((_, _, cw, ch), (w, h)) = pick(size);
+        cw >= w && ch >= h
+    };
+    let made = match picture::reduced(path, sharp) {
+        Ok(Some(small)) => {
+            let (region, (w, h)) = pick((small.width(), small.height()));
+            return Ok(shrink_region(&small, region, w, h));
+        }
+        Ok(None) => picture::shrunk(path, pick),
+        Err(e) => Err(e),
+    };
+    made.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The whole of a `size` picture scaled to fit `max`, never enlarged.
+fn fitting(size: (u32, u32), max: (u32, u32)) -> (picture::Region, (u32, u32)) {
+    let to = if size.0 > max.0 || size.1 > max.1 { within(size, max.0, max.1) } else { size };
+    ((0, 0, size.0, size.1), to)
 }
 
 /// For a video native decoding couldn't read (`unread`, which is returned
@@ -363,8 +401,9 @@ pub fn preview(path: &Path) -> Result<Preview, String> {
     };
     let file = mandara_config::paths::cache_dir().join("thumbnails").join(cache_key(path, &format!("preview{PREVIEW_EDGE}")));
     if !file.exists() {
-        let img = open_still(path)?;
-        let img = if img.width().max(img.height()) > PREVIEW_EDGE { std::sync::Arc::new(fit_within(&img, PREVIEW_EDGE, PREVIEW_EDGE)) } else { img };
+        // The size it has, not the one a reduced decode comes at.
+        let (_, to) = fitting(size, (PREVIEW_EDGE, PREVIEW_EDGE));
+        let img = still_part(path, |(w, h)| ((0, 0, w, h), if video { fitting((w, h), (PREVIEW_EDGE, PREVIEW_EDGE)).1 } else { to }))?;
         save_jpeg(&img, &file, PREVIEW_QUALITY)?;
     }
     Ok(Preview { file, size, video, bytes })
@@ -423,7 +462,7 @@ pub fn frosted(path: &Path) -> Frost {
     let src = path.to_path_buf();
     std::thread::spawn(move || {
         let made = (|| -> Result<(), String> {
-            let img = open_still(&src)?.thumbnail(FROSTED_W, FROSTED_W).to_rgb8();
+            let img = if mandara_media::is_video(&src) { open_still(&src)?.thumbnail(FROSTED_W, FROSTED_W) } else { picture::small(&src, FROSTED_W).map_err(|e| format!("{}: {e}", src.display()))? }.into_rgb8();
             let blurred = image::imageops::blur(&img, FROSTED_SIGMA);
             cache::write(&out, |writer| image::DynamicImage::ImageRgb8(blurred).write_to(writer, image::ImageFormat::Png).map_err(|e| e.to_string()))
         })();
@@ -444,6 +483,10 @@ pub fn frosted(path: &Path) -> Frost {
 /// a gentle zoom; 1440p covers it without a multi-megabyte file).
 const LOGIN_SHARE_MAX: (u32, u32) = (2560, 1600);
 const LOGIN_SHARE_QUALITY: u8 = 88;
+/// How long a wallpaper has to stay before it is shared: nobody waits for
+/// the copy, so it is made after the change itself, and only once for
+/// someone trying several.
+const LOGIN_SHARE_AFTER: Duration = Duration::from_secs(4);
 
 /// Keeps a copy of your wallpaper where Mandara Login can show it when
 /// your account is picked (shell process). Off with
@@ -451,9 +494,13 @@ const LOGIN_SHARE_QUALITY: u8 = 88;
 /// Login's shared folder exists.
 pub fn init_login_share(cx: &mut App) {
     let last: std::rc::Rc<std::cell::RefCell<Option<PathBuf>>> = Default::default();
+    // The copy being waited for: another wallpaper replaces it.
+    let next: std::rc::Rc<std::cell::RefCell<Option<gpui::Task<()>>>> = Default::default();
     let share = move |cx: &mut App| {
         let c = config(cx).read(cx).snapshot();
         if !c.wallpaper.share_with_login {
+            next.borrow_mut().take();
+            last.borrow_mut().take();
             return;
         }
         let Some(shown) = mandara_config::desktop::effective_wallpaper(c.wallpaper.path.as_ref(), &c.wallpaper.variants, None, c.theme.mode.is_dark()) else { return };
@@ -461,13 +508,13 @@ pub fn init_login_share(cx: &mut App) {
             return;
         }
         *last.borrow_mut() = Some(shown.clone());
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(e) = share_with_login(&shown, Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR)) {
-                    tracing::debug!("login screen wallpaper: {e}");
-                }
-            })
-            .detach();
+        let wait = cx.background_executor().timer(LOGIN_SHARE_AFTER);
+        *next.borrow_mut() = Some(cx.background_executor().spawn(async move {
+            wait.await;
+            if let Err(e) = share_with_login(&shown, Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR)) {
+                tracing::debug!("login screen wallpaper: {e}");
+            }
+        }));
     };
     share(cx);
     cx.observe(&config(cx), move |_, cx| share(cx)).detach();
@@ -483,14 +530,20 @@ fn share_with_login(path: &Path, dir: &Path) -> Result<(), String> {
     }
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty() && !u.contains('/')).ok_or("no user name")?;
     let uid = rustix::process::getuid().as_raw();
-    let img = open_still(path)?;
-    let img = if img.width() > LOGIN_SHARE_MAX.0 || img.height() > LOGIN_SHARE_MAX.1 { std::sync::Arc::new(fit_within(&img, LOGIN_SHARE_MAX.0, LOGIN_SHARE_MAX.1)) } else { img };
+    let img = if mandara_media::is_video(path) {
+        let frame = open_still(path)?;
+        let (region, (w, h)) = fitting((frame.width(), frame.height()), LOGIN_SHARE_MAX);
+        shrink_region(&frame, region, w, h)
+    } else {
+        picture::shrunk(path, |size| fitting(size, LOGIN_SHARE_MAX)).map_err(|e| format!("{}: {e}", path.display()))?
+    }
+    .into_rgb8();
     let target = mandara_config::paths::login_wallpaper_target(dir, &user, uid);
     let tmp = dir.join(format!(".{user}.{uid}.tmp"));
     let _ = std::fs::remove_file(&tmp);
     let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let mut out = std::io::BufWriter::new(file);
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, LOGIN_SHARE_QUALITY).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, LOGIN_SHARE_QUALITY).encode_image(&img).map_err(|e| e.to_string())?;
     drop(out);
     std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
 }
@@ -677,8 +730,8 @@ pub fn display_copy(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if iw <= w + w / 4 && ih <= h + h / 4 {
         return Ok(source);
     }
-    let img = open_still(&source)?;
-    save_jpeg(&cover(&img, w, h), &out, DISPLAY_QUALITY)?;
+    let img = picture::shrunk(&source, |size| (cover_region(size, w, h), (w, h))).map_err(|e| format!("{}: {e}", source.display()))?;
+    save_jpeg(&img, &out, DISPLAY_QUALITY)?;
     Ok(out)
 }
 
@@ -1108,14 +1161,15 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
         let thumb = decoded_thumbnail(path, cache)?;
         cover(&thumb, w, h)
     } else {
-        match open_still(path) {
-            Ok(src) => {
-                let region = match framing {
-                    Framing::Thumbnail => thumbnail_framed_region((src.width(), src.height()), w, h),
-                    Framing::Wallpaper => cover_region((src.width(), src.height()), w, h),
-                };
-                shrink_region(&src, region, w, h)
-            }
+        let part = still_part(path, |size| {
+            let region = match framing {
+                Framing::Thumbnail => thumbnail_framed_region(size, w, h),
+                Framing::Wallpaper => cover_region(size, w, h),
+            };
+            (region, (w, h))
+        });
+        match part {
+            Ok(img) => img,
             // A video native decoding can't read yet: its first frame at
             // this size, framed as the wallpaper, or as the thumbnail (the
             // middle of a frame of the thumbnail's shape that covers this

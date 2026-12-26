@@ -227,8 +227,7 @@ fn source_name(mode: DepthMode) -> &'static str {
 type Made = Result<(GrayImage, String), String>;
 
 fn hand_tuned(wallpaper: &Path) -> Result<Made, String> {
-    let img = mandara_theme::material::open_shared(wallpaper).map_err(|e| format!("{}: {e}", wallpaper.display()))?;
-    let seg = super::hand_tuned::segment(&img);
+    let seg = super::hand_tuned::segment_file(wallpaper).map_err(|e| format!("{}: {e}", wallpaper.display()))?;
     Ok(seg.alpha.map(|a| (a, seg.reason.clone())).ok_or(seg.reason))
 }
 
@@ -249,23 +248,19 @@ fn model(wallpaper: &Path, request: Request) -> Result<Made, String> {
         *LAST_RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some((wallpaper.to_path_buf(), report));
     }
     let depth = DepthMap::load(&depth_file)?;
-    let img = mandara_theme::material::open_shared(wallpaper).map_err(|e| format!("{}: {e}", wallpaper.display()))?;
-    let photo = mask_sized(&img).to_rgb8();
-    drop(img);
+    let _room = mandara_media::picture::Room::for_picture(wallpaper);
+    let photo = mandara_media::picture::shrunk(wallpaper, |(w, h)| ((0, 0, w, h), mask_size((w, h)))).map_err(|e| format!("{}: {e}", wallpaper.display()))?.into_rgb8();
     Ok(depth_model::subject_alpha(&depth, &photo, request.split_fraction()).map(|(alpha, split)| (alpha, format!("{detail}{}", split.describe()))))
 }
 
 /// KiB in a MiB (report formatting).
 const KIB_PER_MIB: u64 = 1024;
 
-/// `img` at mask resolution (longer side at most [`MASK_MAX`]).
-pub(crate) fn mask_sized(img: &DynamicImage) -> DynamicImage {
-    let scale = (MASK_MAX as f32 / img.width().max(img.height()) as f32).min(1.0);
-    if scale >= 1.0 {
-        return img.clone();
-    }
-    let (w, h) = (((img.width() as f32 * scale).round() as u32).max(1), ((img.height() as f32 * scale).round() as u32).max(1));
-    crate::wallpaper::shrink(img, w, h)
+/// The size a `w × h` picture is masked at (longer side at most
+/// [`MASK_MAX`]).
+pub(super) fn mask_size((w, h): (u32, u32)) -> (u32, u32) {
+    let scale = (MASK_MAX as f32 / w.max(h) as f32).min(1.0);
+    (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1))
 }
 
 /// The mask aligned to a displayed image of `size`: the display copy is

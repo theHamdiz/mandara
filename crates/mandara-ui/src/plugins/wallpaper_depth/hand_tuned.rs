@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 use image::{DynamicImage, GrayImage, RgbImage};
 
-use super::MASK_MAX;
+use super::masks::mask_size;
 
 /// Longest side of the image the segmentation runs on.
 const ANALYSIS_MAX: u32 = 640;
@@ -177,11 +177,43 @@ fn morph(mask: &[bool], w: usize, h: usize, r: usize, dilate: bool) -> Vec<bool>
 
 /// Segments the subject (foreground) from the sky / backdrop of `img`.
 pub fn segment(img: &DynamicImage) -> Segmentation {
-    let decline = |reason: &str, sky: f32| Segmentation { alpha: None, sky_fraction: sky, reason: reason.to_string() };
-    if img.width() < 64 || img.height() < 64 {
-        return decline("image too small", 0.0);
+    if img.width().min(img.height()) < SMALLEST {
+        return declined("image too small", 0.0);
     }
     let small = crate::wallpaper::fit_within(img, ANALYSIS_MAX, ANALYSIS_MAX).to_rgb8();
+    let full = mask_size((img.width(), img.height()));
+    segment_small(&small, || Some(if full == (img.width(), img.height()) { img.to_rgb8() } else { crate::wallpaper::shrink(img, full.0, full.1).to_rgb8() }))
+}
+
+/// [`segment`] of a picture file, shrunk while it is read: the whole of it
+/// is never in memory. The two sizes it is looked at are read side by side,
+/// as fast as reading it once.
+pub fn segment_file(path: &std::path::Path) -> image::ImageResult<Segmentation> {
+    let size = mandara_media::picture::dimensions(path)?;
+    if size.0.min(size.1) < SMALLEST {
+        return Ok(declined("image too small", 0.0));
+    }
+    let _room = mandara_media::picture::Room::for_picture(path);
+    let whole = (0, 0, size.0, size.1);
+    let read = |to| mandara_media::picture::shrunk(path, |_| (whole, to)).map(DynamicImage::into_rgb8);
+    std::thread::scope(|scope| {
+        let full = scope.spawn(|| read(mask_size(size)));
+        let small = read(crate::wallpaper::within(size, ANALYSIS_MAX, ANALYSIS_MAX))?;
+        Ok(segment_small(&small, || full.join().ok()?.ok()))
+    })
+}
+
+/// Pictures with a shorter side are not looked at.
+const SMALLEST: u32 = 64;
+
+fn declined(reason: &str, sky: f32) -> Segmentation {
+    Segmentation { alpha: None, sky_fraction: sky, reason: reason.to_string() }
+}
+
+/// [`segment`] of the picture at its working size; `full` gives it at the
+/// mask's, asked for only when there is a subject.
+fn segment_small(small: &RgbImage, full: impl FnOnce() -> Option<RgbImage>) -> Segmentation {
+    let decline = declined;
     let (w, h) = (small.width() as usize, small.height() as usize);
     let raw = Grid { w, h, data: small.pixels().map(|p| oklab(p.0)).collect() };
     let lab = box_blur_lab(&raw);
@@ -378,9 +410,8 @@ pub fn segment(img: &DynamicImage) -> Segmentation {
         let g = Grid { w, h, data: soft.iter().map(|v| [*v, 0.0, 0.0]).collect() };
         soft = box_blur_lab(&g).data.into_iter().map(|v| v[0]).collect();
     }
-    let scale = (MASK_MAX as f32 / img.width().max(img.height()) as f32).min(1.0);
-    let (ow, oh) = (((img.width() as f32 * scale).round() as u32).max(1), ((img.height() as f32 * scale).round() as u32).max(1));
-    let full: RgbImage = if (ow, oh) == (img.width(), img.height()) { img.to_rgb8() } else { crate::wallpaper::shrink(img, ow, oh).to_rgb8() };
+    let Some(full) = full() else { return declined("the picture can't be read", sky_fraction) };
+    let (ow, oh) = full.dimensions();
     let sample = |fx: f32, fy: f32| -> f32 {
         let (fx, fy) = (fx.clamp(0.0, (w - 1) as f32), fy.clamp(0.0, (h - 1) as f32));
         let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
@@ -434,6 +465,21 @@ mod tests {
         assert!(alpha.get_pixel(w / 2, h / 10).0[0] < 10);
         assert!(alpha.get_pixel(w / 2, h - 5).0[0] > 245);
         assert!((0.3..0.7).contains(&seg.sky_fraction), "{}", seg.sky_fraction);
+    }
+
+    /// A picture read while it shrinks gives the mask of the whole one.
+    #[test]
+    fn a_file_is_cut_like_the_picture_in_it() {
+        let dir = std::env::temp_dir().join(format!("mandara-segment-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, size) in [("wide.png", (2900, 1500)), ("small.jpg", (900, 500)), ("tiny.png", (60, 60))] {
+            let path = dir.join(name);
+            landscape(size.0, size.1).save(&path).unwrap();
+            let (whole, file) = (segment(&image::open(&path).unwrap()), segment_file(&path).unwrap());
+            assert_eq!((whole.reason, whole.sky_fraction), (file.reason, file.sky_fraction), "{name}");
+            assert!(whole.alpha == file.alpha, "{name}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
