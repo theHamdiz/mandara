@@ -7474,6 +7474,8 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         let existing = parse_chords(Target::Scroll, SWAY_USER);
         let existing: Vec<&str> = existing.iter().map(String::as_str).collect();
         let user = SWAY_USER.replace("swaynag", "scrollnag");
+        // Asked before anything is written, as `write_dropin` does.
+        let has_blur = scroll_has_blur();
         for (blur, animations) in [(true, true), (false, false)] {
             (cfg.look.blur, cfg.look.animations) = (Some(blur), Some(animations));
             let text = emit(Target::Scroll, &managed(&cfg, &existing)).text;
@@ -7482,7 +7484,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
                 return;
             };
             assert!(problems.is_empty(), "{problems:#?}\n{text}");
-            assert_eq!(text.contains("default_decoration blur"), scroll_has_blur());
+            assert_eq!(text.contains("default_decoration blur"), has_blur);
         }
         // The checker does refuse what scroll doesn't know.
         assert!(!family_check(Target::Scroll, "", "frobnicate on\n").unwrap().is_empty());
@@ -7495,7 +7497,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             let drop_in = emit(Target::Scroll, &managed(&CompositorConfig::default(), &chords)).text;
             assert_eq!(family_check(Target::Scroll, &text, &drop_in).unwrap(), Vec::<String>::new());
         }
-        eprintln!("scroll accepted every line (blur: {})", scroll_has_blur());
+        eprintln!("scroll accepted every line (blur: {has_blur})");
     }
 
     #[test]
