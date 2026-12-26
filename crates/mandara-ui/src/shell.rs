@@ -3774,7 +3774,13 @@ impl Render for ShellView {
             if let Some(frost) = menu_frost {
                 let (out_w, out_h) = crate::plugins::dock::output_size(&self.monitor, cx);
                 let dy = if bottom { out_h - self.surface.1 } else { 0.0 };
-                let (sx, sy, sw, sh) = mandara_core::frame::snap_rect(x, y, w, h, scale);
+                // Match the drawer's rounding rule: attached drawers use snap_rect,
+                // floating panels use raw bounds so GPUI rounds both edges identically.
+                let (sx, sy, sw, sh) = if p_attached {
+                    mandara_core::frame::snap_rect(x, y, w, h, scale)
+                } else {
+                    (x, y, w, h)
+                };
                 let snapped_b = Bounds {
                     origin: point(px(sx), px(sy)),
                     size: size(px(sw), px(sh)),
