@@ -648,4 +648,6 @@ mod companion_guard_tests;
 #[cfg(test)]
 mod count_drift_tests;
 #[cfg(test)]
+mod stated_counts_tests;
+#[cfg(test)]
 mod readme_tests;

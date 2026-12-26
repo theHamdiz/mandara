@@ -279,7 +279,7 @@ tests. It never touches the real session.
   apps with Papirus icons, 18 Downloads, 10 procedural wallpapers, album
   covers and a 24 s procedural music track.
 
-The sandbox compiles all 19 non-English language packs from the shell and
+The sandbox compiles all 20 non-English language packs from the shell and
 login catalogs. Each `.mlang` holds both catalogs, with login wording kept
 separate under `greeter:` keys. The shell and greeter map only the selected
 language; translation catalogs are not embedded in the binary. A missing

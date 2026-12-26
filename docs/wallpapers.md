@@ -146,9 +146,9 @@ is on, one timer sleeps until the next change.
 
 <sub>Every image above came out of the generator as is, at default settings with a palette and seed picked; shown here at 960 × 540.</sub>
 
-Make your own wallpapers on your machine, in pure Rust: twelve styles (mesh
+Make your own wallpapers on your machine, in pure Rust: thirteen styles (mesh
 gradients, landscapes, the Corniche, aurora, dunes, silk flow, contours,
-bokeh, low poly, liquid, waves and glass), the curated palettes, your theme's
+bokeh, low poly, liquid, waves, glass and comic), the curated palettes, your theme's
 colors or your own, and every variable on a slider. An opt-in plugin
 (*Studio → Plugins*). Pictures and video loops are made by its
 [companion](command-agent.md#companions), `mandara-wallgen`, a separate

@@ -31,7 +31,7 @@ The compositor still controls window placement and tiling.
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="screenshots/studio-bar.webp" alt="Bar: Shape, Appearance and Capsules sections with item capsules switched on, their colour, strength and outline" width="100%"/><br/><sub><b>Bar</b>: shape, appearance and item capsules</sub></td>
-<td width="50%" valign="top"><img src="screenshots/studio-plugins.webp" alt="Plugins → Installed: all 58 Mandara plugins with on / off counts, filter chips and switches" width="100%"/><br/><sub><b>Plugins → Installed</b></sub></td>
+<td width="50%" valign="top"><img src="screenshots/studio-plugins.webp" alt="Plugins → Installed: the Mandara plugins with on / off counts, filter chips and switches" width="100%"/><br/><sub><b>Plugins → Installed</b></sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="screenshots/studio-power-menu.webp" alt="Power & Idle: session menu editor" width="100%"/><br/><sub><b>Power &amp; Idle</b>: the session menu editor</sub></td>

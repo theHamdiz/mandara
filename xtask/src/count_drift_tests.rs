@@ -30,7 +30,7 @@ const PLUGIN_COUNT_BEFORE: &[&str] = &[
 /// Phrases that a plugin count comes right after.
 const PLUGIN_COUNT_AFTER: &[&str] = &["| **Plugins** | ", "badge/plugins-"];
 
-/// Number words a compositor count may be written in.
+/// Number words a count may be written in.
 const NUMBER_WORDS: &[(&str, usize)] = &[
     ("two", 2),
     ("three", 3),
@@ -44,6 +44,10 @@ const NUMBER_WORDS: &[(&str, usize)] = &[
     ("eleven", 11),
     ("twelve", 12),
     ("thirteen", 13),
+    ("fourteen", 14),
+    ("fifteen", 15),
+    ("sixteen", 16),
+    ("seventeen", 17),
     ("eighteen", 18),
     ("nineteen", 19),
     ("twenty", 20),
@@ -153,7 +157,7 @@ fn plugin_counts(text: &str) -> Vec<usize> {
 /// Every count `text` states for `noun`: a number or number word right
 /// before it, skipping one of `between` ("supported compositors",
 /// "interface languages").
-fn counts_before(text: &str, noun: &str, between: &[&str]) -> Vec<usize> {
+pub(crate) fn counts_before(text: &str, noun: &str, between: &[&str]) -> Vec<usize> {
     let lower = text.to_lowercase();
     let mut found = Vec::new();
     for (at, _) in lower.match_indices(noun) {
