@@ -57,6 +57,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
 use super::jannah::{ArabicSize, arabic_ui, gold};
+use super::at_rest::{self, Rest, Rests};
 use super::{fn_view, plugin_lang};
 use crate::bidi::Bidi as _;
 use super::panel_fx::{ViewSet, readable};
@@ -258,9 +259,36 @@ pub(crate) struct Model {
     pub open_request: Option<(Collection, String)>,
     /// It opens with its chain of narrators shown.
     pub open_chain: bool,
-    /// A look at another slot's hadith: `(slot, pool)` and its card
-    /// (`None` while it is picked). Never saved, never marked read.
-    peeked: Option<((i64, String), Option<Card>)>,
+    /// Looks at other slots' hadith. Never saved, never marked read.
+    peeks: Peeks,
+    /// Collections opened or searched since a panel last opened, and those
+    /// it left: they are read again as the next one opens.
+    used: BTreeSet<Collection>,
+    left: BTreeSet<Collection>,
+    rest: Rest,
+}
+
+impl Rests for Model {
+    const ID: &'static str = ID;
+
+    fn rest(&mut self) -> &mut Rest {
+        &mut self.rest
+    }
+
+    /// The collections read the last time are read again meanwhile.
+    fn opens(shared: &Shared, cx: &mut App) {
+        let left = std::mem::take(&mut shared.borrow_mut().left);
+        for c in left {
+            load(shared, c, cx);
+        }
+    }
+
+    fn let_go(shared: &Shared, _: &mut App) -> bool {
+        let mut m = shared.borrow_mut();
+        m.left = std::mem::take(&mut m.used);
+        m.peeks = Peeks::default();
+        store::release()
+    }
 }
 
 pub(crate) type Shared = Rc<RefCell<Model>>;
@@ -293,11 +321,15 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         auto_for: None,
         open_request: None,
         open_chain: false,
-        peeked: None,
+        peeks: Peeks::default(),
+        used: BTreeSet::new(),
+        left: BTreeSet::new(),
+        rest: Rest::default(),
     }));
     cx.set_global(GlobalHadith(shared.clone()));
     refresh_statuses(&shared, cx);
     ensure_timer(&shared, cx);
+    at_rest::follow(&shared, cx);
     shared
 }
 
@@ -534,6 +566,12 @@ pub(crate) fn remove(shared: &Shared, list: Vec<Collection>, cx: &mut App, done:
 /// `c`, loaded for the interface language; starts loading it off the UI
 /// thread when it isn't (the views are told when it is ready).
 pub(crate) fn library(shared: &Shared, c: Collection, cx: &mut App) -> Option<Arc<Loaded>> {
+    shared.borrow_mut().used.insert(c);
+    load(shared, c, cx)
+}
+
+/// [`library`], without counting it as opened.
+fn load(shared: &Shared, c: Collection, cx: &mut App) -> Option<Arc<Loaded>> {
     let lang = ui_code(cx);
     if let Some(hit) = store::cached(c, lang) {
         return Some(hit);
@@ -558,6 +596,7 @@ pub(crate) fn library(shared: &Shared, c: Collection, cx: &mut App) -> Option<Ar
                 }
             }
             notify(&shared, cx);
+            at_rest::used(&shared, cx);
         });
     })
     .detach();
@@ -566,30 +605,9 @@ pub(crate) fn library(shared: &Shared, c: Collection, cx: &mut App) -> Option<Ar
 
 // ── Today ────────────────────────────────────────────────────────────────
 
-/// Today's card for `daily` collections (blocking: loads what isn't
-/// loaded, without keeping it).
-fn compute_today(daily: &[Collection], lang: &str, slot: i64) -> Option<Card> {
-    let libs: Vec<(Collection, Arc<Library>)> = daily
-        .iter()
-        .filter_map(|c| store::cached(*c, lang).map(|l| l.library.clone()).or_else(|| store::read(*c, lang).ok().map(Arc::new)).map(|l| (*c, l)))
-        .collect();
-    card_at(&libs, slot)
-}
-
-/// The card of `slot` for a peek: the collections are loaded and kept, so
-/// stepping on is quick (blocking).
-fn compute_peek(daily: &[Collection], lang: &str, slot: i64) -> Option<Card> {
-    let libs: Vec<(Collection, Arc<Library>)> = daily.iter().filter_map(|c| store::load(*c, lang).ok().map(|l| (*c, l.library.clone()))).collect();
-    card_at(&libs, slot)
-}
-
-/// The card `slot` picks from `libs`.
-fn card_at(libs: &[(Collection, Arc<Library>)], slot: i64) -> Option<Card> {
-    let borrowed: Vec<(Collection, &Library)> = libs.iter().map(|(c, l)| (*c, l.as_ref())).collect();
-    let pool = rotation::pool(&borrowed);
-    let (c, index) = pool[rotation::pick(pool.len(), slot)?];
-    let lib = libs.iter().find(|(x, _)| *x == c)?;
-    Card::of(&lib.1, index)
+/// The card of `slot` (blocking).
+fn card_at(daily: &[Collection], lang: &str, slot: i64) -> Option<Card> {
+    store::cards(daily, lang, &[slot]).pop().flatten()
 }
 
 /// The current slot and what today's pool is.
@@ -620,7 +638,7 @@ pub(crate) fn ensure_today(shared: &Shared, cx: &mut App) {
         daily
     };
     let lang = s.lang.code();
-    let task = cx.background_spawn(async move { compute_today(&daily, lang, slot) });
+    let task = cx.background_spawn(async move { card_at(&daily, lang, slot) });
     let shared = shared.clone();
     cx.spawn(async move |cx| {
         let card = task.await;
@@ -658,36 +676,77 @@ fn daily_on_disk(shared: &Shared, s: &Settings) -> Vec<Collection> {
 pub(crate) fn peek(shared: &Shared, by: i64, cx: &mut App) -> Option<Card> {
     let s = settings(cx);
     let (slot, pool) = today_key(&s);
-    let key = (slot + by, pool);
-    if let Some((k, card)) = &shared.borrow().peeked
-        && *k == key
-    {
-        return card.clone();
-    }
+    let at = slot + by;
+    let missing = {
+        let mut m = shared.borrow_mut();
+        if m.peeks.pool != pool {
+            m.peeks = Peeks { pool: pool.clone(), ..Peeks::default() };
+        }
+        let missing = m.peeks.missing(at);
+        if missing.is_empty() {
+            return m.peeks.cards.get(&at).cloned().flatten();
+        }
+        missing
+    };
     let daily = daily_on_disk(shared, &s);
     if daily.is_empty() {
         return None;
     }
-    shared.borrow_mut().peeked = Some((key.clone(), None));
+    shared.borrow_mut().peeks.loading.extend(missing.iter().copied());
     let lang = s.lang.code();
-    let at = key.0;
-    let task = cx.background_spawn(async move { compute_peek(&daily, lang, at) });
-    let shared = shared.clone();
+    let task = cx.background_spawn(async move {
+        let cards = store::cards(&daily, lang, &missing);
+        (missing, cards)
+    });
+    let weak = Rc::downgrade(shared);
     cx.spawn(async move |cx| {
-        let card = task.await;
+        let (slots, cards) = task.await;
         cx.update(|cx| {
+            let Some(shared) = weak.upgrade() else { return };
             {
                 let mut m = shared.borrow_mut();
-                // Still the look asked for (it may have moved on).
-                if m.peeked.as_ref().is_some_and(|(k, _)| *k == key) {
-                    m.peeked = Some((key, card));
+                // Other collections (or another language) were chosen since.
+                if m.peeks.pool != pool {
+                    return;
                 }
+                for slot in &slots {
+                    m.peeks.loading.remove(slot);
+                }
+                m.peeks.cards.extend(slots.into_iter().zip(cards));
             }
             notify(&shared, cx);
+            at_rest::used(&shared, cx);
         });
     })
     .detach();
-    None
+    shared.borrow().peeks.cards.get(&at).cloned().flatten()
+}
+
+/// Looks at other slots' hadith: a few on either side are read together, so
+/// stepping on shows the next at once.
+#[derive(Default)]
+struct Peeks {
+    /// What they are picked from ([`rotation::pool_key`]).
+    pool: String,
+    cards: BTreeMap<i64, Option<Card>>,
+    loading: BTreeSet<i64>,
+}
+
+/// Cards read on either side of a look, and how close to the last of them a
+/// look may come before the next are read.
+const PEEK_AROUND: i64 = 8;
+const PEEK_NEAR: i64 = 3;
+
+impl Peeks {
+    /// The slots to read now for a look at `at`: none while it and its
+    /// neighbours are there or on their way.
+    fn missing(&self, at: i64) -> Vec<i64> {
+        let known = |slot: &i64| self.cards.contains_key(slot) || self.loading.contains(slot);
+        if (at - PEEK_NEAR..=at + PEEK_NEAR).all(|slot| known(&slot)) {
+            return Vec::new();
+        }
+        (at - PEEK_AROUND..=at + PEEK_AROUND).filter(|slot| !known(slot)).collect()
+    }
 }
 
 /// Keeps one wake-up scheduled for the next rotation (nothing while the
@@ -937,6 +996,8 @@ fn job<T: Send + 'static>(cx: &mut App, work: impl FnOnce() -> Result<T, String>
             Ok(v) => Ok(cx.update(|cx| then(v, cx))),
             Err(e) => Err(e),
         };
+        // What it read stays for the next command, but not for good.
+        cx.update(|cx| at_rest::used(&model(cx), cx));
         let _ = tx.send(result.map(|v| v.to_string())).await;
     })
     .detach();
@@ -1072,7 +1133,7 @@ fn register_commands(r: &mut PluginRegistry) {
             let lang = s.lang.code();
             Ok(job(
                 cx,
-                move || compute_peek(&daily, lang, slot + by).ok_or_else(|| t("The hadith of the day couldn't be picked").to_string()),
+                move || card_at(&daily, lang, slot + by).ok_or_else(|| t("The hadith of the day couldn't be picked").to_string()),
                 move |c, _| {
                     let mut v = card_json(&c);
                     v["peek"] = json!(by);
@@ -1156,7 +1217,7 @@ fn register_commands(r: &mut PluginRegistry) {
                 return Err(t("Nothing to pick from yet: download Sahih al-Bukhari or Sahih Muslim (`hadith download`)").into());
             }
             let lang = ui_code(cx);
-            Ok(job(cx, move || compute_today(&daily, lang, slot).map(|c| card_json(&c)).ok_or_else(|| t("The hadith of the day couldn't be picked").to_string()), |v, _| v))
+            Ok(job(cx, move || card_at(&daily, lang, slot).map(|c| card_json(&c)).ok_or_else(|| t("The hadith of the day couldn't be picked").to_string()), |v, _| v))
         }),
     );
     add(

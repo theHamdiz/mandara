@@ -87,7 +87,7 @@ toml = { workspace = true, features = ["display"] }
 toml_edit.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
 serde = { workspace = true, features = ["rc"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 # launcher files from skwird (file_engine): its client, serde and serde_json
 # beside it (rustix on Linux, libc on macOS, windows-sys on Windows)
 skwird-client = "0.4.0"

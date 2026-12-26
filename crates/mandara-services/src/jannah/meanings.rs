@@ -20,7 +20,7 @@ use mandara_i18n::tf;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::Item;
-use super::data::{self, Hadith};
+use super::data::{self, Bundled, Hadith};
 
 /// A Qur'an translation edition.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -178,13 +178,14 @@ pub const AI_LANGS: [&str; 5] = ["de", "es", "hi", "zh", "ja"];
 
 /// `hadith-ai-<lang>.json`.
 #[derive(Debug, Default, Deserialize)]
+#[serde(bound(deserialize = "'de: 'static"))]
 pub struct AiRenderings {
     /// What the renderings are (shown in the About sheet).
     #[serde(default)]
     pub note: String,
     /// Hadith id → rendering.
     #[serde(default)]
-    pub text: HashMap<String, String>,
+    pub text: HashMap<String, Bundled>,
 }
 
 fn ai_json(lang: &str) -> Option<&'static str> {
@@ -214,9 +215,9 @@ pub fn ai_renderings(lang: &str) -> Option<&'static AiRenderings> {
 /// A hadith's meaning in `lang`, and whether it is an AI rendering (in
 /// German, Spanish, Hindi, Chinese and Japanese the AI rendering comes
 /// first; elsewhere the dataset's translation).
-pub fn hadith_meaning(h: &'static Hadith, lang: &str) -> Option<(&'static str, bool)> {
-    if let Some(t) = ai_renderings(lang).and_then(|r| r.text.get(&h.id)).filter(|t| !t.trim().is_empty()) {
-        return Some((t.as_str(), true));
+pub fn hadith_meaning(h: &'static Hadith, lang: &str) -> Option<(Cow<'static, str>, bool)> {
+    if let Some(t) = ai_renderings(lang).and_then(|r| r.text.get(&h.id)).map(|t| t.read()).filter(|t| !t.trim().is_empty()) {
+        return Some((t, true));
     }
     h.text.get(lang).filter(|t| !t.trim().is_empty()).map(|t| (t, false))
 }
@@ -241,7 +242,7 @@ pub fn meaning(item: &Item, lang: &str, meanings: Option<&Meanings>) -> Option<M
     }
     let h = item.hadith()?;
     let (text, ai) = hadith_meaning(h, lang)?;
-    Some(Meaning { text: text.to_string(), credit: String::new(), ai })
+    Some(Meaning { text: text.into_owned(), credit: String::new(), ai })
 }
 
 // ── Where there isn't room for a whole text ──────────────────────────────
@@ -322,7 +323,7 @@ mod tests {
             let r = ai_renderings(lang).expect("an AI language");
             assert!(!r.note.is_empty(), "{lang}: the note says what it is");
             for h in super::super::data::all_hadith() {
-                assert!(r.text.get(&h.id).is_some_and(|t| !t.trim().is_empty()), "{lang}: no rendering of {}", h.id);
+                assert!(r.text.get(&h.id).is_some_and(|t| !t.read().trim().is_empty()), "{lang}: no rendering of {}", h.id);
             }
             assert_eq!(r.text.len(), super::super::data::all_hadith().len(), "{lang}: renderings of hadith that aren't in the data");
         }

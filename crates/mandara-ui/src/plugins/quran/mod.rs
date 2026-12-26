@@ -30,7 +30,7 @@ mod share;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -47,6 +47,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
 use super::panel_fx::{ViewSet, arabic_digits, partner, redraw_in};
+use super::at_rest::{self, Rest, Rests};
 use super::{fn_view, plugin_lang};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -197,7 +198,7 @@ pub(crate) fn ayah_mark(n: u16) -> String {
 pub(crate) struct Book {
     pub q: Quran,
     pub meaning: Option<Translation>,
-    pub index: Index,
+    index: OnceLock<Index>,
     /// The ayahs of the day, in their order.
     pub daily: Vec<u16>,
     /// Each juz' opening word(s), for the juz grid.
@@ -206,7 +207,6 @@ pub(crate) struct Book {
 
 impl Book {
     fn new(q: Quran, meaning: Option<Translation>) -> Self {
-        let index = Index::build(&q, meaning.as_ref());
         let daily = daily::candidates(&q);
         let juz_words = (1..=mandara_services::quran::text::JUZS)
             .map(|j| {
@@ -215,7 +215,12 @@ impl Book {
                 text.split(' ').filter(|w| w.chars().any(char::is_alphabetic)).take(1).collect::<Vec<_>>().join(" ")
             })
             .collect();
-        Self { q, meaning, index, daily, juz_words }
+        Self { q, meaning, index: OnceLock::new(), daily, juz_words }
+    }
+
+    /// The search index, built by the first search (blocking).
+    pub fn index(&self) -> &Index {
+        self.index.get_or_init(|| Index::build(&self.q, self.meaning.as_ref()))
     }
 
     pub fn edition(&self) -> Option<&str> {
@@ -308,6 +313,65 @@ pub(crate) struct Model {
     pub open_request: Option<Open>,
     /// `quran download` calls waiting for the running load.
     waiters: Vec<async_channel::Sender<()>>,
+    /// The book was let go and reads again when wanted: what
+    /// `quran status` says of it meanwhile.
+    resting: Option<About>,
+    /// A sidebar card or a desktop widget shows the book: it stays.
+    shown: bool,
+    rest: Rest,
+}
+
+/// What `quran status` says of a loaded book.
+#[derive(Clone, Default)]
+struct About {
+    edition: Option<String>,
+    name: Option<String>,
+    last: Option<String>,
+}
+
+impl About {
+    fn of(book: &Book, state: &State) -> Self {
+        Self {
+            edition: book.edition().map(str::to_string),
+            name: book.meaning.as_ref().map(|m| m.name.clone()),
+            last: state.last.and_then(|g| book.q.at(g)).map(|r| r.to_string()),
+        }
+    }
+}
+
+impl Model {
+    /// The book is on its way back from disk (nothing to download, nothing
+    /// to say about it).
+    pub(super) fn returning(&self) -> bool {
+        self.resting.is_some() && matches!(self.data, Data::Idle | Data::Working)
+    }
+}
+
+impl Rests for Model {
+    const ID: &'static str = ID;
+
+    fn rest(&mut self) -> &mut Rest {
+        &mut self.rest
+    }
+
+    fn opens(shared: &Shared, cx: &mut App) {
+        if shared.borrow().resting.is_some() {
+            ensure(shared, cx);
+        }
+    }
+
+    /// Unless something shows the book or it is being recited.
+    fn let_go(shared: &Shared, _: &mut App) -> bool {
+        let mut m = shared.borrow_mut();
+        if m.shown || m.pending || m.playback.status != Status::Stopped {
+            return false;
+        }
+        let Data::Ready(book) = &m.data else { return false };
+        m.resting = Some(About::of(book, &m.state));
+        m.data = Data::Idle;
+        m.tried = None;
+        true
+    }
 }
 
 pub(crate) type Shared = Rc<RefCell<Model>>;
@@ -343,8 +407,12 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         glow: None,
         open_request: None,
         waiters: Vec::new(),
+        resting: None,
+        shown: false,
+        rest: Rest::default(),
     }));
     cx.set_global(GlobalQuran(shared.clone()));
+    at_rest::follow(&shared, cx);
     // The player's events, as they come (no polling).
     let weak = Rc::downgrade(&shared);
     cx.spawn(async move |cx| {
@@ -535,6 +603,7 @@ fn load(shared: &Shared, edition: Option<String>, cx: &mut App) {
                 let mut m = shared.borrow_mut();
                 m.pending = false;
                 m.progress = None;
+                m.resting = None;
                 for w in m.waiters.drain(..) {
                     let _ = w.try_send(());
                 }
@@ -554,6 +623,7 @@ fn load(shared: &Shared, edition: Option<String>, cx: &mut App) {
                 }
             }
             changed(&shared, cx);
+            at_rest::used(&shared, cx);
         });
     })
     .detach();
@@ -647,6 +717,7 @@ fn load_command(cx: &mut App) -> Output {
                 let mut m = shared.borrow_mut();
                 if m.saved_loads.lands(ticket, &m.data, m.pending) {
                     m.data = Data::Ready(Arc::new(book));
+                    m.resting = None;
                     m.meaning_error = meaning_error;
                     m.tried = Some(want);
                     m.tried_offline = mandara_services::offline::is_offline();
@@ -667,6 +738,7 @@ fn remove_command(cx: &mut App) -> Output {
     {
         let mut m = shared.borrow_mut();
         m.data = Data::Removed;
+        m.resting = None;
         m.saved_loads.call_off();
         m.progress = None;
         m.tried = None;
@@ -730,8 +802,12 @@ fn on_player(shared: &Shared, ev: Event, cx: &mut App) {
         }
         Event::Status(_) | Event::Finished | Event::Download(_) => {}
     }
+    let over = snap.status == Status::Stopped;
     shared.borrow_mut().playback = snap;
     changed(shared, cx);
+    if over {
+        at_rest::used(shared, cx);
+    }
 }
 
 // ── Opening ──────────────────────────────────────────────────────────────
@@ -801,6 +877,7 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::QuranInfo> 
     let own = own_lang(cx);
     let _lang = mandara_i18n::scoped(own);
     let shared = model(cx);
+    shared.borrow_mut().shown = true;
     ensure(&shared, cx);
     let book = book(&shared)?;
     let today = book.today()?;
@@ -894,6 +971,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
 fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let shared = model(cx);
     shared.borrow().views.track(window);
+    shared.borrow_mut().shown = true;
     ensure(&shared, cx);
     let f = fonts(cx);
     let accent = gold(palette);
@@ -1036,6 +1114,45 @@ fn ayah_json(shared: &Shared, book: &Book, g: u16) -> Value {
     })
 }
 
+/// `spec`, answering once a book that was let go is read again (a few
+/// hundredths of a second, off the UI thread). With a book loaded, or none
+/// at all, it answers as it did.
+fn with_book(mut spec: CommandSpec) -> CommandSpec {
+    // The panel opens at once and the book follows.
+    if spec.path == "quran open" {
+        return spec;
+    }
+    let handler = spec.handler.clone();
+    spec.handler = Rc::new(move |args, cx| {
+        let shared = model(cx);
+        if !shared.borrow().returning() {
+            let answer = handler(args, cx);
+            at_rest::used(&shared, cx);
+            return answer;
+        }
+        ensure(&shared, cx);
+        let (back_tx, back) = async_channel::bounded::<()>(1);
+        shared.borrow_mut().waiters.push(back_tx);
+        let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
+        let (handler, args, lang) = (handler.clone(), args.clone(), own_lang(cx));
+        cx.spawn(async move |cx| {
+            let _ = back.recv().await;
+            let answer = cx.update(|cx| {
+                let _lang = mandara_i18n::scoped(lang);
+                handler(&args, cx)
+            });
+            let _ = tx.try_send(match answer {
+                Ok(Output::Value(v)) => Ok(v.to_string()),
+                Ok(Output::Pending(rx)) => rx.recv().await.unwrap_or_else(|_| Err(t("The Qur'an plugin stopped").into())),
+                Err(e) => Err(e),
+            });
+        })
+        .detach();
+        Ok(Output::Pending(rx))
+    });
+    spec
+}
+
 /// The loaded book, or why there is none (for commands).
 fn need_book(cx: &mut App) -> Result<(Shared, Arc<Book>), String> {
     let shared = model(cx);
@@ -1079,7 +1196,10 @@ fn playback_json(shared: &Shared, book: Option<&Book>) -> Value {
 fn status_json(shared: &Shared) -> Value {
     let book = book(shared);
     let m = shared.borrow();
+    // One let go is as ready as a loaded one: it is on disk.
+    let about = book.as_ref().map(|b| About::of(b, &m.state)).or_else(|| m.resting.clone());
     let (state, error) = match &m.data {
+        Data::Idle | Data::Working if m.returning() => ("ready", None),
         Data::Idle => ("idle", None),
         Data::Working => ("downloading", None),
         Data::Ready(_) => ("ready", None),
@@ -1088,14 +1208,14 @@ fn status_json(shared: &Shared) -> Value {
         Data::Removed => ("removed", None),
     };
     let progress = m.progress.map(|p| json!({ "stage": p.stage, "done_bytes": p.done, "total_bytes": p.total }));
-    let last = m.state.last.and_then(|g| book.as_ref().and_then(|b| b.q.at(g))).map(|r| r.to_string());
+    let About { edition, name, last } = about.unwrap_or_default();
     drop(m);
     json!({
         "state": state,
         "error": error,
         "progress": progress,
-        "meaning_edition": book.as_ref().and_then(|b| b.edition().map(str::to_string)),
-        "meaning_name": book.as_ref().and_then(|b| b.meaning.as_ref().map(|m| m.name.clone())),
+        "meaning_edition": edition,
+        "meaning_name": name,
         "meaning_error": shared.borrow().meaning_error,
         "source": "Tanzil Uthmani text via api.alquran.cloud",
         "last_read": last,
@@ -1122,8 +1242,9 @@ fn status_command(cx: &mut App) -> Output {
 }
 
 fn register_commands(r: &mut PluginRegistry) {
-    // Every command answers in the plugin's own language.
-    let mut cmd = |spec: CommandSpec| r.command(ID, plugin_lang::speaking(spec, own_lang));
+    // Every command answers in the plugin's own language, once a book let go
+    // is back.
+    let mut cmd = |spec: CommandSpec| r.command(ID, plugin_lang::speaking(with_book(spec), own_lang));
     cmd(plugin_lang::language_command(ID, "quran language", "quran language fr"));
     cmd(CommandSpec::new("quran open", tk("Open the Qur'an panel"), |_, cx| {
         open_panel(cx);
@@ -1183,7 +1304,7 @@ fn register_commands(r: &mut PluginRegistry) {
             let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
             let task = cx.background_spawn({
                 let book = book.clone();
-                async move { search::search(&book.index, &book.q, &query, COMMAND_SEARCH_MAX) }
+                async move { search::search(book.index(), &book.q, &query, COMMAND_SEARCH_MAX) }
             });
             cx.spawn(async move |cx| {
                 let hits = task.await;

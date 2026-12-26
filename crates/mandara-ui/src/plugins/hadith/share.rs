@@ -58,10 +58,11 @@ impl Source {
                     .filter(|card| card.key == *key)
                     .or_else(|| {
                         model
-                            .peeked
-                            .as_ref()
-                            .and_then(|(_, card)| card.as_ref())
-                            .filter(|card| card.key == *key)
+                            .peeks
+                            .cards
+                            .values()
+                            .flatten()
+                            .find(|card| card.key == *key)
                     })?;
                 let grades: Vec<_> = card
                     .grade

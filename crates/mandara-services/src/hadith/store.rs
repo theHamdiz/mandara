@@ -10,13 +10,17 @@
 //! thread. Offline mode stops downloads before they start.
 //!
 //! Loaded libraries (and their search indexes) are shared process-wide,
-//! one per collection and language, built on first use.
+//! one per collection and language, built on first use and dropped when
+//! nobody reads them any more ([`release`]). The hadith of the day never
+//! needs them ([`cards`]).
 
-use std::collections::HashMap;
-use std::io::Read as _;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
+use std::io::{BufReader, Read as _};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use mandara_i18n::{t, tf, tr};
 use parking_lot::Mutex;
@@ -24,7 +28,9 @@ use serde::Serialize;
 
 use super::collections::{self, Collection, info};
 use super::data::{self, Library, MeaningInfo, RawEdition};
+use super::rotation;
 use super::search::{self, Entry};
+use super::state::Card;
 
 /// Where the dataset is served from (jsDelivr's mirror of the GitHub
 /// repository, pinned to major version 1).
@@ -220,26 +226,152 @@ fn translator(c: Collection, lang: &str) -> Option<String> {
     (!author.is_empty() && !author.eq_ignore_ascii_case("unknown")).then_some(author)
 }
 
+/// Opens an edition file of `c` to read as it comes.
+fn open(c: Collection, lang: &str) -> std::io::Result<BufReader<File>> {
+    Ok(BufReader::with_capacity(CHUNK, File::open(file(c, lang))?))
+}
+
+fn not_there(c: Collection) -> String {
+    tf("{collection} isn't downloaded", &[("collection", &tr(info(c).title))])
+}
+
 /// Reads and builds `c` from disk (with the translation for `ui` when it
 /// is there). Blocking, not cached.
 pub fn read(c: Collection, ui: &str) -> Result<Library, String> {
-    let text = std::fs::read_to_string(file(c, "ara")).map_err(|_| tf("{collection} isn't downloaded", &[("collection", &tr(info(c).title))]))?;
-    let arabic = data::parse(&text)?;
-    drop(text);
-    let translation = collections::translation(c, ui).and_then(|(lang, fallback)| {
-        let raw = data::parse(&std::fs::read_to_string(file(c, lang)).ok()?).ok()?;
-        Some((raw, MeaningInfo { lang: lang.to_string(), translator: translator(c, lang), fallback }))
-    });
+    let whole = |lang: &str| -> Result<RawEdition, String> { data::parse(&std::fs::read_to_string(file(c, lang)).map_err(|_| not_there(c))?) };
+    assemble(c, ui, || whole("ara"), |lang| whole(lang))
+}
+
+/// `c` with only the texts of the hadith at `keep` (their places in the
+/// library): everything else about it is as [`read`] gives it, for a few
+/// megabytes less. Blocking, not cached.
+fn read_only(c: Collection, ui: &str, keep: &BTreeSet<u32>) -> Result<Library, String> {
+    // The kept texts' places in the file, which also counts the empty ones.
+    let places = RefCell::new(BTreeSet::new());
+    let arabic = || {
+        let mut index = 0;
+        places.borrow_mut().clear();
+        data::parse_trimmed(open(c, "ara").map_err(|_| not_there(c))?, |at, text| {
+            if text.trim().is_empty() {
+                return;
+            }
+            if keep.contains(&index) {
+                places.borrow_mut().insert(at);
+            } else {
+                *text = PRESENT.to_string();
+            }
+            index += 1;
+        })
+    };
+    let translation = |lang: &str| {
+        data::parse_trimmed(open(c, lang).map_err(|_| not_there(c))?, |at, text| {
+            if !places.borrow().contains(&at) {
+                *text = String::new();
+            }
+        })
+    };
+    assemble(c, ui, arabic, translation)
+}
+
+/// Stands for a text that is there but not wanted (an empty one is a gap in
+/// the dataset).
+const PRESENT: &str = "…";
+
+/// Builds `c` from what reads its Arabic and its translation.
+fn assemble(c: Collection, ui: &str, arabic: impl Fn() -> Result<RawEdition, String>, translation: impl Fn(&str) -> Result<RawEdition, String>) -> Result<Library, String> {
+    let text = arabic()?;
+    let meaning = collections::translation(c, ui).and_then(|(lang, fallback)| Some((translation(lang).ok()?, MeaningInfo { lang: lang.to_string(), translator: translator(c, lang), fallback })));
     // A translation that doesn't line up is left out, not fatal.
-    match Library::build(c, arabic, translation) {
+    match Library::build(c, text, meaning) {
         Ok(lib) => Ok(lib),
         Err(e) if collections::translation(c, ui).is_some() => {
             tracing::warn!("hadith: {}: {e}; reading the Arabic only", c.id());
-            let arabic = data::parse(&std::fs::read_to_string(file(c, "ara")).map_err(|e| e.to_string())?)?;
-            Library::build(c, arabic, None)
+            Library::build(c, arabic()?, None)
         }
         Err(e) => Err(e),
     }
+}
+
+// ── The hadith of the day ────────────────────────────────────────────────
+
+/// When a file was written and its size: another download is another file.
+type Stamp = (Option<SystemTime>, u64);
+
+/// The hadith of a collection that may be the hadith of the day, found once
+/// per download (a few kilobytes).
+static ELIGIBLE: Mutex<BTreeMap<Collection, (Stamp, Arc<[u32]>)>> = Mutex::new(BTreeMap::new());
+
+fn stamp(c: Collection) -> Option<Stamp> {
+    let meta = std::fs::metadata(file(c, "ara")).ok()?;
+    Some((meta.modified().ok(), meta.len()))
+}
+
+/// [`rotation::eligible`] of `c`, without keeping its texts.
+fn eligible(c: Collection) -> Option<Arc<[u32]>> {
+    let now = stamp(c)?;
+    if let Some((then, found)) = ELIGIBLE.lock().get(&c)
+        && *then == now
+    {
+        return Some(found.clone());
+    }
+    let (mut index, mut found) = (0u32, Vec::new());
+    let raw = data::parse_trimmed(open(c, "ara").ok()?, |_, text| {
+        if text.trim().is_empty() {
+            return;
+        }
+        if rotation::eligible_text(c, text) {
+            found.push(index);
+        }
+        *text = PRESENT.to_string();
+        index += 1;
+    });
+    raw.and_then(|raw| data::verify_arabic(c, &raw)).map_err(|e| tracing::warn!("hadith: {}: {e}", c.id())).ok()?;
+    let found: Arc<[u32]> = found.into();
+    ELIGIBLE.lock().insert(c, (now, found.clone()));
+    Some(found)
+}
+
+/// The cards of `slots` (see [`rotation::period`]) picked from `daily`, in
+/// the language `ui`. Only their texts are kept in memory, never the whole
+/// collections. Blocking.
+pub fn cards(daily: &[Collection], ui: &str, slots: &[i64]) -> Vec<Option<Card>> {
+    let mut daily: Vec<Collection> = daily.to_vec();
+    daily.sort();
+    let pool: Vec<(Collection, Arc<[u32]>)> = daily.into_iter().filter_map(|c| Some((c, eligible(c)?))).collect();
+    let size = pool.iter().map(|(_, found)| found.len()).sum();
+    let picks: Vec<Option<(Collection, u32)>> = slots
+        .iter()
+        .map(|slot| {
+            let mut at = rotation::pick(size, *slot)?;
+            pool.iter().find_map(|(c, found)| match found.get(at) {
+                Some(index) => Some((*c, *index)),
+                None => {
+                    at -= found.len();
+                    None
+                }
+            })
+        })
+        .collect();
+    let mut wanted: BTreeMap<Collection, BTreeSet<u32>> = BTreeMap::new();
+    for (c, index) in picks.iter().flatten() {
+        wanted.entry(*c).or_default().insert(*index);
+    }
+    let mut made: BTreeMap<(Collection, u32), Card> = BTreeMap::new();
+    for (c, indices) in wanted {
+        // Already open for reading: nothing to read again.
+        let library = match cached(c, ui) {
+            Some(loaded) => loaded.library.clone(),
+            None => match read_only(c, ui, &indices) {
+                Ok(library) => Arc::new(library),
+                Err(e) => {
+                    tracing::warn!("hadith: {}: {e}", c.id());
+                    continue;
+                }
+            },
+        };
+        made.extend(indices.into_iter().filter_map(|i| Some(((c, i), Card::of(&library, i)?))));
+    }
+    picks.into_iter().map(|pick| made.get(&pick?).cloned()).collect()
 }
 
 /// A loaded collection and its search index (built on first search).
@@ -282,9 +414,17 @@ pub fn load(c: Collection, ui: &str) -> Result<Arc<Loaded>, String> {
 
 /// Drops `c` from memory (after a download or a removal).
 pub fn forget(c: Collection) {
+    ELIGIBLE.lock().remove(&c);
     if let Some(map) = CACHE.lock().as_mut() {
         map.retain(|(k, _), _| *k != c);
     }
+    crate::memory::request_trim();
+}
+
+/// Drops every loaded collection and its index: nobody is reading or
+/// searching. Whether there was any.
+pub fn release() -> bool {
+    CACHE.lock().take().is_some_and(|map| !map.is_empty())
 }
 
 /// Drops whatever was loaded for another interface language.
@@ -324,6 +464,37 @@ pub fn explain(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `MANDARA_HADITH_TIMES=1 cargo test --release -p mandara-services -- --ignored --nocapture cards_are_the_ones_whole_libraries_give`
+    /// compares [`cards`] with whole libraries on the downloaded files, and
+    /// prints how long each takes.
+    #[test]
+    #[ignore = "reads the downloaded collections"]
+    fn cards_are_the_ones_whole_libraries_give() {
+        let daily: Vec<Collection> = collections::defaults().into_iter().filter(|c| status(*c, "en").arabic).collect();
+        assert!(!daily.is_empty(), "nothing downloaded");
+        for ui in ["en", "ar"] {
+            let start = std::time::Instant::now();
+            let whole: Vec<(Collection, Library)> = daily.iter().map(|c| (*c, read(*c, ui).unwrap())).collect();
+            let reading = start.elapsed();
+            let borrowed: Vec<(Collection, &Library)> = whole.iter().map(|(c, l)| (*c, l)).collect();
+            let pool = rotation::pool(&borrowed);
+            let slots: Vec<i64> = (20_000..20_060).collect();
+            let expected: Vec<Option<Card>> = slots
+                .iter()
+                .map(|slot| {
+                    let (c, index) = pool[rotation::pick(pool.len(), *slot).unwrap()];
+                    Card::of(&whole.iter().find(|(x, _)| *x == c).unwrap().1, index)
+                })
+                .collect();
+            let start = std::time::Instant::now();
+            let one = cards(&daily, ui, &slots[..1]);
+            let first = start.elapsed();
+            let start = std::time::Instant::now();
+            assert!(cards(&daily, ui, &slots) == expected && one[0] == expected[0], "{ui}");
+            println!("{ui}: whole libraries {reading:?}, one card {first:?}, sixty more {:?}", start.elapsed());
+        }
+    }
 
     #[test]
     fn files_live_in_the_data_folder() {

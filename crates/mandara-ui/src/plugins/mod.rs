@@ -2,6 +2,7 @@
 //! item / panel / sidebar card, and its documented commands.
 
 pub mod app_installer;
+mod at_rest;
 pub mod app_permissions;
 pub mod app_templates;
 pub mod backups;

@@ -57,6 +57,7 @@ use mandara_services::jannah::state::{self, State};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
+use super::at_rest::{self, Rest, Rests};
 use super::panel_fx::{ViewSet, readable};
 use super::{fn_view, plugin_lang};
 use crate::bidi::Bidi as _;
@@ -299,6 +300,22 @@ pub(crate) struct Model {
     memory_save: Option<Task<()>>,
     /// Bumped per pick; the newest write wins.
     memory_generation: u64,
+    rest: Rest,
+}
+
+impl Rests for Model {
+    const ID: &'static str = ID;
+
+    fn rest(&mut self) -> &mut Rest {
+        &mut self.rest
+    }
+
+    fn opens(_: &Shared, _: &mut App) {}
+
+    /// The search index is built again by the next search.
+    fn let_go(shared: &Shared, _: &mut App) -> bool {
+        shared.borrow_mut().index.take().is_some()
+    }
 }
 
 impl Model {
@@ -322,6 +339,7 @@ impl Model {
             memory_dirty: false,
             memory_save: None,
             memory_generation: 0,
+            rest: Rest::default(),
         }
     }
 
@@ -363,6 +381,7 @@ pub(crate) fn model(cx: &mut App) -> Shared {
     cx.set_global(GlobalJannah(shared.clone()));
     load_memory(&shared, cx);
     follow_surfaces(&shared, cx);
+    at_rest::follow(&shared, cx);
     ensure_timer(&shared, cx);
     shared
 }
@@ -715,6 +734,7 @@ pub(crate) fn search_index(shared: &Shared, cx: &mut App) -> Option<Arc<Vec<Entr
             shared.borrow_mut().index = Some((key, idx));
             let views = shared.borrow().views.clone();
             views.notify(cx);
+            at_rest::used(&shared, cx);
         });
     })
     .detach();

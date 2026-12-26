@@ -265,6 +265,10 @@ impl View {
         let accent = gold(palette);
         let trailing = transport(&shared, palette).or_else(|| meaning_retry(&shared, palette));
         let head = header("book", accent, t("Qur'an"), subtitle(&shared, book.as_deref()), palette, trailing);
+        // Back from disk within a few frames: the panel keeps its size.
+        if book.is_none() && shared.borrow().returning() {
+            return div().size_full().text_start().p(px(PAD)).child(reveal(&self.p, 0, head)).into_any_element();
+        }
         let Some(book) = book else {
             let body = download_card(&shared, palette, PanelShape::of(cx).inner(PAD));
             self.size.set(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + DOWNLOAD_H)));
@@ -464,7 +468,7 @@ impl View {
             ui.search_gen
         };
         let (book, q) = (c.book.clone(), query.to_string());
-        let task = cx.background_spawn(async move { search::search(&book.index, &book.q, &q, super::SEARCH_MAX) });
+        let task = cx.background_spawn(async move { search::search(book.index(), &book.q, &q, super::SEARCH_MAX) });
         let (ui, shared) = (self.ui.clone(), c.shared.clone());
         cx.spawn(async move |cx| {
             let hits = Rc::new(task.await);
