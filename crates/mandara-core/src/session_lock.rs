@@ -245,8 +245,6 @@ struct LockSurface {
     frame_pending: bool,
     dirty: bool,
     buffers: Vec<ShmBuffer>,
-    /// Scratch pixmap the app paints into before the copy to shm.
-    scratch: Option<tiny_skia::Pixmap>,
 }
 
 impl LockSurface {
@@ -435,7 +433,6 @@ impl State {
             frame_pending: false,
             dirty: true,
             buffers: Vec::new(),
-            scratch: None,
         });
     }
 
@@ -547,19 +544,17 @@ fn next_repeat(due: Instant, now: Instant, rate_hz: i32) -> Instant {
     if next > now { next } else { now + period }
 }
 
-/// Copies premultiplied RGBA into the shm buffer (`ARGB8888` is BGRA in
-/// memory on little-endian; `ABGR8888` is RGBA).
-fn copy_pixels(src: &[u8], dst: &mut [u8], abgr: bool) {
-    if abgr {
-        dst[..src.len()].copy_from_slice(src);
-        return;
+/// Paints one surface straight into its shm buffer, which the compositor
+/// isn't reading: a frame of its own beside it would be a third one. The
+/// app writes RGBA (`ABGR8888`); `ARGB8888` is BGRA in memory on
+/// little-endian.
+fn paint(app: &mut dyn LockApp, info: &SurfaceInfo, frame: &mut [u8], (width, height): (u32, u32), abgr: bool, now: Instant) -> Result<()> {
+    let mut pixmap = tiny_skia::PixmapMut::from_bytes(frame, width, height).context("lock buffer size")?;
+    app.draw(info, &mut pixmap, now);
+    if !abgr {
+        frame.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px.swap(0, 2));
     }
-    for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-        d[0] = s[2];
-        d[1] = s[1];
-        d[2] = s[0];
-        d[3] = s[3];
-    }
+    Ok(())
 }
 
 // ─────────────────────────────── the loop ───────────────────────────────
@@ -745,17 +740,12 @@ fn drive(
                 }
                 None => continue,
             };
-            // Capture scale/destination before the scratch/buffer borrows.
+            // Capture scale/destination before the buffer borrow.
             let attach_scale = s.attach_buffer_scale();
             let dest = s.uses_fractional_scale().then_some((s.width as i32, s.height as i32));
             let info = SurfaceInfo { output: name, width: s.width, height: s.height, scale, focused };
-            let scratch = match &mut s.scratch {
-                Some(p) if p.width() == pw && p.height() == ph => p,
-                slot => slot.insert(tiny_skia::Pixmap::new(pw, ph).context("allocating lock surface pixmap")?),
-            };
-            app.draw(&info, &mut scratch.as_mut(), now);
             let buf = &mut s.buffers[slot];
-            copy_pixels(scratch.data(), &mut buf.map, abgr);
+            paint(app, &info, &mut buf.map, (pw, ph), abgr, now)?;
             buf.busy.store(true, Ordering::Release);
             // Always re-assert buffer scale: a paint before `PreferredScale`
             // may have set the integer factor; fractional mode must reset to 1.
@@ -1169,14 +1159,33 @@ mod tests {
         assert!(next > late && next <= late + period, "next repeat {:?} after the stall", next - late);
     }
 
+    /// One colour everywhere, over whatever the last frame left.
+    struct Flat;
+    impl LockApp for Flat {
+        fn key(&mut self, _: KeyInput) {}
+        fn update(&mut self, _: Instant) -> AppControl {
+            AppControl::Continue
+        }
+        fn needs_redraw(&self) -> bool {
+            true
+        }
+        fn draw(&mut self, _: &SurfaceInfo, pixmap: &mut tiny_skia::PixmapMut<'_>, _: Instant) {
+            pixmap.fill(tiny_skia::Color::from_rgba8(1, 2, 3, 255));
+        }
+        fn next_wakeup(&self, _: Instant) -> Duration {
+            Duration::ZERO
+        }
+    }
+
     #[test]
-    fn pixel_copy_swizzles_for_argb() {
-        let src = [1u8, 2, 3, 4, 5, 6, 7, 8];
-        let mut dst = [0u8; 8];
-        copy_pixels(&src, &mut dst, false);
-        assert_eq!(dst, [3, 2, 1, 4, 7, 6, 5, 8]);
-        copy_pixels(&src, &mut dst, true);
-        assert_eq!(dst, src);
+    fn frames_are_painted_in_place_in_the_buffers_channel_order() {
+        let info = SurfaceInfo { output: String::new(), width: 2, height: 1, scale: 1.0, focused: true };
+        let mut frame = [9; 8];
+        paint(&mut Flat, &info, &mut frame, (2, 1), false, Instant::now()).unwrap();
+        assert_eq!(frame, [3, 2, 1, 255, 3, 2, 1, 255], "RGBA → BGRA");
+        paint(&mut Flat, &info, &mut frame, (2, 1), true, Instant::now()).unwrap();
+        assert_eq!(frame, [1, 2, 3, 255, 1, 2, 3, 255], "ABGR8888 is RGBA");
+        assert!(paint(&mut Flat, &info, &mut frame, (3, 1), true, Instant::now()).is_err(), "a buffer of another size");
     }
 
     /// A surface that already took an integer buffer scale (e.g. from an early
