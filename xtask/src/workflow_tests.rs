@@ -3,7 +3,7 @@
 #[test]
 fn checkout_steps_share_one_immutable_release() {
     let mut pins = Vec::new();
-    for file in ["ci.yml", "release.yml"] {
+    for file in ["ci.yml", "release.yml", "wiki.yml"] {
         let workflow = std::fs::read_to_string(crate::root().join(".github/workflows").join(file)).unwrap();
         for line in workflow.lines() {
             if let Some((_, version)) = line.split_once("uses: actions/checkout@") {
@@ -493,6 +493,25 @@ fn committed_aur_recipes_are_complete() {
         recipes += 1;
     }
     assert_eq!(recipes, 3);
+}
+
+/// Only the step that publishes the wiki may write, after everything is built.
+#[test]
+fn the_wiki_is_built_without_a_token_and_published_from_main_alone() {
+    let text = std::fs::read_to_string(crate::root().join(".github/workflows/wiki.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).unwrap();
+    assert_eq!(workflow["permissions"]["contents"], "read");
+    assert!(no_token(&workflow["env"]));
+    let job = &workflow["jobs"]["publish"];
+    assert!(no_token(&job["env"]));
+    assert_eq!(job["if"], "github.ref == 'refs/heads/main'");
+    let steps = job["steps"].as_sequence().unwrap();
+    assert_eq!(steps[0]["with"]["persist-credentials"], false);
+    assert_eq!(steps[0]["with"]["ref"], "main");
+    let (publish, before) = steps.split_last().unwrap();
+    assert!(before.iter().all(|step| no_token(&step["env"])));
+    assert!(before.iter().any(|step| step["run"].as_str().is_some_and(|run| run.starts_with("cargo xtask wiki"))));
+    assert!(publish["run"].as_str().unwrap().contains("push"));
 }
 
 #[test]

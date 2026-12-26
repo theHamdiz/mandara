@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Sliders that move with your music are smooth, take a fraction of the work, and
-can be tuned.
+Sliders that move with your music are smooth, take less work and can be tuned,
+and the guides are now a searchable wiki too.
 
 ### New
 
@@ -16,6 +16,9 @@ can be tuned.
   drawn (every screen refresh, 60 or 30 times a second), how far quiet music
   moves them, and how gently they fall back. The preview there follows all
   three.
+- **A wiki.** The guides are now also on
+  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
+  pages, grouped by what you want to do and searchable.
 
 ### Fixed
 

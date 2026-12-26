@@ -5,8 +5,8 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/theHamdiz/mandara/security/advisories/new
     about: Report privately through GitHub Security Advisories — never as a public issue. See SECURITY.md.
-  - name: Documentation
-    url: https://github.com/theHamdiz/mandara/blob/main/docs/README.md
+  - name: Wiki
+    url: https://github.com/theHamdiz/mandara/wiki
     about: Guides for install, Studio, plugins, commands, configuration and development.
   - name: Discord community
     url: https://discord.gg/kPBaS2reQ3
