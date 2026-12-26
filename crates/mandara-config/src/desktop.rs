@@ -742,7 +742,7 @@ pub struct StyleConfig {
     pub slider_visualizer: SliderVisualizer,
     /// How those sliders draw it.
     pub slider_visualizer_style: SliderVisualizerStyle,
-    /// How often they are drawn, at most.
+    /// About how often they are drawn.
     pub slider_visualizer_rate: SliderVisualizerRate,
     /// How far quiet sound moves them, 0.5–2 (1: as it is).
     pub slider_visualizer_sensitivity: f32,
@@ -903,8 +903,9 @@ impl SliderVisualizerStyle {
     pub const ALL: [SliderVisualizerStyle; 2] = [SliderVisualizerStyle::Bars, SliderVisualizerStyle::Wave];
 }
 
-/// The most frames a second a slider that is its own visualizer is drawn
-/// with (`style.slider_visualizer_rate`).
+/// How many frames a second a slider that is its own visualizer is drawn
+/// with, as near as an even motion on the screen allows
+/// (`style.slider_visualizer_rate`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SliderVisualizerRate {
     /// Every refresh of the screen.

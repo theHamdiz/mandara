@@ -527,14 +527,15 @@ struct SoundInks {
     fill: (Color, Color),
     rest: Color,
     rest_ink: gpui::Hsla,
-    along: [gpui::Rgba; INK_STOPS],
+    /// Kept where they are used often.
+    along: Option<[gpui::Rgba; INK_STOPS]>,
 }
 
 impl SoundInks {
     /// `fill` up to the field's end (its gradient's two colours), `rest`
-    /// past it.
-    fn new(fill: (Color, Color), rest: Color) -> Self {
-        let along = std::array::from_fn(|i| fill.0.mix(fill.1, i as f32 / (INK_STOPS - 1) as f32).rgba());
+    /// past it. `often` when there are many pieces or frames to paint.
+    fn new(fill: (Color, Color), rest: Color, often: bool) -> Self {
+        let along = often.then(|| std::array::from_fn(|i| fill.0.mix(fill.1, i as f32 / (INK_STOPS - 1) as f32).rgba()));
         Self { fill, rest, rest_ink: rest.hsla(), along }
     }
 
@@ -544,9 +545,10 @@ impl SoundInks {
         } else if bit.filled < 1.0 {
             self.rest.mix(self.fill.0.mix(self.fill.1, bit.at), bit.filled).hsla()
         } else {
+            let Some(along) = &self.along else { return self.fill.0.mix(self.fill.1, bit.at).hsla() };
             let at = bit.at * (INK_STOPS - 1) as f32;
             let i = (at as usize).min(INK_STOPS - 2);
-            let (a, b, t) = (self.along[i], self.along[i + 1], at - i as f32);
+            let (a, b, t) = (along[i], along[i + 1], at - i as f32);
             let blend = |a: f32, b: f32| a + (b - a) * t;
             gpui::Rgba { r: blend(a.r, b.r), g: blend(a.g, b.g), b: blend(a.b, b.b), a: blend(a.a, b.a) }.into()
         }
@@ -556,7 +558,7 @@ impl SoundInks {
 /// Paints `field` from `sound`, and keeps it moving while the sound does
 /// without drawing anything around it.
 fn paint_sound(window: &mut Window, cx: &mut App, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, fill: (Color, Color), rest: Color) {
-    let inks = SoundInks::new(fill, rest);
+    let inks = SoundInks::new(fill, rest, sound.live.is_some() || style == SliderVisualizerStyle::Wave);
     let field = Field { column: 1.0 / window.scale_factor(), ..field };
     let Some(live) = sound.live else {
         return paint_pieces(window, field, style, sound, bounds, rtl, &inks);
@@ -963,7 +965,7 @@ mod tests {
         const STOP: f32 = 1.0 / (INK_STOPS - 1) as f32;
         const SHADE: f32 = 1.0 / 255.0;
         for (from, to) in [(Color::oklch(0.8, 0.13, 200.0), Color::oklch(0.8, 0.15, 225.0)), (Color::oklch(0.5, 0.2, 350.0), Color::oklch(0.7, 0.05, 20.0))] {
-            let inks = SoundInks::new((from, to), Color::oklch(0.3, 0.0, 0.0));
+            let inks = SoundInks::new((from, to), Color::oklch(0.3, 0.0, 0.0), true);
             for i in 0..=1000 {
                 let bit = Bit { x: 0.0, y: 0.0, w: 1.0, h: 1.0, r: 0.0, filled: 1.0, at: i as f32 / 1000.0 };
                 let kept = gpui::Rgba::from(inks.of(&bit));

@@ -23,9 +23,47 @@ use crate::{App, Bounds, ContentMask, DrawPhase, EntityId, Pixels, ScaledPixels,
 /// still: their view is then drawn again as usual.
 pub type LivePaint = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App) -> bool>;
 
-/// A frame this much early still counts as on time: screens don't refresh at
-/// a whole number of milliseconds.
-const EARLY: Duration = Duration::from_millis(2);
+/// How many of the last refreshes tell the screen's rate, and the longest
+/// time between two of them that still counts as one.
+const GAPS: usize = 15;
+const LONGEST_GAP: Duration = Duration::from_millis(100);
+
+/// The time between two refreshes of the window's screen, from those that
+/// moved live quads.
+#[derive(Default)]
+pub(crate) struct Refresh {
+    last: Option<Instant>,
+    /// In microseconds; 0 where none was seen yet.
+    gaps: [u32; GAPS],
+    next: usize,
+}
+
+impl Refresh {
+    /// Another refresh, `now`.
+    fn tick(&mut self, now: Instant) {
+        let gap = self.last.replace(now).map(|last| now.saturating_duration_since(last));
+        if let Some(gap) = gap.filter(|gap| *gap <= LONGEST_GAP) {
+            self.gaps[self.next] = (gap.as_micros() as u32).max(1);
+            self.next = (self.next + 1) % GAPS;
+        }
+    }
+
+    /// Every how many refreshes comes closest to `every`. A whole number of
+    /// them keeps the motion even, which a fixed time can't on a screen
+    /// whose rate isn't a multiple of it.
+    fn steps(&self, every: Duration) -> u32 {
+        let mut gaps = self.gaps;
+        gaps.sort_unstable();
+        let seen = &gaps[gaps.partition_point(|gap| *gap == 0)..];
+        let Some(middle) = seen.get(seen.len() / 2) else { return 1 };
+        // Their mean, without the late frames and the ones they push together.
+        let usual = seen.iter().filter(|gap| (middle / 2..=middle * 3 / 2).contains(gap));
+        let (sum, count) = usual.fold((0u32, 0u32), |(sum, count), gap| (sum + gap, count + 1));
+        let steps = every.as_micros() as f64 * f64::from(count) / f64::from(sum);
+        // A little under a half goes up, so that 90 Hz isn't on the fence.
+        ((steps + 0.55) as u32).max(1)
+    }
+}
 
 /// Live quads of a frame.
 #[derive(Clone)]
@@ -37,7 +75,8 @@ pub(crate) struct LiveQuads {
     mask: ContentMask<Pixels>,
     opacity: f32,
     every: Duration,
-    due: Instant,
+    /// Refreshes since they were painted.
+    waited: u32,
     /// Their primitives among the scene's paint operations.
     operations: Range<usize>,
     /// Their first quad: as inserted, then (in a finished scene) as sorted.
@@ -57,17 +96,24 @@ impl Frame {
 impl Window {
     /// Paints quads that move on their own within `bounds`, over what was
     /// painted before and under what comes after. While `paint` returns true
-    /// it is called again with the screen's refresh, at most once in `every`,
-    /// without drawing anything else of the window. It may paint quads only,
-    /// inside `bounds`, and no more of them than when the view was drawn;
-    /// when it paints more or returns false, its view is drawn again.
+    /// it is called again on every refresh of the screen, or on every second,
+    /// third and so on, whichever comes closest to `every`, without drawing
+    /// anything else of the window. It may paint quads only, inside `bounds`,
+    /// and no more of them than when the view was drawn; when it paints more
+    /// or returns false, its view is drawn again. Nothing is called while
+    /// `bounds` are scrolled out of view.
     pub fn paint_live(&mut self, bounds: Bounds<Pixels>, every: Duration, paint: LivePaint, cx: &mut App) {
         let (mask, opacity, view) = (self.content_mask(), self.element_opacity(), self.current_view());
+        if bounds.intersect(&mask.bounds).is_empty() {
+            return;
+        }
         let live = self.paint_layer(bounds, |window| {
             let (start, first) = (window.next_frame.scene.len(), window.next_frame.scene.quads.len());
+            window.next_frame.scene.keep_clipped = true;
             let moves = paint(bounds, window, cx);
+            window.next_frame.scene.keep_clipped = false;
             let operations = start..window.next_frame.scene.len();
-            (moves && window.next_frame.scene.only_quads(operations.clone())).then(|| LiveQuads { paint: Some(paint), view, bounds, mask, opacity, every, due: Instant::now() + every, operations, first })
+            (moves && window.next_frame.scene.only_quads(operations.clone())).then(|| LiveQuads { paint: Some(paint), view, bounds, mask, opacity, every, waited: 0, operations, first })
         });
         if let Some(live) = live {
             self.next_frame.live.push(live);
@@ -82,7 +128,9 @@ impl Window {
         for quads in &last.live[live] {
             next.scene.replay(at..quads.operations.start, &last.scene);
             let (start, first) = (next.scene.len(), next.scene.quads.len());
+            next.scene.keep_clipped = true;
             next.scene.replay(quads.operations.clone(), &last.scene);
+            next.scene.keep_clipped = false;
             at = quads.operations.end;
             // One that ended keeps its place, so that later ranges hold.
             let operations = start..next.scene.len();
@@ -102,49 +150,61 @@ impl Window {
         }
     }
 
-    /// Paints the live quads whose time has come into the last scene.
+    /// Paints the live quads whose turn it is into the last scene. In a
+    /// window that is about to be drawn as well: the views it reuses take
+    /// them from there.
     fn move_live(&mut self, cx: &mut App) {
-        let moves = |window: &Window| window.rendered_frame.live.iter().any(|live| live.paint.is_some());
-        if !moves(self) {
+        if !self.live_moves() {
             return;
         }
-        // A dirty window is drawn in this very frame. What it reuses still
-        // waits for the next one.
-        if !self.invalidator.is_dirty() {
-            let now = Instant::now();
-            let mut all = std::mem::take(&mut self.rendered_frame.live);
-            let mut ended: FxHashSet<EntityId> = FxHashSet::default();
-            for live in &mut all {
-                let Some(paint) = live.paint.clone().filter(|_| live.due <= now + EARLY) else { continue };
-                // Keeps its rhythm, unless it fell behind.
-                live.due = (live.due + live.every).max(now);
-                debug_assert_eq!(self.next_frame.scene.len(), 0);
-                self.invalidator.set_phase(DrawPhase::Paint);
-                let moves = self.with_content_mask(Some(live.mask.clone()), |window| {
-                    window.with_element_opacity(Some(live.opacity), |window| {
-                        window.next_frame.scene.push_layer(Bounds::default());
-                        paint(live.bounds, window, cx)
-                    })
-                });
-                self.invalidator.set_phase(DrawPhase::None);
-                let scene = &mut self.next_frame.scene;
-                if moves && scene.only_quads(1..scene.len()) && scene.quads.len() <= live.operations.len() {
-                    self.rendered_frame.scene.put_quads(live.first, live.operations.clone(), &scene.quads);
-                    self.needs_present.set(true);
-                } else {
-                    live.paint = None;
-                    ended.insert(live.view);
-                }
-                scene.clear();
+        self.live_refresh.tick(Instant::now());
+        let mut all = std::mem::take(&mut self.rendered_frame.live);
+        let mut ended: FxHashSet<EntityId> = FxHashSet::default();
+        let mut painted = false;
+        for live in &mut all {
+            live.waited += 1;
+            let Some(paint) = live.paint.clone().filter(|_| live.waited >= self.live_refresh.steps(live.every)) else { continue };
+            live.waited = 0;
+            debug_assert_eq!(self.next_frame.scene.len(), 0);
+            self.invalidator.set_phase(DrawPhase::Paint);
+            let moves = self.with_content_mask(Some(live.mask.clone()), |window| {
+                window.with_element_opacity(Some(live.opacity), |window| {
+                    window.next_frame.scene.push_layer(Bounds::default());
+                    window.next_frame.scene.keep_clipped = true;
+                    let moves = paint(live.bounds, window, cx);
+                    window.next_frame.scene.keep_clipped = false;
+                    moves
+                })
+            });
+            self.invalidator.set_phase(DrawPhase::None);
+            let scene = &mut self.next_frame.scene;
+            if moves && scene.only_quads(1..scene.len()) && scene.quads.len() <= live.operations.len() {
+                self.rendered_frame.scene.put_quads(live.first, live.operations.clone(), &scene.quads);
+                painted = true;
+            } else {
+                live.paint = None;
+                ended.insert(live.view);
             }
-            self.rendered_frame.live = all;
-            for view in ended {
-                cx.notify(view);
-            }
+            scene.clear();
         }
-        if moves(self) {
+        self.rendered_frame.live = all;
+        for view in ended {
+            cx.notify(view);
+        }
+        if painted {
+            self.needs_present.set(true);
+        }
+        if self.live_moves() {
+            if !painted {
+                // Nothing changes on this refresh; the next one counts too.
+                self.platform_window.wait_for_refresh();
+            }
             self.wait_for_live();
         }
+    }
+
+    fn live_moves(&self) -> bool {
+        self.rendered_frame.live.iter().any(|live| live.paint.is_some())
     }
 }
 
@@ -296,11 +356,67 @@ mod tests {
         assert_eq!(window.update(cx, |_, window, cx| window.simulate_next_frame(cx)).unwrap(), 0, "and ask for no frame");
     }
 
+    /// Each screen gets the even motion closest to the rate asked for.
+    #[test]
+    fn a_whole_number_of_refreshes_passes_between_two_paints() {
+        let steps = |hz: f64, every: u64| {
+            let (start, mut refresh) = (Instant::now(), Refresh::default());
+            assert_eq!(refresh.steps(Duration::from_micros(every)), 1, "nothing is known yet");
+            for i in 0..40u32 {
+                // Half a millisecond early or late, and one that took long.
+                let off = [0.0005, -0.0005, 0.0003, 0.0][i as usize % 4] + if i == 30 { 0.02 } else { 0.0 };
+                refresh.tick(start + Duration::from_secs_f64(1.0 + f64::from(i) / hz + off));
+            }
+            refresh.steps(Duration::from_micros(every))
+        };
+        let rates = [(56.0, 1, 2), (60.0, 1, 2), (61.0, 1, 2), (75.0, 1, 3), (100.0, 2, 3), (120.0, 2, 4), (144.0, 2, 5), (165.0, 3, 6), (240.0, 4, 8)];
+        for (hz, sixty, thirty) in rates {
+            assert_eq!((steps(hz, 16_667), steps(hz, 33_333)), (sixty, thirty), "{hz} Hz");
+            assert_eq!(steps(hz, 0), 1, "every refresh");
+        }
+    }
+
+    /// A bar that is out of sight for now keeps its place.
+    #[crate::test]
+    fn quads_outside_the_mask_keep_their_places(cx: &mut TestAppContext) {
+        let window = open(cx);
+        window
+            .update(cx, |_, window, _| {
+                let mask = ContentMask::rect(Bounds::new(point(px(0.0), px(0.0)), size(px(20.0), px(20.0))));
+                let quad = |x: f32| fill(Bounds::new(point(px(x), px(0.0)), size(px(8.0), px(8.0))), red());
+                window.invalidator.set_phase(DrawPhase::Paint);
+                window.with_content_mask(Some(mask), |window| {
+                    window.paint_quad(quad(0.0));
+                    window.paint_quad(quad(40.0));
+                    assert_eq!(window.next_frame.scene.quads.len(), 1, "as ever");
+                    window.next_frame.scene.keep_clipped = true;
+                    window.paint_quad(quad(40.0));
+                    window.next_frame.scene.keep_clipped = false;
+                    assert_eq!(window.next_frame.scene.quads.len(), 2);
+                });
+                window.invalidator.set_phase(DrawPhase::None);
+                window.next_frame.scene.clear();
+            })
+            .unwrap();
+    }
+
     /// The window is drawn for something else: the meter's view is reused,
     /// moves on in the new scene, and still asks for one frame at a time.
     #[crate::test]
     fn a_reused_view_keeps_its_live_quads(cx: &mut TestAppContext) {
         let window = open(cx);
+        // Something beside it changes before every refresh.
+        for h in [17.0, 28.0, 6.0] {
+            METER.set((h, 3, true));
+            let changed = window.update(cx, |view, window, cx| {
+                cx.notify(view.entity_id());
+                assert!(window.invalidator.is_dirty());
+                window.simulate_next_frame(cx)
+            });
+            assert_eq!(changed.unwrap(), 1);
+            assert_eq!((RENDERS.take(), AROUND.take()), (0, 1), "only what is around it");
+            assert_eq!(window.update(cx, |_, window, _| bars(window)).unwrap(), [h; 3]);
+        }
         for h in [7.0, 21.0] {
             METER.set((h, 3, true));
             assert_eq!(refresh(&window, cx), (0, 0));

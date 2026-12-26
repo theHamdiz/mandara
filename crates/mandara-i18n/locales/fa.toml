@@ -7768,7 +7768,7 @@
 "60 frames a second" = "۶۰ فریم در ثانیه"
 "30 frames a second" = "۳۰ فریم در ثانیه"
 "Slider visualizer frame rate" = "نرخ فریم بصری‌ساز لغزنده"
-"How often moving sliders are drawn, at most. 30 uses the least power" = "لغزنده‌های متحرک حداکثر هر چند وقت ترسیم شوند. ۳۰ کمترین انرژی را مصرف می‌کند"
+"About how often moving sliders are drawn. 30 uses the least power" = "لغزنده‌های متحرک تقریباً هر چند وقت ترسیم شوند. ۳۰ کمترین انرژی را مصرف می‌کند"
 "Slider visualizer sensitivity" = "حساسیت بصری‌ساز لغزنده"
 "Higher values let quiet music move the sliders more" = "با مقادیر بیشتر، موسیقی آرام لغزنده‌ها را بیشتر حرکت می‌دهد"
 "Slider visualizer smoothing" = "هموارسازی بصری‌ساز لغزنده"

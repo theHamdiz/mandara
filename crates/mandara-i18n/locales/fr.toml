@@ -8013,7 +8013,7 @@
 "60 frames a second" = "60 images par seconde"
 "30 frames a second" = "30 images par seconde"
 "Slider visualizer frame rate" = "Images par seconde du visualiseur des curseurs"
-"How often moving sliders are drawn, at most. 30 uses the least power" = "Fréquence maximale à laquelle les curseurs animés sont dessinés. 30 consomme le moins d'énergie"
+"About how often moving sliders are drawn. 30 uses the least power" = "Fréquence approximative à laquelle les curseurs animés sont dessinés. 30 consomme le moins d'énergie"
 "Slider visualizer sensitivity" = "Sensibilité du visualiseur des curseurs"
 "Higher values let quiet music move the sliders more" = "Avec des valeurs plus élevées, la musique douce fait davantage bouger les curseurs"
 "Slider visualizer smoothing" = "Lissage du visualiseur des curseurs"

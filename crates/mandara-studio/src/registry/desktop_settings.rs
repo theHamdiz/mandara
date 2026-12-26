@@ -231,7 +231,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, COMPONENTS, "/style/slider_handle", tk("Slider handle"), tk("The upright line between a slider's fill and its track; None shows the fill alone"), Choice(SLIDER_HANDLE)),
         s(Themes, COMPONENTS, "/style/slider_visualizer", tk("Sliders as visualizers"), tk("The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain"), Choice(SLIDER_VISUALIZER)),
         s(Themes, COMPONENTS, "/style/slider_visualizer_style", tk("Slider visualizer style"), tk("Separate bars, or one smooth wave"), Choice(SLIDER_VISUALIZER_STYLE)),
-        s(Themes, COMPONENTS, "/style/slider_visualizer_rate", tk("Slider visualizer frame rate"), tk("How often moving sliders are drawn, at most. 30 uses the least power"), Choice(SLIDER_VISUALIZER_RATE)),
+        s(Themes, COMPONENTS, "/style/slider_visualizer_rate", tk("Slider visualizer frame rate"), tk("About how often moving sliders are drawn. 30 uses the least power"), Choice(SLIDER_VISUALIZER_RATE)),
         s(Themes, COMPONENTS, "/style/slider_visualizer_sensitivity", tk("Slider visualizer sensitivity"), tk("Higher values let quiet music move the sliders more"), slider(0.5, 2.0, 0.1, "×")),
         s(Themes, COMPONENTS, "/style/slider_visualizer_smoothing", tk("Slider visualizer smoothing"), tk("Higher values fall back more slowly for a calmer motion"), slider(0.0, 0.9, 0.05, "")),
         s(Themes, COMPONENTS, "/style/button_design", tk("Button design"), tk("The shape and motion of buttons in panels, the sidebar, the main menu and Studio"), Choice(BUTTON_DESIGN)),

@@ -7767,7 +7767,7 @@
 "60 frames a second" = "60 bingkai per detik"
 "30 frames a second" = "30 bingkai per detik"
 "Slider visualizer frame rate" = "Laju bingkai visualizer penggeser"
-"How often moving sliders are drawn, at most. 30 uses the least power" = "Seberapa sering penggeser yang bergerak digambar, paling banyak. 30 paling hemat daya"
+"About how often moving sliders are drawn. 30 uses the least power" = "Kira-kira seberapa sering penggeser yang bergerak digambar. 30 paling hemat daya"
 "Slider visualizer sensitivity" = "Sensitivitas visualizer penggeser"
 "Higher values let quiet music move the sliders more" = "Nilai lebih tinggi membuat musik pelan lebih menggerakkan penggeser"
 "Slider visualizer smoothing" = "Penghalusan visualizer penggeser"

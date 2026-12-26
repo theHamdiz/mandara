@@ -614,8 +614,15 @@ view is replayed from. The scene is then presented like any other.
 * `reuse_paint` copies them with the view they belong to (`replay_live`).
 * Content mask and opacity are the ones of the last draw. The closure may
   paint quads only, and no more than then; fewer leave empty ones behind.
-* `every` caps the rate. It keeps its rhythm on a screen whose refresh isn't a
-  multiple of it, and starts anew after a stall.
+* They are painted on every refresh, or every second, third and so on,
+  whichever comes closest to `every` at the screen's measured rate. So the
+  motion is even on any screen: at 60 a second, 144 Hz gives 72 and 100 Hz
+  gives 50. On the refreshes in between, `PlatformWindow::wait_for_refresh`
+  (patch 10 of `gpui_linux`) keeps the compositor's pace.
+* They are painted before a window that changed is drawn, so a view that is
+  reused moves on while something beside it is drawn again and again.
+* Quads clipped away keep their places (`Scene::keep_clipped`), so a meter half
+  out of view moves on; one wholly out of view asks for no frames.
 * When the closure returns false (or paints more) its view is notified, and
   no more frames are asked for.
 

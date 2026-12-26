@@ -7905,7 +7905,7 @@
 "60 frames a second" = "Fremu 60 kwa sekunde"
 "30 frames a second" = "Fremu 30 kwa sekunde"
 "Slider visualizer frame rate" = "Kasi ya fremu ya kionyeshi cha kitelezi"
-"How often moving sliders are drawn, at most. 30 uses the least power" = "Ni mara ngapi vitelezi vinavyosogea huchorwa, kwa wingi zaidi. 30 hutumia nishati kidogo zaidi"
+"About how often moving sliders are drawn. 30 uses the least power" = "Takriban ni mara ngapi vitelezi vinavyosogea huchorwa. 30 hutumia nishati kidogo zaidi"
 "Slider visualizer sensitivity" = "Wepesi wa kionyeshi cha kitelezi"
 "Higher values let quiet music move the sliders more" = "Thamani za juu hufanya muziki wa sauti ya chini usogeze vitelezi zaidi"
 "Slider visualizer smoothing" = "Ulainishaji wa kionyeshi cha kitelezi"

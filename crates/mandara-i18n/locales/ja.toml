@@ -8013,7 +8013,7 @@
 "60 frames a second" = "毎秒60フレーム"
 "30 frames a second" = "毎秒30フレーム"
 "Slider visualizer frame rate" = "スライダーのビジュアライザーのフレームレート"
-"How often moving sliders are drawn, at most. 30 uses the least power" = "動くスライダーを描く最大の頻度です。30が最も省電力です"
+"About how often moving sliders are drawn. 30 uses the least power" = "動くスライダーを描くおおよその頻度です。30が最も省電力です"
 "Slider visualizer sensitivity" = "スライダーのビジュアライザーの感度"
 "Higher values let quiet music move the sliders more" = "値を大きくすると、静かな音楽でもスライダーが大きく動きます"
 "Slider visualizer smoothing" = "スライダーのビジュアライザーのスムージング"
