@@ -379,9 +379,10 @@ fn decode_loop(
 
 // ── Picture stream (no conversion) ───────────────────────────────────────
 
-/// Decoded pictures queued ahead of a [`FrameStream`] consumer. Two keep
-/// the decoder one frame ahead while the consumer converts the current
-/// one; each is one YUV picture (≈ 3 MiB at 1080p, 8-bit 4:2:0).
+/// Decoded pictures queued ahead of a [`FrameStream`] consumer. One is
+/// enough to hand over: the wallpaper keeps two to four pictures of its own
+/// ready, and the decoder has the next one done while this one waits. Each
+/// is one YUV picture (≈ 3 MiB at 1080p, 12 MiB at 4K, 8-bit 4:2:0).
 pub const STREAM_QUEUE: usize = 1;
 
 #[derive(Clone)]
@@ -446,16 +447,40 @@ pub enum StreamEvent {
     Error(String),
 }
 
+/// The decode thread's end of a [`FrameStream`].
+struct Outlet<'a, N: Fn()> {
+    tx: &'a SyncSender<StreamEvent>,
+    stop: &'a AtomicBool,
+    hungry: &'a AtomicBool,
+    notify: &'a N,
+}
+
+impl<N: Fn()> Outlet<'_, N> {
+    /// Queues `ev` and wakes a consumer that waits, whatever `ev` is: with
+    /// room for one event, a picture can only follow once the clip's
+    /// details are taken. `false` once the stream is dropped.
+    fn send(&self, ev: StreamEvent) -> bool {
+        let sent = send(self.tx, self.stop, ev);
+        if sent && self.hungry.swap(false, Ordering::SeqCst) {
+            (self.notify)();
+        }
+        sent
+    }
+
+    fn frame(&self, pts: Duration, pic: Picture) -> bool {
+        let picture = Arc::new(pic);
+        self.send(StreamEvent::Frame(StreamFrame { pts, picture }))
+    }
+}
+
 fn ffmpeg_loop(
     path: &std::path::Path,
     vaapi: bool,
     name: &str,
-    tx: &SyncSender<StreamEvent>,
-    stop: &AtomicBool,
-    hungry: &AtomicBool,
-    notify: &impl Fn(),
+    out: &Outlet<'_, impl Fn()>,
     decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
 ) -> Result<(), String> {
+    let stop = out.stop;
     let try_vaapi = vaapi && crate::hw::vaapi().any();
     let (mut decode, info) = match crate::ffmpeg::Decode::spawn_watched_until(
         path,
@@ -469,25 +494,14 @@ fn ffmpeg_loop(
         }
         Err(e) => return Err(format!("{name}: {e}")),
     };
-    if !send(tx, stop, StreamEvent::Info(info)) {
+    if !out.send(StreamEvent::Info(info)) {
         return Ok(());
     }
     loop {
         match decode.next_picture(stop)? {
             Some(pic) => {
                 let pts = pic.pts();
-                let ok = send(
-                    tx,
-                    stop,
-                    StreamEvent::Frame(StreamFrame {
-                        pts,
-                        picture: Arc::new(pic),
-                    }),
-                );
-                if ok && hungry.swap(false, Ordering::SeqCst) {
-                    notify();
-                }
-                if !ok {
+                if !out.frame(pts, pic) {
                     return Ok(());
                 }
             }
@@ -503,17 +517,14 @@ fn ffmpeg_with_fallback(
     path: &std::path::Path,
     vaapi: bool,
     name: &str,
-    tx: &SyncSender<StreamEvent>,
-    stop: &AtomicBool,
-    hungry: &AtomicBool,
-    notify: &impl Fn(),
+    out: &Outlet<'_, impl Fn()>,
     decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
 ) -> Result<(), String> {
-    match ffmpeg_loop(path, vaapi, name, tx, stop, hungry, notify, decoder) {
+    match ffmpeg_loop(path, vaapi, name, out, decoder) {
         Ok(()) => Ok(()),
-        Err(hw) if vaapi && !stop.load(Ordering::Relaxed) => {
+        Err(hw) if vaapi && !out.stop.load(Ordering::Relaxed) => {
             tracing::warn!("{name}: VA-API decode failed ({hw}); trying software ffmpeg");
-            ffmpeg_loop(path, false, name, tx, stop, hungry, notify, decoder)
+            ffmpeg_loop(path, false, name, out, decoder)
                 .map_err(|sw| format!("{hw}; {sw}"))
         }
         Err(e) => Err(e),
@@ -527,7 +538,7 @@ pub struct FrameStream {
     rx: Receiver<StreamEvent>,
     stop: Arc<AtomicBool>,
     /// The consumer found the queue empty and wants `notify` called once
-    /// the next picture is queued.
+    /// the next event is queued.
     hungry: Arc<AtomicBool>,
     /// ffmpeg child of the decode thread, killed on drop if a read is blocked.
     decoder: Arc<std::sync::Mutex<Option<u32>>>,
@@ -539,7 +550,7 @@ pub struct FrameStream {
 }
 
 impl FrameStream {
-    /// Starts decoding; `notify` runs on the decode thread after a picture
+    /// Starts decoding; `notify` runs on the decode thread after an event
     /// is queued for a consumer that asked with [`FrameStream::wake_on_next`].
     pub fn spawn(opts: StreamOptions, notify: impl Fn() + Send + Sync + 'static) -> FrameStream {
         let (tx, rx) = sync_channel(opts.queue.max(1));
@@ -554,6 +565,12 @@ impl FrameStream {
         let spawned = std::thread::Builder::new()
             .name("mandara-wp-video".into())
             .spawn(move || {
+                let out = Outlet {
+                    tx: &tx,
+                    stop: &s,
+                    hungry: &h,
+                    notify: &notify,
+                };
                 let result = (|| {
                     let (play, ffmpeg, vaapi) = match opts.choose.as_ref() {
                         Some(choose) => choose(&opts.path, &s, &watched),
@@ -571,7 +588,7 @@ impl FrameStream {
                         && !ffmpeg
                     {
                         let info = demux.info();
-                        if !send(&tx, &s, StreamEvent::Info(info.clone())) {
+                        if !out.send(StreamEvent::Info(info.clone())) {
                             return Ok(());
                         }
                         let settings = DecoderSettings {
@@ -580,30 +597,17 @@ impl FrameStream {
                             frame_delay: opts.frame_delay,
                         };
                         return decode_loop(demux, info, settings, None, &name, &s, |d| match d {
-                            Decoded::Picture { pic, pts, .. } => {
-                                let ok = send(
-                                    &tx,
-                                    &s,
-                                    StreamEvent::Frame(StreamFrame {
-                                        pts,
-                                        picture: Arc::new(pic),
-                                    }),
-                                );
-                                if ok && h.swap(false, Ordering::SeqCst) {
-                                    notify();
-                                }
-                                ok
-                            }
+                            Decoded::Picture { pic, pts, .. } => out.frame(pts, pic),
                             Decoded::End => true,
                         });
                     }
-                    match ffmpeg_with_fallback(&play, vaapi, &name, &tx, &s, &h, &notify, &watched) {
+                    match ffmpeg_with_fallback(&play, vaapi, &name, &out, &watched) {
                         Ok(()) => Ok(()),
                         Err(ffmpeg) => {
                             // VA-API or ffmpeg failed: AV1 still plays in pure Rust.
                             if let Ok(demux) = Demuxer::open_native(&play) {
                                 let info = demux.info();
-                                if !send(&tx, &s, StreamEvent::Info(info.clone())) {
+                                if !out.send(StreamEvent::Info(info.clone())) {
                                     return Ok(());
                                 }
                                 let settings = DecoderSettings {
@@ -612,20 +616,7 @@ impl FrameStream {
                                     frame_delay: opts.frame_delay,
                                 };
                                 decode_loop(demux, info, settings, None, &name, &s, |d| match d {
-                                    Decoded::Picture { pic, pts, .. } => {
-                                        let ok = send(
-                                            &tx,
-                                            &s,
-                                            StreamEvent::Frame(StreamFrame {
-                                                pts,
-                                                picture: Arc::new(pic),
-                                            }),
-                                        );
-                                        if ok && h.swap(false, Ordering::SeqCst) {
-                                            notify();
-                                        }
-                                        ok
-                                    }
+                                    Decoded::Picture { pic, pts, .. } => out.frame(pts, pic),
                                     Decoded::End => true,
                                 })
                             } else {
@@ -635,10 +626,7 @@ impl FrameStream {
                     }
                 })();
                 if let Err(e) = result {
-                    let _ = send(&tx, &s, StreamEvent::Error(e));
-                    if h.swap(false, Ordering::SeqCst) {
-                        notify();
-                    }
+                    out.send(StreamEvent::Error(e));
                 }
             });
         if let Err(e) = spawned {
@@ -666,7 +654,7 @@ impl FrameStream {
         self.rx.try_recv().ok()
     }
 
-    /// Asks for `notify` once the next picture is queued, then looks again:
+    /// Asks for `notify` once the next event is queued, then looks again:
     /// returns what is queued now (no wake-up needed then), avoiding a lost
     /// wake-up between an empty [`FrameStream::try_recv`] and the request.
     pub fn wake_on_next(&self) -> Option<StreamEvent> {
