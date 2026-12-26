@@ -4311,7 +4311,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mandara-agent"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -4335,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-app"
-version = "0.64.1"
+version = "0.65.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4367,7 +4367,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-av1"
-version = "0.59.1"
+version = "0.60.0"
 dependencies = [
  "mandara-i18n",
  "rav1e",
@@ -4375,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-boot-look"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "bzip2",
  "flate2",
@@ -4400,7 +4400,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-compositor"
-version = "0.58.1"
+version = "0.59.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4427,7 +4427,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-config"
-version = "0.59.1"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4493,7 +4493,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-greeter"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4523,7 +4523,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-i18n"
-version = "0.58.1"
+version = "0.59.0"
 dependencies = [
  "mandara-version",
  "tempfile",
@@ -4532,7 +4532,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-install"
-version = "0.53.1"
+version = "0.54.0"
 dependencies = [
  "clap",
  "flate2",
@@ -4562,7 +4562,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-plugins"
-version = "0.59.1"
+version = "0.60.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4585,7 +4585,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-services"
-version = "0.62.1"
+version = "0.63.0"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -4675,7 +4675,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-studio"
-version = "0.63.1"
+version = "0.64.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4736,7 +4736,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-ui"
-version = "0.61.1"
+version = "0.62.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4791,7 +4791,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-wallgen"
-version = "0.57.1"
+version = "0.58.0"
 dependencies = [
  "image",
  "libc",
@@ -4808,7 +4808,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-wallgen-model"
-version = "0.59.1"
+version = "0.60.0"
 dependencies = [
  "mandara-i18n",
  "mandara-version",
@@ -10063,7 +10063,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.56.1"
+version = "0.57.0"
 dependencies = [
  "ab_glyph",
  "anyhow",

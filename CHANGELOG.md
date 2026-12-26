@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.65.0 — 2026-12-26
+
 scroll and dwl are supported, which makes fifteen compositors, and every count
 in the guides is right again.
 
