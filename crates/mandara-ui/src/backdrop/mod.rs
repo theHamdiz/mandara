@@ -220,6 +220,44 @@ pub struct OutputBoxes {
 }
 
 impl Scene {
+    /// The wallpaper with nothing on it, for the time before the shell
+    /// knows the rest; `None` when it isn't a still picture everywhere.
+    fn wallpaper_only(cfg: &mandara_config::ShellConfig) -> Option<Self> {
+        let w = &cfg.wallpaper;
+        let v = &w.variants;
+        let moves = [&w.path, &v.light, &v.dark].into_iter().flatten().chain(v.monitors.values()).any(|p| video::is_video(p));
+        if !w.enabled || moves {
+            return None;
+        }
+        Some(Self {
+            enabled: true,
+            wallpaper: WallpaperConfig { desktop_clock: false, ..w.clone() },
+            live: HashMap::new(),
+            live_card_input: HashMap::new(),
+            live_play: Vec::new(),
+            dark: cfg.theme.mode.is_dark(),
+            h24: cfg.general.clock_24h,
+            rtl: cfg.general.locale.is_rtl(),
+            displays: cfg.displays.clone(),
+            primary: Color::default(),
+            fonts: FontNames::default(),
+            date: None,
+            masks: HashMap::new(),
+            mask_generation: 0,
+            ring: Vec::new(),
+            reduce_motion: cfg.motion.reduced(mandara_core::spring::system_reduced_motion()),
+            depth_clock_displays: Vec::new(),
+            widgets: widgets::WidgetScene::default(),
+            safe_bar: Insets::default(),
+            safe_bare: Insets::default(),
+            editing: false,
+            video_play: Vec::new(),
+            depth: DepthLook::default(),
+            intensity: cfg.motion.intensity(),
+            overlay: false,
+        })
+    }
+
     /// What the desktop keeps clear of on the output known by `names`
     /// (logical px).
     fn safe_for(&self, names: &[String]) -> Insets {
@@ -304,6 +342,54 @@ pub fn running(cx: &App) -> bool {
     cx.has_global::<GlobalBackdrop>()
 }
 
+/// A running renderer's ends.
+struct Launched {
+    tx: mpsc::Sender<Msg>,
+    waker: Arc<Waker>,
+    events: async_channel::Receiver<Event>,
+}
+
+impl Launched {
+    fn on(layer: CanvasLayer) -> anyhow::Result<Self> {
+        let waker = Arc::new(Waker::new()?);
+        let (tx, rx) = mpsc::channel();
+        let (ev_tx, events) = async_channel::unbounded();
+        let thread_waker = waker.clone();
+        std::thread::Builder::new().name("mandara-wallpaper".into()).spawn(move || {
+            if let Err(err) = run(layer, rx, thread_waker, ev_tx.clone()) {
+                tracing::error!("wallpaper renderer stopped: {err:#}");
+                let _ = ev_tx.send_blocking(Event::Failed(format!("{err:#}")));
+            }
+        })?;
+        Ok(Self { tx, waker, events })
+    }
+}
+
+/// The renderer [`head_start`] launched, until [`init`] takes it over.
+static HEAD_START: Mutex<Option<Launched>> = Mutex::new(None);
+
+/// Puts the wallpaper on screen while the rest of the shell is still
+/// starting: the renderer needs nothing of it, and the picture's memory is
+/// back before the interface asks for its own. The clock and the widgets
+/// follow with [`init`]'s first scene.
+pub fn head_start(cfg: &mandara_config::ShellConfig) {
+    if !software_enabled() {
+        return;
+    }
+    let Some(scene) = Scene::wallpaper_only(cfg) else { return };
+    match Launched::on(CanvasLayer::Background) {
+        Ok(renderer) => {
+            if renderer.tx.send(Msg::Scene(Box::new(scene))).is_ok() {
+                renderer.waker.wake();
+            }
+            if let Ok(mut held) = HEAD_START.lock() {
+                *held = Some(renderer);
+            }
+        }
+        Err(err) => tracing::warn!("wallpaper: {err:#}"),
+    }
+}
+
 /// Starts the renderer on the background layer. `fallback` runs (once) if
 /// it cannot start, e.g. to open the GPUI windows instead.
 pub fn init(fallback: impl FnOnce(&mut App) + 'static, cx: &mut App) {
@@ -315,28 +401,15 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
     if running(cx) {
         return;
     }
-    let waker = match Waker::new() {
-        Ok(w) => Arc::new(w),
+    let head_start = HEAD_START.lock().ok().and_then(|mut h| h.take()).filter(|_| layer == CanvasLayer::Background);
+    let Launched { tx, waker, events: ev_rx } = match head_start.map_or_else(|| Launched::on(layer), Ok) {
+        Ok(renderer) => renderer,
         Err(err) => {
             tracing::error!("wallpaper renderer: {err:#}");
             fallback(cx);
             return;
         }
     };
-    let (tx, rx) = mpsc::channel();
-    let (ev_tx, ev_rx) = async_channel::unbounded();
-    let thread_waker = waker.clone();
-    let spawned = std::thread::Builder::new().name("mandara-wallpaper".into()).spawn(move || {
-        if let Err(err) = run(layer, rx, thread_waker, ev_tx.clone()) {
-            tracing::error!("wallpaper renderer stopped: {err:#}");
-            let _ = ev_tx.send_blocking(Event::Failed(format!("{err:#}")));
-        }
-    });
-    if let Err(err) = spawned {
-        tracing::error!("wallpaper renderer thread: {err}");
-        fallback(cx);
-        return;
-    }
     let driver = Rc::new(RefCell::new(Driver { tx, waker, outputs: Vec::new(), last: None, watching_idle: false, watching_power: false, overlay_failures: 0 }));
     cx.set_global(GlobalBackdrop(driver));
     crate::plugins::diagnostics::set_software_wallpaper(true);

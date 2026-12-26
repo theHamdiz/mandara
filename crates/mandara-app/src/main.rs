@@ -565,6 +565,8 @@ fn run_shell() -> Result<()> {
     });
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;
     let requests = ipc::serve(&paths::ipc_socket())?;
+    // This is the instance that runs: its wallpaper can go up now.
+    mandara_ui::backdrop::head_start(&store.snapshot());
     // PluginRegistry holds `Rc` handlers, so it can't cross threads: build
     // it on this thread while the output query runs.
     let registry = build_registry();
