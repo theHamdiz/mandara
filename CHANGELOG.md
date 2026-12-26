@@ -6,13 +6,33 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The guides are now a searchable wiki too.
+Sliders that move with your music are smooth, take less work and can be tuned,
+and the guides are now a searchable wiki too.
 
 ### New
 
+- **Tune your moving sliders.** Studio → Themes → Components → Sliders has
+  three new settings for sliders that are the visualizer: how often they are
+  drawn (every screen refresh, 60 or 30 times a second), how far quiet music
+  moves them, and how gently they fall back. The preview there follows all
+  three.
 - **A wiki.** The guides are now also on
   [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
   pages, grouped by what you want to do and searchable.
+
+### Fixed
+
+- **Moving sliders no longer stutter.** They followed the sound only as often
+  as it arrived, which is about 23 times a second behind an equalizer or on
+  a Bluetooth headset, and stood still in between. Their levels now move with
+  every frame. In the sidebar they were drawn at half the rate; there they are
+  as smooth as in the panels.
+- **Moving sliders no longer slow their panel down.** Each frame used to lay
+  out and draw the whole panel or sidebar. Now only the slider itself is
+  painted again.
+- **Visualizer settings say when a slider has taken over.** The media panel's
+  own visualizer and the radio's level meter step aside for a slider that is
+  the visualizer, and their settings now tell you so.
 
 ## 0.64.0 — 2026-12-25
 
