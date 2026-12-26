@@ -480,6 +480,12 @@ pub struct PanelsConfig {
     pub toast_ms: u32,
     /// The main menu is see-through glass with solid cards on it.
     pub menu_translucent: bool,
+    /// Native surface blur mode for glass surfaces (`solid` = default glass sigma, `frost` = custom `blur_intensity`).
+    #[serde(default)]
+    pub surface_blur: SurfaceBlur,
+    /// Gaussian blur sigma (0–30 px) for native frosted wallpaper blur.
+    #[serde(default = "default_blur_intensity")]
+    pub blur_intensity: f32,
     /// Its glass opacity (0–1) while translucent.
     pub menu_opacity: f32,
     /// The main menu's rail: names beside the icons, or icons only.
@@ -501,6 +507,21 @@ pub struct PanelsConfig {
     /// Where each plugin's floating card sat on each output
     /// (`[[panels.floating]]`, see [`crate::floating`]).
     pub floating: Vec<crate::floating::FloatingPanel>,
+}
+
+/// Native surface blur mode for frosted glass surfaces.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SurfaceBlur {
+    /// Keeps existing per-surface glass toggles unchanged (uses default sigma on glass surfaces).
+    #[default]
+    Solid,
+    /// Applies `panels.blur_intensity` to frosted glass surfaces (zero compositor flash).
+    Frost,
+}
+
+fn default_blur_intensity() -> f32 {
+    9.0
 }
 
 /// The main menu's side rail: every entry's name beside its icon, or the
@@ -574,6 +595,8 @@ impl Default for PanelsConfig {
             leave_delay_ms: defaults::LEAVE_DELAY_MS,
             toast_ms: defaults::TOAST_MS,
             menu_translucent: true,
+            surface_blur: SurfaceBlur::Solid,
+            blur_intensity: default_blur_intensity(),
             menu_opacity: 0.62,
             menu_rail: MenuRail::Compact,
             menu_rail_height: MenuRailHeight::Hug,
@@ -624,6 +647,15 @@ impl PanelsConfig {
     /// The main menu tiles' shadow strength, clamped to 0–1.
     pub fn menu_tile_shadow(&self) -> f32 {
         ranges::OPACITY.clamp(self.menu_tile_shadow, 0.0)
+    }
+
+    /// Native frosted blur sigma, clamped to 0–30 px.
+    pub fn blur_intensity(&self) -> f32 {
+        if self.blur_intensity.is_finite() {
+            self.blur_intensity.clamp(0.0, 30.0)
+        } else {
+            default_blur_intensity()
+        }
     }
 }
 

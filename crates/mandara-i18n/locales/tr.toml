@@ -12579,3 +12579,7 @@
 "{n} moves" = "{n} hamle"
 "A saved game can't be opened" = "Kayıtlı bir oyun açılamıyor"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara {file} dosyasını ne okuyabiliyor ne de taşıyabiliyor; bu yüzden dosya olduğu gibi kalıyor ve bu oyun kaydedilmiyor. Dosyanın izinlerini denetleyin, sonra oyunu yeniden açın."
+"Surface blur" = "Surface blur"
+"Blur intensity" = "Blur intensity"
+"Keep default glass behaviour or apply custom frost blur sigma" = "Keep default glass behaviour or apply custom frost blur sigma"
+"Gaussian blur sigma (px) for native frosted wallpaper blur" = "Gaussian blur sigma (px) for native frosted wallpaper blur"

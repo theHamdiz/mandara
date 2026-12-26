@@ -402,12 +402,20 @@ static FROST_FAILED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mut
 /// menu): its cached file when it exists, else made once in the background
 /// (callers redraw shortly and ask again).
 pub fn frosted(path: &Path) -> Frost {
+    frosted_with_sigma(path, FROSTED_SIGMA)
+}
+
+/// Like [`frosted`], with a configurable Gaussian blur `sigma` (px).
+/// Cached per `(path, mtime, sigma.to_bits())` so changing intensity regenerates cleanly.
+pub fn frosted_with_sigma(path: &Path, sigma: f32) -> Frost {
     use std::collections::HashSet;
     use std::sync::Mutex;
-    static MAKING: Mutex<Option<PathBuf>> = Mutex::new(None);
+    static MAKING: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+    let sigma = if sigma.is_finite() { sigma.clamp(0.0, 30.0) } else { FROSTED_SIGMA };
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
     std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut h);
+    sigma.to_bits().hash(&mut h);
     let out = mandara_config::paths::cache_dir().join("frosted").join(format!("{:016x}.png", h.finish()));
     if out.is_file() {
         return Frost::Ready(out);
@@ -416,16 +424,19 @@ pub fn frosted(path: &Path) -> Frost {
         return Frost::Unavailable;
     }
     let Ok(mut making) = MAKING.lock() else { return Frost::Unavailable };
-    if making.as_ref() == Some(&out) {
+    if !making.get_or_insert_with(HashSet::new).insert(out.clone()) {
         return Frost::Making;
     }
-    *making = Some(out.clone());
     let src = path.to_path_buf();
     std::thread::spawn(move || {
         let made = (|| -> Result<(), String> {
             let img = open_still(&src)?.thumbnail(FROSTED_W, FROSTED_W).to_rgb8();
-            let blurred = image::imageops::blur(&img, FROSTED_SIGMA);
-            cache::write(&out, |writer| image::DynamicImage::ImageRgb8(blurred).write_to(writer, image::ImageFormat::Png).map_err(|e| e.to_string()))
+            let out_img = if sigma > 0.0 {
+                image::imageops::blur(&img, sigma)
+            } else {
+                img
+            };
+            cache::write(&out, |writer| image::DynamicImage::ImageRgb8(out_img).write_to(writer, image::ImageFormat::Png).map_err(|e| e.to_string()))
         })();
         if let Err(e) = made {
             tracing::debug!("frosted wallpaper: {e}");
@@ -434,7 +445,9 @@ pub fn frosted(path: &Path) -> Frost {
             }
         }
         if let Ok(mut m) = MAKING.lock() {
-            *m = None;
+            if let Some(set) = m.as_mut() {
+                set.remove(&out);
+            }
         }
     });
     Frost::Making
