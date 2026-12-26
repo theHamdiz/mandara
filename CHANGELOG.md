@@ -25,6 +25,20 @@ now a searchable wiki too.
   layouts from the bar needs dwl's `ipc` patch, and Mandara says so where it
   matters. Tested with dwl 0.9 in test sessions, not yet on real hardware.
 
+### Improved
+
+- **Mandara is lighter.** Starting up, changing the wallpaper, copying large
+  pictures and taking screenshots all need much less memory, and the wallpaper
+  picker needs a little less.
+- **Your wallpaper is there sooner** when Mandara starts, changing it to a
+  large photo takes less time, and the picker's previews are ready earlier.
+- **Video wallpapers are easier on your computer.** They use about half the
+  memory and much less of the processor while they play, and start a little
+  sooner.
+- **Hadith, Qur'an and Jannah rest when you close them**, and are ready again
+  when you open them. Today's hadith shows without loading whole books.
+- **The lock screen uses less memory.**
+
 ### Fixed
 
 - Tags and workspaces with windows stand out from empty ones in the bar

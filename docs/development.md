@@ -415,8 +415,11 @@ This runs the binary in a throw-away headless MangoWM session (3840 × 2160
 at 1.5, its own runtime dir and session bus, a dead system bus). It lets
 the shell settle for 3 minutes, then checks resident memory, anonymous
 memory, threads and idle CPU against their budgets. It also checks that a
-Vulkan renderer didn't load the OpenGL driver. Exit status 1 means over
-budget, and the per-thread-name breakdown is printed. Details, measurements
+Vulkan renderer didn't load the OpenGL driver. It also prints the *fair
+share* of memory of all Mandara processes together, settled and at its
+highest since the start ([how it is counted](performance.md#memory-the-fair-share)),
+which has no budget yet. Exit status 1 means over budget, and the
+per-thread-name breakdown is printed. Details, measurements
 and environment overrides (`RSS_MAX_KIB`, `ANON_MAX_KIB`, `THREADS_MAX`,
 `CPU_MAX_PCT`, `SETTLE_SECS`, `CPU_SECS`, `MESA_CACHE`,
 `WLR_RENDER_DRM_DEVICE`) are in

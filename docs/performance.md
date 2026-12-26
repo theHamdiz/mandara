@@ -2,7 +2,101 @@
 
 Mandara's resource use depends on the display size, graphics driver, widgets
 and open panels. Settled memory and startup peaks are different measurements.
-The goal of staying below 100 MiB throughout startup is not met yet.
+The goal is at most 100 MiB, counted as below, from start through every
+ordinary operation. An idle shell meets it; the start, and anything that
+handles a full 4K picture, does not yet.
+
+## Memory: the fair share
+
+Mandara's memory is counted as its *fair share* (PSS in the kernel's words):
+a page only Mandara uses counts whole, and a page it shares with other
+programs counts by its part. The figures add up every Mandara process:
+the shell, the lock screen, Studio, and helpers such as a video's decoder.
+
+They were measured on 2026-12-26 with release builds, before and after the
+work on memory in this version. The setup was a headless MangoWM session at
+3840 × 2160, scale 1.5, with a Vulkan compositor on an RX 9070 XT and the
+demo configuration. All processes were read every 2 to 4 ms from the first
+moment on. "Highest" is the largest sum seen, and "settled" is what remains a
+few seconds after the thing was closed again. Each operation ran on a shell
+started just before it. When other programs need memory, the system can push
+parts of an idle program out, which makes it look smaller than it is: a run in
+which that happened to Mandara was thrown away and repeated. All figures are
+MiB.
+
+| What | Highest before | Highest now | Settled before | Settled now |
+|---|---|---|---|---|
+| First start ever | 148 | 107 | 97 | 94 |
+| Every start after that | 156 | 102 | 94 | 94 |
+| Main menu | 105 | 97 | 96 | 98 |
+| Copying three 4K pictures | 133 | 92 | 92 | 92 |
+| Wallpaper picker, first time | 144 | 138 | 97 | 97 |
+| Wallpaper picker, again | 158 | 136 | 97 | 98 |
+| Lock screen (its own process included) | 191 | 164 | 92 | 92 |
+| Screenshot of the screen | 151 | 127 | 98 | 96 |
+| Wallpaper change, 4K JPEG | 202 | 144 | 97 | 99 |
+| Wallpaper change, 4K PNG | 207 | 145 | 99 | 101 |
+| Wallpaper change, 24-megapixel photo | 209 | 142 | 98 | 99 |
+| Wallpaper change, 8K progressive JPEG | 282 | 280 | 97 | 99 |
+| Wallpaper change with a shader effect | 208 | 149 | 106 | 105 |
+| Four quick wallpaper changes | 236 | 173 | 97 | 100 |
+| Qur'an panel | 114 | 113 | 113 | 112 |
+| Hadith panel | 138 | 115 | 133 | 111 |
+| Searching all hadith | 152 | 154 | 152 | 154 |
+| Jannah panel | 119 | 116 | 118 | 116 |
+| 4K video wallpaper (its decoder included) | 692 | 332 | 105 | 107 |
+| Studio (its own process included) | 157 | 138 | 102 | 104 |
+
+What still goes past 100 MiB, and why:
+
+- **The program itself.** About 70 MiB of an idle shell is code and
+  read-only data: Mandara's own, the graphics driver's and the fonts'. More
+  of it is read in as more of Mandara is used, up to 85 MiB after one panel
+  with a lot of Arabic text. In a session that went through everything on
+  this list in one go, the shell settled at 104 to 128 MiB, before and after
+  this work alike. The system can drop that part at any time and read it
+  again from the disk.
+- **A start.** The first full-screen picture is 32 MiB at 4K. It counts for
+  Mandara until the compositor holds it too.
+- **Changing the wallpaper.** The new picture is on screen beside the old one
+  while they fade.
+- **A photo stored as one large progressive JPEG.** The format has to be
+  decoded as a whole: an 8K one takes about 200 MiB for a moment.
+- **The wallpaper picker** keeps the pictures it shows until it is closed.
+- **The lock screen** is a process of its own, so that it can't be taken down
+  by the shell. **Studio** is one too.
+- **A screenshot** is held once as a picture while it is written.
+- **The Qur'an, Hadith and Jannah panels** read in the Arabic fonts and their
+  texts.
+- **Searching all hadith** needs every collection in memory. They are let go
+  soon after the last search.
+- **A 4K video wallpaper.** Its decoder alone needs about 150 MiB, and a
+  few decoded pictures wait ready so that none is missed.
+
+What a person waits for, in milliseconds from the command, on the same builds
+(the median of 3 to 6 tries, none while something was being compiled). A panel
+appears with one screen refresh or the next, so a few milliseconds either way,
+and 10 or 27 for the main menu, are the same speed:
+
+| What | Before | Now |
+|---|---|---|
+| 4K JPEG wallpaper: the change begins | 186 | 138 |
+| 24-megapixel wallpaper, first time: the change begins | 511 | 315 |
+| 4K wallpaper with a shader effect: the change begins | 266 | 122 |
+| 4K JPEG wallpaper: the fade is over | 867 | 816 |
+| Wallpaper picker, first time: every preview is made | 359 | 271 |
+| 1080p H.264 video wallpaper: it moves | 1510 | 1230 |
+| Launcher opens | 26 | 28 |
+| Notifications open | 12 | 12 |
+| Main menu opens | 11 | 19 |
+| Hadith panel opens, first time | 44 | 43 |
+| Qur'an panel opens, first time | 29 | 29 |
+| Jannah panel opens, first time | 61 | 61 |
+| First search through all hadith | 1231 | 1250 |
+| Screenshot of the screen is on the clipboard | 32 | 35 |
+
+To repeat the idle and start figures, run `cargo xtask resource-check`
+([how](development.md)); it prints the fair share settled and at its highest.
 
 ## Historical release-profile measurements
 
