@@ -2712,7 +2712,11 @@ fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool) -> anyhow::Res
     if fits && !t.under.is_empty() && !host.repair(id, WALLPAPER[out.cur], &t.under)? {
         return Ok(false);
     }
-    let Some(t) = out.trans.take() else { return Ok(true) };
+    let Some(mut t) = out.trans.take() else { return Ok(true) };
+    // Up to half a frame of pixels, needed until here.
+    if !std::mem::take(&mut t.under).is_empty() {
+        mandara_services::memory::request_trim();
+    }
     host.set_alpha(id, WALLPAPER[out.cur], 1.0);
     host.set_view(id, WALLPAPER[out.cur], None);
     host.hide(id, video::FILL_PLANE);

@@ -552,7 +552,7 @@ impl Videos {
                 clip.copy_failed = false;
             }
             if clip.stream.is_none() {
-                let w = waker.clone();
+                let (w, done) = (waker.clone(), DecoderDone);
                 let threads = decoder_threads(path);
                 let settings = video.clone();
                 let copy_failed = clip.copy_failed;
@@ -592,7 +592,10 @@ impl Videos {
                             (play, ffmpeg, vaapi)
                         })),
                     },
-                    move || w.wake(),
+                    move || {
+                        let _until_it_ends = &done;
+                        w.wake();
+                    },
                 ));
             }
             // Outputs that missed the frame on screen catch up first.
@@ -728,6 +731,16 @@ fn note_stream_error(clip: &mut Clip, source: &Path, error: String) -> bool {
 /// Pictures to keep ahead of a clip of `fps`.
 fn lookahead(fps: f32) -> usize {
     if fps > FAST_CLIP { FAST_LOOKAHEAD } else { LOOKAHEAD }
+}
+
+/// Goes with a clip's decode thread, whose pictures (12 MiB each at 4K)
+/// are free by then: their memory goes back to the system.
+struct DecoderDone;
+
+impl Drop for DecoderDone {
+    fn drop(&mut self) {
+        mandara_services::memory::request_trim();
+    }
 }
 
 /// Moves decoded pictures into the clip's lookahead; `false` when the

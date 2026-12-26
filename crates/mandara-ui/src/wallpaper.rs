@@ -539,7 +539,8 @@ fn share_with_login(path: &Path, dir: &Path) -> Result<(), String> {
     let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let mut out = std::io::BufWriter::new(file);
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, LOGIN_SHARE_QUALITY).encode_image(&img).map_err(|e| e.to_string())?;
-    drop(out);
+    drop((out, img));
+    mandara_services::memory::request_trim();
     std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
 }
 
