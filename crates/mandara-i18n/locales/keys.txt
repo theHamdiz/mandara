@@ -9272,6 +9272,7 @@ Third shape
 Third-party
 Third-party plugins
 Third-party plugins already installed from the marketplace or your plugin folders
+Thirteen looks, each with its own controls. Previews use your palette and seed.
 Thiruvalluvar
 This AppImage's runtime isn't a valid program
 This Aqueous entry needs to be edited in its source configuration.
@@ -9693,7 +9694,6 @@ Turning on and off, including automatically
 Turning the launcher on, dimming the screen, the keyboard and how apps start
 Turns while playing
 Twelve
-Thirteen looks, each with its own controls. Previews use your palette and seed.
 Twenty past {hour}
 Twenty to {hour}
 Twenty-five past {hour}
@@ -10767,8 +10767,10 @@ dwl can only change the tags of the focused window
 dwl has no config file. Its settings and shortcuts are in the config.h it is built from, so there is nothing for Mandara to check or change.
 dwl has no config file: its settings and shortcuts are in the config.h it is built from. Start it with “dwl -s mandara”, and Mandara shows its tags, layout and focused window. To switch tags and layouts from Mandara, build dwl with its ipc patch.
 dwl has no config to reload: a change needs a new build and a new start
+dwl has no tag {tag}: its last one is {last}
 dwl has no window animations
 dwl isn't sharing its tags with Mandara. Start it with dwl -s mandara, or build dwl with its ipc patch.
+dwl was built with only one layout
 dwl's settings are part of dwl itself: change config.h and build it again
 dwl's shortcuts are in the config.h it is built from, so they can't be listed or changed here.
 dwl's shortcuts are part of dwl itself

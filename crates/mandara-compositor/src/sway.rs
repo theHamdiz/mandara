@@ -406,7 +406,7 @@ impl SwayState {
 
 #[derive(Clone)]
 pub struct SwayDriver {
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     /// Sway, or scroll.
     kind: CompositorKind,
 }
@@ -422,10 +422,21 @@ impl SwayDriver {
         Self { socket: socket.into(), kind: CompositorKind::Sway }
     }
 
-    /// `$SCROLLSOCK`, the socket scroll exports under its own name.
+    /// `$SCROLLSOCK`, the socket scroll exports under its own name, or the
+    /// `$SWAYSOCK` it exports with the same path: a session's user services
+    /// may have been given only that one. One named by Sway belongs to the
+    /// Sway that scroll runs inside.
     pub fn scroll_from_env() -> Option<Self> {
-        let socket = PathBuf::from(std::env::var_os("SCROLLSOCK")?);
-        socket.exists().then_some(Self::scroll_with_socket(socket))
+        Self::scroll_from(|name| std::env::var_os(name))
+    }
+
+    pub(crate) fn scroll_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Self> {
+        let own = var("SCROLLSOCK").map(PathBuf::from).filter(|socket| socket.exists());
+        let shared = || {
+            let named_by_sway = |socket: &PathBuf| socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sway-ipc."));
+            var("SWAYSOCK").map(PathBuf::from).filter(|socket| socket.exists() && !named_by_sway(socket))
+        };
+        own.or_else(shared).map(Self::scroll_with_socket)
     }
 
     pub fn scroll_with_socket(socket: impl Into<PathBuf>) -> Self {

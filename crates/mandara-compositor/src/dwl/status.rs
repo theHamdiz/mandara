@@ -65,6 +65,27 @@ fn text(value: &str) -> String {
     value[..value.floor_char_boundary(MAX_TEXT)].to_string()
 }
 
+/// The lines dwl writes for `o`; its `tags` and closing `layout` only when
+/// asked for.
+fn write(output: &str, o: &Output, tags: bool, layout: bool) -> String {
+    let mask = |of: fn(&Tag) -> bool| o.tags.iter().enumerate().filter(|(_, t)| of(t)).fold(0u32, |mask, (i, _)| mask | 1 << i);
+    let mut lines = format!(
+        "{output} title {}\n{output} appid {}\n{output} fullscreen {}\n{output} floating {}\n{output} selmon {}\n",
+        o.title,
+        o.app_id,
+        u8::from(o.fullscreen),
+        u8::from(o.floating),
+        u8::from(o.selected),
+    );
+    if tags {
+        lines += &format!("{output} tags {} {} {} {}\n", mask(|t| t.occupied), mask(|t| t.active), mask(|t| t.focused), mask(|t| t.urgent));
+    }
+    if layout {
+        lines += &format!("{output} layout {}\n", o.symbol);
+    }
+    lines
+}
+
 #[derive(Default)]
 struct Block {
     pending: Output,
@@ -131,21 +152,21 @@ impl Status {
 
     /// `output`'s state as dwl would write it.
     pub fn block(&self, output: &str) -> Option<String> {
-        let o = self.blocks.get(output)?.current.as_ref()?;
-        let mask = |of: fn(&Tag) -> bool| o.tags.iter().enumerate().filter(|(_, t)| of(t)).fold(0u32, |mask, (i, _)| mask | 1 << i);
-        Some(format!(
-            "{output} title {}\n{output} appid {}\n{output} fullscreen {}\n{output} floating {}\n{output} selmon {}\n{output} tags {} {} {} {}\n{output} layout {}\n",
-            o.title,
-            o.app_id,
-            u8::from(o.fullscreen),
-            u8::from(o.floating),
-            u8::from(o.selected),
-            mask(|t| t.occupied),
-            mask(|t| t.active),
-            mask(|t| t.focused),
-            mask(|t| t.urgent),
-            o.symbol,
-        ))
+        self.blocks.get(output)?.current.as_ref().map(|o| write(output, o, true, true))
+    }
+
+    /// Everything read so far, as lines that bring another [`Status`] to the
+    /// same point: also the blocks still missing their last line.
+    pub fn lines(&self) -> String {
+        let begun = |block: &Block| block.tags || block.current.as_ref() != Some(&block.pending);
+        self.blocks
+            .iter()
+            .flat_map(|(name, block)| {
+                let whole = block.current.as_ref().map(|o| write(name, o, true, true));
+                let rest = begun(block).then(|| write(name, &block.pending, block.tags, false));
+                whole.into_iter().chain(rest)
+            })
+            .collect()
     }
 
     /// The outputs that exist (`known`), as the bar sees them.

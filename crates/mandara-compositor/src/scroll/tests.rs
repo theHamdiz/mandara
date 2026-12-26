@@ -45,6 +45,33 @@ fn the_driver_knows_which_compositor_it_drives() {
     assert_eq!(EVENTS[..6], crate::sway::EVENTS, "Sway's events, and one more");
 }
 
+/// A session's user services may know only the variable scroll shares with
+/// Sway, or one left by a scroll that has quit.
+#[test]
+fn the_socket_is_found_by_either_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, "").unwrap();
+        path.into_os_string()
+    };
+    let (own, shared, sways) = (file("scroll-ipc.1000.42.sock"), file("scroll-ipc.1000.43.sock"), file("sway-ipc.1000.7.sock"));
+    let gone = dir.path().join("scroll-ipc.1000.1.sock").into_os_string();
+    let found = |scroll: Option<&std::ffi::OsString>, sway: Option<&std::ffi::OsString>| {
+        let var = |name: &str| if name == "SCROLLSOCK" { scroll.cloned() } else { sway.filter(|_| name == "SWAYSOCK").cloned() };
+        SwayDriver::scroll_from(var).map(|driver| {
+            assert_eq!(driver.kind(), CompositorKind::Scroll);
+            driver.socket.into_os_string()
+        })
+    };
+    assert_eq!(found(Some(&own), Some(&shared)).as_ref(), Some(&own));
+    assert_eq!(found(None, Some(&shared)).as_ref(), Some(&shared), "only Sway's variable is set");
+    assert_eq!(found(Some(&gone), Some(&shared)).as_ref(), Some(&shared), "its own names a socket that is gone");
+    assert_eq!(found(None, Some(&sways)), None, "that is the Sway around it");
+    assert_eq!(found(Some(&gone), None), None);
+    assert_eq!(found(None, None), None);
+}
+
 /// End to end against a running scroll, when `MANDARA_TEST_SCROLLSOCK`
 /// names its socket (a throwaway headless one: this switches its
 /// workspaces). Skipped otherwise.
@@ -55,6 +82,9 @@ fn live_scroll_round_trip() {
         eprintln!("MANDARA_TEST_SCROLLSOCK isn't set; skipped");
         return;
     };
+    // With or without its own variable.
+    assert_eq!(crate::detect(), Some(CompositorKind::Scroll));
+    assert_eq!(SwayDriver::scroll_from_env().expect("its socket is found").socket.as_os_str(), socket);
     let driver = SwayDriver::scroll_with_socket(socket);
     let events = driver.subscribe_events();
     let shown = |id: u32, layout: Option<&str>| {

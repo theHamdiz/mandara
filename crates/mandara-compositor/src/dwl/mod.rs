@@ -33,6 +33,8 @@ pub mod status;
 
 use std::collections::BTreeMap;
 
+use anyhow::{Result, anyhow, bail};
+
 use crate::model::{NavigationModel, TagStatus};
 
 /// The most tags a dwl can be built with (a 32-bit mask with one bit kept).
@@ -44,6 +46,10 @@ pub const NEEDS_PATCH: &str = mandara_i18n::tk("This needs a dwl built with its 
 pub const NO_REPORT: &str = mandara_i18n::tk("dwl isn't sharing its tags with Mandara. Start it with dwl -s mandara, or build dwl with its ipc patch.");
 /// Shown when a window that isn't focused is asked to change tags.
 pub const FOCUSED_ONLY: &str = mandara_i18n::tk("dwl can only change the tags of the focused window");
+/// Shown when the focused window is asked for and there is none.
+pub const NO_WINDOW: &str = mandara_i18n::tk("No window is focused");
+/// Shown when the next layout is asked for and there is only one.
+pub const ONE_LAYOUT: &str = mandara_i18n::tk("dwl was built with only one layout");
 
 /// One tag of one output.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,7 +107,7 @@ pub struct View {
     pub layouts: Vec<String>,
     /// Requests are possible (`ipc`).
     pub control: bool,
-    /// Tags to show at least: the highest number seen so far.
+    /// How many tags dwl has (`ipc`), or the highest number seen so far.
     pub tags: usize,
 }
 
@@ -115,6 +121,24 @@ impl View {
             .map(|(id, t)| TagStatus { id, name: String::new(), active: t.active, occupied: t.occupied, urgent: t.urgent, client_count: t.clients, layout: o.symbol.clone() })
             .collect();
         NavigationModel::BitmaskTags { tags, active_layout: o.symbol.clone(), keymode: String::new() }
+    }
+
+    /// The output `name`, or the selected one when empty.
+    pub fn output(&self, name: &str) -> Result<(&str, &Output)> {
+        if name.is_empty() {
+            return self.selected().ok_or_else(|| anyhow!("dwl: no output is selected"));
+        }
+        let found = self.outputs.get_key_value(name).map(|(name, o)| (name.as_str(), o));
+        found.ok_or_else(|| anyhow!("{}", mandara_i18n::tf("No display named {name}", &[("name", &name)])))
+    }
+
+    /// The mask of tag `id`, one this dwl has.
+    pub fn tag_bit(&self, id: u32) -> Result<u32> {
+        let count = u32::try_from(self.tags).unwrap_or(MAX_TAGS).min(MAX_TAGS);
+        if !(1..=count).contains(&id) {
+            bail!("{}", mandara_i18n::tf("dwl has no tag {tag}: its last one is {last}", &[("tag", &id), ("last", &count)]));
+        }
+        Ok(1 << (id - 1))
     }
 
     pub fn selected(&self) -> Option<(&str, &Output)> {
@@ -135,14 +159,6 @@ impl View {
 /// compositor.
 pub fn running() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some() && (relay::Relay::connect().is_some() || ipc::offered())
-}
-
-/// The mask of tag `id`.
-pub fn tag_bit(id: u32) -> anyhow::Result<u32> {
-    match id {
-        1..=MAX_TAGS => Ok(1 << (id - 1)),
-        _ => anyhow::bail!("dwl: tag {id} is out of range (1–{MAX_TAGS})"),
-    }
 }
 
 #[cfg(test)]

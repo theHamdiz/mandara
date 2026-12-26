@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
 
+use crate::dwl::{self, ipc::Ask};
 use crate::{ClientInfo, CompositorEvent, MonitorInfo, NavigationModel, UNNUMBERED_ID_BASE, WorkspaceStatus};
 
 /// `ext_workspace_handle_v1.state` bits.
@@ -131,6 +132,15 @@ pub enum Event {
     Idle(bool),
 }
 
+/// How dwl is brought to change a window's tags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retag {
+    /// The window to focus first.
+    pub focus: Option<u64>,
+    pub output: String,
+    pub request: dwl::ipc::Request,
+}
+
 /// What a command becomes on the wire, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -159,7 +169,10 @@ pub struct State {
     /// Every window with its workspace, where the compositor tells.
     pub placed: Option<Vec<Placed>>,
     /// dwl's tags and focused windows, on dwl.
-    pub dwl: Option<crate::dwl::View>,
+    pub dwl: Option<dwl::View>,
+    /// dwl's window list tells which window is focused, and focuses one when
+    /// asked (its window-control patch).
+    dwl_window_control: bool,
     serial: u64,
 }
 
@@ -285,8 +298,9 @@ impl State {
     /// Takes over dwl's report; whether anything changed. With `focus`, the
     /// window list doesn't say which window is focused or where one is, and
     /// the windows dwl names as focused are found by app id and title.
-    pub fn set_dwl(&mut self, view: crate::dwl::View, focus: bool) -> bool {
+    pub fn set_dwl(&mut self, view: dwl::View, focus: bool) -> bool {
         let mut changed = self.dwl.as_ref() != Some(&view);
+        self.dwl_window_control = !focus;
         if focus {
             let mut placed: Vec<(u32, u32, bool, bool)> = Vec::new();
             for (name, o) in view.focused_windows() {
@@ -318,15 +332,53 @@ impl State {
         changed
     }
 
-    /// What dwl says about the focused window of the output it is on.
-    fn dwl_window(&self, w: &Window) -> Option<&crate::dwl::Output> {
+    /// What dwl says about the focused window of the output it is on, when
+    /// `w` is that window. dwl names it by app id and title only. Of several
+    /// that look the same, the window list knows which has the keyboard; on
+    /// an output without it, none of them is taken for the focused one.
+    fn dwl_window(&self, w: &Window) -> Option<&dwl::Output> {
         let dwl = self.dwl.as_ref()?;
-        w.outputs.iter().filter_map(|o| dwl.outputs.get(self.output_name(*o))).find(|o| o.app_id == w.app_id && o.title == w.title)
+        w.outputs.iter().find_map(|output| {
+            let o = dwl.outputs.get(self.output_name(*output))?;
+            let named = |w: &Window| o.app_id == w.app_id && o.title == w.title;
+            let alone = || self.windows.values().filter(|other| other.outputs.contains(output) && named(other)).count() == 1;
+            (named(w) && (o.selected && w.activated || alone())).then_some(o)
+        })
     }
 
-    /// Whether dwl has `window` as the focused one of its output.
-    pub fn focused_on_its_output(&self, window: &Window) -> bool {
-        self.dwl_window(window).is_some()
+    /// What dwl is asked for output `monitor` (the selected one when empty):
+    /// its name and the request, `None` when there is nothing to do.
+    pub fn plan_dwl(&self, monitor: &str, ask: Ask) -> Result<(String, Option<dwl::ipc::Request>)> {
+        let view = self.dwl_control()?;
+        let (name, output) = view.output(monitor)?;
+        Ok((name.to_string(), dwl::ipc::plan(ask, output, view)?))
+    }
+
+    fn dwl_control(&self) -> Result<&dwl::View> {
+        self.dwl.as_ref().filter(|dwl| dwl.control).ok_or_else(|| anyhow!("{}", mandara_i18n::t(dwl::NEEDS_PATCH)))
+    }
+
+    /// How the tags of a window (the focused one for `None`) are changed.
+    /// dwl only does that for the window focused on an output, so another
+    /// one is focused first where dwl allows it: its way of focusing a
+    /// window brings it to the tags on show, so that is only done to move it.
+    pub fn plan_retag(&self, client: Option<u64>, ask: Ask) -> Result<Option<Retag>> {
+        let sent = |(output, request): (String, Option<_>)| request.map(|request| Retag { focus: None, output, request });
+        let Some(client) = client else { return self.plan_dwl("", ask).map(sent) };
+        let view = self.dwl_control()?;
+        let window = self.window(Some(client)).and_then(|id| self.windows.get(&id)).ok_or_else(|| anyhow!("{}", mandara_i18n::t("The window is no longer available")))?;
+        let output = window.outputs.first().map(|o| self.output_name(*o)).unwrap_or_default();
+        if self.dwl_window(window).is_some() {
+            return self.plan_dwl(output, ask).map(sent);
+        }
+        let selected = view.selected().is_some_and(|(name, _)| name == output);
+        match ask {
+            Ask::Move(tag) if self.dwl_window_control && selected => {
+                let request = dwl::ipc::Request::SetClientTags { keep: 0, flip: view.tag_bit(tag)? };
+                Ok(Some(Retag { focus: Some(client), output: output.to_string(), request }))
+            }
+            _ => bail!("{}", mandara_i18n::t(dwl::FOCUSED_ONLY)),
+        }
     }
 
     fn pending_workspace(&mut self, workspace: u32) -> &mut Workspace {
@@ -363,7 +415,7 @@ impl State {
         list
     }
 
-    fn output_named(&self, name: &str) -> Option<u32> {
+    pub fn output_named(&self, name: &str) -> Option<u32> {
         self.outputs.iter().find(|(_, o)| o.name == name).map(|(id, _)| *id)
     }
 
@@ -952,5 +1004,66 @@ mod tests {
         assert!(!s.clients()[0].fullscreen);
         assert!(s.set_dwl(view(true), false));
         assert!(s.clients()[0].fullscreen);
+    }
+
+    /// Two terminals with the same title, side by side: with the
+    /// window-control patch the list says which has the keyboard.
+    #[test]
+    fn of_two_windows_that_look_the_same_only_the_focused_one_is_changed() {
+        let mut s = State::default();
+        output(&mut s, 10, "DP-1", 0);
+        output(&mut s, 11, "DP-2", 1707);
+        let window = |window, output, activated| {
+            [
+                WindowTitle { window, title: "~".into() },
+                WindowAppId { window, app_id: "foot".into() },
+                WindowState { window, activated, minimized: false, maximized: false, fullscreen: false },
+                WindowOutput { window, output, entered: true },
+                WindowDone,
+            ]
+        };
+        feed(&mut s, window(50, 10, false));
+        feed(&mut s, window(51, 10, true));
+        let tag = |focused| dwl::Tag { active: focused, focused, ..Default::default() };
+        let on = |selected| dwl::Output { app_id: "foot".into(), title: "~".into(), selected, tags: vec![tag(true), tag(false)], ..Default::default() };
+        let view = |first| dwl::View { outputs: [("DP-1".to_string(), on(first)), ("DP-2".to_string(), on(!first))].into(), control: true, tags: 2, layouts: vec!["[]=".into()] };
+        s.set_dwl(view(true), false);
+        let flip = |keep, flip| dwl::ipc::Request::SetClientTags { keep, flip };
+        let retag = |focus, request| Some(Retag { focus, output: "DP-1".into(), request });
+        assert_eq!(s.plan_retag(Some(51), Ask::ToggleTag(2)).unwrap(), retag(None, flip(u32::MAX, 0b10)));
+        assert_eq!(s.plan_retag(Some(50), Ask::ToggleTag(2)).unwrap_err().to_string(), dwl::FOCUSED_ONLY);
+        assert_eq!(s.plan_retag(Some(50), Ask::Move(2)).unwrap(), retag(Some(50), flip(0, 0b10)), "focused first");
+        assert!(s.plan_retag(Some(50), Ask::Move(3)).is_err(), "there is no tag 3");
+        let tags = |s: &State| s.clients().iter().map(|c| (c.id, c.tags.clone())).collect::<Vec<_>>();
+        assert_eq!(tags(&s), [(50, vec![]), (51, vec![1])]);
+
+        // The keyboard is on the other output: nothing tells the two apart.
+        feed(&mut s, window(51, 10, false));
+        s.set_dwl(view(false), false);
+        for id in [50, 51] {
+            assert!(s.plan_retag(Some(id), Ask::ToggleTag(2)).is_err());
+        }
+        // One of them alone is the one dwl means.
+        s.apply(WindowClosed { window: 50 });
+        assert_eq!(s.plan_retag(Some(51), Ask::ToggleTag(2)).unwrap(), retag(None, flip(u32::MAX, 0b10)));
+        assert!(s.plan_retag(Some(50), Ask::Move(2)).is_err(), "it is gone");
+    }
+
+    /// dwl as shipped lists its windows without a word about focus: the one
+    /// taken for the focused one stays it.
+    #[test]
+    fn without_window_control_one_of_two_is_the_focused_one() {
+        let mut s = State::default();
+        output(&mut s, 10, "DP-1", 0);
+        for window in [50, 51] {
+            feed(&mut s, [WindowTitle { window, title: "~".into() }, WindowAppId { window, app_id: "foot".into() }, WindowDone]);
+        }
+        let on = dwl::Output { app_id: "foot".into(), title: "~".into(), selected: true, tags: vec![dwl::Tag { active: true, focused: true, ..Default::default() }], ..Default::default() };
+        s.set_dwl(dwl::View { outputs: [("DP-1".to_string(), on)].into(), control: true, tags: 2, layouts: Vec::new() }, true);
+        let focused = s.focused().unwrap().id;
+        assert_eq!(s.clients().iter().filter(|c| c.focused).count(), 1);
+        assert!(s.plan_retag(Some(focused), Ask::Move(2)).unwrap().is_some_and(|plan| plan.focus.is_none()));
+        let other = if focused == 50 { 51 } else { 50 };
+        assert_eq!(s.plan_retag(Some(other), Ask::Move(2)).unwrap_err().to_string(), dwl::FOCUSED_ONLY);
     }
 }

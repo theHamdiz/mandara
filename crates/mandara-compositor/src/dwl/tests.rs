@@ -109,6 +109,7 @@ fn a_title_cannot_forge_a_state() {
 /// The object's events as dwl 0.9 with the `ipc` patch sends them.
 fn report() -> Report {
     let mut r = Report::default();
+    r.watch(7);
     r.manager_event(manager::Event::Tags { amount: 5 });
     for name in ["[]=", "><>", "[M]"] {
         r.manager_event(manager::Event::Layout { name: name.into() });
@@ -151,6 +152,35 @@ fn the_object_counts_on_its_frame() {
     assert_eq!(r.view(name).outputs["DP-1"].tags.len(), 5);
     r.gone(7);
     assert!(r.view(name).outputs.is_empty());
+    // What dwl sent before it knew: the output stays gone.
+    r.output_event(7, output::Event::Title { title: "late".into() });
+    assert!(!r.output_event(7, output::Event::Frame));
+    assert!(r.view(|_| Some("DP-1")).outputs.is_empty());
+    // Plugged in again, it starts from nothing.
+    r.watch(7);
+    assert!(r.output_event(7, output::Event::Frame));
+    assert_eq!(r.view(name).outputs["DP-1"], Output::default());
+}
+
+#[test]
+fn begun_blocks_are_passed_on_too() {
+    let mut first = Status::default();
+    for line in ["A title x", "A appid y", "A tags 1 1 1 0", "A layout []=", "A title z", "B title w", "B tags 4 4 0 0"] {
+        first.line(line);
+    }
+    let mut second = Status::default();
+    first.lines().lines().for_each(|line| {
+        second.line(line);
+    });
+    assert_eq!(first.view(|_| true), second.view(|_| true));
+    for s in [&mut first, &mut second] {
+        assert_eq!(s.line("B layout ><>"), Some("B"));
+        assert!(s.line("A layout ><>").is_none(), "its masks are still to come");
+        s.line("A tags 1 1 1 0");
+        s.line("A layout ><>");
+    }
+    assert_eq!(first.view(|_| true), second.view(|_| true));
+    assert_eq!(first.view(|_| true).outputs["A"].title, "z");
 }
 
 #[test]
@@ -159,15 +189,37 @@ fn asks_become_the_requests_dwl_takes() {
     r.output_event(7, output::Event::Frame);
     let view = r.view(|_| Some("DP-1"));
     let o = &view.outputs["DP-1"];
-    let ask = |ask| plan(ask, o, view.layouts.len()).unwrap();
+    let ask = |ask| plan(ask, o, &view).unwrap();
     assert_eq!(ask(Ask::View(3)), Some(Request::SetTags { mask: 0b100, other_set: true }));
     assert_eq!(ask(Ask::ToggleView(3)), Some(Request::SetTags { mask: 0b101, other_set: false }));
     assert_eq!(ask(Ask::ToggleView(1)), None, "the last tag shown stays");
     assert_eq!(ask(Ask::Move(2)), Some(Request::SetClientTags { keep: 0, flip: 0b10 }));
     assert_eq!(ask(Ask::ToggleTag(2)), Some(Request::SetClientTags { keep: u32::MAX, flip: 0b10 }));
     assert_eq!(ask(Ask::NextLayout), Some(Request::SetLayout(0)), "after the last comes the first");
-    assert_eq!(plan(Ask::NextLayout, o, 1).unwrap(), None, "one layout has no next");
-    for tag in [0, 32, 33, u32::MAX] {
-        assert!(plan(Ask::View(tag), o, 3).is_err(), "tag {tag}");
+}
+
+/// dwl would take these, or drop them without a word.
+#[test]
+fn what_dwl_cannot_do_is_refused() {
+    let mut r = report();
+    r.output_event(7, output::Event::Frame);
+    let mut view = r.view(|_| Some("DP-1"));
+    let o = view.outputs["DP-1"].clone();
+    // It has five tags; its request for a window doesn't check that.
+    for tag in [0, 6, 31, 32, 33, u32::MAX] {
+        for ask in [Ask::View(tag), Ask::ToggleView(tag), Ask::Move(tag), Ask::ToggleTag(tag)] {
+            assert!(plan(ask, &o, &view).is_err(), "{ask:?}");
+        }
     }
+    assert!(plan(Ask::Move(5), &o, &view).is_ok());
+    view.layouts.truncate(1);
+    assert_eq!(plan(Ask::NextLayout, &o, &view).unwrap_err().to_string(), ONE_LAYOUT);
+    let empty = Output { tags: vec![Tag { active: true, ..Tag::default() }], ..Output::default() };
+    for ask in [Ask::Move(2), Ask::ToggleTag(2)] {
+        assert_eq!(plan(ask, &empty, &view).unwrap_err().to_string(), NO_WINDOW);
+    }
+    assert!(plan(Ask::View(2), &empty, &view).is_ok());
+    assert_eq!(view.output("DP-1").unwrap().0, "DP-1");
+    assert_eq!(view.output("").unwrap().0, "DP-1", "the selected one");
+    assert!(view.output("DP-2").is_err());
 }

@@ -241,14 +241,19 @@ impl Session {
         self.wl.dwl_ipc.is_some()
     }
 
-    /// Sends `ask` for output `monitor` (the selected one when empty).
+    /// Sends `ask` for output `monitor` (the selected one when empty). dwl
+    /// takes whole masks and places in its list rather than steps, so what
+    /// is sent depends on the state: take in dwl's answer to the request
+    /// before ([`Self::roundtrip`]) first.
     pub fn ask_dwl(&mut self, monitor: &str, ask: ipc::Ask) -> Result<()> {
+        let (output, request) = self.wl.state.plan_dwl(monitor, ask)?;
+        request.map_or(Ok(()), |request| self.send_dwl(&output, request))
+    }
+
+    fn send_dwl(&mut self, output: &str, request: ipc::Request) -> Result<()> {
         let dwl = self.wl.dwl_ipc.as_ref().ok_or_else(|| anyhow!("{}", mandara_i18n::t(dwl::NEEDS_PATCH)))?;
-        let id = match monitor {
-            "" => None,
-            name => Some(self.wl.state.outputs.iter().find(|(_, o)| o.name == name).map(|(id, _)| *id).ok_or_else(|| anyhow!("dwl: no output {name:?}"))?),
-        };
-        dwl.ask(dwl.output(id)?, ask)?;
+        let id = self.wl.state.output_named(output).ok_or_else(|| anyhow!("dwl: the output is gone"))?;
+        dwl.send(id, request)?;
         self.connection.flush()?;
         Ok(())
     }
@@ -359,24 +364,15 @@ impl Session {
         Ok(())
     }
 
-    /// Changes the tags of a window (the focused one for `None`). dwl only
-    /// does that for the window focused on an output, so another one is
-    /// focused first where dwl allows it: its way of focusing a window
-    /// brings it to the tags on show, so that is only done to move it.
+    /// Changes the tags of a window (the focused one for `None`), as
+    /// [`State::plan_retag`] says. The state has to be up to date, as for
+    /// [`Self::ask_dwl`].
     pub fn retag_dwl(&mut self, client: Option<u64>, ask: ipc::Ask) -> Result<()> {
-        let Some(client) = client else { return self.ask_dwl("", ask) };
-        let state = &self.wl.state;
-        let window = state.window(Some(client)).and_then(|id| state.windows.get(&id)).ok_or_else(|| anyhow!("{}", mandara_i18n::t("The window is no longer available")))?;
-        let output = window.outputs.first().and_then(|o| state.outputs.get(o)).map(|o| o.name.clone()).unwrap_or_default();
-        if state.focused_on_its_output(window) {
-            return self.ask_dwl(&output, ask);
+        let Some(plan) = self.wl.state.plan_retag(client, ask)? else { return Ok(()) };
+        if let Some(window) = plan.focus {
+            self.window_action(window, &WindowAction::Activate)?;
         }
-        let selected = state.dwl.as_ref().and_then(dwl::View::selected).is_some_and(|(name, _)| name == output);
-        if !(self.wl.window_control && self.can_ask_dwl() && selected && matches!(ask, ipc::Ask::Move(_))) {
-            bail!("{}", mandara_i18n::t(if self.can_ask_dwl() { dwl::FOCUSED_ONLY } else { dwl::NEEDS_PATCH }));
-        }
-        self.window_action(client, &WindowAction::Activate)?;
-        self.ask_dwl(&output, ask)
+        self.send_dwl(&plan.output, plan.request)
     }
 
     /// Whether windows can be focused, closed and changed here.

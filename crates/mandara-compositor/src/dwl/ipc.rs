@@ -12,12 +12,12 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_output, wl_registry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
 
-use super::{MAX_TAGS, Output, Tag, View, tag_bit};
+use super::{MAX_TAGS, NO_WINDOW, ONE_LAYOUT, Output, Tag, View};
 
 pub mod protocol {
     use wayland_client;
@@ -76,21 +76,27 @@ pub enum Request {
     SetLayout(u32),
 }
 
-/// What `ask` means for `output` now; `None` when there is nothing to do.
-pub fn plan(ask: Ask, output: &Output, layouts: usize) -> Result<Option<Request>> {
+/// What `ask` means for `output`, one of `view`'s, now; `None` when there is
+/// nothing to do, and an error where dwl can't do it. dwl checks little of
+/// this itself: a window sent to a tag past its last one is on no tag it can
+/// ever show again.
+pub fn plan(ask: Ask, output: &Output, view: &View) -> Result<Option<Request>> {
+    if matches!(ask, Ask::Move(_) | Ask::ToggleTag(_)) && !output.has_window() && output.window_tags().is_empty() {
+        return Err(anyhow!("{}", mandara_i18n::t(NO_WINDOW)));
+    }
     Ok(Some(match ask {
-        Ask::View(tag) => Request::SetTags { mask: tag_bit(tag)?, other_set: true },
+        Ask::View(tag) => Request::SetTags { mask: view.tag_bit(tag)?, other_set: true },
         // The last tag shown stays: dwl never shows none.
-        Ask::ToggleView(tag) => match output.shown() ^ tag_bit(tag)? {
+        Ask::ToggleView(tag) => match output.shown() ^ view.tag_bit(tag)? {
             0 => return Ok(None),
             mask => Request::SetTags { mask, other_set: false },
         },
-        Ask::Move(tag) => Request::SetClientTags { keep: 0, flip: tag_bit(tag)? },
-        Ask::ToggleTag(tag) => Request::SetClientTags { keep: u32::MAX, flip: tag_bit(tag)? },
+        Ask::Move(tag) => Request::SetClientTags { keep: 0, flip: view.tag_bit(tag)? },
+        Ask::ToggleTag(tag) => Request::SetClientTags { keep: u32::MAX, flip: view.tag_bit(tag)? },
         Ask::NextLayout => {
-            let count = u32::try_from(layouts).unwrap_or_default();
+            let count = u32::try_from(view.layouts.len()).unwrap_or_default();
             if count < 2 {
-                return Ok(None);
+                return Err(anyhow!("{}", mandara_i18n::t(ONE_LAYOUT)));
             }
             Request::SetLayout(output.layout.map_or(0, |at| (at + 1) % count))
         }
@@ -104,8 +110,8 @@ pub struct Ipc {
     state: Report,
 }
 
-/// The state behind [`Ipc`], by `wl_output` id: fed by the Wayland handlers
-/// and by the tests.
+/// The state behind [`Ipc`], by `wl_output` id, for the outputs watched: fed
+/// by the Wayland handlers and by the tests.
 #[derive(Default)]
 pub struct Report {
     tags: usize,
@@ -123,10 +129,15 @@ impl Report {
         }
     }
 
-    /// Whether the event completed a batch that changed something.
+    pub fn watch(&mut self, id: u32) {
+        self.pending.insert(id, Output::default());
+    }
+
+    /// Whether the event completed a batch that changed something. One for
+    /// an output that is gone doesn't bring it back.
     pub fn output_event(&mut self, id: u32, event: output::Event) -> bool {
         use output::Event;
-        let o = self.pending.entry(id).or_default();
+        let Some(o) = self.pending.get_mut(&id) else { return false };
         match event {
             Event::Active { active } => o.selected = active != 0,
             Event::Tag { tag, state, clients, focused } if tag < MAX_TAGS => {
@@ -182,30 +193,32 @@ impl Ipc {
 
     pub fn watch<S: Dispatch<ZdwlIpcOutputV2, u32> + 'static>(&mut self, output: &wl_output::WlOutput, qh: &QueueHandle<S>) {
         let id = output.id().protocol_id();
+        self.state.watch(id);
         self.handles.insert(id, self.manager.get_output(output, qh, id));
     }
 
+    /// Forgets an output that went away. Its object is only dropped here,
+    /// without the protocol's `release`: dwl destroys it before it removes
+    /// the output, and a request to an object the server no longer has ends
+    /// the connection. (An output that is only switched off keeps its small
+    /// object on dwl's side; nothing tells the two apart in time.)
     pub fn gone(&mut self, id: u32) {
-        if let Some(handle) = self.handles.remove(&id) {
-            handle.release();
+        if let Some(handle) = self.handles.remove(&id)
+            && let Some(backend) = handle.backend().upgrade()
+        {
+            let _ = backend.destroy_object(&handle.id());
         }
         self.state.gone(id);
     }
 
-    /// Sends `ask` to the output `id`.
-    pub fn ask(&self, id: u32, ask: Ask) -> Result<()> {
-        let (Some(handle), Some(output)) = (self.handles.get(&id), self.state.current.get(&id)) else { bail!("dwl: the output is gone") };
-        match plan(ask, output, self.state.layouts.len())? {
-            Some(Request::SetTags { mask, other_set }) => handle.set_tags(mask, other_set.into()),
-            Some(Request::SetClientTags { keep, flip }) => handle.set_client_tags(keep, flip),
-            Some(Request::SetLayout(index)) => handle.set_layout(index),
-            None => {}
+    /// Sends `request` to the output `id`.
+    pub fn send(&self, id: u32, request: Request) -> Result<()> {
+        let handle = self.handles.get(&id).ok_or_else(|| anyhow!("dwl: the output is gone"))?;
+        match request {
+            Request::SetTags { mask, other_set } => handle.set_tags(mask, other_set.into()),
+            Request::SetClientTags { keep, flip } => handle.set_client_tags(keep, flip),
+            Request::SetLayout(index) => handle.set_layout(index),
         }
         Ok(())
-    }
-
-    /// The output `ask` is for: the one named, or the selected one.
-    pub fn output(&self, id: Option<u32>) -> Result<u32> {
-        id.or_else(|| self.state.current.iter().find(|(_, o)| o.selected).map(|(id, _)| *id)).ok_or_else(|| anyhow!("dwl: no output is selected"))
     }
 }
