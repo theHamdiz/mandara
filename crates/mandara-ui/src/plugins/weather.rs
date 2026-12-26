@@ -618,7 +618,7 @@ fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: boo
     .absolute()
     .inset_0()
     .rounded(px(crate::style::radius(CARD_RADIUS_PX)))
-    .bg(linear_gradient(ANGLE_DOWN_DEG, linear_color_stop(top.hsla(), 0.0), linear_color_stop(bottom.hsla(), 1.0)))
+    .bg(if mandara_core::material::flat_colors() { top.hsla().into() } else { linear_gradient(ANGLE_DOWN_DEG, linear_color_stop(top.hsla(), 0.0), linear_color_stop(bottom.hsla(), 1.0)) })
 }
 
 // ── Pieces ───────────────────────────────────────────────────────────────
