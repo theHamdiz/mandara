@@ -23,8 +23,8 @@
 //! and an output's block counts only with its closing `layout` line: dwl's
 //! own lines always come after the title, so they have the last word.
 //!
-//! dwl writes every output's block after each change, so an output it hasn't
-//! named for longest is the one to forget when too many names pile up.
+//! A title can also invent outputs. When too many names pile up the newest
+//! one goes, so the outputs known before keep their place.
 //! Mandara's own [`Status::seen`] line passes on the highest tag seen, which
 //! dwl never says.
 
@@ -33,7 +33,7 @@ use std::collections::BTreeMap;
 use super::{MAX_TAGS, Output, Tag, View};
 
 /// Outputs remembered: far past any real desk, so invented names can't pile
-/// up. One more takes the place of the one unheard of for longest.
+/// up. One more takes the place of the one added last.
 const MAX_OUTPUTS: usize = 32;
 /// The longest title or symbol kept, in bytes.
 const MAX_TEXT: usize = 4096;
@@ -105,8 +105,8 @@ struct Block {
     /// A `tags` line arrived since the last `layout`.
     tags: bool,
     current: Option<Output>,
-    /// When a line named it last, in lines read.
-    heard: u64,
+    /// Its place in the order the outputs were first named in.
+    added: u64,
 }
 
 /// Folds status lines into each output's state.
@@ -115,8 +115,8 @@ pub struct Status {
     blocks: BTreeMap<String, Block>,
     /// The highest tag seen in use.
     tags: usize,
-    /// Lines read.
-    lines: u64,
+    /// Outputs added so far.
+    added: u64,
     /// An output was forgotten since [`Self::take_forgot`].
     forgot: bool,
 }
@@ -136,15 +136,14 @@ impl Status {
         }
         if !self.blocks.contains_key(name) {
             if self.blocks.len() >= MAX_OUTPUTS {
-                let oldest = self.blocks.iter().min_by_key(|(_, block)| block.heard).map(|(name, _)| name.clone())?;
-                self.blocks.remove(&oldest);
+                let newest = self.blocks.iter().max_by_key(|(_, block)| block.added).map(|(name, _)| name.clone())?;
+                self.blocks.remove(&newest);
                 self.forgot = true;
             }
-            self.blocks.insert(name.to_string(), Block::default());
+            self.added += 1;
+            self.blocks.insert(name.to_string(), Block { added: self.added, ..Block::default() });
         }
-        self.lines += 1;
         let block = self.blocks.get_mut(name)?;
-        block.heard = self.lines;
         let o = &mut block.pending;
         match fact {
             "title" => o.title = text(value),
@@ -195,7 +194,15 @@ impl Status {
 
     /// Every output's state, as lines.
     pub fn all(&self) -> String {
-        std::iter::once(self.seen()).chain(self.outputs().filter_map(|output| self.block(output))).collect()
+        std::iter::once(self.seen()).chain(self.in_order().into_iter().filter_map(|(output, _)| self.block(output))).collect()
+    }
+
+    /// The outputs in the order they were added, so another [`Status`] told
+    /// of them forgets the same one next.
+    fn in_order(&self) -> Vec<(&String, &Block)> {
+        let mut blocks: Vec<_> = self.blocks.iter().collect();
+        blocks.sort_unstable_by_key(|(_, block)| block.added);
+        blocks
     }
 
     /// The names of the outputs known.
@@ -212,10 +219,8 @@ impl Status {
     /// same point: also the blocks still missing their last line.
     pub fn lines(&self) -> String {
         let begun = |block: &Block| block.tags || block.current.as_ref() != Some(&block.pending);
-        // The order they were named in, so the same one is forgotten next.
-        let mut blocks: Vec<_> = self.blocks.iter().collect();
-        blocks.sort_unstable_by_key(|(_, block)| block.heard);
-        let blocks = blocks
+        let blocks = self
+            .in_order()
             .into_iter()
             .flat_map(|(name, block)| {
                 let whole = block.current.as_ref().map(|o| write(name, o, true, true));

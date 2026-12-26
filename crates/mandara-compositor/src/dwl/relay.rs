@@ -470,6 +470,8 @@ pub struct Relay {
     stream: UnixStream,
     pending: Pending,
     pub status: Status,
+    /// The status changed since [`Self::read`] last said so.
+    changed: bool,
 }
 
 impl Relay {
@@ -481,14 +483,13 @@ impl Relay {
     fn connect_to(path: &Path) -> Option<Self> {
         let stream = UnixStream::connect(path).ok()?;
         stream.set_nonblocking(true).ok()?;
-        Some(Self { stream, pending: Pending::default(), status: Status::default() })
+        Some(Self { stream, pending: Pending::default(), status: Status::default(), changed: false })
     }
 
     /// Takes in what has arrived; whether it changed anything. An error once
     /// the other end is gone.
     pub fn read(&mut self) -> Result<bool> {
         let mut chunk = [0u8; 4096];
-        let mut changed = false;
         // More tags may be all there is to it: a visit to a tag never used
         // before that was over when the update went out.
         let tags = self.status.highest_tag();
@@ -496,13 +497,14 @@ impl Relay {
             match self.stream.read(&mut chunk) {
                 Ok(0) => anyhow::bail!("dwl's status ended"),
                 Ok(n) => self.pending.bytes.extend_from_slice(&chunk[..n]),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(changed || self.status.highest_tag() != tags),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(std::mem::take(&mut self.changed)),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(err.into()),
             }
             while let Some(line) = take_line(&mut self.pending, MAX_LINE) {
-                changed |= self.status.line(&line).is_some();
+                self.changed |= self.status.line(&line).is_some();
             }
+            self.changed |= self.status.highest_tag() != tags;
         }
     }
 }
@@ -579,7 +581,10 @@ impl Follower {
     }
 
     fn ended(&mut self) -> Heard {
+        // Its last words may have come with its end.
+        let mut changed = false;
         if let Some(relay) = self.relay.take().filter(|relay| relay.status.knows_any()) {
+            changed = relay.changed;
             self.last = relay.status;
         }
         let pause = self.retry.map_or(crate::RECONNECT_DELAY, |(_, pause)| pause * 2);
@@ -587,7 +592,7 @@ impl Follower {
             return Heard::Lost;
         }
         self.retry = Some((Instant::now() + pause, pause));
-        Heard::Nothing
+        if changed { Heard::Changed } else { Heard::Nothing }
     }
 }
 

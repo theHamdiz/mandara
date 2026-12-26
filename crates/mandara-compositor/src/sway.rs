@@ -436,12 +436,13 @@ impl SwayDriver {
     }
 
     pub(crate) fn scroll_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Self> {
-        let own = var("SCROLLSOCK").map(PathBuf::from).filter(|socket| socket.exists());
-        let shared = || {
-            let named_by_sway = |socket: &PathBuf| socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sway-ipc."));
-            var("SWAYSOCK").map(PathBuf::from).filter(|socket| socket.exists() && !named_by_sway(socket))
-        };
-        own.or_else(shared).map(Self::scroll_with_socket)
+        // scroll sets both to the same path. When they differ and Sway's names
+        // a scroll, that is the one the session is on ([`crate::detect_from`])
+        // and the other was left by an earlier one.
+        let socket = |name: &str| var(name).map(PathBuf::from).filter(|socket| socket.exists());
+        let named_by_sway = |socket: &PathBuf| socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sway-ipc."));
+        let shared = socket("SWAYSOCK").filter(|socket| !named_by_sway(socket));
+        shared.or_else(|| socket("SCROLLSOCK")).map(Self::scroll_with_socket)
     }
 
     pub fn scroll_with_socket(socket: impl Into<PathBuf>) -> Self {
