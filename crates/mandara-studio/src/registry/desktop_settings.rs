@@ -161,7 +161,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Bars, tk("Behaviour"), "/bar/middle_click/action", tk("Middle-click on empty bar space"), tk("What a middle click between and around the bar's items does"), Choice(CORNER)),
         s(Bars, tk("Behaviour"), "/bar/middle_click/command", tk("Middle-click command"), tk("Run with sh -c when the action is Command"), Text { placeholder: "ghostty" }),
         s(Bars, tk("Behaviour"), "/bar/scroll", tk("Scroll on empty bar space"), tk("Scrolling between and around the bar's items switches workspace or changes the volume"), Choice(BAR_SCROLL)),
-        s(Bars, tk("Appearance"), "/panels/surface_blur", tk("Surface blur"), tk("Solid surfaces (zero cutout) or native frosted wallpaper blur"), Choice(SURFACE_BLUR)),
+        s(Bars, tk("Appearance"), "/panels/surface_blur", tk("Surface blur"), tk("Keep default glass behaviour or apply custom frost blur sigma"), Choice(SURFACE_BLUR)),
         s(Bars, tk("Appearance"), "/panels/blur_intensity", tk("Blur intensity"), tk("Gaussian blur sigma (px) for native frosted wallpaper blur"), Control::Slider { min: 0.0, max: 30.0, step: 0.5, unit: " px" }),
         s(Bars, tk("Main menu"), "/panels/menu_translucent", tk("Glass menu"), tk("The main menu is see-through glass with solid cards on it"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_opacity", tk("Glass opacity"), tk("How see-through the main menu's glass is"), Control::Slider { min: 0.2, max: 1.0, step: 0.01, unit: "" }),
