@@ -120,19 +120,22 @@ fn the_socket_is_for_this_user_only() {
 fn another_standard_input_is_left_alone() {
     let file = std::fs::File::open("/dev/null").unwrap();
     assert_eq!(pipe_inode(file.as_raw_fd()), None);
+    let (read, _write) = rustix::pipe::pipe().unwrap();
+    assert!(pipe_inode(read.as_raw_fd()).unwrap() > 0);
+}
+
+/// What a dwl shortcut starts has dwl's own standard input: a pipe, perhaps,
+/// but one dwl reads.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_the_writing_end_makes_a_pipe_dwls() {
     let (read, write) = rustix::pipe::pipe().unwrap();
     let inode = pipe_inode(read.as_raw_fd()).unwrap();
-    assert!(inode > 0);
-    #[cfg(target_os = "linux")]
-    {
-        let me = std::process::id();
-        assert_eq!(writes_pipe(me, inode), Some(true));
-        assert_eq!(writes_pipe(me, inode.wrapping_add(1)), Some(false));
-        // What a dwl shortcut starts has dwl's own standard input: a pipe,
-        // perhaps, but one dwl reads.
-        drop(write);
-        assert_eq!(writes_pipe(me, inode), Some(false));
-    }
+    let me = std::process::id();
+    assert_eq!(writes_pipe(me, inode), Some(true));
+    assert_eq!(writes_pipe(me, inode.wrapping_add(1)), Some(false));
+    drop(write);
+    assert_eq!(writes_pipe(me, inode), Some(false));
 }
 
 #[cfg(target_os = "linux")]

@@ -207,7 +207,8 @@ fn pipe_inode(fd: RawFd) -> Option<u64> {
 /// Whose the standard input is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Input {
-    /// The status pipe of the dwl serving this display.
+    /// The status pipe of the dwl serving this display (seen in `/proc`).
+    #[cfg(target_os = "linux")]
     Dwl,
     /// A pipe in a dwl session, whose other end can't be looked up.
     Likely,
