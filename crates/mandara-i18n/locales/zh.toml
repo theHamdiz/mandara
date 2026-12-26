@@ -12450,3 +12450,7 @@
 "1 ayah" = "1 节"
 "1 surah" = "1 章"
 "1 khatm completed" = "已完经 1 次"
+"Surface blur" = "Surface blur"
+"Blur intensity" = "Blur intensity"
+"Keep default glass behaviour or apply custom frost blur sigma" = "Keep default glass behaviour or apply custom frost blur sigma"
+"Gaussian blur sigma (px) for native frosted wallpaper blur" = "Gaussian blur sigma (px) for native frosted wallpaper blur"

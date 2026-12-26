@@ -12454,3 +12454,7 @@
 "1 ayah" = "1 ayet"
 "1 surah" = "1 sure"
 "1 khatm completed" = "1 hatim tamamlandı"
+"Surface blur" = "Surface blur"
+"Blur intensity" = "Blur intensity"
+"Keep default glass behaviour or apply custom frost blur sigma" = "Keep default glass behaviour or apply custom frost blur sigma"
+"Gaussian blur sigma (px) for native frosted wallpaper blur" = "Gaussian blur sigma (px) for native frosted wallpaper blur"
