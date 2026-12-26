@@ -1451,9 +1451,17 @@ impl StudioView {
             let list: Vec<Setting> = list.into_iter().cloned().collect();
             let fold = self.fold_at(key, head, p, cx, move |this, cx| {
                 let refs: Vec<&Setting> = list.iter().collect();
-                let cfg = this.view_config(&config(cx).read(cx).snapshot());
-                this.group_card(&refs, card_w, &cfg, p, cx)
-                    .into_any_element()
+                let snap = config(cx).read(cx).snapshot();
+                if rotates_bar(this.section, this.selected_bar.as_deref(), &snap.bars.order) {
+                    let cfg = this.view_config(&snap);
+                    this.group_card(&refs, card_w, &cfg, p, cx)
+                        .into_any_element()
+                } else {
+                    // Reuse the primed Arc<ShellConfig> address so registry::json_of
+                    // hits the cache instead of re-serializing every row every frame.
+                    this.group_card(&refs, card_w, &snap, p, cx)
+                        .into_any_element()
+                }
             });
             let side = if two { sides[n] } else { 0 };
             let [first, second] = cols;
