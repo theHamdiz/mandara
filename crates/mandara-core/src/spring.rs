@@ -446,10 +446,11 @@ impl<T: Springable> SpringValue<T> {
                 self.position[hue] = t[hue];
             }
         }
+        let was_animating = self.is_animating();
         let changed = (0..T::CHANNELS).any(|i| (t[i] - self.target[i]).abs() > f32::EPSILON);
         self.target = t;
         self.exit = false;
-        if self.instant || motion_profile().reduce || !self.is_animating() {
+        if self.instant || motion_profile().reduce || (!was_animating && !self.is_animating()) {
             self.snap_to_target();
         }
         changed
@@ -491,7 +492,7 @@ impl<T: Springable> SpringValue<T> {
 
     /// `true` while any channel is displaced or moving.
     pub fn is_animating(&self) -> bool {
-        let rest_v = self.rest_epsilon * REST_VELOCITY_FACTOR;
+        let rest_v = self.rest_epsilon.min(0.05) * REST_VELOCITY_FACTOR;
         (0..T::CHANNELS).any(|i| {
             (self.position[i] - self.target[i]).abs() > self.rest_epsilon || self.velocity[i].abs() > rest_v
         })
