@@ -449,7 +449,7 @@ impl<T: Springable> SpringValue<T> {
         let changed = (0..T::CHANNELS).any(|i| (t[i] - self.target[i]).abs() > f32::EPSILON);
         self.target = t;
         self.exit = false;
-        if self.instant || motion_profile().reduce {
+        if self.instant || motion_profile().reduce || !self.is_animating() {
             self.snap_to_target();
         }
         changed
