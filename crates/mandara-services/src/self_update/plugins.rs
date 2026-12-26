@@ -229,9 +229,9 @@ fn swap_in(root: &Path, u: &PluginUpdate) -> Result<(), String> {
     // Uninstalled, or replaced by another repository's, during the download.
     let _lock = marketplace::lock_folder(&u.dir)?;
     still_installed(u)?;
-    if let Err(e) = marketplace::record_publisher(&u.id, &u.repo) {
-        tracing::warn!("recording where plugin {} came from: {e}", u.id);
-    }
+    // While the folders are swapped, the record says whose the backup may be
+    // put back for (`can_roll_back`): without it, nothing moves.
+    marketplace::record_publisher(&u.id, &u.repo)?;
     let staging = staged.path();
     std::fs::rename(root, staging).or_else(|_| marketplace::copy_tree(root, staging)).map_err(io)?;
     let backup = rollback_path(&u.id);

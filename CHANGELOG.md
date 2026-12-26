@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **A plugin that takes over an id starts clean in more cases.** Permissions
+  another program had just written to your settings, or an uninstall whose
+  record couldn't be saved, could still reach a plugin from another
+  repository with the same id. Mandara now takes them back on the settings
+  file itself and installs nothing it can't record.
+
 ## 0.66.1 — 2026-12-26
 
 Installing themes and plugins and leaving your computer locked are safer, and

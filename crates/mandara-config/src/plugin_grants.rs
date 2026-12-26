@@ -7,7 +7,9 @@ pub(crate) fn changed(before: &PluginsConfig, after: &PluginsConfig) -> bool {
 }
 
 /// Keep empty revoked records: deleting their generation would make a later regrant reuse it.
-pub(crate) fn reconcile(before: &PluginsConfig, after: &mut PluginsConfig) {
+/// The store does it on every edit; an edit of the file itself ([`crate::store::edit_file`])
+/// that changes grants calls it.
+pub fn reconcile(before: &PluginsConfig, after: &mut PluginsConfig) {
     if !changed(before, after) { return; }
     for (plugin, previous) in &before.grants {
         let enablement_changed = before.enabled.contains(plugin) != after.enabled.contains(plugin)

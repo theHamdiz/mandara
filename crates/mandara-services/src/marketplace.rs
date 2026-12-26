@@ -902,6 +902,9 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
     let _lock = lock_folder(&dest)?;
     // Again: something else may have been installed during the check.
     let before = before(&id, full_name)?;
+    // It is written below, and a record that can't be read can't be: refused
+    // now, before anything of the earlier plugin's is taken back for nothing.
+    publishers()?;
     // The folder an earlier version lives in, when the plugin's id changed
     // between releases: it goes away once the new version is in place.
     let renamed = installed(full_name).map(|(dir, _)| dir).filter(|dir| *dir != dest);
@@ -919,6 +922,15 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
         take_back(&id, before)?;
         set_aside(&id)?;
     }
+    // Recorded before it is in place, and nothing is installed without the
+    // record: once uninstalled, the record is all that says whose it was.
+    record_publisher(&id, full_name)?;
+    // What the earlier version was given stays under its old id, and so must
+    // whose it is.
+    let renamed = renamed.map(|old| (id_in(&old), old));
+    if let Some((old_id, _)) = &renamed {
+        record_publisher(old_id, full_name)?;
+    }
     if let Err(e) = swap_dir(staging.path(), &dest, parked.path()) {
         // Restoration failed: persist the parked previous version so Drop
         // cannot delete the only remaining copy.
@@ -927,17 +939,7 @@ pub fn install_with_policy(full_name: &str, vetting: &Vetting, take_back: TakeBa
         }
         return Err(e.into());
     }
-    // `.source` says the same while it is installed, and uninstalling records
-    // it again.
-    if let Err(e) = record_publisher(&id, full_name) {
-        tracing::warn!("recording where plugin {id} came from: {e}");
-    }
-    if let Some(old) = renamed {
-        // What it was given stays under the old id, and so must whose it is.
-        let old_id = id_in(&old);
-        if let Err(e) = record_publisher(&old_id, full_name) {
-            tracing::warn!("recording where plugin {old_id} came from: {e}");
-        }
+    if let Some((_, old)) = renamed {
         let _ = std::fs::remove_dir_all(old);
     }
     let _ = std::fs::remove_dir_all(&scratch);
@@ -1003,10 +1005,9 @@ pub fn uninstall_unknown(dir: &Path) -> Result<String, String> {
 fn remove(dir: &Path, publisher: &str) -> Result<String, String> {
     let id = id_in(dir);
     // Its permissions and data stay for a reinstall, and so must whose they
-    // are. Without the record, nobody inherits them.
-    if let Err(e) = record_publisher(&id, publisher) {
-        tracing::warn!("recording where plugin {id} came from: {e}");
-    }
+    // are: without the record it stays installed, or the next plugin with
+    // its id could inherit them.
+    record_publisher(&id, publisher)?;
     std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
     Ok(id)
 }

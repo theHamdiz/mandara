@@ -358,23 +358,30 @@ fn marketplace_search_install_load_uninstall() {
     let record = marketplace::install_dir().join(".publishers.toml");
     std::fs::write(&record, format!("schema = 2\n{}", std::fs::read_to_string(&record).unwrap())).unwrap();
     // One entry Mandara doesn't know changes nothing. A record it can't read
-    // gives nothing to anyone, and is left as it is.
+    // gives nothing to anyone, and is left as it is: nothing is installed, as
+    // it couldn't be recorded, and nothing is taken back for nothing.
     marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
     assert_eq!(asked(), []);
     assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
     let readable = std::fs::read_to_string(&record).unwrap();
     std::fs::write(&record, "not = = toml").unwrap();
-    marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
-    assert_eq!(asked(), [Before::Other]);
-    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    match marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy) {
+        Err(InstallError::Failed(e)) => assert!(e.contains(".publishers.toml"), "{e}"),
+        other => panic!("installed without its record: {other:?}"),
+    }
+    assert_eq!(asked(), []);
+    assert!(!dir.exists());
     assert_eq!(std::fs::read_to_string(&record).unwrap(), "not = = toml");
     std::fs::write(&record, readable).unwrap();
-    // Uninstalling works even when the record can't be written.
+    // Nor is anything uninstalled without the record: the next plugin with
+    // its id could inherit what this one was given.
     marketplace::install_with_policy(PLUGIN_REPO, &forced, &take_back, &|_| {}, &FixturePolicy).unwrap();
     std::fs::remove_file(&record).unwrap();
     std::fs::create_dir(&record).unwrap();
-    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
+    assert!(marketplace::uninstall(PLUGIN_REPO).is_err());
+    assert!(dir.exists());
     std::fs::remove_dir(&record).unwrap();
+    assert_eq!(marketplace::uninstall(PLUGIN_REPO).as_deref(), Ok(PLUGIN_ID));
 
     // Offline mode: nothing reaches the network, cached or not.
     mandara_services::offline::set(true);
