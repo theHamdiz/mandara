@@ -1,0 +1,342 @@
+# The wiki's groups and pages, in reading order (`cargo xtask wiki`).
+#
+# Text always comes from the guides. A page takes named headings of a guide
+# (`sections`, level 2 or 3), or `rest`: its introduction and every heading no
+# other page takes. New headings therefore appear on their own; a renamed one
+# that a page asks for by name fails the command and its test.
+
+[[groups]]
+title = "Getting started"
+open = true
+
+[[groups.pages]]
+title = "Install"
+about = "The one-line install, updates, Arch packages and optional tools"
+parts = [{ file = "docs/install.md", rest = true }]
+
+[[groups.pages]]
+title = "First Steps"
+about = "Start Mandara, the everyday commands and the default shortcuts"
+parts = [{ file = "docs/usage.md", rest = true }]
+
+[[groups.pages]]
+title = "Supported Compositors"
+about = "What each compositor needs, one by one"
+parts = [{ file = "docs/install.md", sections = ["No compositor yet", "Compositors"] }]
+
+[[groups.pages]]
+title = "Moving to Mandara"
+about = "Coming from another setup, and the config doctor"
+parts = [{ file = "docs/install.md", sections = ["Coming from another setup", "Config doctor"] }]
+
+[[groups.pages]]
+title = "NixOS"
+about = "The flake, the binary cache, the NixOS module and Home Manager"
+parts = [{ file = "docs/install.md", sections = ["NixOS"] }]
+
+[[groups.pages]]
+title = "Immutable Systems"
+about = "Bazzite, Silverblue, Kinoite, Aurora, Aeon and others"
+parts = [{ file = "docs/install.md", sections = ["Immutable systems"] }]
+
+[[groups.pages]]
+title = "FreeBSD"
+about = "Install and what works"
+parts = [{ file = "docs/install.md", sections = ["FreeBSD"] }]
+
+[[groups.pages]]
+title = "FAQ"
+about = "Short answers to common questions"
+parts = [{ file = "docs/faq.md", rest = true }]
+
+[[groups.pages]]
+title = "Why Mandara"
+about = "What it does differently"
+parts = [{ file = "docs/why-mandara.md", rest = true }]
+
+[[groups]]
+title = "Your desktop"
+open = true
+
+[[groups.pages]]
+title = "Bar Styles"
+about = "Bar presets, side bars, the main menu and panels"
+parts = [{ file = "docs/desktop.md", rest = true }]
+
+[[groups.pages]]
+title = "Looks"
+about = "A whole desktop in one click, and Looks of your own"
+parts = [{ file = "docs/desktop.md", sections = ["Looks"] }]
+
+[[groups.pages]]
+title = "Desktop Widgets"
+about = "Clocks, monitors, visualizers and notes on the wallpaper"
+parts = [{ file = "docs/desktop.md", sections = ["Desktop widgets"] }]
+
+[[groups.pages]]
+title = "Dock and Launcher"
+about = "The dock, its stacks and the fuzzy launcher"
+parts = [{ file = "docs/dock-and-launcher.md", rest = true }]
+
+[[groups.pages]]
+title = "Sidebar and Notifications"
+about = "Sidebar tabs, to-do lists, notes and the notification center"
+parts = [{ file = "docs/sidebar-and-notifications.md", rest = true }]
+
+[[groups.pages]]
+title = "Wallpapers"
+about = "The picker, slideshow, video wallpapers and the generator"
+parts = [{ file = "docs/wallpapers.md", rest = true }]
+
+[[groups.pages]]
+title = "Motion"
+about = "Spring presets, transitions and reduced motion"
+parts = [{ file = "docs/motion.md", rest = true }]
+
+[[groups.pages]]
+title = "Color Science"
+about = "How a wallpaper becomes a palette"
+parts = [{ file = "docs/color-science.md", rest = true }]
+
+[[groups.pages]]
+title = "Lock and Login Screens"
+about = "Their designs and widgets"
+parts = [{ file = "docs/lock-and-login.md", rest = true }]
+
+[[groups.pages]]
+title = "Languages"
+about = "Language packs, right to left, fonts and dates"
+parts = [{ file = "docs/languages.md", rest = true }]
+
+[[groups.pages]]
+title = "More Features"
+about = "Screenshots, recording, calendar, night light, displays and more"
+parts = [{ file = "docs/more-features.md", rest = true }, { file = "docs/panel-images.md", rest = true, heading = "Panel images" }]
+
+[[groups]]
+title = "Mandara Studio"
+open = true
+
+[[groups.pages]]
+title = "Mandara Studio"
+about = "The settings app: a tour, navigation and links to a page"
+parts = [{ file = "docs/studio.md", rest = true }]
+
+[[groups.pages]]
+title = "Studio Pages"
+about = "Every page and what it holds"
+parts = [{ file = "docs/studio.md", sections = ["Pages"] }]
+
+[[groups.pages]]
+title = "Studio in Depth"
+about = "The designers, the stores and the editors in detail"
+parts = [{ file = "docs/studio.md", sections = ["In depth"] }]
+
+[[groups]]
+title = "Plugins"
+open = true
+
+[[groups.pages]]
+title = "Built in Plugins"
+about = "Every one, with what it does"
+parts = [{ file = "docs/plugins.md", rest = true }]
+
+[[groups.pages]]
+title = "Games"
+about = "2048, Sudoku, Minesweeper, puzzles and more"
+parts = [{ file = "docs/plugins.md", sections = ["Games"] }]
+
+[[groups.pages]]
+title = "Faith Plugins"
+about = "Jannah, Qur'an, Hadith and prayer times"
+parts = [{ file = "docs/plugins.md", sections = ["Jannah, Qur'an, Hadith and Prayer times"] }]
+
+[[groups.pages]]
+title = "Stash"
+about = "Floating shelves for files, text and pictures"
+parts = [{ file = "docs/plugins.md", sections = ["Stash: floating shelves"] }]
+
+[[groups.pages]]
+title = "Sound Plugins"
+about = "Equalizer, radio and sound themes"
+parts = [{ file = "docs/plugins.md", sections = ["Equalizer", "Radio", "Sound themes"] }]
+
+[[groups.pages]]
+title = "Connected Plugins"
+about = "Translator, Phone Connect, feeds, Reddit and Home Assistant"
+parts = [{ file = "docs/integrations.md", rest = true }]
+
+[[groups]]
+title = "System"
+
+[[groups.pages]]
+title = "Apps and Updates"
+about = "Install and remove apps, update the system and Mandara"
+parts = [{ file = "docs/apps-and-updates.md", rest = true }]
+
+[[groups.pages]]
+title = "App Themes"
+about = "Your desktop's colors in other apps"
+parts = [{ file = "docs/app-themes.md", rest = true }]
+
+[[groups.pages]]
+title = "App Permissions"
+about = "Flatpak grants, overrides and undo"
+parts = [{ file = "docs/app-permissions.md", rest = true }]
+
+[[groups.pages]]
+title = "Backups and Storage"
+about = "Encrypted backups, snapshots and reviewed cleanup"
+parts = [{ file = "docs/backups.md", rest = true }]
+
+[[groups.pages]]
+title = "Boot Look"
+about = "The boot menu and splash, with a way back"
+parts = [{ file = "docs/boot-look.md", rest = true }]
+
+[[groups.pages]]
+title = "Mandara Login"
+about = "Try, install, switch and remove the login screen"
+parts = [{ file = "docs/login-manager.md", rest = true }]
+
+[[groups.pages]]
+title = "Design the Login Screen"
+about = "Layout, widgets, backgrounds and every key"
+parts = [{ file = "docs/login-manager.md", sections = ["Design it in Mandara Studio", "Public widgets", "Configuration reference", "Video backgrounds", "Each person's own wallpaper", "Stills and the aurora", "Keyboard"] }]
+
+[[groups.pages]]
+title = "Login Troubleshooting"
+about = "When the login screen misbehaves"
+parts = [{ file = "docs/login-manager.md", sections = ["Troubleshooting"] }]
+
+[[groups.pages]]
+title = "Performance"
+about = "Memory, video memory and CPU, and how they're kept low"
+parts = [{ file = "docs/performance.md", rest = true }]
+
+[[groups]]
+title = "Configuration"
+
+[[groups.pages]]
+title = "Configuration"
+about = "How settings are stored, and every setting by Studio page"
+parts = [{ file = "docs/configuration.md", rest = true }]
+
+[[groups.pages]]
+title = "Bar and Menu Settings"
+about = "Bars, side bars, the main menu and the desktop menu"
+parts = [{ file = "docs/configuration.md", sections = ["Side bar", "Side bars ([side_bars])", "Main menu", "Desktop menu"] }]
+
+[[groups.pages]]
+title = "Look and Font Settings"
+about = "Looks, your own Looks and the font library"
+parts = [{ file = "docs/configuration.md", sections = ["Looks", "Font library"] }]
+
+[[groups.pages]]
+title = "Widget Settings"
+about = "Desktop widgets, cards and visualizers"
+parts = [{ file = "docs/configuration.md", sections = ["Desktop widgets", "Desktop cards and visualizers"] }]
+
+[[groups.pages]]
+title = "Wallpaper Settings"
+about = "Slideshow, video and generator"
+parts = [{ file = "docs/configuration.md", sections = ["Wallpaper slideshow", "Video wallpapers", "Wallpaper generator"] }]
+
+[[groups.pages]]
+title = "Launcher Settings"
+about = "Placement, looks, synonyms and files"
+parts = [{ file = "docs/configuration.md", sections = ["Launcher placement", "Launcher looks", "Launcher app synonyms", "Launcher files from skwird", "Launcher button artwork"] }]
+
+[[groups.pages]]
+title = "Plugin Settings"
+about = "The settings each plugin adds"
+parts = [{ file = "docs/configuration.md", sections = ["Extend — plugin settings", "Connected plugin settings", "Sidebar tabs", "To-do lists and notes storage"] }]
+
+[[groups.pages]]
+title = "Compositor Settings"
+about = "KWin, Aqueous, labwc, COSMIC, Jay and Pinnacle"
+parts = [{ file = "docs/configuration.md", sections = ["KWin integration", "Aqueous integration", "labwc and COSMIC integration", "Jay and Pinnacle integration"] }]
+
+[[groups]]
+title = "Commands and automation"
+
+[[groups.pages]]
+title = "Commands"
+about = "Every command, grouped by area"
+parts = [{ file = "docs/commands.md", rest = true }]
+
+[[groups.pages]]
+title = "Scripting and Automation"
+about = "Drive Mandara from scripts, hooks and agents"
+parts = [{ file = "docs/agent-ready.md", rest = true }]
+
+[[groups.pages]]
+title = "Commands in Plain Words"
+about = "Offline natural language control and its local models"
+parts = [{ file = "docs/command-agent.md", rest = true }]
+
+[[groups.pages]]
+title = "Local AI"
+about = "Chat with models on a server you run"
+parts = [{ file = "docs/local-ai.md", rest = true }]
+
+[[groups]]
+title = "Write a plugin"
+
+[[groups.pages]]
+title = "Write a Plugin"
+about = "Quick start, the parts of a plugin and a full walkthrough"
+parts = [{ file = "PLUGINS.md", rest = true, skip = ["Contents"] }]
+
+[[groups.pages]]
+title = "Plugin API"
+about = "The interface, views, desktop widgets and outlets"
+parts = [{ file = "PLUGINS.md", sections = ["The API (WIT)", "Views", "Desktop widgets", "Outlets in plugin.toml"] }]
+
+[[groups.pages]]
+title = "Plugin Capabilities"
+about = "What a plugin may ask for, and what each permission allows"
+parts = [{ file = "PLUGINS.md", sections = ["Capabilities", "Security model"] }]
+
+[[groups.pages]]
+title = "Plugin Design Standard"
+about = "Design, polish and resources"
+parts = [{ file = "PLUGINS.md", sections = ["Designing views", "Design and quality standard"] }]
+
+[[groups.pages]]
+title = "Publish a Plugin"
+about = "Where plugins live, the marketplace, checks and updates"
+parts = [{ file = "PLUGINS.md", sections = ["Where plugins live", "Publishing to the marketplace"] }]
+
+[[groups]]
+title = "Work on Mandara"
+
+[[groups.pages]]
+title = "Contributing"
+about = "How to send a change"
+parts = [{ file = "CONTRIBUTING.md", rest = true }]
+
+[[groups.pages]]
+title = "Building from Source"
+about = "Build commands, options and the build fingerprint"
+parts = [{ file = "docs/building.md", rest = true }]
+
+[[groups.pages]]
+title = "Repository Map"
+about = "Where things live and how they fit together"
+parts = [{ file = "AGENTS.md", sections = ["Repository map", "Architecture notes and gotchas"] }]
+
+[[groups.pages]]
+title = "How to Add Things"
+about = "A setting, a command, a plugin, a compositor or a translation"
+parts = [{ file = "AGENTS.md", sections = ["How to add things"] }]
+
+[[groups.pages]]
+title = "Development Tools"
+about = "The demo sandbox, checks and measurements"
+parts = [{ file = "docs/development.md", rest = true }]
+
+[[groups.pages]]
+title = "Releasing"
+about = "Versions, signed releases and the changelog"
+parts = [{ file = "docs/releasing.md", rest = true }]

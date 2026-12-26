@@ -3,8 +3,9 @@
 //!
 //! Keys: arrows move, 1–9 write (Shift or notes mode: pencil marks),
 //! Backspace / Delete / 0 erase, N toggles notes, H hints, Ctrl+Z / Ctrl+Y
-//! (or Ctrl+Shift+Z) undo and redo, Escape lets go of the keyboard on the
-//! desktop. Mouse and touch: tap a cell, then the pad. The board stays left
+//! (or Ctrl+Shift+Z) undo and redo, Ctrl+N shows the levels for a new game
+//! (arrows and Enter pick one, Escape or N puts them away), Escape lets go
+//! of the keyboard on the desktop. Mouse and touch: tap a cell, then the pad. The board stays left
 //! to right in every language; the rows around it follow the reading order.
 
 use std::time::{Duration, Instant};
@@ -18,6 +19,10 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_plugins::PanelCx;
 use mandara_theme::{Color, MandaraPalette};
 
+use super::super::attention::{self, Opening};
+use super::super::chrome::Look;
+use super::super::picker::{Choices, Choosing, Picker};
+use super::super::sidebar_card;
 use super::super::clock::format_ms;
 use super::grid::{Difficulty, bit, col, row};
 use super::model::Sudoku;
@@ -52,8 +57,12 @@ const TOOL_ICON: f32 = 17.0;
 const TOOL_LABEL: f32 = 10.0;
 const HEAD_TEXT: f32 = 13.0;
 const HEAD_ICON: f32 = 15.0;
+/// The plus stands alone on a small card, so it stays easy to see.
+const MIN_HEAD_ICON_PX: f32 = 12.0;
 const PAD_DIGIT: f32 = 19.0;
 const PAD_COUNT: f32 = 9.5;
+/// The digit and its count share a low key.
+const PAD_LINE: f32 = 1.15;
 const OVERLAY_TITLE: f32 = 22.0;
 const OVERLAY_TEXT: f32 = 12.5;
 const CHIP_H: f32 = 30.0;
@@ -68,7 +77,6 @@ const PEER_ALPHA: f32 = 0.1;
 const LINE_ALPHA: f32 = 0.1;
 const BOX_LINE_ALPHA: f32 = 0.6;
 const MUTED_ALPHA: f32 = 0.38;
-const OVERLAY_ALPHA: f32 = 0.94;
 const NOTES_ON_ALPHA: f32 = 0.2;
 /// The solved wave: how long it runs, how fast it spreads (cells / s) and
 /// how bright its crest is.
@@ -111,15 +119,41 @@ fn board_px(width: f32) -> f32 {
     cell_px(width) * 9.0 + 6.0 * THIN + 2.0 * THICK + 2.0 * BOARD_FRAME
 }
 
+/// The board in whole device px, so that every line of a kind is as wide as
+/// the next one at any width and scale.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Grid {
+    cell: f32,
+    thin: f32,
+    thick: f32,
+    frame: f32,
+}
+
+impl Grid {
+    /// At most `width` wide, its lines in proportion at width scale `u`.
+    fn new(width: f32, u: f32, scale: f32) -> Self {
+        let line = |v: f32| (v * u * scale).round().max(1.0);
+        let (thin, frame) = (line(THIN), line(BOARD_FRAME));
+        let thick = line(THICK).max(thin + 1.0);
+        let cell = ((width * scale - 6.0 * thin - 2.0 * thick - 2.0 * frame) / 9.0 + 1e-3).floor().max(1.0);
+        Self { cell: cell / scale, thin: thin / scale, thick: thick / scale, frame: frame / scale }
+    }
+
+    fn side(&self) -> f32 {
+        self.cell * 9.0 + 6.0 * self.thin + 2.0 * self.thick + 2.0 * self.frame
+    }
+}
+
 pub struct SudokuView {
     model: Entity<Sudoku>,
     focus: FocusHandle,
     surface: Surface,
-    opened: bool,
+    opened: Opening,
     /// The card's input region was set for this size.
     input: Option<(f32, f32)>,
     /// The new-game chooser is open.
     choosing: bool,
+    picker: Picker<Choice>,
     /// A pending keyboard loss on the desktop.
     settle: Option<gpui::Task<()>>,
     /// The sidebar card's laid-out width.
@@ -129,14 +163,62 @@ pub struct SudokuView {
     _subscriptions: Vec<gpui::Subscription>,
 }
 
+/// What a card over the board offers.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Level(Difficulty),
+    Keep,
+}
+
+impl Choosing for SudokuView {
+    type Choice = Choice;
+
+    fn picker(&self) -> &Picker<Choice> {
+        &self.picker
+    }
+
+    fn choices(&self, cx: &App) -> Option<Choices<Choice>> {
+        let m = self.model.read(cx);
+        let g = m.game.as_ref().filter(|_| m.generating.is_none())?;
+        let solved = g.won && celebrating(m, Instant::now()).is_none();
+        (solved || self.choosing && !g.won).then(|| Choices {
+            all: Difficulty::ALL.into_iter().map(Choice::Level).chain((!g.won).then_some(Choice::Keep)).collect(),
+            main: Some(Choice::Level(m.settings.difficulty)),
+        })
+    }
+
+    fn take(&mut self, choice: Choice, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose(false, cx);
+        if let Choice::Level(level) = choice {
+            self.model.update(cx, |m, cx| m.new_game(level, None, cx));
+        }
+    }
+}
+
+/// How long the solved wave has been running, while it does.
+fn celebrating(m: &Sudoku, now: Instant) -> Option<Duration> {
+    m.solved_at.map(|t| now.saturating_duration_since(t)).filter(|e| *e < CELEBRATE && !mandara_core::spring::motion_profile().reduce)
+}
+
 impl SudokuView {
     pub fn new(model: Entity<Sudoku>, surface: Surface, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut subscriptions = Vec::with_capacity(4);
         subscriptions.push(crate::games::join_sudoku(cx));
         subscriptions.push(cx.observe(&model, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()));
-        if matches!(surface, Surface::Desktop { .. }) {
+        if matches!(surface, Surface::Panel(_)) {
+            subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut Self, _, cx| {
+                if this.opened.followed(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
+                    this.choosing = false;
+                    this.picker.reset();
+                }
+            }));
+        }
+        if !matches!(surface, Surface::Panel(_)) {
+            // The card's own look (and, on the desktop, its size).
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
+        }
+        if matches!(surface, Surface::Desktop { .. }) {
             // The clock runs while the widget has the keyboard.
             // Some compositors take the keyboard away and give it back
             // around a click, so a loss counts once it lasts.
@@ -150,14 +232,15 @@ impl SudokuView {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.settle = None;
                         if !window.is_window_active() {
-                            this.model.update(cx, |m, cx| m.desktop_left(cx));
+                            let view = cx.entity_id();
+                            this.model.update(cx, |m, cx| attention::left(m, view, cx));
                         }
                     });
                 }));
             });
             subscriptions.push(activation);
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, choosing: false, settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn desktop(&self) -> Option<&str> {
@@ -167,16 +250,25 @@ impl SudokuView {
         }
     }
 
-    /// Played by clicks and keys rather than shown while open (the desktop
-    /// widget and the sidebar card): play there keeps the clock going.
-    fn card_like(&self) -> bool {
-        !matches!(self.surface, Surface::Panel(_))
+    /// A key or a click: where the game is always in sight (the desktop
+    /// widget and the sidebar card), play keeps the clock going.
+    fn touched(&self, cx: &mut Context<Self>) {
+        if !matches!(self.surface, Surface::Panel(_)) {
+            let view = cx.entity_id();
+            self.model.update(cx, |m, cx| attention::touched(m, view, cx));
+        }
+    }
+
+    /// Whether the board is there to be played on: dealt, not solved, and
+    /// not under the levels for a new game.
+    fn playing(&self, m: &Sudoku) -> bool {
+        !self.choosing && m.playing()
     }
 
     /// Scale and style: the panel at reference size, a widget from its options.
     fn geometry(&self, cx: &App) -> (f32, GameStyle) {
         if matches!(self.surface, Surface::Sidebar) {
-            return (self.measured.get().max(1.0) / REF_W, GameStyle::Solid);
+            return (self.measured.get().max(1.0) / REF_W, sidebar_card::style(crate::state::config(cx).read(cx).get(), crate::plugins::sudoku::ID));
         }
         let Some(widget) = self.desktop() else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
@@ -186,16 +278,45 @@ impl SudokuView {
         })
     }
 
+    /// Opens the levels for a new game, or puts them away.
+    fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
+        self.choosing = choosing;
+        self.picker.reset();
+        cx.notify();
+    }
+
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = &k.modifiers;
-        if self.card_like() && k.key != "escape" {
-            self.model.update(cx, |s, cx| s.desktop_input(cx));
+        if k.key != "escape" {
+            self.touched(cx);
+        }
+        if self.choice_key(e, window, cx) {
+            return;
         }
         // GPUI clears the keystroke's Shift for digits and symbols; the
         // window's own modifiers say whether Shift is really down.
         let action = key_action(&k.key, m.control || m.platform, m.shift, m.shift || window.modifiers().shift);
+        let there = self.model.read(cx).playing();
+        match action {
+            KeyAction::New if there => {
+                self.choose(!self.choosing, cx);
+                self.ring_at_start(cx);
+                cx.stop_propagation();
+                return;
+            }
+            KeyAction::Notes | KeyAction::Release if there && self.choosing => {
+                self.choose(false, cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ => {}
+        }
         let handled = action != KeyAction::Ignore && action != KeyAction::Release;
+        if handled && !self.playing(self.model.read(cx)) {
+            cx.stop_propagation();
+            return;
+        }
         self.model.update(cx, |s, cx| match action {
             KeyAction::Move(dx, dy) => s.step(dx, dy, cx),
             KeyAction::Digit(d, note) => {
@@ -214,14 +335,15 @@ impl SudokuView {
             KeyAction::Redo => {
                 s.redo(cx);
             }
-            KeyAction::Release | KeyAction::Ignore => {}
+            KeyAction::New | KeyAction::Release | KeyAction::Ignore => {}
         });
         if handled {
             cx.stop_propagation();
         } else if action == KeyAction::Release && self.desktop().is_some() {
             // Let go of the keyboard (the panel's Escape closes the panel).
             window.blur(cx);
-            self.model.update(cx, |s, cx| s.desktop_left(cx));
+            let view = cx.entity_id();
+            self.model.update(cx, |m, cx| attention::left(m, view, cx));
             cx.stop_propagation();
         }
     }
@@ -238,6 +360,8 @@ pub enum KeyAction {
     Hint,
     Undo,
     Redo,
+    /// The levels for a new game.
+    New,
     /// Escape: the desktop widget lets go of the keyboard.
     Release,
     Ignore,
@@ -252,6 +376,7 @@ pub fn key_action(key: &str, command: bool, shift: bool, shift_held: bool) -> Ke
             "z" if shift => KeyAction::Redo,
             "z" => KeyAction::Undo,
             "y" => KeyAction::Redo,
+            "n" => KeyAction::New,
             _ => KeyAction::Ignore,
         };
     }
@@ -303,13 +428,8 @@ impl Render for SudokuView {
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
             // Take the keyboard as the panel opens.
-            if p.progress() > 0.0 {
-                if !self.opened {
-                    self.opened = true;
-                    self.focus.focus(window, cx);
-                }
-            } else {
-                self.opened = false;
+            if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
+                self.focus.focus(window, cx);
             }
         } else if self.desktop().is_some() {
             crate::cards::now_playing::card_input(&mut self.input, w, h, window);
@@ -319,19 +439,18 @@ impl Render for SudokuView {
         // Timers first (they need the app mutably), then the read-only build.
         let (tick, celebrating) = {
             let m = self.model.read(cx);
-            let celebrating = m.solved_at.map(|t| now.saturating_duration_since(t)).filter(|e| *e < CELEBRATE && !mandara_core::spring::motion_profile().reduce);
+            let celebrating = celebrating(m, now);
             let tick = (m.clock.running() && m.settings.timer && m.generating.is_none()).then(|| TICK - Duration::from_millis(m.clock.elapsed_ms(now) % 1000));
             (tick, celebrating)
         };
         if let Some(delay) = tick {
             crate::plugins::panel_fx::redraw_in(delay, window, cx);
-            if self.card_like() {
-                self.model.update(cx, |m, cx| m.desktop_tick(cx));
-            }
         }
         if celebrating.is_some() {
             window.request_animation_frame();
         }
+        self.forget_choice(cx);
+        let scale = window.scale_factor();
         let cx = &*cx;
         let model = self.model.read(cx);
         let accent = model.settings.accent.color(&palette);
@@ -339,28 +458,23 @@ impl Render for SudokuView {
         let content: AnyElement = match (&model.game, model.generating) {
             (_, Some(d)) => centered(tf("Dealing a {level} puzzle…", &[("level", &difficulty_name(d))]), s(OVERLAY_TEXT), &palette),
             (None, None) => centered(t("Loading…").to_string(), s(OVERLAY_TEXT), &palette),
-            (Some(g), None) => self.game_body(model, g, accent, &palette, u, celebrating, cx),
+            (Some(g), None) => self.game_body(model, g, accent, &palette, (u, scale), celebrating, cx),
         };
-        let plate = match (style, &self.surface) {
-            (_, Surface::Panel(_)) => div(),
-            (_, Surface::Sidebar) => div().rounded(px(crate::style::card_radius())).bg(palette.surface_container.hsla()),
-            (GameStyle::Glass, _) => crate::cards::now_playing::glass(&palette, crate::style::card_radius() * u, 1.0),
-            (GameStyle::Solid, _) => div().rounded(px(crate::style::card_radius() * u)).bg(palette.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(&palette, 1.0)),
-            (GameStyle::Minimal, _) => div(),
-        };
+        let look = Look { p: &palette, accent, u };
+        let plate = sidebar_card::plate(&self.surface, style, &palette, u);
+        let foot = sidebar_card::has_foot(&self.surface, crate::plugins::sudoku::ID, cx).then(|| sidebar_card::foot(crate::plugins::sudoku::ID, f32::MAX, look));
+        let h = h + if foot.is_some() { sidebar_card::FOOT_H + s(GAP) } else { 0.0 };
         let root = div()
             .id("sudoku")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 this.focus.focus(window, cx);
-                if this.card_like() {
-                    this.model.update(cx, |m, cx| m.desktop_input(cx));
-                }
+                this.touched(cx);
             }))
             .font_family(fonts.ui.clone())
             .text_color(palette.on_surface.hsla())
-            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).flex().flex_col().gap(px(s(GAP))).child(content));
+            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).flex().flex_col().gap(px(s(GAP))).child(content).children(foot));
         match self.surface {
             Surface::Panel(_) => root.size_full(),
             Surface::Desktop { .. } => root.size_full().p(px(crate::cards::SHADOW_PAD_PX)),
@@ -374,13 +488,24 @@ fn centered(text: String, size: f32, p: &MandaraPalette) -> AnyElement {
 }
 
 impl SudokuView {
-    fn game_body(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, u: f32, celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
+    fn game_body(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, (u, scale): (f32, f32), celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
         let now = Instant::now();
         let set = model.settings;
-        // Header: level, mistakes, clock, new game.
-        let mut head = div().h(px(s(HEADER_H))).row().items_center().gap(px(s(GAP))).text_size(px(s(HEAD_TEXT)));
-        head = head.child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(difficulty_name(g.difficulty)));
+        let look = Look { p, accent, u };
+        // Header: the game and its level, mistakes, clock, new game.
+        let mut head = div().h(px(s(HEADER_H))).row().items_center().gap(px(s(GAP))).text_size(look.small(HEAD_TEXT));
+        // The level is what a narrow card has no room for.
+        head = head.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .row()
+                .items_center()
+                .gap(px(s(NEW_PAD_X)))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(t("Sudoku")))
+                .child(div().min_w(px(0.0)).truncate().text_color(look.quiet_on(p.surface_container).hsla()).child(difficulty_name(g.difficulty))),
+        );
         if set.mistakes {
             head = head.child(
                 div()
@@ -413,20 +538,19 @@ impl SudokuView {
                 .cursor_pointer()
                 .bg(p.surface_container_high.hsla())
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .child(icon("plus", s(HEAD_ICON), accent))
-                .child(t("New"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.choosing = !this.choosing;
-                    cx.notify();
-                })),
+                .child(icon("plus", s(HEAD_ICON).max(MIN_HEAD_ICON_PX), accent))
+                // A small card keeps its room for the level.
+                .when(u >= 1.0, |el| el.child(t("New")))
+                .on_click(cx.listener(|this, _, _, cx| this.choose(!this.choosing, cx))),
         );
-        let board_w = s(board_px(REF_W - 2.0 * PAD));
-        let board = self.board(model, g, accent, p, u, celebrating, cx);
+        let grid = Grid::new(s(REF_W - 2.0 * PAD), u, scale);
+        let board_w = grid.side();
+        let board_h = s(board_px(REF_W - 2.0 * PAD));
         let overlay = if g.won && celebrating.is_none() {
             let best = model.stats[g.difficulty.index()].best_ms;
             let lines = [
                 tf("Solved in {time}", &[("time", &format_ms(g.elapsed_ms.max(model.clock.elapsed_ms(now))))]),
-                if best > 0 { tf("Best {time}", &[("time", &format_ms(best))]) } else { String::new() },
+                if best > 0 { tf("Best: {time}", &[("time", &format_ms(best))]) } else { String::new() },
             ];
             Some(self.chooser(t("Solved!").to_string(), lines, accent, p, u, false, cx))
         } else if self.choosing {
@@ -434,21 +558,25 @@ impl SudokuView {
         } else {
             None
         };
-        let board = div().relative().w(px(board_w)).h(px(board_w)).child(board).when_some(overlay, |el, o| el.child(o));
+        // The card is opaque: the board under it isn't drawn.
+        let board = overlay.unwrap_or_else(|| self.board(model, g, accent, p, (u, grid), celebrating, cx));
+        let board = div().relative().w(px(board_w)).h(px(board_w)).child(board);
         div()
+            // A press that began on another puzzle doesn't end on this one.
+            .id(("sudoku-game", model.dealt() as usize))
             .flex()
             .flex_col()
             .gap(px(s(GAP)))
             .child(head)
-            .child(div().flex().justify_center().child(board))
-            .child(self.pad(g, accent, p, u, cx))
+            .child(div().h(px(board_h)).flex().items_center().justify_center().child(board))
+            .child(self.pad(model, g, accent, p, u, cx))
             .child(self.tools(model, g, accent, p, u, cx))
             .into_any_element()
     }
 
-    fn board(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, u: f32, celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
+    fn board(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, (u, grid): (f32, Grid), celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
-        let cell = s(cell_px(REF_W - 2.0 * PAD));
+        let cell = grid.cell;
         let m = marks(model, g);
         let set = model.settings;
         let origin = m.selected.unwrap_or(40);
@@ -507,30 +635,31 @@ impl SudokuView {
         // Three bands of three boxes of three rows of three cells: the
         // board's colour shows between boxes, a fainter one between cells.
         let boxes = |band: usize| {
-            div().ltr_row().gap(px(s(THICK))).children((0..3).map(move |b| {
+            div().ltr_row().gap(px(grid.thick)).children((0..3).map(move |b| {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(s(THIN)))
+                    .gap(px(grid.thin))
                     .rounded(px(s(CELL_RADIUS)))
                     .bg(p.on_surface.with_alpha(LINE_ALPHA).hsla())
-                    .children((0..3).map(move |r| div().ltr_row().gap(px(s(THIN))).children((0..3).map(move |c| cell_el((band * 3 + r) * 9 + b * 3 + c)))))
+                    .children((0..3).map(move |r| div().ltr_row().gap(px(grid.thin)).children((0..3).map(move |c| cell_el((band * 3 + r) * 9 + b * 3 + c)))))
             }))
         };
         div()
             .flex()
             .flex_col()
-            .gap(px(s(THICK)))
-            .p(px(s(BOARD_FRAME)))
+            .gap(px(grid.thick))
+            .p(px(grid.frame))
             .rounded(px(s(BOARD_RADIUS)))
             .bg(p.on_surface.with_alpha(BOX_LINE_ALPHA).hsla())
             .children((0..3).map(boxes))
             .into_any_element()
     }
 
-    fn pad(&self, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
+    fn pad(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
-        let notes_mode = self.model.read(cx).notes_mode;
+        let look = Look { p, accent, u };
+        let (notes_mode, playing) = (model.notes_mode, self.playing(model));
         div()
             .h(px(s(PAD_ROW_H)))
             .ltr_row()
@@ -548,15 +677,15 @@ impl SudokuView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
-                    .hover(|st| st.opacity(HOVER_OPACITY))
-                    .when(done, |el| el.opacity(MUTED_ALPHA))
-                    .child(div().text_size(px(s(PAD_DIGIT))).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).font_features(tabular_nums()).child(SharedString::from(DIGITS[usize::from(d) - 1])))
-                    .child(div().text_size(px(s(PAD_COUNT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(SharedString::from(left.to_string())))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.focus.focus(window, cx);
-                        this.model.update(cx, |m, cx| m.digit(d, false, cx));
-                    }))
+                    .when(playing, |el| {
+                        el.cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)).on_click(cx.listener(move |this, _, window, cx| {
+                            this.focus.focus(window, cx);
+                            this.model.update(cx, |m, cx| m.digit(d, false, cx));
+                        }))
+                    })
+                    .when(done || !playing, |el| el.opacity(MUTED_ALPHA))
+                    .child(div().line_height(gpui::relative(PAD_LINE)).text_size(px(s(PAD_DIGIT))).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).font_features(tabular_nums()).child(SharedString::from(DIGITS[usize::from(d) - 1])))
+                    .child(div().line_height(gpui::relative(PAD_LINE)).text_size(look.small(PAD_COUNT)).text_color(look.quiet_on(p.surface_container_high).hsla()).font_features(tabular_nums()).child(SharedString::from(left.to_string())))
             }))
             .into_any_element()
     }
@@ -564,30 +693,30 @@ impl SudokuView {
     fn tools(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
         type Act = fn(&mut Sudoku, &mut Context<Sudoku>) -> bool;
+        let playing = self.playing(model);
         let hint: Option<(usize, &'static str, SharedString, bool, Act)> = model.settings.hints.then(|| {
             let label: SharedString = if g.hints > 0 { tf("Hint ({count})", &[("count", &g.hints)]).into() } else { t("Hint").into() };
-            (TOOL_HINT, "lightbulb", label, !g.won, (|m, cx| m.hint(cx)) as Act)
+            (TOOL_HINT, "lightbulb", label, playing, (|m, cx| m.hint(cx)) as Act)
         });
         let tools: [Option<(usize, &'static str, SharedString, bool, Act)>; 5] = [
-            Some((TOOL_UNDO, "undo", t("Undo").into(), !g.undo.is_empty() && !g.won, |m, cx| m.undo(cx))),
-            Some((TOOL_REDO, "redo", t("Redo").into(), !g.redo.is_empty() && !g.won, |m, cx| m.redo(cx))),
-            Some((TOOL_ERASE, "eraser", t("Erase").into(), !g.won, |m, cx| m.erase(cx))),
-            Some((TOOL_NOTES, "pencil", t("Notes").into(), !g.won, |m, cx| {
+            Some((TOOL_UNDO, "undo", t("Undo").into(), !g.undo.is_empty() && playing, |m, cx| m.undo(cx))),
+            Some((TOOL_REDO, "redo", t("Redo").into(), !g.redo.is_empty() && playing, |m, cx| m.redo(cx))),
+            Some((TOOL_ERASE, "eraser", t("Erase").into(), playing, |m, cx| m.erase(cx))),
+            Some((TOOL_NOTES, "pencil", t("Notes").into(), playing, |m, cx| {
                 m.toggle_notes_mode(cx);
                 true
             })),
             hint,
         ];
         let notes_on = model.notes_mode;
+        let look = Look { p, accent, u };
         div()
             .h(px(s(TOOLS_H)))
             .row()
             .gap(px(s(PAD_GAP)))
             .children(tools.into_iter().flatten().map(|(id, glyph, label, enabled, act)| {
                 let on = id == TOOL_NOTES && notes_on;
-                div()
-                    .id(("sudoku-tool", id))
-                    .flex_1()
+                look.share(div().id(("sudoku-tool", id)))
                     .h_full()
                     .rounded(px(s(BUTTON_RADIUS)))
                     .when(on, |el| el.bg(accent.with_alpha(NOTES_ON_ALPHA).hsla()))
@@ -595,15 +724,15 @@ impl SudokuView {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
-                    .hover(|st| st.bg(p.on_surface.with_alpha(crate::kit::alpha::HOVER).hsla()))
-                    .when(!enabled, |el| el.opacity(MUTED_ALPHA))
+                    .when(enabled, |el| {
+                        el.cursor_pointer().hover(|st| st.bg(p.on_surface.with_alpha(crate::kit::alpha::HOVER).hsla())).on_click(cx.listener(move |this, _, window, cx| {
+                            this.focus.focus(window, cx);
+                            this.model.update(cx, act);
+                        }))
+                    })
+                    .when(!enabled, |el| el.opacity(super::super::chrome::OFF_OPACITY))
                     .child(icon(glyph, s(TOOL_ICON), if on { accent } else { p.on_surface_variant }))
-                    .child(div().text_size(px(s(TOOL_LABEL))).text_color(p.on_surface_variant.hsla()).child(label))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.focus.focus(window, cx);
-                        this.model.update(cx, act);
-                    }))
+                    .child(div().max_w_full().truncate().text_size(look.small(TOOL_LABEL)).text_color(look.quiet_on(p.surface_container).hsla()).child(label))
             }))
             .into_any_element()
     }
@@ -611,10 +740,11 @@ impl SudokuView {
     /// A card over the board: the solved message, or the new-game levels.
     fn chooser(&self, title: String, lines: [String; 2], accent: Color, p: &MandaraPalette, u: f32, cancel: bool, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let current = self.model.read(cx).settings.difficulty;
         let chips = div().row().flex_wrap().justify_center().gap(px(s(CHIP_GAP))).children(Difficulty::ALL.into_iter().map(|d| {
             let main = d == current;
-            div()
+            let chip = div()
                 .id(("sudoku-level", d.index()))
                 .h(px(s(CHIP_H)))
                 .px(px(s(CHIP_PAD_X)))
@@ -622,22 +752,18 @@ impl SudokuView {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(s(OVERLAY_TEXT)))
+                .text_size(look.small(OVERLAY_TEXT))
                 .bg(if main { accent.hsla() } else { p.surface_container_high.hsla() })
                 .text_color(if main { accent.best_on(p.on_primary, p.on_surface).hsla() } else { p.on_surface.hsla() })
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .child(difficulty_name(d))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.choosing = false;
-                    this.focus.focus(window, cx);
-                    this.model.update(cx, |m, cx| m.new_game(d, None, cx));
-                }))
+                .child(difficulty_name(d));
+            self.offer(chip, Choice::Level(d), look, cx)
         }));
         div()
             .absolute()
             .inset_0()
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .bg(p.surface_container.hsla())
             .flex()
             .flex_col()
             .items_center()
@@ -645,21 +771,11 @@ impl SudokuView {
             .gap(px(s(GAP)))
             .p(px(s(PAD)))
             .child(div().text_size(px(s(OVERLAY_TITLE))).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(title))
-            .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| div().text_size(px(s(OVERLAY_TEXT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(l)))
+            .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| div().text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(l)))
             .child(chips)
             .when(cancel, |el| {
-                el.child(
-                    div()
-                        .id("sudoku-cancel")
-                        .text_size(px(s(OVERLAY_TEXT)))
-                        .text_color(p.on_surface_variant.hsla())
-                        .cursor_pointer()
-                        .child(t("Keep playing"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.choosing = false;
-                            cx.notify();
-                        })),
-                )
+                let keep = div().id("sudoku-cancel").text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).cursor_pointer().child(t("Keep playing"));
+                el.child(self.offer_words(keep, Choice::Keep, look, cx))
             })
             .into_any_element()
     }
@@ -704,13 +820,139 @@ fn notes(mask: u16, selected: u8, cell: f32, accent: Color, p: &MandaraPalette) 
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::testing::{Shown, in_shell};
+    use super::super::grid::CELLS;
     use super::*;
+
+    /// While another level is chosen, and while the next puzzle is worked
+    /// out, no key, digit or tool changes the board there still is.
+    #[test]
+    fn a_board_that_makes_way_is_not_played_on() {
+        in_shell(async |cx| {
+            let model = cx.update(Sudoku::create);
+            while model.read_with(&cx, |m, _| m.game.is_none() || m.generating.is_some()) {
+                cx.background_executor().timer(std::time::Duration::from_millis(5)).await;
+            }
+            let mut card = Shown::new(&cx, |window, cx| SudokuView::new(model.clone(), Surface::Sidebar, window, cx));
+            let empty = model.update(&mut cx.clone(), |m, cx| {
+                let g = m.game.as_ref().unwrap();
+                let empty = (0..CELLS).find(|c| g.values[*c] == 0).unwrap();
+                m.select(empty, cx);
+                empty
+            });
+            let state = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| (m.game.as_ref().map(|g| (g.values, g.notes, g.hints)), m.notes_mode));
+            let dealt = state(&cx);
+            // What lies under the board: the digits and the tools.
+            let (w, _) = Shown::<SudokuView>::SIZE;
+            let u = w / REF_W;
+            let below = (PAD + HEADER_H + GAP + board_px(REF_W - 2.0 * PAD)) * u + 2.0..size(u).1 - 4.0;
+            let play = |card: &mut Shown<SudokuView>, choosing: bool| {
+                for key in ["5", "n", "h", "backspace"] {
+                    card.view(|v, _| v.choosing = choosing);
+                    card.key(key);
+                }
+                card.click_all_over(below.clone(), |v, _| v.choosing = choosing);
+            };
+            play(&mut card, true);
+            assert!(state(&cx) == dealt, "the levels lie over it");
+            model.update(&mut cx.clone(), |m, _| m.generating = Some(m.settings.difficulty));
+            play(&mut card, false);
+            assert!(state(&cx) == dealt, "the next one is on its way");
+            model.update(&mut cx.clone(), |m, _| m.generating = None);
+            card.key("5");
+            assert_eq!(model.read_with(&cx, |m, _| m.game.as_ref().unwrap().values[empty]), 5);
+            let hints = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().unwrap().hints);
+            let before = hints(&cx);
+            play(&mut card, false);
+            assert!(hints(&cx) > before + 1, "by the key and by the tool");
+        });
+    }
+
+    async fn dealt(cx: &gpui::AsyncApp) -> (Entity<Sudoku>, Shown<SudokuView>) {
+        let model = cx.update(Sudoku::create);
+        there(&model, cx).await;
+        let card = Shown::new(cx, |window, cx| SudokuView::new(model.clone(), Surface::Sidebar, window, cx));
+        (model, card)
+    }
+
+    async fn there(model: &Entity<Sudoku>, cx: &gpui::AsyncApp) {
+        while model.read_with(cx, |m, _| m.game.is_none() || m.generating.is_some()) {
+            cx.background_executor().timer(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    #[test]
+    fn a_level_is_picked_with_the_keyboard() {
+        in_shell(async |cx| {
+            let (model, mut card) = dealt(&cx).await;
+            let at = |card: &mut Shown<SudokuView>| card.view(|v, _| (v.choosing, v.picker.at()));
+            let game = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| (m.dealt(), m.notes_mode, m.selected));
+            let level = model.read_with(&cx, |m, _| m.settings.difficulty);
+            let next = Difficulty::ALL[(level.index() + 1) % 4];
+            let before = game(&cx);
+            for close in ["escape", "n", "ctrl-n"] {
+                card.key("ctrl-n");
+                assert_eq!(at(&mut card), (true, Some(Choice::Level(level))));
+                card.key("right");
+                assert_eq!(at(&mut card), (true, Some(Choice::Level(next))));
+                card.key(close);
+                assert_eq!((game(&cx), at(&mut card)), (before, (false, None)), "{close}");
+            }
+            card.key("ctrl-n");
+            card.key("tab");
+            card.key("enter");
+            there(&model, &cx).await;
+            assert_eq!(model.read_with(&cx, |m, _| m.game.as_ref().unwrap().difficulty), next);
+            assert_eq!(at(&mut card), (false, None));
+            // Solved, the levels are there by themselves.
+            model.update(&mut cx.clone(), |m, cx| {
+                m.game.as_mut().unwrap().won = true;
+                cx.notify();
+            });
+            card.key("enter");
+            there(&model, &cx).await;
+            assert!(model.read_with(&cx, |m, _| m.game.as_ref().is_some_and(|g| !g.won && g.difficulty == level)));
+        });
+    }
+
+    /// A command deals another puzzle while the button is down on a digit.
+    #[test]
+    fn a_press_ends_with_its_puzzle() {
+        in_shell(async |cx| {
+            let (model, mut card) = dealt(&cx).await;
+            let (w, _) = Shown::<SudokuView>::SIZE;
+            let u = w / REF_W;
+            let five = gpui::point(px(w / 2.0), px((PAD + HEADER_H + GAP + board_px(REF_W - 2.0 * PAD) + GAP + PAD_ROW_H / 2.0) * u));
+            let digits = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().unwrap().values.iter().filter(|v| **v != 0).count());
+            card.press(five);
+            model.update(&mut cx.clone(), |m, cx| m.new_game(Difficulty::Easy, Some(3), cx));
+            // No frame in between shows that it is dealt.
+            there(&model, &cx).await;
+            let givens = digits(&cx);
+            card.lift(five);
+            assert_eq!(digits(&cx), givens);
+            card.click(five);
+            assert_eq!(digits(&cx), givens + 1, "it is the digit's button");
+        });
+    }
 
     #[test]
     fn the_board_fits_its_width_at_every_scale() {
         let inner = REF_W - 2.0 * PAD;
         assert!(board_px(inner) <= inner);
         assert!(board_px(inner) > inner - 9.0);
+        // No line goes missing between two pixels, however narrow the card.
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for width in 240..=460 {
+                let u = width as f32 / REF_W;
+                let g = Grid::new(inner * u, u, scale);
+                for v in [g.cell, g.thin, g.thick, g.frame] {
+                    let dev = v * scale;
+                    assert!(dev > 0.99 && (dev - dev.round()).abs() < 1e-3, "{g:?} at {width}, scale {scale}");
+                }
+                assert!(g.thick > g.thin && g.side() <= inner * u + 0.02 && g.side() > inner * u - 10.0 / scale, "{g:?} at {width}, scale {scale}");
+            }
+        }
         let (w, h) = size(1.5);
         assert_eq!(w, REF_W * 1.5);
         assert!(h > w, "taller than wide: the pad and tools sit under the board");
@@ -735,6 +977,7 @@ mod tests {
         assert_eq!(key_action("z", true, false, false), KeyAction::Undo);
         assert_eq!(key_action("z", true, true, true), KeyAction::Redo);
         assert_eq!(key_action("y", true, false, false), KeyAction::Redo);
+        assert_eq!(key_action("n", true, false, false), KeyAction::New);
         assert_eq!(key_action("7", true, false, false), KeyAction::Ignore, "Ctrl+digit is the compositor's");
         assert_eq!(key_action("escape", false, false, false), KeyAction::Release);
         assert_eq!(key_action("q", false, false, false), KeyAction::Ignore);

@@ -125,8 +125,9 @@ impl HStrip {
             .id(id)
             .row()
             .when(range > 0.0, |el| el.justify_end())
-            // GPUI turns a vertical wheel sideways too, the left-to-right way.
-            .when(rtl, |el| el.restrict_scroll_to_axis())
+            // GPUI turns a vertical wheel sideways too: with ours below, a
+            // step would count twice, or cancel out right to left.
+            .restrict_scroll_to_axis()
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(move |e, window, cx| {
@@ -221,6 +222,7 @@ mod tests {
     struct Strip {
         strip: HStrip,
         chips: usize,
+        width: f32,
         /// Where the first chip was drawn.
         first: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     }
@@ -233,7 +235,7 @@ mod tests {
                 let mark = canvas(move |bounds, _, _| if i == 0 { first.set(bounds) }, |_, _, _, _| {}).size_full();
                 div().flex_none().w(px(CHIP)).h_full().child(mark)
             });
-            div().w(px(WIDTH)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().children(chips))
+            div().w(px(self.width)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().children(chips))
         }
     }
 
@@ -244,7 +246,7 @@ mod tests {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             crate::test_app::run(&[|cx| {
                 let window: WindowHandle<Strip> = cx
-                    .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: 1, first: Default::default() }))
+                    .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: 1, width: WIDTH, first: Default::default() }))
                     .expect("a window");
                 // Draws once: whether another frame is asked for, and where
                 // the first chip ends.
@@ -268,6 +270,103 @@ mod tests {
                 assert!(draw(2).0, "filtered: they fit");
                 assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
                 assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
+                draw(5);
+                assert_eq!(draw(5), (false, WIDTH), "too many again");
+                draw(3);
+                assert_eq!(draw(3), (false, WIDTH), "fewer, still too many: the first chip stays in place");
+            }]);
+        });
+    }
+
+    /// Turning the wheel down goes on towards the last chip, by as much as
+    /// the wheel says: at the left in Arabic, at the right in English.
+    #[test]
+    fn the_wheel_moves_a_strip_once_in_either_direction() {
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            mandara_i18n::with_language(Some(lang), || {
+                crate::test_app::run(&[|cx| {
+                    let strip = HStrip::new();
+                    let shown = strip.clone();
+                    let window: WindowHandle<Strip> = cx
+                        .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, width: WIDTH, first: Default::default() }))
+                        .expect("a window");
+                    let mut wheel = |down: f32| {
+                        cx.update_window(window.into(), |view, window, cx| {
+                            window.resize(size(px(WIDTH), px(CHIP)));
+                            for _ in 0..2 {
+                                cx.notify(view.entity_id());
+                                window.draw(cx).clear(cx);
+                            }
+                            let event = ScrollEvent { position: point(px(WIDTH / 2.0), px(CHIP / 2.0)), delta: ScrollDelta::Pixels(point(px(0.0), px(-down))), ..Default::default() };
+                            window.dispatch_event(PlatformInput::Scroll(event), cx);
+                        })
+                        .expect("the window");
+                        f32::from(strip.scroll.offset().x)
+                    };
+                    let moved = [wheel(CHIP), wheel(5.0 * CHIP), wheel(-CHIP)];
+                    let end = WIDTH - 5.0 * CHIP;
+                    assert_eq!(moved, if crate::bidi::rtl() { [end + CHIP, 0.0, -CHIP] } else { [-CHIP, end, end + CHIP] }, "on by one chip, to the last one, back by one");
+                }]);
+            });
+        }
+    }
+
+    /// A strip left at `offset` when its range was `seen`.
+    fn left(offset: f32, seen: f32) -> HStrip {
+        let strip = HStrip::new();
+        strip.rtl_range.set(seen);
+        strip.rtl_gone.set(seen + offset);
+        strip.scroll.set_offset(point(px(offset), px(0.0)));
+        strip
+    }
+
+    /// The layout cuts the offset to a smaller range before the strip sees
+    /// it; a scroll sets it too, and may come as the range changes.
+    #[test]
+    fn a_cut_offset_is_told_from_a_scroll() {
+        let now = |offset: f32, seen: f32, x: f32, max: f32| {
+            let strip = left(offset, seen);
+            strip.scroll.set_offset(point(px(x), px(0.0)));
+            strip.left_at(max)
+        };
+        assert_eq!(now(-200.0, 200.0, -40.0, 40.0), -200.0, "cut to the smaller range");
+        assert_eq!(now(-200.0, 200.0, -120.0, 200.0), -120.0, "scrolled");
+        assert_eq!(now(-200.0, 200.0, -199.6, 200.0), -199.6, "scrolled a little");
+        assert_eq!(now(-200.0, 200.0, -30.0, 100.0), -30.0, "scrolled as the range changed");
+        assert_eq!(now(-200.0, 200.0, 0.0, 0.0), -200.0, "everything fits");
+        assert_eq!(now(-150.0, 200.0, -100.0, 100.0), -150.0, "scrolled on, then cut");
+    }
+
+    /// A strip in a window that gets `wide`r after it was laid out: at its
+    /// first chip it stays there, scrolled on it keeps the place.
+    #[test]
+    fn a_right_to_left_strip_keeps_its_place_in_a_wider_window() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            crate::test_app::run(&[|cx| {
+                const CHIPS: usize = 8;
+                const WIDER: f32 = 440.0;
+                for scrolled in [0.0, 60.0] {
+                    let window: WindowHandle<Strip> = cx
+                        .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: CHIPS, width: WIDTH, first: Default::default() }))
+                        .expect("a window");
+                    let mut draw = |width: f32, by: f32| {
+                        window
+                            .update(cx, |view, _, cx| {
+                                view.width = width;
+                                let x = f32::from(view.strip.scroll.offset().x);
+                                HStrip::set_x(&view.strip.scroll, x + by);
+                                cx.notify();
+                            })
+                            .expect("the window");
+                        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).expect("a frame");
+                        f32::from(window.read(cx).expect("the view").first.get().right())
+                    };
+                    draw(WIDTH, 0.0);
+                    assert_eq!(draw(WIDTH, 0.0), WIDTH);
+                    assert_eq!(draw(WIDTH, scrolled), WIDTH + scrolled);
+                    draw(WIDER, 0.0);
+                    assert_eq!(draw(WIDER, 0.0), WIDER + scrolled, "scrolled by {scrolled}");
+                }
             }]);
         });
     }
@@ -280,7 +379,7 @@ mod tests {
                 let strip = HStrip::new();
                 let shown = strip.clone();
                 let window: WindowHandle<Strip> =
-                    cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, first: Default::default() })).expect("a window");
+                    cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, width: WIDTH, first: Default::default() })).expect("a window");
                 let mut wheel = |down: f32| {
                     cx.update_window(window.into(), |view, window, cx| {
                         window.resize(size(px(WIDTH), px(CHIP)));

@@ -12,8 +12,8 @@ use gpui::{App, AppContext as _};
 use crate::hub::{GlobalHub, Hub};
 
 /// Runs `steps` in order, each in its own update, so what one changed has
-/// reached its observers before the next starts. A failed step ends the app
-/// and fails the test.
+/// reached its observers, and the tasks it woke, before the next starts. A
+/// failed step ends the app and fails the test.
 pub(crate) fn run(steps: &'static [fn(&mut App)]) {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let store = mandara_config::ConfigStore::open(dir.path().join("config.toml")).expect("a config");
@@ -29,6 +29,7 @@ pub(crate) fn run(steps: &'static [fn(&mut App)]) {
                     *failed.borrow_mut() = Some(panic);
                     break;
                 }
+                behind_the_queue().await;
             }
             cx.update(|cx| cx.quit());
         })
@@ -37,6 +38,20 @@ pub(crate) fn run(steps: &'static [fn(&mut App)]) {
     if let Some(panic) = failure.borrow_mut().take() {
         resume_unwind(panic);
     }
+}
+
+/// Lets everything already waiting for the main thread run first: this task
+/// goes to the end of its queue. (Awaiting another task may not wait at all.)
+async fn behind_the_queue() {
+    let mut queued = false;
+    std::future::poll_fn(|cx| {
+        if std::mem::replace(&mut queued, true) {
+            return std::task::Poll::Ready(());
+        }
+        cx.waker().wake_by_ref();
+        std::task::Poll::Pending
+    })
+    .await;
 }
 
 /// Switches plugin `id` on or off in the config, as Studio does.

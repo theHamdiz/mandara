@@ -611,7 +611,7 @@ hex_bytes() {
 
 check_nixos() {
     if [ -e "$1/etc/NIXOS" ] || [ -e "$1/run/current-system/nixos-version" ]; then
-        fail nixos 'https://thehamdiz.github.io/mandara/docs/install.html#nixos'
+        fail nixos 'https://mandara.sh/docs/install.html#nixos'
     fi
 }
 

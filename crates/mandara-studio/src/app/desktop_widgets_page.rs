@@ -1941,7 +1941,8 @@ fn text_rows(id: &str, kind: &WidgetKind, l: &TextOptions, p: &MandaraPalette, c
         let shown = l.following(&chosen);
         let lang = shown.lang(mandara_i18n::language());
         let calendar = if let WidgetKind::Clock(c) = kind { dw::ClockWidget { locale: shown.clone(), ..c.clone() }.calendar(lang) } else { shown.calendar };
-        if calendar.hijri() {
+        // An Arabic widget has it in Arabic either way.
+        if calendar.hijri() && lang != Lang::Ar {
             rows.push(toggle_row(p, t("Hijri date in Arabic"), id, "hijri-ar", shown.hijri_arabic(lang), locale_set(move |l, v| l.set_hijri_arabic(v, lang, &chosen)), cx));
         }
     } else if matches!(kind,WidgetKind::Clock(_)) {

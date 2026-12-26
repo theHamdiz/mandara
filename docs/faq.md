@@ -39,7 +39,7 @@ of them, from one native binary:
   current limits in the [performance guide](performance.md).
 - **One language for everything**: 100 % Rust on GPUI, the GPU-accelerated
   framework behind the Zed editor; no QML, JavaScript or Python layer.
-- **Extensible and scriptable**: 108 built-in plugins, sandboxed
+- **Extensible and scriptable**: 111 built-in plugins, sandboxed
   WebAssembly plugins, and a JSON command for almost every action.
 - **21 languages**, right-to-left included, and signed in-app updates.
 
@@ -82,7 +82,7 @@ your settings. [Install](install.md)
 
 ## How do I install Mandara?
 
-Run `sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh`.
+Run `sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh`.
 The download command shows progress and verifies the signed release before
 opening Mandara's installer, which installs what your distribution needs (Arch,
 Debian, Ubuntu, Fedora, openSUSE, Void, Alpine, Gentoo and Solus) and
@@ -123,7 +123,7 @@ the bar. [Scripting, automation and agents](agent-ready.md)
 
 ## What plugins come with Mandara?
 
-Mandara ships 108 first-party plugins: workspaces, media with lyrics,
+Mandara ships 111 first-party plugins: workspaces, media with lyrics,
 audio, network, Bluetooth, weather, prayer times, a clipboard manager,
 screenshots, containers, services, a process hunter, a shortcuts
 cheatsheet, Tailscale, local AI models, sharing to your phone and more.

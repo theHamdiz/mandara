@@ -22,6 +22,7 @@ use mandara_services::bt_agent::{self, AgentStatus, PairingAgent, PairingEvent, 
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
+use crate::bidi::Bidi as _;
 use crate::first_frame::{self, FirstFrame};
 use crate::icons::icon;
 
@@ -362,7 +363,7 @@ impl Render for PairingDialog {
             ),
         };
         let header = div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(HEADER_GAP_PX))
             .child(
@@ -384,7 +385,7 @@ impl Render for PairingDialog {
                     .flex_col()
                     .min_w_0()
                     .child(div().text_size(px(TITLE_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(SMALL_PX)).text_color(p.on_surface_variant.hsla()).font_family(f.mono.clone()).child(format!("{device} · {}", self.request.address))),
+                    .child(div().text_size(px(SMALL_PX)).text_color(p.on_surface_variant.hsla()).font_family(f.mono.clone()).child(format!("{device} · {}", crate::bidi::ltr_isolate(&self.request.address)))),
             );
         let middle = match &self.request.kind {
             PairingKind::Confirm { passkey } => Some(code_cells(&bt_agent::format_passkey(*passkey), None, &p, f.mono.clone()).into_any_element()),
@@ -401,7 +402,7 @@ impl Render for PairingDialog {
                         .border_1()
                         .border_color(p.outline.with_alpha(OUTLINE_ALPHA).hsla())
                         .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(GAP_PX))
                         .font_family(f.mono.clone())
@@ -468,13 +469,14 @@ impl Render for PairingDialog {
             .child(header)
             .child(div().text_size(px(BODY_PX)).line_height(px(BODY_LEADING_PX)).child(crate::bidi::paragraph(body)))
             .children(middle)
-            .child(div().flex().justify_end().gap(px(GAP_SMALL_PX)).when(!display_only, |el| el.child(secondary)).child(primary));
+            .child(div().row().justify_end().gap(px(GAP_SMALL_PX)).when(!display_only, |el| el.child(secondary)).child(primary));
         div()
             .id("bt-pair-root")
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .font_family(f.ui.clone())
+            .text_start()
             .text_color(p.on_surface.hsla())
             .bg(p.surface_dim.with_alpha(SCRIM_ALPHA * shown).hsla())
             .flex()

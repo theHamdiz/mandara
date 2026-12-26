@@ -14,6 +14,8 @@
 //! Windows set [`Bidi::text_start`] at their root, so every text block aligns
 //! to the reading start unless it asks otherwise.
 
+use std::borrow::Cow;
+
 use gpui::{DefiniteLength, IntoElement as _, Length, ParentElement as _, Styled, div, px};
 use mandara_core::material::ToGpui as _;
 
@@ -130,6 +132,11 @@ pub fn name(text: impl Into<gpui::SharedString>) -> gpui::AnyElement {
 const LRI: char = '\u{2066}';
 const PDI: char = '\u{2069}';
 
+/// Whether `c` only opens or closes an isolate: it is never drawn.
+pub fn is_isolate(c: char) -> bool {
+    matches!(c, LRI | PDI)
+}
+
 /// `value` (a number with a word for its unit) after its `sign`, as in
 /// "−12 س": the sign stays on the left of Western digits, the text still reads
 /// right to left. Eastern Arabic digits keep theirs on the right, as they are
@@ -148,6 +155,62 @@ pub fn ltr_isolate(text: &str) -> String {
 
 fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
+}
+
+/// The signs written right after a number.
+const SIGNS: [char; 3] = ['°', '%', '٪'];
+/// The signs written right before one.
+const MINUS: [char; 2] = ['-', '−'];
+
+/// `text` with every number that carries a degree or percent sign kept in
+/// one piece ("-5°", "٢٣°C", "٥٨%"). The signs have no direction of their
+/// own: beside Arabic digits, or any digits after Arabic words, they go with
+/// the words around them, and "٢٠° ١٦°" would read "١٦ °٢٠°". Text without
+/// right-to-left characters needs nothing.
+pub fn keep_signs(text: &str) -> Cow<'_, str> {
+    if !text.contains(SIGNS) || !(has_rtl(text) || text.starts_with(RLM)) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 2 * (LRI.len_utf8() + PDI.len_utf8()));
+    let mut before = None;
+    let mut rest = text;
+    // Whether an isolate can still end: looked for no further once none does.
+    let mut closes = true;
+    while let Some(c) = rest.chars().next() {
+        // Inside a word or a number no other one starts.
+        let number = if before.is_some_and(char::is_alphanumeric) { None } else { number_run(rest) };
+        // What is already kept in one piece stays as it is.
+        let isolated = if c == LRI && closes { rest.find(PDI).map(|end| end + PDI.len_utf8()) } else { None };
+        closes &= c != LRI || isolated.is_some();
+        let (piece, after) = rest.split_at(number.map(|(len, _)| len).or(isolated).unwrap_or(c.len_utf8()));
+        if number.is_some_and(|(_, signed)| signed) {
+            out.push(LRI);
+            out.push_str(piece);
+            out.push(PDI);
+        } else {
+            out.push_str(piece);
+        }
+        before = piece.chars().next_back();
+        rest = after;
+    }
+    Cow::Owned(out)
+}
+
+/// The number that `text` starts with: its length, and whether a sign
+/// follows it, which the length then includes. Without one, no number that
+/// starts further into it has one either, so it is looked at once.
+fn number_run(text: &str) -> Option<(usize, bool)> {
+    let digits = text.strip_prefix(MINUS).unwrap_or(text);
+    if !digits.starts_with(char::is_numeric) {
+        return None;
+    }
+    let after = digits.trim_start_matches(|c: char| c.is_numeric() || matches!(c, '.' | ',' | '٫' | '٬'));
+    let Some(unit) = after.strip_prefix(SIGNS) else {
+        return Some((text.len() - after.len(), false));
+    };
+    // "°C" and "°F" are one unit.
+    let unit = unit.strip_prefix(['C', 'F']).filter(|_| after.starts_with('°')).unwrap_or(unit);
+    Some((text.len() - unit.len(), true))
 }
 
 /// `text`, a line of an interface that reads right to left, marked so that
@@ -171,7 +234,7 @@ pub fn typed_mark(text: &str) -> &'static str {
 }
 
 fn only_numbers(text: &str) -> bool {
-    text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
+    text.contains(char::is_numeric) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
 }
 
 /// Opening punctuation (and marks) a path, flag or value can follow within
@@ -264,6 +327,13 @@ pub trait Bidi: Styled + Sized {
         self.flex().flex_row()
     }
 
+    /// A flex row for a field's text and the caret after it. It starts where
+    /// the interface does, but a Latin word or a number `typed` there still
+    /// has the caret on its right.
+    fn typed_row(self, typed: &str) -> Self {
+        if rtl() && (!text_is_rtl(typed) || only_numbers(typed)) { self.ltr_row().justify_end() } else { self.row() }
+    }
+
     /// Aligns text to the reading start (left, or right in RTL).
     fn text_start(self) -> Self {
         if rtl() { self.text_right() } else { self.text_left() }
@@ -318,6 +388,26 @@ pub trait Bidi: Styled + Sized {
 
 impl<T: Styled + Sized> Bidi for T {}
 
+/// The signs in `text` that are not drawn right after their number, as
+/// `glyphs` (byte index in `text`, x) place them: "٢٠° ١٦°" drawn as
+/// "١٦ °٢٠°", or a minus on the far side of "-5°".
+#[cfg(test)]
+pub(crate) fn stray_signs(text: &str, glyphs: &[(usize, f32)]) -> Vec<usize> {
+    let mut drawn: Vec<(usize, f32)> = glyphs.iter().copied().filter(|(i, _)| !matches!(text[*i..].chars().next(), Some('\u{200E}' | '\u{200F}' | LRI | PDI))).collect();
+    drawn.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let order: Vec<usize> = drawn.into_iter().map(|(i, _)| i).collect();
+    let follows = |first: usize, then: usize| order.windows(2).any(|w| w == [first, then]);
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    chars
+        .windows(2)
+        .filter_map(|w| {
+            let ((a, first), (b, then)) = (w[0], w[1]);
+            let sign = if first.is_numeric() && matches!(then, '°' | '%' | '٪') { b } else if matches!(first, '-' | '−') && then.is_numeric() { a } else { return None };
+            (!follows(a, b)).then_some(sign)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,6 +424,48 @@ mod tests {
                 let mut start = gpui::div().row().justify_start();
                 assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
             });
+        }
+    }
+
+    /// Dots, a hint and Arabic text run from the right in Arabic. A Latin
+    /// password or digits stay there too, with the caret on their right.
+    #[test]
+    fn a_typed_line_starts_where_the_interface_does() {
+        use gpui::{FlexDirection, JustifyContent};
+        let row = |lang, typed: &str| {
+            mandara_i18n::with_language(Some(lang), || {
+                let mut line = gpui::div().typed_row(typed);
+                (line.style().flex_direction, line.style().justify_content)
+            })
+        };
+        for typed in ["", "•••", "سلام"] {
+            assert_eq!(row(mandara_i18n::Lang::Ar, typed), (Some(FlexDirection::RowReverse), None), "{typed}");
+        }
+        for typed in ["corniche", "1234", "42nd سلام"] {
+            assert_eq!(row(mandara_i18n::Lang::Ar, typed), (Some(FlexDirection::Row), Some(JustifyContent::FlexEnd)), "{typed}");
+        }
+        for typed in ["", "corniche", "سلام"] {
+            assert_eq!(row(mandara_i18n::Lang::En, typed), (Some(FlexDirection::Row), None), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_number_keeps_its_signs() {
+        let shown = |text: &str| keep_signs(text).replace(LRI, "[").replace(PDI, "]");
+        for (text, kept) in [
+            ("٢٠° ١٦°", "[٢٠°] [١٦°]"),
+            ("٢٥° / -١٣°", "[٢٥°] / [-١٣°]"),
+            ("غائم · -5°C", "غائم · [-5°C]"),
+            ("الرطوبة 58%", "الرطوبة [58%]"),
+            ("٥٨٫٥٪", "[٥٨٫٥٪]"),
+            ("من ١٠-٢٠%", "من ١٠-[٢٠%]"),
+            ("١٢:٣٠ · ٥ م", "١٢:٣٠ · ٥ م"),
+            ("20° 16°", "20° 16°"),
+            ("\u{200F}18° / -3°", "\u{200F}[18°] / [-3°]"),
+            ("°", "°"),
+        ] {
+            assert_eq!(shown(text), kept);
+            assert_eq!(shown(&keep_signs(text)), kept, "nothing is wrapped twice");
         }
     }
 
@@ -492,12 +624,29 @@ mod tests {
         }
     }
 
+    /// A track title can be this long. Without a sign right after them, its
+    /// digits and separators stay as they are, and each is looked at once,
+    /// not again from every place in the run (seconds, in a debug build).
+    #[test]
+    fn long_runs_of_digits_and_separators_are_looked_at_once() {
+        const N: usize = 40_000;
+        let started = std::time::Instant::now();
+        for title in ["٫".repeat(N) + " %", "٫".repeat(N) + "%", "1٫".repeat(N) + " %", "-1٫".repeat(N) + " %", "\u{2066}".repeat(N) + "م %"] {
+            assert!(keep_signs(&title) == title, "{}", &title[..8]);
+        }
+        let number = "1٫".repeat(N) + "%";
+        assert!(keep_signs(&number) == format!("{LRI}{number}{PDI}"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        // A number that starts after another still gets its own.
+        assert_eq!(keep_signs("سمة 5-6%"), "سمة 5-\u{2066}6%\u{2069}");
+    }
+
     #[test]
     fn a_calculation_is_told_from_words() {
-        for sum in ["=12*7.5", "(3+4)/2", "10:30"] {
+        for sum in ["=12*7.5", "(3+4)/2", "10:30", "١٢٣٤", "۱۲۳۴", "١٢+٣"] {
             assert!(only_numbers(sum), "{sum}");
         }
-        for words in ["", "=", "#", "سمة 3", ":heart 2", "/todo 5"] {
+        for words in ["", "=", "#", "سمة 3", "سمة ٣", ":heart 2", "/todo 5"] {
             assert!(!only_numbers(words), "{words}");
         }
     }

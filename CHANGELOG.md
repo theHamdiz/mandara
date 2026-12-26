@@ -6,14 +6,37 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Jay and Pinnacle are supported, Studio has a library of free fonts, panels read
-right to left in Arabic, six more parts of Mandara are plugins, a display change
-you do not confirm undoes itself, clocks, dates and emoji follow your language,
-and every verse and hadith shows whole, with as many Jannah reminders a day as
-you like.
+The guides are now a searchable wiki too.
 
 ### New
 
+- **A wiki.** The guides are now also on
+  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
+  pages, grouped by what you want to do and searchable.
+
+## 0.64.0 — 2026-12-25
+
+Jay and Pinnacle are supported, Studio has a library of free fonts, there are
+three new games, a picture puzzle, a number slide and Minesweeper, sliders can
+move with your music, panels read right to left in Arabic, six more parts of
+Mandara are plugins, a display change you do not confirm undoes itself, clocks,
+dates and emoji follow your language, and every verse and hadith shows whole,
+with as many Jannah reminders a day as you like.
+
+### New
+
+- **Picture puzzle.** A new game turns any picture into a jigsaw: a photo of
+  animals, flowers, castles or another subject from Wikimedia Commons, one of
+  yours, your wallpaper, or the seaside scene that ships with it. Pick from
+  12 to 300 interlocking pieces, drag them out of the tray and watch them
+  snap together. Commons is contacted only when a puzzle needs a photo. Turn
+  the game on in Studio → Plugins → Games.
+- **Number slide.** Slide the numbered tiles into order on boards from
+  3 × 3 to 8 × 8. Every board can be solved, and each size keeps your best
+  time and move count. Turn it on in Studio → Plugins → Games.
+- **Minesweeper.** Beginner, Intermediate, Expert or a field of your own.
+  The first click always opens an area, and you can ask for fields that
+  never need a guess. Turn it on in Studio → Plugins → Games.
 - **Jay is supported.** Mandara follows Jay's workspaces and windows and
   switches between them. Jay asks you to allow this in its own config: `mandara
   setup --compositor jay` prints the lines to add, in the way your config is
@@ -40,6 +63,11 @@ you like.
   `install`, `remove` and `sources` do the same, with JSON replies, and
   `fonts install *.ttf` takes the files in the folder you are in. An open
   library in Studio keeps up with them.
+- **Sliders that move with the music.** Studio → Themes → Components →
+  **Sliders as visualizers** turns the media player's track slider, the
+  volume slider, or both into their own visualizer, as bars or a smooth
+  wave. Panels showing such a slider leave out their separate visualizer and
+  close the gap. Off by default.
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
   Input devices, Default apps & startup, Automations (your event hooks) and
   Users can now be switched off or removed in Studio → Plugins, like the
@@ -55,6 +83,11 @@ you like.
 
 ### Improved
 
+- **A new address: mandara.sh.** The website, the guides and the install command
+  now live at [mandara.sh](https://mandara.sh/). Links to the old address still
+  lead there.
+- **Support Mandara on Patreon.** Studio → About, the website, the README and
+  GitHub's Sponsor button link to it beside Ko-fi.
 - **Choose digits and calendar for all desktop clocks at once.** Studio →
   Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
   widget. One that has a choice of its own in Desktop widgets keeps it, and
@@ -75,9 +108,85 @@ you like.
 - **Hadith in Arabic, down to the reference.** The books of al-Bukhari and
   Muslim have their Arabic names, and a reference reads صحيح مسلم ١٨٠٧أ. You
   can type it that way too, and البقرة ٢٥٥ or ٢:٢٥٥ in the Qur'an.
+- **Games in the sidebar.** Every game's sidebar card now has a way to the
+  large board and to its settings, and a style of its own: solid, glass or
+  no card. A setting hides the two buttons. Sudoku's card names the game, and
+  switched-off buttons and small words are easier to read in light themes.
+  Searching *game* or *puzzle* under *Add a widget* finds them all.
+- **Settings where the widget is.** In Studio's bar and sidebar editors, an
+  item whose plugin has settings carries a button that opens them.
 
 ### Fixed
 
+- **The website's top bar fits every screen.** On tablets and small laptop
+  windows its buttons ran over the name and out of the bar.
+- **The website uses your screen.** The homepage and the guides fill at least
+  80% of the window instead of a narrow column in the middle of a large one.
+- **Arabic menus and panels line up.** The Mandara menu, the media and
+  sound panels and their sidebar cards now follow the reading direction in
+  Arabic and other right-to-left languages. So do the weather panel, card
+  and desktop widgets, whose hours and days start at the right, the
+  sidebar's header and its quick toggles.
+- **The app grid, drives, prompts and screenshot tools follow Arabic too.**
+  The dock's app grid with its *New* badges and menu, the drives panel, the
+  prompts for network, keyring, Bluetooth and administrator passwords, the
+  screenshot toolbar and the session menu's grid now start at the right in
+  right-to-left languages, and the left and right arrow keys move the way
+  they point. A size such as “68.7 GB” keeps its order there.
+- **The last rows that stayed left to right in Arabic.** The dock's right-click
+  menu, its folder stacks and the clipboard start on the right, with the
+  magnifier, the icons and the arrow keys on the side you read from. So do the
+  desktop calendar's month and next event, the wallpaper picker's controls and
+  marks, the colour picker's loupe, and the buttons of a floating panel.
+- **Notes read the way they are written.** Lists, quotes and tables start on the
+  side their own words start on: an English list keeps its bullets on the left
+  in an Arabic interface, and an Arabic one has them on the right in an English
+  interface.
+- **The colour picker's loupe shows its colour again.** The swatch beside the
+  hex code was squeezed to a thin line, and the RGB numbers of lighter colours
+  ran out of the card. The swatch has its full size now, and at the smaller zoom
+  steps the numbers sit under the code.
+- **Arabic counts agree with their number.** The number of apps, drives, files
+  and databases now reads “تطبيقان”, “3 تطبيقات” and “31 تطبيقًا”.
+- **One wheel step moves a row of chips once.** It went twice as far as it
+  should, in the app grid, the clipboard and the Hadith panel. In Arabic it
+  could stop the row from moving at all.
+- **Degree and percent signs stay at their number.** With Arabic digits, or
+  after Arabic, Persian or Urdu words, a desktop widget could show
+  “١٦ °٢٠°”. Every weather style now keeps each sign, and the minus below
+  zero, at its own number, and so do the weather panel and the main menu.
+- **Radio in your language.** The status badge is translated in
+  Arabic, German, Persian, Turkish and Urdu, and the favourites start from
+  the right side in right-to-left languages.
+- **Clearer microphone icon at zero volume.** The icon in a volume slider
+  keeps its contrast when the slider is at the very start.
+- **No stray marks along the media panel's edge.** Faint dashes could show
+  on its right and bottom edges.
+- **A long track title fits the lock screen.** It ends in “…” instead of
+  running off both sides, and in Arabic the weather comes first from the right.
+  The line also keeps its distance from the date above it.
+- **The screen locks whatever is playing.** A track with an absurdly long name
+  (over 100,000 letters) could keep the lock screen from starting.
+- **One Arabic name.** Mandara is «المندرة» in every Arabic text; some spelled
+  it another way.
+- **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
+  slash had moved in front of it, and a day's high comes first from the right.
+  The line on the round widget no longer runs into its ring in any language.
+- **The ring leaves the date alone.** The ring around the desktop clock that
+  moves with your music ran straight through the date under it. It now ends at
+  one edge of that line and goes on at the other, however long the line is. A
+  clock with neither a date nor the weather no longer shows an empty pill.
+- **One kind of digits in a date line.** In Arabic, Persian and Urdu a desktop
+  clock could show “25 ديسمبر” beside “١٥ رجب ١٤٤٨”. The Hijri date now has the
+  same digits as the clock and the other date, in every desktop widget and in
+  the Prayer times panel. A Hijri date in Arabic that you turned on in another
+  language stays as it is.
+- **A Hijri calendar counts Hijri days.** A desktop calendar set to the Hijri
+  calendar wrote “Rajab 1448” above the days of December. The month, week and
+  moon calendars now show the days of the Hijri month, today's day turns at
+  sunset, and all follow your Prayer times correction.
+- **Search boxes have room again.** In World clock, Containers, Processes,
+  Services and other panels, the text sat right against the magnifier.
 - **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
   show Western digits, and outside Arabic, Persian and Urdu only the
   Gregorian date. The depth clock and the Montaza Crimson look used to show
@@ -126,7 +235,8 @@ you like.
 - **Notifications read from the right in Arabic.** The icon, the text, the
   buttons and the countdown start at the right edge, in pop-ups, the
   notification center and the sidebar. An English message starts there too,
-  also when it has an Arabic name or ﷺ in it.
+  also when it has an Arabic name or ﷺ in it, and an Arabic message in an
+  English desktop has its title above its text.
 - **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
@@ -224,7 +334,8 @@ you like.
 - **Plugin details count and date themselves right.** Built-in plugins show
   the version of Mandara they came with, one area of settings reads “1 area”
   and one setting “1 setting”, with the right plural in Arabic too. Long
-  names wrap instead of losing their end.
+  names and facts, such as where a plugin fits in, wrap instead of losing
+  their end.
 - **One notification is one.** The list, the lock screen and the desktop said
   “1 notifications”, and so did single verses, hadith, books, surahs and
   search results, shortcuts, open windows, config problems and lines of a log.
@@ -232,6 +343,8 @@ you like.
   “إشعاران” and “11 إشعارًا”.
 - **A repeated notification shows how often it came.** Its “×3” was black on
   dark pop-ups.
+- **The last notification fits in its panel.** With several cards, or one that
+  shows a progress bar, the panel ended before the last card did.
 - **“About” in a plugin's settings points back**, to the page it returns to.
 - **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
   plugin.
@@ -251,7 +364,8 @@ you like.
   the level grows from there.
 - **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
   the first chip and scroll on to the last one; before, a button covered the
-  first and the last ones were out of reach.
+  first and the last ones were out of reach. Making the window wider keeps
+  the first chip in place.
 - **Long Arabic names read whole under their icons.** In the launcher's grid,
   the dock's app grid and its folder stacks, a name on two lines lost its
   first letter and stood beside its icon.
@@ -261,6 +375,41 @@ you like.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
+- **Narrow sidebars.** The tabs at the top fit, or fade out cleanly, instead
+  of showing a sliver of the last one, a tab that has faded out can't be
+  clicked, and the notifications keep their heading.
+- **“Clear” is a button again in German and Turkish.** It named the weather.
+- **Sudoku's lines.** Every line of the board shows at any size, where some
+  went missing in a narrow sidebar.
+- **Sudoku and 2048 from the keyboard.** Ctrl+N shows Sudoku's levels, the
+  arrows and Enter pick one, and Escape puts them away. 2048's Keep going,
+  New game and Try again work the same way.
+- **Game commands.** A key bound to a game's command works the first time,
+  while the game is still loading, too, and its answer in the launcher reads
+  like any other. One that took too long doesn't run later on its own, and
+  what is wrong with a command is said in your language.
+- **A new Sudoku.** While you choose its level and while it is made, keys,
+  digits and tools no longer change the board it replaces.
+- **Sudoku's clock.** It stops while the screen is locked, and once you turn
+  away from its card, also when the sidebar is closed or the timer hidden.
+- **Saved games.** A Sudoku or 2048 save that can't be read just now is moved
+  aside instead of being written over. If that fails too, it stays as it is
+  and a notification says so. One damaged value no longer takes your records
+  with it.
+- **2048's size.** A size set while the game was away counts for a board nobody
+  has played on yet, and a size picked in the game stays, whatever the
+  setting says.
+- **2048's name in Arabic.** It stands at the right edge of the desktop card
+  as well.
+- **New desktop widgets.** A widget you add takes a free place instead of
+  covering the one already in the middle.
+- **Plugin covers.** The name under a plugin's cover no longer runs over its
+  icon in right-to-left languages.
+- **2048 and Sudoku.** Closing and reopening a panel always brings the board
+  back with the keyboard ready, and a Sudoku whose clock never ran no
+  longer sets a best time.
+- **Sidebar tabs in Studio.** A tab's name field no longer covers its icon
+  in Arabic, or the number of widgets beside it.
 - **The launcher reads from the right in Arabic, Persian and Urdu.** Icons,
   names and badges are mirrored in every look, the search starts at the
   right, and the arrow keys move the way things look. Its built-in commands
@@ -372,6 +521,11 @@ you like.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
   theme too.
+- **Studio shows the video memory Mandara really uses.** On AMD graphics whose
+  memory other programs keep full, such as local AI models, the figure in Studio
+  and in `mandara msg diagnostics memory` climbed for hours, up to 933 MiB when
+  235 were in use. The driver counts some memory again each time it moves; that
+  part is left out now.
 
 ### Under the hood
 

@@ -6,7 +6,10 @@ everything about it, one topic per page. New here? Start with
 [Install](install.md), then [Usage](usage.md). Quick answers are in the
 [FAQ](faq.md).
 
-For a visual tour, try the [Look previews on the website](https://thehamdiz.github.io/mandara/).
+The same guides are on the [wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter pages
+with a search of its own.
+
+For a visual tour, try the [Look previews on the website](https://mandara.sh/).
 
 ## Getting started
 
@@ -42,6 +45,9 @@ For a visual tour, try the [Look previews on the website](https://thehamdiz.gith
 | Page | What's in it |
 |---|---|
 | [Plugins](plugins.md) | The built-in plugins, the plugin system and the marketplace ([authoring guide](../PLUGINS.md)) |
+| [Connected plugins](integrations.md) | Translation, paired phones, feeds, Reddit and Home Assistant |
+| [Local shell commands](command-agent.md) | Offline natural language control, model downloads and the Studio test bench |
+| [Local AI](local-ai.md) | Chat with models on a server you run: Ollama, llama.cpp, Jan, LM Studio and others |
 | [Scripting, automation and agents](agent-ready.md) | Driving Mandara from scripts and AI agents, hooks and skills |
 | [Commands](commands.md) | The command tour, grouped by area |
 | [Configuration](configuration.md) | Every setting, by Studio page |
@@ -56,7 +62,3 @@ For a visual tour, try the [Look previews on the website](https://thehamdiz.gith
 | [Development tools](development.md) | The demo sandbox, resource checks, build artefacts |
 | [Releasing](releasing.md) | Versioning, signed releases, the changelog |
 | [AGENTS.md](../AGENTS.md) | The repository map and the rules, for people and coding agents |
-
-- [Connected plugins](integrations.md): translation, paired phones, feeds and Home Assistant.
-
-- [Local shell commands](command-agent.md): offline natural language control, model downloads and the Studio test bench.

@@ -824,6 +824,9 @@ const PLUGIN_SYNONYMS: &[(&str, &str)] = &[
     (crate::plugins::radio::ID, RADIO_WORDS),
     (crate::plugins::sudoku::ID, GAME_WORDS),
     (crate::plugins::tiles::ID, GAME_WORDS),
+    (crate::plugins::picture_puzzle::ID, JIGSAW_WORDS),
+    (crate::plugins::number_slide::ID, SLIDE_WORDS),
+    (crate::plugins::minesweeper::ID, MINES_WORDS),
     (crate::plugins::equalizer::ID, EQUALIZER_WORDS),
 ];
 
@@ -889,9 +892,19 @@ const RADIO_WORDS: &str =
 
 /// Words people type for a game.
 const GAME_WORDS: &str = "game games puzzle puzzles play number numbers tiles";
+const JIGSAW_WORDS: &str = "game games puzzle puzzles play jigsaw picture photo pieces";
+const SLIDE_WORDS: &str = "game games puzzle puzzles play number numbers tiles sliding sort 15 fifteen";
+const MINES_WORDS: &str = "game games puzzle puzzles play mines mine sweeper bombs flags";
 /// Opt-in plugins the launcher offers to switch on when they're off and
 /// searched for (the games and the equalizer: nobody guesses they ship).
-const OFFER_WHEN_OFF: &[&str] = &[crate::plugins::sudoku::ID, crate::plugins::tiles::ID, crate::plugins::equalizer::ID];
+const OFFER_WHEN_OFF: &[&str] = &[
+    crate::plugins::sudoku::ID,
+    crate::plugins::tiles::ID,
+    crate::plugins::picture_puzzle::ID,
+    crate::plugins::number_slide::ID,
+    crate::plugins::minesweeper::ID,
+    crate::plugins::equalizer::ID,
+];
 
 fn build_index(cx: &App) -> Vec<Item> {
     let cfg = config(cx).read(cx).snapshot();
@@ -1627,6 +1640,11 @@ fn notify_failure(command: &str, err: String, cx: &mut App) {
     notify(tf("`{command}` failed", &[("command", &command)]), err, cx);
 }
 
+/// What a reply that came later says: the same as one that came at once.
+fn reply_text(reply: String) -> String {
+    summarize(&mandara_plugins::reply_value(reply))
+}
+
 /// Runs a command line through the documented command registry; errors
 /// (and pending failures) surface as notifications, and so do the replies of
 /// read-only commands ([`OUTPUT_COMMANDS`], `… status`). `gesture`: the
@@ -1658,7 +1676,7 @@ fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
                 cx.update(|cx| match result {
-                    Ok(Ok(reply)) if show => notify(label, reply, cx),
+                    Ok(Ok(reply)) if show => notify(label, reply_text(reply), cx),
                     Ok(Err(err)) => notify_failure(&label, err, cx),
                     _ => {}
                 });
@@ -3905,7 +3923,7 @@ fn format_number(v: f64) -> String {
 
 /// The key that moves the caret the way `key` points: in right-to-left text
 /// the next letter is on the left.
-fn reading_key(key: &str, rtl: bool) -> &str {
+pub(crate) fn reading_key(key: &str, rtl: bool) -> &str {
     match key {
         "left" if rtl => "right",
         "right" if rtl => "left",
@@ -5144,6 +5162,16 @@ fn complete_spilled_clipboard_lookup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game's first command answers once its save is read: as text.
+    #[test]
+    fn a_reply_that_comes_later_reads_like_one_that_comes_at_once() {
+        let status = serde_json::json!({ "size": 4, "score": 120, "board": [[2, 4], [0, 8]] });
+        assert_eq!(reply_text(status.to_string()), summarize(&status));
+        assert!(!reply_text(status.to_string()).contains('{'));
+        assert_eq!(reply_text("Timer set".into()), "Timer set");
+        assert_eq!(reply_text("{not json".into()), "{not json");
+    }
     use mandara_plugins::PluginRegistry;
 
     #[test]

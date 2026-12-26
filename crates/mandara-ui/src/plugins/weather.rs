@@ -8,21 +8,20 @@
 //! global `[general] units` (the old per-plugin `fahrenheit = true` still
 //! reads as Imperial, see [`ShellConfig::units`]).
 //!
-//! The scene repaints at [`SCENE_FRAME`] only while it is painted, and
+//! The scene repaints at [`super::panel_fx::BEAT`] only while it is painted, and
 //! only the view that painted it is notified. Because each scene frame
 //! re-renders that view, every label is formatted once per weather update
 //! (or units / language / config change) and the scene's colours are
 //! parsed once.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, EntityId, FontWeight, Global, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled, Window,
+    AnyElement, App, Bounds, ContentMask, FontWeight, Global, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled, Window,
     canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::desktop::WindUnit;
@@ -36,9 +35,9 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::domain_view;
+use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, CARD_RADIUS_PX, HALF_TURN_DEG, SMALL_ICON_PX};
-use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::hub::hub;
 use crate::icons::icon;
@@ -46,10 +45,6 @@ use crate::kit::{card, icon_button, reveal, text, tokens};
 use crate::state::config;
 
 pub const ID: &str = "weather";
-
-/// Scene frame interval: drifting weather reads smoothly at 30 fps and
-/// costs a fraction of a full-rate redraw.
-const SCENE_FRAME: Duration = Duration::from_millis(33);
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
@@ -309,25 +304,11 @@ fn clock() -> f32 {
     START.get_or_init(Instant::now).elapsed().as_secs_f32()
 }
 
-thread_local! {
-    /// Views with a scene frame pending.
-    static PENDING: RefCell<HashSet<EntityId>> = RefCell::new(HashSet::new());
-}
-
-/// Re-renders the view painting a scene one scene frame from now
-/// (coalesced per view). Only called while a scene is being painted, so
-/// hidden scenes cost nothing, and only that view redraws.
+/// Re-renders the view painting a scene one beat from now
+/// (coalesced per view, and in step with the other cards that move). Only
+/// called while a scene is being painted, so hidden scenes cost nothing.
 fn schedule_frame(window: &mut Window, cx: &mut App) {
-    let view = window.current_view();
-    if !PENDING.with(|p| p.borrow_mut().insert(view)) {
-        return;
-    }
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(SCENE_FRAME).await;
-        PENDING.with(|p| p.borrow_mut().remove(&view));
-        cx.update(|cx| cx.notify(view));
-    })
-    .detach();
+    super::panel_fx::redraw_on_beat(window, cx);
 }
 
 /// Deterministic pseudo-random in `0..1` for particle `i`, channel `k`.
@@ -503,7 +484,7 @@ fn fog(window: &mut Window, b: (f32, f32, f32, f32), t: f32) {
 }
 
 /// Lightning: a flash every few seconds with a jagged bolt.
-fn lightning(window: &mut Window, b: (f32, f32, f32, f32), t: f32) {
+fn lightning(window: &mut Window, b: (f32, f32, f32, f32), t: f32, rtl: bool) {
     let (ox, oy, w, h) = b;
     let phase = t % BOLT_PERIOD_S;
     // Whole periods elapsed: small and non-negative, so the cast is exact.
@@ -514,7 +495,7 @@ fn lightning(window: &mut Window, b: (f32, f32, f32, f32), t: f32) {
     let ink = ink();
     let flash = (1.0 - phase / BOLT_FLASH_S).powi(2) * if phase > BOLT_GAP_S.0 && phase < BOLT_GAP_S.1 { BOLT_GAP_DIM } else { 1.0 };
     window.paint_quad(fill(Bounds::new(point(px(ox), px(oy)), size(px(w), px(h))), ink.flash.with_alpha(BOLT_SKY_ALPHA * flash).hsla()));
-    let mut x = ox + w * (BOLT_X.0 + rand(strike, 1) * BOLT_X.1);
+    let mut x = ox + sky_x(w * (BOLT_X.0 + rand(strike, 1) * BOLT_X.1), w, rtl);
     let mut y = oy + h * BOLT_TOP;
     let mut b = PathBuilder::stroke(px(BOLT_STROKE_PX));
     b.move_to(point(px(x), px(y)));
@@ -530,20 +511,16 @@ fn lightning(window: &mut Window, b: (f32, f32, f32, f32), t: f32) {
     }
 }
 
-/// A cloud placed relative to the celestial anchor: `(bob phase, dx, dy,
-/// size)` in art px.
-fn anchored_cloud(window: &mut Window, anchor: (f32, f32), (phase, dx, dy, side): (f32, f32, f32, f32), s: f32, bob: impl Fn(f32) -> f32, color: Color) {
-    cloud(window, anchor.0 + dx * s + bob(phase), anchor.1 + dy * s, side * s, color);
-}
-
-/// Where across the card the sun or moon sits: opposite the text.
-fn body_x_frac(rtl: bool) -> f32 {
-    if rtl { 1.0 - BODY_X_FRAC } else { BODY_X_FRAC }
+/// Where `x` px from the reading start of a `w` px wide sky lands from its
+/// left edge: the art sits at the reading end, opposite the text.
+fn sky_x(x: f32, w: f32, rtl: bool) -> f32 {
+    if rtl { w - x } else { x }
 }
 
 /// The animated sky for a condition, filling its parent.
 fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: bool, art_scale: f32) -> impl IntoElement {
     let (top, bottom) = sky(condition, day, palette);
+    let rtl = crate::bidi::rtl();
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, cx| {
@@ -557,12 +534,17 @@ fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: boo
                 let clouds = if day { ink.cloud_day } else { ink.cloud_night };
                 let dark = if day { ink.dark_day } else { ink.dark_night };
                 let bob = |i: f32| (t * BOB_RATE + i).sin() * BOB_PX;
-                let drift = |i: f32, speed: f32| ox + (t * speed + i * w / DRIFT_SPACING) % (w + DRIFT_MARGIN_PX * 2.0 * s) - DRIFT_MARGIN_PX * s;
+                let drift = |i: f32, speed: f32| ox + sky_x((t * speed + i * w / DRIFT_SPACING) % (w + DRIFT_MARGIN_PX * 2.0 * s) - DRIFT_MARGIN_PX * s, w, rtl);
                 let drifting = |window: &mut Window, (phase, speed, y, side): (f32, f32, f32, f32), color: Color| {
                     cloud(window, drift(phase, speed), oy + h * y, side * s, color);
                 };
                 // Celestial body sits at the upper reading end, clear of the temperature text.
-                let anchor = (ox + w * body_x_frac(crate::bidi::rtl()), oy + h * BODY_Y_FRAC);
+                let anchor = (ox + sky_x(w * BODY_X_FRAC, w, rtl), oy + h * BODY_Y_FRAC);
+                // Offsets from the anchor point away from the text too.
+                let away = if rtl { -1.0 } else { 1.0 };
+                let anchored = |window: &mut Window, (phase, dx, dy, side): (f32, f32, f32, f32), color: Color| {
+                    cloud(window, anchor.0 + away * dx * s + bob(phase), anchor.1 + dy * s, side * s, color);
+                };
                 match condition {
                     Condition::Clear => {
                         if day {
@@ -573,7 +555,7 @@ fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: boo
                         }
                     }
                     Condition::PartlyCloudy => {
-                        let (bx, by) = (anchor.0 + PARTLY_BODY_DX_PX * s, anchor.1 + PARTLY_BODY_DY_PX * s);
+                        let (bx, by) = (anchor.0 + away * PARTLY_BODY_DX_PX * s, anchor.1 + PARTLY_BODY_DY_PX * s);
                         if day {
                             sun(window, bx, by, PARTLY_SUN_R_PX * s, t);
                         } else {
@@ -581,13 +563,13 @@ fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: boo
                             moon(window, bx, by, PARTLY_MOON_R_PX * s, top, t);
                         }
                         let (dx, dy, side) = PARTLY_CLOUD;
-                        anchored_cloud(window, anchor, (0.0, dx, dy, side), s, bob, clouds.with_alpha(PARTLY_CLOUD_ALPHA));
+                        anchored(window, (0.0, dx, dy, side), clouds.with_alpha(PARTLY_CLOUD_ALPHA));
                         drifting(window, PARTLY_DRIFT, clouds.with_alpha(PARTLY_DRIFT_ALPHA));
                     }
                     Condition::Cloudy | Condition::Fog => {
                         drifting(window, OVERCAST_DRIFT, dark.with_alpha(OVERCAST_DRIFT_ALPHA));
-                        anchored_cloud(window, anchor, OVERCAST_BACK, s, bob, dark.with_alpha(OVERCAST_ALPHA));
-                        anchored_cloud(window, anchor, OVERCAST_FRONT, s, bob, clouds.with_alpha(OVERCAST_ALPHA));
+                        anchored(window, OVERCAST_BACK, dark.with_alpha(OVERCAST_ALPHA));
+                        anchored(window, OVERCAST_FRONT, clouds.with_alpha(OVERCAST_ALPHA));
                         if condition == Condition::Fog {
                             fog(window, area, t);
                         }
@@ -597,16 +579,16 @@ fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: boo
                         precipitation(window, area, t, if heavy { RAIN_DROPS_HEAVY } else { RAIN_DROPS_LIGHT }, heavy);
                         let tone = if condition == Condition::Thunder { ink.thunder } else { dark };
                         drifting(window, RAIN_DRIFT, tone.with_alpha(RAIN_DRIFT_ALPHA));
-                        anchored_cloud(window, anchor, RAIN_BACK, s, bob, tone.with_alpha(RAIN_CLOUD_ALPHA));
-                        anchored_cloud(window, anchor, RAIN_FRONT, s, bob, tone.lighten(RAIN_FRONT_LIFT).with_alpha(RAIN_CLOUD_ALPHA));
+                        anchored(window, RAIN_BACK, tone.with_alpha(RAIN_CLOUD_ALPHA));
+                        anchored(window, RAIN_FRONT, tone.lighten(RAIN_FRONT_LIFT).with_alpha(RAIN_CLOUD_ALPHA));
                         if condition == Condition::Thunder {
-                            lightning(window, area, t);
+                            lightning(window, area, t, rtl);
                         }
                     }
                     Condition::Snow => {
                         snow(window, area, t, SNOW_FLAKES);
                         let (dx, dy, side) = SNOW_CLOUD;
-                        anchored_cloud(window, anchor, (0.0, dx, dy, side), s, bob, clouds.with_alpha(SNOW_CLOUD_ALPHA));
+                        anchored(window, (0.0, dx, dy, side), clouds.with_alpha(SNOW_CLOUD_ALPHA));
                     }
                 }
             });
@@ -649,6 +631,12 @@ fn icon_color(condition: Condition, day: bool, palette: &MandaraPalette) -> Colo
 /// A Celsius reading as a compact `23°` in the user's units.
 fn deg(units: Units, celsius: f32) -> SharedString {
     units.format_degrees(celsius).into()
+}
+
+/// A day's highest and lowest temperature.
+pub(crate) fn high_low(units: Units, high: f32, low: f32) -> SharedString {
+    let text = mandara_i18n::tf("H {high}  L {low}", &[("high", &deg(units, high)), ("low", &deg(units, low))]);
+    crate::bidi::keep_signs(&text).into_owned().into()
 }
 
 /// A km/h wind speed in the user's units: how it is written, and the number
@@ -751,7 +739,7 @@ fn build_labels(key: (i64, Lang), w: &Weather, cfg: &Arc<ShellConfig>) -> Labels
         animate: !cfg.motion.reduced(mandara_core::spring::system_reduced_motion()) && cfg.plugins.setting(ID, "animate", true),
         place: location_name(cfg).into(),
         temp: deg(units, w.temp),
-        hi_lo: w.days.first().map(|d| mandara_i18n::tf("H {high}  L {low}", &[("high", &deg(units, d.max)), ("low", &deg(units, d.min))]).into()),
+        hi_lo: w.days.first().map(|d| high_low(units, d.max, d.min)),
         feels: deg(units, w.feels_like),
         humidity: format!("{}%", w.humidity).into(),
         wind: wind(units, w.wind, cfg.weather.wind_unit).into(),
@@ -788,6 +776,7 @@ fn hero(id: &'static str, w: &Weather, l: &Labels, palette: &MandaraPalette, hei
                 .bottom(px(HERO_INSET_Y_PX))
                 .flex()
                 .flex_col()
+                .cross_start()
                 .justify_between()
                 .text_color(gpui::white())
                 .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).opacity(HERO_PLACE_OPACITY).child(l.place.clone()))
@@ -795,6 +784,7 @@ fn hero(id: &'static str, w: &Weather, l: &Labels, palette: &MandaraPalette, hei
                     div()
                         .flex()
                         .flex_col()
+                        .cross_start()
                         .child(
                             div()
                                 .font_family(display)
@@ -936,13 +926,14 @@ pub fn register(r: &mut PluginRegistry) {
                 move |palette, _, cx| {
                     let cx: &App = cx;
                     let Some(w) = hub(cx).read(cx).weather.weather.as_ref() else {
-                        return div().row().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
+                        return div().ltr_row().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
                     };
                     let cfg = config(cx).read(cx).snapshot();
                     let mut cache = bar_cache.borrow_mut();
                     let l = labels(&mut cache, w, &cfg);
                     div()
-                        .row()
+                        // The bar's chips read left to right in every language.
+                        .ltr_row()
                         .items_center()
                         .gap(px(CHIP_GAP_PX))
                         .child(icon(condition_icon(w.condition, w.is_day), crate::style::bar_icon(CHIP_ICON_PX), icon_color(w.condition, w.is_day, palette)))
@@ -1062,15 +1053,6 @@ pub fn register(r: &mut PluginRegistry) {
 mod tests {
     use super::*;
 
-    /// The config's weather checks (`ShellConfig::shows_weather`, which a
-    /// plugin's settings write is held to) name this plugin.
-    /// In Arabic the text is at the right, so the sun is at the left.
-    #[test]
-    fn the_sun_never_sits_behind_the_text() {
-        assert!(body_x_frac(false) > 0.5);
-        assert!((body_x_frac(false) + body_x_frac(true) - 1.0).abs() < f32::EPSILON);
-    }
-
     /// Arabic read these cards from the wrong side: the hours ran left to
     /// right, Bluetooth came before Wi-Fi, and a volume stood before its
     /// device. A plain `flex()` is a column
@@ -1088,6 +1070,8 @@ mod tests {
         }
     }
 
+    /// The config's weather checks (`ShellConfig::shows_weather`, which a
+    /// plugin's settings write is held to) name this plugin.
     #[test]
     fn the_configs_weather_plugin_is_this_one() {
         assert_eq!(ID, mandara_config::WEATHER_PLUGIN);
@@ -1148,6 +1132,17 @@ mod tests {
         cfg.location.shared = false;
         cfg.plugins.settings.insert(ID.into(), toml::toml! { latitude = 1.0 });
         assert_eq!(own_location(&cfg, ID), None);
+    }
+
+    #[test]
+    fn the_sky_art_is_mirrored_opposite_the_text() {
+        let w = 360.0;
+        let body = w * BODY_X_FRAC;
+        assert_eq!(sky_x(body, w, false), body, "left to right as ever");
+        assert_eq!(sky_x(body, w, true), w - body);
+        // A drifting cloud enters beyond one edge and leaves beyond the other.
+        assert_eq!(sky_x(-DRIFT_MARGIN_PX, w, true), w + DRIFT_MARGIN_PX);
+        assert_eq!(sky_x(w + DRIFT_MARGIN_PX, w, true), -DRIFT_MARGIN_PX);
     }
 
     #[test]

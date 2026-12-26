@@ -8,9 +8,10 @@
 //! Desktop clocks, then the language, unless the widget chooses them
 //! ([`mandara_config::widget_text`]).
 
-use chrono::NaiveDate;
+use chrono::{Datelike as _, NaiveDate, TimeDelta};
 use mandara_config::desktop::DateTimeConfig;
 use mandara_config::desktop_widgets::{Calendar, ClockWidget, TextOptions};
+use mandara_config::widget_text::hijri_at_home;
 use mandara_i18n::Lang;
 
 use crate::widgets::clock::{arabic_numerals, localized};
@@ -83,6 +84,13 @@ impl Lingo {
         if self.eastern { arabic_numerals(&s) } else { s }
     }
 
+    /// Temperatures one after another, in the widget's numerals and reading
+    /// direction: numbers alone don't say which way they read.
+    pub fn temperatures(&self, text: impl Into<String>) -> String {
+        let text = self.digits(text);
+        if self.rtl { format!("\u{200F}{text}") } else { text }
+    }
+
     /// `n` percent. Beside Arabic digits the sign is the Arabic one, to
     /// their left: a number alone has no letter to say so, the mark does.
     pub fn percent(&self, n: u32) -> String {
@@ -115,9 +123,12 @@ impl Lingo {
         if self.hijri_in_arabic || self.arabic() { arabic.to_string() } else { self.word(latin) }
     }
 
-    /// Hijri digits: Eastern when the date is written in Arabic.
-    pub fn hijri_digits(&self, n: i64) -> String {
-        if self.hijri_in_arabic { arabic_numerals(&n.to_string()) } else { self.digits(n.to_string()) }
+    /// The digits of a Hijri date: the widget's where that date is at home,
+    /// like the Gregorian one beside it. In another language a Hijri date in
+    /// Arabic keeps the Eastern ones.
+    pub fn hijri_digits(&self, n: impl ToString) -> String {
+        let foreign = self.hijri_in_arabic && !hijri_at_home(self.lang.unwrap_or_else(mandara_i18n::language));
+        if foreign { arabic_numerals(&n.to_string()) } else { self.digits(n.to_string()) }
     }
 
     /// `5 Jumada al-Ula` (Arabic reads day, month).
@@ -137,6 +148,66 @@ pub fn dated(l: &Lingo, date: &NaiveDate, pattern: &str, hijri: Option<HijriDate
     let g = l.calendar.gregorian().then(|| l.date(date, pattern));
     let h = if l.calendar.hijri() { Some(hijri.map(|h| l.hijri_day_month(h)).unwrap_or_default()) } else { None };
     [g, h].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(sep)
+}
+
+/// How a calendar card counts its days: by Hijri months when it is set to
+/// the Hijri calendar alone, by Gregorian months otherwise.
+#[derive(Copy, Clone, Debug)]
+pub struct DayCount {
+    /// The moon-sighting correction, while the card counts Hijri days.
+    hijri: Option<i64>,
+    /// The day the card marks: after sunset the Hijri day is tomorrow's.
+    pub today: NaiveDate,
+}
+
+impl DayCount {
+    /// `hijri` is today's Hijri date as [`HijriDate`] gives it, `offset`
+    /// the owner's correction it was read with.
+    pub fn of(l: &Lingo, today: NaiveDate, hijri: Option<HijriDate>, offset: i64) -> Self {
+        let Some(h) = hijri.filter(|_| l.calendar.hijri() && !l.calendar.gregorian()) else {
+            return Self { hijri: None, today };
+        };
+        let count = Self { hijri: Some(offset), today };
+        match today.succ_opt() {
+            Some(next) if hijri_of(next + TimeDelta::days(offset)) == h => Self { today: next, ..count },
+            _ => count,
+        }
+    }
+
+    /// `(year, month, day)` of `d`.
+    fn date(&self, d: NaiveDate) -> HijriDate {
+        match self.hijri {
+            Some(offset) => hijri_of(d + TimeDelta::days(offset)),
+            None => (i64::from(d.year()), d.month() as usize, i64::from(d.day())),
+        }
+    }
+
+    /// The first day of today's month.
+    pub fn first(&self) -> NaiveDate {
+        self.today - TimeDelta::days(self.date(self.today).2 - 1)
+    }
+
+    /// Whether `d` is in today's month.
+    pub fn this_month(&self, d: NaiveDate) -> bool {
+        let (a, b) = (self.date(d), self.date(self.today));
+        (a.0, a.1) == (b.0, b.1)
+    }
+
+    /// How far into its year today is. Hijri months have 30 and 29 days in
+    /// turn; only the last can gain one.
+    pub fn day_of_year(&self, l: &Lingo) -> String {
+        if self.hijri.is_none() {
+            return l.date(&self.today, "%j");
+        }
+        let (_, month, day) = self.date(self.today);
+        l.hijri_digits(format!("{:03}", 29 * (month as i64 - 1) + month as i64 / 2 + day))
+    }
+
+    /// The number written on `d`.
+    pub fn number(&self, l: &Lingo, d: NaiveDate) -> String {
+        let day = self.date(d).2;
+        if self.hijri.is_some() { l.hijri_digits(day) } else { l.digits(day.to_string()) }
+    }
 }
 
 /// The Hijri date of `date` (no sunset rule: for previews and tests).
@@ -185,5 +256,25 @@ mod tests {
         // The Hijri date in Arabic keeps its own digits and names.
         let ar = Lingo::of(&TextOptions { hijri_in_arabic: Some(true), ..opts(Numerals::Western, Calendar::Hijri, "en") }, false, None);
         assert!(ar.hijri_day_month(h).chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c)));
+    }
+
+    #[test]
+    fn both_dates_of_a_line_have_the_same_digits() {
+        let d = NaiveDate::from_ymd_opt(2026, 12, 25).expect("date");
+        let line = |numerals, language: &str, hijri_in_arabic| {
+            let l = Lingo::of(&TextOptions { hijri_in_arabic, ..opts(numerals, Calendar::Both, language) }, false, None);
+            dated(&l, &d, "%-d %B", Some((1448, 7, 15)), " · ")
+        };
+        let kinds = |s: &str| (s.chars().any(|c| c.is_ascii_digit()), s.chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c)));
+        for language in ["ar", "fa", "ur"] {
+            for hijri_in_arabic in [None, Some(true), Some(false)] {
+                let (western, eastern) = (line(Numerals::Western, language, hijri_in_arabic), line(Numerals::EasternArabic, language, hijri_in_arabic));
+                assert_eq!(kinds(&western), (true, false), "{language}: {western}");
+                assert_eq!(kinds(&eastern), (false, true), "{language}: {eastern}");
+            }
+        }
+        assert_eq!(line(Numerals::Western, "ar", None), "25 ديسمبر · 15 رجب");
+        // Chosen by hand in another language, it stays as it was.
+        assert_eq!(line(Numerals::Western, "de", Some(true)), "25. Dezember · ١٥ رجب");
     }
 }

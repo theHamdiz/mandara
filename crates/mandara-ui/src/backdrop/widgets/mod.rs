@@ -69,7 +69,6 @@ use self::layout::{ClockStrings, Composition, MonitorLine};
 use self::lingo::{HijriDate, Lingo};
 use crate::backdrop::paint::FontNames;
 use crate::lock::paint::TextPainter;
-use crate::widgets::clock::arabic_numerals;
 use crate::widgets::system::format_bytes;
 
 /// Plane index of widget `i`'s static plane (its live plane is the next).
@@ -141,6 +140,8 @@ pub struct WidgetScene {
     /// Today's Hijri date (the day begins at Maghrib), while a widget may
     /// show it.
     pub hijri: Option<HijriDate>,
+    /// The owner's moon-sighting correction, for the other days a card shows.
+    pub hijri_offset: i64,
     /// The weather in full, while a weather widget shows.
     pub forecast: Option<Forecast>,
     /// The World clock plugin's cities (a world clock widget without its
@@ -564,6 +565,7 @@ impl Default for WidgetScene {
             moving: None,
             surface: Color::oklch(0.22, 0.02, 250.0),
             hijri: None,
+            hijri_offset: 0,
             forecast: None,
             world_cities: Vec::new(),
             week_start: 0,
@@ -1212,12 +1214,7 @@ pub fn clock_strings(
         month,
         numeric_date: match hijri.filter(|_| l.calendar.hijri()) {
             Some((_, hm, hd)) if hijri_only => {
-                let s = format!("{hd:02}/{hm:02}");
-                if l.hijri_in_arabic {
-                    arabic_numerals(&s)
-                } else {
-                    l.digits(s)
-                }
+                l.hijri_digits(format!("{hd:02}/{hm:02}"))
             }
             _ => lingo::dated(&l, &date, tk("%d/%m"), hijri, face_separator()),
         },
@@ -1839,6 +1836,7 @@ fn lay_out_fit(
                 now,
                 &Lingo::of(&d.locale, scene.rtl, None),
                 scene.hijri,
+                scene.hijri_offset,
                 scene.week_start,
                 scene.h24,
                 k,
@@ -2457,7 +2455,7 @@ pub fn step_static(
                 o.primary.to_rgba8(),
                 o.fonts,
                 &scene.weather,
-                &scene.hijri,
+                (scene.hijri, scene.hijri_offset),
             ),
             (
                 scene.h24,
@@ -3700,6 +3698,73 @@ pub(super) mod tests {
         assert_eq!(greeting(18), "Good evening");
         assert_eq!(greeting(23), "Good night");
         assert_eq!(greeting(2), "Good night");
+    }
+
+    /// Every weather style, language and kind of digit: each degree and
+    /// percent sign is drawn at its own number.
+    #[test]
+    fn weather_signs_stay_at_their_numbers() {
+        use mandara_config::desktop_widgets::{Numerals, TextOptions, WeatherLayout, WeatherWidget};
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let output = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let now = Local::now();
+        let mild = texts::sample_forecast(now.date_naive());
+        let mut frost = mild.clone();
+        (frost.temp, frost.feels_like) = (-5.0, -11.0);
+        frost.days.iter_mut().for_each(|(_, _, min, max)| (*min, *max) = (*min - 30.0, *max - 30.0));
+        frost.hours.iter_mut().for_each(|(_, _, t)| *t -= 30.0);
+        let mut text = TextPainter::new();
+        let mut faults = Vec::new();
+        let mut signs = 0;
+        for layout in [
+            WeatherLayout::Hero,
+            WeatherLayout::Compact,
+            WeatherLayout::Sentence,
+            WeatherLayout::Disc,
+            WeatherLayout::Hourly,
+            WeatherLayout::Ribbon,
+            WeatherLayout::Thermometer,
+            WeatherLayout::HumidityRose,
+        ] {
+            for (language, numerals) in ["ar", "fa", "ur"].into_iter().flat_map(|l| [Numerals::EasternArabic, Numerals::Western].map(|n| (l, n))) {
+                let widget = DesktopWidget {
+                    kind: WidgetKind::Weather(WeatherWidget {
+                        layout,
+                        details: true,
+                        locale: TextOptions { language: language.into(), numerals, ..Default::default() },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                for forecast in [&mild, &frost] {
+                    let mut scene = scene(vec![widget.clone()]);
+                    scene.forecast = Some(forecast.clone());
+                    let laid = lay_out(&widget, &output, &scene, None, &now, &mut text).expect("laid out");
+                    let family_of = fonts.for_look(widget.kind.look());
+                    for mark in &laid.comp.marks {
+                        let layout::MarkKind::Text { text: shown, style: s, .. } = &mark.kind else { continue };
+                        signs += shown.matches(['°', '%']).count();
+                        let font = crate::lock::paint::Font { family: draw::family(&family_of, s.role), size: s.size, weight: s.weight, tabular: true, tracking: s.tracking };
+                        faults.extend(text.faults(shown, &font).into_iter().map(|f| format!("{layout:?} {language} {numerals:?}: {f}")));
+                    }
+                }
+            }
+        }
+        assert!(signs > 100, "only {signs} signs seen");
+        assert!(faults.is_empty(), "{} of {signs}: {faults:#?}", faults.len());
     }
 
     #[test]

@@ -62,6 +62,13 @@ fn command_output_until(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let parent = std::process::id();
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe { cmd.pre_exec(move || parent_death(parent)) };
+    }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     if let Some(watch) = watch
         && let Ok(mut held) = watch.lock()
@@ -643,6 +650,71 @@ mod tests {
         let err = command_output(&mut cmd, Duration::from_millis(200)).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Runs only as the process of its own of the next test.
+    #[test]
+    fn probing_entry() {
+        let Some(note) = std::env::var_os("MANDARA_TEST_PROBING") else { return };
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "ffmpeg::tests::probed_entry"]).env("MANDARA_TEST_PROBED", note);
+        let _ = command_output(&mut cmd, Duration::from_secs(600));
+    }
+
+    /// Stands in for an ffprobe that takes its time: says which process it
+    /// is, then waits. Runs only as [`probing_entry`]'s child.
+    #[test]
+    fn probed_entry() {
+        let Some(note) = std::env::var_os("MANDARA_TEST_PROBED") else { return };
+        std::fs::write(note, std::process::id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_secs(600));
+    }
+
+    /// The process that asks ffprobe may be killed at any moment.
+    #[test]
+    fn a_probe_ends_with_the_process_that_asked() {
+        let note = std::env::temp_dir().join(format!("mandara-probing-{}", std::process::id()));
+        let mut asks = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ffmpeg::tests::probing_entry", "--nocapture"])
+            .env("MANDARA_TEST_PROBING", &note)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = |what: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while !what() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            what()
+        };
+        let pid = || std::fs::read_to_string(&note).ok()?.trim().parse::<u32>().ok();
+        let started = until(&|| pid().is_some());
+        let probe = pid();
+        // `None`: nobody could tell. Not every system has a /proc as Linux
+        // has it, and a `ps` that found nothing says nothing at all.
+        let runs = || {
+            let pid = probe?.to_string();
+            let state = if cfg!(target_os = "linux") {
+                match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                    Ok(stat) => stat.rsplit_once(") ")?.1.to_owned(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+                    Err(_) => return None,
+                }
+            } else {
+                let ps = Command::new("ps").args(["-o", "stat=", "-p", &pid]).output().ok()?;
+                if ps.status.code() == Some(1) && ps.stdout.is_empty() && ps.stderr.is_empty() {
+                    return Some(false);
+                }
+                String::from_utf8(ps.stdout).ok().filter(|_| ps.status.success())?.trim().to_owned()
+            };
+            state.chars().next().map(|s| s != 'Z')
+        };
+        let ran = runs();
+        asks.kill().unwrap();
+        asks.wait().unwrap();
+        let _ = std::fs::remove_file(&note);
+        assert!(started && ran == Some(true));
+        assert!(until(&|| runs() == Some(false)), "it was left behind");
     }
 
     #[test]

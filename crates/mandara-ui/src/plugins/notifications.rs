@@ -129,7 +129,7 @@ const DISMISS_PX: f32 = 24.0;
 
 // Card height estimate (sizes the panel before layout).
 const EST_PAD_H: f32 = 24.0;
-const EST_TITLE_H: f32 = 18.0;
+const EST_TITLE_H: f32 = 23.0;
 const EST_BODY_GAP_H: f32 = 3.0;
 /// Characters per body line at the card width.
 const EST_CHARS_PER_LINE: f32 = 44.0;
@@ -138,10 +138,16 @@ const EST_CHAR_PX: f32 = 6.8;
 const EST_BESIDE_TEXT_PX: f32 = CARD_PAD_PX * 2.0 + CARD_ICON_PX + CARD_GAP_PX;
 const EST_ACTIONS_H: f32 = 32.0;
 const EST_NOTE_H: f32 = 19.0;
+/// The bar and the gaps above it.
+const EST_PROGRESS_H: f32 = TEXT_GAP_PX * 2.0 + PROGRESS_H_PX;
 const EST_MIN_CARD_H: f32 = 62.0;
 /// Gap between cards in a group.
 const GROUP_GAP_PX: f32 = 6.0;
 
+/// A sidebar narrower than this has no room for "Do not disturb" in words.
+const NARROW_PX: f32 = 360.0;
+/// The moon's plate while do-not-disturb is on.
+const DND_FILL_ALPHA: f32 = 0.16;
 // Group header.
 const GROUP_HEAD_H: f32 = 22.0;
 const GROUP_HEAD_GAP_PX: f32 = 8.0;
@@ -690,7 +696,8 @@ fn card_height(n: &Notification) -> f32 {
     };
     let actions = if n.actions.iter().any(|(k, _)| k != "default") { EST_ACTIONS_H } else { 0.0 };
     let note = if n.note.is_empty() { 0.0 } else { EST_NOTE_H };
-    (EST_PAD_H + EST_TITLE_H + body + note + actions).max(EST_MIN_CARD_H)
+    let progress = if n.progress.is_some() { EST_PROGRESS_H } else { 0.0 };
+    (EST_PAD_H + EST_TITLE_H + body + note + progress + actions).max(EST_MIN_CARD_H)
 }
 
 fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraPalette) -> impl IntoElement {
@@ -772,7 +779,7 @@ fn subtitle(state: &NotificationsState) -> SharedString {
 /// The grouped list used by the panel and the sidebar card, showing at
 /// most `limit` cards. Returns the element, its estimated height and
 /// whether more cards exist past the limit.
-fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
+fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, narrow: bool, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
     let dnd = state.dnd;
     let quiet = state.quiet();
     let accent = readable(palette.primary, palette);
@@ -780,9 +787,16 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
         .row()
         .items_center()
         .gap(px(CONTROLS_GAP_PX))
-        .child(pill_button("notif-dnd", Some("moon"), t("Do not disturb"), if dnd { accent } else { palette.on_surface_variant }, palette, move |_, cx| {
-            send(cx, NotificationCommand::SetDnd(!dnd))
-        }))
+        .child({
+            let color = if dnd { accent } else { palette.on_surface_variant };
+            let toggle = move |_: &mut Window, cx: &mut App| send(cx, NotificationCommand::SetDnd(!dnd));
+            // The moon alone leaves a narrow sidebar room for the heading.
+            if narrow {
+                icon_button("notif-dnd", "moon", CLEAR_ALL_PX, color, dnd.then(|| color.with_alpha(DND_FILL_ALPHA)), toggle).into_any_element()
+            } else {
+                pill_button("notif-dnd", Some("moon"), t("Do not disturb"), color, palette, toggle).into_any_element()
+            }
+        })
         .when(!state.items.is_empty(), |el| el.child(icon_button("notif-clear", "trash", CLEAR_ALL_PX, palette.on_surface_variant, None, |_, cx| send(cx, NotificationCommand::DismissAll))));
     let head = header(if quiet { "moon" } else { "bell" }, accent, t("Notifications"), subtitle(state), palette, Some(controls.into_any_element()));
     let mut h = HEADER_H;
@@ -1045,7 +1059,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let alive = swipe.read(cx).id().is_none_or(|id| hub.read(cx).notifications.items.iter().any(|n| n.id == id));
                 let frame = swipe::Controller::frame(&swipe, alive, window, cx);
                 // Borrow this frame's history instead of cloning it.
-                let (body, h, more) = center(&hub.read(cx).notifications, palette, Some(&p), r, page.get(), Some(&frame));
+                let (body, h, more) = center(&hub.read(cx).notifications, palette, Some(&p), r, page.get(), false, Some(&frame));
                 let h = if more { h + MORE_H } else { h } + if composer.is_some() { REPLY_H + tokens::MD } else { 0.0 };
                 sc.set(size(px(PANEL_W), px((PAD * 2.0 + h).min(MAX_PANEL_H))));
                 let list = div()
@@ -1075,8 +1089,9 @@ pub fn register(r: &mut PluginRegistry) {
                 }
                 let alive = swipe.read(cx).id().is_none_or(|id| hub.read(cx).notifications.items.iter().any(|n| n.id == id));
                 let frame = swipe::Controller::frame(&swipe, alive, window, cx);
+                let narrow = crate::state::config(cx).read(cx).get().sidebar.width < NARROW_PX;
                 card(palette).relative()
-                    .child(center(&hub.read(cx).notifications, palette, None, SIDEBAR_RADIUS_PX, SIDEBAR_LIMIT, Some(&frame)).0)
+                    .child(center(&hub.read(cx).notifications, palette, None, SIDEBAR_RADIUS_PX, SIDEBAR_LIMIT, narrow, Some(&frame)).0)
                     .children(frame.listeners()).into_any_element()
             },
             window,
@@ -1293,6 +1308,35 @@ mod tests {
         assert_eq!(say(Lang::Ar, 3), ["\u{200f}3 إشعارات", "\u{200f}3 إشعارات غير مقروءة"]);
         assert_eq!(say(Lang::Ar, 11), ["\u{200f}11 إشعارًا", "\u{200f}11 إشعارًا غير مقروء"]);
         assert_eq!(say(Lang::Ru, 22), ["22 уведомления", "22 непрочитанных уведомления"]);
+    }
+
+    /// The panel is as high as `center` says: a card it counts too low is
+    /// cut off at the panel's edge.
+    #[test]
+    fn the_panel_has_room_for_every_card() {
+        struct List(NotificationsState, Rc<Cell<f32>>);
+        impl gpui::Render for List {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let (list, _, _) = center(&self.0, &mandara_theme::engine::default_palette(true), None, PAD, PAGE_SIZE, false, None);
+                let height = self.1.clone();
+                div().size_full().child(div().w(px(PANEL_W - 2.0 * PAD)).relative().child(list).child(gpui::canvas(move |b, _, _| height.set(b.size.height.into()), |_, _, _, _| {}).absolute().size_full()))
+            }
+        }
+        crate::test_app::run(&[|cx| {
+            let card = |id, progress| Notification { id, app_name: "mail".into(), summary: "New message".into(), body: "See you at six".into(), progress, ..Default::default() };
+            for progress in [None, Some(40)] {
+                for count in [1, 2, 6] {
+                    let state = NotificationsState { active: true, items: (0..count).map(|id| card(id, progress)).collect(), ..Default::default() };
+                    let (_, said, more) = center(&state, &mandara_theme::engine::default_palette(true), None, PAD, PAGE_SIZE, false, None);
+                    let height = Rc::new(Cell::new(0.0));
+                    let seen = height.clone();
+                    let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| List(state, seen))).expect("a window");
+                    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).expect("a frame");
+                    let real = height.get();
+                    assert!(!more && real > 0.0 && said >= real - 1.0 && said <= real + PAD, "{count} cards, progress {progress:?}: {said} for {real}");
+                }
+            }
+        }]);
     }
 
     /// The bar's badge and the other panels write 0 to 9 in every language.

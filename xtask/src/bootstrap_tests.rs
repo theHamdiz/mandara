@@ -473,7 +473,7 @@ fn documented_download_command_checks_completion_and_preserves_the_callers_direc
         let guide = std::fs::read_to_string(crate::root().join("docs/install.md")).unwrap();
         let command = guide.lines().find(|line| line.starts_with("sh -c 'f=")).unwrap();
         assert!(command.contains("--proto =https"), "the initial request and redirects must stay on HTTPS");
-        let command = command.replace("https://thehamdiz.github.io/mandara/install.sh", &url).replace("--proto =https", "--proto =http");
+        let command = command.replace("https://mandara.sh/install.sh", &url).replace("--proto =https", "--proto =http");
         assert!(command.contains(&url));
         let command = format!("{command} --compositor kwin --prefix 'path with spaces'");
         let record = dir.path().join("executed");
@@ -555,7 +555,7 @@ fn the_public_command_refuses_plain_http_and_removes_its_script() {
     let published = guide.lines().find(|line| line.starts_with("sh -c 'f=")).unwrap();
     let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
     assert!(workflow.lines().any(|line| line.trim() == published), "release notes must use the documented verified installer");
-    let command = published.replace("https://thehamdiz.github.io/mandara/install.sh", "http://127.0.0.1:9/install.sh");
+    let command = published.replace("https://mandara.sh/install.sh", "http://127.0.0.1:9/install.sh");
     let output = Command::new("sh").args(["-c", &command]).env("TMPDIR", dir.path()).output().unwrap();
     // curl reports unsupported protocol before it tries the closed local port.
     assert_eq!(output.status.code(), Some(1), "{}", String::from_utf8_lossy(&output.stderr));

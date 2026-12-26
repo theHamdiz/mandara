@@ -1,0 +1,121 @@
+{
+ "batchcomplete": true,
+ "query": {
+  "pages": [
+   {
+    "pageid": 217417,
+    "ns": 6,
+    "title": "File:Six weeks old cat (aka).jpg",
+    "index": 6,
+    "imageinfo": [
+     {
+      "size": 1002278,
+      "width": 2122,
+      "height": 1415,
+      "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Six_weeks_old_cat_%28aka%29.jpg/1920px-Six_weeks_old_cat_%28aka%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+      "thumbwidth": 1600,
+      "thumbheight": 1067,
+      "url": "https://upload.wikimedia.org/wikipedia/commons/c/c1/Six_weeks_old_cat_%28aka%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "descriptionurl": "https://commons.wikimedia.org/wiki/File:Six_weeks_old_cat_(aka).jpg",
+      "extmetadata": {
+       "ObjectName": {
+        "value": "Six weeks old cat (aka)",
+        "source": "mediawiki-metadata"
+       },
+       "Artist": {
+        "value": "<p>André Karwath aka <a href=\"//commons.wikimedia.org/wiki/User:Aka\" title=\"User:Aka\">Aka</a>\n</p>",
+        "source": "commons-desc-page"
+       },
+       "LicenseShortName": {
+        "value": "CC BY-SA 2.5",
+        "source": "commons-desc-page",
+        "hidden": ""
+       },
+       "LicenseUrl": {
+        "value": "https://creativecommons.org/licenses/by-sa/2.5",
+        "source": "commons-desc-page"
+       }
+      },
+      "mime": "image/jpeg"
+     }
+    ]
+   },
+   {
+    "pageid": 7552275,
+    "ns": 6,
+    "title": "File:Solar corona above statue of El Cid SF CA.jpg",
+    "index": 3,
+    "imageinfo": [
+     {
+      "size": 1331381,
+      "width": 2000,
+      "height": 2253,
+      "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f9/Solar_corona_above_statue_of_El_Cid_SF_CA.jpg/1920px-Solar_corona_above_statue_of_El_Cid_SF_CA.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+      "thumbwidth": 1600,
+      "thumbheight": 1802,
+      "url": "https://upload.wikimedia.org/wikipedia/commons/f/f9/Solar_corona_above_statue_of_El_Cid_SF_CA.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "descriptionurl": "https://commons.wikimedia.org/wiki/File:Solar_corona_above_statue_of_El_Cid_SF_CA.jpg",
+      "extmetadata": {
+       "ObjectName": {
+        "value": "Solar corona above statue of El Cid SF CA",
+        "source": "mediawiki-metadata"
+       },
+       "Artist": {
+        "value": "<a rel=\"nofollow\" class=\"external text\" href=\"https://sites.google.com/site/thebrockeninglory/\">Brocken Inaglory</a>",
+        "source": "commons-desc-page"
+       },
+       "LicenseShortName": {
+        "value": "CC BY-SA 3.0",
+        "source": "commons-desc-page",
+        "hidden": ""
+       },
+       "LicenseUrl": {
+        "value": "https://creativecommons.org/licenses/by-sa/3.0",
+        "source": "commons-desc-page"
+       }
+      },
+      "mime": "image/jpeg"
+     }
+    ]
+   },
+   {
+    "pageid": 16566386,
+    "ns": 6,
+    "title": "File:Cervus elaphus Luc Viatour 2.jpg",
+    "index": 4,
+    "imageinfo": [
+     {
+      "size": 3296405,
+      "width": 2556,
+      "height": 1704,
+      "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Cervus_elaphus_Luc_Viatour_2.jpg/1920px-Cervus_elaphus_Luc_Viatour_2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+      "thumbwidth": 1600,
+      "thumbheight": 1067,
+      "url": "https://upload.wikimedia.org/wikipedia/commons/0/01/Cervus_elaphus_Luc_Viatour_2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "descriptionurl": "https://commons.wikimedia.org/wiki/File:Cervus_elaphus_Luc_Viatour_2.jpg",
+      "extmetadata": {
+       "ObjectName": {
+        "value": "Cervus elaphus Luc Viatour 2",
+        "source": "mediawiki-metadata"
+       },
+       "Artist": {
+        "value": "<a href=\"//commons.wikimedia.org/wiki/User:Lviatour\" title=\"User:Lviatour\">Lviatour</a>",
+        "source": "commons-desc-page"
+       },
+       "LicenseShortName": {
+        "value": "CC BY-SA 3.0",
+        "source": "commons-desc-page",
+        "hidden": ""
+       },
+       "LicenseUrl": {
+        "value": "https://creativecommons.org/licenses/by-sa/3.0",
+        "source": "commons-desc-page"
+       }
+      },
+      "mime": "image/jpeg"
+     }
+    ]
+   }
+  ]
+ }
+}

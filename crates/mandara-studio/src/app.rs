@@ -3497,7 +3497,8 @@ const ISSUES_URL: &str = "https://github.com/theHamdiz/mandara/issues";
 const PLUGIN_GUIDE_URL: &str = "https://github.com/theHamdiz/mandara/blob/main/PLUGINS.md";
 const RELEASES_URL: &str = "https://github.com/theHamdiz/mandara/releases";
 /// Optional support for the project (AI credits and developer time).
-pub(crate) const SUPPORT_URL: &str = "https://ko-fi.com/thehamdiz";
+const KOFI_URL: &str = "https://ko-fi.com/thehamdiz";
+const PATREON_URL: &str = "https://patreon.com/theHamdiz";
 /// The license, shown as is (an SPDX identifier, never translated).
 const LICENSE: &str = "GPL-3.0-or-later";
 

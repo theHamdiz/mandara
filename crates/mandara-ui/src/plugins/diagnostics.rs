@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use mandara_core::drm_usage;
 use mandara_plugins::{CommandSpec, PluginOrigin, PluginRegistry};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -261,7 +262,8 @@ const MIN_INTERVAL_MS: f32 = 0.1;
 const JANK_FACTOR: f32 = 1.5;
 /// A surface that rendered within this many ms counts as animating.
 const ANIMATING_WITHIN_MS: f32 = 250.0;
-/// KiB per MiB (and MiB per GiB), and bytes per KiB.
+/// Bytes per KiB.
+#[cfg(target_os = "freebsd")]
 const KIB: u64 = 1024;
 
 /// Percentiles of `values` (sorted copy): `(p50, p95, p99, max)`.
@@ -351,27 +353,19 @@ pub fn drm_usage(fdinfos: &[String]) -> (HashMap<String, u64>, HashMap<String, u
     let mut engines = HashMap::new();
     let mut seen = std::collections::HashSet::new();
     for info in fdinfos {
-        let field = |name: &str| info.lines().find_map(|l| l.strip_prefix(name).map(|v| v.trim().to_string()));
-        let Some(client) = field("drm-client-id:") else { continue };
+        let Some(client) = drm_usage::field(info, "drm-client-id") else { continue };
         if !seen.insert(client) {
             continue;
         }
         for line in info.lines() {
             let Some((k, v)) = line.split_once(':') else { continue };
-            let mut parts = v.split_whitespace();
-            let (Some(n), unit) = (parts.next().and_then(|n| n.parse::<u64>().ok()), parts.next()) else { continue };
             if let Some(region) = k.strip_prefix("drm-memory-") {
-                let kib = match unit {
-                    Some("MiB") => n * KIB,
-                    Some("GiB") => n * KIB * KIB,
-                    Some("KiB") => n,
-                    _ => n / KIB,
-                };
-                *memory.entry(region.trim().to_string()).or_default() += kib;
+                let kib = if region == "vram" { drm_usage::vram_kib(info) } else { drm_usage::kib(v) };
+                *memory.entry(region.trim().to_string()).or_default() += kib.unwrap_or(0);
             } else if let Some(engine) = k.strip_prefix("drm-engine-")
-                && unit == Some("ns")
+                && let Some(ns) = v.trim().strip_suffix(" ns").and_then(|n| n.parse::<u64>().ok())
             {
-                *engines.entry(engine.trim().to_string()).or_default() += n;
+                *engines.entry(engine.trim().to_string()).or_default() += ns;
             }
         }
     }
@@ -528,5 +522,7 @@ mod tests {
         assert_eq!(mem["vram"], 954840, "a client id is only counted once");
         assert_eq!(mem["gtt"], 4096);
         assert_eq!(eng["gfx"], 1000);
+        let inflated = "drm-client-id:\t45\ndrm-total-vram:\t240276 KiB\ndrm-purgeable-vram:\t714 MiB\ndrm-memory-vram:\t955608 KiB\n".to_string();
+        assert_eq!(drm_usage(&[inflated]).0["vram"], 240276, "no more than there is");
     }
 }

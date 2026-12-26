@@ -198,6 +198,24 @@
       "motif": "slide",
       "panel": null
     },
+    "picture-puzzle": {
+      "glyph": "One large cream jigsaw silhouette, about 300 units wide, with smooth knobs at the top and right and matching sockets cut into the bottom and left; a warm sky, coral sun and teal sea sit inside its body behind a broad cream edge. Twilight violet glass tile with the shared light, rim and shoreline. The silhouette reads at 32 px; no second piece, picture frame or lettering.",
+      "palette": "twilight",
+      "motif": "jigsaw",
+      "panel": null
+    },
+    "number-slide": {
+      "glyph": "A dark rounded three-by-three tray holds eight large rounded tiles with clean path numerals 1 through 8. The gold 8 sits halfway between the bottom-middle and bottom-right places, with clear space around it and one open corner. Corniche blue glass tile with the shared light, rim and shoreline, distinct from 2048's two-by-two merge board.",
+      "palette": "corniche",
+      "motif": "numbergrid",
+      "panel": null
+    },
+    "minesweeper": {
+      "glyph": "A close two-by-two block of large rounded cells: a bold gold pennant and dark pole on a raised cream cell, a centered cream path-drawn 1 and a teal sea mine with a large round body and short, thick knobs on recessed dark cells, and one raised plain cream cell. Obsidian emerald glass tile with the shared light, rim and shoreline. No skulls or violent imagery.",
+      "palette": "obsidian",
+      "motif": "minefield",
+      "panel": null
+    },
     "stash": {
       "glyph": "Cream floating tray seen from above holding a document and a mountain-and-sun picture, with a tilted card dropping along a short gold motion arc; Corniche sea-glass tile with the shared light, rim and shoreline. Original hand-authored SVG for temporary desktop shelves; no generated image, trademarked marks, mascot or lettering.",
       "palette": "corniche",

@@ -22,7 +22,7 @@ use gpui::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::drives::{Drive, DrivesCommand, DrivesService, DrivesState, Volume, spawn_drives_service, wipe};
 use mandara_theme::{Color, MandaraPalette};
@@ -33,6 +33,7 @@ use super::panel_fx::{
     ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state,
     glass_card, glow, header, icon_chip, partner, percent_text, readable, redraw_in, section,
 };
+use crate::bidi::{Bidi as _, ltr_isolate};
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -469,7 +470,7 @@ impl Render for PassField {
             .h(px(FIELD_H))
             .px(px(FIELD_PAD_X_PX))
             .rounded_full()
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .bg(palette.surface_container_high.hsla())
@@ -535,7 +536,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, icon_name: Option<&'static
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BADGE_GAP_PX))
         .bg(tint.with_alpha(alpha(BADGE_FILL, palette)).hsla())
@@ -567,7 +568,7 @@ fn action(
         .px(px(ACTION_PAD_X_PX))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .cursor_pointer()
@@ -594,7 +595,7 @@ fn working(palette: &MandaraPalette) -> AnyElement {
         .px(px(ACTION_PAD_X_PX))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .bg(palette.on_surface.with_alpha(WORKING_FILL_ALPHA).hsla())
@@ -618,6 +619,11 @@ fn drive_kind(d: &Drive) -> String {
     }
 }
 
+/// A size in one piece ("34.4 GB") also inside a right-to-left line.
+fn size_text(bytes: u64) -> String {
+    ltr_isolate(&format_bytes(bytes))
+}
+
 fn volume_name(v: &Volume) -> String {
     let inner = v.effective();
     if !inner.label.is_empty() {
@@ -628,7 +634,7 @@ fn volume_name(v: &Volume) -> String {
         // Unlabelled but mounted: name it after where it lives.
         if mount == "/" { t("System").into() } else { mount.rsplit('/').find(|s| !s.is_empty()).unwrap_or(mount).to_string() }
     } else {
-        tf("{size} volume", &[("size", &format_bytes(v.size))])
+        tf("{size} volume", &[("size", &size_text(v.size))])
     }
 }
 
@@ -663,15 +669,15 @@ fn volume_row(v: &Volume, m: &Shared, palette: &MandaraPalette, radius: f32, war
     let mounts = &inner.mount_points;
     let primary_mount = v.primary_mount().map(str::to_string);
     let detail = if v.locked() {
-        tf("Locked · {size}", &[("size", &format_bytes(v.size))])
+        tf("Locked · {size}", &[("size", &size_text(v.size))])
     } else if let Some(mount) = &primary_mount {
         let more = if mounts.len() > 1 { format!(" +{}", mounts.len() - 1) } else { String::new() };
         match inner.usage {
-            Some((used, total)) => tf("{mount}{more} · {used} of {total}", &[("mount", mount), ("more", &more), ("used", &format_bytes(used)), ("total", &format_bytes(total))]),
-            None => format!("{mount}{more}"),
+            Some((used, total)) => tf("{mount}{more} · {used} of {total}", &[("mount", &ltr_isolate(mount)), ("more", &more), ("used", &size_text(used)), ("total", &size_text(total))]),
+            None => ltr_isolate(&format!("{mount}{more}")),
         }
     } else {
-        tf("Not mounted · {size}", &[("size", &format_bytes(v.size))])
+        tf("Not mounted · {size}", &[("size", &size_text(v.size))])
     };
     let fs: &str = if inner.fs_type.is_empty() { &v.fs_type } else { &inner.fs_type };
     let button_fill = alpha(ROW_BUTTON_FILL, palette);
@@ -731,7 +737,7 @@ fn volume_row(v: &Volume, m: &Shared, palette: &MandaraPalette, radius: f32, war
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .hover(move |s| s.bg(hover.hsla()))
@@ -745,7 +751,7 @@ fn volume_row(v: &Volume, m: &Shared, palette: &MandaraPalette, radius: f32, war
                 .gap(px(ROW_LINE_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(ROW_TITLE_GAP_PX))
                         .min_w(px(0.0))
@@ -760,10 +766,10 @@ fn volume_row(v: &Volume, m: &Shared, palette: &MandaraPalette, radius: f32, war
                         .text_size(px(text::LABEL))
                         .text_color(palette.on_surface_variant.with_alpha(ROW_DETAIL_ALPHA).hsla())
                         .truncate()
-                        .child(format!("{} · {detail}", v.device_name())),
+                        .child(crate::bidi::rtl_line(format!("{} · {detail}", v.device_name()))),
                 ),
         )
-        .child(div().flex_none().flex().items_center().gap(px(ROW_TITLE_GAP_PX)).children(actions))
+        .child(div().flex_none().row().items_center().gap(px(ROW_TITLE_GAP_PX)).children(actions))
         .into_any_element()
 }
 
@@ -775,7 +781,7 @@ fn drive_card(d: &Drive, m: &Shared, palette: &MandaraPalette, radius: f32, show
     let busy = m.borrow().busy.contains(&d.object_path);
     let mut sub = vec![drive_kind(d)];
     if d.size > 0 {
-        sub.push(format_bytes(d.size));
+        sub.push(size_text(d.size));
     }
     if !d.device.is_empty() {
         sub.push(d.device_name().to_string());
@@ -800,7 +806,7 @@ fn drive_card(d: &Drive, m: &Shared, palette: &MandaraPalette, radius: f32, show
     });
     let head = div()
         .h(px(DRIVE_HEAD_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .child(icon_chip(if removable { "usb" } else { "disk" }, accent, TILE))
@@ -882,7 +888,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         .h(px(BUTTON_H))
         .px(px(UNLOCK_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_TITLE_GAP_PX))
         .cursor_pointer()
@@ -907,7 +913,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         .gap(px(ROW_GAP_PX))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::MD))
                 .child(icon_chip("lock", tertiary, TILE))
@@ -924,7 +930,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         .child(field.clone())
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .child(
@@ -955,12 +961,12 @@ fn toast(ok: bool, msg: SharedString, palette: &MandaraPalette) -> AnyElement {
             div()
                 .max_w(px(PANEL_W - PAD * TOAST_SIDE_PADS))
                 .h(px(TOAST_H))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_L_PX))
+                .pad_end(px(TOAST_PAD_R_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)), TOAST_SHADOW_BLUR_PX, 0.0, TOAST_SHADOW_DY_PX)])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .child(
@@ -1059,7 +1065,7 @@ impl View {
         } else if !state.available {
             t("UDisks2 is not available").to_string()
         } else {
-            tf("{drives} drives · {mounted} mounted", &[("drives", &state.drives.len()), ("mounted", &mounted)])
+            tn("1 drive · {mounted} mounted", "{drives} drives · {mounted} mounted", state.drives.len(), &[("drives", &state.drives.len()), ("mounted", &mounted)])
         };
         let refresh = {
             let m = m.clone();

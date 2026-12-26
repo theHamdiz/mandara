@@ -215,10 +215,18 @@ fn prune(cx: &mut App) {
         docked(&id, &output, pinned, false, cx);
     }
     if live_changed {
-        for (_, v) in shell_views(cx) {
-            v.update(cx, |_, cx| cx.notify());
-        }
+        tell_live(cx);
     }
+}
+
+/// The panels floating changed: the bars' chips tint for them, and what
+/// follows its panel being open (a game's clock) follows the shell's state.
+fn tell_live(cx: &mut App) {
+    for (_, v) in shell_views(cx) {
+        v.update(cx, |_, cx| cx.notify());
+    }
+    // Later: the state may be what is being changed.
+    cx.defer(|cx| shell(cx).update(cx, |_, cx| cx.notify()));
 }
 
 fn set_live(id: &str, output: Option<&str>, cx: &mut App) {
@@ -227,10 +235,7 @@ fn set_live(id: &str, output: Option<&str>, cx: &mut App) {
     if let Some(o) = output {
         f.live.push((id.to_string(), o.to_string()));
     }
-    // The bar's chips tint for floating panels.
-    for (_, v) in shell_views(cx) {
-        v.update(cx, |_, cx| cx.notify());
-    }
+    tell_live(cx);
 }
 
 /// Carries out what the bar's panel slot asked for ([`dock::Effect`]).
