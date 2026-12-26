@@ -513,10 +513,10 @@ pub struct PanelsConfig {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SurfaceBlur {
-    /// Solid surfaces (zero wallpaper cutout, zero overhead).
+    /// Keeps existing per-surface glass toggles unchanged (uses default sigma on glass surfaces).
     #[default]
     Solid,
-    /// Pre-blurred wallpaper texture (zero compositor flash).
+    /// Applies `panels.blur_intensity` to frosted glass surfaces (zero compositor flash).
     Frost,
 }
 
