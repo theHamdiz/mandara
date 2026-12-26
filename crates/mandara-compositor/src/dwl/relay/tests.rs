@@ -318,3 +318,82 @@ fn a_reader_that_cannot_be_taken_in_costs_nothing() {
     set(before, &mut limit);
     until(&mut waiting, 1);
 }
+
+/// A visit to a new tag that is over when the update goes out changes only
+/// how many tags there are.
+#[test]
+fn more_tags_alone_are_a_change() {
+    let (ours, mut theirs) = UnixStream::pair().unwrap();
+    ours.set_nonblocking(true).unwrap();
+    let mut relay = Relay { stream: ours, pending: Pending::default(), status: Status::default() };
+    let mut status = Status::default();
+    let mut say = |tags: &str| {
+        block(tags).lines().for_each(|line| {
+            status.line(line);
+        });
+        status.all()
+    };
+    theirs.write_all(say("0 1 0 0").as_bytes()).unwrap();
+    assert!(relay.read().unwrap());
+    say("0 256 0 0");
+    let back = say("0 1 0 0");
+    theirs.write_all(back.as_bytes()).unwrap();
+    assert!(relay.read().unwrap());
+    assert_eq!(relay.status.view(|_| true).tags, 9);
+    theirs.write_all(back.as_bytes()).unwrap();
+    assert!(!relay.read().unwrap(), "the same again");
+}
+
+/// The process serving the status is replaced: its readers keep what dwl
+/// said last and find the next one.
+#[test]
+fn a_replaced_relay_is_found_again() {
+    let mut dwl = Dwl::start();
+    dwl.write(&block("1 1 1 0"));
+    let path = dwl.dir.path().join("s");
+    let mut shell = Follower::connect_to(path.clone()).unwrap();
+    let mut until = |shown: u32, there: bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            assert_ne!(shell.read(), Heard::Lost);
+            let now = shell.status().view(|_| true).outputs.get("A").map(|o| o.shown());
+            if now == Some(shown) && shell.relay().is_some() == there {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never saw {shown}, {there}: {now:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    until(1, true);
+    let Reader { mut stop, thread } = dwl.reader.take().unwrap();
+    stop.write_all(&[1]).unwrap();
+    let mut feed = thread.join().unwrap().unwrap();
+    feed.shared = None;
+    until(1, false);
+    // Not there yet at the first try.
+    std::thread::sleep(crate::RECONNECT_DELAY + Duration::from_millis(20));
+    until(1, false);
+    feed.shared = Some((listen(&path).unwrap(), path));
+    dwl.reader = Some(reader(feed));
+    dwl.write(&block("1 2 1 0"));
+    until(2, true);
+}
+
+#[test]
+fn a_relay_gone_for_good_is_given_up() {
+    let mut dwl = Dwl::start();
+    dwl.write(&block("1 1 1 0"));
+    let mut shell = Follower::connect_to(dwl.dir.path().join("s")).unwrap();
+    dwl.pipe = None;
+    dwl.reader.take().unwrap().thread.join().unwrap();
+    let mut tries = 0;
+    while shell.read() != Heard::Lost {
+        // Without the waiting.
+        if let Some((at, _)) = &mut shell.retry {
+            *at = Instant::now();
+        }
+        tries += 1;
+        assert!(tries < 20);
+    }
+    assert!(tries > 3, "{tries}");
+}

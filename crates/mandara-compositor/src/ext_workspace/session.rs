@@ -24,7 +24,7 @@ use super::cosmic::info::{zcosmic_toplevel_handle_v1 as cosmic_handle, zcosmic_t
 use super::cosmic::management::zcosmic_toplevel_manager_v1 as cosmic_manager;
 use super::jay::{self, protocol::{jay_compositor, jay_tree_query}};
 use super::state::{Event, Request, State};
-use crate::dwl::{self, ipc};
+use crate::dwl::{self, ipc, relay::Heard};
 use crate::kwin::WindowAction;
 
 const MANAGER_VERSION: u32 = 1;
@@ -89,7 +89,7 @@ pub(super) struct Wl {
     jay_tree: Option<jay::Tree>,
     dwl_ipc: Option<ipc::Ipc>,
     /// dwl's status lines, when it has no object of its own.
-    dwl_relay: Option<dwl::relay::Relay>,
+    dwl_relay: Option<dwl::relay::Follower>,
 }
 
 impl Wl {
@@ -132,7 +132,7 @@ impl Wl {
         let view = if let Some(dwl) = &mut self.dwl_ipc {
             dwl.report().view(|id| outputs.get(&id).map(|o| o.name.as_str()).filter(|n| !n.is_empty()))
         } else if let Some(relay) = &self.dwl_relay {
-            relay.status.view(|name| outputs.values().any(|o| o.name == name))
+            relay.status().view(|name| outputs.values().any(|o| o.name == name))
         } else {
             return;
         };
@@ -193,7 +193,7 @@ impl Session {
         };
         if options.dwl {
             wl.dwl_ipc = globals.bind(&qh, 1..=ipc::VERSION, ()).ok().map(ipc::Ipc::new);
-            wl.dwl_relay = if wl.dwl_ipc.is_none() { dwl::relay::Relay::connect() } else { None };
+            wl.dwl_relay = if wl.dwl_ipc.is_none() { dwl::relay::Follower::connect() } else { None };
         }
         if options.jay
             && let Ok(jay) = globals.bind::<jay_compositor::JayCompositor, _, _>(&qh, jay::MIN_VERSION..=jay::VERSION, ())
@@ -216,19 +216,23 @@ impl Session {
         roundtrip(&connection, &mut queue, &mut wl)?;
         roundtrip(&connection, &mut queue, &mut wl)?;
         let mut session = Self { connection, queue, wl };
-        session.read_dwl()?;
+        session.read_dwl();
         session.wl.dwl_changed();
         Ok(session)
     }
 
     /// Takes in dwl's status lines, where they are what tells its state.
-    fn read_dwl(&mut self) -> Result<()> {
-        if let Some(relay) = &mut self.wl.dwl_relay
-            && relay.read()?
-        {
-            self.wl.dwl_changed();
+    fn read_dwl(&mut self) {
+        match self.wl.dwl_relay.as_mut().map(dwl::relay::Follower::read) {
+            None | Some(Heard::Nothing) => {}
+            Some(Heard::Changed) => self.wl.dwl_changed(),
+            Some(Heard::Lost) => {
+                tracing::warn!("dwl: its status ended; the bar shows no tags");
+                self.wl.dwl_relay = None;
+                self.wl.state.forget_dwl();
+                self.wl.published = true;
+            }
         }
-        Ok(())
     }
 
     /// Whether dwl reports its tags, one way or the other.
@@ -383,7 +387,8 @@ impl Session {
     /// Sleeps until an event or a wake-up arrives; `false` once `wake`'s
     /// writer is gone (the owner stopped).
     pub fn wait(&mut self, wake: Option<&PipeReader>) -> Result<bool> {
-        use rustix::event::{PollFd, PollFlags, poll};
+        use dwl::relay::Follower;
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
         if self.queue.dispatch_pending(&mut self.wl)? > 0 {
             return Ok(true);
         }
@@ -392,8 +397,11 @@ impl Session {
         let fd = guard.connection_fd();
         let mut fds = vec![PollFd::new(&fd, PollFlags::IN)];
         fds.extend(wake.map(|wake| PollFd::new(wake, PollFlags::IN)));
-        fds.extend(self.wl.dwl_relay.as_ref().map(|relay| PollFd::new(relay, PollFlags::IN)));
-        match poll(&mut fds, None) {
+        let relay = self.wl.dwl_relay.as_ref();
+        fds.extend(relay.and_then(Follower::relay).map(|relay| PollFd::new(relay, PollFlags::IN)));
+        let retry = relay.and_then(Follower::retry_in);
+        let timeout = retry.map(|left| Timespec { tv_sec: left.as_secs() as i64, tv_nsec: i64::from(left.subsec_nanos()) });
+        match poll(&mut fds, timeout.as_ref()) {
             Ok(_) if fds[0].revents().intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL) => bail!("{}", mandara_i18n::t("The compositor connection closed")),
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => return Ok(true),
@@ -403,7 +411,8 @@ impl Session {
         let woken = wake.and(fds.get(1)).map(PollFd::revents).unwrap_or(PollFlags::empty());
         let wake_ready = woken.contains(PollFlags::IN);
         let wake_closed = woken.intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL);
-        let status_ready = self.wl.dwl_relay.is_some() && fds.last().is_some_and(|fd| !fd.revents().is_empty());
+        // While it is away, reading looks for it once that is due.
+        let status_ready = retry.is_some() || relay.is_some() && fds.last().is_some_and(|fd| !fd.revents().is_empty());
         drop(fds);
         if wl_ready {
             guard.read()?;
@@ -412,7 +421,7 @@ impl Session {
             drop(guard);
         }
         if status_ready {
-            self.read_dwl()?;
+            self.read_dwl();
         }
         if let Some(wake) = wake
             && wake_ready
