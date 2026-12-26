@@ -3774,31 +3774,42 @@ impl Render for ShellView {
             if let Some(frost) = menu_frost {
                 let (out_w, out_h) = crate::plugins::dock::output_size(&self.monitor, cx);
                 let dy = if bottom { out_h - self.surface.1 } else { 0.0 };
+                // Match the drawer's rounding rule: attached drawers use snap_rect,
+                // floating panels use raw bounds so GPUI rounds both edges identically.
+                let (sx, sy, sw, sh) = if p_attached {
+                    mandara_core::frame::snap_rect(x, y, w, h, scale)
+                } else {
+                    (x, y, w, h)
+                };
+                let snapped_b = Bounds {
+                    origin: point(px(sx), px(sy)),
+                    size: size(px(sw), px(sh)),
+                };
                 root = root.child(
-                    place(b)
+                    place(snapped_b)
                         .overflow_hidden()
                         .opacity(panel_fade)
-                        .when(attached && vertical && !right_bar, |el| {
+                        .when(p_attached && p_vertical && !p_right, |el| {
                             el.rounded_r(px(panel_radius))
                         })
-                        .when(attached && vertical && right_bar, |el| {
+                        .when(p_attached && p_vertical && p_right, |el| {
                             el.rounded_l(px(panel_radius))
                         })
-                        .when(attached && !vertical && !bottom, |el| {
+                        .when(p_attached && !p_vertical && !p_bottom, |el| {
                             el.rounded_b(px(panel_radius))
                         })
-                        .when(attached && !vertical && bottom, |el| {
+                        .when(p_attached && !p_vertical && p_bottom, |el| {
                             el.rounded_t(px(panel_radius))
                         })
-                        .when(!attached, |el| el.rounded(px(panel_radius)))
+                        .when(!p_attached, |el| el.rounded(px(panel_radius)))
                         .child(
                             gpui::StyledImage::object_fit(
                                 gpui::img(gpui::ImageSource::Render(frost)),
                                 gpui::ObjectFit::Cover,
                             )
                             .absolute()
-                            .left(px(-x))
-                            .top(px(-(y + dy)))
+                            .left(px(-sx))
+                            .top(px(-(sy + dy)))
                             .w(px(out_w))
                             .h(px(out_h)),
                         ),
@@ -4360,21 +4371,24 @@ impl Render for ShellView {
             let content_h = target
                 .height
                 .min((expanded.height - px(pad * 2.0)).max(px(0.0)));
-            // Pinned to the bar-side edge so the morph reveals it from the
-            // bar: its top (top bar), bottom (bottom bar) or side (side bar).
+            // Keep inner content riding the exact same spring displacement
+            // as the outer drawer (including overshoot) so the whole panel
+            // moves as one physical surface instead of leaving content frozen.
+            let spring_dh = b.size.height - expanded.height;
+            let spring_dw = b.size.width - expanded.width;
             let content_top = if p_vertical {
                 (b.size.height - content_h) / 2.0
             } else if p_bottom {
-                b.size.height - content_h - px(pad)
-            } else {
                 px(pad)
+            } else {
+                px(pad) + spring_dh
             };
             let content_left = if !p_vertical {
                 (b.size.width - content_w) / 2.0
             } else if p_right {
-                b.size.width - content_w - px(pad)
-            } else {
                 px(pad)
+            } else {
+                px(pad) + spring_dw
             };
             // Choreography: the content enters from its direction and
             // trails the morph (clipped by the panel; none at rest).
