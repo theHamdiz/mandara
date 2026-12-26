@@ -1,5 +1,5 @@
 pkgbase = mandara-shell-git
-	pkgdesc = GPU-accelerated, design-first desktop shell for thirteen Wayland compositors, written in Rust
+	pkgdesc = GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust
 	pkgver = 0.1.0.r0.g0000000
 	pkgrel = 1
 	url = https://github.com/theHamdiz/mandara

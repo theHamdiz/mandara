@@ -6,6 +6,35 @@ About → What's new shows it too.
 
 ## Unreleased
 
+scroll and dwl are supported, which makes fifteen compositors, and every count
+in the guides is right again.
+
+### New
+
+- **scroll is supported.** You get everything you have on Sway, plus a pill
+  that says whether new windows open side by side or one above another, the
+  overview of all your workspaces, and rounded corners and shadows from Studio.
+  `mandara setup --compositor scroll` adds the one line it needs to your config.
+  Tested with scroll 1.12.22 in test sessions, not yet on real hardware.
+- **dwl is supported**, which makes fifteen compositors. Start it with
+  `dwl -s mandara` and the bar shows your tags, layout and focused window, with
+  as many tags as you use and your own layout symbols. Switching tags and
+  layouts from the bar needs dwl's `ipc` patch, and Mandara says so where it
+  matters. Tested with dwl 0.9 in test sessions, not yet on real hardware.
+
+### Fixed
+
+- Tags and workspaces with windows stand out from empty ones in the bar
+  when app icons are off, and on River, which doesn't say which windows are on a
+  tag.
+- Studio's previews show the desktop clock in the colour it really has on
+  your wallpaper, and "Use the preset's items" on the Bars page is a normal
+  button instead of a bar across the page.
+- **The numbers are right again.** The wallpaper generator says it has thirteen
+  styles, and the guides count the Looks and language packs correctly.
+- Studio → Keyboard Shortcuts lists Sway shortcuts from a file included in a
+  mode under that mode, and also the ones whose command is a variable.
+
 ## 0.64.1 — 2026-12-26
 
 Sliders that move with your music are smooth, take less work and can be tuned,

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Mandara's own description of the two objects a dwl built with the "ipc"
+  patch offers, written from the order and types of their messages on the
+  wire. Only names and signatures: what each one means is documented where
+  Mandara uses it (src/dwl/ipc.rs).
+-->
+<protocol name="mandara_dwl_ipc">
+  <interface name="zdwl_ipc_manager_v2" version="2">
+    <request name="release" type="destructor"/>
+    <request name="get_output">
+      <arg name="id" type="new_id" interface="zdwl_ipc_output_v2"/>
+      <arg name="output" type="object" interface="wl_output"/>
+    </request>
+    <event name="tags">
+      <arg name="amount" type="uint"/>
+    </event>
+    <event name="layout">
+      <arg name="name" type="string"/>
+    </event>
+  </interface>
+  <interface name="zdwl_ipc_output_v2" version="2">
+    <request name="release" type="destructor"/>
+    <request name="set_tags">
+      <arg name="mask" type="uint"/>
+      <arg name="other_set" type="uint"/>
+    </request>
+    <request name="set_client_tags">
+      <arg name="keep" type="uint"/>
+      <arg name="flip" type="uint"/>
+    </request>
+    <request name="set_layout">
+      <arg name="index" type="uint"/>
+    </request>
+    <event name="toggle_visibility"/>
+    <event name="active">
+      <arg name="active" type="uint"/>
+    </event>
+    <event name="tag">
+      <arg name="tag" type="uint"/>
+      <arg name="state" type="uint"/>
+      <arg name="clients" type="uint"/>
+      <arg name="focused" type="uint"/>
+    </event>
+    <event name="layout">
+      <arg name="layout" type="uint"/>
+    </event>
+    <event name="title">
+      <arg name="title" type="string"/>
+    </event>
+    <event name="appid">
+      <arg name="appid" type="string"/>
+    </event>
+    <event name="layout_symbol">
+      <arg name="layout" type="string"/>
+    </event>
+    <event name="frame"/>
+    <event name="fullscreen" since="2">
+      <arg name="is_fullscreen" type="uint"/>
+    </event>
+    <event name="floating" since="2">
+      <arg name="is_floating" type="uint"/>
+    </event>
+    <event name="focused_geometry" since="2">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+  </interface>
+</protocol>

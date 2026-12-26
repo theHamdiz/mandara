@@ -1282,7 +1282,7 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_12_PX))
             .child(header(tk("Presets"), tk("Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.")))
-            .child(super::compositor_page::chip("bar-preset-replace-items", t("Use the preset's items"), replace_items, p).on_click(cx.listener(|this, _, _, cx| {
+            .child(super::compositor_page::chip("bar-preset-replace-items", t("Use the preset's items"), replace_items, p).self_start().on_click(cx.listener(|this, _, _, cx| {
                 this.designer.replace_items = !this.designer.replace_items;
                 cx.notify();
             })))

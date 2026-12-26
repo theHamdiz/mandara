@@ -59,7 +59,7 @@ fn readable(text: &str) -> String {
 
 fn guides() -> Vec<(String, String)> {
     let root = crate::root();
-    let mut names: Vec<String> = ["README.md", "AGENTS.md", "PLUGINS.md", "llms.txt", "CITATION.cff", "index.html"].map(String::from).into();
+    let mut names: Vec<String> = ["README.md", "AGENTS.md", "PLUGINS.md", "llms.txt", "CITATION.cff", "index.html", "crates/mandara-wallgen/Cargo.toml", "crates/mandara-i18n/locales/keys.txt"].map(String::from).into();
     for entry in std::fs::read_dir(root.join("docs")).unwrap() {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
         // Past measurements keep the numbers they were taken with.
@@ -100,6 +100,8 @@ fn the_guides_state_the_real_counts() {
         (" styles (mesh", styles),
         (" styles, every variable", styles),
         (" resolution-independent styles", styles),
+        (" styles, any palette", styles),
+        (" looks, each with its own controls", styles),
         (" faces, including", length("crates/mandara-config/src/desktop_widgets.rs", "pub const ALL: [ClockFace; ")),
         (" non-english language packs", packs),
         (" catalogs in `crates/mandara-i18n", packs),

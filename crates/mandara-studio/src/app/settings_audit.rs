@@ -569,7 +569,7 @@ fn group_targets(group: &str) -> &'static [mandara_config::compositor::Target] {
         g if g == "Hyprland" || g == crate::registry::system_settings::HYPR_LAYOUT => &[Target::Hyprland],
         // KWin has no Mandara settings fragment; its only managed file is
         // an XDG autostart entry, tested in mandara_config::kwin.
-        _ => &[Target::Mango, Target::Niri, Target::Hyprland, Target::Umbriel, Target::Sway, Target::River],
+        _ => &[Target::Mango, Target::Niri, Target::Hyprland, Target::Umbriel, Target::Sway, Target::Scroll, Target::River],
     }
 }
 
@@ -610,6 +610,10 @@ fn every_compositor_setting_reaches_its_drop_ins() {
             }
             // Sway has no such setting: Studio locks it there instead.
             if *target == mandara_config::compositor::Target::Sway && crate::registry::SWAY_LACKS.contains(&s.path) {
+                continue;
+            }
+            // Blur depends on the installed scroll, which its own test covers.
+            if *target == mandara_config::compositor::Target::Scroll && (crate::registry::SCROLL_LACKS.contains(&s.path) || s.path == "/compositor/look/blur") {
                 continue;
             }
             if *target == mandara_config::compositor::Target::River && crate::registry::RIVER_LACKS.contains(&s.path) {

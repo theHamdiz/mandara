@@ -49,7 +49,7 @@ impl ShortcutFormat for Lines {
         let mut sway_block = None;
         let resolved = match self.0 {
             Target::River | Target::Hyprland => Vec::new(),
-            Target::Sway => crate::compositor::sway_binds_checked(source)?
+            Target::Sway | Target::Scroll => crate::compositor::sway_binds_checked(source)?
                 .into_iter()
                 .map(|bind| (bind.line, bind.chord))
                 .collect(),
@@ -63,7 +63,7 @@ impl ShortcutFormat for Lines {
         let mut resolved = resolved.into_iter().peekable();
         let continuation = match self.0 {
             Target::Hyprland => crate::keybinds::logical_lines::Continuation::Hyprland,
-            Target::Sway => crate::keybinds::logical_lines::Continuation::Sway,
+            Target::Sway | Target::Scroll => crate::keybinds::logical_lines::Continuation::Sway,
             _ => crate::keybinds::logical_lines::Continuation::None,
         };
         for logical in crate::keybinds::logical_lines::LogicalLines::new(source, continuation) {
@@ -77,7 +77,7 @@ impl ShortcutFormat for Lines {
             if text.starts_with('#') || text.is_empty() {
                 continue;
             }
-            let next_brace = self.0 == Target::Sway
+            let next_brace = self.0.speaks_sway()
                 && crate::keybinds::logical_lines::followed_by_brace(source, logical.end);
             let origin = offset + start;
             let mut binding = match self.0 {
@@ -103,7 +103,7 @@ impl ShortcutFormat for Lines {
                         None
                     }
                 }
-                Target::Sway => {
+                Target::Sway | Target::Scroll => {
                     if text.starts_with("mode ") && (text.ends_with('{') || next_brace) {
                         scope = text[5..]
                             .trim_end_matches('{')
@@ -122,7 +122,11 @@ impl ShortcutFormat for Lines {
                         sway_block = Some(header);
                         None
                     } else {
-                        sway(text, origin, &scope, sway_block.as_ref(), &mut retained)?
+                        while resolved.next_if(|(line, _)| *line < index).is_some() {}
+                        // `$bind Mod4+e kill`: a shortcut once its variable
+                        // is read.
+                        let computed = resolved.peek().is_some_and(|(line, _)| *line == index);
+                        sway(text, origin, &scope, sway_block.as_ref(), computed, &mut retained)?
                     }
                 }
                 Target::River => {
@@ -310,6 +314,7 @@ fn sway(
     offset: usize,
     scope: &str,
     block: Option<&SwayBlock>,
+    computed: bool,
     retained: &mut usize,
 ) -> Result<Option<Binding>> {
     let tokens = words(text);
@@ -317,7 +322,8 @@ fn sway(
         return Ok(None);
     };
     let directive = &text[first.clone()];
-    let start = if matches!(directive, "bindsym" | "bindcode") {
+    let computed = computed && block.is_none() && directive.starts_with('$');
+    let start = if matches!(directive, "bindsym" | "bindcode") || computed {
         1
     } else if block.is_some() {
         0
@@ -374,7 +380,7 @@ fn sway(
             normalize(&text[key.clone()])
         },
         fields,
-        read_only: None,
+        read_only: computed.then_some(DYNAMIC),
     }))
 }
 

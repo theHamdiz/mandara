@@ -221,7 +221,7 @@ its native messaging protocol does not provide a remote reset command.
 Browser extensions and apps are never installed automatically.
 
 Compositor templates use native validation and reversible changes. MangoWM,
-Niri, Hyprland, Umbriel, Sway and Scroll read generated colour includes. Jay and
+Niri, Hyprland, Umbriel, Sway and scroll read generated colour includes. Jay and
 DriftWM receive edits to their colour keys; labwc uses `themerc-override`.
 Mandara backs up existing files, preserves unrelated settings and symlinks, and
 restores only the values it still owns when you disable the template. Imported

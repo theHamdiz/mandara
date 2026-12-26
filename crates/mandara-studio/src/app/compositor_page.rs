@@ -4,17 +4,16 @@
 //! * **Overview**: the running compositor, whether Mandara writes its
 //!   drop-in and whether the user's config includes it (read off the UI
 //!   thread), with Sync, Add include line and Reload. Below it, which
-//!   compositor the page edits: the six Mandara writes a drop-in for
-//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River) and the seven that keep
-//!   their own settings (KWin, Aqueous, labwc, COSMIC, DriftWM, Jay,
-//!   Pinnacle), which get
-//!   a note on where those live instead of settings that would do nothing.
+//!   compositor the page edits: the seven Mandara writes a drop-in for
+//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River, scroll) and the eight
+//!   that keep their own settings (KWin, Aqueous, labwc, COSMIC, DriftWM,
+//!   Jay, Pinnacle, dwl), which get a note on where those live instead of settings that would do nothing.
 //! * **Config doctor**: the compositor's own verdict on its config.
 //! * **Window rules**: one-click common rules and a visual builder over
 //!   `compositor.window_rules` with tri-state option chips, per-compositor
 //!   support dots, and "Pick running window" (`compositor clients`).
 //! * **Tag & Layout Studio** (MangoWM), **Columns & outputs** (Niri) and
-//!   **Decoration** (Hyprland); Umbriel, Sway and River get a note.
+//!   **Decoration** (Hyprland); Umbriel, Sway, scroll and River get a note.
 //! * **Window look**: one-click looks, then gaps, borders and effects.
 //!
 //! Everything writes the config; the shell's compositor sync regenerates
@@ -2545,6 +2544,7 @@ fn elsewhere_note(tab: Target) -> String {
         Target::Drift => t("DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.").into(),
         Target::Jay => t("Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols. It changes nothing there but Jay's colours, and only after you turn on Jay in App themes. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.").into(),
         Target::Pinnacle => t("Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara.").into(),
+        Target::Dwl => t("dwl has no config file: its settings and shortcuts are in the config.h it is built from. Start it with “dwl -s mandara”, and Mandara shows its tags, layout and focused window. To switch tags and layouts from Mandara, build dwl with its ipc patch.").into(),
         Target::Cosmic => t("Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications.").into(),
         _ => tab.settings_elsewhere().map(|note| tr(note).to_string()).unwrap_or_default(),
     }
@@ -2556,6 +2556,7 @@ fn drop_in_note(tab: Target) -> String {
     match tab {
         Target::Umbriel => t("Umbriel reads your config.toml after Mandara's file, so a value you set there wins. Each workspace keeps its own layout; the bar's layout pill switches it.").into(),
         Target::Sway => t("Sway reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours and gaps apply over the settings above it, but not over any you add below it. Mandara sets no rounded corners, opacity, blur, shadows or animations on Sway; the bar's layout pill cycles through the focused container's layouts.").into(),
+        Target::Scroll => t("scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces.").into(),
         Target::River => tf("River's config is your init program, which Mandara never edits: Mandara sends River its colours, rules, input settings and keys when the shell starts and on every change. To start Mandara with River, add this line to your init: {line}", &[("line", &tab.include_line())]),
         _ => String::new(),
     }
@@ -2716,7 +2717,7 @@ mod tests {
         // River reads no file: its line speaks of init, not of an include.
         let river = status_line(Target::River, Some(Target::River), true, Some(false));
         assert!(river.contains("init") && !river.contains("include"), "{river}");
-        for target in [Target::Umbriel, Target::Sway, Target::River] {
+        for target in [Target::Umbriel, Target::Sway, Target::Scroll, Target::River] {
             assert!(!drop_in_note(target).is_empty(), "{target:?}");
         }
     }

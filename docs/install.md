@@ -126,7 +126,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-autostart` | Don't start Mandara with the compositor |
 | `--no-greeter` | Keep your login screen |
 | `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
-| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
+| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
@@ -281,14 +281,14 @@ The setup screen's *Compositor* row covers this in a terminal: leave it on
 back to this numbered list. It still needs an interactive terminal for your
 answer, but it does not need arrow keys or the setup screen.
 
-When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay or Pinnacle is
+When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl is
 installed, the installer
 lists the ones your distribution's own repositories carry and asks which
 to install, with the first one as the recommended default:
 
 ```text
 ==> Installing a compositor
-    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle).
+    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl).
       1) MangoWM (recommended) · mangowm
       2) Niri · niri
       3) Hyprland · hyprland
@@ -440,8 +440,8 @@ UPower, AccountsService, GeoClue, BSDisks and GNOME Keyring. Then it:
 - puts the admin helper in `/usr/local/lib/mandara` (owned by
   `root:wheel`), which Studio and the Updates panel run through pkexec.
 
-It can install Niri, Hyprland, Sway or River Classic (`river-classic`)
-from FreeBSD's packages. The Inter font isn't packaged for FreeBSD, so
+It can install Niri, Hyprland, Sway, River Classic (`river-classic`), labwc
+or dwl from FreeBSD's packages. The Inter font isn't packaged for FreeBSD, so
 Mandara falls back to its other fonts. NetworkManager, BlueZ, UDisks2's
 own daemon and power-profiles-daemon don't exist on FreeBSD; Studio shows
 those panels locked with the reason. External monitor brightness over
@@ -766,6 +766,7 @@ include line to your compositor's Home Manager config yourself:
 | **Hyprland ≤ 0.56** | `source = ~/.config/mandara/generated/hyprland.conf`, e.g. `wayland.windowManager.hyprland.settings.source = [ "~/.config/mandara/generated/hyprland.conf" ];` |
 | **Umbriel** | `"/home/you/.config/mandara/generated/umbriel.toml"` in `[include.optional] files` of `config.toml` |
 | **Sway** | `include ~/.config/mandara/generated/sway.conf` at the end, e.g. `wayland.windowManager.sway.extraConfig` |
+| **scroll** | `include ~/.config/mandara/generated/scroll.conf` at the end of `~/.config/scroll/config` |
 | **River Classic** | no include line: add `riverctl spawn mandara` to your `init` |
 
 After `home-manager switch`, run `mandara setup` once: it finds your line
@@ -774,14 +775,15 @@ nothing in the read-only config; it prints the line to add instead.
 
 ## Compositors
 
-Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle** (River 0.3, `river-classic`; see below).
+Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll and dwl** (River 0.3, `river-classic`; see below).
 `mandara setup` (run by the installer) hooks Mandara into your compositor
 with **one include line** in your own config, writes everything else to
 `~/.config/mandara/generated/`, starts Mandara at login with an absolute
 path, and checks the result with the compositor's own validator
 (`mango -p`, `niri validate`, `Hyprland --verify-config`,
-`umbriel config validate`, `sway --validate`), rolling back if it objects
-(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle do not use include lines.** River’s
+`umbriel config validate`, `sway --validate`, `scroll --validate`), rolling
+back if it objects
+(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl do not use include lines.** River’s
 `init` is a program, not a config file, so there is no include line and
 no checker. Mandara never edits `init`; it sends River's settings over
 `river-control` while it runs, and you add the one autostart line
@@ -793,7 +795,8 @@ standard Wayland protocols; their settings stay in labwc's own files and in
 COSMIC Settings ([labwc](#labwc), [COSMIC](#cosmic)). Jay is followed over
 Wayland protocols and Pinnacle over its own socket; their settings stay in
 Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
-[Pinnacle](#pinnacle)).
+[Pinnacle](#pinnacle)). dwl's settings are in the `config.h` it is built from,
+and it tells Mandara about its tags when it starts it ([dwl](#dwl)).
 
 | | Include line in your config | Autostart |
 |---|---|---|
@@ -803,6 +806,7 @@ Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
 | **Hyprland ≤ 0.56** | `source = ~/.config/mandara/generated/hyprland.conf` | `exec-once =` |
 | **Umbriel** | `"…/mandara/generated/umbriel.toml"` in `[include.optional] files` of `~/.config/umbriel/config.toml` (added to your list if you have one) | `general.autostart` |
 | **Sway** | `include …/mandara/generated/sway.conf` at the end of `~/.config/sway/config` (or whichever file sway reads: `~/.sway/config`, `~/.i3/config`…) | `exec` |
+| **scroll** | `include …/mandara/generated/scroll.conf` at the end of `~/.config/scroll/config` ([see below](#scroll)) | `exec` |
 | **River** 0.3 | none: Mandara never edits `~/.config/river/init` | the one line you add to `init`: `riverctl spawn /path/to/mandara` |
 | **KWin / Plasma (Wayland)** | none: Mandara leaves `kwinrc` unchanged | its own `org.mandara.shell.desktop` XDG autostart entry, only for KDE |
 | **Aqueous** | none: Mandara writes nothing in `~/.config/aqueous` | a systemd user unit you add ([see below](#aqueous)) |
@@ -811,6 +815,7 @@ Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
 | **DriftWM** | none for shell settings, which stay in `~/.config/driftwm/config.toml`; imported app colours can use its colour keys there | add `mandara` to `autostart` in that file |
 | **Jay** | none: its settings stay in `~/.config/jay/config.toml`; an opt-in template can set its colours | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
 | **Pinnacle** | none: its settings are your own program in `~/.config/pinnacle` | one line you add to that program ([see below](#pinnacle)) |
+| **dwl** | none: its settings are in the `config.h` it is built from | start dwl with `dwl -s mandara` ([see below](#dwl)) |
 
 The setup picker offers KWin only when `kwin_wayland` is installed, and
 the installer warns when Plasma’s login session is missing
@@ -1236,6 +1241,92 @@ available: layouts are part of your config program, and Pinnacle has no
 request for them. The Config doctor checks that `pinnacle.toml` can be read and which program it starts; it never
 runs that program.
 
+### scroll
+
+[scroll](https://github.com/dawsers/scroll) is Sway with a scrolling layout. It
+is recognised by the program that owns your display and by `SCROLLSOCK`, so it
+is never taken for Sway, although it sets Sway's variables too. Mandara's driver was tested with scroll 1.12.22 and with
+its development version in test sessions, not yet on real hardware; please
+[report](https://github.com/theHamdiz/mandara/issues) what you see on yours.
+The installer doesn't offer to install it: another program is called `scroll`
+in several distributions. On Arch it is `sway-scroll` in the AUR.
+
+`mandara setup --compositor scroll` adds one line at the end of
+`~/.config/scroll/config`:
+
+```
+include /home/you/.config/mandara/generated/scroll.conf
+```
+
+If you have no config of your own yet, setup starts one as a copy of
+`/etc/scroll/config` first. scroll reads its config in order, so Mandara's
+colours, gaps, window looks, rules, input and display settings apply on top of
+yours, and keys you already use stay yours. Every change is checked with
+`scroll --validate` and rolled back if it objects.
+
+Everything described for Sway above works the same way: workspaces, windows,
+the binding mode and the shortcut sheet. On top of that:
+
+- The **layout pill** shows whether new windows open side by side or one above
+  another, and a click switches.
+- Mandara's **Overview** action shows all of scroll's workspaces at once.
+- **Rounded corners and shadows** can be set in Studio. **Blur** needs a newer
+  scroll than 1.12.22; where yours can't blur, that row is locked and says so.
+  It also needs scroll's Vulkan renderer, which is its default.
+- scroll puts a gap around every window, so the **gap to the screen edges** is
+  never less than half the gap between windows.
+- Opacity stays locked, as on Sway: it is a command for one window, not a
+  setting.
+
+### dwl
+
+[dwl](https://codeberg.org/dwl/dwl) is recognised by the program that owns your
+display or by `XDG_CURRENT_DESKTOP=dwl`. Mandara's driver was tested with dwl 0.9, as shipped and with its
+patches, in test sessions, not yet on real hardware; please
+[report](https://github.com/theHamdiz/mandara/issues) what you see on yours.
+
+The installer can install dwl on FreeBSD; elsewhere it comes from the AUR,
+Alpine's testing repository, Gentoo, Guix or nixpkgs, or you build it yourself.
+
+dwl has no config file: its settings and shortcuts are in the `config.h` it is
+built from, so Mandara writes nothing and has nothing to check. To start
+Mandara with dwl, start dwl like this:
+
+```sh
+dwl -s mandara
+```
+
+Don't put an `&` after `mandara`: dwl tells the program it starts about its
+tags, and with an `&` that program hears nothing. If you already start several
+programs this way, put them first and Mandara last, as in
+`dwl -s 'foot --server & exec mandara'`. `mandara setup --compositor dwl` prints
+the line with Mandara's full path.
+
+What works depends on your dwl:
+
+| | dwl as shipped | with its `ipc` patch |
+|---|---|---|
+| Tags, the layout and the focused window in the bar | yes, when started with `dwl -s mandara` | yes, however Mandara was started |
+| Click a tag to show it, right-click to add it to the view | no | yes |
+| Middle-click a tag to put the focused window on it or take it off | no | yes |
+| Click the layout pill for the next layout | no | yes |
+
+The [`ipc` patch](https://codeberg.org/dwl/dwl-patches/src/branch/main/patches/ipc)
+comes from dwl's own patch collection. The bar shows as many tags as your
+`config.h` has and the layout symbol you gave it. As shipped, dwl doesn't say
+how many tags there are, so the bar shows them up to the highest one used so
+far.
+
+The dock and the window switcher list your windows on dwl 0.9 and later. To
+focus and close windows from them, dwl also needs its
+`foreign-toplevel-management` patch. dwl says which tag the focused
+window is on, but not the others, so a tag shows only that window's icon and
+Alt+Tab can't group by tag.
+
+To open Mandara with a key, add one to `config.h` that runs a command such as
+`mandara msg launcher toggle`, then build dwl again. The Overview action,
+switching the keyboard layout and reloading the config aren't available on dwl.
+
 ## Coming from another setup
 
 Mandara never rewrites your compositor config; it only adds one include
@@ -1248,7 +1339,7 @@ line. Leftovers from a previous setup can still fight it:
 
 The installer finds them in your config **and every file it sources or
 includes**, for MangoWM, Niri, Hyprland (`.conf` and `.lua`), Umbriel
-(`[include]` lists, `[keybinds]` and `general.autostart`) and Sway
+(`[include]` lists, `[keybinds]` and `general.autostart`), Sway and scroll
 (`include` globs such as `/etc/sway/config.d/*`, `set $var` variables,
 `bindsym` lines and blocks, `exec` / `exec_always`, `bar { … }` blocks and
 `output … bg` lines). River's `init` is read too (`riverctl map`,
@@ -1271,7 +1362,8 @@ What `--fix-conflicts` does:
 - Each conflicting line is commented out with a `mandara-retired:` marker,
   after a timestamped backup of every file it touches. On Umbriel only the
   program's entry leaves the `general.autostart` list; the rest of the list
-  stays. On Sway a `bar { … }` block is retired whole.
+  stays. On Sway and scroll a `bar { … }` block is retired
+  whole.
 - Keys an old tool used (an extra launcher shortcut, say) are re-bound to the
   Mandara equivalent.
 - The compositor then validates the result (`mango -p`, `niri validate`,
@@ -1344,7 +1436,7 @@ against a real Hyprland yet; an output the doctor doesn't recognise is
 still shown as it is.
 
 Sway sets up its backend before it reads a config, even to validate one,
-so the doctor runs `sway --validate` with a headless backend and software
+so the doctor runs `sway --validate` (and `scroll --validate`) with a headless backend and software
 rendering (`WLR_BACKENDS=headless`, `WLR_RENDERER=pixman`) in its private
 runtime folder: nothing touches your screens, seat or GPU. Sway names no
 line for a key bound twice (it says "Overwriting binding"), so the doctor
@@ -1388,7 +1480,7 @@ From a clone, `cargo xtask build && target/release/mandara install`
 installs that checkout (or `mandara install --from-source` builds it).
 
 **Requirements:** Linux or [FreeBSD](#freebsd) with a Wayland compositor (MangoWM, Niri,
-Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay or Pinnacle; the installer can install one), a Vulkan-capable
+Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl; the installer can install one), a Vulkan-capable
 GPU, and PipeWire or PulseAudio for sound features.
 
 ## Versioning

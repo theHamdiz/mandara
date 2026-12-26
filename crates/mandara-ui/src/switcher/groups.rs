@@ -10,7 +10,7 @@
 //! live in the open switcher only and go with it.
 //!
 //! Every compositor reports through the shared model: the client list and
-//! each output's [`NavigationModel`]. MangoWM, River and Pinnacle have tags,
+//! each output's [`NavigationModel`]. MangoWM, River, Pinnacle and dwl have tags,
 //! DriftWM bookmarks, the others workspaces. A window on several tags or desktops (MangoWM, KWin's "all
 //! desktops") is listed once, under the first of them in its output's
 //! order, so cycling never meets it twice. Windows the compositor can't

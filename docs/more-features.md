@@ -28,9 +28,10 @@ The rest of what's built in.
   that stretches as it travels. Neighbouring tags viewed together on MangoWM
   (right-click, `toggleview`) melt into one shape with a soft waist (a
   smooth minimum of their distance fields), and one Oklab gradient runs
-  across them all (River's tags work the same way). Next to them, MangoWM
+  across them all (River's, Pinnacle's and dwl's tags work the same way). Next to them, MangoWM
   shows the tag's layout, Umbriel the active workspace's own layout, Sway
-  its container layout and River its layout generator (click to cycle),
+  its container layout, scroll whether new windows open side by side or one
+  above another, dwl its layout symbol and River its layout generator (click to cycle),
   plus a badge for a non-default keymode, keybind submap or binding mode.
 - **Bar behaviour**: auto-hide (always, while a window covers it, or only for
   fullscreen) with a spring reveal from the screen edge and a peek on
@@ -290,7 +291,7 @@ displays at negative layout coordinates.
 - **Idle & sleep** (Studio → Power & idle, opt-in): fade → lock → screens off
   → sleep with separate mains and battery timeouts, read from the
   compositor (`ext-idle-notify-v1`, so a fullscreen video's inhibitor
-  counts) and switched with `wlr-output-power-management` (Niri / Hyprland / Umbriel / Sway
+  counts) and switched with `wlr-output-power-management` (Niri / Hyprland / Umbriel / Sway / scroll
   IPC as fallback). *Keep awake* (also for N minutes) holds it all back; playing
   media holds back screens-off and sleep but never the lock; screens go dark sooner on the lock screen; your own commands run
   after N idle seconds with a resume command. Lock before sleeping (a logind

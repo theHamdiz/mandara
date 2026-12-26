@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(Target::parse("cosmic-comp"), Some(Target::Cosmic));
         assert_eq!(
             Target::ALL.iter().filter(|t| t.self_configured()).count(),
-            7
+            8
         );
         assert_eq!(
             Target::ALL.iter().map(|t| t.index()).collect::<Vec<_>>(),

@@ -78,7 +78,7 @@ pub(super) fn remove(
                 .iter()
                 .any(|name| names.contains(name));
             // Wallpaper and other output rules were never emitted by Displays.
-            let user_sway_rule = target == Target::Sway
+            let user_sway_rule = target.speaks_sway()
                 && line.split_whitespace().skip(2).any(|word| {
                     matches!(
                         word,
@@ -153,6 +153,7 @@ mod tests {
             (Target::Hyprland, true),
             (Target::Umbriel, false),
             (Target::Sway, false),
+            (Target::Scroll, false),
         ] {
             let old = emit_outputs(
                 target,

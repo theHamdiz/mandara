@@ -112,8 +112,8 @@ pub fn scan_roots_in(
         ));
         return scan;
     }
-    if target == Target::Sway {
-        return scan_sway(&queue, environment);
+    if target.speaks_sway() {
+        return scan_sway(target, &queue, environment);
     }
     if target == Target::Niri {
         return niri::scan(&queue, environment);
@@ -206,7 +206,7 @@ pub fn scan_roots_in(
     scan
 }
 
-fn scan_sway(roots: &[PathBuf], environment: &IncludeEnvironment) -> Scan {
+fn scan_sway(compositor: Target, roots: &[PathBuf], environment: &IncludeEnvironment) -> Scan {
     let result = (|| -> Result<Scan> {
         let mut native = crate::compositor::sway_shortcut_sources_in(roots, environment)?;
         native
@@ -219,15 +219,28 @@ fn scan_sway(roots: &[PathBuf], environment: &IncludeEnvironment) -> Scan {
             ..Default::default()
         };
         let mut count = 0;
+        let mut inherited = 0_usize;
         for (file, text) in native.files {
             let target = std::fs::canonicalize(&file)?;
-            let mut bindings = super::parse(Target::Sway, &target, &text)?;
+            let mut bindings = super::parse(compositor, &target, &text)?;
             count += bindings.len();
             ensure!(
                 count <= MAX_BINDINGS,
                 mandara_i18n::t("The compositor has too many shortcuts to edit at once.")
             );
+            let mode = native.modes.get(&file);
+            // A long mode name repeated for every shortcut of the file.
+            let unnamed = bindings.iter().filter(|binding| binding.scope == "default").count();
+            inherited = inherited.saturating_add(mode.map_or(0, |mode| mode.len().saturating_mul(unnamed)));
+            ensure!(
+                inherited <= MAX_TOTAL_BYTES,
+                mandara_i18n::t("The shortcut configuration is too large to edit.")
+            );
             for binding in &mut bindings {
+                // Its own file doesn't say which mode it is included in.
+                if let Some(mode) = mode.filter(|_| binding.scope == "default") {
+                    binding.scope.clone_from(mode);
+                }
                 binding.chord = native
                     .bindings
                     .binary_search_by(|(path, resolved)| {
@@ -285,6 +298,37 @@ pub(crate) fn mango_includes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_included_in_a_mode_has_its_shortcuts_in_that_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("config");
+        std::fs::write(&root, "set $bind bindsym\n$bind Mod4+e kill\nmode \"resize\" {\n include keys\n}\ninclude more\n").unwrap();
+        std::fs::write(directory.path().join("keys"), "bindsym Escape mode default\n").unwrap();
+        std::fs::write(directory.path().join("more"), "bindsym Mod4+q kill\n").unwrap();
+        for target in [Target::Sway, Target::Scroll] {
+            let scan = scan_from(target, &root);
+            assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+            let rows: Vec<_> = scan.sources.iter().flat_map(|s| &s.bindings).map(|b| (b.scope.as_str(), b.chord.as_deref(), b.read_only.is_some())).collect();
+            // The one in a mode takes no chord from the default one; a
+            // computed one is shown, and edited at its source.
+            assert_eq!(rows, [("default", Some("super+e"), true), ("resize", None, false), ("default", Some("super+q"), false)]);
+        }
+    }
+
+    #[test]
+    fn a_long_mode_name_cannot_be_copied_without_end() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("config");
+        let name = "m".repeat(super::super::MAX_FIELD_BYTES);
+        std::fs::write(&root, format!("mode \"{name}\" {{\n include keys\n}}\n")).unwrap();
+        let keys = |count: usize| std::fs::write(directory.path().join("keys"), "bindcode 24 kill\n".repeat(count)).unwrap();
+        keys(MAX_TOTAL_BYTES / name.len() + 1);
+        let scan = scan_from(Target::Sway, &root);
+        assert!(scan.sources.is_empty() && scan.errors.len() == 1, "{:?}", scan.errors);
+        keys(2);
+        assert_eq!(scan_from(Target::Sway, &root).sources[1].bindings[0].scope, name);
+    }
 
     #[test]
     fn native_environment_drives_all_include_paths_and_optional_sources_stay_optional() {

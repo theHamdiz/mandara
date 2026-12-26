@@ -39,6 +39,8 @@ pub(crate) struct ShortcutSources {
     pub files: Vec<(PathBuf, String)>,
     pub generated: Vec<PathBuf>,
     pub bindings: Vec<(PathBuf, SwayBind)>,
+    /// The mode around the include, for files included inside one.
+    pub modes: std::collections::BTreeMap<PathBuf, String>,
 }
 
 pub(crate) fn shortcut_sources_in(
@@ -94,7 +96,7 @@ impl Reader<'_> {
 
     fn read_file(&mut self, file: &Path, main: bool) -> Result<()> {
         let key = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-        if file == Target::Sway.generated_file() || is_generated(file) || is_generated(&key) {
+        if file == Target::Sway.generated_file() || file == Target::Scroll.generated_file() || is_generated(file) || is_generated(&key) {
             if let Some(sources) = &mut self.sources
                 && !sources.generated.iter().any(|path| path == file)
             {
@@ -115,6 +117,9 @@ impl Reader<'_> {
         let source_index = self.sources.as_mut().map(|sources| {
             let index = sources.files.len();
             sources.files.push((file.into(), String::new()));
+            if let Some(mode) = self.blocks.iter().rev().find_map(|block| block.strip_prefix("mode ")) {
+                sources.modes.insert(file.into(), mode.trim().trim_matches('"').to_owned());
+            }
             index
         });
         let (mut chunk, mut start) = (String::new(), 0);

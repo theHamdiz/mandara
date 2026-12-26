@@ -348,6 +348,7 @@ fn root_of(target: Target, case: &str) -> String {
         Target::Umbriel => "toml",
         Target::Hyprland
         | Target::Sway
+        | Target::Scroll
         | Target::River
         | Target::KWin
         | Target::Aqueous
@@ -355,7 +356,8 @@ fn root_of(target: Target, case: &str) -> String {
         | Target::Cosmic
         | Target::Drift
         | Target::Jay
-        | Target::Pinnacle => "conf",
+        | Target::Pinnacle
+        | Target::Dwl => "conf",
     };
     format!(
         "{}/{case}.{ext}",
@@ -377,7 +379,9 @@ fn table(target: Target) -> &'static [(&'static str, &'static [Expect])] {
         | Target::Cosmic
         | Target::Drift
         | Target::Jay
-        | Target::Pinnacle => &[],
+        | Target::Pinnacle
+        | Target::Scroll
+        | Target::Dwl => &[],
     }
 }
 
@@ -1233,14 +1237,14 @@ fn problems_taken_back_are_announced_again() {
     assert_eq!(state::take_unannounced_in(&report, &state), fresh, "the notice wasn't shown: announced again later");
 }
 
-/// KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle keep their
+/// KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl keep their
 /// settings in files Mandara never writes: whatever a checker reports about
 /// them, no fix is offered and none is applied, even when the checker forgot
 /// to mark its finding read-only.
 #[test]
 fn no_fix_touches_a_compositor_that_keeps_its_own_settings() {
     let targets: Vec<Target> = Target::ALL.into_iter().filter(|target| target.self_configured()).collect();
-    assert_eq!(targets.len(), 7);
+    assert_eq!(targets.len(), 8);
     for target in targets {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config");

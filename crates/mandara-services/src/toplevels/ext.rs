@@ -47,7 +47,7 @@ fn snapshot(state: &State, order: &mut Vec<u64>, can_minimize: bool) -> Toplevel
 }
 
 pub(super) fn run(updates: async_channel::Sender<ToplevelsState>, commands: mpsc::Receiver<Envelope<ToplevelCommand>>, wake: PipeReader) -> Result<(), String> {
-    let mut session = Session::open(Options { workspaces: false, jay: false }).map_err(|e| e.to_string())?;
+    let mut session = Session::open(Options { workspaces: false, jay: false, dwl: false }).map_err(|e| e.to_string())?;
     if !session.has_windows() {
         let _ = updates.send_blocking(ToplevelsState::default());
         return Err("the compositor offers no window list".into());

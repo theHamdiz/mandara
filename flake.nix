@@ -1,5 +1,5 @@
 {
-  description = "Mandara Shell: a design-first desktop shell for thirteen Wayland compositors";
+  description = "Mandara Shell: a design-first desktop shell for fifteen Wayland compositors";
 
   # Prebuilt Mandara from the binary cache (.github/workflows/nix-cache.yml).
   # Nix asks before it uses these, and only honours them for trusted users;

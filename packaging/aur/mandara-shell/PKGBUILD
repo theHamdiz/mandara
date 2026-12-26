@@ -3,7 +3,7 @@
 pkgname=mandara-shell
 pkgver=0.64.1
 pkgrel=1
-pkgdesc="GPU-accelerated, design-first desktop shell for thirteen Wayland compositors, written in Rust"
+pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
 url="https://github.com/theHamdiz/mandara"
 license=('GPL-3.0-or-later')
