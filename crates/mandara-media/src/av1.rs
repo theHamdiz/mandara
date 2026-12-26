@@ -69,9 +69,96 @@ struct OwnedPlanes {
     y: Vec<u8>,
     u: Vec<u8>,
     v: Vec<u8>,
+    matrix: Matrix,
+}
+
+/// Bytes of paired chroma split at a time.
+const PAIRS: usize = 64 * 1024;
+
+/// An 8-bit 4:2:0 picture arriving over a pipe, read straight into the
+/// planes it will be shown from.
+pub(crate) struct Planes {
+    width: usize,
+    height: usize,
+    y: Vec<u8>,
+    u: Vec<u8>,
+    v: Vec<u8>,
+    /// Bytes of the picture taken so far.
+    at: usize,
+    /// Chroma that arrives as `U V` pairs passes through here (empty: it
+    /// arrives as planes), and how much of it waits for its other half.
+    pairs: Vec<u8>,
+    waiting: usize,
+}
+
+impl Planes {
+    pub fn new(width: usize, height: usize, paired: bool) -> Self {
+        let chroma = width.div_ceil(2) * height.div_ceil(2);
+        Self {
+            width,
+            height,
+            y: vec![0; width * height],
+            u: vec![0; chroma],
+            v: vec![0; chroma],
+            at: 0,
+            pairs: vec![0; if paired { PAIRS.min(chroma * 2) } else { 0 }],
+            waiting: 0,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.y.len() + self.u.len() + self.v.len()
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.at == self.len()
+    }
+
+    /// Where the next bytes go: never empty before the picture is full.
+    pub fn room(&mut self) -> &mut [u8] {
+        let (y, c) = (self.y.len(), self.u.len());
+        let left = self.len() - self.at;
+        if self.at < y {
+            &mut self.y[self.at..]
+        } else if !self.pairs.is_empty() {
+            let end = self.pairs.len().min(self.waiting + left);
+            &mut self.pairs[self.waiting..end]
+        } else if self.at < y + c {
+            &mut self.u[self.at - y..]
+        } else {
+            &mut self.v[self.at - y - c..]
+        }
+    }
+
+    /// `n` bytes were read into [`Self::room`].
+    pub fn read(&mut self, n: usize) {
+        let y = self.y.len();
+        if self.at >= y && !self.pairs.is_empty() {
+            let first = (self.at - y) / 2;
+            let have = self.waiting + n;
+            let (whole, half) = self.pairs[..have].as_chunks::<2>();
+            for ((pair, u), v) in whole.iter().zip(&mut self.u[first..]).zip(&mut self.v[first..]) {
+                (*u, *v) = (pair[0], pair[1]);
+            }
+            self.waiting = half.len();
+            if let Some(&odd) = half.first() {
+                self.pairs[0] = odd;
+            }
+        }
+        self.at += n;
+    }
 }
 
 impl Picture {
+    /// A complete picture in `matrix`'s colours (limited range).
+    pub(crate) fn from_planes(p: Planes, pts: Duration, matrix: Matrix) -> Option<Self> {
+        if !p.is_full() || p.y.is_empty() {
+            return None;
+        }
+        let Planes { width, height, y, u, v, .. } = p;
+        Some(Self { inner: PictureInner::Planes(OwnedPlanes { width, height, pts, y, u, v, matrix }), rotation: 0 })
+    }
+
     /// Builds a picture from packed yuv420p (`Y`, then `U`, then `V`).
     pub fn from_yuv420(
         width: usize,
@@ -99,6 +186,7 @@ impl Picture {
                 y: yuv,
                 u,
                 v,
+                matrix: Matrix::Bt709,
             }),
             rotation: 0,
         })
@@ -341,7 +429,7 @@ impl Picture {
                 uv_stride: cw,
                 bits: 8,
                 full_range: false,
-                matrix: Matrix::Bt709,
+                matrix: p.matrix,
             }));
         }
         let pic = self.av1()?;
@@ -658,4 +746,33 @@ fn convert_turned<S: super::yuv::Sample>(
     let mut upright = vec![0u8; up_w as usize * up_h as usize * 4];
     rotate_packed(&coded_px, coded.w, coded.h, rotation, &mut upright);
     scale_packed(&upright, up_w, up_h, dst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture reads the same however its bytes are cut on the way.
+    #[test]
+    fn paired_chroma_is_split_across_any_reads() {
+        let (w, h) = (6, 4);
+        let planar: Vec<u8> = (0..w * h * 3 / 2).map(|i| i as u8).collect();
+        let (y, chroma) = planar.split_at(w * h);
+        let (u, v) = chroma.split_at(chroma.len() / 2);
+        let paired: Vec<u8> = y.iter().copied().chain(u.iter().zip(v).flat_map(|(u, v)| [*u, *v])).collect();
+        for (bytes, pairs) in [(&planar, false), (&paired, true)] {
+            for step in [1, 3, 5, 100] {
+                let (mut p, mut rest) = (Planes::new(w, h, pairs), &bytes[..]);
+                while !p.is_full() {
+                    let room = p.room();
+                    let n = room.len().min(step);
+                    room[..n].copy_from_slice(&rest[..n]);
+                    rest = &rest[n..];
+                    p.read(n);
+                }
+                assert!(rest.is_empty() && p.y == y && p.u == u && p.v == v, "{pairs} {step}");
+            }
+        }
+        assert!(Picture::from_planes(Planes::new(w, h, true), Duration::ZERO, Matrix::Bt709).is_none(), "not all of it came");
+    }
 }
