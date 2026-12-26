@@ -1231,7 +1231,14 @@ impl LookDef {
             });
         }
         if let Some(anchor) = self.monitor {
-            let mut p = place(anchor, LOOK_MARGIN.0, 0.0);
+            // With a music card under it, the column moves up: two graphics
+            // cards make it long enough to reach the card.
+            let y = if self.now_playing == Some(Anchor::BottomLeft) {
+                -LOOK_MARGIN.1
+            } else {
+                0.0
+            };
+            let mut p = place(anchor, LOOK_MARGIN.0, y);
             p.depth = Depth::Front;
             let mut monitor = MonitorWidget::default();
             if self.inked_widgets {

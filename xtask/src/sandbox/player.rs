@@ -1,5 +1,5 @@
-//! The sandbox's demo media: an MPRIS2 player ("Corniche Radio", fictional
-//! tracks with procedural album art) on the private session bus, which loops
+//! The sandbox's demo media: an MPRIS2 player ("Corniche Radio", real
+//! public-domain pieces with covers of our own) on the private session bus, which loops
 //! the demo track into the private sound server while playing; and demo
 //! notifications.
 
@@ -11,27 +11,31 @@ use std::time::{Duration, Instant};
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-use super::demo::{self, rgb};
-use super::paint::Color;
+use super::demo;
 use super::Sandbox;
 use crate::headless;
 use crate::proc::{self, Lifetime};
 use crate::Result;
 
-/// One fictional track.
+/// One track.
 pub struct Track {
     pub title: &'static str,
     pub artist: &'static str,
     pub album: &'static str,
     pub seconds: u64,
-    /// Sky colors of its cover (top, middle, horizon).
-    pub colors: [Color; 3],
+    /// The SVG of its cover, drawn for the sandbox.
+    pub cover: &'static [u8],
 }
 
-pub const TRACKS: [Track; 3] = [
-    Track { title: "Low Tide at Dusk", artist: "Harbor Lights", album: "Sea Glass", seconds: 214, colors: [rgb(58, 40, 120), rgb(238, 120, 110), rgb(255, 196, 120)] },
-    Track { title: "Lanterns on the Corniche", artist: "Harbor Lights", album: "Sea Glass", seconds: 187, colors: [rgb(20, 50, 110), rgb(60, 150, 170), rgb(190, 230, 210)] },
-    Track { title: "Montaza Garden Walk", artist: "The Quiet Pier", album: "Evening Tides", seconds: 241, colors: [rgb(40, 20, 70), rgb(150, 60, 140), rgb(250, 170, 150)] },
+const DARWISH: &[u8] = include_bytes!("covers/darwish.svg");
+
+/// Real pieces, long in the public domain. The last names the first one in
+/// Arabic, for right-to-left screenshots.
+pub const TRACKS: [Track; 4] = [
+    Track { title: "Zourouni Kol Sana Marra", artist: "Sayed Darwish", album: "Songs of Sayed Darwish", seconds: 214, cover: DARWISH },
+    Track { title: "Gymnopédie No. 1", artist: "Erik Satie", album: "Trois Gymnopédies", seconds: 187, cover: include_bytes!("covers/satie.svg") },
+    Track { title: "Nocturne in E-flat major", artist: "Frédéric Chopin", album: "Nocturnes, Op. 9", seconds: 271, cover: include_bytes!("covers/chopin.svg") },
+    Track { title: "زوروني كل سنة مرة", artist: "سيد درويش", album: "أغاني سيد درويش", seconds: 214, cover: DARWISH },
 ];
 
 const BUS_NAME: &str = "org.mpris.MediaPlayer2.cornicheradio";
@@ -377,7 +381,7 @@ struct Note {
 
 const NOTES: [Note; 3] = [
     Note { app: "Calendar", icon: "office-calendar", summary: "Design review in 15 minutes", body: "Studio · Corniche room — bring the new palette boards", actions: &[], desktop_entry: "org.mandara.demo.calendar" },
-    Note { app: IDENTITY, icon: ICON, summary: "Now playing", body: "Low Tide at Dusk — Harbor Lights", actions: &[], desktop_entry: DESKTOP_ENTRY },
+    Note { app: IDENTITY, icon: ICON, summary: "Now playing", body: "Zourouni Kol Sana Marra — Sayed Darwish", actions: &[], desktop_entry: DESKTOP_ENTRY },
     Note {
         app: "Mail",
         icon: "internet-mail",

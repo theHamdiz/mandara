@@ -37,6 +37,8 @@ guides is right again.
 - **Visualizers keep moving when the song changes.** With Easy Effects marked
   as muted, which silences nothing, Mandara believed that nothing was playing,
   and sliders stopped for good if the next song took a few seconds to load.
+- **Corniche Dusk's system monitor no longer runs into the music card** on a
+  computer with two graphics cards.
 - Tags and workspaces with windows stand out from empty ones in the bar
   when app icons are off, and on River, which doesn't say which windows are on a
   tag.

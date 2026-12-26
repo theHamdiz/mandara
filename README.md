@@ -152,12 +152,12 @@ and tick off tasks where they sit.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/media.png" alt="Media island" width="100%"/><br/><sub><b>Media</b>: colours from the album art, a live spectrum and synced lyrics.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/audio.png" alt="Sound panel with per-app volume" width="100%"/><br/><sub><b>Sound</b>: choose speakers and microphones, then adjust each app’s volume.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/media.png" alt="Media island" width="100%"/><br/><sub><b>Media</b>: colours from the album art, a track slider that moves with the music, and synced lyrics.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/audio.png" alt="Sound panel with per-app volume" width="100%"/><br/><sub><b>Sound</b>: a volume slider that is its own visualizer, microphones and every app’s volume.</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><img src="docs/screenshots/weather.png" alt="Weather" width="100%"/><br/><sub><b>Weather</b>: an animated sky, hourly and five-day forecasts.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/notifications.png" alt="The notification center: notifications grouped by app (Mail with Reply and Archive actions, Corniche Radio, Calendar), do not disturb and clear" width="100%"/><br/><sub><b>Notifications</b>: grouped by app, with do not disturb.</sub></td>
+<td width="50%" valign="top"><img src="docs/screenshots/notifications.png" alt="The notification center: notifications grouped by app (Mail, Corniche Radio, Calendar), do not disturb and clear" width="100%"/><br/><sub><b>Notifications</b>: grouped by app, with do not disturb.</sub></td>
 </tr>
 </table>
 
@@ -165,7 +165,7 @@ and tick off tasks where they sit.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/looks-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/looks-light.webp"/>
-    <img src="docs/screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
+    <img src="docs/screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
   <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Twenty ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>

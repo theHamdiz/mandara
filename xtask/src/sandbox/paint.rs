@@ -1,5 +1,5 @@
-//! Procedural demo images: mesh-gradient and layered-landscape wallpapers,
-//! sunset album covers. Deterministic (seeded grain), rendered row-parallel.
+//! Procedural demo images: mesh-gradient and layered-landscape wallpapers.
+//! Deterministic (seeded grain), rendered row-parallel.
 
 use image::{Rgb, RgbImage};
 
@@ -145,91 +145,6 @@ pub fn landscape(width: u32, height: u32, sky: (Color, Color), sun: Color, sun_a
     })
 }
 
-/// Album covers are drawn at this multiple of their size, then downsampled.
-const COVER_SUPERSAMPLE: u32 = 2;
-/// Horizon height of a cover (fraction of its size).
-const COVER_HORIZON: f32 = 0.6;
-/// Where the sky gradient turns from its top to its middle color.
-const SKY_SPLIT: f32 = 0.7;
-/// Sun radius (fraction of the size) and colors.
-const SUN_RADIUS: f32 = 0.17;
-const SUN: Color = [255.0, 226.0, 150.0];
-const SUN_GLOW: Color = [255.0, 214.0, 150.0];
-/// The glow: an ellipse centre offset above the horizon, its radius, edge
-/// softness and opacity.
-const GLOW_LIFT: f32 = 0.08;
-const GLOW_ELLIPSE: f32 = 0.28;
-const GLOW_SOFTNESS: f32 = 0.35;
-const GLOW_ALPHA: f32 = 150.0 / 255.0;
-/// The sea: base color, wave bands and their spacing / height.
-const SEA: Color = [18.0, 60.0, 110.0];
-const WAVES: u32 = 9;
-const WAVE_SPACING: f32 = 0.045;
-const WAVE_HEIGHT: f32 = 0.012;
-/// The first wave band starts this many pixels below the horizon.
-const WAVE_OFFSET_PX: f32 = 4.0;
-/// Sun reflections: count, spacing, colour and thickness.
-const REFLECTIONS: u32 = 6;
-const REFLECTION_SPACING: f32 = 0.03;
-const REFLECTION: Color = [255.0, 200.0, 130.0];
-const REFLECTION_THICKNESS: f32 = 0.008;
-/// Thinnest reflection line, in pixels.
-const REFLECTION_MIN_PX: f32 = 2.0;
-/// The first reflection lies this many pixels below the horizon.
-const REFLECTION_START_PX: f32 = 10.0;
-/// Half-width of the first reflection (in sun radii) and its taper per line.
-const REFLECTION_WIDTH: f32 = 1.2;
-const REFLECTION_TAPER: f32 = 0.17;
-
-/// Color of wave band `i` (alternating deep and lighter water).
-fn wave_color(i: u32) -> Color {
-    let even = i.is_multiple_of(2);
-    let i = i as f32;
-    if even { [20.0 + i * 2.0, 90.0 - i * 6.0, 140.0 - i * 8.0] } else { [12.0, 40.0 + i * 2.0, 90.0 - i * 4.0] }
-}
-
-/// A sunset-over-the-sea album cover in three sky colors.
-pub fn cover(size: u32, sky: [Color; 3]) -> RgbImage {
-    let s = size * COVER_SUPERSAMPLE;
-    let sf = s as f32;
-    let hz = sf * COVER_HORIZON;
-    let r = sf * SUN_RADIUS;
-    let tau = std::f32::consts::TAU;
-    let big = render(s, s, u64::from(size), |u, v| {
-        let (x, y) = (u * sf, v * sf);
-        if y < hz {
-            let t = y / hz;
-            let mut c = if t < SKY_SPLIT { mix(sky[0], sky[1], t / SKY_SPLIT) } else { mix(sky[1], sky[2], (t - SKY_SPLIT) / (1.0 - SKY_SPLIT)) };
-            let d = ((x - sf / 2.0).hypot(y - (hz - sf * GLOW_LIFT))) / (sf * GLOW_ELLIPSE);
-            let edge = ((d - (1.0 - GLOW_SOFTNESS)) / (2.0 * GLOW_SOFTNESS)).clamp(0.0, 1.0);
-            let glow = GLOW_ALPHA * (1.0 - edge * edge * (3.0 - 2.0 * edge));
-            c = mix(c, SUN_GLOW, glow);
-            if (x - sf / 2.0).hypot(y - hz) <= r {
-                c = SUN;
-            }
-            return c;
-        }
-        let mut c = SEA;
-        for i in 0..WAVES {
-            let fi = i as f32;
-            let top = hz + fi * sf * WAVE_SPACING + WAVE_OFFSET_PX + (x / sf * tau * (2 + i % 3) as f32 + fi).sin() * sf * WAVE_HEIGHT;
-            if y >= top {
-                c = wave_color(i);
-            }
-        }
-        let thick = (sf * REFLECTION_THICKNESS).max(REFLECTION_MIN_PX);
-        for i in 0..REFLECTIONS {
-            let ry = hz + REFLECTION_START_PX + i as f32 * sf * REFLECTION_SPACING;
-            let half = r * (REFLECTION_WIDTH - i as f32 * REFLECTION_TAPER);
-            if (y - ry).abs() <= thick / 2.0 && (x - sf / 2.0).abs() <= half {
-                c = REFLECTION;
-            }
-        }
-        c
-    });
-    image::imageops::resize(&big, size, size, image::imageops::FilterType::Lanczos3)
-}
-
 /// A solid image (matte backgrounds).
 pub fn solid(width: u32, height: u32, value: u8) -> RgbImage {
     RgbImage::from_pixel(width, height, Rgb([value; 3]))
@@ -261,7 +176,5 @@ mod tests {
         let a = mesh(64, 36, hex("#062a2c"), &blobs, 7);
         assert_eq!(a, mesh(64, 36, hex("#062a2c"), &blobs, 7));
         assert_eq!(a.dimensions(), (64, 36));
-        let c = cover(32, [hex("#3a2878"), hex("#ee786e"), hex("#ffc478")]);
-        assert_eq!(c.dimensions(), (32, 32));
     }
 }
