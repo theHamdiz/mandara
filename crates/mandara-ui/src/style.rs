@@ -5,14 +5,17 @@
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use std::time::Duration;
 
 use gpui::{App, FontWeight};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::{
     ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SliderVisualizer,
-    SliderVisualizerStyle, SurfaceCorners, ToggleDesign,
+    SliderVisualizerRate, SliderVisualizerStyle, SurfaceCorners, ToggleDesign,
 };
 use mandara_config::surfaces;
+
+use crate::slider_visualizer::Tuning;
 mod source;
 use source::{Desktop, Studio, StyleSource};
 
@@ -56,6 +59,11 @@ static SLIDER_DESIGN: AtomicU8 = AtomicU8::new(0);
 /// `style.slider_visualizer` and its style, each as its index in `ALL`.
 static SLIDER_VISUALIZER: AtomicU8 = AtomicU8::new(0);
 static SLIDER_VISUALIZER_STYLE: AtomicU8 = AtomicU8::new(0);
+/// The time between two of their frames in µs, and how the levels are
+/// shown (`f32` bits).
+static SLIDER_VISUALIZER_FRAME_US: AtomicU32 = AtomicU32::new(SliderVisualizerRate::Sixty.frame().as_micros() as u32);
+static SLIDER_SENSITIVITY: AtomicU32 = AtomicU32::new(Tuning::PLAIN.sensitivity.to_bits());
+static SLIDER_SMOOTHING: AtomicU32 = AtomicU32::new(Tuning::PLAIN.smoothing.to_bits());
 /// The component designs (Themes → Components), each as its index in
 /// its design's `ALL`.
 static BUTTON_DESIGN: AtomicU8 = AtomicU8::new(0);
@@ -225,6 +233,38 @@ pub(crate) fn slider_visualizer_style() -> SliderVisualizerStyle {
     design(&SLIDER_VISUALIZER_STYLE, &SliderVisualizerStyle::ALL)
 }
 
+/// The time wanted between two of their frames
+/// (`style.slider_visualizer_rate`).
+pub(crate) fn slider_visualizer_frame() -> Duration {
+    Duration::from_micros(SLIDER_VISUALIZER_FRAME_US.load(Ordering::Relaxed).into())
+}
+
+/// How they show the levels (`style.slider_visualizer_sensitivity` and
+/// `…_smoothing`).
+pub(crate) fn slider_tuning() -> Tuning {
+    #[cfg(test)]
+    if let Some(tuning) = TUNED.get() {
+        return tuning;
+    }
+    Tuning { sensitivity: f32::from_bits(SLIDER_SENSITIVITY.load(Ordering::Relaxed)), smoothing: f32::from_bits(SLIDER_SMOOTHING.load(Ordering::Relaxed)) }
+}
+
+#[cfg(test)]
+thread_local! { static TUNED: std::cell::Cell<Option<Tuning>> = const { std::cell::Cell::new(None) }; }
+
+/// Shows levels with `tuning` on this thread until the guard is dropped.
+#[cfg(test)]
+pub(crate) fn tuned(tuning: Tuning) -> impl Drop {
+    struct Untune;
+    impl Drop for Untune {
+        fn drop(&mut self) {
+            TUNED.set(None);
+        }
+    }
+    TUNED.set(Some(tuning));
+    Untune
+}
+
 /// `all[i]` for the index stored in `slot` (the first, classic one if
 /// out of range).
 fn design<T: Copy + Default>(slot: &AtomicU8, all: &[T]) -> T {
@@ -348,6 +388,10 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
         &SliderVisualizerStyle::ALL,
         &st.slider_visualizer_style,
     );
+    SLIDER_VISUALIZER_FRAME_US.store(st.slider_visualizer_rate.frame().as_micros() as u32, Ordering::Relaxed);
+    let Tuning { sensitivity, smoothing } = Tuning::of(st);
+    SLIDER_SENSITIVITY.store(sensitivity.to_bits(), Ordering::Relaxed);
+    SLIDER_SMOOTHING.store(smoothing.to_bits(), Ordering::Relaxed);
     store_design(&BUTTON_DESIGN, &ButtonDesign::ALL, &st.button_design);
     store_design(&TOGGLE_DESIGN, &ToggleDesign::ALL, &st.toggle_design);
     store_design(&INPUT_DESIGN, &InputDesign::ALL, &st.input_design);

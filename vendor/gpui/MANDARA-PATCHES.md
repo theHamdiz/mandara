@@ -598,6 +598,36 @@ is different. Test: `bidi::paragraph::tests::kept_rows_are_reused_only_for_the_v
 in `mandara-ui`, and `text_system::tests::added_fonts_change_the_generation`
 here.
 
+## 25. Quads that move between two draws (`window/live.rs`, `window.rs`)
+
+A meter that follows the sound needs a frame for every refresh of the screen.
+Upstream the only way there is to notify its view, which lays out and paints
+every view above it again: 2 to 4 ms for a dozen rounded bars.
+`Window::paint_live(bounds, every, paint)` paints quads in a layer of their own
+and keeps the closure. On the next frames, while the window isn't dirty, only
+that closure runs, and its quads replace the last ones in the finished scene:
+in the sorted list the renderer draws, and in the paint operations a cached
+view is replayed from. The scene is then presented like any other.
+
+* They share one draw order (`push_layer`), so the sort in `Scene::finish`
+  keeps them together; `Frame::place_live` finds where before it runs.
+* `reuse_paint` copies them with the view they belong to (`replay_live`).
+* Content mask and opacity are the ones of the last draw. The closure may
+  paint quads only, and no more than then; fewer leave empty ones behind.
+* They are painted on every refresh, or every second, third and so on,
+  whichever comes closest to `every` at the screen's measured rate. So the
+  motion is even on any screen: at 60 a second, 144 Hz gives 72 and 100 Hz
+  gives 50. On the refreshes in between, `PlatformWindow::wait_for_refresh`
+  (patch 10 of `gpui_linux`) keeps the compositor's pace.
+* They are painted before a window that changed is drawn, so a view that is
+  reused moves on while something beside it is drawn again and again.
+* Quads clipped away keep their places (`Scene::keep_clipped`), so a meter half
+  out of view moves on; one wholly out of view asks for no frames.
+* When the closure returns false (or paints more) its view is notified, and
+  no more frames are asked for.
+
+Tests: `window::live::tests`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

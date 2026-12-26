@@ -116,6 +116,7 @@
 2:255, 2:255-257, 2:255- (to the surah's end), 36 or yaseen
 2K
 2K (1440p)
+30 frames a second
 30 minutes
 3D
 45 minutes
@@ -123,6 +124,7 @@
 5 GHz (speed)
 5K
 6 digits
+60 frames a second
 8 to 63 characters, or 64 hex digits
 8K
 8–63 characters; default: the saved or a generated one
@@ -402,6 +404,7 @@ Aborted
 About
 About Jannah
 About how many pieces a new puzzle has; an untouched puzzle follows at once
+About how often moving sliders are drawn. 30 uses the least power
 About the library
 Above fullscreen windows
 Above or below the results
@@ -2777,6 +2780,7 @@ Every output and app is silent; your own mutes are kept
 Every page of Studio, by group
 Every prayer time today, the next one lit
 Every preset: built-in ones, Custom and yours, with their gains
+Every screen refresh
 Every shortcut: chord, keys, action, description, group and source file (JSON)
 Every step you take toward learning is a step on an easy road.
 Every system package Mandara needs is already part of this system.
@@ -3576,6 +3580,7 @@ Higher is snappier
 Higher makes strong specks stand out from faint ones
 Higher settles with less bounce
 Higher values fall back more slowly for a calmer motion
+Higher values let quiet music move the sliders more
 Highest frame rate a video wallpaper plays at; lower uses less power
 Highlight
 Highlight row, column and box
@@ -8002,6 +8007,9 @@ Slide the numbered tiles into order, on boards from 3 × 3 to 8 × 8
 Slide the numbers into order right on the desktop: click a tile, or use the arrows
 Slider design
 Slider handle
+Slider visualizer frame rate
+Slider visualizer sensitivity
+Slider visualizer smoothing
 Slider visualizer style
 Slider with min and max, otherwise a number field
 Sliders
@@ -8958,6 +8966,7 @@ The meaning in your language under the Arabic (English where the collection has 
 The meaning in your language under the Arabic; the Qur'an's is downloaded once from Tanzil (api.alquran.cloud). Off: Arabic only
 The meaning isn't downloaded yet
 The meaning {edition} is incomplete
+The media panel's progress slider is the visualizer now, so this shows only for sound without a track
 The menu a right-click on empty desktop opens: a ring of icons around the pointer, or the classic list.
 The menu has its most custom items
 The model returned no text
@@ -9191,6 +9200,7 @@ The verse or hadith on screen now and today's step
 The version being restored can't use or manage the {title}, so it stays as it is, unused, until Mandara is updated again
 The visualizer listens through PulseAudio or PipeWire; start one to use it
 The volume beside the speaker icon
+The volume slider is the visualizer now, so the radio shows no meter beside it
 The volume, brightness and mixer sliders in the main menu, panels and the sidebar
 The wallpaper Mandara is drawing
 The wallpaper's own colour

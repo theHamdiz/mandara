@@ -29,6 +29,7 @@ use crate::state::config;
 pub(crate) mod art;
 mod bar;
 mod panel;
+pub(crate) use panel::sound_now;
 
 pub const ID: &str = "radio";
 

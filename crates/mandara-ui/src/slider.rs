@@ -68,7 +68,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use crate::bidi::Bidi as _;
 use crate::slider_model::{IntoWrite, Track};
-use crate::slider_visualizer::{Field, SliderVisualizerStyle, Sound};
+use crate::slider_visualizer::{Bit, Field, SliderVisualizerStyle, Sound};
 
 /// Formats a slider's value (`0..=1`) for its value bubble.
 pub type Label = Rc<dyn Fn(f32) -> SharedString>;
@@ -517,13 +517,71 @@ fn device_px(x: f32, scale: f32) -> f32 {
 /// its middle.
 const SOFT_END: f32 = 0.51;
 
-/// Paints `field` from `sound`: `fill` up to its end (its gradient's two
-/// colours), `rest` past it.
-fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, fill: (Color, Color), rest: Color) {
+/// Stops the fill's colours are worked out for; between two of them they
+/// are blended, so no step shows.
+const INK_STOPS: usize = 128;
+
+/// The colours of a [`Field`], worked out once for all its frames: mixing
+/// them is most of what a piece costs.
+struct SoundInks {
+    fill: (Color, Color),
+    rest: Color,
+    rest_ink: gpui::Hsla,
+    /// Kept where they are used often.
+    along: Option<[gpui::Rgba; INK_STOPS]>,
+}
+
+impl SoundInks {
+    /// `fill` up to the field's end (its gradient's two colours), `rest`
+    /// past it. `often` when there are many pieces or frames to paint.
+    fn new(fill: (Color, Color), rest: Color, often: bool) -> Self {
+        let along = often.then(|| std::array::from_fn(|i| fill.0.mix(fill.1, i as f32 / (INK_STOPS - 1) as f32).rgba()));
+        Self { fill, rest, rest_ink: rest.hsla(), along }
+    }
+
+    fn of(&self, bit: &Bit) -> gpui::Hsla {
+        if bit.filled <= 0.0 {
+            self.rest_ink
+        } else if bit.filled < 1.0 {
+            self.rest.mix(self.fill.0.mix(self.fill.1, bit.at), bit.filled).hsla()
+        } else {
+            let Some(along) = &self.along else { return self.fill.0.mix(self.fill.1, bit.at).hsla() };
+            let at = bit.at * (INK_STOPS - 1) as f32;
+            let i = (at as usize).min(INK_STOPS - 2);
+            let (a, b, t) = (along[i], along[i + 1], at - i as f32);
+            let blend = |a: f32, b: f32| a + (b - a) * t;
+            gpui::Rgba { r: blend(a.r, b.r), g: blend(a.g, b.g), b: blend(a.b, b.b), a: blend(a.a, b.a) }.into()
+        }
+    }
+}
+
+/// Paints `field` from `sound`, and keeps it moving while the sound does
+/// without drawing anything around it.
+fn paint_sound(window: &mut Window, cx: &mut App, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, fill: (Color, Color), rest: Color) {
+    let inks = SoundInks::new(fill, rest, sound.live.is_some() || style == SliderVisualizerStyle::Wave);
+    let field = Field { column: 1.0 / window.scale_factor(), ..field };
+    let Some(live) = sound.live else {
+        return paint_pieces(window, field, style, sound, bounds, rtl, &inks);
+    };
+    // The first frame is the one being drawn.
+    let drawn = std::cell::Cell::new(Some(sound));
+    window.paint_live(
+        bounds,
+        live.every,
+        Rc::new(move |bounds, window, cx| {
+            let first = drawn.take();
+            let Some(sound) = first.or_else(|| live.now(window, cx)) else { return false };
+            paint_pieces(window, field, style, sound, bounds, rtl, &inks);
+            first.is_none() || live.moves(window)
+        }),
+        cx,
+    );
+}
+
+fn paint_pieces(window: &mut Window, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, inks: &SoundInks) {
     let scale = window.scale_factor();
-    let field = Field { column: 1.0 / scale, ..field };
     for bit in field.pieces(style, sound) {
-        let ink = if bit.filled <= 0.0 { rest } else { rest.mix(fill.0.mix(fill.1, bit.at), bit.filled) };
+        let ink = inks.of(&bit);
         let left = f32::from(bounds.origin.x) + bit.left(field.width, rtl);
         let (top, h) = (bounds.origin.y + px(bit.y), px(bit.h));
         if style == SliderVisualizerStyle::Wave {
@@ -534,9 +592,9 @@ fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, 
             if x1 <= x0 {
                 continue;
             }
-            window.paint_subpixel_quad(gpui::fill(Bounds::new(point(px(x0), top), gpui::size(px(x1 - x0), h)), ink.hsla()).corner_radii(px((x1 - x0) * SOFT_END)));
+            window.paint_subpixel_quad(gpui::fill(Bounds::new(point(px(x0), top), gpui::size(px(x1 - x0), h)), ink).corner_radii(px((x1 - x0) * SOFT_END)));
         } else {
-            window.paint_quad(gpui::fill(Bounds::new(point(px(left), top), gpui::size(px(bit.w), h)), ink.hsla()).corner_radii(px(bit.r)));
+            window.paint_quad(gpui::fill(Bounds::new(point(px(left), top), gpui::size(px(bit.w), h)), ink).corner_radii(px(bit.r)));
         }
     }
 }
@@ -671,11 +729,11 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
             canvas(|_, _, _| {}, {
                 let style = look.sound_style.unwrap_or_else(crate::style::slider_visualizer_style);
                 let rest = inactive.mix(crate::plugins::panel_fx::wash(SOUND_REST, palette), presence);
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
                     let width = f32::from(bounds.size.width);
                     let field = sound_field(width, v, design, handle, phase, presence);
                     paint_piece(window, &sound_cap(&field, presence), bounds, rtl, inks);
-                    paint_sound(window, field, style, sound, bounds, rtl, (from, to), rest);
+                    paint_sound(window, cx, field, style, sound, bounds, rtl, (from, to), rest);
                     if let Some(marker) = sound_marker(width, v, design, handle, press, presence) {
                         paint_piece(window, &marker, bounds, rtl, inks);
                     }
@@ -848,8 +906,8 @@ pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPa
             let rest = track.mix(wash(SOUND_REST), sound.presence);
             // A live stream has no position: all of it takes the colours.
             let fill = if value.is_some() { (from, to) } else { (track.mix(from, sound.presence), track.mix(to, sound.presence)) };
-            canvas(|_, _, _| {}, move |bounds, _, window, _| {
-                paint_sound(window, progress_field(f32::from(bounds.size.width), value, compact, known, sound.presence), style, sound, bounds, false, fill, rest);
+            canvas(|_, _, _| {}, move |bounds, _, window, cx| {
+                paint_sound(window, cx, progress_field(f32::from(bounds.size.width), value, compact, known, sound.presence), style, sound, bounds, false, fill, rest);
             })
             .absolute()
             .top_0()
@@ -898,6 +956,28 @@ pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The colours kept for a field are the ones its pieces would mix, to
+    /// within one shade of a screen, no further along than the next stop.
+    /// (Where a colour leaves the screen's range the mix itself jumps.)
+    #[test]
+    fn kept_colours_show_no_step() {
+        const STOP: f32 = 1.0 / (INK_STOPS - 1) as f32;
+        const SHADE: f32 = 1.0 / 255.0;
+        for (from, to) in [(Color::oklch(0.8, 0.13, 200.0), Color::oklch(0.8, 0.15, 225.0)), (Color::oklch(0.5, 0.2, 350.0), Color::oklch(0.7, 0.05, 20.0))] {
+            let inks = SoundInks::new((from, to), Color::oklch(0.3, 0.0, 0.0), true);
+            for i in 0..=1000 {
+                let bit = Bit { x: 0.0, y: 0.0, w: 1.0, h: 1.0, r: 0.0, filled: 1.0, at: i as f32 / 1000.0 };
+                let kept = gpui::Rgba::from(inks.of(&bit));
+                let near = [bit.at - STOP, bit.at, bit.at + STOP].map(|at| from.mix(to, at).rgba());
+                for (name, channel) in [("red", (|c| c.r) as fn(gpui::Rgba) -> f32), ("green", |c| c.g), ("blue", |c| c.b)] {
+                    let (lo, hi) = near.map(channel).into_iter().fold((1.0f32, 0.0f32), |(lo, hi), c| (lo.min(c), hi.max(c)));
+                    let c = channel(kept);
+                    assert!((lo - SHADE..=hi + SHADE).contains(&c), "{name} {c} at {}, not {lo} to {hi}", bit.at);
+                }
+            }
+        }
+    }
 
     /// Thick slider widths the shell draws (mixer rows up to the sidebar).
     const WIDTHS: [f32; 4] = [120.0, 180.0, 260.0, 420.0];
@@ -959,8 +1039,7 @@ mod tests {
     /// stands clear.
     #[test]
     fn what_marks_the_value_stays_over_the_sound() {
-        use crate::slider_visualizer::{Bit, Sound};
-        let sound = |presence| Sound { levels: [1.0; mandara_services::spectrum::BANDS], presence };
+        let sound = |presence| Sound { levels: [1.0; mandara_services::spectrum::BANDS], presence, live: None };
         let over = |bit: &Bit, x0: f32, x1: f32| bit.x + 0.01 < x1 && bit.x + bit.w > x0 + 0.01;
         for design in SliderDesign::ALL {
             let mut covered = 0;

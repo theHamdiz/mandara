@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, AppContext as _, Entity, EntityId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
@@ -35,7 +35,7 @@ use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::{icon, ring};
 use crate::kit::{card, icon_button, reveal, text, tokens};
-use crate::slider_visualizer::{External, Fade, Kind, Place, Sound, external, marked, output_muted, redraw_next};
+use crate::slider_visualizer::{External, Fades, Kind, Live, Sound, Wake, external, marked, output_muted};
 use crate::text_field::TextField;
 
 const PANEL_W: f32 = 420.0;
@@ -74,6 +74,8 @@ const METER_SWAY: (f32, f32) = (0.35, 0.65);
 const METER_STILL: f32 = 0.6;
 /// Below this level the radio is silent, and its slider rests.
 const SILENT_LEVEL: f32 = 1e-4;
+/// The slider's level reaches most of a new one in this long.
+const LEVEL_GLIDE_S: f32 = 0.05;
 const METER_IDLE_ALPHA: f32 = 0.18;
 // Transport and volume.
 const TRANSPORT_H: f32 = 56.0;
@@ -146,39 +148,57 @@ struct Labels {
 /// panel's and the sidebar card's volume.
 #[derive(Default)]
 struct OwnSound {
-    fades: [Fade; 2],
+    fades: Fades,
     since: Option<Instant>,
+    /// The level as shown, and when: the player tells it in steps.
+    level: f32,
+    at: Option<Instant>,
+}
+
+impl OwnSound {
+    /// The shown level at `now`, on its way to `level`.
+    fn glide(&mut self, level: f32, now: Instant) -> f32 {
+        let past = self.at.replace(now).map_or(f32::INFINITY, |at| now.saturating_duration_since(at).as_secs_f32());
+        self.level += (level - self.level) * (1.0 - (-past / LEVEL_GLIDE_S).exp());
+        self.level
+    }
 }
 
 thread_local! {
     static OWN_SOUND: RefCell<OwnSound> = RefCell::default();
 }
 
-/// What the radio's volume slider in `place` draws, and the redraw it needs.
-/// It shows the radio's own level, never what other
-/// apps play. `None` draws the plain slider.
-fn own_sound(shared: &Shared, place: Place, window: &mut Window, cx: &mut App) -> Option<Sound> {
+/// What the radio's volume slider in this view draws, and the redraw it
+/// needs. It shows the radio's own level, never what other apps play.
+/// `None` draws the plain slider.
+fn own_sound(shared: &Shared, window: &mut Window, cx: &mut App) -> Option<Sound> {
     if !marked(Kind::Volume) || crate::slider_visualizer::rests(window, cx) {
         return None;
     }
+    let (sound, wake) = listen(shared, window.current_view(), cx);
+    wake.ask(window, cx);
+    sound
+}
+
+/// The radio's sound for a slider of `view` that moves between two draws.
+pub(crate) fn sound_now(view: EntityId, cx: &App) -> Option<Sound> {
+    listen(&super::existing(cx)?, view, cx).0
+}
+
+fn listen(shared: &Shared, view: EntityId, cx: &App) -> (Option<Sound>, Wake) {
     let (plays, level) = {
         let m = shared.borrow();
         (m.player.status() == Status::Playing && !m.player.muted() && !output_muted(cx), m.player.level())
     };
     let heard = plays && level > SILENT_LEVEL;
     let now = Instant::now();
-    let (sound, next) = OWN_SOUND.with(|own| {
+    OWN_SOUND.with(|own| {
         let mut own = own.borrow_mut();
         let t = now.saturating_duration_since(*own.since.get_or_insert(now)).as_secs_f64();
-        let fade = &mut own.fades[usize::from(place == Place::Card)];
-        let sound = fade.step(heard.then(|| meter_levels(level, t)), now);
-        (sound, fade.next_frame(heard, plays, place))
-    });
-    if let Some(next) = next {
-        // The panel keeps the meter's rate, the card the sidebar's beat.
-        redraw_next(if place == Place::Panel { next.max(METER_FRAME) } else { next }, place, window, cx);
-    }
-    sound
+        let level = own.glide(level, now);
+        let fade = own.fades.of(view, now);
+        (fade.step(heard.then(|| meter_levels(level, t)), Live::radio(view), now), fade.wake(heard, plays))
+    })
 }
 
 /// The share of the meter that `level` fills.
@@ -254,7 +274,7 @@ impl View {
         // The volume is this panel's slider: as a visualizer itself, it is
         // the only one, and the meter's row is given back.
         let external = external([Kind::Volume]);
-        let sound = if visible { own_sound(&shared, Place::Panel, window, cx) } else { None };
+        let sound = if visible { own_sound(&shared, window, cx) } else { None };
         if visible {
             if status == Status::Playing && s.meter && external.is_some() && !reduced {
                 redraw_in(METER_FRAME, window, cx);
@@ -1087,7 +1107,7 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
             window.refresh();
         })
     });
-    let sound = shared.as_ref().and_then(|shared| own_sound(shared, Place::Card, window, cx));
+    let sound = shared.as_ref().and_then(|shared| own_sound(shared, window, cx));
     let slider = volume_slider("radio-side-volume", volume, if muted { "volume-mute" } else { "volume-high" }, muted, sound, palette, |v, window, cx| {
         super::set_volume(v, cx);
         window.refresh();

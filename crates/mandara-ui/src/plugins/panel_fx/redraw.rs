@@ -49,8 +49,7 @@ pub fn redraw_in(delay: Duration, window: &mut Window, cx: &mut App) {
     }).detach();
 }
 
-/// The rate of small, long-lived motion: drifting weather, a sidebar
-/// slider moving with the music. It reads smoothly at about 30 fps.
+/// The rate of small, long-lived motion, such as drifting weather. It reads smoothly at about 30 fps.
 pub const BEAT: Duration = Duration::from_millis(33);
 
 /// Views waiting at once without an allocation.

@@ -199,14 +199,17 @@ fn restoring_keeps_the_keep_components_choice() {
 /// setup and a look of your own all leave it as it is now.
 #[test]
 fn no_look_and_no_restore_changes_which_sliders_are_visualizers() {
-    use crate::desktop::{SliderVisualizer, SliderVisualizerStyle};
-    let of = |c: &ShellConfig| (c.style.slider_visualizer, c.style.slider_visualizer_style);
+    use crate::desktop::{SliderVisualizer, SliderVisualizerRate, SliderVisualizerStyle};
+    let of = |c: &ShellConfig| (c.style.slider_visualizer, c.style.slider_visualizer_style, c.style.slider_visualizer_rate, c.style.slider_visualizer_sensitivity, c.style.slider_visualizer_smoothing);
     let mine = ShellConfig::default();
     let before = before_snapshot(&mine, "2026-12-24 12:00").expect("own setup is snapshotted");
     let mut look = find("night-frame").unwrap().apply(&mine, LookOptions::default());
     let plain = crate::user_looks::projection(&look);
     look.style.slider_visualizer = SliderVisualizer::Both;
     look.style.slider_visualizer_style = SliderVisualizerStyle::Wave;
+    look.style.slider_visualizer_rate = SliderVisualizerRate::Display;
+    look.style.slider_visualizer_sensitivity = 1.5;
+    look.style.slider_visualizer_smoothing = 0.5;
     let chosen = of(&look);
     assert_eq!(of(&restore(&look, &before).unwrap()), chosen, "restored: still the choice made since");
     for next in &LOOKS {

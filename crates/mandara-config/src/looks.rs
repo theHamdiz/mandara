@@ -1370,8 +1370,7 @@ pub fn restore(
     bar_items::bring_back(&mut c, &mine, shown_before);
     // Which sliders are visualizers, and keeping your component designs,
     // are your choices, not the look's.
-    c.style.slider_visualizer = cfg.style.slider_visualizer;
-    c.style.slider_visualizer_style = cfg.style.slider_visualizer_style;
+    c.style.keep_slider_visualizers(&cfg.style);
     c.looks = LooksState {
         keep_components: cfg.looks.keep_components,
         ..LooksState::default()

@@ -1181,7 +1181,7 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("This design uses its own avatar silhouette."))
         }
-        "/style/slider_visualizer_style"
+        "/style/slider_visualizer_style" | "/style/slider_visualizer_rate" | "/style/slider_visualizer_sensitivity" | "/style/slider_visualizer_smoothing"
             if cfg.style.slider_visualizer == mandara_config::desktop::SliderVisualizer::Off =>
         {
             Some(tk("Turn on Sliders as visualizers first"))
@@ -1289,6 +1289,12 @@ pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     match setting.path {
         "/style/slider_handle" if !cfg.style.slider_design.uses_handle() => Some(tk(
             "Only the thin sliders use it now: the Pill and Segmented designs mark the value without a handle",
+        )),
+        path if path.starts_with("/plugins/settings/media/visualizer_") && cfg.style.slider_visualizer.progress() => Some(tk(
+            "The media panel's progress slider is the visualizer now, so this shows only for sound without a track",
+        )),
+        "/plugins/settings/radio/show_meter" if cfg.style.slider_visualizer.volume() => Some(tk(
+            "The volume slider is the visualizer now, so the radio shows no meter beside it",
         )),
         "/style/card_style"
             if !cfg.style.shadows

@@ -36,7 +36,7 @@ use crate::fonts::{fonts, tabular_nums};
 use crate::hub::hub;
 use crate::icons::icon;
 use crate::kit::{card, reveal, text, tokens};
-use crate::slider_visualizer::{External, Kind, Place, Sound, external, output_sound};
+use crate::slider_visualizer::{External, Kind, Sound, external, output_sound};
 
 pub const ID: &str = "audio";
 
@@ -339,7 +339,7 @@ fn input_card(s: &AudioState, palette: &MandaraPalette, radius: f32, display: gp
 /// is whether the menu shows.
 pub fn volume_row(visible: bool, palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> AnyElement {
     const KEY: &str = "menu-volume";
-    let sound = output_sound(Kind::Volume, visible, true, Place::Card, window, cx);
+    let sound = output_sound(Kind::Volume, visible, true, window, cx);
     let o = hub(cx).read(cx).audio.output.clone();
     let lim = limit(cx);
     let volume = shown_volume(KEY, &o, lim);
@@ -564,7 +564,7 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
         let external = external([Kind::Volume]);
         // The capture tap lives only while the panel is on screen.
         let bands = SpectrumTap::bands(&tap, external.is_some() && visible && !muted, cx);
-        let sound = output_sound(Kind::Volume, visible, true, Place::Panel, window, cx);
+        let sound = output_sound(Kind::Volume, visible, true, window, cx);
         if visible {
             redraw_in(if bands.is_some() { SPECTRUM_FRAME } else { SILENCE_POLL }, window, cx);
         }
@@ -715,7 +715,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let snapshot = AppsTap::snapshot(&apps_tap, window, cx);
                 super::panel_fx::redraw_in(apps::KEEPALIVE, window, cx);
                 let playing: smallvec::SmallVec<[&apps::AppGroup; SIDEBAR_MAX_APPS]> = snapshot.groups.iter().filter(|g| !g.corked).take(SIDEBAR_MAX_APPS).collect();
-                let sound = output_sound(Kind::Volume, true, true, Place::Card, window, cx);
+                let sound = output_sound(Kind::Volume, true, true, window, cx);
                 let app_rows = side_presence.borrow_mut().frame(&playing, window);
                 let lim = limit(cx);
                 let names = {

@@ -48,7 +48,7 @@ use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
-use crate::slider_visualizer::{External, Kind, Place, Sound, external, follow_output, marked, output_sound};
+use crate::slider_visualizer::{External, Kind, Sound, external, follow_output, marked, output_sound};
 use crate::kit::{card, ellipsize, format_duration, reveal, text, tokens};
 use lyrics_view::LyricsPane;
 
@@ -1596,7 +1596,7 @@ fn panel_view(
             external.is_some() && visible && (playing || audio_active),
             cx,
         );
-        let sound = output_sound(Kind::Progress, visible, playing, Place::Panel, window, cx);
+        let sound = output_sound(Kind::Progress, visible, playing, window, cx);
         if visible {
             let frame = if bands.is_some()
                 || theme_moving
@@ -1846,7 +1846,6 @@ pub fn register(r: &mut PluginRegistry) {
                         Kind::Progress,
                         true,
                         snap.playing(),
-                        Place::Card,
                         window,
                         cx,
                     );

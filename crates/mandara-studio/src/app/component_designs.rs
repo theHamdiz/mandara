@@ -16,7 +16,7 @@
 //! drawn.
 
 
-use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::components::ComponentPreset;
 use mandara_core::ToGpui;
@@ -55,8 +55,6 @@ const PREVIEW_ICON: &str = "volume-high";
 const PREVIEW_METER_PX: f32 = DIM_6_PX;
 const PREVIEW_CARD_H_PX: f32 = DIM_48_PX;
 const PREVIEW_CARD_RADIUS_PX: f32 = RADIUS_12_PX;
-/// How often the moving slider preview is redrawn.
-const PREVIEW_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 /// The check box and radio in a toggle preview.
 const PREVIEW_MARK_PX: f32 = DIM_18_PX;
 /// A text-field preview's sample text (a place name, the same in every
@@ -108,7 +106,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("A gentle wave along the fill that flows while you drag"),
             tk("Ten rounded steps that fill one after another"),
         ],
-        rows: &["/style/slider_handle", "/style/slider_visualizer", "/style/slider_visualizer_style"],
+        rows: &["/style/slider_handle", "/style/slider_visualizer", "/style/slider_visualizer_style", "/style/slider_visualizer_rate", "/style/slider_visualizer_sensitivity", "/style/slider_visualizer_smoothing"],
         preview: slider_preview,
     },
     Component {
@@ -258,13 +256,12 @@ fn slider_preview(this: &mut StudioView, index: usize, p: &MandaraPalette, cx: &
 /// sound that is playing). They move only while they are on screen in an
 /// active window, and rest plain with reduced motion, as the real ones do.
 fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<StudioView>) -> Option<AnyElement> {
-    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
     let (progress, volume) = (cfg.style.slider_visualizer.progress(), cfg.style.slider_visualizer.volume());
     if !progress && !volume {
         return None;
     }
     let still = mandara_core::spring::motion_profile().reduce;
-    let sound = (!still).then(|| Sound::sample(START.elapsed().as_secs_f32()));
+    let sound = (!still).then(|| Sound::preview(&cfg.style, cx.entity_id()));
     let sound_style = Some(cfg.style.slider_visualizer_style);
     let studio = cx.entity().downgrade();
     let moved = move |v: f32, cx: &mut gpui::App| {
@@ -313,21 +310,7 @@ fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalet
                     .items_center()
                     .gap(px(SPACE_16_PX))
                     .children(volume.map(|el| slot(t("Volume"), el.into_any_element())))
-                    .children(progress.map(|el| slot(t("Progress"), el.into_any_element())))
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, cx| {
-                                if !still && window.is_window_active() && bounds.intersects(&window.content_mask().bounds) {
-                                    mandara_ui::plugins::panel_fx::redraw_in(PREVIEW_FRAME, window, cx);
-                                }
-                            },
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    ),
+                    .children(progress.map(|el| slot(t("Progress"), el.into_any_element()))),
             )
             .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(line))
             .into_any_element(),
@@ -634,6 +617,7 @@ mod tests {
         lines_up("/style/slider_design", &SliderDesign::ALL);
         lines_up("/style/slider_visualizer", &SliderVisualizer::ALL);
         lines_up("/style/slider_visualizer_style", &mandara_config::desktop::SliderVisualizerStyle::ALL);
+        lines_up("/style/slider_visualizer_rate", &mandara_config::desktop::SliderVisualizerRate::ALL);
         lines_up("/style/button_design", &ButtonDesign::ALL);
         lines_up("/style/toggle_design", &ToggleDesign::ALL);
         lines_up("/style/input_design", &InputDesign::ALL);
@@ -683,17 +667,25 @@ mod tests {
         }
     }
 
-    /// The style row waits for a marked slider, and the preview shows
-    /// exactly the marked ones.
+    /// How they move waits for a marked slider. The media panel's own
+    /// visualizer says when its slider took its place.
     #[test]
-    fn the_visualizer_style_waits_for_a_marked_slider() {
-        let style = registry::by_path("/style/slider_visualizer_style").unwrap();
+    fn the_visualizer_settings_wait_for_a_marked_slider() {
+        let how = ["style", "rate", "sensitivity", "smoothing"].map(|name| registry::by_path(&format!("/style/slider_visualizer_{name}")).unwrap());
+        let external = ["style", "bars", "smoothing"].map(|name| registry::by_path(&format!("/plugins/settings/media/visualizer_{name}")).unwrap());
+        let meter = registry::by_path("/plugins/settings/radio/show_meter").unwrap();
         let marks = registry::by_path("/style/slider_visualizer").unwrap();
         let mut cfg = ShellConfig::default();
         assert_eq!(cfg.style.slider_visualizer, SliderVisualizer::Off);
         for choice in SliderVisualizer::ALL {
             cfg.style.slider_visualizer = choice;
-            assert_eq!(registry::locked(style, &cfg).is_some(), choice == SliderVisualizer::Off, "{choice:?}");
+            for setting in how {
+                assert_eq!(registry::locked(setting, &cfg).is_some(), choice == SliderVisualizer::Off, "{choice:?}: {}", setting.path);
+            }
+            for setting in external {
+                assert_eq!(registry::note(setting, &cfg).is_some(), choice.progress(), "{choice:?}: {}", setting.path);
+            }
+            assert_eq!(registry::note(meter, &cfg).is_some(), choice.volume(), "{choice:?}");
             assert!(registry::locked(marks, &cfg).is_none());
         }
     }
