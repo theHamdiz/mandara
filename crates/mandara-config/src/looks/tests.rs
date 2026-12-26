@@ -905,3 +905,87 @@ fn a_monitor_column_over_a_music_card_moves_up() {
     assert!(over_card.y < 0.0, "clear of the card under it");
     assert_eq!(alone.y, 0.0, "nothing under it: it stays in the middle");
 }
+
+/// A Look's painted widgets and its cards, each as `(anchor on screen)`.
+fn sides(c: &ShellConfig) -> (Vec<Anchor>, Vec<Anchor>) {
+    let rtl = c.general.locale.is_rtl();
+    let (cards, painted): (Vec<_>, Vec<_>) = look_widgets(c).into_iter().partition(|w| cards::as_card(w).is_some());
+    let shown = |w: &DesktopWidget| if rtl { w.place.anchor.mirrored() } else { w.place.anchor };
+    (painted.iter().map(|w| w.place.anchor).collect(), cards.iter().map(shown).collect())
+}
+
+fn in_language(lang: mandara_i18n::Lang) -> ShellConfig {
+    let mut c = ShellConfig::default();
+    c.general.locale = crate::Locale::from_lang(lang);
+    c
+}
+
+/// In a language read from right to left, a Look's clock moves over with its
+/// cards, so no card lands on it.
+#[test]
+fn a_looks_clock_and_cards_turn_together() {
+    use mandara_i18n::Lang;
+    for look in LOOKS {
+        let en = look.apply(&in_language(Lang::En), LookOptions::default());
+        let (painted, cards) = sides(&en);
+        for lang in [Lang::Ar, Lang::Fa, Lang::Ur] {
+            let applied = look.apply(&in_language(lang), LookOptions::default());
+            let turned = |list: &[Anchor]| list.iter().map(|a| a.mirrored()).collect::<Vec<_>>();
+            assert_eq!(sides(&applied), (turned(&painted), turned(&cards)), "{} in {lang:?}", look.id);
+            // Changing the language later gives the same desktop.
+            let mut changed = en.clone();
+            changed.general.locale = applied.general.locale;
+            let had = !look.widgets().is_empty();
+            assert_eq!(follow_direction(&mut changed), had, "{}", look.id);
+            assert_eq!(changed.desktop.widgets, applied.desktop.widgets, "{} changed to {lang:?}", look.id);
+            assert!(!follow_direction(&mut changed), "once");
+            assert_eq!(changed.looks.print, crate::user_looks::owned_print(&changed), "{}: not a change of yours", look.id);
+            // And back.
+            changed.general.locale = en.general.locale;
+            follow_direction(&mut changed);
+            assert_eq!((changed.desktop.widgets, changed.looks), (en.desktop.widgets.clone(), en.looks.clone()), "{} back", look.id);
+        }
+    }
+}
+
+/// What you moved yourself stays; the store turns the rest on a change of
+/// language.
+#[test]
+fn a_widget_you_moved_keeps_its_place_in_every_language() {
+    let mut store = crate::ConfigStore::open(tempfile::tempdir().unwrap().path().join("c.toml")).unwrap();
+    store.replace(find("corniche-dusk").unwrap().apply(&ShellConfig::default(), LookOptions::default()));
+    let clock = |c: &ShellConfig| c.desktop.widgets.items.iter().find(|w| matches!(w.kind, WidgetKind::Clock(_))).unwrap().place.clone();
+    let monitor = |c: &ShellConfig| c.desktop.widgets.items.iter().find(|w| matches!(w.kind, WidgetKind::Monitor(_))).unwrap().place.anchor;
+    store.update(|c| {
+        let w = c.desktop.widgets.items.iter_mut().find(|w| matches!(w.kind, WidgetKind::Clock(_))).unwrap();
+        w.place.y += 0.1;
+    });
+    let (moved, side) = (clock(store.get()), monitor(store.get()));
+    store.update(|c| c.general.locale = crate::Locale::from_lang(mandara_i18n::Lang::Ar));
+    assert_eq!(clock(store.get()), moved);
+    assert_eq!(monitor(store.get()), side.mirrored());
+}
+
+/// A file from before the clock followed the language is put right once, and
+/// your own Look stays as you arranged it.
+#[test]
+fn an_older_arabic_setup_is_put_right_when_it_is_read() {
+    let ar = in_language(mandara_i18n::Lang::Ar);
+    let look = find("pharos-ink").unwrap();
+    let right = look.apply(&ar, LookOptions::default());
+    let mut old = look.apply(&ShellConfig::default(), LookOptions::default());
+    old.general.locale = ar.general.locale;
+    old.looks.mirrored = None;
+    let mut yours = old.clone();
+    assert!(crate::upgrade::upgrade(&mut old));
+    assert_eq!(old.desktop.widgets, right.desktop.widgets);
+    assert!(!crate::upgrade::upgrade(&mut old));
+    yours.looks.active = "my-own-look".into();
+    let before = yours.desktop.widgets.clone();
+    assert!(crate::upgrade::upgrade(&mut yours));
+    assert_eq!(yours.desktop.widgets, before);
+    // Left to right, an older file is as it was.
+    let mut english = look.apply(&ShellConfig::default(), LookOptions::default());
+    english.looks.mirrored = None;
+    assert!(!crate::upgrade::upgrade(&mut english));
+}

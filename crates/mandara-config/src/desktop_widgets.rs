@@ -416,6 +416,12 @@ impl Anchor {
         Self::BottomRight,
     ];
 
+    /// The same place on the other side, left ↔ right.
+    pub fn mirrored(self) -> Self {
+        let i = Self::ALL.iter().position(|a| *a == self).unwrap_or(4);
+        Self::ALL[(i / 3) * 3 + (2 - i % 3)]
+    }
+
     /// Offsets ([`Placement::x`] / `y`) that pull a widget on this anchor
     /// [`FREE_INSET`] in from the edges it touches.
     pub fn inset(self) -> (f32, f32) {

@@ -31,12 +31,6 @@ pub fn nearest_anchor(fx: f32, fy: f32) -> Anchor {
     Anchor::ALL[pick(fy) * 3 + pick(fx)]
 }
 
-/// `a` mirrored left ↔ right (cards follow the reading direction).
-pub fn mirror(a: Anchor) -> Anchor {
-    let i = Anchor::ALL.iter().position(|x| *x == a).unwrap_or(4);
-    Anchor::ALL[(i / 3) * 3 + (2 - i % 3)]
-}
-
 /// Start of a `len` long span placed at `at`, moved inside `lo..hi`
 /// (centred when it can't fit) — the renderer's clamp.
 pub fn fit(at: f32, len: f32, lo: f32, hi: f32) -> f32 {
@@ -158,7 +152,7 @@ pub fn place_at(at: (f32, f32), size: (f32, f32)) -> (Anchor, f32, f32) {
 pub fn card_screen_place(p: &Placement, rtl: bool) -> Placement {
     let mut q = p.clone();
     if rtl {
-        q.anchor = mirror(q.anchor);
+        q.anchor = q.anchor.mirrored();
         q.x = -q.x;
     }
     q
@@ -182,9 +176,9 @@ mod tests {
         assert_eq!(nearest_anchor(0.1, 0.1), Anchor::TopLeft);
         assert_eq!(nearest_anchor(0.5, 0.5), Anchor::Center);
         assert_eq!(nearest_anchor(0.9, 0.8), Anchor::BottomRight);
-        assert_eq!(mirror(Anchor::TopLeft), Anchor::TopRight);
-        assert_eq!(mirror(Anchor::Bottom), Anchor::Bottom);
-        assert_eq!(mirror(mirror(Anchor::Left)), Anchor::Left);
+        assert_eq!(Anchor::TopLeft.mirrored(), Anchor::TopRight);
+        assert_eq!(Anchor::Bottom.mirrored(), Anchor::Bottom);
+        assert_eq!(Anchor::Left.mirrored().mirrored(), Anchor::Left);
     }
 
     #[test]

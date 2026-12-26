@@ -23,6 +23,12 @@ sooner.
   when you open them. Today's hadith shows without loading whole books.
 - **The lock screen uses less memory.**
 
+### Fixed
+
+- **In Arabic, Persian and Urdu, a Look's calendar no longer covers its
+  clock.** The clock, monitor and calligraphy now move to the other side
+  together with the cards. Anything you moved yourself stays where you put it.
+
 ## 0.66.0 — 2026-12-26
 
 Sliders move with your music from the start, without touching how it sounds,

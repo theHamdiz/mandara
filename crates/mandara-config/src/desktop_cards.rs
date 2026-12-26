@@ -378,8 +378,7 @@ pub fn strip_on_top(anchor: Anchor) -> bool {
 pub fn card_origin(place: &Placement, output: (f32, f32), size: (f32, f32), rtl: bool) -> (f32, f32) {
     let mut p = place.clone();
     if rtl {
-        let i = Anchor::ALL.iter().position(|a| *a == p.anchor).unwrap_or(4);
-        p.anchor = Anchor::ALL[(i / 3) * 3 + (2 - i % 3)];
+        p.anchor = p.anchor.mirrored();
         p.x = -p.x;
     }
     let (x, y) = p.origin(output, size);

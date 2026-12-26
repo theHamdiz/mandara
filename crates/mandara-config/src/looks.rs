@@ -164,6 +164,11 @@ pub struct LooksState {
     /// first recorded; kept so older configs read the same).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub widgets_tracked: bool,
+    /// The widgets it painted on the wallpaper are laid out for a language
+    /// read from right to left ([`follow_direction`]). Missing in a file
+    /// from before they followed the language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mirrored: Option<bool>,
     /// The settings it changed on top ([`SettingUndo`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<SettingUndo>,
@@ -186,6 +191,7 @@ impl Default for LooksState {
             keep_components: false,
             widgets: Vec::new(),
             widgets_tracked: false,
+            mirrored: None,
             settings: Vec::new(),
             print: String::new(),
         }
@@ -1038,7 +1044,13 @@ impl LookDef {
         }
         let target = layer
             .and_then(|l| l.widgets.clone())
-            .unwrap_or_else(|| self.widgets());
+            .unwrap_or_else(|| {
+                let mut own = self.widgets();
+                if c.general.locale.is_rtl() {
+                    own.iter_mut().for_each(mirror);
+                }
+                own
+            });
         let widgets = merge_widgets(&mut c, target);
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
@@ -1052,6 +1064,7 @@ impl LookDef {
             keep_components: prev.keep_components,
             widgets,
             widgets_tracked: true,
+            mirrored: Some(c.general.locale.is_rtl()),
             settings,
             ..LooksState::default()
         };
@@ -1287,6 +1300,53 @@ impl LookDef {
         }
         list.items
     }
+}
+
+/// Moves a widget painted on the wallpaper to the other side. Cards stay:
+/// they turn with the language where they are drawn
+/// ([`cards::card_origin`]).
+fn mirror(w: &mut DesktopWidget) {
+    if cards::as_card(w).is_some() {
+        return;
+    }
+    w.place.anchor = w.place.anchor.mirrored();
+    if w.place.x != 0.0 {
+        w.place.x = -w.place.x;
+    }
+}
+
+/// Keeps a Look's clock, monitor and decoration on their own side of its
+/// cards when the language changes between left-to-right and right-to-left:
+/// the ones you left as the Look placed them move over, any you changed
+/// stay. Returns whether anything changed.
+pub(crate) fn follow_direction(c: &mut ShellConfig) -> bool {
+    if c.looks.widgets.is_empty() {
+        return false;
+    }
+    let rtl = c.general.locale.is_rtl();
+    if c.looks.mirrored.unwrap_or(false) == rtl {
+        return false;
+    }
+    // Before this was recorded, one of your own Looks kept its widgets where
+    // you had put them, in whichever language that was.
+    let yours = c.looks.mirrored.is_none() && find(&c.looks.active).is_none();
+    let as_applied = c.looks.print == crate::user_looks::owned_print(c);
+    c.looks.mirrored = Some(rtl);
+    if yours {
+        return true;
+    }
+    for owned in &mut c.looks.widgets {
+        let Some(w) = c.desktop.widgets.items.iter_mut().find(|w| w.id == owned.id) else { continue };
+        if widget_print(w) == owned.print {
+            mirror(w);
+            owned.print = widget_print(w);
+        }
+    }
+    crate::desktop_widgets::sync_depth_clock(c);
+    if as_applied {
+        c.looks.print = crate::user_looks::owned_print(c);
+    }
+    true
 }
 
 /// A comic panel: a solid plate in an ink outline on a hard ink shadow

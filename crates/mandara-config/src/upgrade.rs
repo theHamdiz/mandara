@@ -72,6 +72,12 @@
 //!   Mandara keeps the key it doesn't know and reads the new values as
 //!   custom tuning.
 //!
+//! * **`[looks] mirrored`** — a Look's cards always followed the reading
+//!   direction, its painted clock, monitor and decoration didn't, so in
+//!   Arabic, Persian and Urdu a card could cover the clock. They now move
+//!   over together; the ones an older file holds as the Look placed them do
+//!   so once ([`crate::looks::follow_direction`]).
+//!
 //! * **`[integrations.app_themes] sources`** — app templates used to be
 //!   fetched from their upstream servers each time the catalog opened. They
 //!   now ship inside Mandara, so a source exactly as older versions saved
@@ -162,6 +168,7 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= crate::bar_styles::upgrade(cfg);
     changed |= upgrade_motion(cfg);
     changed |= upgrade_look_font(cfg, crate::user_looks::find);
+    changed |= crate::looks::follow_direction(cfg);
     changed
 }
 
