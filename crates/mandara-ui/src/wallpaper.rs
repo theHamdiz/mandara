@@ -255,6 +255,13 @@ pub fn thumbnail(path: &Path) -> Result<PathBuf, String> {
     thumbnail_in(path, &mandara_config::paths::cache_dir())
 }
 
+/// The colours of `thumbnail` (a file [`thumbnail`] made) in small, for
+/// [`crate::desktop::region_tone`]: what a preview's clock is read against,
+/// as on the desktop itself.
+pub fn thumbnail_tone(thumbnail: &Path) -> Option<image::RgbImage> {
+    Some(image::open(thumbnail).ok()?.thumbnail(TONE_MAP_PX, TONE_MAP_PX).to_rgb8())
+}
+
 /// [`thumbnail`] with the cache under `cache`.
 pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     let out = cache.join("thumbnails").join(cache_key(path, &format!("thumb{THUMB_W}")));
