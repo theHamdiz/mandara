@@ -6,6 +6,28 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Sliders move with your music from the start, without touching how it sounds.
+
+### New
+
+- **Sliders are visualizers by default.** The player's track slider and the
+  output's volume now draw the music along their own track. Prefer plain
+  sliders? Choose *Off* in Studio → Themes → Components → *Sliders as
+  visualizers*. What your saved settings already say stays.
+
+### Fixed
+
+- **Music sounds clean while a visualizer is on.** To draw the sound, Mandara
+  asked for it in very short pieces, and the sound server then made your
+  player and its effects work in steps just as short, which can crackle on a
+  busy computer. It now listens at the player's own pace, and lets the output rest
+  when nothing plays.
+- **Visualizers keep moving when the song changes.** With Easy Effects marked
+  as muted, which silences nothing, Mandara believed that nothing was playing,
+  and sliders stopped for good if the next song took a few seconds to load.
+- **Corniche Dusk's system monitor no longer runs into the music card** on a
+  computer with two graphics cards.
+
 ## 0.65.0 — 2026-12-26
 
 scroll and dwl are supported, which makes fifteen compositors, and every count

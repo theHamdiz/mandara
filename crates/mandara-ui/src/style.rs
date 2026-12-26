@@ -579,7 +579,7 @@ mod tests {
             apply(&cfg);
             assert_eq!(slider_design(), design);
         }
-        assert_eq!(slider_visualizer(), SliderVisualizer::Off);
+        assert_eq!(slider_visualizer(), SliderVisualizer::Both);
         for visualizer in SliderVisualizer::ALL {
             for style in SliderVisualizerStyle::ALL {
                 cfg.style.slider_visualizer = visualizer;

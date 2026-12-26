@@ -676,7 +676,7 @@ mod tests {
         let meter = registry::by_path("/plugins/settings/radio/show_meter").unwrap();
         let marks = registry::by_path("/style/slider_visualizer").unwrap();
         let mut cfg = ShellConfig::default();
-        assert_eq!(cfg.style.slider_visualizer, SliderVisualizer::Off);
+        assert_eq!(cfg.style.slider_visualizer, SliderVisualizer::Both);
         for choice in SliderVisualizer::ALL {
             cfg.style.slider_visualizer = choice;
             for setting in how {

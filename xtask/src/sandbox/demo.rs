@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use image::ImageFormat;
 
-use super::paint::{self, Blob, Color, Ridge, hex};
+use super::paint::{self, Blob, Ridge, hex};
 use super::player::TRACKS;
 use super::{Sandbox, write};
 use crate::Result;
@@ -85,7 +85,7 @@ const WALL_PNG_SIZE: (u32, u32) = (1920, 1080);
 /// The wallpaper `~/wall.png` is made from.
 const WALL_SOURCE: &str = "harbour-dusk";
 /// Album cover size.
-const COVER_SIZE: u32 = 384;
+const COVER_SIZE: u32 = 768;
 /// Image sizes inside Downloads.
 const DOWNLOAD_IMAGE: (u32, u32) = (800, 500);
 const DOWNLOAD_COVER: u32 = 512;
@@ -206,7 +206,7 @@ fn downloads(dir: &Path) -> Result<()> {
             Content::Bytes(len) => std::fs::write(&path, filler(len, seed(name) | 1)).map_err(|e| e.to_string())?,
             Content::Text(text) => write(&path, text)?,
             Content::FloorPlanSvg => write(&path, FLOOR_PLAN_SVG)?,
-            Content::CoverPng => save_image(&paint::cover(DOWNLOAD_COVER, TRACKS[2].colors), &path, ImageFormat::Png)?,
+            Content::CoverPng => save_image(&cover(TRACKS[2].cover, DOWNLOAD_COVER)?, &path, ImageFormat::Png)?,
             Content::TexturePng => save_image(&mesh(MESHES[6], w, h), &path, ImageFormat::Png)?,
             Content::MoodboardJpeg => save_image(&landscape(LANDSCAPES[1], w, h), &path, ImageFormat::Jpeg)?,
         }
@@ -257,12 +257,16 @@ pub fn cover_path(sb: &Sandbox, index: usize) -> std::path::PathBuf {
     sb.root.join("art").join(format!("cover-{index}.png"))
 }
 
+fn cover(svg: &[u8], size: u32) -> Result<image::RgbImage> {
+    Ok(image::DynamicImage::ImageRgba8(crate::art::render_svg(svg, size, size)?).into_rgb8())
+}
+
 fn covers(sb: &Sandbox) -> Result<()> {
     mkdir(&sb.root.join("art"))?;
     for (i, t) in TRACKS.iter().enumerate() {
         let path = cover_path(sb, i);
         if !path.exists() {
-            save_image(&paint::cover(COVER_SIZE, t.colors), &path, ImageFormat::Png)?;
+            save_image(&cover(t.cover, COVER_SIZE)?, &path, ImageFormat::Png)?;
         }
     }
     Ok(())
@@ -323,14 +327,15 @@ mod synth {
     const PAD_LEVEL: f32 = 0.11;
     const BASS_LEVEL: f32 = 0.16;
     const ARP_LEVEL: f32 = 0.12;
-    const ARP_DECAY: f32 = 7.0;
+    const ARP_DECAY: f32 = 5.0;
+    const PLUCK_OVERTONES: u32 = 12;
     const KICK_LEVEL: f32 = 0.5;
     const KICK_DECAY: f32 = 9.0;
     const KICK_FROM_HZ: f32 = 120.0;
     const KICK_TO_HZ: f32 = 45.0;
     const KICK_SWEEP: f32 = 30.0;
-    const HAT_LEVEL: f32 = 0.05;
-    const HAT_DECAY: f32 = 60.0;
+    const HAT_LEVEL: f32 = 0.16;
+    const HAT_DECAY: f32 = 22.0;
     /// Arpeggio steps per beat and the order of chord tones.
     const ARP_PER_BEAT: f32 = 2.0;
     const ARP_ORDER: [usize; 4] = [0, 1, 2, 1];
@@ -391,7 +396,9 @@ mod synth {
             let step = (t / step_len) as usize;
             let tone = CHORDS[chord_i][ARP_ORDER[step % ARP_ORDER.len()]] * 2.0;
             let since = t % step_len;
-            let pluck = ARP_LEVEL * (-since * ARP_DECAY).exp() * (TAU * tone * since).sin();
+            // With overtones, as a string has, so the spectrum reaches the treble.
+            let string: f32 = (1..=PLUCK_OVERTONES).map(|n| (TAU * tone * n as f32 * since).sin() / n as f32).sum();
+            let pluck = ARP_LEVEL * (-since * ARP_DECAY).exp() * string;
             // Kick on beats 1 and 3, hats on the off-beats.
             let beat = (t / beat_secs()) as u32;
             let in_beat = t % beat_secs();
@@ -433,11 +440,6 @@ mod synth {
     }
 }
 
-/// Pixel colour of a cover's sky as `[r, g, b]` (for `TRACKS`).
-pub const fn rgb(r: u8, g: u8, b: u8) -> Color {
-    [r as f32, g as f32, b as f32]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +450,15 @@ mod tests {
         assert_eq!(DOWNLOADS.len(), 18);
         assert_eq!(MESHES.len() + LANDSCAPES.len(), 10);
         assert!(LANDSCAPES.iter().any(|l| l.0 == WALL_SOURCE));
+    }
+
+    #[test]
+    fn every_song_has_a_cover() {
+        for track in &TRACKS {
+            let cover = cover(track.cover, 64).unwrap();
+            assert_eq!(cover.dimensions(), (64, 64), "{}", track.title);
+            assert!(cover.pixels().any(|p| p != cover.get_pixel(0, 0)), "{}", track.title);
+        }
     }
 
     #[test]

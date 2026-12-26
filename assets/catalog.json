@@ -72,10 +72,10 @@
     "crop": [
       2,
       2,
-      646,
-      790
+      838,
+      672
     ],
-    "radius": 39
+    "radius": 52
   },
   {
     "id": "prayer-times",
@@ -131,10 +131,10 @@
     "crop": [
       2,
       2,
-      586,
-      733
+      758,
+      886
     ],
-    "radius": 39
+    "radius": 52
   },
   {
     "id": "quick-settings",
@@ -176,12 +176,12 @@
     "angle": 1,
     "panel": "docs/screenshots/notifications.png",
     "crop": [
-      2,
-      2,
-      622,
-      673
+      0,
+      0,
+      808,
+      840
     ],
-    "radius": 39
+    "radius": 52
   },
   {
     "id": "todo",

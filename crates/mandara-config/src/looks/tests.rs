@@ -889,3 +889,19 @@ fn every_bar_style_restores_all_nine_plugin_zones_after_each_look_and_reload() {
         }
     }
 }
+
+#[test]
+fn a_monitor_column_over_a_music_card_moves_up() {
+    let column = |id: &str| {
+        let look = LOOKS.iter().find(|l| l.id == id).expect("a look");
+        look.widgets()
+            .into_iter()
+            .find(|w| matches!(w.kind, WidgetKind::Monitor(_)))
+            .expect("a monitor column")
+            .place
+    };
+    let (over_card, alone) = (column("corniche-dusk"), column("phosphor"));
+    assert_eq!(over_card.anchor, Anchor::Left);
+    assert!(over_card.y < 0.0, "clear of the card under it");
+    assert_eq!(alone.y, 0.0, "nothing under it: it stays in the middle");
+}
