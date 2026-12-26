@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.64.1 — 2026-12-26
+
 Sliders that move with your music are smooth, take less work and can be tuned,
 and the guides are now a searchable wiki too.
 
