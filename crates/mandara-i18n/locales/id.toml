@@ -603,7 +603,7 @@
 "Backed up to {folder}" = "Dicadangkan ke {folder}"
 "Background" = "Latar belakang"
 "Background blur" = "Buram latar belakang"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "Buram latar belakang di balik jendela transparan (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "Buram latar belakang di balik jendela transparan (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Background opacity" = "Opasitas latar belakang"
 "Backlight devices and levels" = "Perangkat lampu latar dan tingkatnya"
 "Backspace" = "Backspace"

@@ -66,7 +66,7 @@
 "Back up now" = "Şimdi yedekle"
 "Backed up to {folder}" = "Yedeklendi: {folder}"
 "Background blur" = "Arka plan bulanıklığı"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "Yarı saydam pencerelerin arkasında bulanıklık (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "Yarı saydam pencerelerin arkasında bulanıklık (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "Yedek geri yüklendi"
 "Backups & factory reset" = "Yedekler ve fabrika ayarları"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "Yedekler ~/.config/mandara klasörünü kopyalar. Fabrika ayarlarına sıfırlama önce yedek alır, ardından tüm varsayılanları geri yükler."

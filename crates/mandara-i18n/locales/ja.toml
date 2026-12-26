@@ -65,7 +65,7 @@
 "Back up now" = "今すぐバックアップ"
 "Backed up to {folder}" = "{folder} にバックアップしました"
 "Background blur" = "背景のぼかし"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "半透明ウインドウの背景をぼかす（MangoWM、Hyprland、Niri 26.04+）"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "半透明ウインドウの背景をぼかす（MangoWM、Hyprland、Niri 26.04+、scroll）"
 "Backup restored" = "バックアップを復元しました"
 "Backups & factory reset" = "バックアップと初期化"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "バックアップは ~/.config/mandara をコピーします。初期化は先にバックアップしてから、すべてを既定値に戻します。"

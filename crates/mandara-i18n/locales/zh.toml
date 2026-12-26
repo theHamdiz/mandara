@@ -65,7 +65,7 @@
 "Back up now" = "立即备份"
 "Backed up to {folder}" = "已备份到 {folder}"
 "Background blur" = "背景模糊"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "半透明窗口后的背景模糊（MangoWM、Hyprland、Niri 26.04+）"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "半透明窗口后的背景模糊（MangoWM、Hyprland、Niri 26.04+、scroll）"
 "Backup restored" = "备份已恢复"
 "Backups & factory reset" = "备份与恢复出厂设置"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "备份会复制 ~/.config/mandara。恢复出厂设置会先备份，再还原所有默认值。"

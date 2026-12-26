@@ -66,7 +66,7 @@
 "Back up now" = "Jetzt sichern"
 "Backed up to {folder}" = "Gesichert in {folder}"
 "Background blur" = "Hintergrundunschärfe"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "Unschärfe hinter durchscheinenden Fenstern (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "Unschärfe hinter durchscheinenden Fenstern (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "Sicherung wiederhergestellt"
 "Backups & factory reset" = "Sicherungen & Werkseinstellungen"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "Sicherungen kopieren ~/.config/mandara. Das Zurücksetzen sichert zuerst und stellt dann alle Standardwerte wieder her."

@@ -66,7 +66,7 @@
 "Back up now" = "ఇప్పుడే బ్యాకప్ చేయండి"
 "Backed up to {folder}" = "{folder}కు బ్యాకప్ అయింది"
 "Background blur" = "నేపథ్య బ్లర్"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "పారదర్శక విండోల వెనుక నేపథ్య బ్లర్ (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "పారదర్శక విండోల వెనుక నేపథ్య బ్లర్ (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "బ్యాకప్ పునరుద్ధరించబడింది"
 "Backups & factory reset" = "బ్యాకప్‌లు & ఫ్యాక్టరీ రీసెట్"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "బ్యాకప్‌లు ~/.config/mandaraను కాపీ చేస్తాయి. ఫ్యాక్టరీ రీసెట్ ముందు బ్యాకప్ చేసి, తర్వాత ప్రతి అప్రమేయాన్ని పునరుద్ధరిస్తుంది."

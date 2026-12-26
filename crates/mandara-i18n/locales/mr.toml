@@ -66,7 +66,7 @@
 "Back up now" = "आता बॅकअप घ्या"
 "Backed up to {folder}" = "{folder} येथे बॅकअप झाला"
 "Background blur" = "पार्श्वभूमी ब्लर"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "अर्धपारदर्शक खिडक्यांमागे पार्श्वभूमी ब्लर (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "अर्धपारदर्शक खिडक्यांमागे पार्श्वभूमी ब्लर (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "बॅकअप परत आला"
 "Backups & factory reset" = "बॅकअप आणि फॅक्टरी रीसेट"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "बॅकअप ~/.config/mandara ची प्रत घेतात. फॅक्टरी रीसेट आधी बॅकअप घेते, मग सर्व डीफॉल्ट परत आणते."

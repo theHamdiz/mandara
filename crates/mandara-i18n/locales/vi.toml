@@ -66,7 +66,7 @@
 "Back up now" = "Sao lưu ngay"
 "Backed up to {folder}" = "Đã sao lưu tới {folder}"
 "Background blur" = "Làm mờ nền"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "Làm mờ nền sau cửa sổ trong suốt (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "Làm mờ nền sau cửa sổ trong suốt (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "Đã khôi phục bản sao lưu"
 "Backups & factory reset" = "Sao lưu và đặt lại gốc"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "Bản sao lưu chép ~/.config/mandara. Đặt lại gốc sẽ sao lưu trước, rồi khôi phục mọi mặc định."

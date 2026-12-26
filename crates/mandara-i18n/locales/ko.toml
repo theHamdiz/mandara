@@ -603,7 +603,7 @@
 "Backed up to {folder}" = "{folder}에 백업함"
 "Background" = "배경"
 "Background blur" = "배경 흐림"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "반투명 창 뒤의 배경 흐림 (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "반투명 창 뒤의 배경 흐림 (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Background opacity" = "배경 불투명도"
 "Backlight devices and levels" = "백라이트 장치 및 밝기 수준"
 "Backspace" = "Backspace"

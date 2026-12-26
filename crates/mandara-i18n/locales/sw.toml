@@ -66,7 +66,7 @@
 "Back up now" = "Hifadhi nakala sasa"
 "Backed up to {folder}" = "Nakala imehifadhiwa kwenye {folder}"
 "Background blur" = "Ukungu wa usuli"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "Ukungu wa usuli nyuma ya madirisha angavu (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "Ukungu wa usuli nyuma ya madirisha angavu (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "Nakala imerejeshwa"
 "Backups & factory reset" = "Nakala na kuweka upya kiwandani"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "Nakala hunakili ~/.config/mandara. Kuweka upya kiwandani huhifadhi nakala kwanza, kisha hurejesha kila chaguo-msingi."

@@ -272,7 +272,7 @@
 "Back up now" = "نسخ احتياطي الآن"
 "Backed up to {folder}" = "تم النسخ الاحتياطي إلى {folder}"
 "Background blur" = "تمويه الخلفية"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "تمويه الخلفية خلف النوافذ الشفافة (MangoWM وHyprland وNiri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "تمويه الخلفية خلف النوافذ الشفافة (MangoWM وHyprland وNiri 26.04+ وscroll)"
 "Backup restored" = "تمت استعادة النسخة الاحتياطية"
 "Backups & factory reset" = "النسخ الاحتياطي وضبط المصنع"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "النسخ الاحتياطي ينسخ ‎~/.config/mandara. ضبط المصنع ينشئ نسخة احتياطية أولًا ثم يستعيد كل الإعدادات الافتراضية."

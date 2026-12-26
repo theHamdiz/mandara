@@ -5008,7 +5008,7 @@ fn build() -> Vec<Setting> {
             tk("Effects"),
             "/compositor/look/blur",
             tk("Blur"),
-            tk("Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)"),
+            tk("Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)"),
             Choice(TRI),
         ),
         s(

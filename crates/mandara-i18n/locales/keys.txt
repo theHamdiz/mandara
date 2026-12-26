@@ -1023,7 +1023,7 @@ Back up now
 Backed up to {folder}
 Background
 Background blur
-Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)
+Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)
 Background interval
 Background opacity
 Backing up…

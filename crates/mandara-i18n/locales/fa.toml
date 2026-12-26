@@ -603,7 +603,7 @@
 "Backed up to {folder}" = "پشتیبان در {folder} ذخیره شد"
 "Background" = "پس‌زمینه"
 "Background blur" = "محوشدگی پس‌زمینه"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "محوشدگی پس‌زمینه پشت پنجره‌های نیمه‌شفاف (MangoWM، Hyprland، Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "محوشدگی پس‌زمینه پشت پنجره‌های نیمه‌شفاف (MangoWM، Hyprland، Niri 26.04+، scroll)"
 "Background opacity" = "تیرگی پس‌زمینه"
 "Backlight devices and levels" = "دستگاه‌ها و سطوح نور پس‌زمینه"
 "Backspace" = "Backspace"

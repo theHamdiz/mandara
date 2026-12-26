@@ -65,7 +65,7 @@
 "Back up now" = "Создать резервную копию"
 "Backed up to {folder}" = "Резервная копия сохранена в {folder}"
 "Background blur" = "Размытие фона"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "Размытие фона за полупрозрачными окнами (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "Размытие фона за полупрозрачными окнами (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Backup restored" = "Резервная копия восстановлена"
 "Backups & factory reset" = "Резервные копии и сброс"
 "Backups copy ~/.config/mandara. Factory reset backs up first, then restores every default." = "Резервные копии сохраняют ~/.config/mandara. Сброс к заводским настройкам сначала создаёт резервную копию, затем восстанавливает все значения по умолчанию."

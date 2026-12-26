@@ -603,7 +603,7 @@
 "Backed up to {folder}" = "{folder}-এ ব্যাকআপ নেওয়া হয়েছে"
 "Background" = "পটভূমি"
 "Background blur" = "পটভূমির ব্লার"
-"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)" = "অর্ধস্বচ্ছ উইন্ডোর পেছনে পটভূমির ব্লার (MangoWM, Hyprland, Niri 26.04+)"
+"Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)" = "অর্ধস্বচ্ছ উইন্ডোর পেছনে পটভূমির ব্লার (MangoWM, Hyprland, Niri 26.04+, scroll)"
 "Background opacity" = "পটভূমির অস্বচ্ছতা"
 "Backlight devices and levels" = "ব্যাকলাইট ডিভাইস ও স্তর"
 "Backspace" = "Backspace"
