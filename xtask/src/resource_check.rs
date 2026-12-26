@@ -5,8 +5,9 @@
 //! dir, session bus and XDG dirs, and a dead system bus so nothing reaches
 //! the real NetworkManager / logind — lets it settle, then checks resident
 //! memory, anonymous memory, threads, idle CPU and that no OpenGL driver was
-//! loaded on a Vulkan machine, and reports idle wakeups. Exit status 1 when
-//! over budget.
+//! loaded on a Vulkan machine, and reports idle wakeups and the fair share
+//! of memory (PSS) of the shell with its helpers, at its highest since the
+//! start and settled. Exit status 1 when over budget.
 //!
 //! Budgets (override through the environment): `RSS_MAX_KIB`,
 //! `ANON_MAX_KIB`, `THREADS_MAX`, `CPU_MAX_PCT`. `SETTLE_SECS` (default 180)
@@ -22,7 +23,7 @@ use std::time::Duration;
 
 use crate::headless::{self, DEAD_SYSTEM_BUS, SESSION_VARS};
 use crate::proc::{self, Lifetime};
-use crate::{EXIT_FAILURE, Result};
+use crate::{EXIT_FAILURE, Result, fair_share};
 
 /// Default budgets, overridable through the environment.
 const RSS_MAX_KIB: &str = "65536";
@@ -184,7 +185,9 @@ fn run(args: &[String]) -> Result<bool> {
     session.children.push(proc::spawn(&mut shell, &shell_log, Lifetime::Bound)?);
     let shell = session.children.last_mut().expect("just pushed");
     let pid = i32::try_from(shell.id()).map_err(|e| e.to_string())?;
+    let peak = fair_share::Peak::of(pid);
     std::thread::sleep(Duration::from_secs(settle));
+    let peak = peak.finish();
     if !matches!(shell.try_wait(), Ok(None)) {
         println!("shell exited:");
         println!("{}", proc::tail(&shell_log, LOG_TAIL));
@@ -192,6 +195,7 @@ fn run(args: &[String]) -> Result<bool> {
     }
 
     let rollup = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+    let fair_share = fair_share::family_kib(pid);
     let rss = rollup_kib(&rollup, "Rss");
     let anon = rollup_kib(&rollup, "Anonymous");
     let threads = std::fs::read_dir(format!("/proc/{pid}/task")).map(|d| d.count()).unwrap_or(0);
@@ -215,6 +219,7 @@ fn run(args: &[String]) -> Result<bool> {
     ok &= check("anon_kib", &anon, &anon_max);
     ok &= check("threads", &threads.to_string(), &threads_max);
     ok &= check("idle_cpu_pct", &cpu, &cpu_max);
+    println!("     fair_share_kib {fair_share} settled, {peak} at its highest since the start");
     println!("     wakeups_per_s {:.1}", w1.saturating_sub(w0) as f64 / cpu_secs.max(1) as f64);
     if maps.contains("libvulkan") && gl > 0 {
         println!("FAIL a Vulkan renderer also loaded the OpenGL driver ({gl} mappings)");

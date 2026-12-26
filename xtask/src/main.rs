@@ -64,6 +64,7 @@ mod bootstrap;
 mod buildinfo;
 mod calligraphy;
 mod delta;
+mod fair_share;
 mod fingerprint;
 mod headless;
 mod langpacks;
