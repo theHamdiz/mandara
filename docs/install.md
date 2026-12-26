@@ -1335,7 +1335,7 @@ line. Leftovers from a previous setup can still fight it:
 
 The installer finds them in your config **and every file it sources or
 includes**, for MangoWM, Niri, Hyprland (`.conf` and `.lua`), Umbriel
-(`[include]` lists, `[keybinds]` and `general.autostart`) and Sway
+(`[include]` lists, `[keybinds]` and `general.autostart`), Sway and scroll
 (`include` globs such as `/etc/sway/config.d/*`, `set $var` variables,
 `bindsym` lines and blocks, `exec` / `exec_always`, `bar { … }` blocks and
 `output … bg` lines). River's `init` is read too (`riverctl map`,
