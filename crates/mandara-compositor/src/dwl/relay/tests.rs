@@ -200,6 +200,14 @@ fn invented_outputs_never_push_out_a_real_one() {
     };
     assert_eq!(shown(&mut shell), 9);
     assert_eq!(shown(&mut dwl.connect()), 9);
+    // Nor when the title is on a later output.
+    for _ in 0..2 {
+        dwl.write(&(block("1 1 1 0") + &b("0 256 0 0").replace("title w", &format!("title w\n{invented}"))));
+        until(&mut shell, 1);
+        dwl.write(&(block("1 2 1 0") + &b("0 256 0 0").replace("title w", &format!("title w\n{invented}"))));
+        until(&mut shell, 2);
+        assert_eq!(shown(&mut dwl.connect()), 9);
+    }
     // Nor an output that comes later.
     dwl.write(&(block("1 1 1 0") + &b("0 256 0 0") + &block("1 4 0 0").replace("A ", "C ")));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -325,7 +333,7 @@ fn a_reader_that_cannot_be_taken_in_costs_nothing() {
 fn more_tags_alone_are_a_change() {
     let (ours, mut theirs) = UnixStream::pair().unwrap();
     ours.set_nonblocking(true).unwrap();
-    let mut relay = Relay { stream: ours, pending: Pending::default(), status: Status::default() };
+    let mut relay = Relay { stream: ours, pending: Pending::default(), status: Status::default(), changed: false };
     let mut status = Status::default();
     let mut say = |tags: &str| {
         block(tags).lines().for_each(|line| {
@@ -377,6 +385,20 @@ fn a_replaced_relay_is_found_again() {
     dwl.reader = Some(reader(feed));
     dwl.write(&block("1 2 1 0"));
     until(2, true);
+}
+
+/// The last lines may be read together with the end.
+#[test]
+fn the_last_words_of_a_relay_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s");
+    let listener = UnixListener::bind(&path).unwrap();
+    let mut shell = Follower::connect_to(path).unwrap();
+    listener.accept().unwrap().0.write_all(block("1 4 1 0").as_bytes()).unwrap();
+    assert_eq!(shell.read(), Heard::Changed);
+    assert!(shell.relay().is_none());
+    assert_eq!(shell.status().view(|_| true).outputs["A"].shown(), 4);
+    assert_eq!(shell.read(), Heard::Nothing);
 }
 
 #[test]

@@ -64,7 +64,9 @@ fn the_socket_is_found_by_either_name() {
             driver.socket.into_os_string()
         })
     };
-    assert_eq!(found(Some(&own), Some(&shared)).as_ref(), Some(&own));
+    assert_eq!(found(Some(&own), Some(&own)).as_ref(), Some(&own));
+    assert_eq!(found(Some(&own), Some(&shared)).as_ref(), Some(&shared), "its own is an earlier session's");
+    assert_eq!(found(Some(&own), Some(&sways)).as_ref(), Some(&own), "Sway inside it, or around it");
     assert_eq!(found(None, Some(&shared)).as_ref(), Some(&shared), "only Sway's variable is set");
     assert_eq!(found(Some(&gone), Some(&shared)).as_ref(), Some(&shared), "its own names a socket that is gone");
     assert_eq!(found(None, Some(&sways)), None, "that is the Sway around it");
