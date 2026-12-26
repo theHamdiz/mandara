@@ -112,8 +112,8 @@ pub fn scan_roots_in(
         ));
         return scan;
     }
-    if target == Target::Sway {
-        return scan_sway(&queue, environment);
+    if target.speaks_sway() {
+        return scan_sway(target, &queue, environment);
     }
     if target == Target::Niri {
         return niri::scan(&queue, environment);
@@ -206,7 +206,7 @@ pub fn scan_roots_in(
     scan
 }
 
-fn scan_sway(roots: &[PathBuf], environment: &IncludeEnvironment) -> Scan {
+fn scan_sway(compositor: Target, roots: &[PathBuf], environment: &IncludeEnvironment) -> Scan {
     let result = (|| -> Result<Scan> {
         let mut native = crate::compositor::sway_shortcut_sources_in(roots, environment)?;
         native
@@ -221,7 +221,7 @@ fn scan_sway(roots: &[PathBuf], environment: &IncludeEnvironment) -> Scan {
         let mut count = 0;
         for (file, text) in native.files {
             let target = std::fs::canonicalize(&file)?;
-            let mut bindings = super::parse(Target::Sway, &target, &text)?;
+            let mut bindings = super::parse(compositor, &target, &text)?;
             count += bindings.len();
             ensure!(
                 count <= MAX_BINDINGS,

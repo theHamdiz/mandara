@@ -195,6 +195,8 @@ pub struct StudioView {
     /// The current wallpaper's picker thumbnail (wallpaper, thumbnail file),
     /// made off the UI thread together with the seeds.
     wallpaper_thumb: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// That thumbnail in small: what the preview's clock is read against.
+    wallpaper_tone: Option<Rc<image::RgbImage>>,
     seeds_loading: Option<std::path::PathBuf>,
     /// Themes page: every theme with its palette for the current mode, read
     /// once per visit (user themes are TOML files on disk).
@@ -413,6 +415,7 @@ impl StudioView {
             font_selects: HashMap::new(),
             wallpaper_seeds: None,
             wallpaper_thumb: None,
+            wallpaper_tone: None,
             seeds_loading: None,
             themes: None,
             app_templates: Default::default(),

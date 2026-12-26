@@ -1,6 +1,6 @@
 //! Workspaces / tags plugin.
 //!
-//! Each tag (MangoWM, River) or workspace (Niri, Hyprland, Umbriel, Sway) is a pill showing its
+//! Each tag (MangoWM, River, dwl) or workspace (Niri, Hyprland, Umbriel, Sway, scroll) is a pill showing its
 //! number and the icons of the apps on it; empty ones show only the number.
 //! Apps without a themed icon get a generated monogram tile. Every active tag
 //! carries a liquid capsule whose leading edge springs fast and trailing edge
@@ -467,8 +467,20 @@ fn dispatch(
     f(backend.as_ref()).map_err(|e| format!("{e:#}"))
 }
 
-fn pinnacle(hub: &crate::hub::Hub) -> bool {
-    hub.compositor.as_ref().is_some_and(|c| c.kind() == mandara_compositor::CompositorKind::Pinnacle)
+fn runs(hub: &crate::hub::Hub, kind: mandara_compositor::CompositorKind) -> bool {
+    hub.compositor.as_ref().is_some_and(|c| c.kind() == kind)
+}
+
+/// Icon of a dwl layout by its symbol. The symbols are the person's own
+/// (`config.h`): the ones dwl ships are known, the rest get a plain icon.
+fn dwl_glyph(symbol: &str) -> &'static str {
+    match symbol {
+        "[]=" => "sidebar",
+        "><>" => "window",
+        // Monocle shows how many windows it holds: `[M]`, `[3]`.
+        s if s.strip_prefix('[').and_then(|s| s.strip_suffix(']')).is_some_and(|s| s == "M" || (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))) => "maximize",
+        _ => "grid",
+    }
 }
 
 /// The tag / workspace after (`forward`) or before the active one on
@@ -571,6 +583,21 @@ fn label_span(label: &str) -> f32 {
 }
 
 impl Pill<'_> {
+    /// The number's colour, and whether it is bold: a place with windows
+    /// stands out from an empty one, also when the compositor doesn't say
+    /// which windows they are (River, dwl) or app icons are off.
+    fn number_ink(&self, under: bool, palette: &MandaraPalette) -> (Color, bool) {
+        if under {
+            (palette.on_primary, true)
+        } else if self.urgent {
+            (palette.urgent_coral, self.occupied)
+        } else if self.occupied {
+            (palette.on_surface, true)
+        } else {
+            (palette.on_surface_variant.with_alpha(EMPTY_ALPHA), false)
+        }
+    }
+
     fn width(&self) -> f32 {
         if self.apps.is_empty() {
             label_span(&self.label)
@@ -972,6 +999,9 @@ fn layout_label(code: &str) -> (&'static str, &'static str) {
         ("splitv", "sidebar", mandara_i18n::tk("Split vertically")),
         ("tabbed", "window", mandara_i18n::tk("Tabbed")),
         ("stacked", "window", mandara_i18n::tk("Stacked")),
+        // scroll's modes: where a new window goes.
+        ("horizontal", "skip", mandara_i18n::tk("Side by side")),
+        ("vertical", "skip", mandara_i18n::tk("One above another")),
     ];
     // River's layout generator names itself (`rivertile - left`).
     let code = if code.trim().starts_with("rivertile") {
@@ -1268,15 +1298,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 let (px0, pw) = xs[i];
                                 let centre = px0 + pw / 2.0;
                                 let under = blobs.covers(centre);
-                                let fg = if under {
-                                    palette.on_primary
-                                } else if p.urgent {
-                                    palette.urgent_coral
-                                } else if p.apps.is_empty() {
-                                    palette.on_surface_variant.with_alpha(EMPTY_ALPHA)
-                                } else {
-                                    palette.on_surface
-                                };
+                                let (fg, strong) = p.number_ink(under, palette);
                                 let mut pill = div()
                                     .id(("tag", i))
                                     .h(px(PILL_H))
@@ -1289,7 +1311,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .gap(px(ICON_GAP))
                                     .cursor_pointer()
                                     .text_size(px(text::LABEL))
-                                    .font_weight(if under || !p.apps.is_empty() {
+                                    .font_weight(if strong {
                                         gpui::FontWeight::SEMIBOLD
                                     } else {
                                         gpui::FontWeight::NORMAL
@@ -1352,8 +1374,11 @@ pub fn register(r: &mut PluginRegistry) {
                     // for non-default keymodes / submaps.
                     let active_layout = match model {
                         // Pinnacle's layouts belong to the user's config program,
-                        // which names none and takes no request.
-                        NavigationModel::BitmaskTags { active_layout, .. } if active_layout.is_empty() && h.keymode.is_empty() && pinnacle(h) => return strip,
+                        // which names none and takes no request; dwl names its
+                        // layout as soon as it reports.
+                        NavigationModel::BitmaskTags { active_layout, .. } if active_layout.is_empty()
+                            && h.keymode.is_empty()
+                            && (runs(h, mandara_compositor::CompositorKind::Pinnacle) || runs(h, mandara_compositor::CompositorKind::Dwl)) => return strip,
                         NavigationModel::BitmaskTags { active_layout, .. } => active_layout,
                         NavigationModel::Workspaces { workspaces } => match workspaces
                             .iter()
@@ -1366,7 +1391,17 @@ pub fn register(r: &mut PluginRegistry) {
                         },
                     };
                     let keymode = h.keymode.as_str();
-                    let (glyph, name) = layout_label(active_layout);
+                    let dwl = runs(h, mandara_compositor::CompositorKind::Dwl);
+                    let (glyph, name) = if dwl {
+                        // Its symbol, as it is in dwl: brackets stay in
+                        // order in a right-to-left bar.
+                        (dwl_glyph(active_layout), SharedString::from(crate::bidi::ltr_isolate(active_layout)))
+                    } else {
+                        let (glyph, name) = layout_label(active_layout);
+                        (glyph, mandara_i18n::tr(name).into())
+                    };
+                    // dwl as shipped shows its layout but takes no request.
+                    let switches = !dwl || h.compositor.as_ref().is_some_and(|c| c.missing_access().is_none());
                     let pop = {
                         let mut l = layout_anim.borrow_mut();
                         if l.0 != *active_layout {
@@ -1413,7 +1448,6 @@ pub fn register(r: &mut PluginRegistry) {
                         .flex()
                         .items_center()
                         .gap(px(LAYOUT_GAP_PX))
-                        .cursor_pointer()
                         .text_color(secondary.hsla())
                         .text_size(px(LAYOUT_TEXT_PX))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1423,10 +1457,14 @@ pub fn register(r: &mut PluginRegistry) {
                             SMALL_ICON_PX * (LAYOUT_GLYPH_MIN + (1.0 - LAYOUT_GLYPH_MIN) * pop),
                             secondary,
                         ))
-                        .child(mandara_i18n::tr(name))
-                        .on_click(|_, _, cx| {
+                        .child(name);
+                    let layout_pill = if switches {
+                        layout_pill.cursor_pointer().on_click(|_, _, cx| {
                             let _ = dispatch(cx, |b| b.cycle_layout(""));
-                        });
+                        })
+                    } else {
+                        layout_pill
+                    };
                     let mode = (!keymode.is_empty() && keymode != "default").then(|| {
                         // A badge: shaped like the chips of the current design.
                         let chip = crate::style::chip_design();
@@ -1572,6 +1610,11 @@ mod tests {
             "River's rivertile"
         );
         assert_eq!(layout_label("spiral").1, "Layout");
+        assert_eq!(layout_label("horizontal").1, "Side by side", "scroll's modes");
+        assert_eq!(layout_label("vertical").1, "One above another");
+        for (symbol, glyph) in [("[]=", "sidebar"), ("><>", "window"), ("[M]", "maximize"), ("[12]", "maximize"), ("[]", "grid"), ("(@)", "grid")] {
+            assert_eq!(dwl_glyph(symbol), glyph, "dwl's {symbol}");
+        }
     }
 
     fn tag(id: u32, active: bool) -> TagStatus {
@@ -2008,6 +2051,19 @@ mod tests {
             extra: 0,
         };
         assert_eq!(latin.width(), 3.0 * LABEL_CHAR_W_PX + LABEL_PAD_PX);
+    }
+
+    /// dwl and River say that a tag has windows, not which ones.
+    #[test]
+    fn a_tag_with_unnamed_windows_stands_out_from_an_empty_one() {
+        let palette = mandara_theme::engine::default_palette(true);
+        let tag = |id: u32, occupied: bool, active: bool| TagStatus { id, name: String::new(), active, occupied, urgent: false, client_count: 0, layout: String::new() };
+        let model = NavigationModel::BitmaskTags { tags: vec![tag(1, false, true), tag(2, true, false), tag(3, false, false)], active_layout: String::new(), keymode: String::new() };
+        let list = pills(&model, &[], "M", Look::default());
+        let ink: Vec<_> = list.iter().map(|p| p.number_ink(p.active, &palette)).collect();
+        assert_eq!(ink[0], (palette.on_primary, true));
+        assert_eq!(ink[1], (palette.on_surface, true));
+        assert!(!ink[2].1 && ink[2].0 != ink[1].0);
     }
 
     #[test]

@@ -28,7 +28,7 @@ impl Kind {
 pub fn supported(target: Target) -> bool {
     matches!(
         target,
-        Target::Mango | Target::Niri | Target::Hyprland | Target::Umbriel | Target::Sway
+        Target::Mango | Target::Niri | Target::Hyprland | Target::Umbriel | Target::Sway | Target::Scroll
     )
 }
 
@@ -52,7 +52,7 @@ pub fn include(target: Target, kind: Kind,path: &Path) -> String {
             "[include.optional]\nfiles = [{}]",
             compositor::toml_str(&path)
         ),
-        Target::Sway => compositor::sway_include_line(&path),
+        Target::Sway | Target::Scroll => compositor::sway_include_line(&path),
         _ => String::new(),
     }
 }
@@ -178,6 +178,7 @@ mod tests {
             Target::Hyprland,
             Target::Umbriel,
             Target::Sway,
+            Target::Scroll,
         ] {
             let path = Path::new("/tmp/colors");
             let first = compose(
@@ -217,6 +218,7 @@ mod native_tests {
             Target::Hyprland => "hyprland/hyprland.conf",
             Target::Umbriel => "umbriel/umbriel.toml",
             Target::Sway => "sway/sway",
+            Target::Scroll => "scroll/scroll",
             _ => unreachable!(),
         };
         let source = std::fs::read_to_string(root.join(input)).unwrap();

@@ -9,7 +9,7 @@
 //! hidden recipe sidecar so it can be re-rendered or remixed later, and
 //! [`render_video`] writes a seamless AV1 loop.
 //!
-//! * [`Style`]: twelve styles, each with its own [`ParamSpec`] table, plus
+//! * [`Style`]: thirteen styles, each with its own [`ParamSpec`] table, plus
 //!   [`COMMON_PARAMS`] (tone, color, finish, framing, motion) shared by all.
 //! * [`PaletteSpec`]: curated [`palettes`], custom hex stops or the live
 //!   shell theme; every blend happens in OKLab.

@@ -43,7 +43,7 @@ fn clashes(
     own: &[String],
     qt: &[i32],
 ) -> bool {
-    if target == Target::Sway {
+    if target.speaks_sway() {
         return row
             .chord
             .as_ref()
@@ -257,6 +257,7 @@ mod tests {
             (Target::Hyprland, "bind = SUPER, X, dpms, on\n", "dpms on"),
             (Target::Hyprland, "bind = SUPER, X, dpms, off\n", "Turn the screens off"),
             (Target::Sway, "bindsym Mod4+x layout tabbed\n", "layout tabbed"),
+            (Target::Scroll, "bindsym Mod4+x cycle_size h next\n", "cycle_size h next"),
         ] {
             let file = directory.path().join("config");
             std::fs::write(&file, text).unwrap();

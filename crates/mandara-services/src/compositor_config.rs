@@ -240,6 +240,7 @@ mod tests {
             Target::Hyprland,
             Target::Umbriel,
             Target::Sway,
+            Target::Scroll,
         ] {
             let body =
                 mandara_config::outputs::emit_outputs(target, std::slice::from_ref(&output), false);

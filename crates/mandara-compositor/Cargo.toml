@@ -1,6 +1,6 @@
 [package]
 name = "mandara-compositor"
-description = "Mandara Shell's native drivers for thirteen Wayland compositors"
+description = "Mandara Shell's native drivers for fifteen Wayland compositors"
 version = "0.58.0"
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,7 @@ mandara-i18n.workspace = true
 # Raw peer credentials can contain PID zero across a PID namespace.
 libc.workspace = true
 # poll(2): one thread multiplexes every Mango watch stream.
-rustix = { workspace = true, features = ["event", "net"] }
+rustix = { workspace = true, features = ["event", "net", "pipe"] }
 # River: its control and status protocols (generated from protocols/*.xml),
 # outputs (xdg-output) and windows (wlr foreign toplevel).
 wayland-client.workspace = true

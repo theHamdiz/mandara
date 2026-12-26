@@ -1221,6 +1221,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("Mandara can't set this on Sway"))
         }
+        path if (path == "/compositor/look/blur" || SCROLL_LACKS.contains(&path))
+            && running_compositor() == Some(mandara_config::compositor::Target::Scroll) =>
+        {
+            scroll_locked(path, mandara_config::compositor::scroll_blur_known())
+        }
         path if running_compositor() == Some(mandara_config::compositor::Target::River)
             && RIVER_LACKS.contains(&path) =>
         {
@@ -1326,6 +1331,19 @@ pub(crate) const SWAY_LACKS: &[&str] = &[
     "/compositor/look/animations",
 ];
 
+/// Window-look settings Mandara's scroll drop-in leaves out: opacity, a
+/// per-window command as in Sway.
+pub(crate) const SCROLL_LACKS: &[&str] = &["/compositor/look/active_opacity", "/compositor/look/inactive_opacity"];
+
+/// Why a window-look setting does nothing on scroll. `blur`: whether the
+/// installed one can blur, once that is known.
+fn scroll_locked(path: &str, blur: Option<bool>) -> Option<&'static str> {
+    if SCROLL_LACKS.contains(&path) {
+        return Some(tk("Mandara can't set this on scroll"));
+    }
+    (path == "/compositor/look/blur" && blur == Some(false)).then_some(tk("Your version of scroll can't blur behind windows. A newer one can."))
+}
+
 /// Window-look settings River has no equivalent of: Sway's list plus gaps
 /// (a layout generator's padding, set when it starts).
 pub(crate) const RIVER_LACKS: &[&str] = &[
@@ -1383,6 +1401,7 @@ pub fn choice_hidden(path: &str, raw: &str) -> bool {
                     | mandara_config::compositor::Target::Drift
                     | mandara_config::compositor::Target::Jay
                     | mandara_config::compositor::Target::Pinnacle
+                    | mandara_config::compositor::Target::Dwl
             )
         )
 }
@@ -4995,7 +5014,7 @@ fn build() -> Vec<Setting> {
             tk("Effects"),
             "/compositor/look/blur",
             tk("Blur"),
-            tk("Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+)"),
+            tk("Background blur behind translucent windows (MangoWM, Hyprland, Niri 26.04+, scroll)"),
             Choice(TRI),
         ),
         s(
@@ -5585,6 +5604,19 @@ pub fn choice_value(raw: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scroll_locks_only_what_it_cannot_do() {
+        use super::{SCROLL_LACKS, SWAY_LACKS, scroll_locked};
+        assert!(SCROLL_LACKS.iter().all(|path| scroll_locked(path, Some(true)).is_some() && SWAY_LACKS.contains(path)));
+        assert!(scroll_locked("/compositor/look/blur", Some(false)).is_some());
+        for known in [None, Some(true)] {
+            assert_eq!(scroll_locked("/compositor/look/blur", known), None, "{known:?}");
+        }
+        for path in ["/compositor/look/rounding", "/compositor/look/shadows", "/compositor/look/animations", "/compositor/look/gaps_inner"] {
+            assert_eq!(scroll_locked(path, Some(false)), None, "{path}");
+        }
+    }
+
     #[test]
     fn app_theme_rows_belong_to_app_templates_but_borders_stay_compositor() {
         use mandara_ui::plugins::app_templates::ID;

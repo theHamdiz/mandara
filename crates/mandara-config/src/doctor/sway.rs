@@ -1,5 +1,6 @@
 //! Sway: `sway --validate --verbose --config FILE` (verified against sway
-//! 1.12).
+//! 1.12), and scroll, whose checker is the same but for the program's name
+//! (verified against scroll 1.12.22).
 //!
 //! Sway sets up its backend before it reads the config, even to validate,
 //! so the check runs with a headless, software one ([`SWAY_CHECK_ENV`]) in
@@ -25,15 +26,16 @@ use std::path::Path;
 use super::{CompositorCheck, DiagKind, Diagnostic, Output, ParseContext, SWAY_CHECK_ENV, Severity};
 use crate::compositor::Target;
 
-pub struct Sway;
+/// The checker of Sway or of scroll.
+pub struct Sway(pub Target);
 
 impl CompositorCheck for Sway {
     fn target(&self) -> Target {
-        Target::Sway
+        self.0
     }
 
     fn program(&self) -> &'static str {
-        "sway"
+        self.0.id()
     }
 
     fn args(&self, config: &Path) -> Vec<OsString> {
@@ -186,6 +188,6 @@ mod tests {
         assert!(!has_error("exec foo [ERROR]"));
         assert!(!has_error("00:00:00.001 Loading [ERROR] x"));
         let report = format!("{echoed}\n{error}\n00:00:00.004 [INFO] [sway/commands/bind.c:286] Overwriting binding 'Mod4+q' for device '*' to `exec foot` from `kill`");
-        assert_eq!(Sway.clean_raw(&report).lines().count(), 2, "the echo is left out");
+        assert_eq!(Sway(Target::Sway).clean_raw(&report).lines().count(), 2, "the echo is left out");
     }
 }

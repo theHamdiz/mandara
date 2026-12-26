@@ -422,7 +422,7 @@ impl StudioView {
                     .flex_col()
                     .gap(px(SPACE_3_PX))
                     .child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(t("Wallpaper generator")))
-                    .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Make your own wallpapers and video loops on this machine: twelve styles, any palette, every detail adjustable, up to 8K. A plugin in the store; turn it on to design here.")))),
+                    .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Make your own wallpapers and video loops on this machine: thirteen styles, any palette, every detail adjustable, up to 8K. A plugin in the store; turn it on to design here.")))),
             )
             .child(
                 div()
@@ -1317,7 +1317,7 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(SPACE_14_PX))
-            .child(section_head(t("Styles"), t("Twelve looks, each with its own controls. Previews use your palette and seed."), Vec::new(), fonts.display.clone(), p))
+            .child(section_head(t("Styles"), t("Thirteen looks, each with its own controls. Previews use your palette and seed."), Vec::new(), fonts.display.clone(), p))
             .child(fit.render(cards))
             .into_any_element()
     }

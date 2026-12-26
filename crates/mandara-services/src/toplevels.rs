@@ -118,8 +118,9 @@ struct State {
 
 fn wlr_can_minimize(compositor: Option<mandara_compositor::CompositorKind>) -> bool {
     use mandara_compositor::CompositorKind;
-    // Both accept the request and ignore it.
-    !matches!(compositor, Some(CompositorKind::Niri | CompositorKind::Jay))
+    // All accept the request and ignore it (scroll unless its config moves
+    // minimized windows to the scratchpad, which it doesn't tell).
+    !matches!(compositor, Some(CompositorKind::Niri | CompositorKind::Jay | CompositorKind::Scroll | CompositorKind::Dwl))
 }
 
 impl State {
@@ -402,6 +403,8 @@ mod tests {
         use mandara_compositor::CompositorKind;
         assert!(!wlr_can_minimize(Some(CompositorKind::Niri)));
         assert!(!wlr_can_minimize(Some(CompositorKind::Jay)));
+        assert!(!wlr_can_minimize(Some(CompositorKind::Scroll)));
+        assert!(!wlr_can_minimize(Some(CompositorKind::Dwl)));
         assert!(wlr_can_minimize(Some(CompositorKind::MangoWM)));
         let state = State { seat: None, handles: Vec::new(), order: Vec::new(), idle: false, dirty: true, can_minimize: false };
         assert!(!state.snapshot().can_minimize);

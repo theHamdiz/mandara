@@ -137,7 +137,7 @@ fn show_diagnostic(target: Target, diagnostic: &Diagnostic) -> bool {
 }
 
 /// A compositor without a checker of its own (KWin, Aqueous, labwc, COSMIC,
-/// DriftWM, Pinnacle): the availability note shown instead of "All good".
+/// DriftWM, Pinnacle, dwl): the availability note shown instead of "All good".
 /// Jay's check puts what matters first: that the config keeps Mandara out,
 /// say, or why it wasn't checked.
 /// That stays beside other problems; the general notes don't.
@@ -166,6 +166,7 @@ fn availability_note(report: &Report) -> Option<SharedString> {
         Target::Drift => t(mandara_config::doctor::DRIFT_NOTE),
         Target::Jay => return Some(first.map_or(t(mandara_config::doctor::JAY_NOTE).into(), |d| d.message.clone().into())),
         Target::Pinnacle => t(mandara_config::doctor::PINNACLE_NOTE),
+        Target::Dwl => t(mandara_config::doctor::DWL_NOTE),
         _ => return None,
     };
     Some(note.into())

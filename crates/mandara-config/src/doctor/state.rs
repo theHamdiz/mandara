@@ -292,7 +292,7 @@ pub fn filter_emitted(target: Target, file: &Path, text: &str, options: &[String
             notes.insert(start, name.clone());
         }
         // Brace blocks (Niri nodes, hyprlang categories) name nested keys.
-        if matches!(target, Target::Niri | Target::Hyprland | Target::Sway) {
+        if matches!(target, Target::Niri | Target::Hyprland | Target::Sway | Target::Scroll) {
             let opens = line.matches('{').count();
             let closes = line.matches('}').count();
             if opens > closes

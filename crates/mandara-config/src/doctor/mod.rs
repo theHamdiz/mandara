@@ -39,6 +39,7 @@ mod theme_backups;
 mod aqueous;
 mod cosmic;
 mod drift;
+mod dwl;
 mod hyprland;
 mod jay;
 mod kwin;
@@ -49,6 +50,7 @@ mod pinnacle;
 mod river;
 pub use cosmic::NOTE as COSMIC_NOTE;
 pub use drift::NOTE as DRIFT_NOTE;
+pub use dwl::NOTE as DWL_NOTE;
 pub use jay::NOTE as JAY_NOTE;
 pub use pinnacle::NOTE as PINNACLE_NOTE;
 pub use labwc::NOTE as LABWC_NOTE;
@@ -557,7 +559,9 @@ pub fn checker(target: Target) -> &'static dyn CompositorCheck {
         Target::Niri => &niri::Niri,
         Target::Hyprland => &hyprland::Hyprland,
         Target::Umbriel => &umbriel::Umbriel,
-        Target::Sway => &sway::Sway,
+        Target::Sway => &sway::Sway(Target::Sway),
+        Target::Scroll => &sway::Sway(Target::Scroll),
+        Target::Dwl => &dwl::Dwl,
         Target::River => &river::River,
         Target::KWin => &kwin::KWin,
         Target::Aqueous => &aqueous::Aqueous,
@@ -1230,6 +1234,7 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
                     | Target::Drift
                     | Target::Jay
                     | Target::Pinnacle
+                    | Target::Dwl
             ) =>
         {
             d.message.clone()

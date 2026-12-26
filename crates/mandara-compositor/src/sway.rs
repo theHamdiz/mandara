@@ -17,6 +17,10 @@
 //! mode drives the bar's keymode badge and each workspace's container
 //! layout (`splith`, `splitv`, `tabbed`, `stacked`) its layout pill.
 //!
+//! scroll is a Sway fork that speaks the same protocol, so this driver
+//! serves it too: [`SwayDriver::scroll_from_env`], with what differs in
+//! [`crate::scroll`].
+//!
 //! The parsers are tested against output captured from a real (headless)
 //! sway 1.12 in `tests/fixtures/sway/`.
 
@@ -89,12 +93,12 @@ pub fn read_message(r: &mut impl Read) -> Result<(u32, Vec<u8>)> {
 /// A message header's payload length and type.
 fn parse_header(header: &[u8; HEADER_LEN]) -> Result<(usize, u32)> {
     if &header[..MAGIC.len()] != MAGIC {
-        bail!("sway: not an i3-ipc message");
+        bail!("not an i3-ipc message");
     }
     let word = |at: usize| u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]]);
     let (len, kind) = (word(MAGIC.len()) as usize, word(MAGIC.len() + 4));
     if len > MAX_PAYLOAD {
-        bail!("sway: a {len}-byte message is too large");
+        bail!("a {len}-byte message is too large");
     }
     Ok((len, kind))
 }
@@ -159,6 +163,7 @@ pub struct SwayNode {
     /// 0 none, 1 on its workspace, 2 global.
     pub fullscreen_mode: u8,
     pub layout: String,
+    pub orientation: String,
     pub num: Option<i32>,
     pub rect: Rect,
     pub window_properties: Option<WindowProperties>,
@@ -233,6 +238,11 @@ pub struct Tree {
 
 impl Tree {
     pub fn of(root: &SwayNode) -> Tree {
+        Self::with_layout(root, |ws| &ws.layout)
+    }
+
+    /// `layout` picks what a workspace node's layout pill shows.
+    pub(crate) fn with_layout(root: &SwayNode, layout: impl Fn(&SwayNode) -> &str) -> Tree {
         let mut tree = Tree::default();
         for output in root.nodes.iter().filter(|o| o.kind == "output" && o.name.as_deref() != Some(SCRATCH_OUTPUT)) {
             let out_name = output.name.clone().unwrap_or_default();
@@ -245,7 +255,7 @@ impl Tree {
                 for n in &ws.floating_nodes {
                     collect(n, &out_name, &ws_name, true, &mut tree.windows);
                 }
-                tree.workspaces.insert(ws_name, TreeWorkspace { occupied: tree.windows.len() > before, layout: ws.layout.clone() });
+                tree.workspaces.insert(ws_name, TreeWorkspace { occupied: tree.windows.len() > before, layout: layout(ws).to_string() });
             }
         }
         tree
@@ -307,11 +317,11 @@ pub fn monitors(outputs: &[SwayOutput]) -> Vec<MonitorInfo> {
 }
 
 /// A `RUN_COMMAND` reply: one result per command; the first failure's
-/// message as an error.
-pub fn command_result(reply: &Value) -> Result<()> {
-    let list = reply.as_array().ok_or_else(|| anyhow!("sway: malformed command reply {reply}"))?;
+/// message as an error. `name` is the compositor that answered.
+pub fn command_result(name: &str, reply: &Value) -> Result<()> {
+    let list = reply.as_array().ok_or_else(|| anyhow!("{name}: malformed command reply {reply}"))?;
     match list.iter().find(|r| r.get("success").and_then(Value::as_bool) != Some(true)) {
-        Some(failed) => bail!("sway: {}", failed.get("error").and_then(Value::as_str).unwrap_or("the command failed")),
+        Some(failed) => bail!("{name}: {}", failed.get("error").and_then(Value::as_str).unwrap_or("the command failed")),
         None => Ok(()),
     }
 }
@@ -394,30 +404,68 @@ impl SwayState {
     }
 }
 
+#[derive(Clone)]
 pub struct SwayDriver {
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
+    /// Sway, or scroll.
+    kind: CompositorKind,
 }
 
 impl SwayDriver {
     /// `$SWAYSOCK` (sway exports it, and `I3SOCK`, to everything it starts).
     pub fn from_env() -> Option<Self> {
         let socket = PathBuf::from(std::env::var_os("SWAYSOCK")?);
-        socket.exists().then_some(Self { socket })
+        socket.exists().then_some(Self::with_socket(socket))
     }
 
     pub fn with_socket(socket: impl Into<PathBuf>) -> Self {
-        Self { socket: socket.into() }
+        Self { socket: socket.into(), kind: CompositorKind::Sway }
+    }
+
+    /// `$SCROLLSOCK`, the socket scroll exports under its own name, or the
+    /// `$SWAYSOCK` it exports with the same path: a session's user services
+    /// may have been given only that one. One named by Sway belongs to the
+    /// Sway that scroll runs inside.
+    pub fn scroll_from_env() -> Option<Self> {
+        Self::scroll_from(|name| std::env::var_os(name))
+    }
+
+    pub(crate) fn scroll_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Self> {
+        let own = var("SCROLLSOCK").map(PathBuf::from).filter(|socket| socket.exists());
+        let shared = || {
+            let named_by_sway = |socket: &PathBuf| socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sway-ipc."));
+            var("SWAYSOCK").map(PathBuf::from).filter(|socket| socket.exists() && !named_by_sway(socket))
+        };
+        own.or_else(shared).map(Self::scroll_with_socket)
+    }
+
+    pub fn scroll_with_socket(socket: impl Into<PathBuf>) -> Self {
+        Self { socket: socket.into(), kind: CompositorKind::Scroll }
+    }
+
+    fn is_scroll(&self) -> bool {
+        self.kind == CompositorKind::Scroll
+    }
+
+    /// The compositor's name, for messages.
+    fn name(&self) -> &'static str {
+        if self.is_scroll() { "scroll" } else { "sway" }
+    }
+
+    /// The events followed (`SUBSCRIBE` payload names).
+    fn events(&self) -> &'static [&'static str] {
+        if self.is_scroll() { &crate::scroll::EVENTS } else { &EVENTS }
     }
 
     /// Sway reports the file it actually loaded, including a runtime reload.
     pub fn config_file(&self) -> Result<PathBuf> {
-        Self::reported_config(self.request(msg::GET_VERSION, "")?)
+        self.reported_config(self.request(msg::GET_VERSION, "")?)
     }
 
     /// Accept a loaded configuration only from the compositor serving this display.
     #[cfg(target_os = "linux")]
     pub fn config_file_for(&self, pid: u32) -> Result<PathBuf> {
-        Self::reported_config(self.request_checked(msg::GET_VERSION, "", |stream| {
+        self.reported_config(self.request_checked(msg::GET_VERSION, "", |stream| {
             anyhow::ensure!(
                 crate::peer_pid(stream) == Some(pid),
                 "{}",
@@ -427,12 +475,12 @@ impl SwayDriver {
         })?)
     }
 
-    fn reported_config(reply: Value) -> Result<PathBuf> {
+    fn reported_config(&self, reply: Value) -> Result<PathBuf> {
         let file = reply
             .get("loaded_config_file_name")
             .and_then(Value::as_str)
             .filter(|path| !path.is_empty())
-            .context("sway did not report its loaded configuration")?;
+            .with_context(|| format!("{} did not report its loaded configuration", self.name()))?;
         Ok(PathBuf::from(file))
     }
 
@@ -454,7 +502,7 @@ impl SwayDriver {
         stream.write_all(&encode(kind, payload.as_bytes()))?;
         let (reply_kind, body) = read_message(&mut stream)?;
         if reply_kind != kind {
-            bail!("sway: reply of type {reply_kind} to request {kind}");
+            bail!("{}: reply of type {reply_kind} to request {kind}", self.name());
         }
         Ok(serde_json::from_slice(&body)?)
     }
@@ -468,12 +516,13 @@ impl SwayDriver {
     }
 
     pub fn tree(&self) -> Result<Tree> {
-        Ok(Tree::of(&self.query::<SwayNode>(msg::GET_TREE)?))
+        let root = self.query::<SwayNode>(msg::GET_TREE)?;
+        Ok(if self.is_scroll() { crate::scroll::tree(&root) } else { Tree::of(&root) })
     }
 
-    /// Runs sway commands (`;`-separated).
+    /// Runs commands (`;`-separated).
     pub fn run(&self, command: &str) -> Result<()> {
-        command_result(&self.request(msg::RUN_COMMAND, command)?)
+        command_result(self.name(), &self.request(msg::RUN_COMMAND, command)?)
     }
 
     fn keymode(&self) -> Result<String> {
@@ -502,7 +551,7 @@ impl SwayDriver {
 
 impl CompositorBackend for SwayDriver {
     fn kind(&self) -> CompositorKind {
-        CompositorKind::Sway
+        self.kind
     }
 
     fn version(&self) -> Option<(u32, u32)> {
@@ -512,8 +561,8 @@ impl CompositorBackend for SwayDriver {
 
     fn subscribe_events(&self) -> async_channel::Receiver<CompositorEvent> {
         let (tx, rx) = async_channel::bounded(crate::EVENT_QUEUE);
-        let socket = self.socket.clone();
-        let _ = std::thread::Builder::new().name("sway-events".into()).spawn(move || watch::watch(&SwayDriver { socket }, &tx));
+        let driver = self.clone();
+        let _ = std::thread::Builder::new().name(format!("{}-events", self.name())).spawn(move || watch::watch(&driver, &tx));
         rx
     }
 
@@ -552,6 +601,9 @@ impl CompositorBackend for SwayDriver {
     }
 
     fn cycle_layout(&self, _monitor: &str) -> Result<()> {
+        if self.is_scroll() {
+            return self.run(crate::scroll::CYCLE_LAYOUT);
+        }
         // The focused container's layout: stacking → tabbed → splith → splitv.
         self.run("layout toggle all")
     }
@@ -712,10 +764,10 @@ mod tests {
     #[test]
     fn command_replies() {
         let reply = |name: &str| serde_json::from_str::<Value>(&fixture(name)).unwrap();
-        assert!(command_result(&reply("command_ok.json")).is_ok());
-        let err = command_result(&reply("command_err.json")).unwrap_err().to_string();
+        assert!(command_result("sway", &reply("command_ok.json")).is_ok());
+        let err = command_result("sway", &reply("command_err.json")).unwrap_err().to_string();
         assert!(err.contains("Unknown/invalid command 'frobnicate'"), "{err}");
-        assert!(command_result(&reply("command_mixed.json")).is_err(), "one failure fails the list");
+        assert!(command_result("sway", &reply("command_mixed.json")).is_err(), "one failure fails the list");
         let version: Value = serde_json::from_str(&fixture("version.json")).unwrap();
         assert_eq!((version["major"].as_u64(), version["minor"].as_u64()), (Some(1), Some(12)));
         assert_eq!(serde_json::from_str::<Value>(&fixture("binding_state_resize.json")).unwrap()["name"], "resize");

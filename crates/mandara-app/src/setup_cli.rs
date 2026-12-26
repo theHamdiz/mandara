@@ -35,10 +35,10 @@ pub struct Options {
     pub fix: Vec<String>,
 }
 
-/// Whether sway is installed (on `PATH`).
-fn which_sway() -> bool {
+/// Whether `program` is installed (on `PATH`).
+fn installed(program: &str) -> bool {
     std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join("sway").is_file()))
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
 }
 
 /// What `mandara setup --compositor kwin` says about starting with Plasma:
@@ -58,15 +58,15 @@ fn setup_targets(compositor: Option<&str>) -> Result<Vec<Target>> {
         })?],
         None => match mandara_compositor::detect() {
             Some(kind) => vec![kind.target()],
-            // Sway runs its system-wide config until the user has one.
+            // Sway and scroll run their system-wide config until the user
+            // has one.
             None => Target::ALL
                 .into_iter()
                 .filter(|t| {
                     t.user_config().exists()
-                        || (*t == Target::Sway
-                            && std::path::Path::new(mandara_config::compositor::SWAY_SYSTEM_CONFIG)
-                                .exists()
-                            && which_sway())
+                        || mandara_config::compositor::system_config(*t).is_some_and(|config| {
+                            std::path::Path::new(config).exists() && installed(t.id())
+                        })
                 })
                 .collect(),
         },
@@ -190,11 +190,12 @@ pub fn setup(o: Options) -> Result<()> {
                 | Target::Drift
                 | Target::Jay
                 | Target::Pinnacle
+                | Target::Dwl
         ) {
             // No drop-in, no include line, no startup entry: these read only
             // their own settings, and Mandara follows them over their socket
-            // (Aqueous, DriftWM, Pinnacle) or Wayland protocols (labwc,
-            // COSMIC, Jay).
+            // (Aqueous, DriftWM, Pinnacle), Wayland protocols (labwc,
+            // COSMIC, Jay, dwl) or the status dwl writes to what it starts.
             if let Some(note) = target.settings_elsewhere() {
                 println!("{}", mandara_i18n::t(note));
             }
@@ -204,6 +205,8 @@ pub fn setup(o: Options) -> Result<()> {
                 print!("{}", jay_hint(&target.user_config()));
             } else if target == Target::Pinnacle && !o.check {
                 print!("{}", pinnacle_hint());
+            } else if target == Target::Dwl && !o.check {
+                print!("{}", dwl_hint());
             } else if cfg.compositor.autostart && !o.check {
                 let command = mandara_config::compositor::shell_quote(
                     &mandara_config::paths::self_exe().display().to_string(),
@@ -235,24 +238,24 @@ pub fn setup(o: Options) -> Result<()> {
             }
             continue;
         }
-        // Sway without a config of its own runs the system one: the user's
-        // starts as a copy of it (sway's documented first step), so the
-        // include line has somewhere to go and sway's defaults stay.
+        // Sway (and scroll) without a config of its own runs the system one:
+        // the user's starts as a copy of it (their documented first step), so
+        // the include line has somewhere to go and the defaults stay.
         if target == Target::Mango {
             mango::check_path()?;
             if !o.check && o.fix.is_empty() {
                 mandara_config::compositor::seed_mango_user_config()?;
             }
         }
-        if target == Target::Sway
+        if let Some(system) = mandara_config::compositor::system_config(target)
             && !o.check
             && o.fix.is_empty()
-            && mandara_config::compositor::seed_sway_user_config()?
+            && mandara_config::compositor::seed_sway_user_config(target)?
         {
             println!(
-                "Sway: started {} as a copy of {}",
+                "{}: started {} as a copy of {system}",
+                target.name(),
                 target.user_config().display(),
-                mandara_config::compositor::SWAY_SYSTEM_CONFIG
             );
         }
         let has_config = target.user_config().exists();
@@ -815,6 +818,19 @@ fn pinnacle_hint() -> String {
     )
 }
 
+/// How dwl starts Mandara. The line runs in a shell, and dwl hands what
+/// follows `-s` to another one.
+fn dwl_hint() -> String {
+    use mandara_config::compositor::shell_quote;
+    let program = shell_quote(&mandara_config::paths::self_exe().display().to_string());
+    format!(
+        "{}\n\n    dwl -s {}\n\n{}\n",
+        mandara_i18n::t("To start Mandara with dwl, start dwl like this, without an & after it: that is also how dwl tells Mandara about its tags."),
+        shell_quote(&program),
+        mandara_i18n::t("To switch tags and layouts from Mandara, build dwl with its ipc patch."),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -937,6 +953,12 @@ mod tests {
     fn pinnacle_setup_shows_the_line_for_both_languages() {
         let hint = pinnacle_hint();
         assert!(hint.contains(".once().spawn();") && hint.contains("spawn_once("), "{hint}");
+    }
+
+    #[test]
+    fn dwl_setup_shows_how_to_start_it() {
+        let hint = dwl_hint();
+        assert!(hint.contains("\n    dwl -s ") && hint.contains("ipc"), "{hint}");
     }
 
     #[test]

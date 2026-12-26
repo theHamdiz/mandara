@@ -141,7 +141,7 @@ enum Cmd {
         /// Also start Mandara with the compositor (from the drop-in).
         #[arg(long)]
         autostart: bool,
-        /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: the
+        /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: the
         /// running one, else every compositor that has a config file).
         #[arg(long)]
         compositor: Option<String>,
@@ -526,6 +526,8 @@ fn run_shell() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return Err(supervisor::NotTheInstance::NoWaylandSession.into());
     }
+    // Only without the supervisor, which has claimed it already.
+    mandara_compositor::dwl::relay::claim_stdin();
     // A session's soft open-file limit (often 1024 or 2048) is far under
     // the hard one; at it, the kernel drops descriptors a Wayland message
     // carries and the display connection ends (`fd_limit`).

@@ -4,7 +4,8 @@
 //! where the compositor offers it (labwc, Jay), else from
 //! `ext_foreign_toplevel_list_v1` with COSMIC's toplevel info and manager
 //! on top (cosmic-comp). Jay's window tree adds each window's workspace
-//! where Jay allows it.
+//! where Jay allows it. dwl's tags come from its own object or from its
+//! status lines ([`crate::dwl`]).
 
 use std::collections::BTreeMap;
 use std::io::{PipeReader, Read as _};
@@ -23,6 +24,7 @@ use super::cosmic::info::{zcosmic_toplevel_handle_v1 as cosmic_handle, zcosmic_t
 use super::cosmic::management::zcosmic_toplevel_manager_v1 as cosmic_manager;
 use super::jay::{self, protocol::{jay_compositor, jay_tree_query}};
 use super::state::{Event, Request, State};
+use crate::dwl::{self, ipc};
 use crate::kwin::WindowAction;
 
 const MANAGER_VERSION: u32 = 1;
@@ -54,6 +56,8 @@ pub struct Options {
     pub workspaces: bool,
     /// Jay: workspaces go by name, and its window tree is asked for.
     pub jay: bool,
+    /// dwl: its tags are read, by whichever way it offers them.
+    pub dwl: bool,
 }
 
 #[derive(Default)]
@@ -80,7 +84,12 @@ pub(super) struct Wl {
     idle_note: Option<idle_notification::ExtIdleNotificationV1>,
     /// A window list is bound (wlr or ext).
     windows: bool,
+    /// The window list tells which window is focused, and takes requests.
+    window_control: bool,
     jay_tree: Option<jay::Tree>,
+    dwl_ipc: Option<ipc::Ipc>,
+    /// dwl's status lines, when it has no object of its own.
+    dwl_relay: Option<dwl::relay::Relay>,
 }
 
 impl Wl {
@@ -98,6 +107,11 @@ impl Wl {
         if changed && !idle && let Some(tree) = &mut self.jay_tree {
             tree.refresh();
         }
+        // An output's name arrives after dwl's report of it, and a window's
+        // title after dwl focused it.
+        if changed && !idle {
+            self.dwl_changed();
+        }
     }
 
     fn watch_output(&mut self, registry: &wl_registry::WlRegistry, name: u32, version: u32, qh: &QueueHandle<Self>) {
@@ -106,7 +120,24 @@ impl Wl {
         }
         let output: wl_output::WlOutput = registry.bind(name, version.min(OUTPUT_VERSION), qh, ());
         let xdg = self.xdg.as_ref().map(|xdg| xdg.get_xdg_output(&output, qh, output.id().protocol_id()));
+        if let Some(dwl) = &mut self.dwl_ipc {
+            dwl.watch(&output, qh);
+        }
         self.outputs.insert(name, (output, xdg));
+    }
+
+    /// Brings the state up to date with what dwl last reported.
+    fn dwl_changed(&mut self) {
+        let outputs = &self.state.outputs;
+        let view = if let Some(dwl) = &mut self.dwl_ipc {
+            dwl.report().view(|id| outputs.get(&id).map(|o| o.name.as_str()).filter(|n| !n.is_empty()))
+        } else if let Some(relay) = &self.dwl_relay {
+            relay.status.view(|name| outputs.values().any(|o| o.name == name))
+        } else {
+            return;
+        };
+        let focus = !self.window_control;
+        self.published |= self.state.set_dwl(view, focus);
     }
 
     fn output_offset(&self, output: u32) -> (i32, i32) {
@@ -135,6 +166,7 @@ impl Session {
         } else {
             (None, None)
         };
+        let cosmic = cosmic_manager.is_some();
         let mut wl = Wl {
             state: State::new(options.jay),
             published: true,
@@ -154,8 +186,15 @@ impl Session {
             idle_notifier: globals.bind(&qh, 1..=IDLE_VERSION, ()).ok(),
             idle_note: None,
             windows: wlr.is_some(),
+            window_control: wlr.is_some() || cosmic,
             jay_tree: None,
+            dwl_ipc: None,
+            dwl_relay: None,
         };
+        if options.dwl {
+            wl.dwl_ipc = globals.bind(&qh, 1..=ipc::VERSION, ()).ok().map(ipc::Ipc::new);
+            wl.dwl_relay = if wl.dwl_ipc.is_none() { dwl::relay::Relay::connect() } else { None };
+        }
         if options.jay
             && let Ok(jay) = globals.bind::<jay_compositor::JayCompositor, _, _>(&qh, jay::MIN_VERSION..=jay::VERSION, ())
         {
@@ -176,7 +215,47 @@ impl Session {
         // follows the second round trip.
         roundtrip(&connection, &mut queue, &mut wl)?;
         roundtrip(&connection, &mut queue, &mut wl)?;
-        Ok(Self { connection, queue, wl })
+        let mut session = Self { connection, queue, wl };
+        session.read_dwl()?;
+        session.wl.dwl_changed();
+        Ok(session)
+    }
+
+    /// Takes in dwl's status lines, where they are what tells its state.
+    fn read_dwl(&mut self) -> Result<()> {
+        if let Some(relay) = &mut self.wl.dwl_relay
+            && relay.read()?
+        {
+            self.wl.dwl_changed();
+        }
+        Ok(())
+    }
+
+    /// Whether dwl reports its tags, one way or the other.
+    pub fn has_dwl(&self) -> bool {
+        self.wl.dwl_ipc.is_some() || self.wl.dwl_relay.is_some()
+    }
+
+    /// Whether dwl takes requests.
+    pub fn can_ask_dwl(&self) -> bool {
+        self.wl.dwl_ipc.is_some()
+    }
+
+    /// Sends `ask` for output `monitor` (the selected one when empty). dwl
+    /// takes whole masks and places in its list rather than steps, so what
+    /// is sent depends on the state: take in dwl's answer to the request
+    /// before ([`Self::roundtrip`]) first.
+    pub fn ask_dwl(&mut self, monitor: &str, ask: ipc::Ask) -> Result<()> {
+        let (output, request) = self.wl.state.plan_dwl(monitor, ask)?;
+        request.map_or(Ok(()), |request| self.send_dwl(&output, request))
+    }
+
+    fn send_dwl(&mut self, output: &str, request: ipc::Request) -> Result<()> {
+        let dwl = self.wl.dwl_ipc.as_ref().ok_or_else(|| anyhow!("{}", mandara_i18n::t(dwl::NEEDS_PATCH)))?;
+        let id = self.wl.state.output_named(output).ok_or_else(|| anyhow!("dwl: the output is gone"))?;
+        dwl.send(id, request)?;
+        self.connection.flush()?;
+        Ok(())
     }
 
     pub fn state(&self) -> &State {
@@ -248,6 +327,11 @@ impl Session {
                 WindowAction::Fullscreen(_) => bail!("{}", mandara_i18n::t("Not supported by this compositor")),
             }
         } else {
+            // A window that is only listed (dwl as shipped) can't be asked.
+            let listed_only = self.wl.cosmic_manager.is_none() && self.wl.state.windows.contains_key(&key);
+            if listed_only {
+                bail!("{}", mandara_i18n::t("Not supported by this compositor"));
+            }
             let h = self.wl.cosmic_windows.get(&key).ok_or_else(gone)?;
             let m = self.wl.cosmic_manager.as_ref().ok_or_else(|| anyhow!("{}", mandara_i18n::t("Not supported by this compositor")))?;
             match *action {
@@ -280,6 +364,22 @@ impl Session {
         Ok(())
     }
 
+    /// Changes the tags of a window (the focused one for `None`), as
+    /// [`State::plan_retag`] says. The state has to be up to date, as for
+    /// [`Self::ask_dwl`].
+    pub fn retag_dwl(&mut self, client: Option<u64>, ask: ipc::Ask) -> Result<()> {
+        let Some(plan) = self.wl.state.plan_retag(client, ask)? else { return Ok(()) };
+        if let Some(window) = plan.focus {
+            self.window_action(window, &WindowAction::Activate)?;
+        }
+        self.send_dwl(&plan.output, plan.request)
+    }
+
+    /// Whether windows can be focused, closed and changed here.
+    pub fn can_control_windows(&self) -> bool {
+        self.wl.window_control
+    }
+
     /// Sleeps until an event or a wake-up arrives; `false` once `wake`'s
     /// writer is gone (the owner stopped).
     pub fn wait(&mut self, wake: Option<&PipeReader>) -> Result<bool> {
@@ -291,9 +391,8 @@ impl Session {
         let Some(guard) = self.queue.prepare_read() else { return Ok(true) };
         let fd = guard.connection_fd();
         let mut fds = vec![PollFd::new(&fd, PollFlags::IN)];
-        if let Some(wake) = wake {
-            fds.push(PollFd::new(wake, PollFlags::IN));
-        }
+        fds.extend(wake.map(|wake| PollFd::new(wake, PollFlags::IN)));
+        fds.extend(self.wl.dwl_relay.as_ref().map(|relay| PollFd::new(relay, PollFlags::IN)));
         match poll(&mut fds, None) {
             Ok(_) if fds[0].revents().intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL) => bail!("{}", mandara_i18n::t("The compositor connection closed")),
             Ok(_) => {}
@@ -301,14 +400,19 @@ impl Session {
             Err(err) => return Err(err.into()),
         }
         let wl_ready = fds[0].revents().contains(PollFlags::IN);
-        let wake_ready = fds.get(1).is_some_and(|fd| fd.revents().contains(PollFlags::IN));
-        let wake_closed = fds.get(1).is_some_and(|fd| fd.revents().intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL));
+        let woken = wake.and(fds.get(1)).map(PollFd::revents).unwrap_or(PollFlags::empty());
+        let wake_ready = woken.contains(PollFlags::IN);
+        let wake_closed = woken.intersects(PollFlags::ERR | PollFlags::HUP | PollFlags::NVAL);
+        let status_ready = self.wl.dwl_relay.is_some() && fds.last().is_some_and(|fd| !fd.revents().is_empty());
         drop(fds);
         if wl_ready {
             guard.read()?;
             self.queue.dispatch_pending(&mut self.wl)?;
         } else {
             drop(guard);
+        }
+        if status_ready {
+            self.read_dwl()?;
         }
         if let Some(wake) = wake
             && wake_ready
@@ -368,6 +472,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Wl {
                     let id = output.id().protocol_id();
                     if let Some(xdg) = xdg {
                         xdg.destroy();
+                    }
+                    if let Some(dwl) = &mut wl.dwl_ipc {
+                        dwl.gone(id);
                     }
                     if output.version() >= 3 {
                         output.release();
@@ -604,6 +711,22 @@ impl Dispatch<jay_tree_query::JayTreeQuery, ()> for Wl {
         {
             wl.state.placed = Some(windows);
             wl.published = true;
+        }
+    }
+}
+
+impl Dispatch<ipc::ZdwlIpcManagerV2, ()> for Wl {
+    fn event(wl: &mut Self, _: &ipc::ZdwlIpcManagerV2, event: ipc::manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let Some(dwl) = &mut wl.dwl_ipc {
+            dwl.report().manager_event(event);
+        }
+    }
+}
+
+impl Dispatch<ipc::ZdwlIpcOutputV2, u32> for Wl {
+    fn event(wl: &mut Self, _: &ipc::ZdwlIpcOutputV2, event: ipc::output::Event, output: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        if wl.dwl_ipc.as_mut().is_some_and(|dwl| dwl.report().output_event(*output, event)) {
+            wl.dwl_changed();
         }
     }
 }

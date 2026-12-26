@@ -249,7 +249,8 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
         | Target::Labwc
         | Target::Cosmic
         | Target::Drift
-        | Target::Pinnacle => {
+        | Target::Pinnacle
+        | Target::Dwl => {
             BindText::one(squash(body), None)
         }
         Target::Niri => niri_text(body),
@@ -264,8 +265,8 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
             BindText::one(squash(value.trim_matches(|c| c == '"' || c == '\'')), None)
         }
         // `bindsym [--flags] Mod4+q kill`, or `Mod4+q kill` inside a
-        // `bindsym { … }` block.
-        Target::Sway => {
+        // `bindsym { … }` block; scroll's are written the same way.
+        Target::Sway | Target::Scroll => {
             let words = body
                 .strip_prefix("bindsym")
                 .unwrap_or(body)

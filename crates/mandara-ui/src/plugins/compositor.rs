@@ -558,7 +558,8 @@ fn sync_enabled(manage: bool, kind: mandara_compositor::CompositorKind) -> bool 
         | mandara_compositor::CompositorKind::Cosmic
         | mandara_compositor::CompositorKind::DriftWM
         | mandara_compositor::CompositorKind::Jay
-        | mandara_compositor::CompositorKind::Pinnacle => false,
+        | mandara_compositor::CompositorKind::Pinnacle
+        | mandara_compositor::CompositorKind::Dwl => false,
         _ => manage,
     }
 }
@@ -715,7 +716,7 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("compositor dispatch", mandara_i18n::tk("Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway or River command)"), |a, cx| {
+        CommandSpec::new("compositor dispatch", mandara_i18n::tk("Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway, scroll or River command)"), |a, cx| {
             let cmd = a.str(0)?.to_string();
             let rest: Vec<String> = a.0.iter().skip(1).cloned().collect();
             let args: Vec<&str> = rest.iter().map(String::as_str).collect();
@@ -882,6 +883,7 @@ mod tests {
             CompositorKind::DriftWM,
             CompositorKind::Jay,
             CompositorKind::Pinnacle,
+            CompositorKind::Dwl,
         ] {
             assert!(
                 !sync_enabled(true, kind),
@@ -894,6 +896,7 @@ mod tests {
             CompositorKind::Hyprland,
             CompositorKind::Umbriel,
             CompositorKind::Sway,
+            CompositorKind::Scroll,
             CompositorKind::River,
         ] {
             assert!(!sync_enabled(false, kind));

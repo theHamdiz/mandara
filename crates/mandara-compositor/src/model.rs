@@ -21,6 +21,8 @@ pub enum CompositorKind {
     DriftWM,
     Jay,
     Pinnacle,
+    Scroll,
+    Dwl,
 }
 
 impl CompositorKind {
@@ -41,15 +43,18 @@ impl CompositorKind {
             CompositorKind::DriftWM => Target::Drift,
             CompositorKind::Jay => Target::Jay,
             CompositorKind::Pinnacle => Target::Pinnacle,
+            CompositorKind::Scroll => Target::Scroll,
+            CompositorKind::Dwl => Target::Dwl,
         }
     }
 }
 
-/// One MangoWM, River or Pinnacle tag.
+/// One MangoWM, River, Pinnacle or dwl tag.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagStatus {
     /// `1..=9` on MangoWM and River. On Pinnacle, whose outputs each have
-    /// their own list of any length, the tag's place in it from 1.
+    /// their own list of any length, the tag's place in it from 1. On dwl
+    /// as many as its `config.h` sets.
     pub id: u32,
     /// The tag's own name where the compositor gives tags one (Pinnacle);
     /// empty elsewhere, and when the name is just its number.
@@ -74,7 +79,7 @@ pub fn is_unnumbered(id: u32) -> bool {
     id >= UNNUMBERED_ID_BASE
 }
 
-/// One linear / scrollable workspace (Niri, Hyprland, Umbriel, Sway).
+/// One linear / scrollable workspace (Niri, Hyprland, Umbriel, Sway, scroll).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceStatus {
     /// Its number (what "go to workspace N" takes), or a made-up id from

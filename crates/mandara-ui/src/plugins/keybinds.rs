@@ -141,6 +141,10 @@ fn only_mandaras(target: Target) -> bool {
 /// The words for a sheet without a single shortcut.
 fn nothing_listed(target: Option<Target>) -> (&'static str, String) {
     match target {
+        Some(Target::Dwl) => (
+            t("dwl's shortcuts are part of dwl itself"),
+            t("They can't be listed here. To open Mandara with a key, add one in dwl's config.h that runs a command such as “mandara msg launcher toggle”, then build dwl again.").into(),
+        ),
         Some(Target::KWin) => (
             t("Your shortcuts are in System Settings"),
             t("Shortcuts you give Mandara in Plasma's System Settings can't be listed here. Look for them there, and add one with a Mandara command such as “mandara msg launcher toggle”.").into(),
@@ -158,7 +162,8 @@ fn nothing_listed(target: Option<Target>) -> (&'static str, String) {
 
 /// The user's binds for `target` (reads files: call off the UI thread).
 fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConfig) -> Vec<Entry> {
-    if target == Target::KWin {
+    // KWin's name no command, and dwl's are compiled into it.
+    if matches!(target, Target::KWin | Target::Dwl) {
         return Vec::new();
     }
     // Aqueous, labwc, COSMIC and DriftWM: the keys the person gave Mandara's
@@ -462,7 +467,7 @@ impl Render for SheetView {
         let query = self.field.read(cx).value.trim().to_string();
         let Laid { entries, cols, shown, height: content_h, .. } = self.laid(&query);
         let (kind, height) = self.sheet.as_ref().map_or((compositor(cx), EMPTY_H), |s| (s.compositor, s.height));
-        let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle));
+        let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle | CompositorKind::Dwl));
         let accent = readable(palette.primary, &palette);
         let subtitle = match kind {
             Some(k) => tn("1 shortcut · Mandara and {compositor}", "{n} shortcuts · Mandara and {compositor}", entries.len(), &[("n", &entries.len()), ("compositor", &k.target().name())]),
@@ -701,11 +706,13 @@ mod tests {
     fn an_empty_sheet_says_what_to_do_on_each_compositor() {
         let (title, text) = nothing_listed(Some(Target::KWin));
         assert!(title.contains("System Settings") && text.contains("mandara msg launcher toggle"), "{title}: {text}");
+        let (title, text) = nothing_listed(Some(Target::Dwl));
+        assert!(title.contains("dwl") && text.contains("config.h") && text.contains("mandara msg launcher toggle"), "{title}: {text}");
         for target in [Target::Aqueous, Target::Labwc, Target::Cosmic, Target::Drift] {
             let (title, text) = nothing_listed(Some(target));
             assert!(title.contains("runs Mandara") && text.contains(target.name()), "{target:?} {title}: {text}");
         }
-        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Sway), None] {
+        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Sway), Some(Target::Scroll), None] {
             assert_eq!(nothing_listed(target).0, "No shortcuts found", "{target:?}");
         }
     }

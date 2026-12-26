@@ -82,12 +82,13 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         Target::Labwc => Some(tk("labwc has no window animations to set")),
         Target::Cosmic => Some(tk("COSMIC sets its own window animations")),
         Target::KWin => Some(tk("Set window animations in Plasma's System Settings")),
-        Target::Umbriel | Target::Aqueous => Some(tk(
+        Target::Umbriel | Target::Aqueous | Target::Scroll => Some(tk(
             "Mandara can't set window animations on this compositor yet",
         )),
         Target::Drift => Some(tk("DriftWM settings stay in ~/.config/driftwm/config.toml")),
         Target::Jay => Some(mandara_config::compositor::JAY_SETTINGS),
         Target::Pinnacle => Some(tk("Pinnacle has no window animations")),
+        Target::Dwl => Some(tk("dwl has no window animations")),
     }
 }
 

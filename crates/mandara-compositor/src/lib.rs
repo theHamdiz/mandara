@@ -3,15 +3,17 @@
 //! workspaces, JSON socket), Hyprland (workspaces, socket/socket2),
 //! Umbriel (per-output workspaces, JSON-lines socket), Sway (per-output
 //! workspaces, i3 IPC), River (bitmask tags, its own Wayland protocols),
-//! KWin (Plasma window and virtual-desktop Wayland protocols), Aqueous
+//! scroll (Sway's IPC with a scroller of its own), KWin (Plasma window and virtual-desktop Wayland protocols), Aqueous
 //! (per-output workspaces, acknowledged JSON state batches), labwc,
 //! COSMIC and Jay (the standard ext-workspace Wayland protocol, with Jay's
-//! own window tree where it allows it), DriftWM (canvas bookmarks, JSON
+//! own window tree where it allows it), dwl (bitmask tags, from its `ipc`
+//! patch's Wayland protocol or its status lines), DriftWM (canvas bookmarks, JSON
 //! socket) and Pinnacle (per-output tags, gRPC socket).
 
 pub mod aqueous;
 pub mod backend;
 pub mod drift;
+pub mod dwl;
 pub mod ext_workspace;
 pub mod hyprland;
 pub mod kwin;
@@ -22,6 +24,7 @@ pub mod niri;
 pub mod pinnacle;
 pub mod river;
 mod roundtrip;
+pub mod scroll;
 mod stream;
 pub mod sway;
 pub mod umbriel;
@@ -72,6 +75,12 @@ pub use umbriel::UmbrielDriver;
 /// `XDG_CURRENT_DESKTOP=pinnacle` when it runs a whole session: with both it
 /// wins like Aqueous does, and the socket alone is checked after the other
 /// compositors' own variables, so one nested inside Pinnacle is still found.
+/// scroll, a Sway fork, exports `SCROLLSOCK` and the same path as `SWAYSOCK`
+/// and `I3SOCK`: where both are its own it is checked like Sway, and where
+/// they differ, Sway runs inside scroll. dwl exports nothing and names
+/// itself nowhere: it is found by its process, by a session that says `dwl`,
+/// and at the very last by what it offers ([`dwl::running`]), so MangoWM,
+/// which grew out of dwl, is never taken for it.
 ///
 /// A compositor nested inside another inherits the outer one's variables,
 /// and some (Sway, Niri outside a full session) don't rename the desktop,
@@ -86,6 +95,7 @@ pub fn detect() -> Option<CompositorKind> {
             (std::env::var_os("WAYLAND_DISPLAY").is_some() && river::running())
                 .then_some(CompositorKind::River)
         })
+        .or_else(|| dwl::running().then_some(CompositorKind::Dwl))
 }
 
 /// Prefer the display's actual server, even with just one stale socket variable.
@@ -162,7 +172,7 @@ fn display_owner() -> Option<CompositorKind> {
 
 /// A compositor by its process name (`/proc/<pid>/comm`, at most 15 bytes).
 #[cfg(any(target_os = "linux", test))]
-fn kind_of_process(name: &str) -> Option<CompositorKind> {
+pub(crate) fn kind_of_process(name: &str) -> Option<CompositorKind> {
     match name {
         "mango" => Some(CompositorKind::MangoWM),
         "niri" => Some(CompositorKind::Niri),
@@ -177,6 +187,8 @@ fn kind_of_process(name: &str) -> Option<CompositorKind> {
         "driftwm" => Some(CompositorKind::DriftWM),
         "jay" => Some(CompositorKind::Jay),
         "pinnacle" => Some(CompositorKind::Pinnacle),
+        "scroll" => Some(CompositorKind::Scroll),
+        "dwl" => Some(CompositorKind::Dwl),
         _ => None,
     }
 }
@@ -215,8 +227,13 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
     // An inherited Niri socket that names another display: Niri is the
     // outer compositor, not the one Mandara is on.
     let niri_outer = set("NIRI_SOCKET") && set("WAYLAND_DISPLAY") && !niri_here;
+    // scroll gives its socket's path in Sway's variable too, so the same
+    // path in both is scroll's session and two paths are Sway inside scroll.
+    let scroll_here = var("SCROLLSOCK").filter(|v| !v.is_empty()).is_some_and(|scroll| var("SWAYSOCK").is_none_or(|sway| sway.is_empty() || sway == scroll));
     if desktop("umbriel") {
         Some(CompositorKind::Umbriel)
+    } else if scroll_here && (desktop("scroll") || desktop("sway")) {
+        Some(CompositorKind::Scroll)
     } else if desktop("sway") && set("SWAYSOCK") {
         Some(CompositorKind::Sway)
     } else if desktop("aqueous") && set("AQUEOUS_SOCKET") && !niri_here {
@@ -233,6 +250,8 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
         Some(CompositorKind::Hyprland)
     } else if set("UMBRIEL_SOCKET") {
         Some(CompositorKind::Umbriel)
+    } else if scroll_here {
+        Some(CompositorKind::Scroll)
     } else if set("SWAYSOCK") {
         Some(CompositorKind::Sway)
     } else if set("LABWC_PID") {
@@ -251,6 +270,8 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
         Some(CompositorKind::River)
     } else if set("DRIFTWM_SOCKET") || desktop("driftwm") {
         Some(CompositorKind::DriftWM)
+    } else if desktop("dwl") {
+        Some(CompositorKind::Dwl)
     } else {
         None
     }
@@ -304,6 +325,9 @@ pub fn connect() -> Option<Arc<dyn CompositorBackend>> {
         CompositorKind::Sway => {
             SwayDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
+        CompositorKind::Scroll => {
+            SwayDriver::scroll_from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
         CompositorKind::River => {
             RiverDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
@@ -319,7 +343,7 @@ pub fn connect() -> Option<Arc<dyn CompositorBackend>> {
         CompositorKind::Pinnacle => {
             PinnacleDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
-        kind @ (CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay) => {
+        kind @ (CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay | CompositorKind::Dwl) => {
             ExtWorkspaceDriver::from_env(kind).map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
     }
@@ -365,6 +389,58 @@ mod tests {
 
     fn detect_with(vars: &[(&str, &str)]) -> Option<CompositorKind> {
         detect_from(|name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.into()))
+    }
+
+    /// What a real scroll exports to the programs it starts, alone, inside
+    /// other compositors and around them.
+    #[test]
+    fn scroll_is_told_from_sway() {
+        const SCROLL: &str = "/run/user/1000/scroll-ipc.1000.42.sock";
+        const SWAY: &str = "/run/user/1000/sway-ipc.1000.7.sock";
+        let own = [("SCROLLSOCK", SCROLL), ("SWAYSOCK", SCROLL), ("I3SOCK", SCROLL)];
+        assert_eq!(detect_with(&own), Some(CompositorKind::Scroll));
+        for desktop in ["scroll", "scroll:wlroots", "sway"] {
+            let vars = [own.as_slice(), &[("XDG_CURRENT_DESKTOP", desktop)]].concat();
+            assert_eq!(detect_with(&vars), Some(CompositorKind::Scroll), "{desktop}");
+        }
+        // Sway inside scroll sets its own two and inherits the third.
+        let sway = [("SCROLLSOCK", SCROLL), ("SWAYSOCK", SWAY), ("I3SOCK", SWAY)];
+        assert_eq!(detect_with(&sway), Some(CompositorKind::Sway));
+        let sway = [sway.as_slice(), &[("XDG_CURRENT_DESKTOP", "sway")]].concat();
+        assert_eq!(detect_with(&sway), Some(CompositorKind::Sway));
+        // A compositor inside scroll has its own variable, and scroll inside
+        // one is found by the session's name or the display's server.
+        for (name, kind) in [("NIRI_SOCKET", CompositorKind::Niri), ("HYPRLAND_INSTANCE_SIGNATURE", CompositorKind::Hyprland), ("MANGO_INSTANCE_SIGNATURE", CompositorKind::MangoWM)] {
+            let vars = [own.as_slice(), &[(name, "/x")]].concat();
+            assert_eq!(detect_with(&vars), Some(kind));
+            let named = [vars.as_slice(), &[("XDG_CURRENT_DESKTOP", "scroll")]].concat();
+            assert_eq!(detect_with(&named), Some(CompositorKind::Scroll));
+            let lookup = |name: &str| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.into());
+            assert_eq!(detect_with_owner(lookup, || kind_of_process("scroll")), Some(CompositorKind::Scroll));
+        }
+        // The name alone isn't a running scroll.
+        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "scroll")]), None);
+    }
+
+    /// dwl sets no variable of its own, so what other compositors left
+    /// behind (a login that ran one earlier, or a dwl inside one) is all
+    /// there may be: the display's server decides.
+    #[test]
+    fn dwl_is_known_by_its_process_or_its_session() {
+        assert_eq!(kind_of_process("dwl"), Some(CompositorKind::Dwl));
+        assert_eq!(kind_of_process("dwlb"), None, "a bar for dwl");
+        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "dwl")]), Some(CompositorKind::Dwl));
+        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "wlroots:dwl")]), Some(CompositorKind::Dwl));
+        for stale in ["SWAYSOCK", "SCROLLSOCK", "NIRI_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "MANGO_INSTANCE_SIGNATURE"] {
+            let lookup = |name: &str| (name == stale).then(|| "/gone".into());
+            assert_eq!(detect_with_owner(lookup, || kind_of_process("dwl")), Some(CompositorKind::Dwl), "{stale}");
+        }
+        // MangoWM, and anything else inside dwl, is never dwl.
+        let vars = [("XDG_CURRENT_DESKTOP", "dwl"), ("MANGO_INSTANCE_SIGNATURE", "/m")];
+        assert_eq!(detect_with(&vars), Some(CompositorKind::MangoWM));
+        let lookup = |name: &str| (name == "XDG_CURRENT_DESKTOP").then(|| "dwl".into());
+        assert_eq!(detect_with_owner(lookup, || kind_of_process("mango")), Some(CompositorKind::MangoWM));
+        assert_eq!(detect_with(&[("XDG_CURRENT_DESKTOP", "dwl"), ("SWAYSOCK", "/s")]), Some(CompositorKind::Sway));
     }
 
     #[test]
