@@ -4,6 +4,11 @@
 //! log-spaced bands smoothed for display. Pure Rust (`pulseaudio`,
 //! `rustfft`).
 //!
+//! The analysis moves through the sound in even steps ([`HOP`]), however
+//! large the blocks it comes in are, and [`Spectrum::bands`] reads the
+//! levels between two steps (`timeline`): they move with every frame, at
+//! any redraw rate.
+//!
 //! Capture runs only while at least one [`Spectrum`] handle is alive: the
 //! first `subscribe()` starts it, dropping the last handle stops it.
 
@@ -14,9 +19,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod timeline;
+
 use pulseaudio::protocol::{self, Command};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
+use timeline::{STEP, Timeline};
 
 /// Bumped when audio sinks or playback activity changes so an open capture
 /// switches monitors (e.g. speakers → headphones or game routed off-default).
@@ -40,8 +48,11 @@ const SAMPLE_BYTES: usize = 4;
 const FRAGMENTS_PER_S: u32 = 100;
 /// Socket read timeout: how often a quiet capture re-checks subscribers.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
-/// Minimum time between analyses (~60 per second is plenty for display).
-const ANALYSIS_EVERY: Duration = Duration::from_millis(16);
+/// Samples between two analyses: one [`STEP`] of sound.
+const HOP: usize = (RATE as u128 * STEP.as_millis() / 1000) as usize;
+/// The most of one block that is analysed. Only a stalled server sends
+/// more, and the levels of its older part are past.
+const NEWEST_HOPS: usize = 6;
 /// Most recent samples scanned for audible sound, and the peak counting as sound.
 const PEAK_WINDOW: usize = 1024;
 const AUDIBLE_PEAK: f32 = 0.003;
@@ -49,10 +60,11 @@ const AUDIBLE_PEAK: f32 = 0.003;
 const ACTIVE_WINDOW: Duration = Duration::from_secs(1);
 /// Automatic gain: the ceiling's floor and its per-analysis decay.
 const GAIN_FLOOR: f32 = 0.35;
-const GAIN_DECAY: f32 = 0.997;
-/// Smoothing toward a louder (attack) or quieter (release) level.
-const ATTACK: f32 = 0.6;
-const RELEASE: f32 = 0.18;
+const GAIN_DECAY: f32 = 0.9977;
+/// Smoothing toward a louder (attack) or quieter (release) level, per
+/// analysis.
+const ATTACK: f32 = 0.5;
+const RELEASE: f32 = 0.14;
 /// Hann window: `0.5 − 0.5·cos(2πi/N)`.
 const HANN_HALF: f32 = 0.5;
 /// Folding: dB range mapped to 0..=1 (−70 … −10 dBFS) and the treble lift
@@ -80,7 +92,7 @@ const RECONNECT_RETRY: Duration = Duration::from_millis(500);
 const PROBE_RETRY_MAX: Duration = Duration::from_secs(5);
 
 struct Shared {
-    bands: Mutex<[f32; BANDS]>,
+    levels: Mutex<Timeline>,
     subscribers: AtomicUsize,
     running: AtomicBool,
     /// When audible sound was last seen.
@@ -89,16 +101,16 @@ struct Shared {
 
 fn shared() -> &'static Arc<Shared> {
     static S: OnceLock<Arc<Shared>> = OnceLock::new();
-    S.get_or_init(|| Arc::new(Shared { bands: Mutex::new([0.0; BANDS]), subscribers: AtomicUsize::new(0), running: AtomicBool::new(false), last_sound: Mutex::new(None) }))
+    S.get_or_init(|| Arc::new(Shared { levels: Mutex::new(Timeline::new()), subscribers: AtomicUsize::new(0), running: AtomicBool::new(false), last_sound: Mutex::new(None) }))
 }
 
 /// A subscription to the spectrum; capture stops when the last is dropped.
 pub struct Spectrum(Arc<Shared>);
 
 impl Spectrum {
-    /// Band levels, `0..=1`, low to high frequency.
+    /// Band levels at this moment, `0..=1`, low to high frequency.
     pub fn bands(&self) -> [f32; BANDS] {
-        *self.0.bands.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.levels.lock().unwrap_or_else(|e| e.into_inner()).at(Instant::now())
     }
 
     /// Sound was heard in the last second (silence / paused → `false`).
@@ -152,7 +164,7 @@ pub fn subscribe() -> Option<Spectrum> {
 fn work(s: &Shared, mut capture: impl FnMut(&Shared)) {
     loop {
         capture(s);
-        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
+        s.levels.lock().unwrap_or_else(|e| e.into_inner()).clear();
         s.running.store(false, Ordering::SeqCst);
         if s.subscribers.load(Ordering::SeqCst) == 0 || s.running.swap(true, Ordering::SeqCst) {
             return;
@@ -322,7 +334,7 @@ fn capture(s: &Shared) -> Result<(), String> {
             Ok(Reconnect::SwitchMonitor) => continue,
             Err(e) => {
                 tracing::debug!("spectrum capture reconnecting: {e}");
-                *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
+                s.levels.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 smooth.fill(0.0);
                 ring.fill(0.0);
                 if s.subscribers.load(Ordering::SeqCst) == 0 {
@@ -397,7 +409,8 @@ fn capture_once(
     // Automatic gain: quiet content (speech, low volume) still fills the
     // range; the ceiling follows peaks up fast and relaxes slowly.
     let mut ceiling = GAIN_FLOOR;
-    let mut last_fft = Instant::now();
+    // Samples taken in since the last analysis.
+    let mut fresh = 0;
 
     while s.subscribers.load(Ordering::SeqCst) > 0 {
         let now_epoch = SINK_EPOCH.load(Ordering::Relaxed);
@@ -428,30 +441,34 @@ fn capture_once(
         }
         buf.resize(desc.length as usize, 0);
         sock.read_exact(buf).map_err(err)?;
-        push_samples(ring, buf);
-        if last_fft.elapsed() < ANALYSIS_EVERY {
-            continue;
+        let came = Instant::now();
+        let mut rest = &buf[buf.len().saturating_sub(NEWEST_HOPS * HOP * SAMPLE_BYTES)..];
+        while let Some(part) = next_part(&mut rest, &mut fresh) {
+            push_samples(ring, part);
+            if fresh < HOP {
+                continue;
+            }
+            fresh = 0;
+            let peak = ring[FFT - PEAK_WINDOW..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            if peak > AUDIBLE_PEAK {
+                *s.last_sound.lock().unwrap_or_else(|e| e.into_inner()) = Some(came);
+            }
+            for ((c, x), w) in spectrum.iter_mut().zip(ring.iter()).zip(window) {
+                *c = Complex::new(x * w, 0.0);
+            }
+            fft.process_with_scratch(spectrum, fft_scratch);
+            let mut levels = fold(spectrum, &edges);
+            let loudest = levels.iter().copied().fold(0.0f32, f32::max);
+            ceiling = if loudest > ceiling { loudest } else { (ceiling * GAIN_DECAY).max(GAIN_FLOOR) };
+            for l in &mut levels {
+                *l = (*l / ceiling).clamp(0.0, 1.0);
+            }
+            for (st, l) in smooth.iter_mut().zip(levels) {
+                // Fast attack, slow release.
+                *st += (l - *st) * if l > *st { ATTACK } else { RELEASE };
+            }
+            s.levels.lock().unwrap_or_else(|e| e.into_inner()).push(*smooth, came);
         }
-        last_fft = Instant::now();
-        let peak = ring[FFT - PEAK_WINDOW..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
-        if peak > AUDIBLE_PEAK {
-            *s.last_sound.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        }
-        for ((c, x), w) in spectrum.iter_mut().zip(ring.iter()).zip(window) {
-            *c = Complex::new(x * w, 0.0);
-        }
-        fft.process_with_scratch(spectrum, fft_scratch);
-        let mut levels = fold(spectrum, &edges);
-        let loudest = levels.iter().copied().fold(0.0f32, f32::max);
-        ceiling = if loudest > ceiling { loudest } else { (ceiling * GAIN_DECAY).max(GAIN_FLOOR) };
-        for l in &mut levels {
-            *l = (*l / ceiling).clamp(0.0, 1.0);
-        }
-        for (st, l) in smooth.iter_mut().zip(levels) {
-            // Fast attack, slow release.
-            *st += (l - *st) * if l > *st { ATTACK } else { RELEASE };
-        }
-        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = *smooth;
     }
     Ok(Reconnect::Done)
 }
@@ -459,6 +476,16 @@ fn capture_once(
 /// The Hann window over one FFT frame.
 fn hann_window() -> Vec<f32> {
     (0..FFT).map(|i| HANN_HALF - HANN_HALF * (std::f32::consts::TAU * i as f32 / FFT as f32).cos()).collect()
+}
+
+/// The next stretch of a block, up to where the next analysis is due.
+/// `fresh` counts the samples taken in since the last one.
+fn next_part<'a>(rest: &mut &'a [u8], fresh: &mut usize) -> Option<&'a [u8]> {
+    let n = (rest.len() / SAMPLE_BYTES).min(HOP - *fresh);
+    let (part, more) = rest.split_at(n * SAMPLE_BYTES);
+    *rest = more;
+    *fresh += n;
+    (n > 0).then_some(part)
 }
 
 /// Appends little-endian `f32` samples to the sliding analysis window:
@@ -517,7 +544,7 @@ mod tests {
     /// still running, though it has just seen that nobody listens.
     #[test]
     fn a_listener_that_arrives_as_the_capture_ends_is_heard() {
-        let s = Shared { bands: Mutex::new([1.0; BANDS]), subscribers: AtomicUsize::new(0), running: AtomicBool::new(true), last_sound: Mutex::new(None) };
+        let s = Shared { levels: Mutex::new(Timeline::new()), subscribers: AtomicUsize::new(0), running: AtomicBool::new(true), last_sound: Mutex::new(None) };
         let mut captures = 0;
         work(&s, |s| {
             captures += 1;
@@ -551,6 +578,27 @@ mod tests {
         assert!((lo as f32 * bin_hz..=hi as f32 * bin_hz + bin_hz).contains(&freq), "band {loudest} {lo}..{hi}");
         assert!(levels[loudest] > 0.6);
         assert!(levels[0] < 0.3, "low band quiet: {}", levels[0]);
+    }
+
+    /// Sound is analysed once every [`HOP`] samples, whatever the size of
+    /// the blocks it comes in.
+    #[test]
+    fn blocks_of_any_size_are_analysed_in_even_steps() {
+        for block in [480, 512, 1024, 2048, 2400] {
+            let bytes = vec![0u8; block * SAMPLE_BYTES];
+            let (mut fresh, mut since, mut steps) = (0, 0, 0);
+            for _ in 0..90 {
+                let mut rest = bytes.as_slice();
+                while let Some(part) = next_part(&mut rest, &mut fresh) {
+                    since += part.len() / SAMPLE_BYTES;
+                    if fresh == HOP {
+                        assert_eq!(since, HOP, "{block}");
+                        (fresh, since, steps) = (0, 0, steps + 1);
+                    }
+                }
+            }
+            assert_eq!(steps, 90 * block / HOP, "{block}");
+        }
     }
 
     #[test]

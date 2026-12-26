@@ -136,7 +136,10 @@ The rest of what's built in.
   *Sliders as visualizers*, off by default): the media player's track
   slider, the output's volume, or both draw the live sound along their own
   track, as bars or a wave. Panels showing one leave out their separate
-  visualizer. Microphone, brightness and per-app sliders stay plain.
+  visualizer. Microphone, brightness and per-app sliders stay plain. Three
+  more settings there set how often a moving slider is drawn (every screen
+  refresh, 60 or 30 times a second), how far quiet music moves it and how
+  gently it falls back.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. In
   **Window** mode, hover over a window and press **Enter**, **Ctrl+C** or

@@ -18,6 +18,10 @@
 //!   plays is taken at its word only for a few seconds ([`ON_ITS_WORD`]):
 //!   one on a phone or another device never sounds here. After that it takes
 //!   an app with an open stream, or sound that was just heard.
+//! - **Cheap frames.** While it moves, a slider repaints its own pieces with
+//!   the screen ([`Live`], `Window::paint_live`): its panel is not laid out
+//!   or painted again, so a pinned sidebar costs little however long the
+//!   music plays. Only the fades redraw the view.
 //! - **Geometry** ([`Field::pieces`]) is an iterator over plain numbers:
 //!   nothing is allocated per frame, and every piece is one rounded quad.
 
@@ -30,7 +34,7 @@ pub use mandara_config::desktop::{SliderVisualizer, SliderVisualizerStyle};
 use mandara_services::spectrum::BANDS;
 use smallvec::SmallVec;
 
-use crate::plugins::panel_fx::{BEAT, SpectrumTap, redraw_in, redraw_on_beat};
+use crate::plugins::panel_fx::{SpectrumTap, redraw_in};
 use crate::plugins::visualizer::spline;
 
 // ── The rule ─────────────────────────────────────────────────────────────
@@ -95,6 +99,8 @@ pub struct Sound {
     /// How far the track has turned from the plain slider (`0`) into the
     /// visualizer (`1`).
     pub presence: f32,
+    /// How it moves on until the view is drawn again.
+    pub live: Option<Live>,
 }
 
 impl Sound {
@@ -107,7 +113,72 @@ impl Sound {
             let tilt = SAMPLE_TILT.0 - SAMPLE_TILT.1 * i / BANDS as f32;
             tilt * (SAMPLE_FLOOR + (1.0 - SAMPLE_FLOOR) * wave(i, SAMPLE_WAVES[0].0, SAMPLE_WAVES[0].1) * wave(i, SAMPLE_WAVES[1].0, SAMPLE_WAVES[1].1))
         });
-        Self { levels, presence: 1.0 }
+        Self { levels, presence: 1.0, live: None }
+    }
+
+    /// [`Self::sample`] at this moment, with your settings, moving on its own
+    /// while the window is active.
+    pub fn preview(view: EntityId) -> Self {
+        thread_local! {
+            static PREVIEW: RefCell<(Instant, Fade)> = RefCell::new((Instant::now(), Fade::default()));
+        }
+        let now = Instant::now();
+        let levels = PREVIEW.with(|preview| {
+            let (start, fade) = &mut *preview.borrow_mut();
+            fade.follow(Self::sample(now.saturating_duration_since(*start).as_secs_f32()).levels, now);
+            fade.last = Some(now);
+            fade.shown()
+        });
+        Self { levels, presence: 1.0, live: Some(Live { source: Source::Preview, view, every: crate::style::slider_visualizer_frame() }) }
+    }
+}
+
+/// Where a moving slider reads its next levels.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Source {
+    Output,
+    /// The radio's own level.
+    Radio,
+    /// Studio's sample.
+    Preview,
+}
+
+/// What moves a slider between two draws of its view.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Live {
+    source: Source,
+    view: EntityId,
+    /// The time between two of its frames, at least.
+    pub every: Duration,
+}
+
+impl Live {
+    fn new(source: Source, view: EntityId) -> Self {
+        Self { source, view, every: crate::style::slider_visualizer_frame() }
+    }
+
+    /// The radio's own sound in `view`.
+    pub(crate) fn radio(view: EntityId) -> Self {
+        Self::new(Source::Radio, view)
+    }
+
+    /// It moves in this window now. Studio's sample rests in the background.
+    pub fn moves(self, window: &Window) -> bool {
+        self.source != Source::Preview || window.is_window_active()
+    }
+
+    /// The sound at this moment; `None` once the view has to be drawn again:
+    /// it went silent, or nothing may move.
+    pub fn now(self, window: &Window, cx: &mut App) -> Option<Sound> {
+        if !self.moves(window) || at_rest(cx) {
+            return None;
+        }
+        let sound = match self.source {
+            Source::Output => output_now(self.view, cx),
+            Source::Radio => crate::plugins::radio::sound_now(self.view, cx),
+            Source::Preview => Some(Sound::preview(self.view)),
+        };
+        sound.filter(|sound| sound.live.is_some())
     }
 }
 
@@ -117,18 +188,6 @@ const SAMPLE_TILT: (f32, f32) = (0.95, 0.4);
 const SAMPLE_FLOOR: f32 = 0.2;
 const SAMPLE_WAVES: [(f32, f32); 2] = [(3.1, 0.55), (4.7, -0.9)];
 
-/// Where a slider shows, which sets how often it is redrawn.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum Place {
-    Panel,
-    /// A sidebar card, open for as long as you like, or one row of the main
-    /// menu, where everything beside it is redrawn too: half the rate.
-    Card,
-}
-
-/// The FFT runs at about 60 Hz; drawing faster would repeat frames.
-const PANEL_FRAME: Duration = Duration::from_millis(16);
-const CARD_FRAME: Duration = BEAT;
 /// An app holds a stream open but it is silent: look again this often.
 const QUIET_POLL: Duration = Duration::from_millis(500);
 /// The track turns into the visualizer, and back, over this long.
@@ -138,25 +197,44 @@ const MAX_STEP_S: f32 = 0.05;
 /// Nothing drew the sound for this long: the next slider fades in anew.
 const STALE: Duration = Duration::from_secs(1);
 
-impl Place {
-    fn frame(self) -> Duration {
+/// The frames a slider's view needs, besides the ones its sound paints
+/// itself.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Wake {
+    Never,
+    /// The next one: it fades.
+    Frame,
+    /// A look now and then.
+    Later,
+}
+
+impl Wake {
+    /// Asks for them, for the view that is being drawn.
+    pub fn ask(self, window: &mut Window, cx: &mut App) {
         match self {
-            Place::Panel => PANEL_FRAME,
-            Place::Card => CARD_FRAME,
+            Wake::Never => {}
+            Wake::Frame => window.request_animation_frame(),
+            Wake::Later => redraw_in(QUIET_POLL, window, cx),
         }
     }
 }
 
-/// Asks for a slider's `next` frame ([`Fade::next_frame`]). Moving cards
-/// keep one beat, so several of them cost the sidebar no more frames than
-/// one.
-pub fn redraw_next(next: Duration, place: Place, window: &mut Window, cx: &mut App) {
-    if keeps_beat(next, place) { redraw_on_beat(window, cx) } else { redraw_in(next, window, cx) }
+/// How the levels are shown (`style.slider_visualizer_sensitivity` and
+/// `…_smoothing`).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Tuning {
+    /// Above `1` quiet parts rise further, below it they stay calm.
+    pub sensitivity: f32,
+    /// The share of a fall that is left after one [`SMOOTHING_STEP_S`].
+    pub smoothing: f32,
 }
 
-fn keeps_beat(next: Duration, place: Place) -> bool {
-    place == Place::Card && next == CARD_FRAME
+impl Tuning {
+    pub const PLAIN: Self = Self { sensitivity: 1.0, smoothing: 0.0 };
 }
+
+/// Smoothing is told per 60 Hz frame, whatever the rate.
+const SMOOTHING_STEP_S: f32 = 1.0 / 60.0;
 
 /// The fade between the plain slider and the visualizer.
 #[derive(Clone, Debug)]
@@ -178,31 +256,72 @@ impl Fade {
         self.last.is_none_or(|last| now.saturating_duration_since(last) > STALE)
     }
 
+    /// Moves the levels to `bands` at `now`: up at once, down as smoothly as
+    /// you set it.
+    fn follow(&mut self, bands: [f32; BANDS], now: Instant) {
+        let Tuning { smoothing, .. } = crate::style::slider_tuning();
+        let kept = match self.last {
+            Some(last) if smoothing > 0.0 && !self.stale(now) => smoothing.powf(now.saturating_duration_since(last).as_secs_f32() / SMOOTHING_STEP_S),
+            _ => 0.0,
+        };
+        for (level, band) in self.levels.iter_mut().zip(bands) {
+            *level = band + (*level - band).max(0.0) * kept;
+        }
+    }
+
+    /// The levels as drawn. The loudest stays at the top.
+    fn shown(&self) -> [f32; BANDS] {
+        let Tuning { sensitivity, .. } = crate::style::slider_tuning();
+        if sensitivity == 1.0 { self.levels } else { self.levels.map(|level| level.powf(1.0 / sensitivity)) }
+    }
+
     /// Steps to `now` with this frame's `bands` (`None`: silent, paused or
     /// muted; the last levels fade out). `None` once the slider is plain.
-    pub fn step(&mut self, bands: Option<[f32; BANDS]>, now: Instant) -> Option<Sound> {
+    /// Once it has turned into the visualizer it moves on as `live`.
+    pub fn step(&mut self, bands: Option<[f32; BANDS]>, live: Live, now: Instant) -> Option<Sound> {
         if self.stale(now) {
             self.presence = 0.0;
         }
         let idle = self.last.map(|last| now.saturating_duration_since(last));
+        if let Some(bands) = bands {
+            self.follow(bands, now);
+        }
         self.last = Some(now);
         let by = idle.map_or(0.0, |idle| idle.as_secs_f32().min(MAX_STEP_S)) / FADE_S;
         self.presence = if bands.is_some() { self.presence + by } else { self.presence - by }.clamp(0.0, 1.0);
-        if let Some(bands) = bands {
-            self.levels = bands;
-        }
-        (self.presence > 0.0).then_some(Sound { levels: self.levels, presence: self.presence })
+        let live = (bands.is_some() && self.presence == 1.0).then_some(live);
+        (self.presence > 0.0).then(|| Sound { levels: self.shown(), presence: self.presence, live })
     }
 
-    /// When the slider needs its next frame: at the live rate while it
-    /// moves, now and then while a stream is open but silent, never while
-    /// nothing `plays`.
-    pub fn next_frame(&self, live: bool, plays: bool, place: Place) -> Option<Duration> {
-        if live || self.presence > 0.0 {
-            Some(place.frame())
-        } else {
-            plays.then_some(QUIET_POLL)
+    /// What the view has to wake for: every frame of a fade, now and then
+    /// while a stream is open but silent, never while nothing `plays`, nor
+    /// while the sound (`heard`) moves the slider by itself.
+    pub fn wake(&self, heard: bool, plays: bool) -> Wake {
+        match (heard, self.presence) {
+            (true, 1.0) => Wake::Never,
+            (true, _) => Wake::Frame,
+            (false, p) if p > 0.0 => Wake::Frame,
+            (false, _) if plays => Wake::Later,
+            (false, _) => Wake::Never,
         }
+    }
+}
+
+/// Each view's own fade.
+#[derive(Default)]
+pub struct Fades(SmallVec<[(EntityId, Fade); VIEWS]>);
+
+impl Fades {
+    pub fn of(&mut self, view: EntityId, now: Instant) -> &mut Fade {
+        let i = self.0.iter().position(|(v, _)| *v == view).unwrap_or_else(|| {
+            self.0.retain(|(_, fade)| !fade.stale(now));
+            if self.0.len() == VIEWS {
+                self.0.remove(0);
+            }
+            self.0.push((view, Fade::default()));
+            self.0.len() - 1
+        });
+        &mut self.0[i].1
     }
 }
 
@@ -254,25 +373,11 @@ const VIEWS: usize = 8;
 #[derive(Default)]
 struct Listener {
     tap: Rc<RefCell<SpectrumTap>>,
-    fades: SmallVec<[(EntityId, Fade); VIEWS]>,
+    fades: Fades,
     /// When sound was last heard.
     heard: Option<Instant>,
     /// Views drawn plain while the session was held ([`rests`]).
     resting: SmallVec<[EntityId; VIEWS]>,
-}
-
-impl Listener {
-    fn fade(&mut self, view: EntityId, now: Instant) -> &mut Fade {
-        let i = self.fades.iter().position(|(v, _)| *v == view).unwrap_or_else(|| {
-            self.fades.retain(|(_, fade)| !fade.stale(now));
-            if self.fades.len() == VIEWS {
-                self.fades.remove(0);
-            }
-            self.fades.push((view, Fade::default()));
-            self.fades.len() - 1
-        });
-        &mut self.fades[i].1
-    }
 }
 
 thread_local! {
@@ -280,7 +385,12 @@ thread_local! {
 }
 
 /// No slider moves now: the session is locked, its screens are off, or
-/// motion is reduced. The view that draws asks for no frame then, so the
+/// motion is reduced.
+fn at_rest(cx: &App) -> bool {
+    crate::backdrop::session_held(cx) || mandara_core::spring::motion_profile().reduce
+}
+
+/// [`at_rest`], for the view that is being drawn. The view that draws asks for no frame then, so the
 /// end of a lock or of dark screens wakes it: a live stream brings nothing
 /// else that would.
 pub fn rests(window: &Window, cx: &mut App) -> bool {
@@ -355,7 +465,7 @@ pub fn follow_output<T: 'static>(kind: Kind, cx: &mut Context<T>) -> Option<Subs
 /// view isn't `visible`, nothing is heard, or motion is reduced. Capture
 /// stops at once when nothing can be heard, and shortly after the last
 /// slider stops asking.
-pub fn output_sound(kind: Kind, visible: bool, own: bool, place: Place, window: &mut Window, cx: &mut App) -> Option<Sound> {
+pub fn output_sound(kind: Kind, visible: bool, own: bool, window: &mut Window, cx: &mut App) -> Option<Sound> {
     if !visible || !marked(kind) {
         return None;
     }
@@ -363,26 +473,39 @@ pub fn output_sound(kind: Kind, visible: bool, own: bool, place: Place, window: 
     // Nobody watches, or nothing may move: plain at once, no fade.
     if rests(window, cx) {
         SpectrumTap::bands(&tap, false, cx);
-        LISTENER.with(|l| l.borrow_mut().fades.clear());
+        LISTENER.with(|l| l.borrow_mut().fades = Fades::default());
         return None;
     }
     let heard = Output::of(cx).heard();
     // A slider with nothing of its own to show never stops the capture the
     // others share.
     let bands = if own || !heard { SpectrumTap::bands(&tap, heard, cx) } else { None };
-    let (now, view) = (Instant::now(), window.current_view());
-    let (sound, next) = LISTENER.with(|l| {
+    let (sound, wake) = listen(bands, own && heard, window.current_view());
+    wake.ask(window, cx);
+    sound
+}
+
+/// Steps the slider of `view` to this moment with what is heard.
+fn listen(bands: Option<[f32; BANDS]>, plays: bool, view: EntityId) -> (Option<Sound>, Wake) {
+    let now = Instant::now();
+    LISTENER.with(|l| {
         let mut l = l.borrow_mut();
         if bands.is_some() {
             l.heard = Some(now);
         }
-        let fade = l.fade(view, now);
-        (fade.step(bands, now), fade.next_frame(bands.is_some(), own && heard, place))
-    });
-    if let Some(next) = next {
-        redraw_next(next, place, window, cx);
+        let fade = l.fades.of(view, now);
+        (fade.step(bands, Live::new(Source::Output, view), now), fade.wake(bands.is_some(), plays))
+    })
+}
+
+/// The output's sound for a slider of `view` that moves between two draws.
+fn output_now(view: EntityId, cx: &mut App) -> Option<Sound> {
+    if !Output::of(cx).heard() {
+        return None;
     }
-    sound
+    let tap = LISTENER.with(|l| l.borrow().tap.clone());
+    let bands = SpectrumTap::bands(&tap, true, cx)?;
+    listen(Some(bands), true, view).0
 }
 
 // ── Geometry ─────────────────────────────────────────────────────────────
@@ -551,8 +674,14 @@ mod tests {
     const VALUES: [f32; 5] = [0.0, 0.05, 0.5, 0.97, 1.0];
 
     fn loud() -> Sound {
-        Sound { levels: [1.0; BANDS], presence: 1.0 }
+        Sound { levels: [1.0; BANDS], presence: 1.0, live: None }
     }
+
+    fn live() -> Live {
+        Live { source: Source::Output, view: EntityId::from(1), every: FRAME }
+    }
+
+    const FRAME: Duration = Duration::from_millis(16);
 
     struct Resting;
 
@@ -669,41 +798,65 @@ mod tests {
 
     /// The fade ends, and with it every frame: nothing is asked for while
     /// nothing plays, and only a slow look while an open stream is silent.
+    /// Between the fades the sound moves the slider, not its view.
     #[test]
-    fn a_silent_slider_asks_for_no_frames() {
+    fn a_slider_wakes_its_view_only_to_fade() {
         let t0 = Instant::now();
-        let frame = PANEL_FRAME;
         let mut fade = Fade::default();
-        assert_eq!(fade.step(None, t0), None, "silent from the start");
-        assert_eq!(fade.next_frame(false, false, Place::Panel), None);
-        assert_eq!(fade.next_frame(false, true, Place::Panel), Some(QUIET_POLL));
-        // Sound: it turns into the visualizer and is redrawn at its rate.
+        assert_eq!(fade.step(None, live(), t0), None, "silent from the start");
+        assert_eq!(fade.wake(false, false), Wake::Never);
+        assert_eq!(fade.wake(false, true), Wake::Later);
         let mut now = t0;
         for _ in 0..40 {
-            now += frame;
-            fade.step(Some([0.5; BANDS]), now);
+            now += FRAME;
+            let sound = fade.step(Some([0.5; BANDS]), live(), now).unwrap();
+            let done = sound.presence == 1.0;
+            assert_eq!(sound.live, done.then_some(live()));
+            assert_eq!(fade.wake(true, true), if done { Wake::Never } else { Wake::Frame });
         }
-        assert_eq!(fade.step(Some([0.5; BANDS]), now).unwrap().presence, 1.0);
-        assert_eq!(fade.next_frame(true, true, Place::Panel), Some(PANEL_FRAME));
-        assert_eq!(fade.next_frame(true, true, Place::Card), Some(CARD_FRAME));
-        assert!(keeps_beat(CARD_FRAME, Place::Card) && !keeps_beat(PANEL_FRAME, Place::Panel));
-        assert!(!keeps_beat(QUIET_POLL, Place::Card), "a silent card only looks now and then");
+        assert_eq!(fade.wake(true, true), Wake::Never, "it has turned into the visualizer");
         // Paused: the last levels fade out within a bounded run of frames.
         let mut frames = 0;
-        while let Some(sound) = fade.step(None, now) {
-            assert_eq!(sound.levels, [0.5; BANDS], "no made-up levels");
-            now += frame;
+        while let Some(sound) = fade.step(None, live(), now) {
+            assert_eq!((sound.levels, sound.live), ([0.5; BANDS], None), "no made-up levels");
+            assert_eq!(fade.wake(false, false), Wake::Frame);
+            now += FRAME;
             frames += 1;
             assert!(frames < 30, "the fade ends");
         }
-        assert_eq!(fade.next_frame(false, false, Place::Panel), None, "then nothing is redrawn");
+        assert_eq!(fade.wake(false, false), Wake::Never, "then nothing is redrawn");
+    }
+
+    /// Smoothing holds a fall back by the same amount at any rate, never a
+    /// rise; sensitivity lifts what is quiet and leaves the top alone.
+    #[test]
+    fn your_tuning_shapes_the_levels() {
+        let _tuned = crate::style::tuned(Tuning { sensitivity: 2.0, smoothing: 0.8 });
+        let t0 = Instant::now();
+        let fall = |every: Duration| {
+            let mut fade = Fade::default();
+            fade.step(Some([1.0; BANDS]), live(), t0);
+            let mut t = Duration::ZERO;
+            while t < Duration::from_millis(96) {
+                t += every;
+                fade.step(Some([0.0; BANDS]), live(), t0 + t);
+            }
+            let left = fade.levels[0];
+            fade.step(Some([1.0; BANDS]), live(), t0 + t + every);
+            assert_eq!(fade.levels[0], 1.0, "up at once");
+            left
+        };
+        let (slow, fast) = (fall(Duration::from_millis(32)), fall(Duration::from_millis(8)));
+        assert!(slow > 0.2 && (slow - fast).abs() < EPS, "{slow} and {fast}");
+        let fade = Fade { levels: std::array::from_fn(|i| [0.0, 0.25, 1.0][i % 3]), ..Default::default() };
+        assert_eq!(fade.shown()[..3], [0.0, 0.5, 1.0]);
     }
 
     #[test]
     fn a_slider_nobody_drew_for_a_while_fades_in_anew() {
         let t0 = Instant::now();
         let mut fade = Fade { presence: 1.0, last: Some(t0), ..Default::default() };
-        let sound = fade.step(Some([1.0; BANDS]), t0 + STALE * 2);
+        let sound = fade.step(Some([1.0; BANDS]), live(), t0 + STALE * 2);
         assert!(sound.unwrap().presence <= MAX_STEP_S / FADE_S + EPS);
     }
 
@@ -720,18 +873,18 @@ mod tests {
     #[test]
     fn fades_are_per_view_and_bounded() {
         let now = Instant::now();
-        let mut listener = Listener::default();
-        listener.fade(EntityId::from(1), now).step(None, now);
-        listener.fade(EntityId::from(1), now).presence = 0.5;
-        assert_eq!(listener.fade(EntityId::from(2), now).presence, 0.0);
-        listener.fade(EntityId::from(2), now).step(None, now);
-        assert_eq!(listener.fade(EntityId::from(1), now).presence, 0.5);
+        let mut fades = Fades::default();
+        fades.of(EntityId::from(1), now).step(None, live(), now);
+        fades.of(EntityId::from(1), now).presence = 0.5;
+        assert_eq!(fades.of(EntityId::from(2), now).presence, 0.0);
+        fades.of(EntityId::from(2), now).step(None, live(), now);
+        assert_eq!(fades.of(EntityId::from(1), now).presence, 0.5);
         for view in 0..40 {
-            listener.fade(EntityId::from(view), now).step(None, now);
+            fades.of(EntityId::from(view), now).step(None, live(), now);
         }
-        assert!(listener.fades.len() <= VIEWS && !listener.fades.spilled());
-        listener.fade(EntityId::from(99), now + STALE * 2);
-        assert_eq!(listener.fades.len(), 1, "views that closed are dropped");
+        assert!(fades.0.len() <= VIEWS && !fades.0.spilled());
+        fades.of(EntityId::from(99), now + STALE * 2);
+        assert_eq!(fades.0.len(), 1, "views that closed are dropped");
     }
 
     fn fields(width: f32, v: f32, presence: f32) -> impl Iterator<Item = (String, Field)> {
@@ -797,7 +950,7 @@ mod tests {
     #[test]
     fn heights_follow_the_levels() {
         let field = sound_field(352.0, 0.4, SliderDesign::Classic, true, 0.0, 1.0);
-        let quiet = Sound { levels: [0.0; BANDS], presence: 1.0 };
+        let quiet = Sound { levels: [0.0; BANDS], ..loud() };
         assert!(field.pieces(SliderVisualizerStyle::Bars, quiet).all(|b| (b.h - field.heights.0).abs() < EPS));
         assert!(field.pieces(SliderVisualizerStyle::Bars, loud()).all(|b| (b.h - field.track_h).abs() < EPS));
         let wavy = sound_field(352.0, 0.4, SliderDesign::Wavy, true, 0.0, 1.0);
@@ -805,7 +958,7 @@ mod tests {
         // Bass is at the reading start.
         let mut levels = [0.0; BANDS];
         levels[..4].fill(1.0);
-        let bits: Vec<Bit> = field.pieces(SliderVisualizerStyle::Bars, Sound { levels, presence: 1.0 }).collect();
+        let bits: Vec<Bit> = field.pieces(SliderVisualizerStyle::Bars, Sound { levels, ..loud() }).collect();
         assert!(bits[0].h > bits[bits.len() - 1].h);
     }
 

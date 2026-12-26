@@ -66,6 +66,7 @@ use std::{
 use uuid::Uuid;
 
 pub(crate) mod a11y;
+mod live;
 mod prompts;
 // Mandara patch: opt-in fractional bounds for SDF curves.
 mod subpixel;
@@ -1070,6 +1071,8 @@ pub(crate) struct Frame {
     /// Mandara patch (reveal focus): where the focused element was laid out
     /// in this frame, and the clip its parents gave it.
     pub(crate) focused_bounds: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
+    /// Mandara patch 25: quads that move between two draws.
+    live: Vec<live::LiveQuads>,
 }
 
 #[derive(Clone, Default)]
@@ -1093,6 +1096,8 @@ pub(crate) struct PaintIndex {
     accessed_element_states_index: usize,
     tab_handle_index: usize,
     line_layout_index: LineLayoutIndex,
+    /// Mandara patch 25.
+    live_index: usize,
 }
 
 impl Frame {
@@ -1130,6 +1135,7 @@ impl Frame {
             inspector_hitboxes: FxHashMap::default(),
             tab_stops: TabStopMap::default(),
             focused_bounds: None,
+            live: Vec::new(),
         }
     }
 
@@ -1148,6 +1154,7 @@ impl Frame {
         self.tab_stops.clear();
         self.focus = None;
         self.focused_bounds = None;
+        self.live.clear();
 
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -1176,6 +1183,7 @@ impl Frame {
         self.input_handlers.shrink_to_fit();
         self.tooltip_requests.shrink_to_fit();
         self.cursor_styles.shrink_to_fit();
+        self.live.shrink_to_fit();
     }
 
     pub(crate) fn cursor_style(&self, window: &Window) -> Option<CursorStyle> {
@@ -1232,6 +1240,8 @@ impl Frame {
             }
         }
 
+        // Mandara patch 25: the sort below moves the live quads.
+        self.place_live();
         self.scene.finish();
     }
 }
@@ -1286,6 +1296,8 @@ pub struct Window {
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
+    /// Mandara patch 25: a frame was asked for to move live quads.
+    live_waits: Cell<bool>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SubscriberSet<(), AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SubscriberSet<(), AnyObserver>,
@@ -2195,6 +2207,7 @@ impl Window {
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame_callbacks,
+            live_waits: Cell::new(false),
             next_hitbox_id: HitboxId(0),
             next_tooltip_id: TooltipId::default(),
             tooltip_bounds: None,
@@ -4303,6 +4316,7 @@ impl Window {
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
             line_layout_index: self.text_system.layout_index(),
+            live_index: self.next_frame.live.len(),
         }
     }
 
@@ -4346,9 +4360,10 @@ impl Window {
 
         self.text_system
             .reuse_layouts(range.start.line_layout_index..range.end.line_layout_index);
-        self.next_frame.scene.replay(
+        // Mandara patch 25: with the live quads in it.
+        self.replay_live(
             range.start.scene_index..range.end.scene_index,
-            &self.rendered_frame.scene,
+            range.start.live_index..range.end.live_index,
         );
     }
 
