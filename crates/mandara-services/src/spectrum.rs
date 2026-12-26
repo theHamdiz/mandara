@@ -191,6 +191,21 @@ struct MonitorCandidate {
     link_group: Option<String>,
 }
 
+impl MonitorCandidate {
+    fn of(sink: &protocol::SinkInfo) -> Self {
+        let facts = crate::audio::heard::SinkFacts::of(sink);
+        Self {
+            index: sink.index,
+            name: facts.name,
+            running: facts.running,
+            // A mute that silences nothing hides no sound.
+            muted: sink.muted && !facts.volume_ignored,
+            virtual_sink: facts.virtual_sink,
+            link_group: facts.link_group,
+        }
+    }
+}
+
 fn active_monitor_indices(sinks: &[MonitorCandidate], streams: &[crate::audio::StreamPlayback]) -> Vec<u32> {
     let facts: Vec<crate::audio::heard::SinkFacts> = sinks
         .iter()
@@ -238,20 +253,7 @@ fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Res
 
     protocol::write_command_message(sock.get_mut(), TAG_SINK_LIST, &Command::GetSinkInfoList, version).map_err(err)?;
     let (_, sink_list) = protocol::read_reply_message::<protocol::SinkInfoList>(sock, version).map_err(|e| format!("sink list: {e}"))?;
-    let sinks: Vec<MonitorCandidate> = sink_list
-        .into_iter()
-        .map(|s| {
-            let facts = crate::audio::heard::SinkFacts::of(&s);
-            MonitorCandidate {
-                index: s.index,
-                name: facts.name,
-                running: facts.running,
-                muted: s.muted && !facts.volume_ignored,
-                virtual_sink: facts.virtual_sink,
-                link_group: facts.link_group,
-            }
-        })
-        .collect();
+    let sinks: Vec<MonitorCandidate> = sink_list.iter().map(MonitorCandidate::of).collect();
 
     protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version).map_err(err)?;
     let (_, input_list) = protocol::read_reply_message::<protocol::SinkInputInfoList>(sock, version).map_err(|e| format!("sink input list: {e}"))?;
@@ -352,8 +354,9 @@ fn capture(s: &Shared) -> Result<(), String> {
 }
 
 /// Listens to `monitor` without touching what plays: it asks for no
-/// shorter step ([`BLOCK`]) and no lower latency, and a passive stream lets
-/// the output rest once nothing plays.
+/// shorter step ([`BLOCK`]) and no lower latency, and it lets the output
+/// rest once nothing plays (the flag tells PulseAudio, the property
+/// PipeWire).
 fn record_params(monitor: CString) -> protocol::RecordStreamParams {
     let mut props = protocol::Props::new();
     props.set(protocol::Prop::MediaName, CString::from(c"Spectrum"));
@@ -369,6 +372,7 @@ fn record_params(monitor: CString) -> protocol::RecordStreamParams {
             minimum_request_length: u32::MAX,
             fragment_size: BLOCK * SAMPLE_BYTES as u32,
         },
+        flags: protocol::stream::StreamFlags { no_inhibit_auto_suspend: true, ..Default::default() },
         props,
         ..Default::default()
     }
@@ -620,9 +624,22 @@ mod tests {
         assert!(!params.flags.adjust_latency && !params.flags.early_requests);
         let asked = params.buffer_attr.fragment_size / SAMPLE_BYTES as u32;
         assert!(asked >= 2048 * RATE / 48_000, "PipeWire's longest step by default, not {asked} samples");
+        assert!(params.flags.no_inhibit_auto_suspend, "PulseAudio may let an idle output rest");
         assert_eq!(crate::audio::heard::raw_prop(&params.props, "node.passive").as_deref(), Some("true"));
         let most = (NEWEST_HOPS * HOP) as u32;
         assert!(asked <= most, "a whole block is analysed");
+    }
+
+    /// Easy Effects' sink can say it is muted while it silences nothing.
+    #[test]
+    fn a_mute_that_silences_nothing_is_not_silence() {
+        let mut sink = protocol::SinkInfo { index: 7, name: c"easyeffects_sink".into(), muted: true, ..Default::default() };
+        assert!(MonitorCandidate::of(&sink).muted, "an ordinary muted output is silent");
+        sink.props.set_bytes(c"factory.name", b"support.null-audio-sink\0");
+        let effects = MonitorCandidate::of(&sink);
+        assert!(!effects.muted);
+        let streams = [crate::audio::StreamPlayback::new(7, false, false, None)];
+        assert_eq!(active_monitor_indices(&[effects], &streams), [7]);
     }
 
     #[test]
