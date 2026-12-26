@@ -163,6 +163,16 @@ fn bars_part_target(target: &str) -> Option<registry::bars::SidebarsPart> {
     }
 }
 
+/// The sidebar tab a route opens for editing: `bars/sidebars/sidebar/<id>`,
+/// as a tab's right-click Edit asks.
+fn sidebar_tab_target(target: &str) -> Option<String> {
+    use registry::bars::{BarsTab, SidebarsPart};
+    let mut parts = target.splitn(4, '/');
+    (resolve_section(parts.next()?) == Some(registry::Section::Bars)).then_some(())?;
+    (BarsTab::parse(parts.next()?) == Some(BarsTab::Sidebars) && SidebarsPart::parse(parts.next()?) == Some(SidebarsPart::Panel)).then_some(())?;
+    parts.next().map(str::trim).filter(|id| !id.is_empty()).map(str::to_string)
+}
+
 /// Names of pages merged into another one, still accepted on the command
 /// line (`mandara studio appearance` opens Themes).
 const FORMER_SECTIONS: &[(&str, registry::Section)] = &[
@@ -240,6 +250,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let themes_tab = section.and_then(themes_tab_target);
     let bars_tab = section.and_then(bars_tab_target);
     let bars_part = section.and_then(bars_part_target);
+    let sidebar_tab = section.and_then(sidebar_tab_target);
     let desktop_widget = section.and_then(desktop_widget_target);
     let desktop_tab = section.and_then(desktop_tab_target);
     let shortcuts_tab = section.and_then(shortcuts_tab_target);
@@ -284,6 +295,9 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
         if let Some(tab) = typography_tab { view.show_typography_tab(tab, cx); }
         if let Some(part) = bars_part {
             view.show_sidebars_part(part, cx);
+        }
+        if let Some(id) = &sidebar_tab {
+            view.edit_sidebar_tab(id, cx);
         }
         if let Some(id) = &desktop_widget {
             view.show_desktop_widget(id, cx);
@@ -610,6 +624,19 @@ mod tests {
             }
             for target in ["bars", "bars/bar", "bars/edges", "Sidebar/hover", "wallpaper/sidebar"] {
                 assert_eq!(bars_part_target(target), None, "{target}");
+            }
+        });
+    }
+
+    #[test]
+    fn a_sidebar_tabs_edit_action_opens_that_tab() {
+        use registry::bars::SidebarsPart;
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+            let target = mandara_ui::sidebar_tabs::studio_target("games-2");
+            assert_eq!(sidebar_tab_target(&target).as_deref(), Some("games-2"));
+            assert_eq!(bars_part_target(&target), Some(SidebarsPart::Panel));
+            for other in ["bars/sidebars/sidebar", "bars/sidebars/sidebar/", "bars/sidebars/side-bar/x", "bars/bar/sidebar/x", "wallpaper/sidebars/sidebar/x"] {
+                assert_eq!(sidebar_tab_target(other), None, "{other}");
             }
         });
     }

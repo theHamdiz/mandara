@@ -118,6 +118,8 @@ pub struct PaletteAdjustments {
     /// Accessibility: push surfaces and text apart until body text meets
     /// WCAG AAA (7:1) and outlines stay clearly visible.
     pub high_contrast: bool,
+    /// Render flat solid colors everywhere instead of accent/surface gradients.
+    pub flat_colors: bool,
 }
 
 impl Default for PaletteAdjustments {
@@ -129,6 +131,7 @@ impl Default for PaletteAdjustments {
             glass_opacity: None,
             rim_intensity: 1.0,
             high_contrast: false,
+            flat_colors: false,
         }
     }
 }

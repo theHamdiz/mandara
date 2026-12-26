@@ -208,6 +208,9 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "arch" => r#"<path d="M5 21V11.6c0-3.9 3-6.8 7-8.6 4 1.8 7 4.7 7 8.6V21"/><path d="M3.5 21h17"/><path d="M9.5 21v-4.6c0-1.3 1-2.4 2.5-3.3 1.5.9 2.5 2 2.5 3.3V21"/>"#.into(),
         // An open book: reading (the Qur'an tab).
         "book" => r#"<path d="M12 6.5C10.2 5.1 7.4 4.5 4 4.5V18c3.4 0 6.2.6 8 2 1.8-1.4 4.6-2 8-2V4.5c-3.4 0-6.2.6-8 2z"/><path d="M12 6.5V20"/>"#.into(),
+        "books" => r#"<rect x="2.5" y="4" width="4.6" height="16.5" rx="1.3"/><rect x="7.1" y="7" width="4.4" height="13.5" rx="1.3"/><rect x="16" y="5.4" width="4.4" height="14.8" rx="1.3" transform="rotate(-13 18.2 20.2)"/><path d="M2.5 8.2h4.6M7.1 11.2h4.4"/>"#.into(),
+        "gamepad" => r#"<path d="M7.6 6.5h8.8a5 5 0 0 1 4.9 4.1l.9 5a2.6 2.6 0 0 1-4.6 2.1L15.4 15H8.6l-2.2 2.7a2.6 2.6 0 0 1-4.6-2.1l.9-5a5 5 0 0 1 4.9-4.1z"/><path d="M8.4 9.2v3M6.9 10.7h3"/><circle cx="14.7" cy="11.9" r="1.1" fill="black" stroke="none"/><circle cx="17" cy="9.7" r="1.1" fill="black" stroke="none"/>"#.into(),
+        "ship" => r#"<path d="M4.7 17L3 12.5h18L19.3 17"/><path d="M6 12.5V8.3h12v4.2M10 8.3V3.8h4v4.5"/><path d="M2.5 20.6c1.6 0 1.6-1.4 3.2-1.4s1.6 1.4 3.1 1.4 1.6-1.4 3.2-1.4 1.6 1.4 3.2 1.4 1.5-1.4 3.1-1.4 1.6 1.4 3.2 1.4"/>"#.into(),
         // A bound manuscript with a lozenge medallion on its cover: the
         // Hadith library.
         "hadith" => r#"<path d="M6.5 3.5h12v14h-12A2 2 0 0 0 4.5 19.5V5.5a2 2 0 0 1 2-2z"/><path d="M4.5 19.5a2 2 0 0 0 2 2h12v-4"/><path d="M12.5 7.2l2.6 3.3-2.6 3.3-2.6-3.3z"/>"#.into(),
@@ -272,7 +275,7 @@ pub const ICON_NAMES: &[&str] = &[
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",
     "user", "user-plus", "key", "tiles", "eye", "eye-off", "pencil", "sparkles", "brush", "dice", "release-notes", "home", "phone", "palette",
     "git-branch", "workflow", "bug",
-    "arch", "book", "info",
+    "arch", "book", "books", "gamepad", "ship", "info",
     "hadith", "bookmark", "message", "messages", "radio",
     "sudoku", "game-2048", "jigsaw", "number-slide", "minesweeper", "flag", "mine", "redo", "eraser", "lightbulb",
     "clock-digital", "vinyl", "hourglass",

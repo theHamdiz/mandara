@@ -768,7 +768,7 @@ impl StudioView {
             .on_click(move |_: &ClickEvent, _, cx| update_config(cx, move |c| c.theme.mode = if dark { ThemeMode::Light } else { ThemeMode::Dark }));
         let head = widget_head("droplet", t("Theme"), vec![flip.into_any_element()], p);
         let mock_w = inner_w.max(0.0);
-        let mock = shell_mock(p, thumb, mock_w, (mock_w * LOOK_MOCK_ASPECT).floor(), RADIUS_14_PX, true);
+        let mock = shell_mock(p, thumb.map(|t| (t, self.wallpaper_tone.clone())), mock_w, (mock_w * LOOK_MOCK_ASPECT).floor(), RADIUS_14_PX, true);
         let gallery = self.theme_gallery(dark);
         let swatches = gallery.themes_iter().take(HOME_THEME_SWATCHES).enumerate().map(|(i, (def, tp))| {
             let on = active.as_deref() == Some(def.id.as_str());

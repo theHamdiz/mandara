@@ -131,6 +131,9 @@ const BOOKKEEPING: &[&str] = &[
     // designs you keep: no Look carries it.
     "style.slider_visualizer",
     "style.slider_visualizer_style",
+    "style.slider_visualizer_rate",
+    "style.slider_visualizer_sensitivity",
+    "style.slider_visualizer_smoothing",
 ];
 /// Item lists: your own items are taken out of them.
 const ZONES: &[&str] = &[
@@ -187,8 +190,7 @@ impl Delta {
             // Which sliders are visualizers is your choice, also when a Look
             // unsets all of `style`.
             Ok(mut next) => {
-                next.style.slider_visualizer = c.style.slider_visualizer;
-                next.style.slider_visualizer_style = c.style.slider_visualizer_style;
+                next.style.keep_slider_visualizers(&c.style);
                 *c = next;
             }
             Err(err) => tracing::warn!("looks: your look's settings don't fit this version: {err}"),

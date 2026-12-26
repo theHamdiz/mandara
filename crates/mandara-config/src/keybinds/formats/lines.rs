@@ -122,7 +122,11 @@ impl ShortcutFormat for Lines {
                         sway_block = Some(header);
                         None
                     } else {
-                        sway(text, origin, &scope, sway_block.as_ref(), &mut retained)?
+                        while resolved.next_if(|(line, _)| *line < index).is_some() {}
+                        // `$bind Mod4+e kill`: a shortcut once its variable
+                        // is read.
+                        let computed = resolved.peek().is_some_and(|(line, _)| *line == index);
+                        sway(text, origin, &scope, sway_block.as_ref(), computed, &mut retained)?
                     }
                 }
                 Target::River => {
@@ -310,6 +314,7 @@ fn sway(
     offset: usize,
     scope: &str,
     block: Option<&SwayBlock>,
+    computed: bool,
     retained: &mut usize,
 ) -> Result<Option<Binding>> {
     let tokens = words(text);
@@ -317,7 +322,8 @@ fn sway(
         return Ok(None);
     };
     let directive = &text[first.clone()];
-    let start = if matches!(directive, "bindsym" | "bindcode") {
+    let computed = computed && block.is_none() && directive.starts_with('$');
+    let start = if matches!(directive, "bindsym" | "bindcode") || computed {
         1
     } else if block.is_some() {
         0
@@ -374,7 +380,7 @@ fn sway(
             normalize(&text[key.clone()])
         },
         fields,
-        read_only: None,
+        read_only: computed.then_some(DYNAMIC),
     }))
 }
 

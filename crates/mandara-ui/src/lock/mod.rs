@@ -122,6 +122,8 @@ pub struct LockOptions {
     pub timeout: Option<Duration>,
 }
 
+/// How solid the empty field's hint is.
+const HINT_ALPHA: f32 = 0.75;
 /// Text size inside the password field (placeholder and symbols), logical px.
 const PASSWORD_TEXT_PX: f32 = 15.0;
 /// The longest password accepted (keeps a stuck key from growing forever).
@@ -608,6 +610,11 @@ impl LockScreen {
                     self.palette.primary = accent;
                     self.palette.rederive_accents();
                 }
+                // Its small text sits on the wallpaper, not on a card: the
+                // quiet ink of a card would fade into it.
+                if look.cfg.design == mandara_config::desktop::LockDesign::Meridian {
+                    self.palette.on_surface_variant = self.palette.on_surface;
+                }
         }
         let seed = look.cfg.design == mandara_config::desktop::LockDesign::MaterialYou;
         self.wallpaper_rx = background.filter(|p| p.is_file()).map(|p| load_wallpaper(p, look.blur_sigma(), seed));
@@ -805,6 +812,13 @@ impl LockScreen {
                         m.fill_rect(rect, &vp, tiny_skia::Transform::identity(), None);
                     }
                 }
+                if design == mandara_config::desktop::LockDesign::Meridian {
+                    let wash = material::paper_wash(&pm, palette.surface_dim);
+                    if wash > 0.0 {
+                        pm.fill_rect(tiny_skia::Rect::from_xywh(0.0, 0.0, fw, fh).expect("a sized surface"), &paint::solid(palette.surface_dim, wash), tiny_skia::Transform::identity(), None);
+                    }
+                }
+                let mut m = pm.as_mut();
                 // A faint primary bloom behind the clock.
                 paint::glow(&mut m, fw * 0.5, fh * 0.26, fw.min(fh) * 0.55, paint::skia(palette.primary_glow, 0.10));
                 paint::grain(&mut m, 0.015);
@@ -1393,7 +1407,7 @@ impl LockScreen {
             let ph_font = Font { family: &self.fonts.ui, size: text_px, weight: 400, tabular: false, tracking: 0.0 };
             let label = self.look.custom_prompt().unwrap_or_else(|| t("Enter password")).to_string();
             let (_, lh) = self.text.measure(&label, &ph_font);
-            self.text.draw_centered(pm, &label, &ph_font, field_c, by - lh / 2.0, p.on_surface_variant, 0.75 * alpha);
+            self.text.draw_centered(pm, &label, &ph_font, field_c, by - lh / 2.0, p.on_surface_variant, HINT_ALPHA * alpha);
         }
         // Laid out in device pixels from a fixed start edge (the right in
         // right-to-left languages), so typing never moves earlier symbols.
@@ -1878,6 +1892,39 @@ mod tests {
         );
         s.symbol_seed = TEST_SYMBOL_SEED;
         s
+    }
+
+    /// Meridian's dark text has no card behind it: over any wallpaper, a
+    /// black one or one that is dark on one side only, the ink of the hint
+    /// (the faintest line) keeps its contrast.
+    #[test]
+    fn meridian_text_reads_over_dark_wallpapers() {
+        let picture = |left: &str, right: &str| {
+            let mut pm = Pixmap::new(320, 180).unwrap();
+            pm.fill(paint::skia(Color::hex(left), 1.0));
+            pm.fill_rect(tiny_skia::Rect::from_xywh(160.0, 0.0, 160.0, 180.0).unwrap(), &paint::solid(Color::hex(right), 1.0), tiny_skia::Transform::identity(), None);
+            pm
+        };
+        for (left, right) in [("#000000", "#000000"), ("#ffe8d0", "#241433"), ("#7a3b52", "#101820"), ("#f6f2ea", "#f6f2ea")] {
+            let mut s = screen(false);
+            let mut look = look::LockLook::default();
+            look.cfg.design = mandara_config::desktop::LockDesign::Meridian;
+            s.set_look(look, None);
+            s.wallpaper = Some(picture(left, right));
+            let hint = s.palette.on_surface_variant;
+            let ink = hint.to_srgba();
+            let pm = s.background(640, 360).clone();
+            for (x, y) in [(60, 215), (320, 215), (600, 215), (320, 20), (320, 345)] {
+                let c = pm.pixel(x, y).unwrap();
+                // The hint is drawn see-through; blend it in sRGB as painted.
+                let mix = |ink: f32, under: u8| ink * HINT_ALPHA + f32::from(under) / 255.0 * (1.0 - HINT_ALPHA);
+                let ground = Color::from_rgba8(c.red(), c.green(), c.blue(), 255);
+                let to8 = |v: f32| (v * 255.0).round() as u8;
+                let text = Color::from_rgba8(to8(mix(ink.red, c.red())), to8(mix(ink.green, c.green())), to8(mix(ink.blue, c.blue())), 255);
+                let contrast = text.contrast_ratio(ground);
+                assert!(contrast >= 4.5, "{left} to {right} at {x},{y}: {contrast:.2}");
+            }
+        }
     }
 
     /// Pins what the wall clock would change between two frames: a fixed

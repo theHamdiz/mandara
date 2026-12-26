@@ -53,6 +53,10 @@ const PASTEL_C: f32 = 0.07;
 /// Hue of the paper's faint warmth, degrees.
 const PAPER_HUE: f32 = 85.0;
 
+/// Moonlight over a bright backdrop.
+const MOONLIGHT_L: f32 = 0.95;
+const MOONLIGHT_C: f32 = 0.055;
+
 /// The resolved colours of one widget.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Inks {
@@ -90,6 +94,8 @@ impl Inks {
                 Color::oklch(PASTEL_L, PASTEL_C, self.accent.hue() + f32::from(turn))
             }
             InkRole::Rgb(v) => rgb(v),
+            InkRole::Moonlight if self.light == Some(false) => Color::oklch(MOONLIGHT_L, MOONLIGHT_C, PAPER_HUE),
+            InkRole::Moonlight => self.fg,
             InkRole::Tinted(v) => self.light.map_or(self.accent, |light| crate::desktop::tinted_ink(rgb(v), light)),
         }
     }
@@ -581,6 +587,17 @@ mod tests {
             let resolved = fonts.for_look(Some(&look));
             for role in [FontRole::Mono,FontRole::Widgets,FontRole::Ui,FontRole::Display,FontRole::Custom] { assert_eq!(family(&resolved,role),expected); }
         }
+    }
+
+    #[test]
+    fn the_moons_lit_part_is_the_lighter_one_over_any_backdrop() {
+        let palette = mandara_theme::catalog::builtin()[0].palette(true);
+        for backdrop in [Color::oklch(0.05, 0.0, 0.0), Color::oklch(0.97, 0.0, 0.0)] {
+            let inks = inks(&Look::default(), &crate::desktop::ink_for(Some(backdrop), palette.primary), palette.on_surface, palette.surface_base);
+            assert!(inks.of(InkRole::Moonlight).lightness() > 0.8);
+        }
+        let night = Color::oklch(0.2, 0.0, 0.0);
+        assert_eq!(Inks::flat(night, night).of(InkRole::Moonlight), night);
     }
 
     #[test]

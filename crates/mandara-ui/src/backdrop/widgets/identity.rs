@@ -32,6 +32,8 @@ const LIST_TEXT: f32 = 17.0;
 const LIST_W: f32 = 240.0;
 const TOGGLE: f32 = 64.0;
 const TOGGLE_ICON: f32 = 0.42;
+/// How much wider than usual a toggle may get for its name.
+const TOGGLE_CELL_MOST: f32 = 1.8;
 const TRACK_ALPHA: f32 = 0.16;
 const OFF_ALPHA: f32 = 0.14;
 const SWATCH: f32 = 56.0;
@@ -218,7 +220,10 @@ pub fn toggles(w: &TogglesWidget, states: &[(String, bool)], l: &Lingo, k: f32, 
     let t = px(TOGGLE);
     let ls = style(w.look.font, px(TILE_LABEL), face::MEDIUM);
     let label_h = if w.labels { m.measure("Ag", &ls).1 + px(LINE_GAP) } else { 0.0 };
-    let cell = t + px(TILE_GAP) * 1.6;
+    // Room for the longest name ("Do not disturb"), within reason.
+    let narrow = t + px(TILE_GAP) * 1.6;
+    let widest = if w.labels { states.iter().map(|(id, on)| m.measure(&l.word(toggle_face(id, *on).0), &ls).0).fold(0.0, f32::max) } else { 0.0 };
+    let cell = (widest + px(TILE_GAP)).clamp(narrow, narrow * TOGGLE_CELL_MOST);
     let mut marks = Vec::new();
     let mut hits = Vec::new();
     for (i, (id, on)) in states.iter().enumerate() {

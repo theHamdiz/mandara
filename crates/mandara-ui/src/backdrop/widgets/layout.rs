@@ -57,6 +57,9 @@ pub enum InkRole {
     /// A light pastel of the accent, its hue turned by this many degrees
     /// (sticky notes, tabs, tiles); ink on it is [`InkRole::OnPaper`].
     Pastel(u16),
+    /// The lit part of the moon: the ink where that is light, a pale glow
+    /// where the ink is dark, so the moon never looks inside out.
+    Moonlight,
 }
 
 #[derive(Clone, Debug, PartialEq)]

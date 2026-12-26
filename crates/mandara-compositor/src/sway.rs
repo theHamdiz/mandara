@@ -404,9 +404,14 @@ impl SwayState {
     }
 }
 
+/// Whether the socket's name is one scroll gives (`scroll-ipc.<uid>.<pid>.sock`).
+pub(crate) fn names_scroll(socket: &std::path::Path) -> bool {
+    socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("scroll-ipc."))
+}
+
 #[derive(Clone)]
 pub struct SwayDriver {
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
     /// Sway, or scroll.
     kind: CompositorKind,
 }
@@ -422,10 +427,22 @@ impl SwayDriver {
         Self { socket: socket.into(), kind: CompositorKind::Sway }
     }
 
-    /// `$SCROLLSOCK`, the socket scroll exports under its own name.
+    /// `$SCROLLSOCK`, the socket scroll exports under its own name, or the
+    /// `$SWAYSOCK` it exports with the same path: a session's user services
+    /// may have been given only that one. One named by Sway belongs to the
+    /// Sway that scroll runs inside.
     pub fn scroll_from_env() -> Option<Self> {
-        let socket = PathBuf::from(std::env::var_os("SCROLLSOCK")?);
-        socket.exists().then_some(Self::scroll_with_socket(socket))
+        Self::scroll_from(|name| std::env::var_os(name))
+    }
+
+    pub(crate) fn scroll_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<Self> {
+        // scroll sets both to the same path. When they differ and Sway's names
+        // a scroll, that is the one the session is on ([`crate::detect_from`])
+        // and the other was left by an earlier one.
+        let socket = |name: &str| var(name).map(PathBuf::from).filter(|socket| socket.exists());
+        let named_by_sway = |socket: &PathBuf| socket.file_name().is_some_and(|name| name.to_string_lossy().starts_with("sway-ipc."));
+        let shared = socket("SWAYSOCK").filter(|socket| !named_by_sway(socket));
+        shared.or_else(|| socket("SCROLLSOCK")).map(Self::scroll_with_socket)
     }
 
     pub fn scroll_with_socket(socket: impl Into<PathBuf>) -> Self {

@@ -176,15 +176,18 @@ impl ExtWorkspaceDriver {
         self.kind == CompositorKind::Dwl
     }
 
-    /// Queues a request to dwl, refused at once where dwl is known not to
-    /// take any.
-    fn ask(&self, job: Job) -> Result<()> {
-        let live = self.shared.live();
-        if live.ready && !live.can_ask_dwl {
-            bail!("{}", mandara_i18n::t(dwl::NEEDS_PATCH));
-        }
-        drop(live);
-        self.submit(job).map(drop)
+    /// Queues a request for output `monitor` of dwl (the selected one when
+    /// empty). Whoever asks hears at once what dwl can't do: the thread
+    /// works it out again on the state it has by then, but can only log.
+    fn ask(&self, monitor: &str, ask: Ask) -> Result<()> {
+        self.query(|state| state.plan_dwl(monitor, ask).map(drop))??;
+        self.submit(Job::Ask { monitor: monitor.to_string(), ask }).map(drop)
+    }
+
+    /// The same for the tags of a window (the focused one for `None`).
+    fn retag(&self, client: Option<u64>, ask: Ask) -> Result<()> {
+        self.query(|state| state.plan_retag(client, ask).map(drop))??;
+        self.submit(Job::Retag { client, ask }).map(drop)
     }
 
     /// `f` over the published state. The call that starts the thread (the
@@ -272,7 +275,21 @@ fn serve(shared: &Shared, options: Options, jobs: &Receiver<Job>, wake: &std::io
     // A workspace asked for before it existed, to show once announced.
     let mut wanted = None;
     loop {
+        // dwl stopped answering: what else is waiting for it would only
+        // wait as long again.
+        let mut stalled = false;
         while let Ok(job) = jobs.try_recv() {
+            // A request to dwl is worked out from its answer to the one
+            // before, so two in a row add up.
+            if matches!(job, Job::Ask { .. } | Job::Retag { .. }) {
+                if !stalled && let Err(err) = session.roundtrip() {
+                    tracing::warn!("ext-workspace: {err:#}");
+                    stalled = true;
+                }
+                if stalled {
+                    continue;
+                }
+            }
             let result = match job {
                 Job::Activate { monitor, number } => session.state().plan_activate(&monitor, number).and_then(|r| {
                     wanted = matches!(r[0], Request::Create { .. }).then_some((monitor, number));
@@ -372,14 +389,14 @@ impl CompositorBackend for ExtWorkspaceDriver {
 
     fn select_primary(&self, monitor: &str, id: u32) -> Result<()> {
         if self.is_dwl() {
-            return self.ask(Job::Ask { monitor: monitor.to_string(), ask: Ask::View(id) });
+            return self.ask(monitor, Ask::View(id));
         }
         self.submit(Job::Activate { monitor: monitor.to_string(), number: id }).map(drop)
     }
 
     fn toggle_secondary(&self, monitor: &str, id: u32) -> Result<()> {
         if self.is_dwl() {
-            return self.ask(Job::Ask { monitor: monitor.to_string(), ask: Ask::ToggleView(id) });
+            return self.ask(monitor, Ask::ToggleView(id));
         }
         // No composite views: a workspace switch.
         self.select_primary(monitor, id)
@@ -387,7 +404,7 @@ impl CompositorBackend for ExtWorkspaceDriver {
 
     fn move_client_to(&self, client_id: Option<u64>, id: u32) -> Result<()> {
         if self.is_dwl() {
-            return self.ask(Job::Retag { client: client_id, ask: Ask::Move(id) });
+            return self.retag(client_id, Ask::Move(id));
         }
         // labwc's and Jay's window protocols can't move a window to a workspace;
         // COSMIC's manager can (version 4).
@@ -401,14 +418,14 @@ impl CompositorBackend for ExtWorkspaceDriver {
 
     fn toggle_client_tag(&self, client_id: Option<u64>, tag: u32) -> Result<()> {
         if self.is_dwl() {
-            return self.ask(Job::Retag { client: client_id, ask: Ask::ToggleTag(tag) });
+            return self.retag(client_id, Ask::ToggleTag(tag));
         }
         self.move_client_to(client_id, tag)
     }
 
     fn cycle_layout(&self, monitor: &str) -> Result<()> {
         if self.is_dwl() {
-            return self.ask(Job::Ask { monitor: monitor.to_string(), ask: Ask::NextLayout });
+            return self.ask(monitor, Ask::NextLayout);
         }
         bail!("{}", mandara_i18n::t("Not supported by this compositor"))
     }

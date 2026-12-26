@@ -37,21 +37,21 @@ changes; an empty collection starts no painter or weather service.
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="screenshots/greeter.webp" alt="Mandara Login in its Mandara design: a big clock, the avatar and a glass password field floating over glossy cyan, violet and pink ribbons, with the Mandara emblem above the keyboard pill" width="100%"/><br/><sub><b>Mandara Login</b>, the login manager: the <b>Mandara</b> design</sub></td>
-<td width="33%" valign="top"><img src="screenshots/greeter-midnight.webp" alt="Mandara Login in its Midnight card design: a quiet clock over one outlined card with the user, password and session, in midnight navy and citrine" width="100%"/><br/><sub>The <b>Midnight card</b> design</sub></td>
-<td width="33%" valign="top"><img src="screenshots/greeter-material-you.webp" alt="Mandara Login in its Material You design: a big stacked clock and a tonal card with the scalloped avatar, a filled password field, a round sign-in button and a session chip, in colours from the wallpaper" width="100%"/><br/><sub>The <b>Material You</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/greeter-light.webp"/><img src="screenshots/greeter.webp" alt="Mandara Login in its Mandara design: a big clock, the avatar and a glass password field floating over glossy coral, violet and gold ribbons, with the Mandara emblem above the keyboard pill" width="100%"/></picture><br/><sub><b>Mandara Login</b>, the login manager: the <b>Mandara</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/greeter-midnight-light.webp"/><img src="screenshots/greeter-midnight.webp" alt="Mandara Login in its Midnight card design: a quiet clock over one outlined card with the user, password and session, in midnight navy and citrine" width="100%"/></picture><br/><sub>The <b>Midnight card</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/greeter-material-you-light.webp"/><img src="screenshots/greeter-material-you.webp" alt="Mandara Login in its Material You design: a big stacked clock and a tonal card with the scalloped avatar, a filled password field, a round sign-in button and a session chip, in colours from the wallpaper" width="100%"/></picture><br/><sub>The <b>Material You</b> design</sub></td>
 </tr>
 <tr>
-<td width="33%" valign="top"><img src="screenshots/greeter-ghostline.webp" alt="Mandara Login in its Ghostline design: a bracketed wireframe sign-in panel on the left with live readouts and a terminal password line, and a thin stacked clock beside a ruler of the day on the right, on graphite" width="100%"/><br/><sub>The <b>Ghostline</b> design</sub></td>
-<td width="33%" valign="top"><img src="screenshots/greeter-chrome-halo.webp" alt="Mandara Login in its Chrome Halo design: a light clock inside a luminous ring of iridescent arcs on the left, and a double-bezel sign-in module with a pill button on the right, on deep ink" width="100%"/><br/><sub>The <b>Chrome Halo</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/greeter-ghostline-light.webp"/><img src="screenshots/greeter-ghostline.webp" alt="Mandara Login in its Ghostline design: a bracketed wireframe sign-in panel on the left with live readouts and a terminal password line, and a thin stacked clock beside a ruler of the day on the right, on graphite" width="100%"/></picture><br/><sub>The <b>Ghostline</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/greeter-chrome-halo-light.webp"/><img src="screenshots/greeter-chrome-halo.webp" alt="Mandara Login in its Chrome Halo design: a light clock inside a luminous ring of iridescent arcs on the left, and a double-bezel sign-in module with a pill button on the right, on deep ink" width="100%"/></picture><br/><sub>The <b>Chrome Halo</b> design</sub></td>
 <td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/greeter-meridian-light.webp"/><img src="screenshots/greeter-meridian.webp" alt="Mandara Login in its Meridian design: the name and the typed characters on one hairline across a calm field, over enormous faint numerals" width="100%"/></picture><br/><sub>The <b>Meridian</b> design, light or dark</sub></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/lock-screen.webp" alt="The lock screen in its Mandara design: the date, a big clock, the avatar and the glass password field over blurred coral, violet and gold ribbons" width="100%"/><br/><sub><b>Lock screen</b>: the <b>Mandara</b> design</sub></td>
-<td width="50%" valign="top"><img src="screenshots/lock-screen-material-you.webp" alt="The lock screen in its Material You design: the date, a big stacked clock, and a tonal card with the scalloped avatar, a filled password field and a round button over blurred blue and teal ribbons" width="100%"/><br/><sub>The <b>Material You</b> design</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/lock-screen-light.webp"/><img src="screenshots/lock-screen.webp" alt="The lock screen in its Mandara design: the date, a big clock, the avatar and the glass password field over blurred coral, violet and gold ribbons" width="100%"/></picture><br/><sub><b>Lock screen</b>: the <b>Mandara</b> design</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/lock-screen-material-you-light.webp"/><img src="screenshots/lock-screen-material-you.webp" alt="The lock screen in its Material You design: the date, a big stacked clock, and a tonal card with the scalloped avatar, a filled password field and a round button over blurred blue and teal ribbons" width="100%"/></picture><br/><sub>The <b>Material You</b> design</sub></td>
 </tr>
 </table>
 
@@ -143,7 +143,7 @@ changes; an empty collection starts no painter or weather service.
   (`lock.greeting`, supporting `{user}` for your display name).
 
 <p align="center">
-  <img src="screenshots/studio-login.webp" alt="Studio: the Login and Lock Screens page with a live preview of the Chrome Halo look, the Try it buttons and the six Looks: Mandara, Midnight card, Material You, Ghostline, Chrome Halo and Meridian" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-login-light.webp"/><img src="screenshots/studio-login.webp" alt="Studio: the Login and Lock Screens page with a live preview of the login screen, the Try it buttons and the first of the six Looks: Mandara, Midnight card and Material You" width="100%"/></picture>
   <br/>
   <sub>Studio → Login & Lock Screens → Login: the designer with a live preview.</sub>
 </p>
@@ -164,11 +164,11 @@ that in the clock settings; Meridian uses a name and password line without an av
 
 <table>
 <tr>
-<td width="50%"><img src="screenshots/lock-midnight-card.webp" alt="Midnight card lock screen: a quiet clock above an outlined navy card" width="100%"/><br/><sub>Midnight card</sub></td>
-<td width="50%"><img src="screenshots/lock-ghostline.webp" alt="Ghostline lock screen: a wireframe card on the left and cyan ruler clock on the right" width="100%"/><br/><sub>Ghostline</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/lock-midnight-card-light.webp"/><img src="screenshots/lock-midnight-card.webp" alt="Midnight card lock screen: a quiet clock above an outlined navy card" width="100%"/></picture><br/><sub>Midnight card</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/lock-ghostline-light.webp"/><img src="screenshots/lock-ghostline.webp" alt="Ghostline lock screen: a wireframe card on the left and cyan ruler clock on the right" width="100%"/></picture><br/><sub>Ghostline</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="screenshots/lock-chrome-halo.webp" alt="Chrome Halo lock screen: a luminous clock ring and a bezel card" width="100%"/><br/><sub>Chrome Halo</sub></td>
-<td width="50%"><img src="screenshots/lock-meridian.webp" alt="Meridian lock screen: name and password on one hairline across a warm light background" width="100%"/><br/><sub>Meridian</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/lock-chrome-halo-light.webp"/><img src="screenshots/lock-chrome-halo.webp" alt="Chrome Halo lock screen: a luminous clock ring and a bezel card" width="100%"/></picture><br/><sub>Chrome Halo</sub></td>
+<td width="50%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/lock-meridian-light.webp"/><img src="screenshots/lock-meridian.webp" alt="Meridian lock screen: name and password on one hairline over a blurred sunset sea" width="100%"/></picture><br/><sub>Meridian</sub></td>
 </tr>
 </table>

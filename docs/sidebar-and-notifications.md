@@ -42,8 +42,8 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/notification-toasts.webp" alt="Notification cards" width="100%"/><br/><sub><b>Notification cards</b> with actions</sub></td>
-<td width="50%" valign="top"><img src="screenshots/notifications.png" alt="Notification center" width="100%"/><br/><sub><b>Notification center</b></sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/notification-toasts-light.webp"/><img src="screenshots/notification-toasts.webp" alt="Notification cards" width="100%"/></picture><br/><sub><b>Notification cards</b> with actions</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/notifications-light.png"/><img src="screenshots/notifications.png" alt="Notification center" width="100%"/></picture><br/><sub><b>Notification center</b></sub></td>
 </tr>
 </table>
 

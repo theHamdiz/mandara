@@ -8,6 +8,9 @@
 #   sandbox shell restart   (the shell loads the wallpaper, which didn't exist yet when it started)
 #   sandbox msg theme wallpaper vibrant
 # then `sandbox audio play`, `sandbox msg notifications clear` and `sandbox shot`.
+# Each picture is a dark and light pair: make the wallpaper again with
+# `--light` (`--dark` for the dark one; the second is saved as `…-2.png`), then
+# `sandbox msg wallpaper set FILE` and `sandbox msg theme mode light`.
 
 [appearance]
 icon_theme = "Papirus-Dark"

@@ -299,6 +299,16 @@ impl StudioView {
             .into_any_element()
     }
 
+    /// Selects the tab `id` in the editor; an unknown one (deleted since)
+    /// keeps the selection.
+    pub fn edit_sidebar_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(at) = mandara_ui::state::config(cx).read(cx).snapshot().sidebar.tabs.iter().position(|tab| tab.id == id) else { return };
+        self.sidebar_tabs.selected = at;
+        self.sidebar_tabs.icons_open = false;
+        self.sidebar_tabs.confirm_delete = None;
+        cx.notify();
+    }
+
     /// Studio → Bars → Sidebars, the Sidebar panel section.
     pub(super) fn sidebar_tabs_editor(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tabs = &cfg.sidebar.tabs;

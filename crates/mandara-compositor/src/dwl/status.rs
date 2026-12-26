@@ -22,13 +22,18 @@
 //! breaks and imitate a status line. A line that doesn't parse is skipped,
 //! and an output's block counts only with its closing `layout` line: dwl's
 //! own lines always come after the title, so they have the last word.
+//!
+//! A title can also invent outputs. When too many names pile up the newest
+//! one goes, so the outputs known before keep their place.
+//! Mandara's own [`Status::seen`] line passes on the highest tag seen, which
+//! dwl never says.
 
 use std::collections::BTreeMap;
 
 use super::{MAX_TAGS, Output, Tag, View};
 
 /// Outputs remembered: far past any real desk, so invented names can't pile
-/// up.
+/// up. One more takes the place of the one added last.
 const MAX_OUTPUTS: usize = 32;
 /// The longest title or symbol kept, in bytes.
 const MAX_TEXT: usize = 4096;
@@ -61,8 +66,37 @@ fn flag(text: &str) -> Option<bool> {
     }
 }
 
+/// A name and fact dwl never writes, for [`Status::seen`].
+const SEEN: (&str, &str) = ("mandara", "seen-tags");
+
+/// As much of a title or symbol as is kept.
+pub fn kept(value: &str) -> &str {
+    &value[..value.floor_char_boundary(MAX_TEXT)]
+}
+
 fn text(value: &str) -> String {
-    value[..value.floor_char_boundary(MAX_TEXT)].to_string()
+    kept(value).to_string()
+}
+
+/// The lines dwl writes for `o`; its `tags` and closing `layout` only when
+/// asked for.
+fn write(output: &str, o: &Output, tags: bool, layout: bool) -> String {
+    let mask = |of: fn(&Tag) -> bool| o.tags.iter().enumerate().filter(|(_, t)| of(t)).fold(0u32, |mask, (i, _)| mask | 1 << i);
+    let mut lines = format!(
+        "{output} title {}\n{output} appid {}\n{output} fullscreen {}\n{output} floating {}\n{output} selmon {}\n",
+        o.title,
+        o.app_id,
+        u8::from(o.fullscreen),
+        u8::from(o.floating),
+        u8::from(o.selected),
+    );
+    if tags {
+        lines += &format!("{output} tags {} {} {} {}\n", mask(|t| t.occupied), mask(|t| t.active), mask(|t| t.focused), mask(|t| t.urgent));
+    }
+    if layout {
+        lines += &format!("{output} layout {}\n", o.symbol);
+    }
+    lines
 }
 
 #[derive(Default)]
@@ -71,6 +105,8 @@ struct Block {
     /// A `tags` line arrived since the last `layout`.
     tags: bool,
     current: Option<Output>,
+    /// Its place in the order the outputs were first named in.
+    added: u64,
 }
 
 /// Folds status lines into each output's state.
@@ -79,6 +115,10 @@ pub struct Status {
     blocks: BTreeMap<String, Block>,
     /// The highest tag seen in use.
     tags: usize,
+    /// Outputs added so far.
+    added: u64,
+    /// An output was forgotten since [`Self::take_forgot`].
+    forgot: bool,
 }
 
 impl Status {
@@ -87,14 +127,21 @@ impl Status {
         let (name, rest) = line.split_once(' ')?;
         // An empty value may arrive without the space before it.
         let (fact, value) = rest.split_once(' ').unwrap_or((rest, ""));
+        if (name, fact) == SEEN {
+            self.tags = self.tags.max(value.parse().ok().filter(|tags| *tags <= MAX_TAGS as usize)?);
+            return None;
+        }
         if name.is_empty() || !matches!(fact, "title" | "appid" | "fullscreen" | "floating" | "selmon" | "tags" | "layout") {
             return None;
         }
         if !self.blocks.contains_key(name) {
             if self.blocks.len() >= MAX_OUTPUTS {
-                return None;
+                let newest = self.blocks.iter().max_by_key(|(_, block)| block.added).map(|(name, _)| name.clone())?;
+                self.blocks.remove(&newest);
+                self.forgot = true;
             }
-            self.blocks.insert(name.to_string(), Block::default());
+            self.added += 1;
+            self.blocks.insert(name.to_string(), Block { added: self.added, ..Block::default() });
         }
         let block = self.blocks.get_mut(name)?;
         let o = &mut block.pending;
@@ -124,6 +171,40 @@ impl Status {
         None
     }
 
+    /// The highest tag seen in use.
+    pub fn highest_tag(&self) -> usize {
+        self.tags
+    }
+
+    /// Whether any output's state is known.
+    pub fn knows_any(&self) -> bool {
+        self.outputs().next().is_some()
+    }
+
+    /// Whether an output was forgotten since the last call.
+    pub fn take_forgot(&mut self) -> bool {
+        std::mem::take(&mut self.forgot)
+    }
+
+    /// A line that tells another [`Status`] the highest tag seen, which the
+    /// outputs' current masks may no longer show.
+    pub fn seen(&self) -> String {
+        format!("{} {} {}\n", SEEN.0, SEEN.1, self.tags)
+    }
+
+    /// Every output's state, as lines.
+    pub fn all(&self) -> String {
+        std::iter::once(self.seen()).chain(self.in_order().into_iter().filter_map(|(output, _)| self.block(output))).collect()
+    }
+
+    /// The outputs in the order they were added, so another [`Status`] told
+    /// of them forgets the same one next.
+    fn in_order(&self) -> Vec<(&String, &Block)> {
+        let mut blocks: Vec<_> = self.blocks.iter().collect();
+        blocks.sort_unstable_by_key(|(_, block)| block.added);
+        blocks
+    }
+
     /// The names of the outputs known.
     pub fn outputs(&self) -> impl Iterator<Item = &str> {
         self.blocks.iter().filter(|(_, b)| b.current.is_some()).map(|(name, _)| name.as_str())
@@ -131,21 +212,22 @@ impl Status {
 
     /// `output`'s state as dwl would write it.
     pub fn block(&self, output: &str) -> Option<String> {
-        let o = self.blocks.get(output)?.current.as_ref()?;
-        let mask = |of: fn(&Tag) -> bool| o.tags.iter().enumerate().filter(|(_, t)| of(t)).fold(0u32, |mask, (i, _)| mask | 1 << i);
-        Some(format!(
-            "{output} title {}\n{output} appid {}\n{output} fullscreen {}\n{output} floating {}\n{output} selmon {}\n{output} tags {} {} {} {}\n{output} layout {}\n",
-            o.title,
-            o.app_id,
-            u8::from(o.fullscreen),
-            u8::from(o.floating),
-            u8::from(o.selected),
-            mask(|t| t.occupied),
-            mask(|t| t.active),
-            mask(|t| t.focused),
-            mask(|t| t.urgent),
-            o.symbol,
-        ))
+        self.blocks.get(output)?.current.as_ref().map(|o| write(output, o, true, true))
+    }
+
+    /// Everything read so far, as lines that bring another [`Status`] to the
+    /// same point: also the blocks still missing their last line.
+    pub fn lines(&self) -> String {
+        let begun = |block: &Block| block.tags || block.current.as_ref() != Some(&block.pending);
+        let blocks = self
+            .in_order()
+            .into_iter()
+            .flat_map(|(name, block)| {
+                let whole = block.current.as_ref().map(|o| write(name, o, true, true));
+                let rest = begun(block).then(|| write(name, &block.pending, block.tags, false));
+                whole.into_iter().chain(rest)
+            });
+        std::iter::once(self.seen()).chain(blocks).collect()
     }
 
     /// The outputs that exist (`known`), as the bar sees them.

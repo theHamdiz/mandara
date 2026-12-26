@@ -6,14 +6,67 @@ About → What's new shows it too.
 
 ## Unreleased
 
-scroll and dwl are supported, which makes fifteen compositors, and the guides are
-now a searchable wiki too.
+Sliders move with your music from the start, without touching how it sounds,
+your sidebar's tabs get new icons and an Edit action, and panels can have flat
+colours or a softer or stronger glass blur.
 
 ### New
 
-- **A wiki.** The guides are now also on
-  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
-  pages, grouped by what you want to do and searchable.
+- **Sliders are visualizers in new installs.** The player's track slider and the
+  output's volume draw the music along their own track. Your saved settings stay
+  as they are: turn it on or off in Studio → Themes → Components → *Sliders as
+  visualizers*.
+- **Books, a game controller and a ship** join the icons for your sidebar's
+  tabs. Right-click a tab and choose *Change icon*.
+- **Edit a sidebar tab from the sidebar.** Right-click it and choose *Edit*: Studio
+  opens on that tab, with its name, icon and cards.
+- **Flat colours.** Prefer plain fills to gradients? Turn on Studio → Themes →
+  Components → *Flat colors*. Fades between pictures and text stay. Thanks to
+  @rmia46.
+- **Your own glass blur.** In Studio → Bars → *Drop-down panels*, the glass main
+  menu and side bars can blur the wallpaper behind them as softly or as strongly
+  as you like. Thanks to @rmia46.
+
+### Fixed
+
+- **Music sounds clean while a visualizer is on.** To draw the sound, Mandara
+  asked for it in very short pieces, and the sound server then made your
+  player and its effects work in steps just as short, which can crackle on a
+  busy computer. It now listens at the player's own pace, and lets the output rest
+  when nothing plays.
+- **Visualizers keep moving when the song changes.** With Easy Effects marked
+  as muted, which silences nothing, Mandara believed that nothing was playing,
+  and sliders stopped for good if the next song took a few seconds to load.
+- Over a bright wallpaper, the moon on your desktop shows its lit side in light
+  again, not in the dark colour of the text.
+- **The login screen's light colours are easier to read.** The line under the
+  password, which also tells you about a wrong password, was dark on dark, and
+  the Midnight card's person icon was white on white.
+- **The Meridian lock screen stays readable over a dark wallpaper.** Its dark
+  text, the password hint above all, sank into the picture.
+- The Clock panel's agenda shows whole dates, no longer "Mon 28 D…".
+- In Arabic, Persian and Urdu, a sidebar tab's *Move left* and *Move right* now
+  move it the way they say.
+- **Corniche Dusk's system monitor no longer runs into the music card** on a
+  computer with two graphics cards.
+- **Clipboard history no longer takes the place of something you just copied.**
+  With *Keep from closed apps* on, a copy made while Mandara was putting the last
+  one back could be lost. Thanks to @mqrkin.
+- **Studio's Bars page is smoother**, as it no longer copies all settings for
+  every row it draws. Thanks to @rmia46.
+- **Panels open without trembling.** Their content moves with the panel's bounce,
+  the glass behind them sits on whole pixels, and springs come to rest once
+  their swing can't be seen. Thanks to @rmia46.
+- **The foot terminal follows light and dark** with the colour sections that
+  foot 1.26 and later read. Thanks to @rmia46.
+
+## 0.65.0 — 2026-12-26
+
+scroll and dwl are supported, which makes fifteen compositors, and every count
+in the guides is right again.
+
+### New
+
 - **scroll is supported.** You get everything you have on Sway, plus a pill
   that says whether new windows open side by side or one above another, the
   overview of all your workspaces, and rounded corners and shadows from Studio.
@@ -25,27 +78,48 @@ now a searchable wiki too.
   layouts from the bar needs dwl's `ipc` patch, and Mandara says so where it
   matters. Tested with dwl 0.9 in test sessions, not yet on real hardware.
 
-### Improved
-
-- **Mandara is lighter.** Starting up, changing the wallpaper, copying large
-  pictures and taking screenshots all need much less memory, and the wallpaper
-  picker needs a little less.
-- **Your wallpaper is there sooner** when Mandara starts, changing it to a
-  large photo takes less time, and the picker's previews are ready earlier.
-- **Video wallpapers are easier on your computer.** They use about half the
-  memory and much less of the processor while they play, and start a little
-  sooner.
-- **Hadith, Qur'an and Jannah rest when you close them**, and are ready again
-  when you open them. Today's hadith shows without loading whole books.
-- **The lock screen uses less memory.**
-
 ### Fixed
 
 - Tags and workspaces with windows stand out from empty ones in the bar
   when app icons are off, and on River, which doesn't say which windows are on a
   tag.
+- Studio's previews show the desktop clock in the colour it really has on
+  your wallpaper, and "Use the preset's items" on the Bars page is a normal
+  button instead of a bar across the page.
 - **The numbers are right again.** The wallpaper generator says it has thirteen
   styles, and the guides count the Looks and language packs correctly.
+- Studio → Keyboard Shortcuts lists Sway shortcuts from a file included in a
+  mode under that mode, and also the ones whose command is a variable.
+
+## 0.64.1 — 2026-12-26
+
+Sliders that move with your music are smooth, take less work and can be tuned,
+and the guides are now a searchable wiki too.
+
+### New
+
+- **Tune your moving sliders.** Studio → Themes → Components → Sliders has
+  three new settings for sliders that are the visualizer: how often they are
+  drawn (every screen refresh, 60 or 30 times a second), how far quiet music
+  moves them, and how gently they fall back. The preview there follows all
+  three.
+- **A wiki.** The guides are now also on
+  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
+  pages, grouped by what you want to do and searchable.
+
+### Fixed
+
+- **Moving sliders no longer stutter.** They followed the sound only as often
+  as it arrived, which is about 23 times a second behind an equalizer or on
+  a Bluetooth headset, and stood still in between. Their levels now move with
+  every frame. In the sidebar they were drawn at half the rate; there they are
+  as smooth as in the panels.
+- **Moving sliders no longer slow their panel down.** Each frame used to lay
+  out and draw the whole panel or sidebar. Now only the slider itself is
+  painted again.
+- **Visualizer settings say when a slider has taken over.** The media panel's
+  own visualizer and the radio's level meter step aside for a slider that is
+  the visualizer, and their settings now tell you so.
 
 ## 0.64.0 — 2026-12-25
 

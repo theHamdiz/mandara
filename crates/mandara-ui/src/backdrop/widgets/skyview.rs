@@ -129,7 +129,7 @@ fn sun_arc(w: &SkyWidget, (lat, lon): (f64, f64), now: &DateTime<Local>, l: &Lin
         marks.push(Mark::new(MarkKind::Disc { c: body, r: r * GLOW }, InkRole::Accent).dim(GLOW_ALPHA));
         marks.push(Mark::new(MarkKind::Disc { c: body, r }, InkRole::Accent));
     } else {
-        marks.extend(moon(body, r, sky::moon_phase(t.timestamp()), InkRole::Fg));
+        marks.extend(moon(body, r, sky::moon_phase(t.timestamp()), InkRole::Moonlight));
     }
     if w.labels {
         let ls = style(w.look.font, px(LABEL), face::MEDIUM);
@@ -166,14 +166,14 @@ fn moon_view(w: &SkyWidget, now: &DateTime<Local>, l: &Lingo, size: f32, k: f32,
     let phase = sky::moon_phase(now.timestamp());
     let r = size / 2.0;
     let c = (r, r);
-    let mut marks = moon(c, r, phase, InkRole::Fg);
+    let mut marks = moon(c, r, phase, InkRole::Moonlight);
     if w.shaded {
         // Earthshine on the dark side, and a soft terminator.
         marks[0].opacity = MOON_EARTHSHINE;
         for i in 1..=TERMINATOR_STEPS {
             for side in [-1.0, 1.0] {
                 let p = (phase + side * TERMINATOR_SPREAD * i as f32).rem_euclid(1.0);
-                if let Some(lit) = moon(c, r, p, InkRole::Fg).into_iter().nth(1) {
+                if let Some(lit) = moon(c, r, p, InkRole::Moonlight).into_iter().nth(1) {
                     marks.push(lit.dim(TERMINATOR_ALPHA / i as f32));
                 }
             }

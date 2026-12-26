@@ -6,8 +6,12 @@ The wallpaper picker and engine, and Mandara's own wallpaper generator.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/wallpaper-picker-slices.webp" alt="Wallpaper picker: slanted slices" width="100%"/><br/><sub><b>Picker</b>: slanted slices</sub></td>
-<td width="50%" valign="top"><img src="screenshots/wallpaper-picker-carousel.webp" alt="Wallpaper picker: carousel" width="100%"/><br/><sub><b>Picker</b>: carousel</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallpaper-picker-slices-light.webp"/><img src="screenshots/wallpaper-picker-slices.webp" alt="The wallpaper picker as slices: slanted strips of wallpapers around one large slanted preview" width="100%"/></picture><br/><sub><b>Slices</b>: slanted strips around a large preview</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallpaper-picker-carousel-light.webp"/><img src="screenshots/wallpaper-picker-carousel.webp" alt="The wallpaper picker as a carousel: floating cards with the chosen wallpaper large in the middle" width="100%"/></picture><br/><sub><b>Carousel</b>: floating cards, the chosen one large in the middle</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallpaper-picker-rays-light.webp"/><img src="screenshots/wallpaper-picker-rays.webp" alt="The wallpaper picker as rays: wallpapers in long wedges fanning out from a counter at the top centre" width="100%"/></picture><br/><sub><b>Rays</b>: wedges fanning out from the top, the chosen one pointing straight down</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallpaper-picker-arc-light.webp"/><img src="screenshots/wallpaper-picker-arc.webp" alt="The wallpaper picker as an arc: tilted cards along a curve under a large preview, over the wallpaper blurred" width="100%"/></picture><br/><sub><b>Arc</b>: tilted cards along a curve under a large preview</sub></td>
 </tr>
 </table>
 
@@ -39,8 +43,8 @@ The wallpaper picker and engine, and Mandara's own wallpaper generator.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/studio-wallpaper.webp" alt="Studio → Wallpaper: the wallpaper on the desktop shown large with its resolution, size, folder, colours and quick actions, above a grid of every wallpaper in the folder" width="100%"/><br/><sub><b>Studio</b>: your wallpaper and its folder</sub></td>
-<td width="50%" valign="top"><img src="screenshots/studio-slideshow.webp" alt="Studio → Wallpaper → Slideshow: on / off with the next change, previous and next, interval presets, order, and folds for the source, when to change, the transition and displays" width="100%"/><br/><sub><b>Studio</b>: the slideshow</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-wallpaper-light.webp"/><img src="screenshots/studio-wallpaper.webp" alt="Studio → Wallpaper: the wallpaper on the desktop shown large with its resolution, size, folder, colours and quick actions, above a grid of every wallpaper in the folder" width="100%"/></picture><br/><sub><b>Studio</b>: your wallpaper and its folder</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-slideshow-light.webp"/><img src="screenshots/studio-slideshow.webp" alt="Studio → Wallpaper → Slideshow: on / off with the next change, previous and next, interval presets, order, and folds for the source, when to change, the transition and displays" width="100%"/></picture><br/><sub><b>Studio</b>: the slideshow</sub></td>
 </tr>
 </table>
 
@@ -119,7 +123,7 @@ is on, one timer sleeps until the next change.
   and the date pill comes to the front whenever anything covers it.
 
 <p align="center">
-  <img src="screenshots/wallpaper-depth.webp" alt="The depth clock behind a mountain ridge: the lower digits tuck behind the ridge while the date and weather pill stays in front" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallpaper-depth-light.webp"/><img src="screenshots/wallpaper-depth.webp" alt="The depth clock behind a mountain ridge: the lower digits tuck behind the ridge while the date and weather pill stays in front" width="100%"/></picture>
   <br/>
   <sub>The depth clock: the ridge passes in front of the digits, the date stays readable.</sub>
 </p>
@@ -128,19 +132,19 @@ is on, one timer sleeps until the next change.
 
 <table>
 <tr>
-<td width="33%"><img src="screenshots/wallgen/corniche.webp" alt="Generated wallpaper: Corniche · Mandara Corniche" width="100%"/><br/><sub><b>Corniche · Mandara Corniche</b></sub></td>
-<td width="33%"><img src="screenshots/wallgen/dunes.webp" alt="Generated wallpaper: Dunes · Sunset" width="100%"/><br/><sub><b>Dunes · Sunset</b></sub></td>
-<td width="33%"><img src="screenshots/wallgen/liquid.webp" alt="Generated wallpaper: Liquid · Montaza Twilight" width="100%"/><br/><sub><b>Liquid · Montaza Twilight</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/corniche-light.webp"/><img src="screenshots/wallgen/corniche.webp" alt="Generated wallpaper: Corniche · Mandara Corniche" width="100%"/></picture><br/><sub><b>Corniche · Mandara Corniche</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/dunes-light.webp"/><img src="screenshots/wallgen/dunes.webp" alt="Generated wallpaper: Dunes · Sunset" width="100%"/></picture><br/><sub><b>Dunes · Sunset</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/liquid-light.webp"/><img src="screenshots/wallgen/liquid.webp" alt="Generated wallpaper: Liquid · Montaza Twilight" width="100%"/></picture><br/><sub><b>Liquid · Montaza Twilight</b></sub></td>
 </tr>
 <tr>
-<td width="33%"><img src="screenshots/wallgen/aurora.webp" alt="Generated wallpaper: Aurora · Mandara Corniche" width="100%"/><br/><sub><b>Aurora · Mandara Corniche</b></sub></td>
-<td width="33%"><img src="screenshots/wallgen/glass.webp" alt="Generated wallpaper: Glass · Rosé Pine" width="100%"/><br/><sub><b>Glass · Rosé Pine</b></sub></td>
-<td width="33%"><img src="screenshots/wallgen/waves.webp" alt="Generated wallpaper: Waves · Sunset" width="100%"/><br/><sub><b>Waves · Sunset</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/aurora-light.webp"/><img src="screenshots/wallgen/aurora.webp" alt="Generated wallpaper: Aurora · Mandara Corniche" width="100%"/></picture><br/><sub><b>Aurora · Mandara Corniche</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/glass-light.webp"/><img src="screenshots/wallgen/glass.webp" alt="Generated wallpaper: Glass · Rosé Pine" width="100%"/></picture><br/><sub><b>Glass · Rosé Pine</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/waves-light.webp"/><img src="screenshots/wallgen/waves.webp" alt="Generated wallpaper: Waves · Sunset" width="100%"/></picture><br/><sub><b>Waves · Sunset</b></sub></td>
 </tr>
 <tr>
-<td width="33%"><img src="screenshots/wallgen/landscape.webp" alt="Generated wallpaper: Landscape · Kanagawa" width="100%"/><br/><sub><b>Landscape · Kanagawa</b></sub></td>
-<td width="33%"><img src="screenshots/wallgen/contours.webp" alt="Generated wallpaper: Contours · Mandara Obsidian" width="100%"/><br/><sub><b>Contours · Mandara Obsidian</b></sub></td>
-<td width="33%"><img src="screenshots/wallgen/bokeh.webp" alt="Generated wallpaper: Bokeh · Montaza Twilight" width="100%"/><br/><sub><b>Bokeh · Montaza Twilight</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/landscape-light.webp"/><img src="screenshots/wallgen/landscape.webp" alt="Generated wallpaper: Landscape · Kanagawa" width="100%"/></picture><br/><sub><b>Landscape · Kanagawa</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/contours-light.webp"/><img src="screenshots/wallgen/contours.webp" alt="Generated wallpaper: Contours · Mandara Obsidian" width="100%"/></picture><br/><sub><b>Contours · Mandara Obsidian</b></sub></td>
+<td width="33%"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen/bokeh-light.webp"/><img src="screenshots/wallgen/bokeh.webp" alt="Generated wallpaper: Bokeh · Montaza Twilight" width="100%"/></picture><br/><sub><b>Bokeh · Montaza Twilight</b></sub></td>
 </tr>
 </table>
 
@@ -175,7 +179,7 @@ program beside `mandara` that is always the same version: install it in
 
 <table>
 <tr>
-<td width="58%" valign="top"><img src="screenshots/studio-wallgen.webp" alt="Studio → Wallpaper → Generator: a live preview, variations, video loop, size, format with expected file sizes and the Generate button" width="100%"/><br/><sub><b>Studio</b>: preview, variations, size and format</sub></td>
-<td width="42%" valign="top"><img src="screenshots/wallgen-picker.webp" alt="The wallpaper picker with Generate and Remix in its toolbar and a generated wallpaper in focus" width="100%"/><br/><sub><b>Picker</b>: Generate and Remix</sub></td>
+<td width="58%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-wallgen-light.webp"/><img src="screenshots/studio-wallgen.webp" alt="Studio → Wallpaper → Generator: a live preview, variations, video loop, size, format with expected file sizes and the Generate button" width="100%"/></picture><br/><sub><b>Studio</b>: preview, variations, size and format</sub></td>
+<td width="42%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/wallgen-picker-light.webp"/><img src="screenshots/wallgen-picker.webp" alt="The wallpaper picker with Generate and Remix in its toolbar and a generated wallpaper in focus" width="100%"/></picture><br/><sub><b>Picker</b>: Generate and Remix</sub></td>
 </tr>
 </table>

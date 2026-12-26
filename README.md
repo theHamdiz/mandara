@@ -48,7 +48,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/hero.webp" alt="Mandara Shell desktop over violet mountain ridges at sunset: the bar with the song playing, a greeting clock that wishes you a good afternoon with the day, date and time, a to-do list taped on torn paper, two sticky notes (Weekend plans and Ideas), a month calendar, the agenda of upcoming events and the dock" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/hero-light.webp"/><img src="docs/screenshots/hero.webp" alt="Mandara Shell desktop over violet mountain ridges at sunset: the bar with the song playing, a greeting clock that wishes you a good evening with the day, date and time, a to-do list taped on torn paper, two sticky notes (Weekend plans and Ideas), a month calendar, the agenda of upcoming events and the dock" width="100%"/></picture>
 </p>
 
 <p align="center">
@@ -86,9 +86,9 @@ and tick off tasks where they sit.
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/setup-music.webp" alt="A music desktop: floating glass-pill bar, a turning vinyl record with the album art and controls, a pocket player, a dot-matrix clock and a flowing wave visualizer over glossy ribbons in sunset colours" width="100%"/><br/><sub><b>Music corner</b>: glass pills, a turning record, a pocket player and a live wave visualizer.</sub></td>
-<td width="33%" valign="top"><img src="docs/screenshots/setup-night.webp" alt="A night desktop: the notch bar, an analog clock on a scalloped cookie dial, tonight's moon, the sun's arc with the time to sunrise and a dotted weather disc under the northern lights" width="100%"/><br/><sub><b>Night sky</b>: the notch bar, a cookie-dial clock, the moon, the sun's arc and the weather.</sub></td>
-<td width="33%" valign="top"><img src="docs/screenshots/setup-daylight.webp" alt="A light desktop: the island bar, a quote from Ferdowsi's Shahnameh, a to-do list on a soft card, the focus timer and the month calendar over a pastel mesh of rose and lilac, in light mode" width="100%"/><br/><sub><b>Daylight</b>: light mode, the island bar, a quote, your to-dos, the focus timer and the month.</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/setup-music-light.webp"/><img src="docs/screenshots/setup-music.webp" alt="A music desktop: floating glass-pill bar, a turning vinyl record with the album art and controls, a pocket player, a dot-matrix clock and a flowing wave visualizer over glossy ribbons in sunset colours" width="100%"/></picture><br/><sub><b>Music corner</b>: glass pills, a turning record, a pocket player and a live wave visualizer.</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/setup-night-light.webp"/><img src="docs/screenshots/setup-night.webp" alt="A night desktop: the notch bar, an analog clock on a scalloped cookie dial, tonight's moon, the sun's arc with the time to sunrise and a dotted weather disc under the northern lights" width="100%"/></picture><br/><sub><b>Night sky</b>: the notch bar, a cookie-dial clock, the moon, the sun's arc and the weather.</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/setup-daylight-light.webp"/><img src="docs/screenshots/setup-daylight.webp" alt="A calm desktop: the island bar, a quote from one of Chekhov's letters, a to-do list on a soft card, the focus timer and the month calendar over soft, blurred colours" width="100%"/></picture><br/><sub><b>Daylight</b>: light mode, the island bar, a quote, your to-dos, the focus timer and the month.</sub></td>
 </tr>
 </table>
 
@@ -152,12 +152,12 @@ and tick off tasks where they sit.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/media.png" alt="Media island" width="100%"/><br/><sub><b>Media</b>: colours from the album art, a live spectrum and synced lyrics.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/audio.png" alt="Sound panel with per-app volume" width="100%"/><br/><sub><b>Sound</b>: choose speakers and microphones, then adjust each app’s volume.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/media-light.png"/><img src="docs/screenshots/media.png" alt="Media island" width="100%"/></picture><br/><sub><b>Media</b>: colours from the album art, a track slider that moves with the music, and synced lyrics.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/audio-light.png"/><img src="docs/screenshots/audio.png" alt="Sound panel with per-app volume" width="100%"/></picture><br/><sub><b>Sound</b>: a volume slider that is its own visualizer, microphones and every app’s volume.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/weather.png" alt="Weather" width="100%"/><br/><sub><b>Weather</b>: an animated sky, hourly and five-day forecasts.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/notifications.png" alt="The notification center: notifications grouped by app (Mail with Reply and Archive actions, Corniche Radio, Calendar), do not disturb and clear" width="100%"/><br/><sub><b>Notifications</b>: grouped by app, with do not disturb.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/weather-light.png"/><img src="docs/screenshots/weather.png" alt="Weather" width="100%"/></picture><br/><sub><b>Weather</b>: an animated sky, hourly and five-day forecasts.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/notifications-light.png"/><img src="docs/screenshots/notifications.png" alt="The notification center: notifications grouped by app (Mail, Corniche Radio, Calendar), do not disturb and clear" width="100%"/></picture><br/><sub><b>Notifications</b>: grouped by app, with do not disturb.</sub></td>
 </tr>
 </table>
 
@@ -165,7 +165,7 @@ and tick off tasks where they sit.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/looks-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/looks-light.webp"/>
-    <img src="docs/screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
+    <img src="docs/screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
   <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Twenty ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>
@@ -173,26 +173,26 @@ and tick off tasks where they sit.
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/greeter.webp" alt="Mandara Login in its Mandara design: a big clock, the avatar and a glass password field floating over glossy cyan, violet and pink ribbons, with the Mandara emblem above the keyboard pill" width="100%"/><br/><sub><b>Mandara Login</b>, the login screen: the <b>Mandara</b> design</sub></td>
-<td width="33%" valign="top"><img src="docs/screenshots/greeter-midnight.webp" alt="Mandara Login in its Midnight card design: a quiet clock over one outlined card with the user, password and session, in midnight navy and citrine over violet and coral dusk waves" width="100%"/><br/><sub>…its <b>Midnight card</b> design</sub></td>
-<td width="33%" valign="top"><img src="docs/screenshots/greeter-material-you.webp" alt="Mandara Login in its Material You design: a big stacked clock with the hours in pink, and a tonal card with the scalloped avatar, a filled password field, a round sign-in button and a session chip, in colours taken from coral, gold and magenta ribbons" width="100%"/><br/><sub>…its <b>Material You</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/greeter-light.webp"/><img src="docs/screenshots/greeter.webp" alt="Mandara Login in its Mandara design: a big clock, the avatar and a glass password field floating over glossy coral, violet and gold ribbons, with the Mandara emblem above the keyboard pill" width="100%"/></picture><br/><sub><b>Mandara Login</b>, the login screen: the <b>Mandara</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/greeter-midnight-light.webp"/><img src="docs/screenshots/greeter-midnight.webp" alt="Mandara Login in its Midnight card design: a quiet clock over one outlined card with the user, password and session, in midnight navy and citrine over violet and coral dusk waves" width="100%"/></picture><br/><sub>…its <b>Midnight card</b> design</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/greeter-material-you-light.webp"/><img src="docs/screenshots/greeter-material-you.webp" alt="Mandara Login in its Material You design: a big stacked clock and a tonal card with the scalloped avatar, a filled password field, a round sign-in button and a session chip, in colours taken from teal and gold ribbons" width="100%"/></picture><br/><sub>…its <b>Material You</b> design</sub></td>
 </tr>
 <tr>
-<td width="33%" valign="top"><img src="docs/screenshots/greeter-ghostline.webp" alt="Mandara Login in its Ghostline design: on graphite with ice-white hairlines, a bracketed wireframe sign-in panel on the left with live readouts of the keyboard layout, uptime and time zone and a terminal password line of segmented cells, and on the right a thin stacked clock beside a ruler of the day" width="100%"/><br/><sub>…<b>Ghostline</b>, sign-in on the left in a wireframe panel</sub></td>
-<td width="33%" valign="top"><img src="docs/screenshots/greeter-chrome-halo.webp" alt="Mandara Login in its Chrome Halo design: on deep ink with soft holographic light, a light clock inside a luminous ring of iridescent arcs on the left, and on the right a machined double-bezel sign-in module with a glowing field and a gold pill button" width="100%"/><br/><sub>…<b>Chrome Halo</b>, a ring of light and a machined module on the right</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/greeter-ghostline-light.webp"/><img src="docs/screenshots/greeter-ghostline.webp" alt="Mandara Login in its Ghostline design: on graphite with ice-white hairlines, a bracketed wireframe sign-in panel on the left with live readouts of the keyboard layout, uptime and time zone and a terminal password line of segmented cells, and on the right a thin stacked clock beside a ruler of the day" width="100%"/></picture><br/><sub>…<b>Ghostline</b>, sign-in on the left in a wireframe panel</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/greeter-chrome-halo-light.webp"/><img src="docs/screenshots/greeter-chrome-halo.webp" alt="Mandara Login in its Chrome Halo design: on deep ink with soft holographic light, a light clock inside a luminous ring of iridescent arcs on the left, and on the right a machined double-bezel sign-in module with a glowing field and a gold pill button" width="100%"/></picture><br/><sub>…<b>Chrome Halo</b>, a ring of light and a machined module on the right</sub></td>
 <td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/greeter-meridian-light.webp"/><img src="docs/screenshots/greeter-meridian.webp" alt="Mandara Login in its Meridian design: no boxes, the name and the typed characters set on one hairline across a calm field at the golden height, small words for the session, power and date at its ends, over enormous faint numerals" width="100%"/></picture><br/><sub>…and <b>Meridian</b>, everything on one line, light or dark</sub></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/lock-screen.webp" alt="The lock screen in its Mandara design over blurred coral, violet and gold ribbons: the date, a big clock, the avatar and the glass password field" width="100%"/><br/><sub><b>The lock screen</b>: all six login designs, including <b>Mandara</b></sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/lock-screen-material-you.webp" alt="The lock screen in its Material You design over blurred blue and teal ribbons: the date, a big stacked clock, and a tonal card with the scalloped avatar, a filled password field and a round button" width="100%"/><br/><sub>…and its <b>Material You</b> design</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lock-screen-light.webp"/><img src="docs/screenshots/lock-screen.webp" alt="The lock screen in its Mandara design over blurred coral, violet and gold ribbons: the date, a big clock, the avatar and the glass password field" width="100%"/></picture><br/><sub><b>The lock screen</b>: all six login designs, including <b>Mandara</b></sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/lock-screen-material-you-light.webp"/><img src="docs/screenshots/lock-screen-material-you.webp" alt="The lock screen in its Material You design over blurred blue and teal ribbons: the date, a big stacked clock, and a tonal card with the scalloped avatar, a filled password field and a round button" width="100%"/></picture><br/><sub>…and its <b>Material You</b> design</sub></td>
 </tr>
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/studio-login.webp" alt="Studio: the Login and Lock Screens page with a live preview of the Chrome Halo look, the Try it buttons and the six Looks: Mandara, Midnight card, Material You, Ghostline, Chrome Halo and Meridian" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/studio-login-light.webp"/><img src="docs/screenshots/studio-login.webp" alt="Studio: the Login and Lock Screens page with a live preview of the login screen, the Try it buttons and the first of the six Looks: Mandara, Midnight card and Material You" width="100%"/></picture>
   <br/>
   <sub><b>Mandara Studio</b>: every setting, live, with previews like this login screen designer.</sub>
 </p>
@@ -213,12 +213,12 @@ Al-Dossary, Abdulrashid Sufi and Abdul Basit Abdul Samad.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/widgets-desk.webp" alt="Desktop widgets: a cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/><br/><sub><b>Your day</b>: tick tasks, start the timer, see what's next.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/widgets-music.webp" alt="Music widgets: a turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/><br/><sub><b>What's playing</b>, painted six ways, with the desk cat bobbing along.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-desk-light.webp"/><img src="docs/screenshots/widgets-desk.webp" alt="Desktop widgets: a cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/></picture><br/><sub><b>Your day</b>: tick tasks, start the timer, see what's next.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-music-light.webp"/><img src="docs/screenshots/widgets-music.webp" alt="Music widgets: a turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/></picture><br/><sub><b>What's playing</b>, painted six ways, with the desk cat bobbing along.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/widgets-sky.webp" alt="A sky dashboard over the sea at golden hour: the sun's arc with sunrise and sunset rising over the horizon, a clock, a weather disc, the next hours as a temperature curve, tonight's moon and a day-and-night globe" width="100%"/><br/><sub><b>The sky</b>: the sun's arc, the moon, the globe and the weather, as one dashboard.</sub></td>
-<td width="50%" valign="top"><img src="docs/screenshots/widgets-arabic.webp" alt="Widgets in Arabic over desert dunes: a dot-matrix clock in Eastern Arabic digits with the Gregorian and Hijri dates, an orbit clock, a Hijri month, the weather in words, a countdown and a date tile on a scalloped plate" width="100%"/><br/><sub><b>Your language</b>: Eastern Arabic digits and the Hijri calendar.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-sky-light.webp"/><img src="docs/screenshots/widgets-sky.webp" alt="A sky dashboard over the sea at golden hour: the sun's arc with sunrise and sunset rising over the horizon, a clock, a weather disc, the next hours as a temperature curve, tonight's moon and a day-and-night globe" width="100%"/></picture><br/><sub><b>The sky</b>: the sun's arc, the moon, the globe and the weather, as one dashboard.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-arabic-light.webp"/><img src="docs/screenshots/widgets-arabic.webp" alt="Widgets in Arabic over desert dunes: a dot-matrix clock in Eastern Arabic digits with the Gregorian and Hijri dates, an orbit clock, a Hijri month, the weather in words, a countdown and a date tile on a scalloped plate" width="100%"/></picture><br/><sub><b>Your language</b>: Eastern Arabic digits and the Hijri calendar.</sub></td>
 </tr>
 </table>
 

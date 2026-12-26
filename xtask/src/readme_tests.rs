@@ -34,7 +34,7 @@ fn the_readme_keeps_its_images_badges_and_gallery_layout() {
     // Update only when a deliberate visual change has been reviewed.
     assert_eq!(
         format!("{:x}", Sha256::digest(tags.join("\n"))),
-        "5bd126faa2a53b5f0fea0bbba2416f35353beca9068d95176c945bac0dd69375"
+        "581b2e76614bbae6dcb42e99a3921f443b562e5df4cb896b24b2804696e09a5a"
     );
 }
 
@@ -125,4 +125,50 @@ fn the_readme_keeps_its_feature_lists_and_key_capabilities() {
     ] {
         assert!(lower.contains(feature), "missing feature: {feature}");
     }
+}
+
+/// Where the documentation's pictures live.
+const SCREENSHOTS: &str = "docs/screenshots";
+
+#[test]
+fn every_picture_is_a_dark_and_light_pair() {
+    let names: std::collections::BTreeSet<String> = std::fs::read_dir(crate::root().join(SCREENSHOTS))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    let alone: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            let (stem, ext) = name.rsplit_once('.').unwrap();
+            match stem.strip_suffix("-light") {
+                Some(base) => !names.contains(&format!("{base}.{ext}")) && !names.contains(&format!("{base}-dark.{ext}")),
+                None => !names.contains(&format!("{}-light.{ext}", stem.strip_suffix("-dark").unwrap_or(stem))),
+            }
+        })
+        .collect();
+    assert!(alone.is_empty(), "without a partner: {alone:#?}");
+}
+
+#[test]
+fn every_page_follows_the_readers_colour_scheme() {
+    let root = crate::root();
+    let mut pages = vec![root.join("README.md"), root.join("index.html")];
+    pages.extend(std::fs::read_dir(root.join("docs")).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.extension().is_some_and(|ext| ext == "md")));
+    let mut fixed = Vec::new();
+    for page in pages {
+        let text = std::fs::read_to_string(&page).unwrap();
+        for (at, tag) in text.match_indices("<img ") {
+            let rest = &text[at..at + text[at..].find('>').unwrap()];
+            // Pictures of the shell only: not badges, icons or the generator's samples.
+            let Some(name) = rest.split_once("screenshots/").map(|(_, rest)| rest.split('"').next().unwrap()).filter(|name| !name.contains('/')) else { continue };
+            let before = &text[..at];
+            let open = before.rfind("<picture").filter(|open| before.rfind("</picture").is_none_or(|close| close < *open));
+            if !open.is_some_and(|open| before[open..].contains("prefers-color-scheme: light")) {
+                fixed.push(format!("{}: {tag}{name}", page.display()));
+            }
+        }
+    }
+    assert!(fixed.is_empty(), "shown in one colour scheme only: {fixed:#?}");
 }

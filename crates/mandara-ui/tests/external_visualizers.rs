@@ -127,13 +127,14 @@ fn every_panel_names_the_sliders_it_shows() {
     assert_eq!(files_with(&code, "style::slider_visualizer()"), [RULE]);
 }
 
-/// Sidebar cards that move share one beat, so the sidebar draws at one
-/// rhythm however many of them there are.
+/// A moving slider repaints itself; a timer that redraws its whole panel
+/// for it would bring back the stutter.
 #[test]
-fn every_sidebar_slider_moves_on_the_shared_beat() {
+fn no_slider_redraws_its_panel_to_move() {
     let code = code();
     let (_, radio) = code.iter().find(|(path, _)| path == RADIO).unwrap();
     let own = &radio[radio.find("fn own_sound(").unwrap()..];
     let own = &own[..own.find("\n}\n").unwrap()];
-    assert!(own.contains("redraw_next(") && !own.contains("redraw_in("), "the radio's slider asks for its frames like the others");
+    assert!(own.contains("wake.ask(") && !own.contains("redraw_in("), "the radio's slider asks for its frames like the others");
+    assert_eq!(files_with(&code, "paint_live("), ["slider.rs"], "one place paints the sound of a slider");
 }

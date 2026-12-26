@@ -33,20 +33,36 @@ pub(super) fn own(types: &[&str]) -> Option<Arc<Blob>> {
 }
 
 /// Takes the clipboard with `blob` as `types`, and serves it from a
-/// background thread until another copy replaces it.
-pub(super) fn serve(blob: Arc<Blob>, types: Vec<String>) -> Result<(), String> {
+/// background thread until another copy replaces it, unless it is no longer
+/// `wanted` once everything is ready. Returns whether it was.
+pub(super) fn serve(blob: Arc<Blob>, types: Vec<String>, wanted: Wanted) -> Result<bool, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mark = format!("{OWN}{:x}-{:x}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("mandara-clipboard-serve".into())
         .spawn(move || {
-            // Before the watcher can hear of it.
-            *offered() = Some((mark.clone(), blob.clone()));
-            let served = Serving::start(blob, types, &mark).map_err(|e| tf("Could not set the clipboard: {error}", &[("error", &e)]));
+            // Nothing to connect for when a newer copy is there already.
+            if !wanted() {
+                let _ = tx.send(Ok(false));
+                return;
+            }
+            let own = (mark.clone(), blob.clone());
+            let ready = move || {
+                let wanted = wanted();
+                if wanted {
+                    // Before the watcher can hear of it.
+                    *offered() = Some(own);
+                }
+                wanted
+            };
+            let served = Serving::start(blob, types, &mark, ready).map_err(|e| tf("Could not set the clipboard: {error}", &[("error", &e)]));
             match served {
-                Ok(mut serving) => {
-                    let _ = tx.send(Ok(()));
+                Ok(None) => {
+                    let _ = tx.send(Ok(false));
+                }
+                Ok(Some(mut serving)) => {
+                    let _ = tx.send(Ok(true));
                     if let Err(e) = serving.run() {
                         tracing::warn!("clipboard serve failed: {e}");
                     }
@@ -77,12 +93,16 @@ struct State {
 }
 
 impl Serving {
-    fn start(blob: Arc<Blob>, types: Vec<String>, mark: &str) -> Result<Self, String> {
+    /// Takes the selection if everything is there and `ready` still agrees.
+    fn start(blob: Arc<Blob>, types: Vec<String>, mark: &str, ready: impl FnOnce() -> bool) -> Result<Option<Self>, String> {
         let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
         let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
         let qh = queue.handle();
         let mut state = State { blob, sources: 0 };
         let types: Vec<String> = types.into_iter().chain([mark.to_string()]).collect();
+        if !ready() {
+            return Ok(None);
+        }
         for seat in seats(&globals, &qh) {
             if let Ok(manager) = globals.bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ()) {
                 let source = manager.create_data_source(&qh, ());
@@ -101,7 +121,7 @@ impl Serving {
         }
         // The selection is taken (or refused) before anybody is told.
         queue.roundtrip(&mut state).map_err(|e| e.to_string())?;
-        Ok(Self { queue, state })
+        Ok(Some(Self { queue, state }))
     }
 
     fn run(&mut self) -> Result<(), String> {

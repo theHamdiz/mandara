@@ -738,10 +738,19 @@ pub struct StyleConfig {
     pub slider_handle: SliderHandle,
     /// How the thick volume, brightness and mixer sliders are drawn.
     pub slider_design: SliderDesign,
-    /// Which sliders draw the playing sound in their own track.
+    /// Which sliders draw the playing sound in their own track. On in new
+    /// installs; a `[style]` saved before this was an option keeps the plain
+    /// sliders it had.
+    #[serde(default = "SliderVisualizer::in_older_configs")]
     pub slider_visualizer: SliderVisualizer,
     /// How those sliders draw it.
     pub slider_visualizer_style: SliderVisualizerStyle,
+    /// About how often they are drawn.
+    pub slider_visualizer_rate: SliderVisualizerRate,
+    /// How far quiet sound moves them, 0.5–2 (1: as it is).
+    pub slider_visualizer_sensitivity: f32,
+    /// How gently they fall back, 0–0.9 (0: with the sound).
+    pub slider_visualizer_smoothing: f32,
     /// Component designs (Themes → Components, [`crate::components`]); the
     /// classic look of each is the default.
     pub button_design: ButtonDesign,
@@ -819,8 +828,11 @@ impl Default for StyleConfig {
             backdrop_dim: 0.0,
             slider_handle: SliderHandle::Line,
             slider_design: SliderDesign::Classic,
-            slider_visualizer: SliderVisualizer::Off,
+            slider_visualizer: SliderVisualizer::Both,
             slider_visualizer_style: SliderVisualizerStyle::Bars,
+            slider_visualizer_rate: SliderVisualizerRate::Sixty,
+            slider_visualizer_sensitivity: 1.0,
+            slider_visualizer_smoothing: 0.0,
             button_design: ButtonDesign::Classic,
             toggle_design: ToggleDesign::Classic,
             input_design: InputDesign::Classic,
@@ -852,19 +864,24 @@ pub enum SliderHandle {
 #[serde(rename_all = "kebab-case")]
 pub enum SliderVisualizer {
     /// Plain sliders; panels keep their own visualizers.
-    #[default]
     Off,
     /// The track position sliders of the media panel and sidebar card.
     Progress,
     /// The output volume sliders and the radio's own volume.
     Volume,
     /// Both kinds.
+    #[default]
     Both,
 }
 
 impl SliderVisualizer {
     /// Every choice, in the order Studio offers them.
     pub const ALL: [SliderVisualizer; 4] = [SliderVisualizer::Off, SliderVisualizer::Progress, SliderVisualizer::Volume, SliderVisualizer::Both];
+
+    /// What a `[style]` written before this was an option showed.
+    fn in_older_configs() -> Self {
+        SliderVisualizer::Off
+    }
 
     /// Track position sliders draw the sound.
     pub fn progress(self) -> bool {
@@ -892,6 +909,52 @@ pub enum SliderVisualizerStyle {
 impl SliderVisualizerStyle {
     /// Every style, in the order Studio offers them.
     pub const ALL: [SliderVisualizerStyle; 2] = [SliderVisualizerStyle::Bars, SliderVisualizerStyle::Wave];
+}
+
+/// How many frames a second a slider that is its own visualizer is drawn
+/// with, as near as an even motion on the screen allows
+/// (`style.slider_visualizer_rate`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SliderVisualizerRate {
+    /// Every refresh of the screen.
+    #[serde(rename = "display")]
+    Display,
+    #[default]
+    #[serde(rename = "60fps")]
+    Sixty,
+    /// Half the work, for a laptop on battery.
+    #[serde(rename = "30fps")]
+    Thirty,
+}
+
+impl SliderVisualizerRate {
+    /// Every rate, in the order Studio offers them.
+    pub const ALL: [SliderVisualizerRate; 3] = [SliderVisualizerRate::Display, SliderVisualizerRate::Sixty, SliderVisualizerRate::Thirty];
+
+    /// The time wanted between two frames.
+    pub const fn frame(self) -> std::time::Duration {
+        std::time::Duration::from_micros(match self {
+            SliderVisualizerRate::Display => 0,
+            SliderVisualizerRate::Sixty => 1_000_000 / 60,
+            SliderVisualizerRate::Thirty => 1_000_000 / 30,
+        })
+    }
+}
+
+impl StyleConfig {
+    /// What `slider_visualizer_sensitivity` and `…_smoothing` may be.
+    pub const SLIDER_SENSITIVITY: std::ops::RangeInclusive<f32> = 0.5..=2.0;
+    pub const SLIDER_SMOOTHING: std::ops::RangeInclusive<f32> = 0.0..=0.9;
+
+    /// Takes over which sliders are visualizers, and how, from `mine`: that
+    /// is your choice, so no Look carries it.
+    pub fn keep_slider_visualizers(&mut self, mine: &StyleConfig) {
+        self.slider_visualizer = mine.slider_visualizer;
+        self.slider_visualizer_style = mine.slider_visualizer_style;
+        self.slider_visualizer_rate = mine.slider_visualizer_rate;
+        self.slider_visualizer_sensitivity = mine.slider_visualizer_sensitivity;
+        self.slider_visualizer_smoothing = mine.slider_visualizer_smoothing;
+    }
 }
 
 /// The design of the thick volume, brightness and mixer sliders
@@ -1558,12 +1621,20 @@ mod tests {
         assert_eq!(SliderDesign::ALL.iter().filter(|d| d.uses_handle()).count(), 3);
     }
 
-    /// A config from before sliders could be visualizers keeps plain
-    /// sliders, and every choice reads back as written.
+    /// Sliders are visualizers in a new install, stay plain in a config from
+    /// before the option, and every choice reads back as written.
     #[test]
-    fn older_configs_keep_plain_sliders_and_every_visualizer_choice_round_trips() {
+    fn sliders_are_visualizers_in_new_installs_and_every_choice_round_trips() {
+        assert_eq!(crate::ShellConfig::default().style.slider_visualizer, SliderVisualizer::Both);
+        assert_eq!(toml::from_str::<crate::ShellConfig>("").unwrap().style.slider_visualizer, SliderVisualizer::Both, "a first start");
         let old: crate::ShellConfig = toml::from_str("[style]\nslider_handle = \"none\"\nslider_design = \"pill\"").unwrap();
-        assert_eq!((old.style.slider_visualizer, old.style.slider_visualizer_style), (SliderVisualizer::Off, SliderVisualizerStyle::Bars));
+        assert_eq!((old.style.slider_visualizer, old.style.slider_visualizer_style), (SliderVisualizer::Off, SliderVisualizerStyle::Bars), "plain, as before");
+        assert_eq!((old.style.slider_visualizer_rate, old.style.slider_visualizer_sensitivity, old.style.slider_visualizer_smoothing), (SliderVisualizerRate::Sixty, 1.0, 0.0));
+        for (fps, raw) in SliderVisualizerRate::ALL.into_iter().zip(["display", "60fps", "30fps"]) {
+            let read: StyleConfig = toml::from_str(&format!("slider_visualizer_rate = \"{raw}\"")).unwrap();
+            assert_eq!(read.slider_visualizer_rate, fps);
+            assert_eq!(toml::from_str::<StyleConfig>(&toml::to_string(&read).unwrap()).unwrap(), read);
+        }
         assert_eq!((old.style.slider_design, old.style.slider_handle), (SliderDesign::Pill, SliderHandle::None), "the rest stays");
         for (visualizer, raw, progress, volume) in [
             (SliderVisualizer::Off, "off", false, false),

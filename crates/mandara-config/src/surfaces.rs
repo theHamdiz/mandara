@@ -67,6 +67,9 @@ pub mod ranges {
     /// Space between the bar's items and its long edges (the tiles' inset).
     pub const BAR_ITEM_INSET: Span = Span::new(0.0, 14.0, 1.0);
 
+    /// Blur of the wallpaper behind glass surfaces (0 = sharp).
+    pub const GLASS_BLUR: Span = Span::new(0.0, 30.0, 0.5);
+
     pub const SIDEBAR_WIDTH: Span = Span::new(280.0, 520.0, 4.0);
     pub const SIDE_PANEL_RADIUS: Span = Span::new(0.0, 40.0, 1.0);
     pub const CARD_RADIUS: Span = Span::new(0.0, 32.0, 1.0);
@@ -122,6 +125,8 @@ pub mod defaults {
     pub const PANEL_PADDING_PX: f32 = 6.0;
     pub const PANEL_GAP_PX: f32 = 10.0;
     pub const PANEL_MAX_HEIGHT: f32 = 0.92;
+    /// Blur of the wallpaper behind the glass menu and glass side bars.
+    pub const GLASS_BLUR_PX: f32 = 9.0;
     /// Close delay after the pointer leaves (the original `LEAVE_DELAY` /
     /// `LEAVE_GRACE`).
     pub const LEAVE_DELAY_MS: u32 = 320;
@@ -480,6 +485,12 @@ pub struct PanelsConfig {
     pub toast_ms: u32,
     /// The main menu is see-through glass with solid cards on it.
     pub menu_translucent: bool,
+    /// How blurred the wallpaper is behind the glass menu and glass side
+    /// bars: as designed, or by [`Self::blur_intensity`].
+    pub surface_blur: SurfaceBlur,
+    /// The blur's own strength ([`ranges::GLASS_BLUR`]); 0 leaves the
+    /// wallpaper sharp.
+    pub blur_intensity: f32,
     /// Its glass opacity (0–1) while translucent.
     pub menu_opacity: f32,
     /// The main menu's rail: names beside the icons, or icons only.
@@ -501,6 +512,17 @@ pub struct PanelsConfig {
     /// Where each plugin's floating card sat on each output
     /// (`[[panels.floating]]`, see [`crate::floating`]).
     pub floating: Vec<crate::floating::FloatingPanel>,
+}
+
+/// Where the blur behind glass surfaces takes its strength from.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SurfaceBlur {
+    /// As designed ([`defaults::GLASS_BLUR_PX`]).
+    #[default]
+    Solid,
+    /// `panels.blur_intensity`.
+    Frost,
 }
 
 /// The main menu's side rail: every entry's name beside its icon, or the
@@ -574,6 +596,8 @@ impl Default for PanelsConfig {
             leave_delay_ms: defaults::LEAVE_DELAY_MS,
             toast_ms: defaults::TOAST_MS,
             menu_translucent: true,
+            surface_blur: SurfaceBlur::Solid,
+            blur_intensity: defaults::GLASS_BLUR_PX,
             menu_opacity: 0.62,
             menu_rail: MenuRail::Compact,
             menu_rail_height: MenuRailHeight::Hug,
@@ -624,6 +648,15 @@ impl PanelsConfig {
     /// The main menu tiles' shadow strength, clamped to 0–1.
     pub fn menu_tile_shadow(&self) -> f32 {
         ranges::OPACITY.clamp(self.menu_tile_shadow, 0.0)
+    }
+
+    /// How far the wallpaper behind glass surfaces is blurred (the
+    /// Gaussian's sigma on the small copy shown there).
+    pub fn glass_blur(&self) -> f32 {
+        match self.surface_blur {
+            SurfaceBlur::Solid => defaults::GLASS_BLUR_PX,
+            SurfaceBlur::Frost => ranges::GLASS_BLUR.clamp(self.blur_intensity, defaults::GLASS_BLUR_PX),
+        }
     }
 }
 
@@ -888,6 +921,17 @@ mod tests {
         assert_eq!(old.menu_rail, MenuRail::Compact);
         let full: PanelsConfig = toml::from_str("menu_rail = \"full\"").unwrap();
         assert_eq!(full.menu_rail, MenuRail::Full);
+    }
+
+    #[test]
+    fn the_glass_blur_is_as_designed_until_it_is_set() {
+        let blur = |text: &str| toml::from_str::<PanelsConfig>(text).unwrap().glass_blur();
+        assert_eq!(blur("menu_translucent = true"), defaults::GLASS_BLUR_PX);
+        assert_eq!(blur("blur_intensity = 20.0"), defaults::GLASS_BLUR_PX, "only with frost");
+        assert_eq!(blur("surface_blur = \"frost\""), defaults::GLASS_BLUR_PX);
+        assert_eq!(blur("surface_blur = \"frost\"\nblur_intensity = 0.0"), 0.0);
+        assert_eq!(blur("surface_blur = \"frost\"\nblur_intensity = 99.0"), ranges::GLASS_BLUR.max);
+        assert_eq!(blur("surface_blur = \"frost\"\nblur_intensity = nan"), defaults::GLASS_BLUR_PX);
     }
 
     #[test]

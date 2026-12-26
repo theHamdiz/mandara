@@ -3,7 +3,7 @@
 How Mandara looks and feels, and how much of it you can shape.
 
 <p align="center">
-  <img src="screenshots/hero-light.webp" alt="The same Mandara desktop in light mode, over lilac ridges and a rose valley at dawn: the greeting clock, the taped to-do list, two sticky notes, the month calendar and the agenda" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/hero-light.webp"/><img src="screenshots/hero.webp" alt="The same Mandara desktop in light mode, over lilac ridges and a rose valley at dawn: the greeting clock, the taped to-do list, two sticky notes, the month calendar and the agenda" width="100%"/></picture>
   <br/>
   <sub>The demo desktop in light mode (<code>mandara msg theme mode light</code>).</sub>
 </p>
@@ -102,13 +102,13 @@ How Mandara looks and feels, and how much of it you can shape.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/bar-notch-sidebar.webp" alt="The notch bar with a flush sidebar that merges into it on curved joins" width="100%"/><br/><sub><b>Notch</b>: the flush sidebar merges into it</sub></td>
-<td width="50%" valign="top"><img src="screenshots/bar-edge-sidebar.webp" alt="The edge frame bar with a flush sidebar hanging from it" width="100%"/><br/><sub><b>Edge frame</b>: the sidebar hangs from the frame</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/bar-notch-sidebar-light.webp"/><img src="screenshots/bar-notch-sidebar.webp" alt="The notch bar with a flush sidebar that merges into it on curved joins" width="100%"/></picture><br/><sub><b>Notch</b>: the flush sidebar merges into it</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/bar-edge-sidebar-light.webp"/><img src="screenshots/bar-edge-sidebar.webp" alt="The edge frame bar with a flush sidebar hanging from it" width="100%"/></picture><br/><sub><b>Edge frame</b>: the sidebar hangs from the frame</sub></td>
 </tr>
 </table>
 
 <p align="center">
-  <img src="screenshots/main-menu.webp" alt="The main menu: a side rail, the demo user, the track playing, the time and weather, quick toggles and the volume" width="60%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/main-menu-light.webp"/><img src="screenshots/main-menu.webp" alt="The main menu: a side rail, the demo user, the track playing, the time and weather, quick toggles and the volume" width="60%"/></picture>
   <br/>
   <sub>Right-click empty bar space for the <b>main menu</b>.</sub>
 </p>
@@ -148,7 +148,7 @@ names stay as you wrote them.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/looks-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="screenshots/looks-light.webp"/>
-    <img src="screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
+    <img src="screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
   <sub>Six of the 20 Looks, one click each in Studio → Themes.</sub>
@@ -199,14 +199,14 @@ names stay as you wrote them.
   list|install|apply|remove|import` scripts it.
 
 <p align="center">
-  <img src="screenshots/studio-cursors.webp" alt="Studio → Themes → Cursors: the applied cursor drawn at 32 px, the cursor settings and the theme gallery with previews, licences and variants" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-cursors-light.webp"/><img src="screenshots/studio-cursors.webp" alt="Studio → Themes → Cursors: every shape of the applied cursor, its size and settings, and the gallery of cursor themes" width="100%"/></picture>
   <br/>
   <sub>Studio → Themes → Cursors: the applied cursor, its settings and the theme gallery.</sub>
 </p>
 
 <table>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/look-corniche-dusk-light.webp"/><img src="screenshots/look-corniche-dusk.webp" alt="Corniche Dusk over a rose sunset: glass pills, a headline clock, a system monitor and a now-playing card with lyrics" width="100%"/></picture><br/><sub><b>Corniche Dusk</b></sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/look-corniche-dusk-light.webp"/><img src="screenshots/look-corniche-dusk.webp" alt="Corniche Dusk over a rose sunset: glass pills, a headline clock, a system monitor and a now-playing card" width="100%"/></picture><br/><sub><b>Corniche Dusk</b></sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/look-pharos-ink-light.webp"/><img src="screenshots/look-pharos-ink.webp" alt="Pharos Ink over ink contour lines: a hairline bar with mini stats, a greeting clock and a calendar card" width="100%"/></picture><br/><sub><b>Pharos Ink</b></sub></td>
 </tr>
 <tr>
@@ -243,15 +243,15 @@ existing widgets. Eligible kinds can also be added to
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/widgets-desk.webp" alt="A cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/><br/><sub><b>Productivity</b>: a to-do list you tick, a sticky note, the focus timer, calendars</sub></td>
-<td width="50%" valign="top"><img src="screenshots/widgets-music.webp" alt="A turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/><br/><sub><b>Now playing</b>, an LED meter and the desk cat</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-desk-light.webp"/><img src="screenshots/widgets-desk.webp" alt="A cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/></picture><br/><sub><b>Productivity</b>: a to-do list you tick, a sticky note, the focus timer, calendars</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-music-light.webp"/><img src="screenshots/widgets-music.webp" alt="A turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/></picture><br/><sub><b>Now playing</b>, an LED meter and the desk cat</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/widgets-sky.webp" alt="The sun's arc over the sea at golden hour, a clock, a weather disc, an hourly temperature curve, the moon and a day-and-night globe" width="100%"/><br/><sub><b>Sky and weather</b>: the sun's arc, the moon, a globe, a disc and an hourly curve</sub></td>
-<td width="50%" valign="top"><img src="screenshots/widgets-you.webp" alt="Digit boxes with a week strip, the year in dots, a profile card on a squircle with a hard shadow, wavy gauges, app shortcuts, quick toggles, a volume slider and the palette" width="100%"/><br/><sub><b>You and your shortcuts</b>: a profile card, toggles, sliders and the palette</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-sky-light.webp"/><img src="screenshots/widgets-sky.webp" alt="The sun's arc over the sea at golden hour, a clock, a weather disc, an hourly temperature curve, the moon and a day-and-night globe" width="100%"/></picture><br/><sub><b>Sky and weather</b>: the sun's arc, the moon, a globe, a disc and an hourly curve</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-you-light.webp"/><img src="screenshots/widgets-you.webp" alt="Digit boxes with a week strip, the year in dots, a profile card on a squircle with a hard shadow, wavy gauges, app shortcuts, quick toggles, a volume slider and the palette" width="100%"/></picture><br/><sub><b>You and your shortcuts</b>: a profile card, toggles, sliders and the palette</sub></td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="screenshots/widgets-arabic.webp" alt="A dot-matrix clock in Eastern Arabic digits, an orbit clock, a Hijri month, the weather in words, a countdown and a date tile on a scalloped plate, all in Arabic" width="100%"/><br/><sub><b>Numerals, calendars and language</b>: Eastern Arabic digits, the Hijri month and Arabic day names</sub></td>
+<td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-arabic-light.webp"/><img src="screenshots/widgets-arabic.webp" alt="A dot-matrix clock in Eastern Arabic digits, an orbit clock, a Hijri month, the weather in words, a countdown and a date tile on a scalloped plate, all in Arabic" width="100%"/></picture><br/><sub><b>Numerals, calendars and language</b>: Eastern Arabic digits, the Hijri month and Arabic day names</sub></td>
 </tr>
 </table>
 
@@ -311,7 +311,7 @@ existing widgets. Eligible kinds can also be added to
   like nothing seen before. Studio → Desktop → Widgets → Shape and frame.
 
 <p align="center">
-  <img src="screenshots/studio-widget-shape.webp" alt="Studio → Desktop → Widgets: a widget's look with plate, shape (rectangle, circle, squircle, cookie, flower, pentagon, chamfer, slanted, torn paper), outline, hard or soft shadow, chrome and header" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-widget-shape-light.webp"/><img src="screenshots/studio-widget-shape.webp" alt="Studio → Desktop → Widgets: a widget's look with plate, shape (rectangle, circle, squircle, cookie, flower, pentagon, chamfer, slanted, torn paper), outline, hard or soft shadow, chrome and header" width="100%"/></picture>
   <br/>
   <sub>Studio → Desktop → Widgets: the plate, <b>Shape and frame</b>, outline, shadow, chrome and header of one widget.</sub>
 </p>
@@ -356,8 +356,8 @@ existing widgets. Eligible kinds can also be added to
 
 <table>
 <tr>
-<td width="34%" valign="top"><img src="screenshots/desktop-menu.webp" alt="The desktop's right-click menu with the Add widget flyout listing widgets from the desktop widget plugins" width="100%"/><br/><sub><b>Right-click the desktop</b></sub></td>
-<td width="66%" valign="top"><img src="screenshots/desktop-edit.webp" alt="Desktop edit mode: widget outlines with name chips and a remove button, a resize handle and the floating toolbar" width="100%"/><br/><sub><b>Edit the desktop in place</b></sub></td>
+<td width="34%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/desktop-menu-light.webp"/><img src="screenshots/desktop-menu.webp" alt="The desktop's right-click menu with the Add widget flyout listing widgets from the desktop widget plugins" width="100%"/></picture><br/><sub><b>Right-click the desktop</b></sub></td>
+<td width="66%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/desktop-edit-light.webp"/><img src="screenshots/desktop-edit.webp" alt="Desktop edit mode: widget outlines with name chips and a remove button, a resize handle and the floating toolbar" width="100%"/></picture><br/><sub><b>Edit the desktop in place</b></sub></td>
 </tr>
 </table>
 
@@ -444,14 +444,14 @@ anything that must stay fixed is a named, documented constant.
 ## Keyboard shortcut cards
 
 <p align="center">
-  <img src="screenshots/studio-shortcuts.webp" alt="Keyboard shortcut cards: Alt+V and Super+Shift+V open the clipboard, Print, Alt+Print and Ctrl+Print take screenshots, with conflict badges" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-shortcuts-light.webp"/><img src="screenshots/studio-shortcuts.webp" alt="Keyboard shortcuts: Alt+V and Super+Shift+V open the clipboard, Print, Ctrl+Print and Alt+Print take screenshots" width="100%"/></picture>
   <br/>
-  <sub>Studio → Keyboard shortcuts: Alt+V for the clipboard, Print for screenshots, and the <b>Used by your config</b>, <b>Duplicate</b> and <b>Needs Super, Ctrl or Alt</b> badges.</sub>
+  <sub>Studio → Keyboard shortcuts: Alt+V for the clipboard, Print for screenshots.</sub>
 </p>
 
-Studio → Keyboard shortcuts shows every binding as a card. Click the keycap
-chip and press the keys to record a new chord. Each card checks itself as
-you type: **Duplicate** when two Mandara binds share a chord, **Needs
+Studio → Keyboard shortcuts shows every binding on a row. Click the keys
+and press new ones to record another chord. Each row checks itself as you
+type: **Duplicate** when two Mandara binds share a chord, **Needs
 Super, Ctrl or Alt** when a bind would swallow plain typing, and **Used by
 your config** with the exact file and line when your own compositor config
 already has that chord. Mandara never overrides a key you already use; its

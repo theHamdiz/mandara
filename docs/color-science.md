@@ -31,7 +31,7 @@
   switch them back on (switching one on and off again also removes what
   0.1 added). A list you had changed is kept as you left it. Select them
   once: kitty `include themes/mandara.conf`, foot
-  `include=~/.cache/mandara/themes/foot.ini`, Alacritty
+  `include=~/.cache/mandara/themes/foot.ini` (foot 1.26 or newer), Alacritty
   `general.import = ["~/.cache/mandara/themes/alacritty.toml"]`, WezTerm
   `color_scheme = "Mandara"`, Helix `theme = "mandara"`, Neovim
   `:colorscheme mandara`, KDE *Colors → Mandara*.

@@ -92,7 +92,8 @@ fn centred(text: String, s: super::layout::TextStyle, c: (f32, f32), m: &mut dyn
 
 /// The moon at `phase` (0 new … ½ full) as a dark disc and its lit part.
 pub fn moon(c: (f32, f32), r: f32, phase: f32, lit: InkRole) -> Vec<Mark> {
-    let mut marks = vec![Mark::new(MarkKind::Disc { c, r }, lit).dim(size::MOON_DARK_ALPHA)];
+    let shade = if lit == InkRole::Moonlight { InkRole::Fg } else { lit };
+    let mut marks = vec![Mark::new(MarkKind::Disc { c, r }, shade).dim(size::MOON_DARK_ALPHA)];
     let waxing = phase < 0.5;
     let side = if waxing { 1.0 } else { -1.0 };
     let k = (phase * TAU).cos();

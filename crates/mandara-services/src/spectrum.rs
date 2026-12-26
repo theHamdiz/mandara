@@ -4,6 +4,11 @@
 //! log-spaced bands smoothed for display. Pure Rust (`pulseaudio`,
 //! `rustfft`).
 //!
+//! The analysis moves through the sound in even steps ([`HOP`]), however
+//! large the blocks it comes in are, and [`Spectrum::bands`] reads the
+//! levels between two steps (`timeline`): they move with every frame, at
+//! any redraw rate.
+//!
 //! Capture runs only while at least one [`Spectrum`] handle is alive: the
 //! first `subscribe()` starts it, dropping the last handle stops it.
 
@@ -14,9 +19,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod timeline;
+
 use pulseaudio::protocol::{self, Command};
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
+use timeline::{STEP, Timeline};
 
 /// Bumped when audio sinks or playback activity changes so an open capture
 /// switches monitors (e.g. speakers → headphones or game routed off-default).
@@ -36,12 +44,19 @@ const LOW_HZ: f32 = 40.0;
 const HIGH_HZ: f32 = 16_000.0;
 /// Bytes per `Float32Le` mono sample.
 const SAMPLE_BYTES: usize = 4;
-/// Capture fragments per second requested from the server (~10 ms each).
-const FRAGMENTS_PER_S: u32 = 100;
+/// Samples in one block asked of the server, ~43 ms. PipeWire runs the
+/// whole sound graph, the music player and its effects included, at the
+/// shortest step anyone in it asks for, and short steps crackle on a busy
+/// machine. This is the longest step it takes by itself, so listening never
+/// shortens anyone's; `timeline` moves the levels evenly between two blocks.
+const BLOCK: u32 = 2048;
 /// Socket read timeout: how often a quiet capture re-checks subscribers.
 const READ_TIMEOUT: Duration = Duration::from_millis(500);
-/// Minimum time between analyses (~60 per second is plenty for display).
-const ANALYSIS_EVERY: Duration = Duration::from_millis(16);
+/// Samples between two analyses: one [`STEP`] of sound.
+const HOP: usize = (RATE as u128 * STEP.as_millis() / 1000) as usize;
+/// The most of one block that is analysed. Only a stalled server sends
+/// more, and the levels of its older part are past.
+const NEWEST_HOPS: usize = 6;
 /// Most recent samples scanned for audible sound, and the peak counting as sound.
 const PEAK_WINDOW: usize = 1024;
 const AUDIBLE_PEAK: f32 = 0.003;
@@ -49,10 +64,11 @@ const AUDIBLE_PEAK: f32 = 0.003;
 const ACTIVE_WINDOW: Duration = Duration::from_secs(1);
 /// Automatic gain: the ceiling's floor and its per-analysis decay.
 const GAIN_FLOOR: f32 = 0.35;
-const GAIN_DECAY: f32 = 0.997;
-/// Smoothing toward a louder (attack) or quieter (release) level.
-const ATTACK: f32 = 0.6;
-const RELEASE: f32 = 0.18;
+const GAIN_DECAY: f32 = 0.9977;
+/// Smoothing toward a louder (attack) or quieter (release) level, per
+/// analysis.
+const ATTACK: f32 = 0.5;
+const RELEASE: f32 = 0.14;
 /// Hann window: `0.5 − 0.5·cos(2πi/N)`.
 const HANN_HALF: f32 = 0.5;
 /// Folding: dB range mapped to 0..=1 (−70 … −10 dBFS) and the treble lift
@@ -80,7 +96,7 @@ const RECONNECT_RETRY: Duration = Duration::from_millis(500);
 const PROBE_RETRY_MAX: Duration = Duration::from_secs(5);
 
 struct Shared {
-    bands: Mutex<[f32; BANDS]>,
+    levels: Mutex<Timeline>,
     subscribers: AtomicUsize,
     running: AtomicBool,
     /// When audible sound was last seen.
@@ -89,16 +105,16 @@ struct Shared {
 
 fn shared() -> &'static Arc<Shared> {
     static S: OnceLock<Arc<Shared>> = OnceLock::new();
-    S.get_or_init(|| Arc::new(Shared { bands: Mutex::new([0.0; BANDS]), subscribers: AtomicUsize::new(0), running: AtomicBool::new(false), last_sound: Mutex::new(None) }))
+    S.get_or_init(|| Arc::new(Shared { levels: Mutex::new(Timeline::new()), subscribers: AtomicUsize::new(0), running: AtomicBool::new(false), last_sound: Mutex::new(None) }))
 }
 
 /// A subscription to the spectrum; capture stops when the last is dropped.
 pub struct Spectrum(Arc<Shared>);
 
 impl Spectrum {
-    /// Band levels, `0..=1`, low to high frequency.
+    /// Band levels at this moment, `0..=1`, low to high frequency.
     pub fn bands(&self) -> [f32; BANDS] {
-        *self.0.bands.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.levels.lock().unwrap_or_else(|e| e.into_inner()).at(Instant::now())
     }
 
     /// Sound was heard in the last second (silence / paused → `false`).
@@ -152,7 +168,7 @@ pub fn subscribe() -> Option<Spectrum> {
 fn work(s: &Shared, mut capture: impl FnMut(&Shared)) {
     loop {
         capture(s);
-        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
+        s.levels.lock().unwrap_or_else(|e| e.into_inner()).clear();
         s.running.store(false, Ordering::SeqCst);
         if s.subscribers.load(Ordering::SeqCst) == 0 || s.running.swap(true, Ordering::SeqCst) {
             return;
@@ -173,6 +189,29 @@ struct MonitorCandidate {
     muted: bool,
     virtual_sink: bool,
     link_group: Option<String>,
+}
+
+impl MonitorCandidate {
+    /// `muted`: nothing playing to it can be heard ([`crate::audio::heard::silent`]).
+    fn new(facts: crate::audio::heard::SinkFacts, muted: bool) -> Self {
+        Self {
+            index: facts.index,
+            name: facts.name,
+            running: facts.running,
+            muted,
+            virtual_sink: facts.virtual_sink,
+            link_group: facts.link_group,
+        }
+    }
+}
+
+/// Every output as a candidate, silent ones marked `muted`.
+fn candidates(sinks: &[protocol::SinkInfo], streams: &[crate::audio::heard::StreamFacts]) -> Vec<MonitorCandidate> {
+    use crate::audio::heard;
+    let facts: Vec<heard::SinkFacts> = sinks.iter().map(heard::SinkFacts::of).collect();
+    let muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+    let silent = heard::silent(&facts, &muted, streams, heard::easy_effects_output_for(&facts).as_deref());
+    facts.into_iter().zip(silent).map(|(facts, (_, silent))| MonitorCandidate::new(facts, silent)).collect()
 }
 
 fn active_monitor_indices(sinks: &[MonitorCandidate], streams: &[crate::audio::StreamPlayback]) -> Vec<u32> {
@@ -222,23 +261,10 @@ fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Res
 
     protocol::write_command_message(sock.get_mut(), TAG_SINK_LIST, &Command::GetSinkInfoList, version).map_err(err)?;
     let (_, sink_list) = protocol::read_reply_message::<protocol::SinkInfoList>(sock, version).map_err(|e| format!("sink list: {e}"))?;
-    let sinks: Vec<MonitorCandidate> = sink_list
-        .into_iter()
-        .map(|s| {
-            let facts = crate::audio::heard::SinkFacts::of(&s);
-            MonitorCandidate {
-                index: s.index,
-                name: facts.name,
-                running: facts.running,
-                muted: s.muted,
-                virtual_sink: facts.virtual_sink,
-                link_group: facts.link_group,
-            }
-        })
-        .collect();
 
     protocol::write_command_message(sock.get_mut(), TAG_SINK_INPUT_LIST, &Command::GetSinkInputInfoList, version).map_err(err)?;
     let (_, input_list) = protocol::read_reply_message::<protocol::SinkInputInfoList>(sock, version).map_err(|e| format!("sink input list: {e}"))?;
+    let sinks = candidates(&sink_list, &input_list.iter().map(crate::audio::heard::StreamFacts::of).collect::<Vec<_>>());
     let streams: Vec<crate::audio::StreamPlayback> = input_list
         .into_iter()
         .map(|st| crate::audio::StreamPlayback::new(st.sink_index, st.corked, st.muted, crate::audio::heard::raw_prop(&st.props, "node.link-group")))
@@ -322,7 +348,7 @@ fn capture(s: &Shared) -> Result<(), String> {
             Ok(Reconnect::SwitchMonitor) => continue,
             Err(e) => {
                 tracing::debug!("spectrum capture reconnecting: {e}");
-                *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = [0.0; BANDS];
+                s.levels.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 smooth.fill(0.0);
                 ring.fill(0.0);
                 if s.subscribers.load(Ordering::SeqCst) == 0 {
@@ -333,6 +359,31 @@ fn capture(s: &Shared) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Listens to `monitor` without touching what plays: it asks for no
+/// shorter step ([`BLOCK`]) and no lower latency, and it lets the output
+/// rest once nothing plays (the flag tells PulseAudio, the property
+/// PipeWire).
+fn record_params(monitor: CString) -> protocol::RecordStreamParams {
+    let mut props = protocol::Props::new();
+    props.set(protocol::Prop::MediaName, CString::from(c"Spectrum"));
+    props.set_bytes(c"node.passive", b"true\0");
+    protocol::RecordStreamParams {
+        source_name: Some(monitor),
+        sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 1, sample_rate: RATE },
+        channel_map: protocol::ChannelMap::mono(),
+        buffer_attr: protocol::stream::BufferAttr {
+            max_length: u32::MAX,
+            target_length: u32::MAX,
+            pre_buffering: u32::MAX,
+            minimum_request_length: u32::MAX,
+            fragment_size: BLOCK * SAMPLE_BYTES as u32,
+        },
+        flags: protocol::stream::StreamFlags { no_inhibit_auto_suspend: true, ..Default::default() },
+        props,
+        ..Default::default()
+    }
 }
 
 enum Reconnect {
@@ -369,25 +420,7 @@ fn capture_once(
     let monitor_name = resolve_monitor_source(&mut sock, version)?;
     let monitor = CString::new(monitor_name.clone()).map_err(err)?;
 
-    let mut stream_props = protocol::Props::new();
-    stream_props.set(protocol::Prop::MediaName, CString::from(c"Spectrum"));
-    let params = protocol::RecordStreamParams {
-        source_name: Some(monitor),
-        sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 1, sample_rate: RATE },
-        channel_map: protocol::ChannelMap::mono(),
-        buffer_attr: protocol::stream::BufferAttr {
-            max_length: u32::MAX,
-            target_length: u32::MAX,
-            pre_buffering: u32::MAX,
-            minimum_request_length: u32::MAX,
-            // ~10 ms fragments.
-            fragment_size: (RATE / FRAGMENTS_PER_S) * SAMPLE_BYTES as u32,
-        },
-        flags: protocol::stream::StreamFlags { adjust_latency: true, ..Default::default() },
-        props: stream_props,
-        ..Default::default()
-    };
-    protocol::write_command_message(sock.get_mut(), TAG_RECORD, &Command::CreateRecordStream(params), version).map_err(err)?;
+    protocol::write_command_message(sock.get_mut(), TAG_RECORD, &Command::CreateRecordStream(record_params(monitor)), version).map_err(err)?;
     let (_, rec) = protocol::read_reply_message::<protocol::CreateRecordStreamReply>(&mut sock, version).map_err(|e| format!("record {}: {e}", monitor_name))?;
     if rec.sample_spec.format != protocol::SampleFormat::Float32Le {
         return Err(format!("unexpected sample format {:?}", rec.sample_spec.format));
@@ -397,7 +430,8 @@ fn capture_once(
     // Automatic gain: quiet content (speech, low volume) still fills the
     // range; the ceiling follows peaks up fast and relaxes slowly.
     let mut ceiling = GAIN_FLOOR;
-    let mut last_fft = Instant::now();
+    // Samples taken in since the last analysis.
+    let mut fresh = 0;
 
     while s.subscribers.load(Ordering::SeqCst) > 0 {
         let now_epoch = SINK_EPOCH.load(Ordering::Relaxed);
@@ -428,30 +462,34 @@ fn capture_once(
         }
         buf.resize(desc.length as usize, 0);
         sock.read_exact(buf).map_err(err)?;
-        push_samples(ring, buf);
-        if last_fft.elapsed() < ANALYSIS_EVERY {
-            continue;
+        let came = Instant::now();
+        let mut rest = &buf[buf.len().saturating_sub(NEWEST_HOPS * HOP * SAMPLE_BYTES)..];
+        while let Some(part) = next_part(&mut rest, &mut fresh) {
+            push_samples(ring, part);
+            if fresh < HOP {
+                continue;
+            }
+            fresh = 0;
+            let peak = ring[FFT - PEAK_WINDOW..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            if peak > AUDIBLE_PEAK {
+                *s.last_sound.lock().unwrap_or_else(|e| e.into_inner()) = Some(came);
+            }
+            for ((c, x), w) in spectrum.iter_mut().zip(ring.iter()).zip(window) {
+                *c = Complex::new(x * w, 0.0);
+            }
+            fft.process_with_scratch(spectrum, fft_scratch);
+            let mut levels = fold(spectrum, &edges);
+            let loudest = levels.iter().copied().fold(0.0f32, f32::max);
+            ceiling = if loudest > ceiling { loudest } else { (ceiling * GAIN_DECAY).max(GAIN_FLOOR) };
+            for l in &mut levels {
+                *l = (*l / ceiling).clamp(0.0, 1.0);
+            }
+            for (st, l) in smooth.iter_mut().zip(levels) {
+                // Fast attack, slow release.
+                *st += (l - *st) * if l > *st { ATTACK } else { RELEASE };
+            }
+            s.levels.lock().unwrap_or_else(|e| e.into_inner()).push(*smooth, came);
         }
-        last_fft = Instant::now();
-        let peak = ring[FFT - PEAK_WINDOW..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
-        if peak > AUDIBLE_PEAK {
-            *s.last_sound.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-        }
-        for ((c, x), w) in spectrum.iter_mut().zip(ring.iter()).zip(window) {
-            *c = Complex::new(x * w, 0.0);
-        }
-        fft.process_with_scratch(spectrum, fft_scratch);
-        let mut levels = fold(spectrum, &edges);
-        let loudest = levels.iter().copied().fold(0.0f32, f32::max);
-        ceiling = if loudest > ceiling { loudest } else { (ceiling * GAIN_DECAY).max(GAIN_FLOOR) };
-        for l in &mut levels {
-            *l = (*l / ceiling).clamp(0.0, 1.0);
-        }
-        for (st, l) in smooth.iter_mut().zip(levels) {
-            // Fast attack, slow release.
-            *st += (l - *st) * if l > *st { ATTACK } else { RELEASE };
-        }
-        *s.bands.lock().unwrap_or_else(|e| e.into_inner()) = *smooth;
     }
     Ok(Reconnect::Done)
 }
@@ -461,7 +499,18 @@ fn hann_window() -> Vec<f32> {
     (0..FFT).map(|i| HANN_HALF - HANN_HALF * (std::f32::consts::TAU * i as f32 / FFT as f32).cos()).collect()
 }
 
-/// Appends little-endian `f32` samples to the sliding analysis window:
+/// The next stretch of a block, up to where the next analysis is due.
+/// `fresh` counts the samples taken in since the last one.
+fn next_part<'a>(rest: &mut &'a [u8], fresh: &mut usize) -> Option<&'a [u8]> {
+    let n = (rest.len() / SAMPLE_BYTES).min(HOP - *fresh);
+    let (part, more) = rest.split_at(n * SAMPLE_BYTES);
+    *rest = more;
+    *fresh += n;
+    (n > 0).then_some(part)
+}
+
+/// Appends little-endian `f32` samples to the sliding analysis window
+/// (a broken one, which would spoil every level after it, as silence):
 /// one block move per fragment (not one shift per sample) and no
 /// allocation.
 fn push_samples(ring: &mut [f32], bytes: &[u8]) {
@@ -472,7 +521,8 @@ fn push_samples(ring: &mut [f32], bytes: &[u8]) {
     let len = ring.len();
     ring.copy_within(keep.., 0);
     for (dst, c) in ring[len - keep..].iter_mut().zip(bytes.as_chunks::<SAMPLE_BYTES>().0.iter().skip(skip)) {
-        *dst = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        let sample = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+        *dst = if sample.is_finite() { sample } else { 0.0 };
     }
 }
 
@@ -517,7 +567,7 @@ mod tests {
     /// still running, though it has just seen that nobody listens.
     #[test]
     fn a_listener_that_arrives_as_the_capture_ends_is_heard() {
-        let s = Shared { bands: Mutex::new([1.0; BANDS]), subscribers: AtomicUsize::new(0), running: AtomicBool::new(true), last_sound: Mutex::new(None) };
+        let s = Shared { levels: Mutex::new(Timeline::new()), subscribers: AtomicUsize::new(0), running: AtomicBool::new(true), last_sound: Mutex::new(None) };
         let mut captures = 0;
         work(&s, |s| {
             captures += 1;
@@ -551,6 +601,64 @@ mod tests {
         assert!((lo as f32 * bin_hz..=hi as f32 * bin_hz + bin_hz).contains(&freq), "band {loudest} {lo}..{hi}");
         assert!(levels[loudest] > 0.6);
         assert!(levels[0] < 0.3, "low band quiet: {}", levels[0]);
+    }
+
+    /// Sound is analysed once every [`HOP`] samples, whatever the size of
+    /// the blocks it comes in.
+    #[test]
+    fn blocks_of_any_size_are_analysed_in_even_steps() {
+        for block in [480, 512, 1024, 2048, 2400] {
+            let bytes = vec![0u8; block * SAMPLE_BYTES];
+            let (mut fresh, mut since, mut steps) = (0, 0, 0);
+            for _ in 0..90 {
+                let mut rest = bytes.as_slice();
+                while let Some(part) = next_part(&mut rest, &mut fresh) {
+                    since += part.len() / SAMPLE_BYTES;
+                    if fresh == HOP {
+                        assert_eq!(since, HOP, "{block}");
+                        (fresh, since, steps) = (0, 0, steps + 1);
+                    }
+                }
+            }
+            assert_eq!(steps, 90 * block / HOP, "{block}");
+        }
+    }
+
+    /// Listening never makes the sound server work in shorter steps than
+    /// the music asks for, nor keeps an output awake.
+    #[test]
+    fn listening_leaves_what_plays_alone() {
+        let params = record_params(c"speakers.monitor".into());
+        assert!(!params.flags.adjust_latency && !params.flags.early_requests);
+        let asked = params.buffer_attr.fragment_size / SAMPLE_BYTES as u32;
+        assert!(asked >= 2048 * RATE / 48_000, "PipeWire's longest step by default, not {asked} samples");
+        assert!(params.flags.no_inhibit_auto_suspend, "PulseAudio may let an idle output rest");
+        assert_eq!(crate::audio::heard::raw_prop(&params.props, "node.passive").as_deref(), Some("true"));
+        let most = (NEWEST_HOPS * HOP) as u32;
+        assert!(asked <= most, "a whole block is analysed");
+    }
+
+    /// Easy Effects' sink can say it is muted while it silences nothing.
+    #[test]
+    fn a_mute_that_silences_nothing_is_not_silence() {
+        let mut sink = protocol::SinkInfo { index: 7, name: c"easyeffects_sink".into(), muted: true, ..Default::default() };
+        assert!(candidates(std::slice::from_ref(&sink), &[])[0].muted, "an ordinary muted output is silent");
+        sink.props.set_bytes(c"factory.name", b"support.null-audio-sink\0");
+        sink.props.set_bytes(c"node.link-group", b"ee_sink_group\0");
+        let speakers = |muted| protocol::SinkInfo { index: 1, name: c"speakers".into(), muted, ..Default::default() };
+        let playing = [crate::audio::StreamPlayback::new(7, false, false, None)];
+        let linked = [crate::audio::heard::StreamFacts { sink: 1, link_group: Some("ee_sink_group".into()) }];
+        let active = |muted| active_monitor_indices(&candidates(&[speakers(muted), sink.clone()], &linked), &playing);
+        assert_eq!(active(false), [7]);
+        assert!(active(true).is_empty(), "the device it plays to is muted");
+    }
+
+    #[test]
+    fn a_broken_sample_is_silence() {
+        let mut ring = vec![1.0f32; 4];
+        let bytes: Vec<u8> = [f32::NAN, f32::INFINITY, 0.5].iter().flat_map(|x| x.to_le_bytes()).collect();
+        push_samples(&mut ring, &bytes);
+        assert_eq!(ring, [1.0, 0.0, 0.0, 0.5]);
     }
 
     #[test]

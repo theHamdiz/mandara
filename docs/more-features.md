@@ -4,16 +4,16 @@ The rest of what's built in.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/pomodoro.png" alt="The Pomodoro focus timer: a 25:00 countdown ring with start, reset and skip" width="100%"/><br/><sub><b>Focus timer</b>: Pomodoro sessions with a countdown ring.</sub></td>
-<td width="50%" valign="top"><img src="screenshots/prayer-times.png" alt="Prayer times" width="100%"/><br/><sub><b>Prayer times</b> (opt-in): next-prayer countdown ring, day timeline, Hijri date and Qibla.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/pomodoro-light.png"/><img src="screenshots/pomodoro.png" alt="The Pomodoro focus timer: a 25:00 countdown ring with start, reset and skip" width="100%"/></picture><br/><sub><b>Focus timer</b>: Pomodoro sessions with a countdown ring.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/prayer-times-light.png"/><img src="screenshots/prayer-times.png" alt="Prayer times" width="100%"/></picture><br/><sub><b>Prayer times</b> (opt-in): next-prayer countdown ring, day timeline, Hijri date and Qibla.</sub></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="33%" valign="top"><img src="screenshots/clock-agenda.webp" alt="Clock panel: the time with the week and day of the year, a month calendar with event dots, and the upcoming events from tomorrow on" width="100%"/><br/><sub><b>Clock and calendar</b> with ICS feeds, Hijri dates and an agenda</sub></td>
-<td width="33%" valign="top"><img src="screenshots/world-clock.png" alt="World clock with a meeting planner" width="100%"/><br/><sub><b>World clock</b> and meeting planner</sub></td>
-<td width="33%" valign="top"><img src="screenshots/soundscapes.png" alt="Soundscapes: presets such as Corniche night and Rainy study, layers (waves, rain, wind, café murmur, fireplace and noise colours) each with its own volume, and a sleep timer" width="100%"/><br/><sub><b>Soundscapes</b>: mix ambient sounds for focus</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/clock-agenda-light.webp"/><img src="screenshots/clock-agenda.webp" alt="Clock panel: the time with the week and day of the year, a month calendar with event dots, and the upcoming events from tomorrow on" width="100%"/></picture><br/><sub><b>Clock and calendar</b> with ICS feeds, Hijri dates and an agenda</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/world-clock-light.png"/><img src="screenshots/world-clock.png" alt="World clock with a meeting planner" width="100%"/></picture><br/><sub><b>World clock</b> and meeting planner</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/soundscapes-light.png"/><img src="screenshots/soundscapes.png" alt="Soundscapes: presets such as Corniche night and Rainy study, layers (waves, rain, wind, café murmur, fireplace and noise colours) each with its own volume, and a sleep timer" width="100%"/></picture><br/><sub><b>Soundscapes</b>: mix ambient sounds for focus</sub></td>
 </tr>
 </table>
 
@@ -122,8 +122,8 @@ entry or an unambiguous installed-app match can open the application.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/clipboard.webp" alt="The clipboard panel: filter chips, a pinned OKLCH colour, a note, a link shown by its site, a CSS rule in monospace, an image thumbnail, rendered Markdown and a hex colour swatch" width="100%"/><br/><sub><b>Clipboard</b>: every kind shown the way it looks best</sub></td>
-<td width="50%" valign="top"><img src="screenshots/clipboard-collection.webp" alt="The clipboard filtered to the Palette collection: two colours with their swatches, hex and OKLCH" width="100%"/><br/><sub><b>Collections</b>: a palette kept together, with rename and delete</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/clipboard-light.webp"/><img src="screenshots/clipboard.webp" alt="The clipboard panel: filter chips, a pinned OKLCH colour, a note, a link shown by its site, a CSS rule in monospace, an image thumbnail, rendered Markdown and a hex colour swatch" width="100%"/></picture><br/><sub><b>Clipboard</b>: every kind shown the way it looks best</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/clipboard-collection-light.webp"/><img src="screenshots/clipboard-collection.webp" alt="The clipboard filtered to the Palette collection: two colours with their swatches, hex and OKLCH" width="100%"/></picture><br/><sub><b>Collections</b>: a palette kept together, with rename and delete</sub></td>
 </tr>
 </table>
 
@@ -237,10 +237,14 @@ displays at negative layout coordinates.
   unmuted audio without a media player, the panel also shows a **Live audio**
   spectrum synced to the active output sink.
 - **Sliders that are the visualizer** (Studio → Themes → Components →
-  *Sliders as visualizers*, off by default): the media player's track
-  slider, the output's volume, or both draw the live sound along their own
-  track, as bars or a wave. Panels showing one leave out their separate
-  visualizer. Microphone, brightness and per-app sliders stay plain.
+  *Sliders as visualizers*, on by default): the media player's track slider
+  and the output's volume draw the live sound along their own track, as bars
+  or a wave. Choose one of them, both or *Off*. Panels showing one leave out
+  their separate visualizer. Microphone, brightness and per-app sliders stay
+  plain. Listening never changes how the music plays. Three
+  more settings there set how often a moving slider is drawn (every screen
+  refresh, 60 or 30 times a second), how far quiet music moves it and how
+  gently it falls back.
 - **Soundscapes**: an ambient mixer synthesized live in Rust, with no audio
   files: Corniche sea waves, rain, wind, café murmur, a crackling fireplace
   and white / pink / brown noise. Each layer has its own volume, plus master,
@@ -309,8 +313,8 @@ displays at negative layout coordinates.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/session-menu-top.webp" alt="The session menu at the top centre: a column of round buttons (lock, log out, sleep, restart, shut down) hanging from the bar, joined to it with curved corners" width="100%"/><br/><sub><b>Top centre</b>, hanging from the bar</sub></td>
-<td width="50%" valign="top"><img src="screenshots/session-menu-side.webp" alt="The session menu as a column of round buttons docked to the screen edge opposite the sidebar" width="100%"/><br/><sub><b>Side</b>, the default</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/session-menu-top-light.webp"/><img src="screenshots/session-menu-top.webp" alt="The session menu at the top centre: a column of round buttons (lock, log out, sleep, restart, shut down) hanging from the bar, joined to it with curved corners" width="100%"/></picture><br/><sub><b>Top centre</b>, hanging from the bar</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/session-menu-side-light.webp"/><img src="screenshots/session-menu-side.webp" alt="The session menu as a column of round buttons docked to the screen edge opposite the sidebar" width="100%"/></picture><br/><sub><b>Side</b>, the default</sub></td>
 </tr>
 </table>
 

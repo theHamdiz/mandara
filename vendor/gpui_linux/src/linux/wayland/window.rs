@@ -575,6 +575,9 @@ pub struct WaylandWindowStatePtr {
     state: Rc<RefCell<WaylandWindowState>>,
     callbacks: Rc<RefCell<Callbacks>>,
     frame_loop: Rc<Cell<FrameLoop>>,
+    /// Mandara patch 10: the frame being handled leaves the surface as it is
+    /// and the next one is meant for the next refresh.
+    wait_for_refresh: Rc<Cell<bool>>,
     frame_ping: Ping,
     scheduled_frame_at: Rc<Cell<Option<Instant>>>,
 }
@@ -961,6 +964,7 @@ impl WaylandWindow {
             )?)),
             callbacks: Rc::new(RefCell::new(Callbacks::default())),
             frame_loop: Rc::new(Cell::new(FrameLoop::Unconfigured)),
+            wait_for_refresh: Rc::default(),
             frame_ping,
             scheduled_frame_at: Rc::new(Cell::new(None)),
         });
@@ -1054,6 +1058,7 @@ impl WaylandWindowStatePtr {
 
     fn complete_frame(&self) {
         self.arm_idle_release();
+        let wait_for_refresh = self.wait_for_refresh.take();
         let mut state = self.state.borrow_mut();
 
         let frame_loop = self.frame_loop.get();
@@ -1068,12 +1073,7 @@ impl WaylandWindowStatePtr {
             if frame_loop == FrameLoop::PresentationFailed
                 && state.presentation == PresentationState::RetryAfterPresent
             {
-                if state.pending_frame_callback.is_none() {
-                    let callback = state.surface.frame(&state.globals.qh, state.surface.id());
-                    state.pending_frame_callback = Some(callback);
-                }
-                state.surface.commit();
-                self.frame_loop.set(FrameLoop::AwaitingCallback);
+                self.await_refresh(&mut state);
                 return;
             }
 
@@ -1083,6 +1083,17 @@ impl WaylandWindowStatePtr {
             let delay = state.take_retry_delay();
             drop(state);
             client.schedule_frame_retry(&surface_id, delay);
+            return;
+        }
+
+        // Mandara patch 10: the compositor paces what is meant for the next
+        // refresh; the timer below knows nothing of the screen's rate.
+        if wait_for_refresh
+            && frame_loop == FrameLoop::RescheduleRequested
+            && !state.redraw_requested
+            && state.presentation == PresentationState::Presented
+        {
+            self.await_refresh(&mut state);
             return;
         }
 
@@ -1097,6 +1108,16 @@ impl WaylandWindowStatePtr {
         }
 
         self.frame_loop.set(FrameLoop::Parked);
+    }
+
+    /// Has the compositor tell of the next refresh without a new picture.
+    fn await_refresh(&self, state: &mut WaylandWindowState) {
+        if state.pending_frame_callback.is_none() {
+            let callback = state.surface.frame(&state.globals.qh, state.surface.id());
+            state.pending_frame_callback = Some(callback);
+        }
+        state.surface.commit();
+        self.frame_loop.set(FrameLoop::AwaitingCallback);
     }
 
     /// Mandara patch 8: arms the timer that frees the renderer's idle GPU
@@ -2203,6 +2224,10 @@ impl PlatformWindow for WaylandWindow {
 
     fn schedule_frame(&self) {
         self.0.schedule_frame();
+    }
+
+    fn wait_for_refresh(&self) {
+        self.0.wait_for_refresh.set(true);
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {

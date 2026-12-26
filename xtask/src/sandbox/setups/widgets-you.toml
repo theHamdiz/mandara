@@ -1,14 +1,17 @@
-# Docs widgets "You and your shortcuts", in light mode: digit boxes with a
+# Docs widgets "You and your shortcuts": digit boxes with a
 # week strip, the year in dots, a profile card on a squircle with a hard
 # shadow, wavy gauges, app shortcuts, quick toggles, a volume slider and
 # the palette.
 # `cargo xtask sandbox up --config xtask/src/sandbox/setups/widgets-you.toml --size 2880x1620 --scale 2`,
 # then the wallpaper once:
-#   sandbox msg wallgen generate glass --palette nord --seed 0x38 --size 2880x1620 --format png --no-apply --light
+#   sandbox msg wallgen generate contours --palette nord --seed 0x38 --size 2880x1620 --format png --no-apply --light
 # Wait for `sandbox msg wallgen status` to report no running job before restarting.
 #   sandbox shell restart   (the shell loads the wallpaper, which didn't exist yet when it started)
 #   sandbox msg theme wallpaper tonal-spot
 # then `sandbox audio play`, `sandbox msg notifications clear` and `sandbox shot`.
+# Each picture is a dark and light pair: make the wallpaper again with
+# `--light` (`--dark` for the dark one; the second is saved as `…-2.png`), then
+# `sandbox msg wallpaper set FILE` and `sandbox msg theme mode light`.
 
 [appearance]
 icon_theme = "Papirus"
@@ -139,4 +142,4 @@ defaults_version = 1
 enabled = ["dock", "desktop-clocks", "desktop-identity", "desktop-monitor", "wallpaper-generator"]
 
 [wallpaper]
-path = "/home/demo/Pictures/Wallpapers/Generated/glass-000038-2880x1620.png"
+path = "/home/demo/Pictures/Wallpapers/Generated/contours-000038-2880x1620.png"

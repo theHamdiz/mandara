@@ -364,7 +364,10 @@ impl Liquid {
     /// shared `from → to` gradient, interpolated in Oklab so it never greys.
     fn fill_between(&self, a: f32, b: f32, from: Color, to: Color, angle: f32) -> Background {
         let (len, (g0, g1)) = (b - a, self.gradient);
-        if len < MIN_GRADIENT_PX || g1 - g0 < MIN_GRADIENT_PX {
+        if mandara_core::material::flat_colors()
+            || len < MIN_GRADIENT_PX
+            || g1 - g0 < MIN_GRADIENT_PX
+        {
             return from.hsla().into();
         }
         linear_gradient(
@@ -1459,8 +1462,10 @@ pub fn register(r: &mut PluginRegistry) {
                         ))
                         .child(name);
                     let layout_pill = if switches {
-                        layout_pill.cursor_pointer().on_click(|_, _, cx| {
-                            let _ = dispatch(cx, |b| b.cycle_layout(""));
+                        // Of the display this bar is on, focused or not.
+                        let monitor = monitor.clone();
+                        layout_pill.cursor_pointer().on_click(move |_, _, cx| {
+                            let _ = dispatch(cx, |b| b.cycle_layout(&monitor));
                         })
                     } else {
                         layout_pill

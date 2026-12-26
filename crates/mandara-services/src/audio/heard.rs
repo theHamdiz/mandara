@@ -71,6 +71,12 @@ pub struct StreamFacts {
     pub link_group: Option<String>,
 }
 
+impl StreamFacts {
+    pub fn of(s: &protocol::SinkInputInfo) -> Self {
+        Self { sink: s.sink_index, link_group: raw_prop(&s.props, "node.link-group") }
+    }
+}
+
 /// Whether a sink or stream is one of Mandara's equalizer's own nodes
 /// (`mandara.equalizer = true`, see `crate::equalizer::conf`).
 pub fn is_equalizer(props: &protocol::Props) -> bool {
@@ -121,6 +127,29 @@ pub fn heard(default: &str, sinks: &[SinkFacts], streams: &[StreamFacts], easy_e
     linked.or(configured).or(only_playing).unwrap_or_else(|| d.name.clone())
 }
 
+/// Every sink with whether nothing playing to it can be heard, from the
+/// `muted` flags the server reports. An effects processor's own mute silences
+/// nothing: it is as silent as the device it plays to.
+pub fn silent(sinks: &[SinkFacts], muted: &[(u32, bool)], streams: &[StreamFacts], easy_effects_output: Option<&str>) -> Vec<(u32, bool)> {
+    let is_muted = |index: u32| muted.contains(&(index, true));
+    sinks
+        .iter()
+        .map(|s| {
+            if !s.volume_ignored {
+                return (s.index, is_muted(s.index));
+            }
+            let output = heard(&s.name, sinks, streams, easy_effects_output);
+            (s.index, sinks.iter().any(|o| o.index != s.index && o.name == output && is_muted(o.index)))
+        })
+        .collect()
+}
+
+/// Easy Effects' configured output device, read only when one of `sinks` is
+/// Easy Effects'.
+pub fn easy_effects_output_for(sinks: &[SinkFacts]) -> Option<String> {
+    sinks.iter().any(|s| s.easy_effects && s.volume_ignored).then(easy_effects_output).flatten()
+}
+
 /// Easy Effects' configured output device, if its settings name one.
 pub fn easy_effects_output() -> Option<String> {
     let files: Vec<PathBuf> = [dirs::config_dir().map(|c| c.join(EASY_EFFECTS_RC)), dirs::home_dir().map(|h| h.join(EASY_EFFECTS_FLATPAK_RC))].into_iter().flatten().collect();
@@ -165,6 +194,20 @@ mod tests {
         let sinks = [card(1, USB, false), card(2, HDMI, true), eq];
         let streams = [StreamFacts { sink: 1, link_group: Some("filter-chain-7-21".into()) }];
         assert_eq!(heard("mandara_equalizer", &sinks, &streams, None), USB, "its linked stream leads to the device");
+    }
+
+    /// The effects sink's own mute silences nothing; the device's does.
+    #[test]
+    fn an_effects_sink_is_as_silent_as_its_device() {
+        let sinks = [card(1, USB, true), card(2, HDMI, false), easy_effects()];
+        let linked = [StreamFacts { sink: 1, link_group: Some("ee_sink_group".into()) }];
+        let silent = |muted: &[(u32, bool)], streams: &[StreamFacts], output: Option<&str>| silent(&sinks, muted, streams, output);
+        assert_eq!(silent(&[(1, false), (2, false), (1874, true)], &linked, None), [(1, false), (2, false), (1874, false)]);
+        assert_eq!(silent(&[(1, true), (2, false), (1874, true)], &linked, None), [(1, true), (2, false), (1874, true)]);
+        assert_eq!(silent(&[(1, true), (2, false), (1874, false)], &[], Some(HDMI)), [(1, true), (2, false), (1874, false)], "it plays to the other device");
+        assert_eq!(silent(&[(1, false), (2, true), (1874, false)], &[], Some(HDMI)), [(1, false), (2, true), (1874, true)]);
+        // Nowhere to follow it to: it counts as heard.
+        assert_eq!(super::silent(&[easy_effects()], &[(1874, true)], &[], None), [(1874, false)]);
     }
 
     #[test]

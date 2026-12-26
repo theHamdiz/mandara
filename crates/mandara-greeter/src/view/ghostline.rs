@@ -586,7 +586,7 @@ impl GreeterView {
                     cx.notify();
                 }))
             })
-            .child(self.avatar_el(entry, d, f));
+            .child(self.avatar_el(entry, d, f, f.white));
         div()
             .h(px(u.avatar_size.max(u.name_size * 1.3 + 18.0) * k))
             .flex()

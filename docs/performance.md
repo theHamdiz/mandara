@@ -146,7 +146,7 @@ frame times live, so you can check these numbers on your machine (Studio
 runs as its own process and is measured separately):
 
 <p align="center">
-  <img src="screenshots/studio-performance.webp" alt="Studio Performance: the shell's CPU, memory, video memory and frame times" width="100%"/>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-performance-light.webp"/><img src="screenshots/studio-performance.webp" alt="Studio Performance: the shell's CPU, memory, video memory and frame times" width="100%"/></picture>
   <br/>
   <sub>Studio → Performance in the demo session the screenshots are taken in.</sub>
 </p>

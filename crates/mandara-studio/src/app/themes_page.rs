@@ -56,6 +56,8 @@ const MOCK_GAP: f32 = 4.0;
 /// The desktop clock widget (start side) and its date line.
 const MOCK_CLOCK_TEXT: f32 = 40.0;
 const MOCK_DATE_TEXT: f32 = 11.0;
+/// About the clock's width, for the wallpaper it lies on.
+const MOCK_CLOCK_W: f32 = 110.0;
 const MOCK_CLOCK_LEFT: f32 = 26.0;
 const MOCK_CLOCK_TOP: f32 = 40.0;
 /// The clock is left out of mocks drawn smaller than this scale.
@@ -204,17 +206,38 @@ pub(super) fn section_head(title: impl Into<SharedString>, detail: impl Into<Sha
         .into_any_element()
 }
 
+/// The wallpaper colour under the mock's clock: `tone`'s picture covers the
+/// `w` × `h` mock, so its edges may be out of sight, and the clock starts on
+/// the right in a right-to-left language.
+fn mock_clock_ground(tone: &image::RgbImage, w: f32, h: f32, rtl: bool) -> Color {
+    let k = w / MOCK_REF_W_PX;
+    let (cw, ch) = (MOCK_CLOCK_W * k / w, (MOCK_CLOCK_TEXT + MOCK_DATE_TEXT) * k / h.max(1.0));
+    let x = MOCK_CLOCK_LEFT * k / w + cw / 2.0;
+    let y = MOCK_CLOCK_TOP * k / h.max(1.0) + ch / 2.0;
+    let x = if rtl { 1.0 - x } else { x };
+    let (tw, th) = (tone.width().max(1) as f32, tone.height().max(1) as f32);
+    let scale = (w / tw).max(h / th).max(f32::EPSILON);
+    let (seen_w, seen_h) = (w / (tw * scale), h / (th * scale));
+    let center = (0.5 + (x - 0.5) * seen_w, 0.5 + (y - 0.5) * seen_h);
+    mandara_ui::desktop::region_tone(tone, center, (cw / 2.0 * seen_w, ch / 2.0 * seen_h))
+}
+
 /// A mock of the shell in `tp`, `w` × `h` logical px: the bar, desktop
 /// clock, panel and dock, plus (with `detail`) the date and a media card. With a
 /// wallpaper thumbnail it fills the sky; otherwise a tinted gradient does.
-pub(super) fn shell_mock(tp: &MandaraPalette, wallpaper: Option<PathBuf>, w: f32, h: f32, radius: f32, detail: bool) -> gpui::Div {
+pub(super) fn shell_mock(tp: &MandaraPalette, wallpaper: Option<(PathBuf, Option<Rc<image::RgbImage>>)>, w: f32, h: f32, radius: f32, detail: bool) -> gpui::Div {
     let k = w / MOCK_REF_W_PX;
     let s = move |v: f32| px(v * k);
     let frame = mandara_ui::shell::frame_color(tp).hsla();
     let accent = mandara_core::oklab_gradient(HORIZONTAL_DEG, tp.accent_gradient_start, tp.accent_gradient_end);
     let line = |w: f32, alpha: f32| div().w(s(w)).h(s(MOCK_LINE_H)).rounded_full().bg(tp.on_surface.with_alpha(alpha).hsla());
     let mut root = div().relative().w(px(w)).h(px(h)).flex_none().rounded(px(radius)).overflow_hidden().bg(mandara_core::oklab_gradient(DIAGONAL_DEG, tp.surface_dim, tp.surface_dim.mix(tp.primary, MOCK_SKY_TINT)));
-    if let Some(wall) = wallpaper {
+    // Over a wallpaper the clock picks its ink as the desktop's does.
+    let mut ink = tp.on_surface;
+    if let Some((wall, tone)) = wallpaper {
+        if let Some(tone) = tone {
+            ink = mandara_ui::desktop::ink_for(Some(mock_clock_ground(&tone, w, h, mandara_i18n::language().is_rtl())), tp.primary).fg;
+        }
         root = root.child(img(wall).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(gpui::ObjectFit::Cover));
     }
     // The bar: launcher and workspaces, the clock centred, status at the end.
@@ -253,8 +276,8 @@ pub(super) fn shell_mock(tp: &MandaraPalette, wallpaper: Option<PathBuf>, w: f32
             .row()
             .flex_col()
             .cross_start()
-            .child(div().text_size(s(MOCK_CLOCK_TEXT)).line_height(s(MOCK_CLOCK_TEXT)).font_weight(FontWeight::SEMIBOLD).font_features(mandara_ui::fonts::tabular_nums()).text_color(tp.on_surface.with_alpha(ALPHA_90).hsla()).child(MOCK_TIME))
-            .children(date.map(|d| div().text_size(s(MOCK_DATE_TEXT)).text_color(tp.on_surface.with_alpha(ALPHA_70).hsla()).child(d))),
+            .child(div().text_size(s(MOCK_CLOCK_TEXT)).line_height(s(MOCK_CLOCK_TEXT)).font_weight(FontWeight::SEMIBOLD).font_features(mandara_ui::fonts::tabular_nums()).text_color(ink.with_alpha(ALPHA_90).hsla()).child(MOCK_TIME))
+            .children(date.map(|d| div().text_size(s(MOCK_DATE_TEXT)).text_color(ink.with_alpha(ALPHA_70).hsla()).child(d))),
     ));
     if detail {
         root = root.child(
@@ -334,15 +357,17 @@ impl StudioView {
             let done = path.clone();
             let task = cx.background_executor().spawn(async move {
                 let thumb = mandara_ui::wallpaper::thumbnail(&job).ok();
+                let tone = thumb.as_deref().and_then(mandara_ui::wallpaper::thumbnail_tone);
                 let seeds = mandara_theme::material::extract_seeds(&job, WALLPAPER_SEEDS).map(|s| s.into_iter().map(|s| s.color).collect::<Vec<_>>());
-                (thumb, seeds)
+                (thumb, tone, seeds)
             });
             cx.spawn(async move |this, cx| {
-                let (thumb, result) = task.await;
+                let (thumb, tone, result) = task.await;
                 let _ = this.update(cx, |this, cx| {
                     this.seeds_loading = None;
                     if let Some(thumb) = thumb {
                         this.wallpaper_thumb = Some((done.clone(), thumb));
+                        this.wallpaper_tone = tone.map(Rc::new);
                     }
                     // A wallpaper without seeds (unreadable, or no colors to
                     // take) is remembered too: asking again on every frame
@@ -375,7 +400,7 @@ impl StudioView {
         let inner_w = self.page.column_w - 2.0 * SPACE_16_PX;
         let grows = HERO_MOCK_GROW + HERO_INFO_GROW;
         let mock_w = if split { ((inner_w - SPACE_20_PX) * HERO_MOCK_GROW / grows).floor() } else { inner_w };
-        let mock = shell_mock(p, thumb, mock_w, (mock_w * HERO_MOCK_ASPECT).floor(), RADIUS_18_PX, true);
+        let mock = shell_mock(p, thumb.map(|t| (t, self.wallpaper_tone.clone())), mock_w, (mock_w * HERO_MOCK_ASPECT).floor(), RADIUS_18_PX, true);
         // The info column beside (or under) the mock, less its padding.
         let info_w = if split { inner_w - mock_w - SPACE_20_PX } else { inner_w } - 2.0 * SPACE_6_PX;
         let mode = registry::by_path(THEME_MODE_PATH).map(|setting| self.control(setting, super::choice::Room::under(info_w), cfg, p, cx));
@@ -668,6 +693,28 @@ mod preview_tests {
     use super::*;
     use mandara_i18n::{Lang, with_language};
     use mandara_theme::{PaletteAdjustments, catalog::ThemeOrigin};
+
+    /// The mock's clock reads the wallpaper on the side it stands on: left,
+    /// or right in Arabic.
+    #[test]
+    fn the_mock_clock_is_read_against_the_wallpaper_under_it() {
+        let halves = image::RgbImage::from_fn(160, 100, |x, _| if x < 80 { image::Rgb([20, 20, 30]) } else { image::Rgb([240, 236, 230]) });
+        let light_ink = |rtl| mandara_ui::desktop::ink_for(Some(mock_clock_ground(&halves, 480.0, 288.0, rtl)), Color::from_rgba8(20, 140, 180, 255)).light;
+        assert!(light_ink(false), "light digits on the dark side");
+        assert!(!light_ink(true), "dark digits on the light side");
+    }
+
+    /// The mock is wider than the thumbnail, whose top and bottom it hides.
+    #[test]
+    fn what_the_mock_hides_does_not_colour_its_clock() {
+        const HIDDEN: u32 = 10;
+        let bands = image::RgbImage::from_fn(160, 100, |_, y| if (HIDDEN..100 - HIDDEN).contains(&y) { image::Rgb([240, 236, 230]) } else { image::Rgb([0, 0, 0]) });
+        let at = |tone: &image::RgbImage| mock_clock_ground(tone, 480.0, 240.0, false);
+        let seen = mandara_ui::wallpaper::tone_shown(&bands, 0.5);
+        assert_eq!(seen.dimensions(), (160, 80));
+        assert_eq!(at(&bands).to_rgba8(), [240, 236, 230, 255]);
+        assert_eq!(at(&bands).to_rgba8(), at(&seen).to_rgba8());
+    }
 
     /// Build a retained gallery without reading any user theme files.
     fn gallery(theme: catalog::ThemeDef, dark: bool) -> ThemeGallery {

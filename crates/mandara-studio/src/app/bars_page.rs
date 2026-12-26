@@ -120,16 +120,20 @@ impl StudioView {
         }
         let body = match tab {
             BarsTab::Bar => {
-                let view = self.view_config(cfg);
+                // Only clone & rotate when editing a non-primary bar; otherwise
+                // keep the primed `&ShellConfig` address so every row hits cache.
+                let rotated = super::rotates_bar(self.section, self.selected_bar.as_deref(), &cfg.bars.order)
+                    .then(|| self.view_config(cfg));
+                let view = rotated.as_ref().unwrap_or(cfg);
                 let manager = self.bar_manager(cfg, p, cx);
                 let rows = self.rows(
                     registry::in_section(Section::Bars)
                         .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
-                    &view,
+                    view,
                     p,
                     cx,
                 );
-                let designer = self.bar_designer(&view, p, window, cx);
+                let designer = self.bar_designer(view, p, window, cx);
                 let displays =
                     self.displays_link(mandara_config::outputs::SurfaceKind::Bar, self.selected_bar.clone(), cfg, p, cx);
                 div()
@@ -140,7 +144,7 @@ impl StudioView {
                     .child(designer)
                     .child(rows)
                     .child(displays)
-                    .child(self.bar_menu_editor(&view, p, cx))
+                    .child(self.bar_menu_editor(view, p, cx))
                     .into_any_element()
             }
             BarsTab::Sidebars => self.sidebars_tab(cfg, p, window, cx),

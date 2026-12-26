@@ -24,8 +24,8 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/studio-marketplace.webp" alt="Plugins → Discover filtered to Desktop widgets: Calendar card, Countdown, Desktop clocks, Desktop decorations, Desktop fun, Desktop info, Desktop productivity and Desktop shortcuts and you, each with its painted cover" width="100%"/><br/><sub><b>Discover</b>: the desktop widget plugins and their painted covers</sub></td>
-<td width="50%" valign="top"><img src="screenshots/studio-plugin-detail.webp" alt="The Desktop clocks product page: its icon, info strip, painted cover, more like this and what it does" width="100%"/><br/><sub><b>Product page</b>: art, more like this, permissions and settings</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-marketplace-light.webp"/><img src="screenshots/studio-marketplace.webp" alt="Plugins → Discover: the categories and a featured plugin with its painted cover" width="100%"/></picture><br/><sub><b>Discover</b>: the categories and the featured plugins</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-plugin-detail-light.webp"/><img src="screenshots/studio-plugin-detail.webp" alt="The Desktop clocks product page: its icon, info strip, painted cover, more like this and what it does" width="100%"/></picture><br/><sub><b>Product page</b>: art, more like this, permissions and settings</sub></td>
 </tr>
 </table>
 
@@ -699,8 +699,8 @@ what plays.
   badge, the title, format, bitrate and buffer health, and a level meter),
   previous / play / next, a favourite button, a sleep timer that fades the
   sound out, and the volume slider in your chosen slider design (with
-  *Sliders as visualizers* on for volume, that slider shows the level
-  instead of the meter).
+  *Sliders as visualizers* on for volume, as it is by default, that slider
+  shows the level instead of the meter).
 - **The bar** shows the station's art, a live dot and the title, which
   scrolls only when it doesn't fit and stays still with reduced motion.
   Right-click it to play or pause.

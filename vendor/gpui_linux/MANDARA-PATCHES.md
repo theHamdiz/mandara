@@ -204,6 +204,17 @@ stale last pointer coordinates inside the surface. Calling
 `focused_window.set_hovered(false)` before `focused_window.handle_input(input)`
 makes `Leave` symmetric with `Enter`.
 
+## 10. The compositor paces refreshes without a new picture (`wayland/window.rs`)
+
+A frame that changes nothing but asks for another one is followed by a timer
+of 16.7 ms, whatever the screen's rate. Live quads (patch 25 of `gpui`) that
+move on every second refresh would then move at uneven times on a 120 or
+144 Hz screen, and another change of the window would wait for that timer.
+`PlatformWindow::wait_for_refresh` marks such a frame: a surface that has
+presented commits a frame callback without a buffer, as a failed present
+already does, so the next frame comes with the next refresh. Nothing else uses
+it; other frames keep the timer.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

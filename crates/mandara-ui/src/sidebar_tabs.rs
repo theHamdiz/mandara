@@ -14,8 +14,8 @@
 //! * The last tab is remembered in `$XDG_STATE_HOME/mandara/sidebar.toml`
 //!   (unless "Always open on the first tab"), and each tab keeps its own
 //!   scroll position.
-//! * The strip: right-click a tab for Rename / Change icon / Move / Delete;
-//!   "+" makes a tab in place; Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1…9 switch.
+//! * The strip: right-click a tab for Rename / Change icon / Edit (in Studio) /
+//!   Move / Delete; "+" makes a tab in place; Ctrl+Tab, Ctrl+Shift+Tab and Ctrl+1…9 switch.
 //!   Tabs past the strip's width scroll sideways (wheel, touchpad,
 //!   click-drag) under edge fades, the switched-to tab scrolls into view on
 //!   a spring, and "+" stays pinned after them. Idle tabs shrink to their
@@ -71,7 +71,20 @@ pub const TAB_ICONS: &[&str] = &[
     "grid", "tiles", "bell", "calendar", "list-check", "note", "music", "headphones", "cpu", "monitor", "cloud-sun", "coffee", "heart",
     "bolt", "zap", "globe", "folder", "terminal", "clock", "timer", "leaf", "flame", "user", "sliders", "image", "package", "server",
     "shield", "key", "box", "pencil", "waves", "crescent", "sun", "moon",
+    "books", "gamepad", "ship",
 ];
+
+/// The places beside tab `ix` of `count` on the strip, left and right as
+/// seen: the strip runs from the right in right-to-left languages.
+fn neighbours(ix: usize, count: usize, rtl: bool) -> (Option<usize>, Option<usize>) {
+    let (before, after) = (ix.checked_sub(1), Some(ix + 1).filter(|next| *next < count));
+    if rtl { (after, before) } else { (before, after) }
+}
+
+/// Where Studio edits the tab `id`: its name, icon and cards.
+pub fn studio_target(id: &str) -> String {
+    format!("bars/sidebars/sidebar/{id}")
+}
 
 /// How long the sidebar stays closed before its cards are dropped: a quick
 /// close and reopen (or a hover-revealed sidebar brushed twice) keeps them.
@@ -1019,15 +1032,21 @@ impl SidebarTabs {
                 let (rid, rname) = (tab.id.clone(), tab.name.clone());
                 let iid = tab.id.clone();
                 let cid = tab.id.clone();
+                let target = studio_target(&tab.id);
                 let mut v: Vec<AnyElement> = vec![
                     item("tab-menu-rename", "pencil", mandara_i18n::tk("Rename"), palette.on_surface, Box::new(move |v, window, cx| get(v).start_rename(rid.clone(), &rname, get, window, cx)), cx),
                     item("tab-menu-icon", "image", mandara_i18n::tk("Change icon"), palette.on_surface, Box::new(move |v, _, _| get(v).menu = Some(TabMenu::Icons(iid.clone()))), cx),
+                    item("tab-menu-edit", "sliders", mandara_i18n::tk("Edit"), palette.on_surface, Box::new(move |v, _, cx| {
+                        get(v).menu = None;
+                        crate::state::open_studio_at(Some(target.clone()), cx);
+                    }), cx),
                 ];
-                if ix > 0 {
-                    v.push(item("tab-menu-left", "chevron-left", mandara_i18n::tk("Move left"), palette.on_surface, edit(Box::new(|s, i| { let _ = s.move_tab(i, i - 1); })), cx));
+                let (left, right) = neighbours(ix, sc.tabs.len(), mandara_i18n::language().is_rtl());
+                if let Some(to) = left {
+                    v.push(item("tab-menu-left", "chevron-left", mandara_i18n::tk("Move left"), palette.on_surface, edit(Box::new(move |s, i| { let _ = s.move_tab(i, to); })), cx));
                 }
-                if ix + 1 < sc.tabs.len() {
-                    v.push(item("tab-menu-right", "chevron-right", mandara_i18n::tk("Move right"), palette.on_surface, edit(Box::new(|s, i| { let _ = s.move_tab(i, i + 1); })), cx));
+                if let Some(to) = right {
+                    v.push(item("tab-menu-right", "chevron-right", mandara_i18n::tk("Move right"), palette.on_surface, edit(Box::new(move |s, i| { let _ = s.move_tab(i, to); })), cx));
                 }
                 if sc.tabs.len() > 1 {
                     v.push(item("tab-menu-delete", "trash", mandara_i18n::tk("Delete…"), palette.urgent_coral, Box::new(move |v, _, _| get(v).menu = Some(TabMenu::Confirm(cid.clone()))), cx));
@@ -1510,6 +1529,15 @@ mod tests {
         assert_eq!(take_flag(&w("Deep work --icon timer"), "--icon"), (w("Deep work"), Some("timer".into())));
         assert_eq!(take_flag(&w("--icon=leaf Garden"), "--icon"), (w("Garden"), Some("leaf".into())));
         assert_eq!(take_flag(&w("Plain"), "--icon"), (w("Plain"), None));
+    }
+
+    #[test]
+    fn left_and_right_are_what_you_see() {
+        assert_eq!(neighbours(0, 3, false), (None, Some(1)));
+        assert_eq!(neighbours(2, 3, false), (Some(1), None));
+        assert_eq!(neighbours(0, 3, true), (Some(1), None), "the first tab is at the right end");
+        assert_eq!(neighbours(1, 3, true), (Some(2), Some(0)));
+        assert_eq!(neighbours(0, 1, true), (None, None));
     }
 
     #[test]

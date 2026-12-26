@@ -239,15 +239,19 @@ fn file(extra: &str) -> String {
 /// visualizers in it stays your choice.
 #[test]
 fn a_look_that_unsets_the_style_keeps_your_visualizer_sliders() {
-    use crate::desktop::{SliderVisualizer, SliderVisualizerStyle};
+    use crate::desktop::{SliderVisualizer, SliderVisualizerRate, SliderVisualizerStyle};
     let look = parse(&file("unset = [\"style\"]\n")).expect("a section may be unset");
     let mut mine = ShellConfig::default();
     mine.style.slider_visualizer = SliderVisualizer::Both;
     mine.style.slider_visualizer_style = SliderVisualizerStyle::Wave;
+    mine.style.slider_visualizer_rate = SliderVisualizerRate::Thirty;
+    mine.style.slider_visualizer_sensitivity = 1.5;
+    mine.style.slider_visualizer_smoothing = 0.5;
     mine.style.radius_scale = 0.25;
     look.delta().merge_into(&mut mine);
     assert_eq!(mine.style.radius_scale, ShellConfig::default().style.radius_scale, "the style was unset");
     assert_eq!((mine.style.slider_visualizer, mine.style.slider_visualizer_style), (SliderVisualizer::Both, SliderVisualizerStyle::Wave));
+    assert_eq!((mine.style.slider_visualizer_rate, mine.style.slider_visualizer_sensitivity, mine.style.slider_visualizer_smoothing), (SliderVisualizerRate::Thirty, 1.5, 0.5));
 }
 
 #[test]

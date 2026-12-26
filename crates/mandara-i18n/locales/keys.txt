@@ -116,6 +116,7 @@
 2:255, 2:255-257, 2:255- (to the surah's end), 36 or yaseen
 2K
 2K (1440p)
+30 frames a second
 30 minutes
 3D
 45 minutes
@@ -123,6 +124,7 @@
 5 GHz (speed)
 5K
 6 digits
+60 frames a second
 8 to 63 characters, or 64 hex digits
 8K
 8–63 characters; default: the saved or a generated one
@@ -402,6 +404,7 @@ Aborted
 About
 About Jannah
 About how many pieces a new puzzle has; an untouched puzzle follows at once
+About how often moving sliders are drawn. 30 uses the least power
 About the library
 Above fullscreen windows
 Above or below the results
@@ -1151,6 +1154,7 @@ Blur
 Blur passes
 Blur radius
 Blur size
+Blur strength
 Board size
 Bokeh
 Bold
@@ -2597,6 +2601,7 @@ Edge-to-edge frame, everything at hand
 Edges
 Edges & corners
 Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.
+Edit
 Edit Mandara's shortcuts and your compositor's own
 Edit button on images; {path} is the image, e.g. swappy -f {path}
 Edit desktop
@@ -2777,6 +2782,7 @@ Every output and app is silent; your own mutes are kept
 Every page of Studio, by group
 Every prayer time today, the next one lit
 Every preset: built-in ones, Custom and yours, with their gains
+Every screen refresh
 Every shortcut: chord, keys, action, description, group and source file (JSON)
 Every step you take toward learning is a step on an easy road.
 Every system package Mandara needs is already part of this system.
@@ -2957,6 +2963,7 @@ Fill the screen
 Fill under the curve
 Filled
 Filled dial
+Fills widgets, cards and accents with one solid color instead of a gradient; soft fades at the end of lists and over pictures stay
 Film
 Film grain
 Filter by kind
@@ -3034,6 +3041,7 @@ Flake · {path}
 Flare radius
 Flat
 Flat colorful icons with blue folders
+Flat colors (no gradients)
 Flat fills (the default), raised 3D tiles with a glass rim, or see-through glass
 Flat icons based on Suru, with many app icons and symbolic sets
 Flat icons recolored to the Kanagawa palette
@@ -3392,6 +3400,7 @@ Give the station a name
 Give time to those who owe you, and let go when you can.
 Give, and give again, in every good cause you can reach.
 Glass
+Glass blur
 Glass menu
 Glass opacity
 Glass pill
@@ -3576,6 +3585,7 @@ Higher is snappier
 Higher makes strong specks stand out from faint ones
 Higher settles with less bounce
 Higher values fall back more slowly for a calmer motion
+Higher values let quiet music move the sliders more
 Highest frame rate a video wallpaper plays at; lower uses less power
 Highlight
 Highlight row, column and box
@@ -3664,6 +3674,7 @@ How an icon calls you when its app has an urgent window or a critical notificati
 How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
+How blurred your wallpaper is behind the glass menu and glass side bars
 How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel edges
 How chips and choices between options look
@@ -8002,6 +8013,9 @@ Slide the numbered tiles into order, on boards from 3 × 3 to 8 × 8
 Slide the numbers into order right on the desktop: click a tile, or use the arrows
 Slider design
 Slider handle
+Slider visualizer frame rate
+Slider visualizer sensitivity
+Slider visualizer smoothing
 Slider visualizer style
 Slider with min and max, otherwise a number field
 Sliders
@@ -8958,6 +8972,7 @@ The meaning in your language under the Arabic (English where the collection has 
 The meaning in your language under the Arabic; the Qur'an's is downloaded once from Tanzil (api.alquran.cloud). Off: Arabic only
 The meaning isn't downloaded yet
 The meaning {edition} is incomplete
+The media panel's progress slider is the visualizer now, so this shows only for sound without a track
 The menu a right-click on empty desktop opens: a ring of icons around the pointer, or the classic list.
 The menu has its most custom items
 The model returned no text
@@ -9191,6 +9206,7 @@ The verse or hadith on screen now and today's step
 The version being restored can't use or manage the {title}, so it stays as it is, unused, until Mandara is updated again
 The visualizer listens through PulseAudio or PipeWire; start one to use it
 The volume beside the speaker icon
+The volume slider is the visualizer now, so the radio shows no meter beside it
 The volume, brightness and mixer sliders in the main menu, panels and the sidebar
 The wallpaper Mandara is drawing
 The wallpaper's own colour
@@ -9272,6 +9288,7 @@ Third shape
 Third-party
 Third-party plugins
 Third-party plugins already installed from the marketplace or your plugin folders
+Thirteen looks, each with its own controls. Previews use your palette and seed.
 Thiruvalluvar
 This AppImage's runtime isn't a valid program
 This Aqueous entry needs to be edited in its source configuration.
@@ -9693,7 +9710,6 @@ Turning on and off, including automatically
 Turning the launcher on, dimming the screen, the keyboard and how apps start
 Turns while playing
 Twelve
-Thirteen looks, each with its own controls. Previews use your palette and seed.
 Twenty past {hour}
 Twenty to {hour}
 Twenty-five past {hour}
@@ -9979,6 +9995,7 @@ Used by {tool}
 Used for most text
 Used instead while the theme is dark; empty uses the folder above
 Used instead while the theme is light; empty uses the folder above
+Used with a custom blur; at 0 your wallpaper stays sharp
 Used with the Image background
 User
 Username
@@ -10767,8 +10784,10 @@ dwl can only change the tags of the focused window
 dwl has no config file. Its settings and shortcuts are in the config.h it is built from, so there is nothing for Mandara to check or change.
 dwl has no config file: its settings and shortcuts are in the config.h it is built from. Start it with “dwl -s mandara”, and Mandara shows its tags, layout and focused window. To switch tags and layouts from Mandara, build dwl with its ipc patch.
 dwl has no config to reload: a change needs a new build and a new start
+dwl has no tag {tag}: its last one is {last}
 dwl has no window animations
 dwl isn't sharing its tags with Mandara. Start it with dwl -s mandara, or build dwl with its ipc patch.
+dwl was built with only one layout
 dwl's settings are part of dwl itself: change config.h and build it again
 dwl's shortcuts are in the config.h it is built from, so they can't be listed or changed here.
 dwl's shortcuts are part of dwl itself

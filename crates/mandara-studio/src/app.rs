@@ -195,6 +195,8 @@ pub struct StudioView {
     /// The current wallpaper's picker thumbnail (wallpaper, thumbnail file),
     /// made off the UI thread together with the seeds.
     wallpaper_thumb: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// That thumbnail in small: what the preview's clock is read against.
+    wallpaper_tone: Option<Rc<image::RgbImage>>,
     seeds_loading: Option<std::path::PathBuf>,
     /// Themes page: every theme with its palette for the current mode, read
     /// once per visit (user themes are TOML files on disk).
@@ -333,6 +335,16 @@ impl StudioView {
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
         profiles_page::track_history(cx);
+        if registry::running_compositor() == Some(mandara_config::compositor::Target::Scroll) {
+            // Scroll says whether it can blur: its setting locks then.
+            let asked = cx.background_executor().spawn(async { mandara_config::compositor::scroll_has_blur() });
+            cx.spawn(async move |this, cx| {
+                if !asked.await {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        }
         let perf = perf::new(cx);
         cx.observe(&perf, |this: &mut Self, _, cx| {
             if matches!(this.section, Section::Performance | Section::Home) && this.query.is_empty()
@@ -413,6 +425,7 @@ impl StudioView {
             font_selects: HashMap::new(),
             wallpaper_seeds: None,
             wallpaper_thumb: None,
+            wallpaper_tone: None,
             seeds_loading: None,
             themes: None,
             app_templates: Default::default(),
@@ -1451,9 +1464,17 @@ impl StudioView {
             let list: Vec<Setting> = list.into_iter().cloned().collect();
             let fold = self.fold_at(key, head, p, cx, move |this, cx| {
                 let refs: Vec<&Setting> = list.iter().collect();
-                let cfg = this.view_config(&config(cx).read(cx).snapshot());
-                this.group_card(&refs, card_w, &cfg, p, cx)
-                    .into_any_element()
+                let snap = config(cx).read(cx).snapshot();
+                if rotates_bar(this.section, this.selected_bar.as_deref(), &snap.bars.order) {
+                    let cfg = this.view_config(&snap);
+                    this.group_card(&refs, card_w, &cfg, p, cx)
+                        .into_any_element()
+                } else {
+                    // Reuse the primed Arc<ShellConfig> address so registry::json_of
+                    // hits the cache instead of re-serializing every row every frame.
+                    this.group_card(&refs, card_w, &snap, p, cx)
+                        .into_any_element()
+                }
             });
             let side = if two { sides[n] } else { 0 };
             let [first, second] = cols;

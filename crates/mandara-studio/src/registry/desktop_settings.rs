@@ -6,6 +6,7 @@ use mandara_config::desktop::defaults::{
     LOCK_CLOCK_SCALE_RANGE, LOCK_FIELD_W_RANGE, LOCK_SHAPE_HOLD_RANGE, LOCK_VIGNETTE_RANGE, SKETCH_DRAW_RANGE, SKETCH_LINE_RANGE, SLIDESHOW_INTERVAL_RANGE, SLIDESHOW_TRANSITION_RANGE,
     VIDEO_FPS_RANGE,
 };
+use mandara_config::surfaces::ranges::GLASS_BLUR;
 use mandara_i18n::tk;
 
 use super::{Control, Section, Setting, s};
@@ -15,6 +16,8 @@ const MENU_TILE_SURFACE: &[(&str, &str)] = &[("flat", tk("Flat")), ("3d", tk("3D
 const BAR_RIGHT_CLICK: &[(&str, &str)] = &[("main-menu", tk("The bar's main menu")), ("desktop-menu", tk("The desktop's menu")), ("menu", tk("Shortcuts menu"))];
 const VIDEO_CODEC: &[(&str, &str)] = &[("auto", tk("Auto (follow the GPU)")), ("av1", "AV1"), ("vp9", "VP9"), ("h264", "H.264")];
 const VIDEO_DECODE: &[(&str, &str)] = &[("auto", tk("Auto")), ("hardware", tk("Hardware (VA-API)")), ("software", tk("Software"))];
+/// `panels.surface_blur`: the blur as designed, or `panels.blur_intensity`.
+const SURFACE_BLUR: &[(&str, &str)] = &[("solid", tk("Default")), ("frost", tk("Custom"))];
 /// `panels.menu_rail`: names beside the main menu's icons, or icons only.
 const MENU_RAIL: &[(&str, &str)] = &[("compact", tk("Compact")), ("full", tk("Full"))];
 /// `panels.menu_rail_height`: as tall as its buttons, or as the panel.
@@ -32,6 +35,8 @@ pub(crate) const SLIDER_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), 
 pub(crate) const SLIDER_VISUALIZER: &[(&str, &str)] = &[("off", tk("Off")), ("progress", tk("Progress sliders")), ("volume", tk("Volume sliders")), ("both", tk("Both"))];
 /// `style.slider_visualizer_style`, in `SliderVisualizerStyle::ALL`'s order.
 pub(crate) const SLIDER_VISUALIZER_STYLE: &[(&str, &str)] = &[("bars", tk("Spectrum bars")), ("wave", tk("Wave"))];
+/// `style.slider_visualizer_rate`, in `SliderVisualizerRate::ALL`'s order.
+pub(crate) const SLIDER_VISUALIZER_RATE: &[(&str, &str)] = &[("display", tk("Every screen refresh")), ("60fps", tk("60 frames a second")), ("30fps", tk("30 frames a second"))];
 /// The other component designs, each in its design's `ALL` order
 /// (`mandara_config::components`).
 pub(crate) const BUTTON_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("square", tk("Square")), ("expressive", tk("Expressive")), ("cut", tk("Cut")), ("elevated", tk("Elevated")), ("glass", tk("Glass")), ("leaf", tk("Leaf"))];
@@ -165,6 +170,8 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Bars, tk("Behaviour"), "/bar/scroll", tk("Scroll on empty bar space"), tk("Scrolling between and around the bar's items switches workspace or changes the volume"), Choice(BAR_SCROLL)),
         s(Bars, tk("Main menu"), "/panels/menu_translucent", tk("Glass menu"), tk("The main menu is see-through glass with solid cards on it"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_opacity", tk("Glass opacity"), tk("How see-through the main menu's glass is"), Control::Slider { min: 0.2, max: 1.0, step: 0.01, unit: "" }),
+        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and glass side bars"), Choice(SURFACE_BLUR)),
+        s(Bars, tk("Main menu"), "/panels/blur_intensity", tk("Blur strength"), tk("Used with a custom blur; at 0 your wallpaper stays sharp"), Control::Slider { min: GLASS_BLUR.min as f64, max: GLASS_BLUR.max as f64, step: GLASS_BLUR.step as f64, unit: " px" }),
         s(Bars, tk("Main menu"), "/panels/menu_rail", tk("Rail"), tk("Every entry's name beside its icon, or a narrow icon-only column"), Choice(MENU_RAIL)),
         s(Bars, tk("Main menu"), "/panels/menu_rail_height", tk("Rail height"), tk("As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it"), Choice(MENU_RAIL_HEIGHT)),
         s(Bars, tk("Main menu"), "/panels/menu_patterns", tk("Tile patterns"), tk("Home cards and action tiles in the main menu wear faint geometric patterns"), Toggle),
@@ -229,6 +236,9 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, COMPONENTS, "/style/slider_handle", tk("Slider handle"), tk("The upright line between a slider's fill and its track; None shows the fill alone"), Choice(SLIDER_HANDLE)),
         s(Themes, COMPONENTS, "/style/slider_visualizer", tk("Sliders as visualizers"), tk("The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain"), Choice(SLIDER_VISUALIZER)),
         s(Themes, COMPONENTS, "/style/slider_visualizer_style", tk("Slider visualizer style"), tk("Separate bars, or one smooth wave"), Choice(SLIDER_VISUALIZER_STYLE)),
+        s(Themes, COMPONENTS, "/style/slider_visualizer_rate", tk("Slider visualizer frame rate"), tk("About how often moving sliders are drawn. 30 uses the least power"), Choice(SLIDER_VISUALIZER_RATE)),
+        s(Themes, COMPONENTS, "/style/slider_visualizer_sensitivity", tk("Slider visualizer sensitivity"), tk("Higher values let quiet music move the sliders more"), slider(0.5, 2.0, 0.1, "×")),
+        s(Themes, COMPONENTS, "/style/slider_visualizer_smoothing", tk("Slider visualizer smoothing"), tk("Higher values fall back more slowly for a calmer motion"), slider(0.0, 0.9, 0.05, "")),
         s(Themes, COMPONENTS, "/style/button_design", tk("Button design"), tk("The shape and motion of buttons in panels, the sidebar, the main menu and Studio"), Choice(BUTTON_DESIGN)),
         s(Themes, COMPONENTS, "/style/toggle_design", tk("Toggle design"), tk("How switches, check boxes and radio buttons look and move"), Choice(TOGGLE_DESIGN)),
         s(Themes, COMPONENTS, "/style/input_design", tk("Text field design"), tk("How text fields and search boxes are drawn"), Choice(INPUT_DESIGN)),
@@ -236,6 +246,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, COMPONENTS, "/style/progress_design", tk("Progress design"), tk("How meters and progress bars are drawn"), Choice(PROGRESS_DESIGN)),
         s(Themes, COMPONENTS, "/style/surface_corners", tk("Card corners"), tk("The corner family of cards; Corner roundness still sets their size"), Choice(SURFACE_CORNERS)),
         s(Themes, COMPONENTS, "/style/card_style", tk("Card style"), tk("How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it"), Choice(CARD_STYLE)),
+        s(Themes, COMPONENTS, "/theme/adjustments/flat_colors", tk("Flat colors (no gradients)"), tk("Fills widgets, cards and accents with one solid color instead of a gradient; soft fades at the end of lists and over pictures stay"), Toggle),
         s(Themes, COMPONENTS, "/looks/keep_components", tk("Keep my component designs when changing looks"), tk("Off: picking a look also brings its component designs, which you can change afterwards"), Toggle),
         s(Themes, tk("Accessibility"), "/theme/adjustments/high_contrast", tk("High contrast"), tk("Pushes text and surfaces apart to WCAG AAA (7:1)"), Toggle),
         s(Typography, tk("Size"), "/typography/weight", tk("Text weight"), tk("Weight of body text across the shell"), Choice(WEIGHTS)),

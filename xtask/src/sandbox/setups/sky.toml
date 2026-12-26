@@ -12,6 +12,9 @@
 # `sandbox shell restart` (the shell reads it at startup), then
 #   sandbox msg theme wallpaper vibrant   (the warm palette of the sunset)
 # then `sandbox msg notifications clear` and `sandbox shot`.
+# Each picture is a dark and light pair: make the wallpaper again with
+# `--light` (`--dark` for the dark one; the second is saved as `…-2.png`), then
+# `sandbox msg wallpaper set FILE` and `sandbox msg theme mode light`.
 
 [appearance]
 icon_theme = "Papirus-Dark"
@@ -45,8 +48,6 @@ ticks = true
 labels = true
 
 [desktop.widgets.items.look]
-tone = "custom"
-custom_color = "#fff6ea"
 accent = "custom"
 custom_accent = "#ffc861"
 effect = "shadow"

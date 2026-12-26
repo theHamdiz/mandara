@@ -55,7 +55,7 @@ pub fn layout(w: &DateWidget, today: NaiveDate, count: &DayCount, l: &Lingo, hij
                 out.push(Mark::new(MarkKind::Disc { c: center, r: (MOON + GAP / 2.0) * k }, InkRole::Accent).dim(MUTED));
             }
             let noon = date.and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp();
-            out.extend(super::faces::moon(center, MOON * k, super::sky::moon_phase(noon), InkRole::Fg));
+            out.extend(super::faces::moon(center, MOON * k, super::sky::moon_phase(noon), InkRole::Moonlight));
             label(&mut out, count.number(l, date), w, SMALL * k, x, y + (MOON * 2.0 + GAP / 2.0) * k, if date == count.today { InkRole::Accent } else { InkRole::Fg }, m);
         }
         return out;

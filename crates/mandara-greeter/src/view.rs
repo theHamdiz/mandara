@@ -109,6 +109,13 @@ const ROLL_OVERSHOOT_CAP: f32 = 1.05;
 /// Clock digit drop shadow: offset (px per unit scale) and alpha.
 const CLOCK_SHADOW_DY: f32 = 3.0;
 const CLOCK_SHADOW_ALPHA: f32 = 0.22;
+/// The plate behind the line under the password, under light and under dark
+/// text, and an error's lightness on each.
+const STATUS_PLATE_DARK: f32 = 0.26;
+const STATUS_PLATE_LIGHT: f32 = 0.62;
+const STATUS_ERROR_ON_DARK: f32 = 0.85;
+const STATUS_ERROR_ON_LIGHT: f32 = 0.45;
+
 /// Avatar initials and fallback icon size, fractions of the avatar.
 const INITIALS_SCALE: f32 = 0.38;
 const USER_ICON_SCALE: f32 = 0.42;
@@ -1736,9 +1743,30 @@ fn rim(rim: f32) -> Vec<BoxShadow> {
     mandara_core::glass_rim(Color::oklcha(1.0, 0.0, 0.0, 0.42 * rim), Color::oklcha(0.0, 0.0, 0.0, 0.18 * rim))
 }
 
-/// Text with a soft offset copy behind it (GPUI has no text-shadow).
-fn shadowed(text: impl Into<SharedString>, dy: f32, alpha: f32) -> AnyElement {
+/// Whether `ink` is light, for something dark behind it.
+fn light_on_dark(ink: Hsla) -> bool {
+    ink.l > 0.5
+}
+
+/// The plate behind the line under the password: dark under light text,
+/// light under dark.
+fn status_plate(ink: Hsla) -> Hsla {
+    if light_on_dark(ink) { gpui::black().opacity(STATUS_PLATE_DARK) } else { gpui::white().opacity(STATUS_PLATE_LIGHT) }
+}
+
+/// The colour of a sign-in error on that plate.
+fn status_error(p: &MandaraPalette, ink: Hsla) -> Hsla {
+    p.urgent_coral.with_lightness(if light_on_dark(ink) { STATUS_ERROR_ON_DARK } else { STATUS_ERROR_ON_LIGHT }).hsla()
+}
+
+/// Text in `ink` with a soft offset copy behind it (GPUI has no
+/// text-shadow). Only light text gets one: behind dark text it would read
+/// as a smudged second copy.
+fn shadowed(text: impl Into<SharedString>, ink: Hsla, dy: f32, alpha: f32) -> AnyElement {
     let text: SharedString = text.into();
+    if !light_on_dark(ink) {
+        return div().child(text).into_any_element();
+    }
     div()
         .relative()
         .child(div().absolute().top(px(dy)).left_0().text_color(gpui::black().opacity(alpha)).child(text.clone()))
@@ -2216,9 +2244,9 @@ impl GreeterView {
             let cell = div().relative().h(px(line)).overflow_hidden();
             let cell = match old {
                 Some(o) => cell
-                    .child(div().relative().top(px(line * (1.0 - progress))).opacity(progress.clamp(0.0, 1.0)).child(shadowed(glyph_str(ch), CLOCK_SHADOW_DY * k, CLOCK_SHADOW_ALPHA)))
-                    .child(div().absolute().left_0().top(px(-line * progress)).opacity((1.0 - progress).clamp(0.0, 1.0)).child(shadowed(glyph_str(o), CLOCK_SHADOW_DY * k, CLOCK_SHADOW_ALPHA))),
-                None => cell.child(shadowed(glyph_str(ch), CLOCK_SHADOW_DY * k, CLOCK_SHADOW_ALPHA)),
+                    .child(div().relative().top(px(line * (1.0 - progress))).opacity(progress.clamp(0.0, 1.0)).child(shadowed(glyph_str(ch), f.ground, CLOCK_SHADOW_DY * k, CLOCK_SHADOW_ALPHA)))
+                    .child(div().absolute().left_0().top(px(-line * progress)).opacity((1.0 - progress).clamp(0.0, 1.0)).child(shadowed(glyph_str(o), f.ground, CLOCK_SHADOW_DY * k, CLOCK_SHADOW_ALPHA))),
+                None => cell.child(shadowed(glyph_str(ch), f.ground, CLOCK_SHADOW_DY * k, CLOCK_SHADOW_ALPHA)),
             };
             row = row.child(match tint {
                 Some(t) if segment == 0 => cell.text_color(t),
@@ -2247,7 +2275,7 @@ impl GreeterView {
         let d = &self.config.date;
         let text = self.date_text.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
         let font = if d.font.trim().is_empty() { f.ui_font.clone() } else { self.families.get(&d.font) };
-        div().font_family(font).text_size(px(d.size * k)).font_weight(weight(d.weight)).text_color(f.ground.opacity(d.opacity)).child(shadowed(text, 1.5 * k, 0.3)).into_any_element()
+        div().font_family(font).text_size(px(d.size * k)).font_weight(weight(d.weight)).text_color(f.ground.opacity(d.opacity)).child(shadowed(text, f.ground, 1.5 * k, 0.3)).into_any_element()
     }
 
     /// Width of the password field (and a full-width session picker): the
@@ -2304,7 +2332,15 @@ impl GreeterView {
             .into_any_element()
     }
 
-    fn avatar_el(&self, entry: Option<&UserEntry>, d: f32, f: &Frame) -> AnyElement {
+    /// The ink of what sits on the card, or straight on the backdrop when
+    /// there is no card.
+    fn card_ink(&self, f: &Frame) -> Hsla {
+        if self.config.card.enabled { f.white } else { f.ground }
+    }
+
+    /// `ink`: the colour of text where the avatar sits, for a face without
+    /// a plate of its own.
+    fn avatar_el(&self, entry: Option<&UserEntry>, d: f32, f: &Frame, ink: Hsla) -> AnyElement {
         if self.config.user.avatar_shape == AvatarShape::Cookie {
             return self.cookie_avatar(entry, d, f);
         }
@@ -2326,17 +2362,17 @@ impl GreeterView {
                 .font_family(f.display_font.clone())
                 .text_size(px(snap_size(d * INITIALS_SCALE)))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui::white())
+                .text_color(if bare { ink } else { gpui::white() })
                 .child(user.initials())
                 .into_any_element(),
             _ => div()
                 .size(px(d))
                 .rounded(px(r))
-                .when(!bare, |el| el.bg(gpui::white().opacity(0.18)).shadow(rimmed))
+                .when(!bare, |el| el.bg(ink.opacity(0.18)).shadow(rimmed))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("user", snap_size(d * if bare { BARE_ICON_SCALE } else { USER_ICON_SCALE }), gpui::white().opacity(0.92)))
+                .child(icon("user", snap_size(d * if bare { BARE_ICON_SCALE } else { USER_ICON_SCALE }), ink.opacity(0.92)))
                 .into_any_element(),
         }
     }
@@ -2373,7 +2409,8 @@ impl GreeterView {
             _ if self.is_preview() => tl("Your Name"),
             _ => tl("Other user"),
         };
-        let avatar = self.avatar_el(entry, d, f);
+        let ink = self.card_ink(f);
+        let avatar = self.avatar_el(entry, d, f, ink);
         let clickable = !self.is_preview() && (self.users.len() > 1 || !self.demo());
         div()
             .flex()
@@ -2398,8 +2435,8 @@ impl GreeterView {
                         .font_family(f.ui_font.clone())
                         .text_size(px(u.name_size * k))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if self.config.card.enabled { f.white } else { f.ground }.opacity(0.96))
-                        .child(shadowed(name, 1.5 * k, 0.35)),
+                        .text_color(ink.opacity(0.96))
+                        .child(shadowed(name, ink, 1.5 * k, 0.35)),
                 )
             })
             .into_any_element()
@@ -2753,9 +2790,9 @@ impl GreeterView {
         } else {
             col.child(field)
         };
-        let white = f.white;
+        let white = self.card_ink(f);
         let status: Option<(Option<&'static str>, String, Hsla)> = match &self.status {
-            Status::Error(e) => Some((None, e.clone(), self.palette.urgent_coral.with_lightness(0.85).hsla())),
+            Status::Error(e) => Some((None, e.clone(), status_error(&self.palette, white))),
             Status::Info(i) => Some((None, i.clone(), white.opacity(0.88))),
             Status::None if caps && cfg.password.caps_hint => Some((Some("caps"), tl("Caps Lock is on"), white.opacity(0.88))),
             Status::None if self.demo() => Some((None, tl("Demo: any password works — try “wrong” to see a failure"), white.opacity(0.78))),
@@ -2800,7 +2837,7 @@ impl GreeterView {
                 .font_family(f.ui_font.clone())
                 .text_size(px(STATUS_TEXT_PX * k))
                 .when_some(status, |el, (ic, text, color)| {
-                    el.px(px(12.0 * k)).rounded_full().bg(gpui::black().opacity(0.26)).when_some(ic, |el, ic| el.child(icon(ic, 14.0 * k, color))).child(div().text_color(color).child(text))
+                    el.px(px(12.0 * k)).rounded_full().bg(status_plate(white)).when_some(ic, |el, ic| el.child(icon(ic, 14.0 * k, color))).child(div().text_color(color).child(text))
                 }),
         )
         .into_any_element()
@@ -2820,7 +2857,7 @@ impl GreeterView {
         for i in 0..count {
             let selected = (self.manual.is_none() && i == self.user_ix) || (self.manual.is_some() && i == self.users.len());
             let (face, label) = match self.users.get(i) {
-                Some(e) => (self.avatar_el(Some(e), 40.0 * k, f), e.user.display.split_whitespace().next().unwrap_or(&e.user.name).to_string()),
+                Some(e) => (self.avatar_el(Some(e), 40.0 * k, f, f.ground), e.user.display.split_whitespace().next().unwrap_or(&e.user.name).to_string()),
                 None => (
                     div()
                         .size(px(40.0 * k))
@@ -3779,6 +3816,39 @@ mod tests {
                 let typed = foreground(&cfg).with_alpha(0.95).over(field).contrast_ratio(field);
                 assert!(typed >= 4.5, "typing in the frosted field at {hue}°: {typed:.2}");
             }
+        }
+    }
+
+    /// The line under the password (Caps Lock, a wrong password) is
+    /// readable on its plate with dark and with light colours, on the
+    /// built-in palettes' cards.
+    #[test]
+    fn the_status_line_reads_with_light_colours_too() {
+        // Blended in sRGB, as the renderer does.
+        let over = |top: Hsla, floor: gpui::Rgba| {
+            let top = gpui::Rgba::from(top);
+            let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+            gpui::Rgba { r: mix(top.r, floor.r), g: mix(top.g, floor.g), b: mix(top.b, floor.b), a: 1.0 }
+        };
+        let luminance = |c: gpui::Rgba| {
+            let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        };
+        let contrast = |a: gpui::Rgba, b: gpui::Rgba| {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b) + 0.05) / (a.min(b) + 0.05)
+        };
+        for light in [false, true] {
+            let mut cfg = GreeterConfig::default();
+            assert!(cfg.apply_look("midnight-card"));
+            cfg.theme.light = light;
+            let p = palette_for(&cfg);
+            let ink = foreground(&cfg).hsla();
+            let ground = over(status_plate(ink), p.surface_container.hsla().into());
+            let text = contrast(over(ink.opacity(0.78), ground), ground);
+            assert!(text >= 4.5, "light {light}: {text:.2}");
+            let error = contrast(status_error(&p, ink).into(), ground);
+            assert!(error >= 4.5, "light {light}: error {error:.2}");
         }
     }
 

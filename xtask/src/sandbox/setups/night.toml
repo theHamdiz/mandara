@@ -6,7 +6,11 @@
 #   sandbox msg wallgen generate aurora --palette mandara-corniche --seed 0x26 --size 2880x1620 --format png --no-apply
 # Wait for `sandbox msg wallgen status` to report no running job before restarting.
 #   sandbox shell restart   (the shell loads the wallpaper, which didn't exist yet when it started)
-# then `sandbox shot`.
+# then `sandbox shot`. For midnight, run it where it is night, with
+# `SANDBOX_TZ=Asia/Tokyo` and that place under `[location]`.
+# Each picture is a dark and light pair: make the wallpaper again with
+# `--light` (`--dark` for the dark one; the second is saved as `…-2.png`), then
+# `sandbox msg wallpaper set FILE` and `sandbox msg theme mode light`.
 
 [appearance]
 icon_theme = "Papirus-Dark"
@@ -69,7 +73,7 @@ size = 520.0
 [desktop.widgets.items.place]
 anchor = "bottom"
 x = 0.08
-y = -0.13
+y = -0.33
 depth = "front"
 
 [dock]

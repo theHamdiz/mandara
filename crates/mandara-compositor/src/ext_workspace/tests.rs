@@ -31,6 +31,38 @@ fn unsupported_requests_fail_at_once_without_a_thread() {
     assert!(driver.control.lock().unwrap().is_none(), "nothing was queued");
 }
 
+/// Whoever asks dwl for something it can't do hears it, not only the log.
+#[test]
+fn dwl_refuses_what_it_cannot_do_before_anything_is_queued() {
+    use crate::dwl::{Output, Tag, View};
+    let driver = ExtWorkspaceDriver::for_display(CompositorKind::Dwl, Some(std::ffi::OsStr::new("/nonexistent/wayland-fixture"))).unwrap();
+    // A thread that has connected, whose queue is in the test's hands.
+    let (jobs, queued) = std::sync::mpsc::sync_channel(COMMAND_QUEUE);
+    let (_woken, wake) = std::io::pipe().unwrap();
+    *driver.control.lock().unwrap() = Some(Control { jobs, wake });
+    let error = |result: Result<()>| result.unwrap_err().to_string();
+    assert!(driver.select_primary("", 1).is_err(), "not connected");
+
+    let on = Output { selected: true, tags: vec![Tag { active: true, ..Tag::default() }], ..Output::default() };
+    let view = |control| View { outputs: [("DP-1".to_string(), on.clone())].into(), layouts: vec!["[]=".into()], control, tags: 9 };
+    driver.shared.live().ready = true;
+    driver.shared.live().state.dwl = Some(view(false));
+    assert_eq!(error(driver.select_primary("DP-1", 1)), dwl::NEEDS_PATCH);
+    driver.shared.live().state.dwl = Some(view(true));
+    assert!(error(driver.select_primary("DP-1", 12)).contains("12"));
+    assert!(error(driver.toggle_secondary("", 10)).contains("10"));
+    assert!(error(driver.select_primary("DP-9", 1)).contains("DP-9"));
+    assert_eq!(error(driver.move_client_to(None, 2)), dwl::NO_WINDOW);
+    assert_eq!(error(driver.toggle_client_tag(None, 2)), dwl::NO_WINDOW);
+    assert!(driver.move_client_to(Some(4), 2).is_err(), "no such window");
+    assert_eq!(error(driver.cycle_layout("DP-1")), dwl::ONE_LAYOUT);
+    assert!(queued.try_recv().is_err(), "nothing was queued");
+
+    driver.select_primary("DP-1", 9).unwrap();
+    driver.toggle_secondary("", 2).unwrap();
+    assert_eq!(queued.try_iter().collect::<Vec<_>>(), [Job::Ask { monitor: "DP-1".into(), ask: Ask::View(9) }, Job::Ask { monitor: String::new(), ask: Ask::ToggleView(2) }]);
+}
+
 #[test]
 fn jay_says_when_its_config_still_hides_everything() {
     let driver = |kind| ExtWorkspaceDriver::for_display(kind, Some(std::ffi::OsStr::new("/nonexistent/wayland-fixture"))).unwrap();

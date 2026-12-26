@@ -99,6 +99,33 @@ pub(super) fn extra_scrim(luma: Option<f32>) -> f32 {
     luma.map_or(0.0, crate::components::tonal::scrim_for_luma)
 }
 
+/// How light (sRGB luma) every part of the backdrop must be under Meridian's
+/// dark text, which has no card behind it, and the strongest wash.
+const PAPER_LUMA: f32 = 0.85;
+const PAPER_WASH_MAX: f32 = 0.9;
+/// Points looked at across and down: the backdrop is blurred, so a few
+/// find its darkest part.
+const PAPER_SAMPLES: (u32, u32) = (24, 14);
+
+/// The wash of `paper` (alpha) that keeps dark text readable over the
+/// darkest part of `backdrop`: none over a light one.
+pub(super) fn paper_wash(backdrop: &tiny_skia::Pixmap, paper: Color) -> f32 {
+    let luma = |r: f32, g: f32, b: f32| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let (across, down) = PAPER_SAMPLES;
+    let at = |i: u32, n: u32, size: u32| ((2 * i + 1) * size / (2 * n)).min(size - 1);
+    let darkest = (0..down)
+        .flat_map(|y| (0..across).map(move |x| (x, y)))
+        .filter_map(|(x, y)| backdrop.pixel(at(x, across, backdrop.width()), at(y, down, backdrop.height())))
+        .map(|c| luma(f32::from(c.red()), f32::from(c.green()), f32::from(c.blue())) / 255.0)
+        .fold(1.0, f32::min);
+    let s = paper.to_srgba();
+    let paper = luma(s.red, s.green, s.blue);
+    if darkest >= PAPER_LUMA || paper <= darkest {
+        return 0.0;
+    }
+    ((PAPER_LUMA - darkest) / (paper - darkest)).clamp(0.0, PAPER_WASH_MAX)
+}
+
 /// A Material motion token as a lock-screen spring.
 pub(super) fn spring(feel: Feel) -> SpringConfig {
     let (ratio, stiffness) = feel.tokens();

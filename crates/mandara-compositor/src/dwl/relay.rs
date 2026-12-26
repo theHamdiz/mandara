@@ -17,18 +17,22 @@
 //! between the version of Mandara that is running and the one an update
 //! brings.
 //!
-//! The standard input is dwl's only when it is a pipe whose other end the
-//! process serving this Wayland display holds; any other input is left
-//! alone.
+//! The standard input is dwl's only when it is a pipe the process serving
+//! this Wayland display writes to; any other input is left alone, and so is
+//! the socket of a reader that is still there. Where the writer can't be
+//! looked up (FreeBSD), it is a pipe in a dwl session without a terminal,
+//! as dwl starts its program: a pipeline typed in a terminal is never taken.
 
-use std::io::{Read as _, Write as _};
-use std::os::fd::{AsFd, AsRawFd as _, OwnedFd, RawFd};
+use std::io::{PipeReader, PipeWriter, Read as _, Seek as _, Write as _};
+use std::os::fd::{AsFd, AsRawFd as _, FromRawFd as _, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result};
-use rustix::event::{PollFd, PollFlags, poll};
+use anyhow::Result;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 use super::status::Status;
 use crate::stream::{Pending, take_line};
@@ -40,38 +44,71 @@ const CHUNK: usize = 8 << 10;
 /// Programs served at once.
 const MAX_READERS: usize = 16;
 
-/// The claimed pipe, for [`restore_stdin`]; -1 when there is none.
-static CLAIMED: AtomicI32 = AtomicI32::new(-1);
+/// How long new readers wait after one couldn't be taken in (no file
+/// descriptors left): it stays in line, so waiting for it would not wait.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+/// Names the file with the state a restarting Mandara leaves for the one
+/// taking its place: `<process id>:<descriptor>`. The id stays the same
+/// across the replacement, so no program started later mistakes it for its
+/// own.
+const STATE_VAR: &str = "MANDARA_DWL_STATE";
+/// The most read of that file: far past every output's longest state.
+const MAX_STATE: u64 = 1 << 20;
+
+/// The thread reading the claimed pipe, for [`replace_process`].
+static READER: Mutex<Option<Reader>> = Mutex::new(None);
+
+struct Reader {
+    /// A byte, or closing it, stops the thread.
+    stop: PipeWriter,
+    /// Gives back what it was reading, unless dwl is gone.
+    thread: std::thread::JoinHandle<Option<Feed>>,
+}
 
 /// Where the state for this Wayland display is served.
 fn socket() -> Option<PathBuf> {
-    let display = std::env::var_os("WAYLAND_DISPLAY")?;
-    let display = Path::new(&display).file_name()?.to_str()?;
-    Some(mandara_config::paths::ipc_socket().with_file_name(format!("mandara-dwl-{display}.sock")))
+    let name = socket_name(Path::new(&std::env::var_os("WAYLAND_DISPLAY")?), std::env::var_os("XDG_RUNTIME_DIR").as_deref().map(Path::new))?;
+    Some(mandara_config::paths::ipc_socket().with_file_name(name))
+}
+
+/// The socket's name for `display`: the display's own, or, for one outside
+/// the user's `runtime` directory, a number made from its whole path (two
+/// such displays may have the same name).
+fn socket_name(display: &Path, runtime: Option<&Path>) -> Option<String> {
+    let name = display.file_name()?.to_str()?;
+    if display.is_relative() || display.parent() == runtime {
+        return Some(format!("mandara-dwl-{name}.sock"));
+    }
+    // FNV-1a: the same in every version of Mandara.
+    let number = display.as_os_str().as_bytes().iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+    Some(format!("mandara-dwl-{number:016x}.sock"))
 }
 
 /// Takes over the standard input when it is dwl's status pipe, replacing it
 /// with an empty one so nothing Mandara starts can read dwl's lines. Call it
 /// once, before anything else is started. Whether it was dwl's.
 pub fn claim_stdin() -> bool {
-    if !is_dwl_pipe() {
+    let input = standard_input();
+    if input == Input::Other {
         return false;
     }
-    let started = socket().context("no Wayland display").and_then(|path| {
+    let Some(path) = socket() else { return false };
+    // Another reader already has dwl's pipe, so this can't be it.
+    if input == Input::Likely && answers(&path) {
+        return false;
+    }
+    // The thread first: without one, the pipe stays where it is.
+    let started = Starting::new().and_then(|starting| {
         let pipe = take_stdin()?;
-        let fd = pipe.as_raw_fd();
         let listener = listen(&path);
         if let Err(err) = &listener {
             tracing::warn!("dwl: its status can't be shared at {}: {err:#}", path.display());
         }
-        without_signals(|| {
-            std::thread::Builder::new().name("dwl-status".into()).spawn(move || {
-                serve(pipe.into(), listener.ok());
-                CLAIMED.store(-1, Ordering::SeqCst);
-                let _ = std::fs::remove_file(path);
-            })
-        })?;
-        CLAIMED.store(fd, Ordering::SeqCst);
+        let mut feed = Feed::new(pipe.into(), listener.ok().map(|listener| (listener, path)));
+        if let Some(state) = left_state() {
+            feed.restore(&state);
+        }
+        starting.read(feed);
         Ok(())
     });
     if let Err(err) = &started {
@@ -80,15 +117,80 @@ pub fn claim_stdin() -> bool {
     started.is_ok()
 }
 
-/// Puts dwl's pipe back on the standard input, for a program about to
-/// replace this process (a restart without the supervisor), which claims it
-/// again.
-pub fn restore_stdin() {
-    let fd = CLAIMED.load(Ordering::SeqCst);
-    if fd >= 0 {
-        // SAFETY: dup2(2) on a descriptor the reader thread keeps open.
-        unsafe { libc::dup2(fd, libc::STDIN_FILENO) };
+/// The reading thread, waiting for its pipe.
+struct Starting {
+    reader: Reader,
+    give: std::sync::mpsc::Sender<Feed>,
+}
+
+impl Starting {
+    fn new() -> Result<Self> {
+        let (stopped, stop) = std::io::pipe()?;
+        let (give, given) = std::sync::mpsc::channel();
+        // Never given one, it ends.
+        let read = move || given.recv().ok().and_then(|feed| serve(feed, &stopped));
+        let thread = without_signals(|| std::thread::Builder::new().name("dwl-status".into()).spawn(read))?;
+        Ok(Self { reader: Reader { stop, thread }, give })
     }
+
+    fn read(self, feed: Feed) {
+        // The thread waits for it.
+        let _ = self.give.send(feed);
+        *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.reader);
+    }
+}
+
+/// Replaces this process with `command` (a restart without the supervisor),
+/// handing over dwl's pipe and what it last said, which dwl wouldn't repeat
+/// before something changes. Only returns when that failed, or when the
+/// status couldn't be handed over; the pipe is then read here as before.
+pub fn replace_process(mut command: std::process::Command) -> std::io::Error {
+    use std::os::unix::process::CommandExt as _;
+    let mut current = READER.lock().unwrap_or_else(PoisonError::into_inner);
+    if current.is_none() {
+        return command.exec();
+    }
+    // What reading on takes, before the reading stops: afterwards there may
+    // be no descriptor or thread left for it.
+    let (starting, null) = match Starting::new().and_then(|starting| Ok((starting, std::fs::File::open("/dev/null")?))) {
+        Ok(ready) => ready,
+        Err(err) => return std::io::Error::other(err),
+    };
+    // Nothing is read from here on: the lines still in the pipe are the next
+    // process's.
+    let feed = current.take().and_then(|mut reader| {
+        let _ = reader.stop.write_all(&[1]);
+        reader.thread.join().ok().flatten()
+    });
+    drop(current);
+    let Some(feed) = feed else { return command.exec() };
+    // Open until the process is replaced.
+    let state = feed.write_down().map_err(std::io::Error::other);
+    let failed = match state.and_then(|state| Ok((state, feed.pipe.try_clone()?))) {
+        Ok((state, pipe)) => command.env(STATE_VAR, format!("{}:{}", std::process::id(), state.as_raw_fd())).stdin(pipe).exec(),
+        Err(err) => err,
+    };
+    if let Err(err) = set_stdin(&null) {
+        tracing::warn!("dwl: programs started from here can read its status: {err}");
+    }
+    starting.read(feed);
+    failed
+}
+
+/// What a process replaced by this one left for it ([`replace_process`]).
+fn left_state() -> Option<Vec<u8>> {
+    let value = std::env::var(STATE_VAR).ok()?;
+    let (pid, fd) = value.split_once(':')?;
+    let fd: RawFd = fd.parse().ok().filter(|fd| *fd > libc::STDERR_FILENO)?;
+    if pid.parse() != Ok(std::process::id()) || file_kind(fd)?.0 != libc::S_IFREG {
+        return None;
+    }
+    // SAFETY: the open descriptor was left for this process, and nothing
+    // else here knows of it.
+    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+    let mut state = Vec::new();
+    file.take(MAX_STATE).read_to_end(&mut state).ok()?;
+    Some(state)
 }
 
 /// Runs `spawn` with every signal blocked, so the thread it starts leaves
@@ -110,16 +212,20 @@ fn without_signals<T>(spawn: impl FnOnce() -> T) -> T {
 /// started later) and leaves `/dev/null` in its place.
 fn take_stdin() -> Result<OwnedFd> {
     let pipe = std::io::stdin().as_fd().try_clone_to_owned()?;
-    let null = std::fs::File::open("/dev/null")?;
-    // SAFETY: both descriptors are open; dup2(2) replaces the standard input.
-    if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    set_stdin(&std::fs::File::open("/dev/null")?)?;
     Ok(pipe)
 }
 
-/// The inode of the pipe on `fd`; `None` when it isn't one.
-fn pipe_inode(fd: RawFd) -> Option<u64> {
+fn set_stdin(file: &std::fs::File) -> std::io::Result<()> {
+    // SAFETY: both descriptors are open; dup2(2) replaces the standard input.
+    if unsafe { libc::dup2(file.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The kind of file open as `fd` (its `S_IFMT` bits) and its inode.
+fn file_kind(fd: RawFd) -> Option<(libc::mode_t, u64)> {
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: fstat(2) fills the whole struct when it succeeds.
     let stat = unsafe {
@@ -128,38 +234,97 @@ fn pipe_inode(fd: RawFd) -> Option<u64> {
         }
         stat.assume_init()
     };
-    (stat.st_mode & libc::S_IFMT == libc::S_IFIFO).then_some(stat.st_ino)
+    Some((stat.st_mode & libc::S_IFMT, stat.st_ino))
 }
 
-/// Whether the standard input is a pipe from the dwl serving this display.
+/// The inode of the pipe on `fd`; `None` when it isn't one.
+fn pipe_inode(fd: RawFd) -> Option<u64> {
+    file_kind(fd).filter(|(kind, _)| *kind == libc::S_IFIFO).map(|(_, inode)| inode)
+}
+
+/// Whose the standard input is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Input {
+    /// The status pipe of the dwl serving this display (seen in `/proc`).
+    #[cfg(target_os = "linux")]
+    Dwl,
+    /// A pipe in a dwl session, whose other end can't be looked up.
+    Likely,
+    Other,
+}
+
 #[cfg(target_os = "linux")]
-fn is_dwl_pipe() -> bool {
-    use crate::model::CompositorKind;
-    let Some(inode) = pipe_inode(libc::STDIN_FILENO) else { return false };
-    let Some(server) = crate::display_server_pid() else { return false };
-    // Another compositor may start programs the same way (MangoWM does); a
-    // renamed dwl still counts.
+fn standard_input() -> Input {
+    let Some(inode) = pipe_inode(libc::STDIN_FILENO) else { return Input::Other };
+    let Some(server) = crate::display_server_pid() else { return Input::Other };
     let kind = std::fs::read_to_string(format!("/proc/{server}/comm")).ok().and_then(|name| crate::kind_of_process(name.trim()));
-    matches!(kind, None | Some(CompositorKind::Dwl)) && holds_pipe(server, inode)
+    whose(kind, writes_pipe(server, inode), has_terminal())
 }
 
-/// Without `/proc`, a pipe in a session that calls itself dwl.
-#[cfg(not(target_os = "linux"))]
-fn is_dwl_pipe() -> bool {
-    pipe_inode(libc::STDIN_FILENO).is_some() && crate::detect_from(|name| std::env::var_os(name)) == Some(crate::model::CompositorKind::Dwl)
+/// Whether this process belongs to a terminal. dwl starts its program in a
+/// session of its own, which has none.
+fn has_terminal() -> bool {
+    std::fs::File::open("/dev/tty").is_ok()
 }
 
-/// Whether process `pid` has the pipe `inode` open.
+/// Another compositor may start programs the same way (MangoWM does); a
+/// renamed dwl still counts, once it is seen to write the pipe.
 #[cfg(target_os = "linux")]
-fn holds_pipe(pid: u32, inode: u64) -> bool {
-    let name = format!("pipe:[{inode}]");
-    std::fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to.as_os_str() == name.as_str()))
+fn whose(server: Option<crate::model::CompositorKind>, writes: Option<bool>, terminal: bool) -> Input {
+    use crate::model::CompositorKind;
+    match (server, writes) {
+        (None | Some(CompositorKind::Dwl), Some(true)) => Input::Dwl,
+        // A dwl allowed more than its user (a file capability, say) keeps
+        // its descriptors to itself.
+        (Some(CompositorKind::Dwl), None) if !terminal => Input::Likely,
+        _ => Input::Other,
+    }
 }
 
-/// The socket at `path`, for this user only. What is there already was left
-/// by an earlier session: only the process holding dwl's pipe comes here.
+/// Without `/proc`, a pipe in a session that calls itself dwl, away from
+/// any terminal.
+#[cfg(not(target_os = "linux"))]
+fn standard_input() -> Input {
+    let dwl = pipe_inode(libc::STDIN_FILENO).is_some() && !has_terminal() && crate::detect_from(|name| std::env::var_os(name)) == Some(crate::model::CompositorKind::Dwl);
+    if dwl { Input::Likely } else { Input::Other }
+}
+
+/// Whether process `pid` has the pipe `inode` open for writing; `None` when
+/// this user may not know. What a dwl shortcut starts has dwl's own standard
+/// input, and dwl holds the reading end of that.
+#[cfg(target_os = "linux")]
+fn writes_pipe(pid: u32, inode: u64) -> Option<bool> {
+    let name = format!("pipe:[{inode}]");
+    let open = match std::fs::read_dir(format!("/proc/{pid}/fd")) {
+        Ok(open) => open,
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => return None,
+        Err(_) => return Some(false),
+    };
+    let writes = |fd: &std::ffi::OsStr| {
+        let info = std::fs::read_to_string(Path::new(&format!("/proc/{pid}/fdinfo")).join(fd)).unwrap_or_default();
+        let flags = info.lines().find_map(|line| line.strip_prefix("flags:")).and_then(|flags| i32::from_str_radix(flags.trim(), 8).ok());
+        flags.is_some_and(|flags| flags & libc::O_ACCMODE != libc::O_RDONLY)
+    };
+    Some(open.flatten().any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to.as_os_str() == name.as_str()) && writes(&fd.file_name())))
+}
+
+/// Whether a process serves the socket at `path`. Never waits, however busy
+/// it is.
+fn answers(path: &Path) -> bool {
+    use rustix::io::Errno;
+    use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
+    let Ok(address) = SocketAddrUnix::new(path) else { return false };
+    let Ok(socket) = socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::NONBLOCK | SocketFlags::CLOEXEC, None) else { return false };
+    !matches!(connect(&socket, &address), Err(Errno::CONNREFUSED | Errno::NOENT))
+}
+
+/// The socket at `path`, for this user only. One left by an earlier session
+/// is replaced; one that is still served is not.
 fn listen(path: &Path) -> Result<UnixListener> {
     use std::os::unix::fs::PermissionsExt as _;
+    if answers(path) {
+        anyhow::bail!("another process already shares it");
+    }
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -167,61 +332,134 @@ fn listen(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-/// Reads `pipe` until dwl closes it, sharing its state on `listener`.
-fn serve(mut pipe: std::fs::File, listener: Option<UnixListener>) {
-    let mut status = Status::default();
-    let mut pending = Pending::default();
+/// dwl's pipe, and what it has said.
+struct Feed {
+    pipe: std::fs::File,
+    /// Where the state is shared.
+    shared: Option<(UnixListener, PathBuf)>,
+    status: Status,
+    /// Read, but not a whole line yet.
+    pending: Pending,
+}
+
+impl Feed {
+    fn new(pipe: std::fs::File, shared: Option<(UnixListener, PathBuf)>) -> Self {
+        Self { pipe, shared, status: Status::default(), pending: Pending::default() }
+    }
+
+    /// A nameless file with everything read so far, open in the process that
+    /// replaces this one.
+    fn write_down(&self) -> Result<std::fs::File> {
+        use rustix::fs::{MemfdFlags, memfd_create};
+        let mut file = std::fs::File::from(memfd_create("mandara-dwl", MemfdFlags::empty())?);
+        file.write_all(self.status.lines().as_bytes())?;
+        file.write_all(&self.pending.bytes)?;
+        file.rewind()?;
+        Ok(file)
+    }
+
+    /// Takes in what [`Self::write_down`] wrote.
+    fn restore(&mut self, state: &[u8]) {
+        self.pending.bytes.extend_from_slice(state);
+        self.take_lines();
+    }
+
+    /// Takes in the whole lines read; the outputs that changed.
+    fn take_lines(&mut self) -> Vec<String> {
+        let mut changed: Vec<String> = Vec::new();
+        while let Some(line) = take_line(&mut self.pending, MAX_LINE) {
+            if let Some(output) = self.status.line(&line)
+                && !changed.iter().any(|c| c == output)
+            {
+                changed.push(output.to_string());
+            }
+        }
+        changed
+    }
+}
+
+/// Reads dwl's pipe until dwl closes it (`None`) or `stop` is written to or
+/// closed, sharing its state meanwhile.
+fn serve(mut feed: Feed, stop: &PipeReader) -> Option<Feed> {
+    let stopped = follow(&mut feed, stop);
+    if stopped {
+        return Some(feed);
+    }
+    if let Some((_, path)) = &feed.shared {
+        let _ = std::fs::remove_file(path);
+    }
+    None
+}
+
+/// The loop of [`serve`]; whether it was stopped.
+fn follow(feed: &mut Feed, stop: &PipeReader) -> bool {
     let mut readers: Vec<UnixStream> = Vec::new();
     let mut chunk = vec![0u8; CHUNK];
+    let mut paused_until: Option<Instant> = None;
     loop {
-        let (lines, joins, gone) = {
-            let mut fds = Vec::with_capacity(2 + readers.len());
-            fds.push(PollFd::new(&pipe, PollFlags::IN));
+        let pause = paused_until.map(|until| until.saturating_duration_since(Instant::now())).filter(|left| !left.is_zero());
+        let (stopped, lines, joins, gone) = {
+            let mut fds = Vec::with_capacity(3 + readers.len());
+            fds.push(PollFd::new(stop, PollFlags::IN));
+            fds.push(PollFd::new(&feed.pipe, PollFlags::IN));
             // Readers send nothing: their end closing is all there is to see.
             fds.extend(readers.iter().map(|r| PollFd::new(r, PollFlags::empty())));
-            fds.extend(listener.as_ref().map(|l| PollFd::new(l, PollFlags::IN)));
-            match poll(&mut fds, None) {
+            fds.extend(feed.shared.as_ref().filter(|_| pause.is_none()).map(|(l, _)| PollFd::new(l, PollFlags::IN)));
+            let timeout = pause.map(|left| Timespec { tv_sec: left.as_secs() as i64, tv_nsec: i64::from(left.subsec_nanos()) });
+            match poll(&mut fds, timeout.as_ref()) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(err) => {
                     tracing::warn!("dwl: waiting for its status: {err}");
-                    return;
+                    return false;
                 }
             }
-            let gone: Vec<bool> = fds[1..=readers.len()].iter().map(|fd| !fd.revents().is_empty()).collect();
-            let joins = fds.get(1 + readers.len()).is_some_and(|fd| !fd.revents().is_empty());
-            (!fds[0].revents().is_empty(), joins, gone)
+            let ready = |fd: &PollFd| !fd.revents().is_empty();
+            let gone: Vec<bool> = fds[2..2 + readers.len()].iter().map(ready).collect();
+            (ready(&fds[0]), ready(&fds[1]), fds.get(2 + readers.len()).is_some_and(ready), gone)
         };
+        if stopped {
+            return true;
+        }
         let mut gone = gone.into_iter();
         readers.retain(|_| !gone.next().unwrap_or_default());
         if lines {
-            match pipe.read(&mut chunk) {
-                Ok(0) => return,
-                Ok(n) => pending.bytes.extend_from_slice(&chunk[..n]),
+            match feed.pipe.read(&mut chunk) {
+                Ok(0) => return false,
+                Ok(n) => feed.pending.bytes.extend_from_slice(&chunk[..n]),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(err) => {
                     tracing::warn!("dwl: reading its status: {err}");
-                    return;
+                    return false;
                 }
             }
             // Everything that arrived together, then one update.
-            let mut changed: Vec<String> = Vec::new();
-            while let Some(line) = take_line(&mut pending, MAX_LINE) {
-                if let Some(output) = status.line(&line)
-                    && !changed.iter().any(|c| c == output)
-                {
-                    changed.push(output.to_string());
-                }
-            }
-            let update: String = changed.iter().filter_map(|output| status.block(output)).collect();
+            let changed = feed.take_lines();
+            // One forgotten here may have been another there: readers get
+            // them all, and forget the same one.
+            let update = if feed.status.take_forgot() {
+                feed.status.all()
+            } else {
+                changed.iter().filter_map(|output| feed.status.block(output)).collect()
+            };
             if !update.is_empty() {
+                let update = feed.status.seen() + &update;
                 readers.retain_mut(|reader| reader.write_all(update.as_bytes()).is_ok());
             }
         }
-        if joins && let Some(Ok((mut reader, _))) = listener.as_ref().map(UnixListener::accept) {
-            let all: String = status.outputs().filter_map(|output| status.block(output)).collect();
-            if readers.len() < MAX_READERS && reader.set_nonblocking(true).is_ok() && reader.write_all(all.as_bytes()).is_ok() {
-                readers.push(reader);
+        if joins && let Some((listener, _)) = &feed.shared {
+            match listener.accept() {
+                Ok((mut reader, _)) => {
+                    let all = feed.status.all();
+                    if readers.len() < MAX_READERS && reader.set_nonblocking(true).is_ok() && reader.write_all(all.as_bytes()).is_ok() {
+                        readers.push(reader);
+                    }
+                }
+                Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted) => {}
+                Err(err) => {
+                    tracing::warn!("dwl: a reader of its status can't connect: {err}");
+                    paused_until = Some(Instant::now() + ACCEPT_PAUSE);
+                }
             }
         }
     }
@@ -232,6 +470,8 @@ pub struct Relay {
     stream: UnixStream,
     pending: Pending,
     pub status: Status,
+    /// The status changed since [`Self::read`] last said so.
+    changed: bool,
 }
 
 impl Relay {
@@ -243,25 +483,28 @@ impl Relay {
     fn connect_to(path: &Path) -> Option<Self> {
         let stream = UnixStream::connect(path).ok()?;
         stream.set_nonblocking(true).ok()?;
-        Some(Self { stream, pending: Pending::default(), status: Status::default() })
+        Some(Self { stream, pending: Pending::default(), status: Status::default(), changed: false })
     }
 
     /// Takes in what has arrived; whether it changed anything. An error once
     /// the other end is gone.
     pub fn read(&mut self) -> Result<bool> {
         let mut chunk = [0u8; 4096];
-        let mut changed = false;
+        // More tags may be all there is to it: a visit to a tag never used
+        // before that was over when the update went out.
+        let tags = self.status.highest_tag();
         loop {
             match self.stream.read(&mut chunk) {
                 Ok(0) => anyhow::bail!("dwl's status ended"),
                 Ok(n) => self.pending.bytes.extend_from_slice(&chunk[..n]),
-                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(changed),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => return Ok(std::mem::take(&mut self.changed)),
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(err) => return Err(err.into()),
             }
             while let Some(line) = take_line(&mut self.pending, MAX_LINE) {
-                changed |= self.status.line(&line).is_some();
+                self.changed |= self.status.line(&line).is_some();
             }
+            self.changed |= self.status.highest_tag() != tags;
         }
     }
 }
@@ -269,6 +512,87 @@ impl Relay {
 impl AsFd for Relay {
     fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
         self.stream.as_fd()
+    }
+}
+
+/// What reading a [`Follower`] brought.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    Nothing,
+    Changed,
+    /// It ended, and wasn't found again.
+    Lost,
+}
+
+/// A [`Relay`] that is looked for again when it ends: the process that serves
+/// it is replaced when Mandara restarts without the supervisor. What dwl said
+/// last counts until then.
+pub struct Follower {
+    path: PathBuf,
+    relay: Option<Relay>,
+    last: Status,
+    /// Since it ended: when to look next, and the pause before that.
+    retry: Option<(Instant, Duration)>,
+}
+
+impl Follower {
+    /// `None` when Mandara wasn't started by dwl.
+    pub fn connect() -> Option<Self> {
+        Self::connect_to(socket()?)
+    }
+
+    fn connect_to(path: PathBuf) -> Option<Self> {
+        let relay = Relay::connect_to(&path)?;
+        Some(Self { path, relay: Some(relay), last: Status::default(), retry: None })
+    }
+
+    pub fn status(&self) -> &Status {
+        self.relay.as_ref().map(|relay| &relay.status).filter(|status| status.knows_any()).unwrap_or(&self.last)
+    }
+
+    /// What to wait on for [`Self::read`]; `None` while it is away.
+    pub fn relay(&self) -> Option<&Relay> {
+        self.relay.as_ref()
+    }
+
+    /// How long until it is to be looked for with [`Self::read`]; `None`
+    /// while it is there.
+    pub fn retry_in(&self) -> Option<Duration> {
+        self.retry.filter(|_| self.relay.is_none()).map(|(at, _)| at.saturating_duration_since(Instant::now()))
+    }
+
+    /// Takes in what has arrived, or looks for a relay that ended once that
+    /// is due.
+    pub fn read(&mut self) -> Heard {
+        if self.relay.is_none() {
+            if self.retry_in().is_some_and(|left| !left.is_zero()) {
+                return Heard::Nothing;
+            }
+            self.relay = Relay::connect_to(&self.path);
+        }
+        match self.relay.as_mut().map(Relay::read) {
+            Some(Ok(false)) => Heard::Nothing,
+            Some(Ok(true)) => {
+                self.retry = None;
+                Heard::Changed
+            }
+            Some(Err(_)) | None => self.ended(),
+        }
+    }
+
+    fn ended(&mut self) -> Heard {
+        // Its last words may have come with its end.
+        let mut changed = false;
+        if let Some(relay) = self.relay.take().filter(|relay| relay.status.knows_any()) {
+            changed = relay.changed;
+            self.last = relay.status;
+        }
+        let pause = self.retry.map_or(crate::RECONNECT_DELAY, |(_, pause)| pause * 2);
+        if pause > crate::stream::MAX_RECONNECT_DELAY {
+            return Heard::Lost;
+        }
+        self.retry = Some((Instant::now() + pause, pause));
+        if changed { Heard::Changed } else { Heard::Nothing }
     }
 }
 

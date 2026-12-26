@@ -183,8 +183,8 @@ impl Pulse {
             return Ok((Some(default), source));
         }
         let inputs: protocol::SinkInputInfoList = self.request(Command::GetSinkInputInfoList)?;
-        let streams: Vec<heard::StreamFacts> = inputs.iter().map(|i| heard::StreamFacts { sink: i.sink_index, link_group: heard::raw_prop(&i.props, "node.link-group") }).collect();
-        let output = heard::easy_effects_output();
+        let streams: Vec<heard::StreamFacts> = inputs.iter().map(heard::StreamFacts::of).collect();
+        let output = heard::easy_effects_output_for(&facts);
         let chosen = heard::heard(&name, &facts, &streams, output.as_deref());
         Ok((CString::new(chosen).ok().or(Some(default)), source))
     }
@@ -231,22 +231,14 @@ fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
     let sinks = p.request::<protocol::SinkInfoList>(Command::GetSinkInfoList).ok();
     let inputs = p.request::<protocol::SinkInputInfoList>(Command::GetSinkInputInfoList).ok();
     let facts: Vec<heard::SinkFacts> = sinks.as_ref().map(|list| list.iter().map(heard::SinkFacts::of).collect()).unwrap_or_default();
-    let sink = match (default_sink, sinks.as_ref(), inputs.as_ref()) {
-        (Some(default), Some(_), Some(inputs)) => {
+    let streams: Vec<heard::StreamFacts> = inputs.iter().flatten().map(heard::StreamFacts::of).collect();
+    let effects_output = heard::easy_effects_output_for(&facts);
+    let sink = match default_sink {
+        Some(default) if inputs.is_some() => {
             let name = default.to_string_lossy().into_owned();
-            if facts.iter().any(|s| s.name == name && s.volume_ignored) {
-                let streams: Vec<heard::StreamFacts> = inputs
-                    .iter()
-                    .map(|i| heard::StreamFacts { sink: i.sink_index, link_group: heard::raw_prop(&i.props, "node.link-group") })
-                    .collect();
-                let output = heard::easy_effects_output();
-                let chosen = heard::heard(&name, &facts, &streams, output.as_deref());
-                CString::new(chosen).ok().or(Some(default))
-            } else {
-                Some(default)
-            }
+            CString::new(heard::heard(&name, &facts, &streams, effects_output.as_deref())).ok().or(Some(default))
         }
-        (default, _, _) => default,
+        default => default,
     };
     let mut state = AudioState { available: true, ..Default::default() };
     if let Some(name) = sink {
@@ -255,7 +247,8 @@ fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
     }
     let mut active_sinks = Vec::new();
     if let (Some(sinks), Some(inputs)) = (sinks.as_deref(), inputs.as_deref()) {
-        let sink_muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+        let muted: Vec<(u32, bool)> = sinks.iter().map(|s| (s.index, s.muted)).collect();
+        let sink_muted = heard::silent(&facts, &muted, &streams, effects_output.as_deref());
         let stream_checks: Vec<StreamPlayback> = inputs
             .iter()
             .map(|i| StreamPlayback::new(i.sink_index, i.corked, i.muted, heard::raw_prop(&i.props, "node.link-group")))
@@ -287,7 +280,7 @@ impl StreamPlayback {
 }
 
 /// Returns sorted, deduplicated sink indices carrying active non-loopback
-/// playback on unmuted sinks.
+/// playback on sinks that `sink_muted` ([`heard::silent`]) says are heard.
 pub(crate) fn active_playback_sinks(streams: &[StreamPlayback], sinks: &[heard::SinkFacts], sink_muted: &[(u32, bool)]) -> Vec<u32> {
     let mut active: Vec<u32> = streams
         .iter()
@@ -302,8 +295,7 @@ pub(crate) fn active_playback_sinks(streams: &[StreamPlayback], sinks: &[heard::
             if is_virtual_loopback {
                 return false;
             }
-            let target_muted = sink_muted.iter().find(|(id, _)| *id == st.sink_index).is_some_and(|(_, muted)| *muted);
-            !target_muted
+            !sink_muted.contains(&(st.sink_index, true))
         })
         .map(|st| st.sink_index)
         .collect();
@@ -966,6 +958,17 @@ mod tests {
             StreamPlayback::new(2, false, false, None),
         ];
         assert!(has_active_playback(&active_ee, &sinks, &unmuted));
+
+        // Its sink is marked muted, which silences nothing: Easy Effects
+        // takes the sound from before the mute. The device it plays to does.
+        let [speakers, easy_effects] = sinks.clone();
+        let ignoring = [speakers, heard::SinkFacts { volume_ignored: true, ..easy_effects }];
+        let linked = [heard::StreamFacts { sink: 1, link_group: Some("ee_group".into()) }];
+        let plays = |sinks: &[heard::SinkFacts], muted: &[(u32, bool)]| has_active_playback(&active_ee, sinks, &heard::silent(sinks, muted, &linked, None));
+        assert!(plays(&ignoring, &[(1, false), (2, true)]), "music plays on");
+        assert!(!plays(&ignoring, &[(1, true), (2, true)]), "the speakers are muted");
+        assert!(!plays(&ignoring, &[(1, true), (2, false)]), "the speakers are muted");
+        assert!(!plays(&sinks, &[(1, false), (2, true)]), "a sink that does heed its mute is silent");
     }
 
     #[test]

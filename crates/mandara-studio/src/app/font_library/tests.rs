@@ -490,7 +490,8 @@ fn a_closed_studio_ends_its_fonts_and_notes_the_rest() {
         cx.update(|cx| installs::retry(&env, None, cx));
         until(&cx, "the rest", |cx| installs::summary(cx) == Default::default()).await;
         assert_eq!(env.store.installed().len(), names.len());
-        assert!(!env.left.exists());
+        // The note goes off the window's thread, after the last font.
+        until(&cx, "the note of the rest to go", |_| !env.left.exists()).await;
         // Opened again before it ended: what was taken off goes on.
         let more = families(dir.path(), "127.0.0.1:9", &["Six"], 4, &font_hash());
         let six = Left { key: Key { source: "google".into(), family: "Six".into() }, work: Work::Install, bytes: 4 };
