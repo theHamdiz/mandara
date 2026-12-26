@@ -42,22 +42,57 @@ pub fn marker_locker() -> Option<u32> {
     locker_in_marker(&std::fs::read_to_string(locked_marker()).ok()?, is_locker_process)
 }
 
-/// Blocks until process `pid` has exited. A pidfd turns readable then, so
-/// nothing polls; a process that is already gone returns at once.
-fn wait_for_exit(pid: u32) -> std::io::Result<()> {
-    use rustix::event::{PollFd, PollFlags, poll};
-    let Some(pid) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else { return Ok(()) };
-    let fd = match rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::SRCH) => return Ok(()),
-        Err(err) => return Err(err.into()),
-    };
-    loop {
-        match poll(&mut [PollFd::new(&fd, PollFlags::IN)], None) {
-            Ok(_) => return Ok(()),
-            Err(rustix::io::Errno::INTR) => {}
-            Err(err) => return Err(err.into()),
+/// How often a locker without a pidfd to wait on is looked at again: only
+/// when one can't be opened or polled, which all but never happens.
+const EXIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// What tells when a process exits.
+enum Exit {
+    /// It is gone already.
+    Gone,
+    /// Its pidfd turns readable.
+    Pidfd(std::os::fd::OwnedFd),
+    /// Without one, it is looked at every [`EXIT_POLL`].
+    Looked,
+}
+
+/// What tells when process `pid`, while `alive` says it is the one meant,
+/// exits. Once its pidfd is open the pid can't name another process, so it
+/// is looked at again then: it may have ended, and its pid been reused, since
+/// it was found.
+fn exit_handle(pid: u32, alive: impl Fn(u32) -> bool) -> Exit {
+    let Some(raw) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) else { return Exit::Gone };
+    match rustix::process::pidfd_open(raw, rustix::process::PidfdFlags::empty()) {
+        Ok(fd) if alive(pid) => Exit::Pidfd(fd),
+        Ok(_) | Err(rustix::io::Errno::SRCH) => Exit::Gone,
+        Err(err) => {
+            tracing::warn!("lock screen: no pidfd for the running locker (pid {pid}), looking at it instead: {err}");
+            Exit::Looked
         }
+    }
+}
+
+/// Blocks until process `pid` has exited. Only an exit ends it: should its
+/// pidfd fail, it is looked at instead while `alive` says it runs.
+fn wait_for_exit(exit: Exit, pid: u32, alive: impl Fn(u32) -> bool) {
+    use rustix::event::{PollFd, PollFlags, poll};
+    if let Exit::Pidfd(fd) = &exit {
+        loop {
+            match poll(&mut [PollFd::new(fd, PollFlags::IN)], None) {
+                Ok(_) => return,
+                Err(rustix::io::Errno::INTR) => {}
+                Err(err) => {
+                    tracing::warn!("lock screen: watching the running locker (pid {pid}): {err}");
+                    break;
+                }
+            }
+        }
+    }
+    if matches!(exit, Exit::Gone) {
+        return;
+    }
+    while alive(pid) {
+        std::thread::sleep(EXIT_POLL);
     }
 }
 
@@ -78,11 +113,11 @@ pub fn adopt_running_locker() {
 /// it ends, [`super::is_locked`] is true, and its end is handled as the end
 /// of one this shell started. Returns whether it is watched.
 pub fn watch(pid: u32) -> bool {
+    // Before it is taken over: only its exit ends the watch.
+    let exit = exit_handle(pid, is_locker_process);
     ADOPTED_LOCKER.store(true, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("mandara-lock-adopted".into()).spawn(move || {
-        if let Err(err) = wait_for_exit(pid) {
-            tracing::warn!("lock screen: cannot watch the running locker (pid {pid}): {err}");
-        }
+        wait_for_exit(exit, pid, is_locker_process);
         exited(pid);
     });
     if let Err(err) = spawned {
@@ -142,13 +177,30 @@ mod tests {
     fn waiting_for_a_process_ends_when_it_exits() {
         let mut child = Command::new("sleep").arg("0.3").stdout(Stdio::null()).spawn().expect("sleep");
         let pid = child.id();
+        let alive = |_| true;
+        // Running, but no longer the process meant: as good as gone.
+        assert!(matches!(exit_handle(pid, |_| false), Exit::Gone));
         let started = Instant::now();
-        wait_for_exit(pid).expect("pidfd");
+        let exit = exit_handle(pid, alive);
+        assert!(matches!(exit, Exit::Pidfd(_)));
+        wait_for_exit(exit, pid, alive);
         assert!(started.elapsed() >= Duration::from_millis(100), "returned before the process exited");
         child.wait().expect("reap");
         // Gone (and reaped) already: returns at once.
         let started = Instant::now();
-        wait_for_exit(pid).expect("a missing process is not an error");
+        assert!(matches!(exit_handle(pid, alive), Exit::Gone));
+        wait_for_exit(Exit::Gone, pid, alive);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Without a pidfd, only the process's end ends the wait.
+    #[test]
+    fn a_locker_without_a_pidfd_is_looked_at_until_it_ends() {
+        let looks = std::cell::Cell::new(0);
+        wait_for_exit(Exit::Looked, 1, |_| {
+            looks.set(looks.get() + 1);
+            looks.get() < 3
+        });
+        assert_eq!(looks.get(), 3);
     }
 }

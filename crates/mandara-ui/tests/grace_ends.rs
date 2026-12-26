@@ -48,9 +48,11 @@ fn hears(heard: &async_channel::Receiver<bool>, expected: &[bool]) {
             Err(_) => std::thread::sleep(POLL),
         }
     }
-    // That locker ends too, and the session counts as unlocked again.
-    while mandara_ui::lock::is_locked() {
-        assert!(started.elapsed() < DEADLINE, "the new locker never ended");
+    // That locker ends too, and the session counts as unlocked again. It may
+    // end before the thread that started it has removed the relock's flag.
+    let flag = mandara_ui::lock::locked_marker().with_file_name("relock");
+    while mandara_ui::lock::is_locked() || flag.exists() {
+        assert!(started.elapsed() < DEADLINE, "the new locker never ended, or its relock stayed");
         std::thread::sleep(POLL);
     }
 }

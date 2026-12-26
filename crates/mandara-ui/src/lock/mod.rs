@@ -395,7 +395,9 @@ const UNLOCK_POLL: Duration = Duration::from_millis(20);
 /// Waits, up to [`UNLOCK_WAIT`], for the running locker to finish unlocking.
 fn wait_for_unlock() {
     let deadline = Instant::now() + UNLOCK_WAIT;
-    while adopt::marker_locker().is_some() && Instant::now() < deadline {
+    // Its marker is gone once the shell has asked for a lock after it: then
+    // its claim names it.
+    while adopt::marker_locker().or_else(grace::claimant).is_some() && Instant::now() < deadline {
         std::thread::sleep(UNLOCK_POLL);
     }
 }
@@ -1819,8 +1821,12 @@ fn locker_gone(own: bool) {
 /// stays too, and the next shell tries again.
 fn relock_now() {
     match lock_now() {
+        // Held while the flag goes, or a relock asked for in between would
+        // lose its own.
         Ok(_) => {
-            if CHILDREN.lock().is_ok_and(|c| !c.relock) {
+            if let Ok(c) = CHILDREN.lock()
+                && !c.relock
+            {
                 let _ = std::fs::remove_file(relock_flag());
             }
         }
