@@ -65,7 +65,7 @@ Zed's GPU-accelerated UI framework.
 | `crates/mandara-studio` | Mandara Studio: pages, the declarative settings registry, design tokens and the plugin store. |
 | `crates/mandara-greeter` | Mandara Login, the greetd greeter (see [docs/login-manager.md](docs/login-manager.md)). |
 | `crates/mandara-media` | The pure-Rust video pipeline: WebM / IVF demuxing, AV1 decoding (rav1d), YUV conversion straight into caller buffers, the greeter's player, the desktop's frame stream and first / representative frames. No GUI types. |
-| `crates/mandara-wallgen` | The procedural wallpaper engine: twelve resolution-independent styles with generic parameter specs, OKLab palettes, recipes (TOML sidecars), deterministic row-parallel rendering, lossless WebP output through `mandara-webp` and seamless AV1 video loops through the recorder's `VideoSink`. No GUI types. The `wallpaper-generator` plugin (`crates/mandara-ui/src/plugins/wallpaper_generator.rs` and its folder: jobs, schedule, CLI) and Studio's generator (`crates/mandara-studio/src/app/wallgen_page.rs`) build on it. |
+| `crates/mandara-wallgen` | The procedural wallpaper engine: thirteen resolution-independent styles with generic parameter specs, OKLab palettes, recipes (TOML sidecars), deterministic row-parallel rendering, lossless WebP output through `mandara-webp` and seamless AV1 video loops through the recorder's `VideoSink`. No GUI types. The `wallpaper-generator` plugin (`crates/mandara-ui/src/plugins/wallpaper_generator.rs` and its folder: jobs, schedule, CLI) and Studio's generator (`crates/mandara-studio/src/app/wallgen_page.rs`) build on it. |
 | `crates/mandara-webp` | A pure-Rust lossless WebP (VP8L) encoder with no dependencies: generated wallpapers (searching their dither period for back references) and the plugin icons embedded in the shell. |
 | `crates/mandara-i18n` | Localization: English-keyed catalogs for twenty-one languages (`locales/*.toml`), compiled into language packs (`.mlang`, `src/pack.rs`) that ship beside the binary and download on demand (`src/packs.rs`), and the coverage tests. |
 | `crates/mandara-install` | `mandara install` / `uninstall`: per-distribution package tables and the package-manager abstraction. |
@@ -117,6 +117,7 @@ conversation rely on `catch_unwind`, so never switch them to `abort`.
 | `cargo xtask art [--check]` | Regenerates (or validates) the plugin artwork embedded in the binary. |
 | `cargo xtask resource-check target/release/mandara` | Runs a release binary in a throw-away headless session and checks its idle memory, threads and CPU against the budget. |
 | `cargo xtask sandbox up` / `shot` / `msg` / `studio` / `down` | A private headless demo desktop for screenshots and end-to-end tests ([docs/development.md](docs/development.md)). |
+| `cargo xtask wiki --out DIR` | Builds the GitHub wiki from the guides ([docs/development.md](docs/development.md#the-wiki-cargo-xtask-wiki)). |
 
 Checks that guard the codebase and fail `cargo test` when you break a rule:
 
@@ -532,6 +533,9 @@ Every user-facing change updates its docs in the same change:
 - The guides in [`docs/`](docs) ([index](docs/README.md)): features by
   area, install, usage, plugins (table and counts), Studio pages,
   commands, configuration; screenshots come from the sandbox.
+  The [wiki](https://github.com/theHamdiz/mandara/wiki) is built from them on every
+  push to `main`: a new guide or a renamed heading also belongs in
+  `xtask/src/wiki/plan.toml` (a test says so).
 - [PLUGINS.md](PLUGINS.md) when the plugin interface or tooling changes
   (its tests check the budgets and exports).
 - The installer's per-distribution package tables

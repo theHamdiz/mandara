@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The guides are now a searchable wiki too.
+
+### New
+
+- **A wiki.** The guides are now also on
+  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
+  pages, grouped by what you want to do and searchable.
+
 ## 0.64.0 — 2026-12-25
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are

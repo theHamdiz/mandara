@@ -17,6 +17,8 @@ The rest of what's built in.
 </tr>
 </table>
 
+## Bar and panels
+
 - **Top or bottom**: every bar style (see [Shape it your way](desktop.md#shape-it-your-way))
   can sit at the **top or bottom** of the screen; at the bottom, panels
   spring upward.
@@ -30,12 +32,58 @@ The rest of what's built in.
   shows the tag's layout, Umbriel the active workspace's own layout, Sway
   its container layout and River its layout generator (click to cycle),
   plus a badge for a non-default keymode, keybind submap or binding mode.
+- **Bar behaviour**: auto-hide (always, while a window covers it, or only for
+  fullscreen) with a spring reveal from the screen edge and a peek on
+  workspace switches; click-through empty space; per-display bars; optional
+  overlay layer so it stays above fullscreen apps.
+- **Hot corners** (launcher, overview, sidebar, power menu, notifications,
+  wallpapers, lock or any command, with a dwell delay) and **rounded screen
+  corners**, drawn on the existing shell surface (no extra GPU surfaces).
+  A corner fires once per visit, never on a fly-by, a drag or a click, and
+  not over fullscreen apps unless you ask; closing the launcher it opened
+  with the pointer still there doesn't reopen it. While they're on, the
+  compositor's own hot corner (MangoWM's hot area, Niri's overview corner)
+  is switched off in the drop-in so the two never fight. On MangoWM, Studio
+  → Compositor can point Overview at the classic packed-card overview or at
+  MangoWM 0.19+'s workspace overview (all / occupied / scrolling), and set
+  the gaps of either and the workspace overview's scrolling and dimming.
 - **Sidebar** with Overview and Notifications tabs, quick settings, weather
   (animated sky), media, Pomodoro, to-do, notes, sound and more. It opens on
   hover or Super+B and sits left or right (the power dock takes the opposite
   edge). Three modes: **Float** over your windows (the smoothest: opening it
   never re-tiles them), **Push** windows aside while it's open and give the
   space back when it closes, or **Pinned** open with its space reserved.
+- **System tray**: Mandara is the StatusNotifierWatcher (or a host of an
+  existing one); app icons sit in the bar and their menus open as styled
+  panels with submenus, check and radio items. Left-click activates,
+  middle-click is the secondary action, the wheel scrolls.
+- **On-screen displays** for volume, microphone, output device, brightness,
+  keyboard backlight, layout, Caps / Num / Scroll Lock, power mode, do not
+  disturb, night light, now playing, privacy and your own scripts
+  (`osd show`), each switchable, horizontal or vertical, scaled and offset.
+- **Brightness**: a slider in the sidebar's quick settings (also available as
+  a sun-and-percentage chip if you add *Quick settings* to your bar items;
+  scroll over the chip to change the brightness).
+  The laptop brightness keys work out of the box (`mandara msg brightness up|down`
+  through logind, no root needed; a key your compositor config already
+  binds is left alone). External monitors follow over DDC/CI. With software
+  dimming on, the slider tints the software range and marks where it ends;
+  the label beside it says how much of the dimming is overlay-based, and a
+  line under the track gives the software range. That range is three times
+  the hardware floor: with a 1% floor the backlight stops at 1% but the
+  slider reaches dark gradually through 0–3%.
+- **Language switcher & keyboard layout** in the bar.
+
+Main menu theme cards preview each theme’s surfaces and accents. Home cards
+share the menu’s pattern, surface and shadow choices with action tiles;
+profile cards keep their wallpaper treatment.
+
+Notification bodies use an advertised default action and can bring the
+identified application forward. When there is no action, an exact desktop
+entry or an unambiguous installed-app match can open the application.
+
+## Clipboard
+
 - **Clipboard history** with pins that survive clears, size and image
   limits, per-app exclusions (password managers), clear on lock / after N
   hours, and keep-copies-from-closed-apps. Start typing anywhere in the
@@ -78,65 +126,12 @@ The rest of what's built in.
 </tr>
 </table>
 
-- **On-screen displays** for volume, microphone, output device, brightness,
-  keyboard backlight, layout, Caps / Num / Scroll Lock, power mode, do not
-  disturb, night light, now playing, privacy and your own scripts
-  (`osd show`), each switchable, horizontal or vertical, scaled and offset.
-- **Privacy indicators**: a bar chip and a pill when an app uses the
-  microphone, camera or shares the screen, with the apps listed.
-- **Bar behaviour**: auto-hide (always, while a window covers it, or only for
-  fullscreen) with a spring reveal from the screen edge and a peek on
-  workspace switches; click-through empty space; per-display bars; optional
-  overlay layer so it stays above fullscreen apps.
-- **Hot corners** (launcher, overview, sidebar, power menu, notifications,
-  wallpapers, lock or any command, with a dwell delay) and **rounded screen
-  corners**, drawn on the existing shell surface (no extra GPU surfaces).
-  A corner fires once per visit, never on a fly-by, a drag or a click, and
-  not over fullscreen apps unless you ask; closing the launcher it opened
-  with the pointer still there doesn't reopen it. While they're on, the
-  compositor's own hot corner (MangoWM's hot area, Niri's overview corner)
-  is switched off in the drop-in so the two never fight. On MangoWM, Studio
-  → Compositor can point Overview at the classic packed-card overview or at
-  MangoWM 0.19+'s workspace overview (all / occupied / scrolling), and set
-  the gaps of either and the workspace overview's scrolling and dimming.
-- **Calendar**: the clock panel pairs the time and a page-a-day tile with a
-  month you can page through: the arrows, **Today**, the scroll wheel, a
-  click on any day, or the keyboard (arrows by day and week, Page Up / Down
-  by month, Shift for a year, Home for today). Months slide in on a spring;
-  today is filled, the selected day ringed, weekends and the neighbouring
-  months' days set apart. Pick a day to see its events; today shows what's
-  coming up, with the event in progress marked. Optional ISO week numbers,
-  Hijri dates (with Prayer times' adjustment), Eastern Arabic numerals and
-  your weekend days (Studio → Date, time & location); the whole panel
-  mirrors in Arabic. `calendar goto` and `calendar day` do the same from a
-  script.
-- **Calendar events**: subscribe to ICS feeds (`https://` / `webcal://`) or
-  local `.ics` files and folders; events show as dots in each calendar's
-  colour and in the clock panel's agenda, with **reminders** as
-  notifications (the events' own alarms or a lead time). Pure-Rust RFC 5545
-  parser with recurring events.
-- **Date & time formats**: custom strftime patterns for the bar and lock
-  screen, leading zeros, ISO week numbers, a separate date-name locale.
-- **One location** for weather and prayer times: typed, looked up by city
-  name, or found on request via GeoClue or one IP lookup (never on its own).
-  They follow it unless you give one of them its own place. Weather refresh
-  interval, wind unit and bar extras are configurable.
-- **Time zone and internet time**: Studio → Date, time & location sets the
-  system time zone and switches network time on or off (it asks for your
-  password). If your clock's time zone doesn't match your location's, it
-  tells you and fixes it in one click, since a wrong zone puts the bar, the
-  lock screen and prayer times off by an hour.
-- **Synced lyrics** in the media panel from lrclib.net: karaoke glow in the
-  album-art colors, Arabic lines right-to-left, cached offline. The panel
-  keeps one size while lyrics load, are missing or fail, so its controls
-  never move under the pointer. When non-MPRIS apps or Steam games play
-  unmuted audio without a media player, the panel also shows a **Live audio**
-  spectrum synced to the active output sink.
-- **Sliders that are the visualizer** (Studio → Themes → Components →
-  *Sliders as visualizers*, off by default): the media player's track
-  slider, the output's volume, or both draw the live sound along their own
-  track, as bars or a wave. Panels showing one leave out their separate
-  visualizer. Microphone, brightness and per-app sliders stay plain.
+Clipboard history uses the shared Wayland data-control watcher on both
+ext-data-control (including KWin) and wlr-data-control compositors. Turning
+the plugin off stops its watcher even when nothing is being copied.
+
+## Screenshots, recording and colors
+
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. In
   **Window** mode, hover over a window and press **Enter**, **Ctrl+C** or
@@ -189,26 +184,75 @@ The rest of what's built in.
   to play, show in the folder or move to the Trash. Every action is a
   command (`record toggle`, `record pause-toggle`, `record window`, …) you
   can bind to keys in Studio → Keyboard shortcuts.
-- **Process hunter**: find any process by name, command line or PID, and end
-  or force-kill it. CPU and memory are live, and CPU is a share of all your
-  cores (as in Resources), so a busy build reads a percentage of the whole
-  machine instead of several hundred percent of one core. The shared CPU
-  capacity follows online CPUs even under a process affinity or quota limit.
-  Grouped totals stay within 100%, and hot-process highlighting uses that
-  same host-wide capacity.
-- **Drives**: UDisks2 storage panel with usage rings, filesystem and
-  encryption badges, mount / unmount, open in the file manager, LUKS unlock
-  from an inline passphrase sheet and one-click *Safely remove* (unmount →
-  lock → eject or power off), all through the polkit dialog. The chip pulses
-  and a notification appears when a drive is plugged in.
-- **Containers**: Docker and Podman over their Unix-socket APIs (a small
-  pure-Rust HTTP/1.1 client): running count in the bar; compose projects
-  grouped, live CPU and memory, uptime, ports and health; start, stop,
-  restart, pause and a logs view.
-- **Services**: systemd units of the system and your session: a coral badge
-  when units have failed, search and filters, state pills, start / stop /
-  restart / enable / disable (system units ask through polkit) and each
-  unit's recent journal (read with `journalctl`).
+- **Color picker**: an eyedropper over a frozen frame of the screen with a
+  magnifier loupe (pixel grid, crosshair, live HEX; arrows nudge a pixel,
+  scroll zooms). Picked colors keep a history of swatches with HEX, RGB,
+  HSL and OKLCH (one click copies), an OKLCH tonal ramp and WCAG contrast
+  against white, black and your theme surface.
+
+Region, window and screen captures follow the focused output, including
+displays at negative layout coordinates.
+
+## Date, time and place
+
+- **Calendar**: the clock panel pairs the time and a page-a-day tile with a
+  month you can page through: the arrows, **Today**, the scroll wheel, a
+  click on any day, or the keyboard (arrows by day and week, Page Up / Down
+  by month, Shift for a year, Home for today). Months slide in on a spring;
+  today is filled, the selected day ringed, weekends and the neighbouring
+  months' days set apart. Pick a day to see its events; today shows what's
+  coming up, with the event in progress marked. Optional ISO week numbers,
+  Hijri dates (with Prayer times' adjustment), Eastern Arabic numerals and
+  your weekend days (Studio → Date, time & location); the whole panel
+  mirrors in Arabic. `calendar goto` and `calendar day` do the same from a
+  script.
+- **Calendar events**: subscribe to ICS feeds (`https://` / `webcal://`) or
+  local `.ics` files and folders; events show as dots in each calendar's
+  colour and in the clock panel's agenda, with **reminders** as
+  notifications (the events' own alarms or a lead time). Pure-Rust RFC 5545
+  parser with recurring events.
+- **Date & time formats**: custom strftime patterns for the bar and lock
+  screen, leading zeros, ISO week numbers, a separate date-name locale.
+- **One location** for weather and prayer times: typed, looked up by city
+  name, or found on request via GeoClue or one IP lookup (never on its own).
+  They follow it unless you give one of them its own place. Weather refresh
+  interval, wind unit and bar extras are configurable.
+- **Time zone and internet time**: Studio → Date, time & location sets the
+  system time zone and switches network time on or off (it asks for your
+  password). If your clock's time zone doesn't match your location's, it
+  tells you and fixes it in one click, since a wrong zone puts the bar, the
+  lock screen and prayer times off by an hour.
+- **World clock**: cities from a curated list (with Arabic names: الإسكندرية,
+  القاهرة, مكة المكرمة…) or any IANA time zone, with offsets, sunrise /
+  sunset and a 24-hour daylight strip. A meeting planner slides every clock
+  together and underlines each city's working hours.
+
+## Sound and media
+
+- **Synced lyrics** in the media panel from lrclib.net: karaoke glow in the
+  album-art colors, Arabic lines right-to-left, cached offline. The panel
+  keeps one size while lyrics load, are missing or fail, so its controls
+  never move under the pointer. When non-MPRIS apps or Steam games play
+  unmuted audio without a media player, the panel also shows a **Live audio**
+  spectrum synced to the active output sink.
+- **Sliders that are the visualizer** (Studio → Themes → Components →
+  *Sliders as visualizers*, off by default): the media player's track
+  slider, the output's volume, or both draw the live sound along their own
+  track, as bars or a wave. Panels showing one leave out their separate
+  visualizer. Microphone, brightness and per-app sliders stay plain.
+- **Soundscapes**: an ambient mixer synthesized live in Rust, with no audio
+  files: Corniche sea waves, rain, wind, café murmur, a crackling fireplace
+  and white / pink / brown noise. Each layer has its own volume, plus master,
+  presets (*Corniche night*, *Rainy study*, *Deep focus*, *Fireside*) and a
+  sleep timer that fades out. It plays as "Mandara Soundscapes" in your
+  mixer, and its audio thread runs only while sound is playing.
+
+## Displays, power and session
+
+- **Displays & night light**: arrange monitors, change modes with a
+  keep-or-revert countdown, save profiles that switch on hotplug, choose
+  which displays show the bar, dock, OSDs, notifications and wallpaper, and
+  warm the screens from sunset to sunrise (`mandara msg nightlight toggle`).
 - **Power**: two panel styles (Studio → Power & idle → *Power panel
   style*). **Classic**, the default, shows the power-profiles-daemon
   profiles as cards (Performance / Balanced / Power saver, each with a
@@ -269,6 +313,66 @@ The rest of what's built in.
 </tr>
 </table>
 
+## System tools
+
+- **Resources**: CPU, memory and every GPU (load, VRAM, shared memory,
+  temperature, clock),
+  plus component temperatures in °C or °F, set by the global *Units* setting
+  that the weather follows too.
+- **Process hunter**: find any process by name, command line or PID, and end
+  or force-kill it. CPU and memory are live, and CPU is a share of all your
+  cores (as in Resources), so a busy build reads a percentage of the whole
+  machine instead of several hundred percent of one core. The shared CPU
+  capacity follows online CPUs even under a process affinity or quota limit.
+  Grouped totals stay within 100%, and hot-process highlighting uses that
+  same host-wide capacity.
+- **Drives**: UDisks2 storage panel with usage rings, filesystem and
+  encryption badges, mount / unmount, open in the file manager, LUKS unlock
+  from an inline passphrase sheet and one-click *Safely remove* (unmount →
+  lock → eject or power off), all through the polkit dialog. The chip pulses
+  and a notification appears when a drive is plugged in.
+- **Containers**: Docker and Podman over their Unix-socket APIs (a small
+  pure-Rust HTTP/1.1 client): running count in the bar; compose projects
+  grouped, live CPU and memory, uptime, ports and health; start, stop,
+  restart, pause and a logs view.
+- **Services**: systemd units of the system and your session: a coral badge
+  when units have failed, search and filters, state pills, start / stop /
+  restart / enable / disable (system units ask through polkit) and each
+  unit's recent journal (read with `journalctl`).
+- **Network speed**: live download / upload in the bar, sampled only while it
+  is on screen. The panel adds 60 s and 10 min graphs, per-interface rates,
+  local and public IPs, session totals, and an optional Cloudflare speed test
+  that runs only when you press its button.
+- **Updates**: pacman (`checkupdates`), the AUR (paru / yay), APT, DNF,
+  Zypper, XBPS, apk, cargo-installed packages (against crates.io) and
+  Flatpak checked read-only every few hours (3 h by
+  default) with a count badge, old → new versions by source and the latest
+  Arch news. *Update* installs them right in the panel, with live progress and
+  Mandara's own password dialog (Flatpak and cargo need none); on NixOS the
+  panel manages generations
+  ([System updates](apps-and-updates.md#system-updates)).
+
+## Privacy and security
+
+- **Privacy indicators**: a bar chip and a pill when an app uses the
+  microphone, camera or shares the screen, with the apps listed.
+- **Offline mode** (Studio → Privacy): Mandara makes no network
+  requests of its own (weather, lyrics, album art, Wallhaven, marketplace,
+  public IP, update news, downloads). App templates need none either: their
+  catalogs ship inside Mandara.
+- **Authentication dialogs**: a built-in polkit agent asks for your password
+  when an app needs administrator rights. If another agent is already
+  running, Mandara leaves it alone. You can turn it off in Studio → General.
+  Preview with `mandara msg polkit demo`.
+- **Authenticator**: TOTP / HOTP 2FA codes (SHA-1 / 256 / 512) kept in your
+  keyring through the Secret Service, never in plaintext on disk. Add an
+  account by pasting an `otpauth://` link or scanning a QR code from part of
+  the screen. Codes show countdown rings; click one to copy it. The copy is
+  hidden from clipboard history and cleared after 30 s.
+- **Screen time** (opt-in): charts your days per app, with gentle limits.
+
+## Automation
+
 - **Hooks**: run a command when something happens — started, wallpaper /
   colors / light-dark changed, app themes written, locked / unlocked, idle /
   resumed, screens off / on, before sleep / logout / restart / shutdown,
@@ -278,83 +382,3 @@ The rest of what's built in.
   environment variables and a time limit; `mandara:<command>` and
   `skill:<name>` run Mandara commands and launcher skills. Per-template
   post-hooks run after app theme files are written.
-- **Offline mode** (Studio → Privacy): Mandara makes no network
-  requests of its own (weather, lyrics, album art, Wallhaven, marketplace,
-  public IP, update news, downloads). App templates need none either: their
-  catalogs ship inside Mandara.
-- **Updates**: pacman (`checkupdates`), the AUR (paru / yay), APT, DNF,
-  Zypper, XBPS, apk, cargo-installed packages (against crates.io) and
-  Flatpak checked read-only every few hours (3 h by
-  default) with a count badge, old → new versions by source and the latest
-  Arch news. *Update* installs them right in the panel, with live progress and
-  Mandara's own password dialog (Flatpak and cargo need none); on NixOS the
-  panel manages generations
-  ([System updates](apps-and-updates.md#system-updates)).
-- **Resources**: CPU, memory and every GPU (load, VRAM, shared memory,
-  temperature, clock),
-  plus component temperatures in °C or °F, set by the global *Units* setting
-  that the weather follows too.
-- **Color picker**: an eyedropper over a frozen frame of the screen with a
-  magnifier loupe (pixel grid, crosshair, live HEX; arrows nudge a pixel,
-  scroll zooms). Picked colors keep a history of swatches with HEX, RGB,
-  HSL and OKLCH (one click copies), an OKLCH tonal ramp and WCAG contrast
-  against white, black and your theme surface.
-- **Soundscapes**: an ambient mixer synthesized live in Rust, with no audio
-  files: Corniche sea waves, rain, wind, café murmur, a crackling fireplace
-  and white / pink / brown noise. Each layer has its own volume, plus master,
-  presets (*Corniche night*, *Rainy study*, *Deep focus*, *Fireside*) and a
-  sleep timer that fades out. It plays as "Mandara Soundscapes" in your
-  mixer, and its audio thread runs only while sound is playing.
-- **World clock**: cities from a curated list (with Arabic names: الإسكندرية,
-  القاهرة, مكة المكرمة…) or any IANA time zone, with offsets, sunrise /
-  sunset and a 24-hour daylight strip. A meeting planner slides every clock
-  together and underlines each city's working hours.
-- **Network speed**: live download / upload in the bar, sampled only while it
-  is on screen. The panel adds 60 s and 10 min graphs, per-interface rates,
-  local and public IPs, session totals, and an optional Cloudflare speed test
-  that runs only when you press its button.
-- **Authenticator**: TOTP / HOTP 2FA codes (SHA-1 / 256 / 512) kept in your
-  keyring through the Secret Service, never in plaintext on disk. Add an
-  account by pasting an `otpauth://` link or scanning a QR code from part of
-  the screen. Codes show countdown rings; click one to copy it. The copy is
-  hidden from clipboard history and cleared after 30 s.
-- **Language switcher & keyboard layout** in the bar.
-- **Authentication dialogs**: a built-in polkit agent asks for your password
-  when an app needs administrator rights. If another agent is already
-  running, Mandara leaves it alone. You can turn it off in Studio → General.
-  Preview with `mandara msg polkit demo`.
-- **System tray**: Mandara is the StatusNotifierWatcher (or a host of an
-  existing one); app icons sit in the bar and their menus open as styled
-  panels with submenus, check and radio items. Left-click activates,
-  middle-click is the secondary action, the wheel scrolls.
-- **Brightness**: a slider in the sidebar's quick settings (also available as
-  a sun-and-percentage chip if you add *Quick settings* to your bar items;
-  scroll over the chip to change the brightness).
-  The laptop brightness keys work out of the box (`mandara msg brightness up|down`
-  through logind, no root needed; a key your compositor config already
-  binds is left alone). External monitors follow over DDC/CI. With software
-  dimming on, the slider tints the software range and marks where it ends;
-  the label beside it says how much of the dimming is overlay-based, and a
-  line under the track gives the software range. That range is three times
-  the hardware floor: with a 1% floor the backlight stops at 1% but the
-  slider reaches dark gradually through 0–3%.
-- **Displays & night light**: arrange monitors, change modes with a
-  keep-or-revert countdown, save profiles that switch on hotplug, choose
-  which displays show the bar, dock, OSDs, notifications and wallpaper, and
-  warm the screens from sunset to sunrise (`mandara msg nightlight toggle`).
-- **Screen time** (opt-in): charts your days per app, with gentle limits.
-
-Clipboard history uses the shared Wayland data-control watcher on both
-ext-data-control (including KWin) and wlr-data-control compositors. Turning
-the plugin off stops its watcher even when nothing is being copied.
-
-Region, window and screen captures follow the focused output, including
-displays at negative layout coordinates.
-
-Notification bodies use an advertised default action and can bring the
-identified application forward. When there is no action, an exact desktop
-entry or an unambiguous installed-app match can open the application.
-
-Main menu theme cards preview each theme’s surfaces and accents. Home cards
-share the menu’s pattern, surface and shadow choices with action tiles;
-profile cards keep their wallpaper treatment.
