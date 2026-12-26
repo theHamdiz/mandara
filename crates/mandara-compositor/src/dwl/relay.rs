@@ -19,10 +19,13 @@
 //!
 //! The standard input is dwl's only when it is a pipe the process serving
 //! this Wayland display writes to; any other input is left alone, and so is
-//! the socket of a reader that is still there.
+//! the socket of a reader that is still there. Where the writer can't be
+//! looked up (FreeBSD), it is a pipe in a dwl session without a terminal,
+//! as dwl starts its program: a pipeline typed in a terminal is never taken.
 
 use std::io::{PipeReader, PipeWriter, Read as _, Seek as _, Write as _};
 use std::os::fd::{AsFd, AsRawFd as _, FromRawFd as _, OwnedFd, RawFd};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -64,9 +67,21 @@ struct Reader {
 
 /// Where the state for this Wayland display is served.
 fn socket() -> Option<PathBuf> {
-    let display = std::env::var_os("WAYLAND_DISPLAY")?;
-    let display = Path::new(&display).file_name()?.to_str()?;
-    Some(mandara_config::paths::ipc_socket().with_file_name(format!("mandara-dwl-{display}.sock")))
+    let name = socket_name(Path::new(&std::env::var_os("WAYLAND_DISPLAY")?), std::env::var_os("XDG_RUNTIME_DIR").as_deref().map(Path::new))?;
+    Some(mandara_config::paths::ipc_socket().with_file_name(name))
+}
+
+/// The socket's name for `display`: the display's own, or, for one outside
+/// the user's `runtime` directory, a number made from its whole path (two
+/// such displays may have the same name).
+fn socket_name(display: &Path, runtime: Option<&Path>) -> Option<String> {
+    let name = display.file_name()?.to_str()?;
+    if display.is_relative() || display.parent() == runtime {
+        return Some(format!("mandara-dwl-{name}.sock"));
+    }
+    // FNV-1a: the same in every version of Mandara.
+    let number = display.as_os_str().as_bytes().iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
+    Some(format!("mandara-dwl-{number:016x}.sock"))
 }
 
 /// Takes over the standard input when it is dwl's status pipe, replacing it
@@ -82,7 +97,9 @@ pub fn claim_stdin() -> bool {
     if input == Input::Likely && answers(&path) {
         return false;
     }
-    let started = take_stdin().and_then(|pipe| {
+    // The thread first: without one, the pipe stays where it is.
+    let started = Starting::new().and_then(|starting| {
+        let pipe = take_stdin()?;
         let listener = listen(&path);
         if let Err(err) = &listener {
             tracing::warn!("dwl: its status can't be shared at {}: {err:#}", path.display());
@@ -91,7 +108,8 @@ pub fn claim_stdin() -> bool {
         if let Some(state) = left_state() {
             feed.restore(&state);
         }
-        start(feed)
+        starting.read(feed);
+        Ok(())
     });
     if let Err(err) = &started {
         tracing::warn!("dwl: reading its status: {err:#}");
@@ -99,11 +117,27 @@ pub fn claim_stdin() -> bool {
     started.is_ok()
 }
 
-fn start(feed: Feed) -> Result<()> {
-    let (stopped, stop) = std::io::pipe()?;
-    let thread = without_signals(|| std::thread::Builder::new().name("dwl-status".into()).spawn(move || serve(feed, &stopped)))?;
-    *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(Reader { stop, thread });
-    Ok(())
+/// The reading thread, waiting for its pipe.
+struct Starting {
+    reader: Reader,
+    give: std::sync::mpsc::Sender<Feed>,
+}
+
+impl Starting {
+    fn new() -> Result<Self> {
+        let (stopped, stop) = std::io::pipe()?;
+        let (give, given) = std::sync::mpsc::channel();
+        // Never given one, it ends.
+        let read = move || given.recv().ok().and_then(|feed| serve(feed, &stopped));
+        let thread = without_signals(|| std::thread::Builder::new().name("dwl-status".into()).spawn(read))?;
+        Ok(Self { reader: Reader { stop, thread }, give })
+    }
+
+    fn read(self, feed: Feed) {
+        // The thread waits for it.
+        let _ = self.give.send(feed);
+        *READER.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.reader);
+    }
 }
 
 /// Replaces this process with `command` (a restart without the supervisor),
@@ -132,7 +166,7 @@ pub fn replace_process(mut command: std::process::Command) -> std::io::Error {
         Ok(pipe) => command.stdin(pipe).exec(),
         Err(err) => err,
     };
-    if let Err(err) = empty_stdin().and_then(|()| start(feed)) {
+    if let Err(err) = Starting::new().and_then(|starting| empty_stdin().map(|()| starting.read(feed))) {
         tracing::warn!("dwl: reading its status again: {err:#}");
     }
     failed
@@ -220,27 +254,34 @@ fn standard_input() -> Input {
     let Some(inode) = pipe_inode(libc::STDIN_FILENO) else { return Input::Other };
     let Some(server) = crate::display_server_pid() else { return Input::Other };
     let kind = std::fs::read_to_string(format!("/proc/{server}/comm")).ok().and_then(|name| crate::kind_of_process(name.trim()));
-    whose(kind, writes_pipe(server, inode))
+    whose(kind, writes_pipe(server, inode), has_terminal())
+}
+
+/// Whether this process belongs to a terminal. dwl starts its program in a
+/// session of its own, which has none.
+fn has_terminal() -> bool {
+    std::fs::File::open("/dev/tty").is_ok()
 }
 
 /// Another compositor may start programs the same way (MangoWM does); a
 /// renamed dwl still counts, once it is seen to write the pipe.
 #[cfg(target_os = "linux")]
-fn whose(server: Option<crate::model::CompositorKind>, writes: Option<bool>) -> Input {
+fn whose(server: Option<crate::model::CompositorKind>, writes: Option<bool>, terminal: bool) -> Input {
     use crate::model::CompositorKind;
     match (server, writes) {
         (None | Some(CompositorKind::Dwl), Some(true)) => Input::Dwl,
         // A dwl allowed more than its user (a file capability, say) keeps
         // its descriptors to itself.
-        (Some(CompositorKind::Dwl), None) => Input::Likely,
+        (Some(CompositorKind::Dwl), None) if !terminal => Input::Likely,
         _ => Input::Other,
     }
 }
 
-/// Without `/proc`, a pipe in a session that calls itself dwl.
+/// Without `/proc`, a pipe in a session that calls itself dwl, away from
+/// any terminal.
 #[cfg(not(target_os = "linux"))]
 fn standard_input() -> Input {
-    let dwl = pipe_inode(libc::STDIN_FILENO).is_some() && crate::detect_from(|name| std::env::var_os(name)) == Some(crate::model::CompositorKind::Dwl);
+    let dwl = pipe_inode(libc::STDIN_FILENO).is_some() && !has_terminal() && crate::detect_from(|name| std::env::var_os(name)) == Some(crate::model::CompositorKind::Dwl);
     if dwl { Input::Likely } else { Input::Other }
 }
 
@@ -389,15 +430,23 @@ fn follow(feed: &mut Feed, stop: &PipeReader) -> bool {
                 }
             }
             // Everything that arrived together, then one update.
-            let update: String = feed.take_lines().iter().filter_map(|output| feed.status.block(output)).collect();
+            let changed = feed.take_lines();
+            // One forgotten here may have been another there: readers get
+            // them all, and forget the same one.
+            let update = if feed.status.take_forgot() {
+                feed.status.all()
+            } else {
+                changed.iter().filter_map(|output| feed.status.block(output)).collect()
+            };
             if !update.is_empty() {
+                let update = feed.status.seen() + &update;
                 readers.retain_mut(|reader| reader.write_all(update.as_bytes()).is_ok());
             }
         }
         if joins && let Some((listener, _)) = &feed.shared {
             match listener.accept() {
                 Ok((mut reader, _)) => {
-                    let all: String = feed.status.outputs().filter_map(|output| feed.status.block(output)).collect();
+                    let all = feed.status.all();
                     if readers.len() < MAX_READERS && reader.set_nonblocking(true).is_ok() && reader.write_all(all.as_bytes()).is_ok() {
                         readers.push(reader);
                     }

@@ -308,7 +308,7 @@ impl State {
                 let free = |id: &u32| placed.iter().all(|(taken, ..)| taken != id);
                 let named = || self.windows.iter().filter(|(id, w)| free(id) && w.app_id == o.app_id);
                 // Two windows that look the same: the one already there stays.
-                let same = || named().filter(|(_, w)| w.title == o.title);
+                let same = || named().filter(|(_, w)| o.titled(&w.title));
                 let found = same().find(|(_, w)| w.outputs == [output]).or_else(|| same().next()).map(|(id, _)| *id);
                 // A title still on its way: the app's only window is it.
                 let found = found.or_else(|| {
@@ -340,7 +340,7 @@ impl State {
         let dwl = self.dwl.as_ref()?;
         w.outputs.iter().find_map(|output| {
             let o = dwl.outputs.get(self.output_name(*output))?;
-            let named = |w: &Window| o.app_id == w.app_id && o.title == w.title;
+            let named = |w: &Window| o.app_id == w.app_id && o.titled(&w.title);
             let alone = || self.windows.values().filter(|other| other.outputs.contains(output) && named(other)).count() == 1;
             (named(w) && (o.selected && w.activated || alone())).then_some(o)
         })
@@ -1004,6 +1004,25 @@ mod tests {
         assert!(!s.clients()[0].fullscreen);
         assert!(s.set_dwl(view(true), false));
         assert!(s.clients()[0].fullscreen);
+    }
+
+    /// The status lines keep only the start of a very long title.
+    #[test]
+    fn a_very_long_title_still_finds_its_window() {
+        let mut s = State::default();
+        let title = "x".repeat(5000);
+        feed(&mut s, [OutputName { output: 10, name: "DP-1".into() }, OutputDone]);
+        for (window, title) in [(50, "other"), (51, title.as_str())] {
+            feed(&mut s, [WindowTitle { window, title: title.into() }, WindowAppId { window, app_id: "foot".into() }, WindowDone]);
+        }
+        let mut status = crate::dwl::status::Status::default();
+        for line in [format!("DP-1 title {title}"), "DP-1 appid foot".into(), "DP-1 selmon 1".into(), "DP-1 tags 1 1 1 0".into(), "DP-1 layout []=".into()] {
+            status.line(&line);
+        }
+        s.set_dwl(status.view(|_| true), true);
+        let focused: Vec<_> = s.clients().into_iter().filter(|c| c.focused).collect();
+        assert_eq!(focused.len(), 1);
+        assert_eq!((focused[0].title.len(), focused[0].monitor.as_str(), focused[0].tags.as_slice()), (5000, "DP-1", &[1][..]));
     }
 
     /// Two terminals with the same title, side by side: with the

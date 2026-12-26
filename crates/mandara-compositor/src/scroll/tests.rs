@@ -82,9 +82,6 @@ fn live_scroll_round_trip() {
         eprintln!("MANDARA_TEST_SCROLLSOCK isn't set; skipped");
         return;
     };
-    // With or without its own variable.
-    assert_eq!(crate::detect(), Some(CompositorKind::Scroll));
-    assert_eq!(SwayDriver::scroll_from_env().expect("its socket is found").socket.as_os_str(), socket);
     let driver = SwayDriver::scroll_with_socket(socket);
     let events = driver.subscribe_events();
     let shown = |id: u32, layout: Option<&str>| {

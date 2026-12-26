@@ -41,6 +41,12 @@ fn installed(program: &str) -> bool {
         .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
 }
 
+/// The program that says `target` is installed. Another program is called
+/// `scroll` too, so its message tool speaks for it.
+fn own_program(target: Target) -> &'static str {
+    if target == Target::Scroll { "scrollmsg" } else { target.id() }
+}
+
 /// What `mandara setup --compositor kwin` says about starting with Plasma:
 /// KWin has no drop-in, so without `--autostart` Mandara writes nothing and
 /// Plasma never starts it.
@@ -65,7 +71,7 @@ fn setup_targets(compositor: Option<&str>) -> Result<Vec<Target>> {
                 .filter(|t| {
                     t.user_config().exists()
                         || mandara_config::compositor::system_config(*t).is_some_and(|config| {
-                            std::path::Path::new(config).exists() && installed(t.id())
+                            std::path::Path::new(config).exists() && installed(own_program(*t))
                         })
                 })
                 .collect(),

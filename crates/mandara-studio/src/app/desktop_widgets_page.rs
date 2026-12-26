@@ -359,7 +359,8 @@ impl StudioView {
         cx.global_mut::<PageState>().thumb_loading = true;
         let task = cx.background_executor().spawn(async move {
             let made = mandara_ui::wallpaper::thumbnail(&path).ok();
-            let tone = made.as_deref().and_then(mandara_ui::wallpaper::thumbnail_tone);
+            // Only the part the preview shows.
+            let tone = made.as_deref().and_then(mandara_ui::wallpaper::thumbnail_tone).map(|tone| mandara_ui::wallpaper::tone_shown(&tone, PREVIEW_ASPECT));
             (path, made, tone)
         });
         cx.spawn(async move |this, cx| {
@@ -367,9 +368,8 @@ impl StudioView {
             let _ = this.update(cx, |_, cx| {
                 let s = cx.global_mut::<PageState>();
                 s.thumb_loading = false;
-                s.tone = tone;
                 match thumb {
-                    Some(t) => s.thumb = Some((path, t)),
+                    Some(t) => (s.thumb, s.tone) = (Some((path, t)), tone),
                     None => s.thumb_failed = Some(path),
                 }
                 cx.notify();

@@ -227,7 +227,12 @@ fn scan_sway(compositor: Target, roots: &[PathBuf], environment: &IncludeEnviron
                 count <= MAX_BINDINGS,
                 mandara_i18n::t("The compositor has too many shortcuts to edit at once.")
             );
+            let mode = native.modes.get(&file);
             for binding in &mut bindings {
+                // Its own file doesn't say which mode it is included in.
+                if let Some(mode) = mode.filter(|_| binding.scope == "default") {
+                    binding.scope.clone_from(mode);
+                }
                 binding.chord = native
                     .bindings
                     .binary_search_by(|(path, resolved)| {
@@ -285,6 +290,23 @@ pub(crate) fn mango_includes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_included_in_a_mode_has_its_shortcuts_in_that_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("config");
+        std::fs::write(&root, "set $bind bindsym\n$bind Mod4+e kill\nmode \"resize\" {\n include keys\n}\ninclude more\n").unwrap();
+        std::fs::write(directory.path().join("keys"), "bindsym Escape mode default\n").unwrap();
+        std::fs::write(directory.path().join("more"), "bindsym Mod4+q kill\n").unwrap();
+        for target in [Target::Sway, Target::Scroll] {
+            let scan = scan_from(target, &root);
+            assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+            let rows: Vec<_> = scan.sources.iter().flat_map(|s| &s.bindings).map(|b| (b.scope.as_str(), b.chord.as_deref(), b.read_only.is_some())).collect();
+            // The one in a mode takes no chord from the default one; a
+            // computed one is shown, and edited at its source.
+            assert_eq!(rows, [("default", Some("super+e"), true), ("resize", None, false), ("default", Some("super+q"), false)]);
+        }
+    }
 
     #[test]
     fn native_environment_drives_all_include_paths_and_optional_sources_stay_optional() {
