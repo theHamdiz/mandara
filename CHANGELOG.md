@@ -28,6 +28,7 @@ sooner.
 - **In Arabic, Persian and Urdu, a Look's calendar no longer covers its
   clock.** The clock, monitor and calligraphy now move to the other side
   together with the cards. Anything you moved yourself stays where you put it.
+- **Long messages on the Material login stay on their card.**
 
 ## 0.66.0 — 2026-12-26
 
