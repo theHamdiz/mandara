@@ -377,6 +377,8 @@ pub(super) fn command(
         collection,
         scale: 1.0,
     };
+    // The collection it reads is let go again after a while.
+    crate::plugins::at_rest::used(&super::model(cx), cx);
     design_share::command_job(
         move || {
             let (loaded, index) = super::find(collection, &reference, language)?;

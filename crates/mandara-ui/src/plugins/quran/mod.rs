@@ -360,10 +360,11 @@ impl Rests for Model {
         }
     }
 
-    /// Unless something shows the book or it is being recited.
+    /// Unless something shows the book, it is being recited, or its meaning
+    /// is missing: reading it again would go and download that unasked.
     fn let_go(shared: &Shared, _: &mut App) -> bool {
         let mut m = shared.borrow_mut();
-        if m.shown || m.pending || m.playback.status != Status::Stopped {
+        if m.shown || m.pending || m.meaning_error.is_some() || m.playback.status != Status::Stopped {
             return false;
         }
         let Data::Ready(book) = &m.data else { return false };

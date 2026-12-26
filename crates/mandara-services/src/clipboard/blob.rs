@@ -21,9 +21,51 @@ pub struct Blob {
 
 /// A blob being written.
 pub struct Writer {
-    file: BufWriter<File>,
+    file: BufWriter<Sheet>,
     len: u64,
     limit: u64,
+}
+
+/// The file a blob is written to. When it takes no more (a full disk or
+/// quota shows only while writing), the data moves to memory and goes on
+/// there.
+struct Sheet {
+    file: File,
+    len: u64,
+    in_memory: bool,
+}
+
+impl Sheet {
+    fn new(file: File) -> Self {
+        Self { file, len: 0, in_memory: false }
+    }
+
+    fn move_to_memory(&mut self) -> io::Result<()> {
+        let mut file = memory_file()?;
+        let written = Blob { file: self.file.try_clone()?, len: self.len };
+        io::copy(&mut written.reader().take(self.len), &mut file)?;
+        self.file = file;
+        self.in_memory = true;
+        Ok(())
+    }
+}
+
+impl Write for Sheet {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let n = match self.file.write(bytes) {
+            Err(e) if !self.in_memory && e.kind() != io::ErrorKind::Interrupted => {
+                self.move_to_memory()?;
+                self.file.write(bytes)?
+            }
+            done => done?,
+        };
+        self.len += n as u64;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
 
 impl Writer {
@@ -34,11 +76,11 @@ impl Writer {
 
     /// Data of at most `limit` bytes: more is an error.
     pub fn limited(limit: u64) -> io::Result<Self> {
-        Ok(Self { file: BufWriter::with_capacity(READ_CHUNK, nameless(&store_dir().join("images"))?), len: 0, limit })
+        Ok(Self { file: BufWriter::with_capacity(READ_CHUNK, Sheet::new(nameless(&store_dir().join("images"))?)), len: 0, limit })
     }
 
     pub fn finish(self) -> io::Result<Blob> {
-        Ok(Blob { len: self.len, file: self.file.into_inner().map_err(|e| e.into_error())? })
+        Ok(Blob { len: self.len, file: self.file.into_inner().map_err(|e| e.into_error())?.file })
     }
 }
 
@@ -58,16 +100,20 @@ impl Write for Writer {
 }
 
 /// A private file that no name leads to: in `dir`'s file system, or in
-/// memory when nothing can be written there (a full disk, a read-only home).
+/// memory when none can be made there (a read-only home).
 fn nameless(dir: &Path) -> io::Result<File> {
-    use rustix::fs::{MemfdFlags, memfd_create};
     #[cfg(target_os = "linux")]
     let at_once = || create(rustix::fs::OFlags::TMPFILE, dir);
     #[cfg(not(target_os = "linux"))]
     let at_once = || unnamed(dir);
     crate::private_fs::create_dir(dir)
         .and_then(|()| at_once().or_else(|_| unnamed(dir)))
-        .or_else(|_| Ok(memfd_create("mandara-clipboard", MemfdFlags::CLOEXEC)?.into()))
+        .or_else(|_| memory_file())
+}
+
+fn memory_file() -> io::Result<File> {
+    use rustix::fs::{MemfdFlags, memfd_create};
+    Ok(memfd_create("mandara-clipboard", MemfdFlags::CLOEXEC)?.into())
 }
 
 /// Without nameless files (FreeBSD, some file systems): one in `dir` whose
@@ -207,9 +253,33 @@ mod tests {
         assert_eq!(std::fs::read(dir.path().join("kept")).unwrap(), b"png");
     }
 
+    /// A disk that fills up while a picture is written loses nothing.
+    #[test]
+    fn a_full_disk_moves_the_blob_to_memory() {
+        let write = |sheet: Sheet, bytes: &[u8]| {
+            let mut w = Writer { len: sheet.len, file: BufWriter::with_capacity(4, sheet), limit: u64::MAX };
+            bytes.chunks(3).for_each(|part| w.write_all(part).unwrap());
+            let blob = w.finish().unwrap();
+            let mut out = Vec::new();
+            blob.reader().read_to_end(&mut out).unwrap();
+            assert_eq!(blob.len(), out.len() as u64);
+            out
+        };
+        #[cfg(target_os = "linux")]
+        {
+            let full = std::fs::OpenOptions::new().read(true).write(true).open("/dev/full").unwrap();
+            assert_eq!(write(Sheet::new(full), b"a whole picture"), b"a whole picture");
+        }
+        // One that took the start: a handle that can't write any more.
+        let path = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(path.path(), b"start, ").unwrap();
+        let sheet = Sheet { file: File::open(path.path()).unwrap(), len: 7, in_memory: false };
+        assert_eq!(write(sheet, b"then the rest"), b"start, then the rest");
+    }
+
     #[test]
     fn a_blob_over_its_limit_is_refused() {
-        let mut w = Writer { file: BufWriter::new(nameless(tempfile::tempdir().unwrap().path()).unwrap()), len: 0, limit: 4 };
+        let mut w = Writer { file: BufWriter::new(Sheet::new(nameless(tempfile::tempdir().unwrap().path()).unwrap())), len: 0, limit: 4 };
         w.write_all(b"1234").unwrap();
         assert!(w.write_all(b"5").is_err());
         assert_eq!(w.finish().unwrap().len(), 4);
