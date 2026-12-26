@@ -364,7 +364,10 @@ impl Liquid {
     /// shared `from → to` gradient, interpolated in Oklab so it never greys.
     fn fill_between(&self, a: f32, b: f32, from: Color, to: Color, angle: f32) -> Background {
         let (len, (g0, g1)) = (b - a, self.gradient);
-        if len < MIN_GRADIENT_PX || g1 - g0 < MIN_GRADIENT_PX {
+        if mandara_core::material::flat_colors()
+            || len < MIN_GRADIENT_PX
+            || g1 - g0 < MIN_GRADIENT_PX
+        {
             return from.hsla().into();
         }
         linear_gradient(

@@ -1,13 +1,27 @@
 //! Mandara surface materials: OKLCH → GPUI color bridge, chromatic glass,
 //! 1px directional specular rims and anti-banding micro-grain.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
 
 use gpui::{
     Background, BoxShadow, ColorSpace, Corners, Hsla, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage, Rgba,
     Styled, StyledImage as _, img, linear_color_stop, linear_gradient, point, px,
 };
 use mandara_theme::{Color, MandaraPalette};
+
+static FLAT_COLORS: AtomicBool = AtomicBool::new(false);
+
+/// When enabled, every `oklab_gradient` flattens to a crisp solid fill (`from`).
+pub fn set_flat_colors(on: bool) {
+    FLAT_COLORS.store(on, Ordering::Relaxed);
+}
+
+pub fn flat_colors() -> bool {
+    FLAT_COLORS.load(Ordering::Relaxed)
+}
 
 /// Converts OKLCH design tokens to GPUI colors (gamut-mapped sRGB).
 pub trait ToGpui {
@@ -29,6 +43,9 @@ impl ToGpui for Color {
 /// A two-stop linear gradient interpolated in Oklab on the GPU.
 /// `angle` follows CSS: `0` points up, increasing clockwise.
 pub fn oklab_gradient(angle: f32, from: Color, to: Color) -> Background {
+    if flat_colors() {
+        return from.hsla().into();
+    }
     linear_gradient(angle, linear_color_stop(from.hsla(), 0.0), linear_color_stop(to.hsla(), 1.0))
         .color_space(ColorSpace::Oklab)
 }

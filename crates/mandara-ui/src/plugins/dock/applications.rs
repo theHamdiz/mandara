@@ -770,7 +770,7 @@ pub fn folder_tile(size: f32, palette: &MandaraPalette) -> AnyElement {
         .child(
             rect(FOLDER_FRONT)
                 .rounded(px(r))
-                .bg(linear_gradient(180.0, linear_color_stop(front_top.hsla(), 0.0), linear_color_stop(accent.hsla(), 1.0)))
+                .bg(if mandara_core::material::flat_colors() { accent.hsla().into() } else { linear_gradient(180.0, linear_color_stop(front_top.hsla(), 0.0), linear_color_stop(accent.hsla(), 1.0)) })
                 .shadow(rim(palette))
                 .flex()
                 .items_center()
