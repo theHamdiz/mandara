@@ -255,7 +255,7 @@ fn decoration_image(
         / (d.size.max(1.0) * size.1 as f32 / ranges::REFERENCE_HEIGHT_PX);
     // Same edge as on the desktop, so the sideways turn matches.
     w.place = Placement {
-        anchor: w.place.anchor,
+        anchor: if cfg.general.locale.is_rtl() { w.place.anchor.mirrored() } else { w.place.anchor },
         scale,
         opacity: w.place.opacity,
         ..Placement::default()
