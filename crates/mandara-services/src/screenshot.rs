@@ -2,11 +2,14 @@
 //! and/or put on the clipboard — all in-process Rust (capture comes from
 //! [`crate::screencopy`], clipboard from `wl-clipboard-rs`).
 
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use mandara_i18n::tf;
 use serde::Serialize;
+
+use crate::clipboard::blob::{self, Blob};
 
 pub mod png;
 
@@ -29,10 +32,25 @@ pub fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// [`encode_png`] into a private file, for the clipboard.
+fn png_blob(img: &image::RgbaImage) -> Result<Blob, String> {
+    use image::ImageEncoder as _;
+    let failed = |e: &dyn std::fmt::Display| tf("Encoding PNG failed: {error}", &[("error", &e.to_string())]);
+    let mut out = blob::Writer::new().map_err(|e| failed(&e))?;
+    image::codecs::png::PngEncoder::new(&mut out).write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8).map_err(|e| failed(&e))?;
+    out.finish().map_err(|e| failed(&e))
+}
+
 /// Offers `png` on the Wayland clipboard. The selection is served from a
-/// background thread until another client takes ownership.
+/// private file by a background thread until another client takes ownership.
 pub fn copy_png(png: Vec<u8>) -> Result<(), String> {
-    crate::clipboard::serve(png, Some("image/png".into()))
+    let blob = Blob::of(&png).map_err(|e| tf("Could not set the clipboard: {error}", &[("error", &e)]))?;
+    drop(png);
+    copy_blob(blob)
+}
+
+fn copy_blob(png: impl Into<Arc<Blob>>) -> Result<(), String> {
+    crate::clipboard::serve_blob(png, vec!["image/png".into()])
 }
 
 /// `dir/stem.ext`, or `dir/stem-2.ext`, `-3`… if taken (never overwrites).
@@ -75,8 +93,9 @@ pub fn encode(img: &image::RgbaImage, format: mandara_config::workflow::ShotForm
     match format {
         ShotFormat::Png => return encode_png(img),
         ShotFormat::Jpeg => {
-            let rgb = image::DynamicImage::ImageRgba8(img.clone()).to_rgb8();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).encode_image(&rgb).map_err(|e| failed(&e))?;
+            let mut rgb = Vec::with_capacity(img.width() as usize * img.height() as usize * 3);
+            rgb.extend(img.as_raw().as_chunks::<4>().0.iter().flat_map(|px| [px[0], px[1], px[2]]));
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)).encode(&rgb, img.width(), img.height(), image::ExtendedColorType::Rgb8).map_err(|e| failed(&e))?;
         }
         ShotFormat::Webp => {
             image::codecs::webp::WebPEncoder::new_lossless(&mut out).encode(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8).map_err(|e| failed(&e))?;
@@ -86,7 +105,7 @@ pub fn encode(img: &image::RgbaImage, format: mandara_config::workflow::ShotForm
 }
 
 /// Feeds `png` to `command`'s stdin (e.g. `satty -f -`), detached.
-pub fn pipe_to(command: &str, png: Vec<u8>) -> Result<(), String> {
+fn pipe_to(command: &str, png: Arc<Blob>) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     let mut child = std::process::Command::new("sh")
         .arg("-c")
@@ -99,7 +118,7 @@ pub fn pipe_to(command: &str, png: Vec<u8>) -> Result<(), String> {
         .map_err(|e| format!("{command}: {e}"))?;
     let stdin = child.stdin.take().ok_or("no stdin")?;
     std::thread::spawn(move || {
-        if let Err(e) = write_before(&stdin, &png, PIPE_WRITE_TIMEOUT) {
+        if let Err(e) = write_before(&stdin, &mut png.reader(), PIPE_WRITE_TIMEOUT) {
             // The consumer never read its input: don't leave it waiting.
             tracing::warn!("screenshot pipe: {e}; stopping the command");
             let _ = child.kill();
@@ -113,46 +132,62 @@ pub fn pipe_to(command: &str, png: Vec<u8>) -> Result<(), String> {
 /// How long a piped command gets to take the whole image.
 const PIPE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Writes `bytes` to `pipe` (made non-blocking) within `timeout`.
-fn write_before(pipe: &std::process::ChildStdin, bytes: &[u8], timeout: std::time::Duration) -> std::io::Result<()> {
+/// Writes all of `source` to `pipe` (made non-blocking) within `timeout`.
+fn write_before(pipe: &std::process::ChildStdin, source: &mut dyn Read, timeout: std::time::Duration) -> std::io::Result<()> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
     fcntl_setfl(pipe, fcntl_getfl(pipe)? | OFlags::NONBLOCK)?;
     let deadline = std::time::Instant::now() + timeout;
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        match rustix::io::write(pipe, rest) {
-            Ok(n) => rest = &rest[n..],
-            Err(rustix::io::Errno::INTR) => {}
-            Err(rustix::io::Errno::AGAIN) => {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                if left.is_zero() {
-                    return Err(std::io::ErrorKind::TimedOut.into());
+    let mut chunk = vec![0; PIPE_CHUNK];
+    loop {
+        let read = source.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
+        }
+        let mut rest = &chunk[..read];
+        while !rest.is_empty() {
+            match rustix::io::write(pipe, rest) {
+                Ok(n) => rest = &rest[n..],
+                Err(rustix::io::Errno::INTR) => {}
+                Err(rustix::io::Errno::AGAIN) => {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return Err(std::io::ErrorKind::TimedOut.into());
+                    }
+                    let wait = Timespec { tv_sec: left.as_secs() as i64, tv_nsec: i64::from(left.subsec_nanos()) };
+                    poll(&mut [PollFd::new(pipe, PollFlags::OUT)], Some(&wait))?;
                 }
-                let wait = Timespec { tv_sec: left.as_secs() as i64, tv_nsec: i64::from(left.subsec_nanos()) };
-                poll(&mut [PollFd::new(pipe, PollFlags::OUT)], Some(&wait))?;
+                Err(e) => return Err(e.into()),
             }
-            Err(e) => return Err(e.into()),
         }
     }
-    Ok(())
 }
+
+/// Bytes handed to a pipe at a time (what a pipe holds).
+const PIPE_CHUNK: usize = 64 * 1024;
 
 /// Saves (folder, name pattern, format), copies (PNG) and / or pipes an
 /// image per the screenshot settings.
 pub fn deliver_with(img: &image::RgbaImage, opts: &mandara_config::workflow::ScreenshotSettings, save: bool, copy: bool) -> Result<CaptureResult, String> {
-    let png = encode_png(img)?;
+    let command = opts.pipe_command.trim();
+    let as_png = opts.format == mandara_config::workflow::ShotFormat::Png;
+    // Encoded once, into a file every use reads.
+    let png = (copy || !command.is_empty() || (save && as_png)).then(|| png_blob(img)).transpose()?.map(Arc::new);
     let mut result = CaptureResult { path: None, copied: false, width: img.width(), height: img.height() };
     if save {
         let dir = output_dir(&opts.directory);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = unique_path(&dir, &file_stem(&opts.filename, chrono::Local::now()), opts.format.extension());
-        let bytes = if opts.format == mandara_config::workflow::ShotFormat::Png { png.clone() } else { encode(img, opts.format, opts.quality)? };
-        std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        match &png {
+            Some(png) if as_png => std::fs::File::create(&path).and_then(|mut file| std::io::copy(&mut png.reader(), &mut file)).map(drop),
+            _ => std::fs::write(&path, encode(img, opts.format, opts.quality)?),
+        }
+        .map_err(|e| format!("{}: {e}", path.display()))?;
         result.path = Some(path);
     }
-    if !opts.pipe_command.trim().is_empty()
-        && let Err(err) = pipe_to(opts.pipe_command.trim(), png.clone())
+    let Some(png) = png else { return Ok(result) };
+    if !command.is_empty()
+        && let Err(err) = pipe_to(command, png.clone())
     {
         tracing::warn!("screenshot pipe: {err}");
     }
@@ -160,7 +195,7 @@ pub fn deliver_with(img: &image::RgbaImage, opts: &mandara_config::workflow::Scr
         // The pipe is fire-and-forget: its transfer isn't confirmed here,
         // so only a saved file counts as another delivery.
         let saved = result.path.is_some();
-        note_copy(&mut result, saved, copy_png(png))?;
+        note_copy(&mut result, saved, copy_blob(png))?;
     }
     Ok(result)
 }
@@ -198,12 +233,12 @@ mod tests {
         let spawn = |cmd: &str| std::process::Command::new("sh").arg("-c").arg(cmd).stdin(std::process::Stdio::piped()).spawn().unwrap();
         let big = vec![7u8; 4 << 20];
         let mut stuck = spawn("sleep 30");
-        let err = super::write_before(stuck.stdin.as_ref().unwrap(), &big, std::time::Duration::from_millis(100)).unwrap_err();
+        let err = super::write_before(stuck.stdin.as_ref().unwrap(), &mut &big[..], std::time::Duration::from_millis(100)).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
         let _ = stuck.kill();
         let _ = stuck.wait();
         let mut reader = spawn("cat > /dev/null");
-        super::write_before(reader.stdin.as_ref().unwrap(), &big, std::time::Duration::from_secs(20)).unwrap();
+        super::write_before(reader.stdin.as_ref().unwrap(), &mut &big[..], std::time::Duration::from_secs(20)).unwrap();
         drop(reader.stdin.take());
         assert!(reader.wait().unwrap().success());
     }

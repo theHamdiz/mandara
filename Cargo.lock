@@ -4629,6 +4629,7 @@ dependencies = [
  "mandara-delta",
  "mandara-i18n",
  "mandara-install",
+ "mandara-media",
  "mandara-theme",
  "mandara-version",
  "mandara-wallgen-model",

@@ -110,10 +110,20 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
                 let types: Vec<&str> = mime_types.iter().map(String::as_str).collect();
                 let (policy, app) = shared.lock().map(|s| (s.policy.clone(), s.focused_app.clone())).unwrap_or_default();
                 let mut pin = BlobPin::new(shared.clone());
-                if let Some(entry) = capture_with_pin(&store_dir(), &types, &policy, &app, Some(&mut pin), |mime| {
-                    let limit = read_limit_for_mime(mime, &policy);
-                    read(offer.receive(mime).ok()?, READ_TIMEOUT, limit)
-                }) {
+                let offer = std::cell::RefCell::new(&mut offer);
+                let entry = capture_with_pin(
+                    &store_dir(),
+                    &types,
+                    &policy,
+                    &app,
+                    Some(&mut pin),
+                    |mime| read(offer.borrow_mut().receive(mime).ok()?, READ_TIMEOUT, read_limit_for_mime(mime, &policy)),
+                    |mime| match serve::own(&types) {
+                        Some(blob) => Some(blob),
+                        None => read_blob(offer.borrow_mut().receive(mime).ok()?, READ_TIMEOUT, read_limit_for_mime(mime, &policy)).map(Arc::new),
+                    },
+                );
+                if let Some(entry) = entry {
                     let has_blob = matches!(entry.content, crate::clipboard::ClipContent::Image { .. } | crate::clipboard::ClipContent::TextFile { .. });
                     if events.send_blocking(Event::Entry(entry)).is_err() {
                         break;
@@ -142,10 +152,28 @@ fn read_limit_for_mime(mime: &str, policy: &ClipboardPolicy) -> usize {
 
 /// A clipboard owner may never close its pipe. Bound both time and memory;
 /// one byte beyond the limit lets the existing capture policy reject it.
-fn read(mut source: impl Read + AsFd, timeout: Duration, limit: usize) -> Option<Vec<u8>> {
+fn read(source: impl Read + AsFd, timeout: Duration, limit: usize) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    drain(source, timeout, limit, |chunk| {
+        bytes.extend_from_slice(chunk);
+        Some(())
+    })?;
+    Some(bytes)
+}
+
+/// [`read`] straight into a file, for pictures.
+fn read_blob(source: impl Read + AsFd, timeout: Duration, limit: usize) -> Option<blob::Blob> {
+    let mut file = blob::Writer::new().map_err(|e| tracing::warn!("clipboard: {e}")).ok()?;
+    drain(source, timeout, limit, |chunk| file.write_all(chunk).ok())?;
+    file.finish().ok()
+}
+
+/// Hands `take` what `source` sends until it ends or `limit` is passed by
+/// one byte; `None` when it doesn't end in time.
+fn drain(mut source: impl Read + AsFd, timeout: Duration, limit: usize, mut take: impl FnMut(&[u8]) -> Option<()>) -> Option<()> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let deadline = std::time::Instant::now() + timeout;
-    let mut bytes = Vec::new();
+    let mut taken = 0;
     let mut chunk = vec![0u8; READ_CHUNK.min(limit.saturating_add(1))];
     loop {
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
@@ -158,12 +186,13 @@ fn read(mut source: impl Read + AsFd, timeout: Duration, limit: usize) -> Option
             Err(rustix::io::Errno::INTR) => continue,
             Err(_) => return None,
         }
-        let wanted = chunk.len().min(limit.saturating_add(1).saturating_sub(bytes.len()));
+        let wanted = chunk.len().min(limit.saturating_add(1).saturating_sub(taken));
         match source.read(&mut chunk[..wanted]) {
-            Ok(0) => return Some(bytes),
+            Ok(0) => return Some(()),
             Ok(n) => {
-                bytes.extend_from_slice(&chunk[..n]);
-                if bytes.len() > limit { return Some(bytes); }
+                take(&chunk[..n])?;
+                taken += n;
+                if taken > limit { return Some(()); }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return None,

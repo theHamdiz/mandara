@@ -155,6 +155,12 @@ impl Capture {
         out
     }
 
+    /// The whole frame, without another copy of it.
+    pub fn into_image(self) -> image::RgbaImage {
+        let (width, height) = (self.width, self.height);
+        image::RgbaImage::from_raw(width, height, self.rgba).unwrap_or_else(|| image::RgbaImage::new(width, height))
+    }
+
     pub fn to_image(&self) -> image::RgbaImage {
         image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone()).unwrap_or_else(|| image::RgbaImage::new(self.width, self.height))
     }
@@ -427,7 +433,7 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
         // Room for the RGBA result too, so a 24-bit frame grows in place
         // (zeroed pages past the frame cost nothing until written).
         let mut data = vec![0; size.max(offer.rgba_len())];
-        std::os::unix::fs::FileExt::read_exact_at(&file, &mut data[..size], 0)?;
+        take_frame(&file, &mut data[..size])?;
         let rgba = to_rgba_owned(format, width, height, stride, data, state.frame.y_invert)?;
         let info = &state.outputs[i].1;
         let logical = match target {
@@ -441,6 +447,23 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
     }
     Ok(())
 }
+
+/// Moves a finished frame out of its shared buffer, which gives each part
+/// back as soon as it is read: the frame is never there twice.
+fn take_frame(shared: &std::fs::File, frame: &mut [u8]) -> Result<()> {
+    use rustix::fs::{FallocateFlags, fallocate};
+    let mut at = 0;
+    for part in frame.chunks_mut(FRAME_PART) {
+        std::os::unix::fs::FileExt::read_exact_at(shared, part, at)?;
+        // Only saves memory: a kernel that won't leaves it to the end.
+        let _ = fallocate(shared, FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE, at, part.len() as u64);
+        at += part.len() as u64;
+    }
+    Ok(())
+}
+
+/// Bytes [`take_frame`] moves at a time.
+const FRAME_PART: usize = 1 << 20;
 
 /// Compact row padding and convert channels in the owned capture allocation.
 /// `data` holds the frame in its first `stride × height` bytes; anything

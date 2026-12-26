@@ -559,7 +559,14 @@ pub fn classify_image_file(path: &Path, app_id: &str) -> ClipClass {
     if let Ok(f) = std::fs::File::open(path) {
         let _ = f.take(IMAGE_HEAD_BYTES).read_to_end(&mut head);
     }
-    classify_image(&head, app_id)
+    match classify_image(&head, app_id) {
+        // Its size is further in than that.
+        ClipClass::Image { width: 0, height: 0, screenshot } => {
+            let (width, height) = image::image_dimensions(path).unwrap_or_default();
+            ClipClass::Image { width, height, screenshot: screenshot || DISPLAY_SIZES.contains(&(width, height)) }
+        }
+        class => class,
+    }
 }
 
 /// A PNG's size from its IHDR chunk (always first, right after the
