@@ -261,7 +261,7 @@ fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalet
         return None;
     }
     let still = mandara_core::spring::motion_profile().reduce;
-    let sound = (!still).then(|| Sound::preview(cx.entity_id()));
+    let sound = (!still).then(|| Sound::preview(&cfg.style, cx.entity_id()));
     let sound_style = Some(cfg.style.slider_visualizer_style);
     let studio = cx.entity().downgrade();
     let moved = move |v: f32, cx: &mut gpui::App| {

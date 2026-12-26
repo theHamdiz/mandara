@@ -11,7 +11,7 @@ use gpui::{App, FontWeight};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::{
     ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SliderVisualizer,
-    SliderVisualizerRate, SliderVisualizerStyle, StyleConfig, SurfaceCorners, ToggleDesign,
+    SliderVisualizerRate, SliderVisualizerStyle, SurfaceCorners, ToggleDesign,
 };
 use mandara_config::surfaces;
 
@@ -265,11 +265,6 @@ pub(crate) fn tuned(tuning: Tuning) -> impl Drop {
     Untune
 }
 
-/// `value` within `range`; `else_` if it is no number.
-fn within(value: f32, range: std::ops::RangeInclusive<f32>, else_: f32) -> u32 {
-    if value.is_nan() { else_ } else { value.clamp(*range.start(), *range.end()) }.to_bits()
-}
-
 /// `all[i]` for the index stored in `slot` (the first, classic one if
 /// out of range).
 fn design<T: Copy + Default>(slot: &AtomicU8, all: &[T]) -> T {
@@ -394,8 +389,9 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
         &st.slider_visualizer_style,
     );
     SLIDER_VISUALIZER_FRAME_US.store(st.slider_visualizer_rate.frame().as_micros() as u32, Ordering::Relaxed);
-    SLIDER_SENSITIVITY.store(within(st.slider_visualizer_sensitivity, StyleConfig::SLIDER_SENSITIVITY, Tuning::PLAIN.sensitivity), Ordering::Relaxed);
-    SLIDER_SMOOTHING.store(within(st.slider_visualizer_smoothing, StyleConfig::SLIDER_SMOOTHING, Tuning::PLAIN.smoothing), Ordering::Relaxed);
+    let Tuning { sensitivity, smoothing } = Tuning::of(st);
+    SLIDER_SENSITIVITY.store(sensitivity.to_bits(), Ordering::Relaxed);
+    SLIDER_SMOOTHING.store(smoothing.to_bits(), Ordering::Relaxed);
     store_design(&BUTTON_DESIGN, &ButtonDesign::ALL, &st.button_design);
     store_design(&TOGGLE_DESIGN, &ToggleDesign::ALL, &st.toggle_design);
     store_design(&INPUT_DESIGN, &InputDesign::ALL, &st.input_design);

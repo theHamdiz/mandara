@@ -70,7 +70,14 @@ impl Timeline {
             }
         };
         let step = if self.trails { CATCH_UP } else { STEP };
-        self.put((from + step).min(now + MOST_AHEAD).max(from), levels);
+        if from + step > now + MOST_AHEAD {
+            // No room ahead: the newest step takes the new levels, so a burst
+            // never pushes out the step the levels move on from.
+            let newest = (self.head + KEPT - 1) % KEPT;
+            self.steps[newest].1 = levels;
+        } else {
+            self.put(from + step, levels);
+        }
     }
 
     /// The levels at `now`.
@@ -159,6 +166,22 @@ mod tests {
             line.push([1.0; BANDS], t0 + STEP * i);
         }
         assert!(line.last().0.unwrap() - (t0 + STEP * 60) <= SPARE + STEP, "caught up");
+    }
+
+    /// However much sound comes in at once, the levels move on from where
+    /// they are.
+    #[test]
+    fn a_burst_never_makes_the_levels_jump() {
+        let t0 = Instant::now();
+        let mut line = Timeline::new();
+        for part in 0..10 {
+            for _ in 0..6 {
+                line.push([0.5; BANDS], t0 + Duration::from_micros(200) * part);
+            }
+        }
+        assert_eq!(line.at(t0), [0.0; BANDS]);
+        assert!((line.at(t0 + STEP / 2)[0] - 0.25).abs() < 0.01);
+        assert_eq!(line.at(t0 + STEP), [0.5; BANDS]);
     }
 
     #[test]

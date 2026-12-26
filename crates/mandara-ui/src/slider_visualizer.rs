@@ -30,6 +30,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, EntityId, Global, Subscription, Task, Window};
+use mandara_config::desktop::StyleConfig;
 pub use mandara_config::desktop::{SliderVisualizer, SliderVisualizerStyle};
 use mandara_services::spectrum::BANDS;
 use smallvec::SmallVec;
@@ -116,21 +117,34 @@ impl Sound {
         Self { levels, presence: 1.0, live: None }
     }
 
-    /// [`Self::sample`] at this moment, with your settings, moving on its own
-    /// while the window is active.
-    pub fn preview(view: EntityId) -> Self {
-        thread_local! {
-            static PREVIEW: RefCell<(Instant, Fade)> = RefCell::new((Instant::now(), Fade::default()));
-        }
-        let now = Instant::now();
-        let levels = PREVIEW.with(|preview| {
-            let (start, fade) = &mut *preview.borrow_mut();
-            fade.follow(Self::sample(now.saturating_duration_since(*start).as_secs_f32()).levels, now);
-            fade.last = Some(now);
-            fade.shown()
-        });
-        Self { levels, presence: 1.0, live: Some(Live { source: Source::Preview, view, every: crate::style::slider_visualizer_frame() }) }
+    /// [`Self::sample`] at this moment, with the settings of `style`, moving
+    /// on its own while the window is active. Studio may have a Look of its
+    /// own, so they need not be the ones in use around the preview.
+    pub fn preview(style: &StyleConfig, view: EntityId) -> Self {
+        PREVIEW.with_borrow_mut(|preview| preview.tuning = Tuning::of(style));
+        Self::preview_now(Live { source: Source::Preview, view, every: style.slider_visualizer_rate.frame() })
     }
+
+    fn preview_now(live: Live) -> Self {
+        let now = Instant::now();
+        let levels = PREVIEW.with_borrow_mut(|Preview { start, fade, tuning }| {
+            fade.follow(Self::sample(now.saturating_duration_since(*start).as_secs_f32()).levels, *tuning, now);
+            fade.last = Some(now);
+            fade.shown(*tuning)
+        });
+        Self { levels, presence: 1.0, live: Some(live) }
+    }
+}
+
+/// Studio's sample and how it is shown.
+struct Preview {
+    start: Instant,
+    fade: Fade,
+    tuning: Tuning,
+}
+
+thread_local! {
+    static PREVIEW: RefCell<Preview> = RefCell::new(Preview { start: Instant::now(), fade: Fade::default(), tuning: Tuning::PLAIN });
 }
 
 /// Where a moving slider reads its next levels.
@@ -176,7 +190,7 @@ impl Live {
         let sound = match self.source {
             Source::Output => output_now(self.view, cx),
             Source::Radio => crate::plugins::radio::sound_now(self.view, cx),
-            Source::Preview => Some(Sound::preview(self.view)),
+            Source::Preview => Some(Sound::preview_now(self)),
         };
         sound.filter(|sound| sound.live.is_some())
     }
@@ -231,6 +245,16 @@ pub struct Tuning {
 
 impl Tuning {
     pub const PLAIN: Self = Self { sensitivity: 1.0, smoothing: 0.0 };
+
+    /// The settings of `style`, held to their ranges.
+    pub(crate) fn of(style: &StyleConfig) -> Self {
+        // No number at all counts as the plain value.
+        let within = |value: f32, range: std::ops::RangeInclusive<f32>, plain: f32| if value.is_nan() { plain } else { value.clamp(*range.start(), *range.end()) };
+        Self {
+            sensitivity: within(style.slider_visualizer_sensitivity, StyleConfig::SLIDER_SENSITIVITY, Self::PLAIN.sensitivity),
+            smoothing: within(style.slider_visualizer_smoothing, StyleConfig::SLIDER_SMOOTHING, Self::PLAIN.smoothing),
+        }
+    }
 }
 
 /// Smoothing is told per 60 Hz frame, whatever the rate.
@@ -258,8 +282,7 @@ impl Fade {
 
     /// Moves the levels to `bands` at `now`: up at once, down as smoothly as
     /// you set it.
-    fn follow(&mut self, bands: [f32; BANDS], now: Instant) {
-        let Tuning { smoothing, .. } = crate::style::slider_tuning();
+    fn follow(&mut self, bands: [f32; BANDS], Tuning { smoothing, .. }: Tuning, now: Instant) {
         let kept = match self.last {
             Some(last) if smoothing > 0.0 && !self.stale(now) => smoothing.powf(now.saturating_duration_since(last).as_secs_f32() / SMOOTHING_STEP_S),
             _ => 0.0,
@@ -270,8 +293,7 @@ impl Fade {
     }
 
     /// The levels as drawn. The loudest stays at the top.
-    fn shown(&self) -> [f32; BANDS] {
-        let Tuning { sensitivity, .. } = crate::style::slider_tuning();
+    fn shown(&self, Tuning { sensitivity, .. }: Tuning) -> [f32; BANDS] {
         if sensitivity == 1.0 { self.levels } else { self.levels.map(|level| level.powf(1.0 / sensitivity)) }
     }
 
@@ -279,18 +301,19 @@ impl Fade {
     /// muted; the last levels fade out). `None` once the slider is plain.
     /// Once it has turned into the visualizer it moves on as `live`.
     pub fn step(&mut self, bands: Option<[f32; BANDS]>, live: Live, now: Instant) -> Option<Sound> {
+        let tuning = crate::style::slider_tuning();
         if self.stale(now) {
             self.presence = 0.0;
         }
         let idle = self.last.map(|last| now.saturating_duration_since(last));
         if let Some(bands) = bands {
-            self.follow(bands, now);
+            self.follow(bands, tuning, now);
         }
         self.last = Some(now);
         let by = idle.map_or(0.0, |idle| idle.as_secs_f32().min(MAX_STEP_S)) / FADE_S;
         self.presence = if bands.is_some() { self.presence + by } else { self.presence - by }.clamp(0.0, 1.0);
         let live = (bands.is_some() && self.presence == 1.0).then_some(live);
-        (self.presence > 0.0).then(|| Sound { levels: self.shown(), presence: self.presence, live })
+        (self.presence > 0.0).then(|| Sound { levels: self.shown(tuning), presence: self.presence, live })
     }
 
     /// What the view has to wake for: every frame of a fade, now and then
@@ -849,7 +872,21 @@ mod tests {
         let (slow, fast) = (fall(Duration::from_millis(32)), fall(Duration::from_millis(8)));
         assert!(slow > 0.2 && (slow - fast).abs() < EPS, "{slow} and {fast}");
         let fade = Fade { levels: std::array::from_fn(|i| [0.0, 0.25, 1.0][i % 3]), ..Default::default() };
-        assert_eq!(fade.shown()[..3], [0.0, 0.5, 1.0]);
+        assert_eq!(fade.shown(Tuning { sensitivity: 2.0, smoothing: 0.0 })[..3], [0.0, 0.5, 1.0]);
+    }
+
+    /// Studio's preview shows the settings on its page, also while Studio
+    /// wears a Look of its own, and keeps them as it moves on.
+    #[test]
+    fn the_preview_follows_the_settings_it_is_given() {
+        use mandara_config::desktop::SliderVisualizerRate;
+        let style = StyleConfig { slider_visualizer_rate: SliderVisualizerRate::Thirty, slider_visualizer_sensitivity: 9.0, slider_visualizer_smoothing: 0.4, ..Default::default() };
+        let live = Sound::preview(&style, EntityId::from(7u64)).live.unwrap();
+        assert_eq!(live.every, SliderVisualizerRate::Thirty.frame());
+        assert_eq!(Sound::preview_now(live).live, Some(live));
+        let tuning = PREVIEW.with_borrow(|preview| preview.tuning);
+        assert_eq!(tuning, Tuning { sensitivity: *StyleConfig::SLIDER_SENSITIVITY.end(), smoothing: 0.4 });
+        assert_ne!((live.every, tuning), (crate::style::slider_visualizer_frame(), crate::style::slider_tuning()));
     }
 
     #[test]
