@@ -6,7 +6,7 @@
 //!   wanted is shrunk ([`Rows::fitted`]) as it is read.
 //! * [`shrunk`] is a whole small picture made that way: the same pixels as
 //!   decoding all of it and shrinking the result, with a few rows held.
-//! * [`reduced`] asks a JPEG's decoder for a half, quarter or eighth of the
+//! * [`reduced`] asks a JPEG's decoder for a quarter or an eighth of the
 //!   size, the quickest way to a small picture.
 //! * [`open_shared`] decodes a whole picture once for everyone who wants it
 //!   at the same time.
@@ -112,6 +112,9 @@ fn jpeg(path: &Path) -> ImageResult<Option<Jpeg>> {
 fn png(file: File) -> ImageResult<Option<png::Reader<BufReader<File>>>> {
     let mut decoder = png::Decoder::new_with_limits(BufReader::with_capacity(READ_BUFFER, file), png::Limits { bytes: MAX_PIXEL_BYTES as usize });
     decoder.set_transformations(png::Transformations::EXPAND);
+    // Unused here, and as large as whoever wrote the file likes.
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_ignore_iccp_chunk(true);
     let reader = decoder.read_info().map_err(png_error)?;
     let plain = matches!(reader.output_color_type(), (png::ColorType::Rgb | png::ColorType::Rgba, png::BitDepth::Eight)) && !reader.info().interlaced;
     Ok(plain.then_some(reader))
@@ -129,6 +132,15 @@ impl Rows {
     /// Opens `path` by its contents. A JPEG comes as RGBA with `rgba`, else
     /// as RGB; other pictures as they are ([`Self::channels`]).
     pub fn open(path: &Path, rgba: bool) -> ImageResult<Self> {
+        match Self::streamed(path, rgba)? {
+            Some(rows) => Ok(rows),
+            None => Ok(Self::of(path, plain(open_shared(path)?))),
+        }
+    }
+
+    /// [`Self::open`] for a file that comes row by row without being held
+    /// whole; `None` for any other.
+    pub fn streamed(path: &Path, rgba: bool) -> ImageResult<Option<Self>> {
         let mut file = File::open(path)?;
         let format = format_of(&mut file)?;
         if format == Some(ImageFormat::Jpeg)
@@ -137,16 +149,16 @@ impl Rows {
         {
             let (space, channels) = if rgba { (ColorSpace::RGBA, RGBA) } else { (ColorSpace::RGB, RGB) };
             decoder.set_options(jpeg_options().jpeg_set_out_colorspace(space));
-            return Self::sized(path, (w as u32, h as u32), channels, Source::Jpeg { decoder: Box::new(decoder), strip: Vec::new(), have: 0, used: 0 });
+            return Self::sized(path, (w as u32, h as u32), channels, Source::Jpeg { decoder: Box::new(decoder), strip: Vec::new(), have: 0, used: 0 }).map(Some);
         }
         if format == Some(ImageFormat::Png)
             && let Some(reader) = png(file)?
         {
             let size = reader.info().size();
             let channels = if reader.output_color_type().0 == png::ColorType::Rgba { RGBA } else { RGB };
-            return Self::sized(path, size, channels, Source::Png { reader: Box::new(reader), row: Vec::new() });
+            return Self::sized(path, size, channels, Source::Png { reader: Box::new(reader), row: Vec::new() }).map(Some);
         }
-        Ok(Self::of(path, plain(open_shared(path)?)))
+        Ok(None)
     }
 
     /// The rows of an already decoded picture.
@@ -365,15 +377,17 @@ pub fn thumbnail(path: &Path, edge: u32) -> ImageResult<DynamicImage> {
     shrunk(path, |_| ((0, 0, w, h), to))
 }
 
-/// The size [`reduced`] decodes a `size` JPEG at for `enough`: the smallest
-/// of a half, a quarter and an eighth that still has those pixels.
+/// The size [`reduced`] decodes a `size` JPEG at for `enough`: the smaller
+/// of a quarter and an eighth that still has those pixels. Not a half: the
+/// decoder holds [`REDUCED_BYTES`] for every pixel it makes, several times
+/// what reading the full rows and averaging them takes.
 fn reduction(size: (u32, u32), enough: impl Fn((u32, u32)) -> bool) -> Option<JpegScale> {
-    [(JpegScale::Eighth, 8), (JpegScale::Quarter, 4), (JpegScale::Half, 2)].into_iter().find(|(_, by)| enough((size.0.div_ceil(*by), size.1.div_ceil(*by)))).map(|(scale, _)| scale)
+    [(JpegScale::Eighth, 8), (JpegScale::Quarter, 4)].into_iter().find(|(_, by)| enough((size.0.div_ceil(*by), size.1.div_ceil(*by)))).map(|(scale, _)| scale)
 }
 
 /// A small copy of `path` that is still large `enough` (asked with the size
-/// it would have): a JPEG decoded straight to a half, quarter or eighth of
-/// its size. `None` when it has to be read at full size (another format, or
+/// it would have): a JPEG decoded straight to a quarter or an eighth of its
+/// size. `None` when it has to be read at full size (another format, or
 /// nothing smaller is enough): use [`shrunk`].
 pub fn reduced(path: &Path, enough: impl Fn((u32, u32)) -> bool) -> ImageResult<Option<DynamicImage>> {
     let mut file = File::open(path)?;
@@ -478,6 +492,10 @@ pub fn open_shared(path: &Path) -> ImageResult<Arc<DynamicImage>> {
     result
 }
 
+/// What a JPEG decoded at a reduced size holds for each pixel it makes:
+/// three planes of two-byte samples, and the RGB made from them.
+const REDUCED_BYTES: u64 = 9;
+
 /// Bytes pictures being decoded in the background may take together.
 const ROOM: u64 = 48 * 1024 * 1024;
 
@@ -520,8 +538,8 @@ impl Drop for Room {
 }
 
 /// About how much reading `path` through [`Rows`] or [`reduced`] holds: the
-/// file and a few rows for a JPEG that comes in one pass, two bytes a
-/// sample for one that comes in several, a few rows for a PNG, and the
+/// file, a few rows and a quarter-size copy for a JPEG that comes in one
+/// pass, two bytes a sample more for one that comes in several, a few rows for a PNG, and the
 /// whole picture for the rest.
 fn decode_bytes(path: &Path) -> Option<u64> {
     let mut file = File::open(path).ok()?;
@@ -533,7 +551,8 @@ fn decode_bytes(path: &Path) -> Option<u64> {
             decoder.decode_headers().ok()?;
             let (w, h) = decoder.dimensions()?;
             let whole = if decoder.buffers_all_coefficients()? { bytes(w as u32, h as u32) } else { 0 };
-            Some(len + bytes(w as u32, 2 * STRIP_ROWS as u32) + whole)
+            let quarter = (w as u64).div_ceil(4) * (h as u64).div_ceil(4) * REDUCED_BYTES;
+            Some(len + bytes(w as u32, 2 * STRIP_ROWS as u32) + quarter + whole)
         }
         format => {
             let (w, h) = image::ImageReader::new(BufReader::new(file)).with_guessed_format().ok()?.into_dimensions().ok()?;
@@ -694,8 +713,7 @@ mod tests {
         let at_least = |w: u32| reduced(&path, move |(rw, _)| rw >= w).unwrap().map(|img| (img.width(), img.height()));
         assert_eq!(at_least(50), Some((50, 30)));
         assert_eq!(at_least(51), Some((100, 60)));
-        assert_eq!(at_least(200), Some((200, 120)));
-        assert_eq!(at_least(201), None, "read at full size instead");
+        assert_eq!(at_least(101), None, "a half costs more than reading it at full size");
         // It is the same picture, only smaller.
         let (small, whole) = (reduced(&path, |(w, _)| w >= 100).unwrap().unwrap().to_rgb8(), open_image(&path).unwrap());
         let averaged = image::imageops::thumbnail(&whole.to_rgb8(), 100, 60);

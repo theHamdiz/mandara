@@ -462,7 +462,7 @@ pub fn frosted(path: &Path) -> Frost {
     let src = path.to_path_buf();
     std::thread::spawn(move || {
         let made = (|| -> Result<(), String> {
-            let img = if mandara_media::is_video(&src) { open_still(&src)?.thumbnail(FROSTED_W, FROSTED_W) } else { picture::small(&src, FROSTED_W).map_err(|e| format!("{}: {e}", src.display()))? }.into_rgb8();
+            let img = picture::small(&still(&src)?, FROSTED_W).map_err(|e| format!("{}: {e}", src.display()))?.into_rgb8();
             let blurred = image::imageops::blur(&img, FROSTED_SIGMA);
             cache::write(&out, |writer| image::DynamicImage::ImageRgb8(blurred).write_to(writer, image::ImageFormat::Png).map_err(|e| e.to_string()))
         })();
@@ -530,14 +530,9 @@ fn share_with_login(path: &Path, dir: &Path) -> Result<(), String> {
     }
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty() && !u.contains('/')).ok_or("no user name")?;
     let uid = rustix::process::getuid().as_raw();
-    let img = if mandara_media::is_video(path) {
-        let frame = open_still(path)?;
-        let (region, (w, h)) = fitting((frame.width(), frame.height()), LOGIN_SHARE_MAX);
-        shrink_region(&frame, region, w, h)
-    } else {
-        picture::shrunk(path, |size| fitting(size, LOGIN_SHARE_MAX)).map_err(|e| format!("{}: {e}", path.display()))?
-    }
-    .into_rgb8();
+    // A video's poster, which the desktop itself opens with.
+    let picture = still(path)?;
+    let img = picture::shrunk(&picture, |size| fitting(size, LOGIN_SHARE_MAX)).map_err(|e| format!("{}: {e}", picture.display()))?.into_rgb8();
     let target = mandara_config::paths::login_wallpaper_target(dir, &user, uid);
     let tmp = dir.join(format!(".{user}.{uid}.tmp"));
     let _ = std::fs::remove_file(&tmp);
@@ -936,6 +931,21 @@ pub fn fit_size(px: f32) -> u32 {
     px.div_ceil(FIT_STEP).saturating_mul(FIT_STEP).clamp(FIT_STEP, FIT_MAX_SIDE)
 }
 
+/// The picture `path` covered to exactly `w × h` ([`cover`]) within
+/// [`fit`]'s budget: read row by row when its format allows, else decoded
+/// whole ([`decode_bounded`]).
+fn covered_bounded(path: &Path, w: u32, h: u32) -> Result<image::DynamicImage, String> {
+    let (sw, sh) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
+    if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
+        return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
+    }
+    let _room = picture::Room::for_picture(path);
+    match picture::Rows::streamed(path, false) {
+        Ok(Some(rows)) if rows.size() == (sw, sh) => rows.into_fitted(cover_region((sw, sh), w, h), (w, h)).map_err(|e| format!("{}: {e}", path.display())),
+        _ => Ok(cover(&decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?, w, h)),
+    }
+}
+
 /// `path` cover-cropped to exactly `w × h` (physical px, at most
 /// [`FIT_MAX_SIDE`]), cached: PNG when it has transparency, else JPEG.
 pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
@@ -949,17 +959,7 @@ pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if png.exists() {
         return Ok(png);
     }
-    let src = if mandara_media::is_video(path) {
-        open_still(path)?
-    } else {
-        let (sw, sh) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
-        if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
-            return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
-        }
-        std::sync::Arc::new(decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?)
-    };
-    let out = cover(&src, w, h);
-    drop(src);
+    let out = if mandara_media::is_video(path) { cover(&*open_still(path)?, w, h) } else { covered_bounded(path, w, h)? };
     if out.color().has_alpha() {
         use image::ImageEncoder as _;
         let rgba = out.to_rgba8();
@@ -4816,6 +4816,32 @@ mod tests {
         let image = decode_bounded(&path, 100 * 100 * 4, 64 * 1024).unwrap();
         assert_eq!((image.width(), image.height()), (100, 100));
         assert!(decode_bounded(&path, 100 * 100 * 4 - 1, 64 * 1024).is_err(), "one byte short is refused before decoding");
+    }
+
+    /// Reading a plugin's picture row by row gives the pixels decoding it
+    /// whole did, whatever its format, and refuses the same pictures.
+    #[test]
+    fn plugin_pictures_are_covered_like_whole_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = image::RgbaImage::from_fn(403, 251, |x, y| image::Rgba([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x + y) % 256) as u8, if x > 200 { 255 } else { (y % 256) as u8 }]));
+        let whole = image::DynamicImage::ImageRgba8(sample);
+        let file = |name: &str, img: &image::DynamicImage| {
+            let path = dir.path().join(name);
+            img.save(&path).unwrap();
+            path
+        };
+        let opaque = image::DynamicImage::ImageRgb8(whole.to_rgb8());
+        let grey = image::DynamicImage::ImageLuma8(whole.to_luma8());
+        for path in [file("a.png", &whole), file("o.png", &opaque), file("g.png", &grey), file("o.jpg", &opaque), file("g.jpg", &grey), file("a.webp", &whole)] {
+            for (w, h) in [(64, 64), (200, 40), (403, 251), (500, 600)] {
+                let old = cover(&decode_bounded(&path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES).unwrap(), w, h);
+                let new = covered_bounded(&path, w, h).unwrap();
+                assert_eq!(old.color().has_alpha(), new.color().has_alpha(), "{}", path.display());
+                assert!(old.to_rgba8() == new.to_rgba8(), "{} at {w}×{h}", path.display());
+            }
+        }
+        let wide = file("wide.png", &image::DynamicImage::ImageRgb8(image::RgbImage::new(FIT_MAX_SOURCE_SIDE + 1, 1)));
+        assert!(covered_bounded(&wide, 8, 8).unwrap_err().contains("too large"));
     }
 
     /// A PNG's colour profile counts against the metadata budget, not
