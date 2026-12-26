@@ -275,6 +275,10 @@ tests. It never touches the real session.
   `bwrap`: account `demo` ("Mandara Demo"), host `mandara-demo`, its own PID
   namespace, the real `/home` hidden and the sandbox home mounted at
   `/home/demo`, host Flatpak and Snap apps hidden.
+  Its login-screen wallpaper folder is its own too: a shared wallpaper
+  never lands in the real `/var/lib/mandara-login`.
+- **Graphics:** the host's Vulkan drivers are visible, so the shell draws
+  (and is measured) with the driver a real session uses.
 - **Demo data:** generated on first use under `target/sandbox/`: 21 demo
   apps with Papirus icons, 18 Downloads, 10 procedural wallpapers, album
   covers and a 24 s procedural music track.
