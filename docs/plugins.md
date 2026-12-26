@@ -699,8 +699,8 @@ what plays.
   badge, the title, format, bitrate and buffer health, and a level meter),
   previous / play / next, a favourite button, a sleep timer that fades the
   sound out, and the volume slider in your chosen slider design (with
-  *Sliders as visualizers* on for volume, that slider shows the level
-  instead of the meter).
+  *Sliders as visualizers* on for volume, as it is by default, that slider
+  shows the level instead of the meter).
 - **The bar** shows the station's art, a live dot and the title, which
   scrolls only when it doesn't fit and stays still with reduced motion.
   Right-click it to play or pause.

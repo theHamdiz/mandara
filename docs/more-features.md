@@ -237,10 +237,11 @@ displays at negative layout coordinates.
   unmuted audio without a media player, the panel also shows a **Live audio**
   spectrum synced to the active output sink.
 - **Sliders that are the visualizer** (Studio → Themes → Components →
-  *Sliders as visualizers*, off by default): the media player's track
-  slider, the output's volume, or both draw the live sound along their own
-  track, as bars or a wave. Panels showing one leave out their separate
-  visualizer. Microphone, brightness and per-app sliders stay plain. Three
+  *Sliders as visualizers*, on by default): the media player's track slider
+  and the output's volume draw the live sound along their own track, as bars
+  or a wave. Choose one of them, both or *Off*. Panels showing one leave out
+  their separate visualizer. Microphone, brightness and per-app sliders stay
+  plain. Listening never changes how the music plays. Three
   more settings there set how often a moving slider is drawn (every screen
   refresh, 60 or 30 times a second), how far quiet music moves it and how
   gently it falls back.

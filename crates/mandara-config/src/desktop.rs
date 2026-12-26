@@ -825,7 +825,7 @@ impl Default for StyleConfig {
             backdrop_dim: 0.0,
             slider_handle: SliderHandle::Line,
             slider_design: SliderDesign::Classic,
-            slider_visualizer: SliderVisualizer::Off,
+            slider_visualizer: SliderVisualizer::Both,
             slider_visualizer_style: SliderVisualizerStyle::Bars,
             slider_visualizer_rate: SliderVisualizerRate::Sixty,
             slider_visualizer_sensitivity: 1.0,
@@ -861,13 +861,13 @@ pub enum SliderHandle {
 #[serde(rename_all = "kebab-case")]
 pub enum SliderVisualizer {
     /// Plain sliders; panels keep their own visualizers.
-    #[default]
     Off,
     /// The track position sliders of the media panel and sidebar card.
     Progress,
     /// The output volume sliders and the radio's own volume.
     Volume,
     /// Both kinds.
+    #[default]
     Both,
 }
 
@@ -1613,12 +1613,12 @@ mod tests {
         assert_eq!(SliderDesign::ALL.iter().filter(|d| d.uses_handle()).count(), 3);
     }
 
-    /// A config from before sliders could be visualizers keeps plain
-    /// sliders, and every choice reads back as written.
+    /// Sliders are visualizers unless you choose otherwise, and every choice
+    /// reads back as written.
     #[test]
-    fn older_configs_keep_plain_sliders_and_every_visualizer_choice_round_trips() {
+    fn sliders_are_visualizers_by_default_and_every_choice_round_trips() {
         let old: crate::ShellConfig = toml::from_str("[style]\nslider_handle = \"none\"\nslider_design = \"pill\"").unwrap();
-        assert_eq!((old.style.slider_visualizer, old.style.slider_visualizer_style), (SliderVisualizer::Off, SliderVisualizerStyle::Bars));
+        assert_eq!((old.style.slider_visualizer, old.style.slider_visualizer_style), (SliderVisualizer::Both, SliderVisualizerStyle::Bars));
         assert_eq!((old.style.slider_visualizer_rate, old.style.slider_visualizer_sensitivity, old.style.slider_visualizer_smoothing), (SliderVisualizerRate::Sixty, 1.0, 0.0));
         for (fps, raw) in SliderVisualizerRate::ALL.into_iter().zip(["display", "60fps", "30fps"]) {
             let read: StyleConfig = toml::from_str(&format!("slider_visualizer_rate = \"{raw}\"")).unwrap();

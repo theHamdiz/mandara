@@ -6,8 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-scroll and dwl are supported, which makes fifteen compositors, and every count
-in the guides is right again.
+scroll and dwl are supported, which makes fifteen compositors, sliders move with
+your music from the start without touching how it sounds, and every count in the
+guides is right again.
 
 ### New
 
@@ -21,9 +22,21 @@ in the guides is right again.
   as many tags as you use and your own layout symbols. Switching tags and
   layouts from the bar needs dwl's `ipc` patch, and Mandara says so where it
   matters. Tested with dwl 0.9 in test sessions, not yet on real hardware.
+- **Sliders are visualizers by default.** The player's track slider and the
+  output's volume now draw the music along their own track. Prefer plain
+  sliders? Choose *Off* in Studio → Themes → Components → *Sliders as
+  visualizers*. What your saved settings already say stays.
 
 ### Fixed
 
+- **Music sounds clean while a visualizer is on.** To draw the sound, Mandara
+  asked for it in very short pieces, and the sound server then made your
+  player and its effects work in steps just as short, which can crackle on a
+  busy computer. It now listens at the player's own pace, and lets the output rest
+  when nothing plays.
+- **Visualizers keep moving when the song changes.** With Easy Effects marked
+  as muted, which silences nothing, Mandara believed that nothing was playing,
+  and sliders stopped for good if the next song took a few seconds to load.
 - Tags and workspaces with windows stand out from empty ones in the bar
   when app icons are off, and on River, which doesn't say which windows are on a
   tag.
