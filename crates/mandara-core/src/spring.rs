@@ -280,7 +280,7 @@ impl Springable for f32 {
 
 impl Springable for Pixels {
     const CHANNELS: usize = 1;
-    const REST_EPSILON: f32 = 0.05;
+    const REST_EPSILON: f32 = 0.35;
     fn to_channels(&self) -> [f32; 4] {
         [f32::from(*self), 0.0, 0.0, 0.0]
     }
@@ -291,7 +291,7 @@ impl Springable for Pixels {
 
 impl Springable for Point<Pixels> {
     const CHANNELS: usize = 2;
-    const REST_EPSILON: f32 = 0.05;
+    const REST_EPSILON: f32 = 0.35;
     fn to_channels(&self) -> [f32; 4] {
         [f32::from(self.x), f32::from(self.y), 0.0, 0.0]
     }
@@ -302,7 +302,7 @@ impl Springable for Point<Pixels> {
 
 impl Springable for Size<Pixels> {
     const CHANNELS: usize = 2;
-    const REST_EPSILON: f32 = 0.05;
+    const REST_EPSILON: f32 = 0.35;
     fn to_channels(&self) -> [f32; 4] {
         [f32::from(self.width), f32::from(self.height), 0.0, 0.0]
     }
@@ -313,9 +313,9 @@ impl Springable for Size<Pixels> {
 
 impl Springable for Bounds<Pixels> {
     const CHANNELS: usize = 4;
-    // Sub-quarter-pixel motion is invisible; settle there instead of
-    // spending extra frames on an imperceptible tail.
-    const REST_EPSILON: f32 = 0.25;
+    // Settle within half a pixel instead of lingering in an imperceptible
+    // subpixel tail that makes panels shimmer after they appear finished.
+    const REST_EPSILON: f32 = 0.5;
     fn to_channels(&self) -> [f32; 4] {
         [
             f32::from(self.origin.x),
@@ -446,10 +446,11 @@ impl<T: Springable> SpringValue<T> {
                 self.position[hue] = t[hue];
             }
         }
+        let was_animating = self.is_animating();
         let changed = (0..T::CHANNELS).any(|i| (t[i] - self.target[i]).abs() > f32::EPSILON);
         self.target = t;
         self.exit = false;
-        if self.instant || motion_profile().reduce {
+        if self.instant || motion_profile().reduce || (!was_animating && !self.is_animating()) {
             self.snap_to_target();
         }
         changed
@@ -491,7 +492,7 @@ impl<T: Springable> SpringValue<T> {
 
     /// `true` while any channel is displaced or moving.
     pub fn is_animating(&self) -> bool {
-        let rest_v = self.rest_epsilon * REST_VELOCITY_FACTOR;
+        let rest_v = self.rest_epsilon.min(0.05) * REST_VELOCITY_FACTOR;
         (0..T::CHANNELS).any(|i| {
             (self.position[i] - self.target[i]).abs() > self.rest_epsilon || self.velocity[i].abs() > rest_v
         })
