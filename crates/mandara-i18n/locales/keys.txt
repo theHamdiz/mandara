@@ -2420,6 +2420,7 @@ Doesn't parse: {error}
 Dokkodo
 Don Quixote I.46
 Don Quixote II.10
+Don't install Mandara's icon set, Colloid (Studio → Maintenance can install it later).
 Don't install Playhead, Mandara's Music app (Studio → About can install it later).
 Don't install skwir, Mandara's Files app (Studio → About can install it later).
 Done
@@ -3813,6 +3814,7 @@ Icon themes
 Icon-sized items as round buttons: a circle, a Material 3 Expressive shape or a squircle (they become square), or the item shape
 Icon-sized items in the capsule colour, or a solid accent or tertiary tone
 Icons
+Icons (Colloid)
 Icons and thumbnails
 Icons animate until the app's first window appears; pick the style on the Motion page
 Icons in the style of Windows XP
@@ -3820,6 +3822,7 @@ Icons inspired by macOS Mojave
 Icons only
 Icons recolored to the cool Nord palette
 Icons swell as the pointer passes (spring-animated)
+Icons: skipped. Install them later from Studio → Maintenance.
 Identity or bus name, e.g. firefox or kdeconnect; the media panel and lock screen never follow them.
 Idle
 Idle & sleep
@@ -4822,8 +4825,10 @@ Mandara equalizer
 Mandara fonts
 Mandara handles idle
 Mandara handles notifications
+Mandara has new icons
 Mandara hasn't installed {app}
 Mandara host
+Mandara icons
 Mandara installs .ttf, .otf and .ttc fonts, and .zip archives with them
 Mandara installs native packages only with your system's own package manager: it never converts them or runs them in a container.
 Mandara is free and always will be. If it makes your desktop a little nicer and you'd like to say thanks, you can chip in toward the AI credits and developer time behind it. Completely optional: using it, sharing it and reporting bugs help just as much.
@@ -8926,6 +8931,7 @@ The icon shows no readings
 The icon theme catalog (variants, licence, installed, active), your imports and other installed icon themes
 The icon under the pointer rises a little or gets a soft plate behind it, on a spring
 The icons of the apps on each tag or workspace
+The icons weren't installed. Mandara tries again when it starts; Studio → Maintenance can install them too.
 The idle manager is not running
 The image can't be read: {error}
 The image design could not be prepared
@@ -9280,6 +9286,7 @@ These files unpack to more than Mandara accepts at once
 These values would change the structure of the shortcut configuration.
 They can because they think they can.
 They can't be listed here. To open Mandara with a key, add one in dwl's config.h that runs a command such as “mandara msg launcher toggle”, then build dwl again.
+They come from {theme} now. Choose others in Studio → Themes → Icons.
 They'll be asked to choose a password the first time they sign in.
 They'll choose a new password at their next login.
 Thickness
@@ -9993,6 +10000,7 @@ Use the Kvantum theme
 Use the events' own alarms
 Use the folder button on an entry to add it here
 Use the gh sign-in
+Use the icons as they are on disk now (Studio does this after installing them)
 Use the library's fonts as they are on disk now (Studio does this after installing or removing one)
 Use the named key Comma in an Aqueous shortcut list.
 Use the preset's items
@@ -10544,6 +10552,7 @@ Your bookmarked ayahs, newest first
 Your bookmarked hadith, newest first
 Your boot
 Your boot entries are managed by limine-entry-tool: Mandara changes only the look options above them, and the tool keeps them.
+Your choice to leave out Mandara's icons wasn't saved. Run `mandara icons skip` before you start Mandara, or it installs them by itself.
 Your clipboard collections and how many entries each holds
 Your command
 Your communities
@@ -11792,6 +11801,7 @@ your default
 {theme} isn't downloaded or imported (see `mandara msg boot list`)
 {theme} isn't downloaded yet (run `mandara msg boot install {spec}`)
 {theme} wasn't installed by Mandara, so it stays
+{theme}, the icon set Mandara is made with, isn't installed
 {theme}: {error}
 {time} left
 {time} today

@@ -261,7 +261,7 @@ impl ShellConfig {
     }
 
     /// Whether the opt-in icon themes plugin is on (only then does Mandara
-    /// install icon themes or set the desktop's icon theme).
+    /// install themes from the gallery or set the desktop's icon theme).
     pub fn icons_enabled(&self) -> bool {
         self.plugins.opted_in(crate::upgrade::ICONS_ID)
     }
@@ -801,6 +801,9 @@ pub enum AppIconShape {
 pub struct AppearanceConfig {
     /// Icon theme name; `None` follows GTK's `gtk-icon-theme-name`.
     pub icon_theme: Option<String>,
+    /// Mandara's icon set (Colloid) was offered once: installed where it was
+    /// missing and used unless `icon_theme` was set. Never again after that.
+    pub icons_offered: bool,
     pub bar_icons: IconStyle,
     pub launcher_icons: IconStyle,
     /// The launcher button's icon: a bundled Mandara icon name, `distro`
@@ -814,6 +817,7 @@ impl Default for AppearanceConfig {
     fn default() -> Self {
         Self {
             icon_theme: None,
+            icons_offered: false,
             bar_icons: IconStyle::Monochrome,
             launcher_icons: IconStyle::Color,
             launcher_icon: "mandara".into(),

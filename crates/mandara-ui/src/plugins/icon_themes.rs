@@ -188,6 +188,15 @@ pub fn register_commands(r: &mut PluginRegistry) {
         .arg(ArgSpec::optional("flag", ArgKind::String, tk("--unverified, required for a link")).choices(&[UNVERIFIED_FLAG]))
         .example("icons import ~/Downloads/Nordic-icons.tar.xz"),
     );
+    r.command(
+        ID,
+        CommandSpec::new_output("icons reload", tk("Use the icons as they are on disk now (Studio does this after installing them)"), |_, cx| {
+            crate::apps::changes::reload_icons(cx);
+            Ok(Output::Value(json!({ "reloading": true })))
+        })
+        // Mandara's own set is installed with the gallery off too.
+        .works_when_off(),
+    );
 }
 
 #[cfg(test)]
@@ -209,9 +218,11 @@ mod tests {
         register_commands(&mut r);
         assert!(r.manifest(ID).is_some());
         assert!(!r.is_enabled(ID, &mandara_config::PluginsConfig::default()), "opt-in");
-        for c in ["icons list", "icons install", "icons apply", "icons remove", "icons import"] {
+        for c in ["icons list", "icons install", "icons apply", "icons remove", "icons import", "icons reload"] {
             assert!(r.commands.all().iter().any(|s| s.path == c && s.owner == ID), "{c}");
         }
+        let when_off: Vec<&str> = r.commands.all().iter().filter(|c| c.owner == ID && c.works_when_off).map(|c| c.path).collect();
+        assert_eq!(when_off, ["icons reload"]);
         let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(r.commands.resolve(&words(&["icons", "install", "papirus/dark"])).is_ok());
         assert!(r.commands.resolve(&words(&["icons", "import", "https://example.org/x.tar.gz", "--unverified"])).is_ok());

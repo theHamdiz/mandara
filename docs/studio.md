@@ -647,7 +647,7 @@ and verifies models, and provides a dry-run test bench. See
 - **Icon themes** (Themes → Icons, `mandara studio themes/icons`; the
   opt-in `icon-themes` plugin — switched off, the tab shows what the
   plugin does and leaves alone with one button to switch it on, and
-  Mandara changes no icon setting anywhere):
+  Mandara changes no icon setting of your other apps):
   - **Your icons** draws the icon theme in use from its own files
     (folder, home, files, terminal, browser, settings, text editor,
     music) and says where it applies; *Follow your desktop* goes back to

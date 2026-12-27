@@ -370,6 +370,7 @@ struct SetupChoices {
     autostart: bool,
     greeter: bool,
     skwir: bool,
+    icons: bool,
     playhead: bool,
 }
 
@@ -389,6 +390,7 @@ enum Choice {
     Autostart,
     Greeter,
     Bundled(Bundled),
+    Icons,
     Install,
 }
 
@@ -597,6 +599,7 @@ impl<'a> Installer<'a> {
         for app in Bundled::ALL {
             self.bundled(app, &bin);
         }
+        self.icons(&bin);
         self.image_packages();
         if running {
             self.restart(&bin);
@@ -1440,6 +1443,7 @@ impl<'a> Installer<'a> {
         for app in Bundled::ALL {
             self.bundled(app, &bin);
         }
+        self.icons(&bin);
         self.image_packages();
         Ok(())
     }
@@ -1792,6 +1796,7 @@ impl<'a> Installer<'a> {
         let mut autostart = !self.args.no_autostart;
         let mut greeter = !self.args.no_greeter;
         let mut bundled = Bundled::ALL.map(|app| self.bundled_offered(app));
+        let mut icons = !self.args.no_icons;
         loop {
             let (mut rows, mut choices) = (Vec::new(), Vec::new());
             if self.args.compositor.is_none() {
@@ -1812,6 +1817,10 @@ impl<'a> Installer<'a> {
                     choices.push(Choice::Bundled(app));
                 }
             }
+            if !self.args.no_icons {
+                rows.push(Row::new(t("Icons (Colloid)"), yes_no(icons)));
+                choices.push(Choice::Icons);
+            }
             let install = choices.len();
             rows.push(Row::new(t("Install"), ""));
             choices.push(Choice::Install);
@@ -1828,6 +1837,7 @@ impl<'a> Installer<'a> {
                 Choice::Autostart => autostart = !autostart,
                 Choice::Greeter => greeter = !greeter,
                 Choice::Bundled(app) => bundled[app as usize] = !bundled[app as usize],
+                Choice::Icons => icons = !icons,
                 Choice::Install => break,
             }
         }
@@ -1836,7 +1846,7 @@ impl<'a> Installer<'a> {
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
-        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize] });
+        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize], icons });
         Ok(true)
     }
 
@@ -2300,6 +2310,33 @@ impl<'a> Installer<'a> {
         } else {
             let command = format!("mandara update {} apply", app.program());
             self.say(Level::Warn, tf("{app} wasn't installed. Install it later from Studio → About, or with `{command}`.", &[("app", &name), ("command", &command)]));
+        }
+    }
+
+    // ── Mandara's icon set ──────────────────────────────────────────────
+
+    /// Mandara's icon set, by the installed binary (`mandara icons setup`):
+    /// installed where it is missing and used, once, unless you chose an
+    /// icon theme. Left out, the shell is told not to install it by itself.
+    /// Never fails the install.
+    fn icons(&mut self, bin: &Path) {
+        let exe = bin.to_string_lossy().into_owned();
+        let left_out = self.args.no_icons || self.setup.is_some_and(|s| !s.icons);
+        if !left_out {
+            self.say(Level::Step, t("Icons"));
+        }
+        let cmd = Cmd::new(&[exe.as_str(), "icons", if left_out { "skip" } else { "setup" }]).io(Io::Inherit);
+        if self.dry() {
+            self.say(Level::Detail, format!("would run: {}", cmd.display()));
+            return;
+        }
+        let done = self.run(cmd).is_some_and(|o| o.success);
+        if left_out && !done {
+            self.say(Level::Warn, t("Your choice to leave out Mandara's icons wasn't saved. Run `mandara icons skip` before you start Mandara, or it installs them by itself."));
+        } else if left_out {
+            self.say(Level::Detail, t("Icons: skipped. Install them later from Studio → Maintenance."));
+        } else if !done {
+            self.say(Level::Warn, t("The icons weren't installed. Mandara tries again when it starts; Studio → Maintenance can install them too."));
         }
     }
 

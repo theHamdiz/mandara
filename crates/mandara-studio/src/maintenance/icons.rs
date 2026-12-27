@@ -16,6 +16,12 @@ pub(super) fn selected(theme: Option<&str>) -> Health {
     inspect(theme, icon_theme::desktop_icon_theme(), icon_theme::theme_installed)
 }
 
+/// Whether Mandara's own set is there, whatever theme is in use.
+pub(super) fn standard_check(installed: bool) -> Health {
+    let theme = [("theme", &mandara_services::icons::standard::name() as &dyn std::fmt::Display)];
+    if installed { Health::Ok(tf("Icon theme {theme} is installed", &theme)) } else { Health::Warn(tf("{theme}, the icon set Mandara is made with, isn't installed", &theme)) }
+}
+
 /// An explicit theme wins; consult the desktop preference only when it is empty.
 fn inspect(selected: Option<&str>, desktop: Option<String>, installed: impl FnOnce(&str) -> bool) -> Health {
     let theme = selected.filter(|name| !name.trim().is_empty()).or(desktop.as_deref());
@@ -41,6 +47,15 @@ mod tests {
                 assert!(message.contains(catalog.get(label).unwrap()), "{}: {label}", lang.code());
             }
         }
+    }
+
+    #[test]
+    fn a_missing_icon_set_is_on_the_list_and_can_be_installed() {
+        assert!(standard_check(true).is_ok());
+        assert!(matches!(standard_check(false), Health::Warn(detail) if detail.contains("Colloid")));
+        assert!(super::super::CheckId::ALL.contains(&super::super::CheckId::IconSet));
+        assert_eq!(super::super::CheckId::IconSet.fix_label(), "Install");
+        assert_eq!(super::super::standard_followups(), [["icons", "reload"]], "the shell draws them right away");
     }
 
     #[test]

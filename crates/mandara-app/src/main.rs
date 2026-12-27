@@ -24,6 +24,7 @@
 mod alloc;
 mod changelog_cli;
 mod companion_cli;
+mod icons_cli;
 mod config_mirror;
 mod ipc;
 mod plugin_relay;
@@ -186,6 +187,9 @@ enum Cmd {
     /// Update Mandara (binary patch first, full download as the fallback),
     /// roll back, or update marketplace plugins: `mandara update apply`.
     Update(update_cli::UpdateArgs),
+    /// Mandara's icon set (Colloid): whether it is installed, `mandara icons
+    /// install`, or `setup`, which the installer runs once.
+    Icons(icons_cli::IconsArgs),
     /// Install Mandara: this binary into ~/.local/bin (checked against its
     /// release's SHA-256), the system packages it needs (sudo / doas / run0 /
     /// pkexec, asked), compositor integration, Mandara Login and keyring
@@ -370,6 +374,7 @@ fn run() -> Result<()> {
         Some(Cmd::Lock { demo, timeout }) => mandara_ui::lock::run(mandara_ui::lock::LockOptions { demo, timeout: timeout.map(Duration::from_secs) }),
         Some(Cmd::Update(args)) => update_cli::main(args),
         Some(Cmd::Changelog(args)) => changelog_cli::main(args),
+        Some(Cmd::Icons(args)) => icons_cli::main(args),
         Some(Cmd::Install(args)) => {
             mandara_install::install(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }

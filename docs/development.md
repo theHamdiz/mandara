@@ -280,8 +280,10 @@ tests. It never touches the real session.
 - **Graphics:** the host's Vulkan drivers are visible, so the shell draws
   (and is measured) with the driver a real session uses.
 - **Demo data:** generated on first use under `target/sandbox/`: 21 demo
-  apps with Papirus icons, 18 Downloads, 10 procedural wallpapers, album
-  covers and a 24 s procedural music track.
+  apps with Colloid icons, 18 Downloads, 10 procedural wallpapers, album
+  covers and a 24 s procedural music track. Colloid comes from
+  `/usr/share/icons`; where your distribution's package isn't installed, run
+  `mandara icons install` in the sandbox once (its copy stays there).
 
 The sandbox compiles all 20 non-English language packs from the shell and
 login catalogs. Each `.mlang` holds both catalogs, with login wording kept
@@ -310,7 +312,7 @@ eval "$(cargo xtask sandbox env)"                 # the sandbox env for manual c
 ```
 
 - **Configs:** `--config demo` is the default the first time. It gives
-  Papirus icons, the dock with demo apps, a stacked clock and the harbour
+  Colloid icons, the dock with demo apps, a stacked clock and the harbour
   wallpaper. `--config hero` is the README hero shot. The README's setups gallery
   is shot from `xtask/src/sandbox/setups/*.toml` the same way (`--config FILE`;
   each file says how). `--config FILE` copies
@@ -362,7 +364,8 @@ eval "$(cargo xtask sandbox env)"                 # the sandbox env for manual c
 - **Matte:** `matte` cuts out the open surfaces as a transparent PNG. It
   shoots once over a black wallpaper and once over a white one, then
   difference-mattes the pair. Give it a region (physical pixels) that leaves
-  out the bar and the dock.
+  out the bar and the dock. `--margin` fills the inside; make it larger than
+  the surface's corner radius, or the corners get dark edges.
 - **Safety:**
   - Every command builds its children's environment from scratch and talks
     only to sockets inside the sandbox runtime dir.

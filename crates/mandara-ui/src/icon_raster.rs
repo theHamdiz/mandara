@@ -106,6 +106,17 @@ pub fn forget_cached_edge(path: &Path, edge: u32, cx: &mut App) {
     cx.remove_asset::<SizedIcon>(&key);
 }
 
+/// Drops the bitmaps of every icon drawn so far, at any size: the files
+/// changed on disk. Never starts a decode.
+pub fn forget_all(cx: &mut App) {
+    DRAWS.take();
+    for path in LAST_EDGE.take().into_keys() {
+        for edge in (SIZE_STEP_PX..=MAX_EDGE_PX).step_by(SIZE_STEP_PX as usize) {
+            forget_cached_edge(&path, edge, cx);
+        }
+    }
+}
+
 /// [`forget`] without a window (the window and its atlas are gone): drops
 /// the decoded bitmap drawn at `size` on a `scale` output.
 pub fn forget_cached(path: &Path, size: f32, scale: f32, cx: &mut App) {

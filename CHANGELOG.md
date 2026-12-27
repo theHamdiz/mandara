@@ -6,13 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
-A lifelike sky in the weather card, blur behind the bar and Studio, text you
-can read at any opacity, a Music app on its way, faster drawing that gives its
+New icons for your apps, a lifelike sky in the weather card, blur behind the bar
+and Studio, text you can read at any opacity, faster drawing that gives its
 memory back, and lighter updates that ask for your password only when they
 must.
 
 ### New
 
+- **Mandara comes with its own choice of icons.** The dock, the launcher and
+  the panels now draw your apps with
+  [Colloid](https://github.com/vinceliuice/Colloid-icon-theme), one calm
+  set for everything. After this update Mandara switches to it once, and downloads
+  it (6 MB) if you don't have it. An icon theme you chose in Mandara stays,
+  your other apps keep their icons, and later updates don't touch this again.
+  Studio → Themes → Icons has the others, Studio → Maintenance tells you when
+  the set is missing and installs it, and new installs can leave it out with
+  `--no-icons`.
 - **A sky that looks like the weather.** The weather card now shows real-looking
   clouds that drift at two depths, sunbeams, a cratered moon, rain and snow
   near and far, fog and branching lightning. The current hour stands out, and a
@@ -79,6 +88,10 @@ must.
 
 ### Fixed
 
+- **Icons that are already rounded tiles keep their size in the dock.** The
+  dock shaped them a second time, so they came out smaller and lower than the
+  folders beside them, with faint marks above them on a light dock. A white
+  trash can now has a soft edge there, so you can see it.
 - **Memory leaks are closed.** Animated pictures, album art and wallpapers
   no longer leave parts of themselves on the graphics card after they are
   gone, and text and pictures that were still loading when you closed

@@ -410,11 +410,11 @@ fn interactive_setup_chooses_the_compositor_then_the_rest_is_not_asked() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Setup → Compositor row, compositor list → Niri, Setup → Install (last row).
-    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 5];
+    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 6];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let (prompt, rows) = &host.shown[0];
     assert_eq!(prompt, "Setup");
-    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Install"]);
+    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Icons (Colloid)", "Install"]);
     assert_eq!(host.shown[1].0, "Compositor");
     let labels: Vec<&str> = compositors::SUPPORTED.iter().filter(|c| c.id != "kwin").map(|c| c.label).collect();
     assert_eq!(host.shown[1].1, labels);
@@ -434,8 +434,8 @@ fn an_untouched_compositor_row_leaves_detection_to_setup() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Straight to Install: Compositor, autostart, login screen, Files app,
-    // Music app, Install.
-    host.menus = vec![5];
+    // Music app, icons, Install.
+    host.menus = vec![6];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let bin = f.home().join(".local/bin/mandara");
     let ran = host.ran();
@@ -462,11 +462,11 @@ fn choices_given_on_the_command_line_are_not_offered() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo", "systemctl"]);
     host.tty = true;
-    // Rows left: autostart, login screen, Files app, Music app, Install.
-    host.menus = vec![4];
+    // Rows left: autostart, login screen, Files app, Music app, icons, Install.
+    host.menus = vec![5];
     let args = InstallArgs { compositor: Some("niri".into()), ..Default::default() };
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
-    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Install"]);
+    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Icons (Colloid)", "Install"]);
     assert!(host.ran().iter().any(|c| c.ends_with("setup --compositor niri --autostart")), "{:?}", host.ran());
 }
 
@@ -2290,7 +2290,7 @@ fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
     assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
     assert!(host.text().contains("Using the skwir already installed"));
     // On 64-bit Arm the Music app's row is still there.
-    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 4), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 3)] {
+    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 5), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 4)] {
         let mut host = FakeHost::with(&["pacman", "sudo"]);
         host.tty = true;
         host.menus = vec![install];
@@ -2320,10 +2320,46 @@ fn the_setup_screen_can_leave_skwir_out() {
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
     // Files app row (toggled off), then Install.
-    host.menus = vec![3, 5];
+    host.menus = vec![3, 6];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }).unwrap();
     assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
     assert!(host.text().contains("Files app: skipped"));
+}
+
+/// `<bin> icons <action>`, as the installer runs it.
+fn icons(f: &Fixture, action: &str) -> String {
+    format!("{} icons {action}", f.home().join(".local/bin/mandara").display())
+}
+
+#[test]
+fn the_icon_set_is_set_up_by_the_installed_binary_unless_left_out() {
+    let f = Fixture::new();
+    let args = || InstallArgs { yes: true, no_deps: true, ..Default::default() };
+    let install = |host: &mut FakeHost, args| run(host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    install(&mut host, args());
+    assert!(host.ran().contains(&icons(&f, "setup")), "{:?}", host.ran());
+    // Left out with `--no-icons` or on the setup screen, the shell is told,
+    // or it would fetch them at its first start.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    install(&mut host, InstallArgs { no_icons: true, ..args() });
+    assert!(host.ran().contains(&icons(&f, "skip")) && !host.ran().contains(&icons(&f, "setup")), "{:?}", host.ran());
+    assert!(host.text().contains("Icons: skipped"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.tty = true;
+    host.menus = vec![5, 6];
+    install(&mut host, InstallArgs { yes: false, ..args() });
+    assert!(host.ran().contains(&icons(&f, "skip")) && !host.ran().contains(&icons(&f, "setup")), "{:?}", host.ran());
+    // A failed download never fails the install.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.failing.insert(icons(&f, "setup"));
+    install(&mut host, args());
+    assert!(host.text().contains("The icons weren't installed"), "{}", host.text());
+    // A dry run only says it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    install(&mut host, dry(args()));
+    assert!(host.text().contains(&format!("would run: {}", icons(&f, "setup"))), "{}", host.text());
+    assert!(!host.ran().iter().any(|c| c.contains(" icons ")));
 }
 
 #[test]
@@ -2360,7 +2396,7 @@ fn playhead_is_installed_and_removed_like_skwir() {
     // The setup screen's Music app row, then Install.
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
-    host.menus = vec![4, 5];
+    host.menus = vec![4, 6];
     assert!(!ran(&mut host, f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }));
     // Uninstall asks about it, by name.
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
@@ -2968,11 +3004,11 @@ fn image_host(image: ImageSystem, family: Family, programs: &[&str], lacking: &[
 fn bazzite_layers_only_what_its_image_lacks_in_one_transaction() {
     let f = Fixture::new();
     let programs = ["rpm-ostree", "rpm", "dnf", "sudo", "systemctl", "kwin_wayland"];
-    let lacking = ["papirus-icon-theme", "i2c-tools", "google-noto-sans-telugu-fonts", "greetd", "cage"];
+    let lacking = ["jetbrains-mono-fonts", "i2c-tools", "google-noto-sans-telugu-fonts", "greetd", "cage"];
     let repositories = |host: &mut FakeHost| {
         // The repositories have no google-noto-sans-telugu-fonts here: it is skipped, not layered.
-        let argv = ImageSystem::RpmOstree.available_argv(&["google-noto-sans-telugu-fonts", "papirus-icon-theme", "i2c-tools"], |p| p == "dnf").unwrap();
-        host.stdout.insert(argv.join(" "), "papirus-icon-theme\ni2c-tools\n".into());
+        let argv = ImageSystem::RpmOstree.available_argv(&["google-noto-sans-telugu-fonts", "jetbrains-mono-fonts", "i2c-tools"], |p| p == "dnf").unwrap();
+        host.stdout.insert(argv.join(" "), "jetbrains-mono-fonts\ni2c-tools\n".into());
         host.stdout.insert(OstreeStatus::argv().join(" "), STATUS_BOOTED.into());
     };
     let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &lacking);
@@ -2983,7 +3019,7 @@ fn bazzite_layers_only_what_its_image_lacks_in_one_transaction() {
     let text = host.text();
     assert!(text.contains("Bazzite is image-based"), "{text}");
     assert!(text.contains("skipped google-noto-sans-telugu-fonts (not available)"), "{text}");
-    assert!(text.contains("would run: sudo rpm-ostree install --idempotent greetd cage papirus-icon-theme i2c-tools\n"), "{text}");
+    assert!(text.contains("would run: sudo rpm-ostree install --idempotent greetd cage jetbrains-mono-fonts i2c-tools\n"), "{text}");
     assert_eq!(text.matches("rpm-ostree install").count(), 1, "one transaction\n{text}");
     assert!(text.contains("would ask: Add 4 packages with rpm-ostree?"), "{text}");
     assert!(!text.contains("dnf install"), "{text}");
@@ -2999,7 +3035,7 @@ fn bazzite_layers_only_what_its_image_lacks_in_one_transaction() {
     repositories(&mut host);
     run(&mut host, &FakeProbe::default(), facts, InstallArgs { yes: true, ..Default::default() }).unwrap();
     let ran = host.ran();
-    let layered = ran.iter().position(|c| c == "sudo rpm-ostree install --idempotent greetd cage papirus-icon-theme i2c-tools").unwrap_or_else(|| panic!("{ran:#?}"));
+    let layered = ran.iter().position(|c| c == "sudo rpm-ostree install --idempotent greetd cage jetbrains-mono-fonts i2c-tools").unwrap_or_else(|| panic!("{ran:#?}"));
     let setup = ran.iter().position(|c| c.ends_with(" setup --autostart")).unwrap();
     let helper = ran.iter().position(|c| c.contains(ADMIN_EXE)).unwrap();
     assert!(setup < layered && helper < layered, "the reboot-free steps run first\n{ran:#?}");
@@ -3051,18 +3087,18 @@ fn packages_waiting_for_the_reboot_are_not_requested_again() {
 fn a_failed_transaction_is_retried_without_the_optional_packages() {
     let f = Fixture::new();
     let programs = ["rpm-ostree", "rpm", "sudo", "kwin_wayland"];
-    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &["greetd", "cage", "papirus-icon-theme"]);
-    host.failing.insert("sudo rpm-ostree install --idempotent greetd cage papirus-icon-theme".into());
+    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &["greetd", "cage", "jetbrains-mono-fonts"]);
+    host.failing.insert("sudo rpm-ostree install --idempotent greetd cage jetbrains-mono-fonts".into());
     run(&mut host, &FakeProbe::default(), f.image_facts(BAZZITE, ImageSystem::RpmOstree), InstallArgs { yes: true, ..Default::default() }).unwrap();
     assert!(host.ran().contains(&"sudo rpm-ostree install --idempotent greetd cage".to_string()), "{:#?}", host.ran());
-    assert!(host.text().contains("Trying again without the optional packages: papirus-icon-theme"));
+    assert!(host.text().contains("Trying again without the optional packages: jetbrains-mono-fonts"));
     assert!(host.text().contains("Restart your computer"));
     // Both fail: the command to run later, and the install still succeeds.
-    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &["greetd", "cage", "papirus-icon-theme"]);
-    host.failing.insert("sudo rpm-ostree install --idempotent greetd cage papirus-icon-theme".into());
+    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &["greetd", "cage", "jetbrains-mono-fonts"]);
+    host.failing.insert("sudo rpm-ostree install --idempotent greetd cage jetbrains-mono-fonts".into());
     host.failing.insert("sudo rpm-ostree install --idempotent greetd cage".into());
     run(&mut host, &FakeProbe::default(), f.image_facts(BAZZITE, ImageSystem::RpmOstree), InstallArgs { yes: true, ..Default::default() }).unwrap();
-    assert!(host.text().contains("rpm-ostree couldn't add the packages. Add them later with: sudo rpm-ostree install --idempotent greetd cage papirus-icon-theme"), "{}", host.text());
+    assert!(host.text().contains("rpm-ostree couldn't add the packages. Add them later with: sudo rpm-ostree install --idempotent greetd cage jetbrains-mono-fonts"), "{}", host.text());
     assert!(!host.text().contains("Restart your computer"));
 }
 

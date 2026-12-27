@@ -227,7 +227,8 @@ An opt-in gallery of the fifty most popular open-source icon themes
 (Studio → Themes → Icons, `mandara studio themes/icons`, or
 `mandara msg plugins enable icon-themes`). While it is off the tab shows
 what it would do and one button to switch it on, and Mandara changes no
-icon setting anywhere.
+icon setting of your other apps. Its own icons are
+[Colloid](install.md#icons-colloid) unless you chose another set.
 
 - **The catalog** ranks themes by their GitHub stars and lists only those
   that install by copying ready-made folders out of one pinned archive

@@ -26,11 +26,38 @@ const SQUIRCLE_N: f32 = 4.5;
 const MASK_AA: f32 = 0.04;
 /// Corner alpha samples used to detect an already-squircle silhouette.
 const CORNER_PROBE: u32 = 3;
+/// Mean corner alpha below which a body's corners count as rounded: clear,
+/// or only under the soft shadow a theme draws around its tiles.
+const CORNER_ALPHA: f32 = 96.0;
+/// Alpha above which a pixel is the icon itself and not its shadow.
+const SOLID_ALPHA: u8 = 128;
+/// Smallest share of the canvas, each way, a ready-made tile's body covers
+/// (icon themes keep a margin for the shadow).
+const TILE_BODY: f32 = 0.7;
+/// Largest difference between a ready-made tile's sides, share of the longer.
+const TILE_SKEW: f32 = 0.1;
+/// Version of the tiles in the disk cache: raised when a bake draws
+/// differently, so older tiles are not used again.
+const BAKE_VERSION: u8 = 2;
 /// Fill ratio above which an opaque rounded square is left alone.
 const FULL_BLEED_FILL: f32 = 0.82;
 
+/// Width of the soft outline of [`Shape::Edged`], share of the edge.
+const OUTLINE_FRAC: f32 = 0.016;
+/// Strength of that outline.
+const OUTLINE_ALPHA: f32 = 0.25;
+
+/// What a bake does with an icon.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum Shape {
+    /// Irregular icons are set in the shared squircle; tiles stay as drawn.
+    Squircle,
+    /// As drawn, with a soft dark outline, for a pale icon on a light dock.
+    Edged,
+}
+
 /// Cache key: `Arc<Path>` so UI lookups clone the pointer, not a `PathBuf`.
-type CacheKey = (Arc<Path>, u32, bool);
+type CacheKey = (Arc<Path>, u32, Shape);
 
 /// Ready atlas paths (or remembered misses). Shared with bake threads.
 static RESOLVED: LazyLock<Mutex<HashMap<CacheKey, Option<Arc<Path>>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -84,13 +111,14 @@ pub fn cache_dir() -> PathBuf {
     mandara_config::paths::cache_dir().join("dock-icons")
 }
 
-fn key(source: &Arc<Path>, edge: u32, squircle: bool) -> CacheKey {
-    (source.clone(), edge, squircle)
+fn key(source: &Arc<Path>, edge: u32, shape: Shape) -> CacheKey {
+    (source.clone(), edge, shape)
 }
 
 /// Content-addressed cache path for a source file + bake options.
-pub fn cache_path(source: &Path, edge: u32, squircle: bool) -> PathBuf {
+pub fn cache_path(source: &Path, edge: u32, shape: Shape) -> PathBuf {
     let mut h = Sha256::new();
+    h.update([BAKE_VERSION]);
     h.update(source.to_string_lossy().as_bytes());
     if let Ok(meta) = fs::metadata(source) {
         h.update(meta.len().to_le_bytes());
@@ -102,7 +130,7 @@ pub fn cache_path(source: &Path, edge: u32, squircle: bool) -> PathBuf {
         }
     }
     h.update(edge.to_le_bytes());
-    h.update([u8::from(squircle)]);
+    h.update([shape as u8]);
     let dig = h.finalize();
     cache_dir().join(format!("{dig:x}.png"))
 }
@@ -133,12 +161,9 @@ pub fn store_cached(path: &Path, rgba: &image::RgbaImage) -> std::io::Result<()>
 
 /// Ready atlas path for a paint, or `None` while a bake is pending / failed.
 /// Never decodes, stats, or bakes on the calling (UI) thread.
-pub fn peek_or_queue(path: &Arc<Path>, edge: u32, auto_squircle: bool) -> Option<Arc<Path>> {
+pub fn peek_or_queue(path: &Arc<Path>, edge: u32, shape: Shape) -> Option<Arc<Path>> {
     let edge = edge.clamp(8, ATLAS_EDGE);
-    if !auto_squircle {
-        return None;
-    }
-    let k = key(path, edge, auto_squircle);
+    let k = key(path, edge, shape);
     if let Ok(map) = RESOLVED.lock()
         && let Some(hit) = map.get(&k)
     {
@@ -157,7 +182,7 @@ pub fn peek_or_queue(path: &Arc<Path>, edge: u32, auto_squircle: bool) -> Option
     let spawned = std::thread::Builder::new()
         .name("mandara-dock-atlas".into())
         .spawn(move || {
-            let outcome = bake_to_disk(&src, edge, auto_squircle);
+            let outcome = bake_to_disk(&src, edge, shape);
             if let Ok(mut map) = RESOLVED.lock() {
                 map.insert(bake_key.clone(), outcome);
             }
@@ -175,13 +200,13 @@ pub fn peek_or_queue(path: &Arc<Path>, edge: u32, auto_squircle: bool) -> Option
     None
 }
 
-fn bake_to_disk(path: &Path, edge: u32, auto_squircle: bool) -> Option<Arc<Path>> {
-    let cache = cache_path(path, edge, auto_squircle);
+fn bake_to_disk(path: &Path, edge: u32, shape: Shape) -> Option<Arc<Path>> {
+    let cache = cache_path(path, edge, shape);
     if cache.is_file() {
         return Some(Arc::from(cache.into_boxed_path()));
     }
     // `normalize_file` already writes the tile; do not encode twice.
-    let _tile = normalize_file(path, edge, auto_squircle)?;
+    let _tile = normalize_file(path, edge, shape)?;
     if cache.is_file() {
         Some(Arc::from(cache.into_boxed_path()))
     } else {
@@ -189,38 +214,45 @@ fn bake_to_disk(path: &Path, edge: u32, auto_squircle: bool) -> Option<Arc<Path>
     }
 }
 
-/// Whether `img` already looks like a full-bleed rounded square / squircle
-/// (opaque centre, transparent corners, high fill).
-pub fn looks_like_squircle(img: &image::RgbaImage) -> bool {
-    let (w, h) = img.dimensions();
-    if w < 8 || h < 8 {
-        return false;
-    }
-    let mut opaque = 0u32;
-    let total = w.saturating_mul(h).max(1);
-    for px in img.pixels() {
-        if px.0[3] > 24 {
-            opaque += 1;
+/// The box around the icon itself, without its shadow: left, top, width,
+/// height. `None` when nothing in it is solid.
+fn solid_body(img: &image::RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, px) in img.enumerate_pixels() {
+        if px.0[3] > SOLID_ALPHA {
+            (x0, y0) = (x0.min(x), y0.min(y));
+            (x1, y1) = (x1.max(x + 1), y1.max(y + 1));
         }
     }
-    let fill = opaque as f32 / total as f32;
-    if fill < FULL_BLEED_FILL {
+    (x1 > x0 && y1 > y0).then(|| (x0, y0, x1 - x0, y1 - y0))
+}
+
+/// Whether `img` is already a rounded square / squircle: a solid body with
+/// rounded corners that fills the canvas, or nearly so with a soft shadow in
+/// the margin around it.
+pub fn looks_like_squircle(img: &image::RgbaImage) -> bool {
+    let (iw, ih) = img.dimensions();
+    let Some((left, top, w, h)) = solid_body(img) else { return false };
+    if w < 8 || h < 8 || (w as f32) < iw as f32 * TILE_BODY || (h as f32) < ih as f32 * TILE_BODY {
+        return false;
+    }
+    if w.abs_diff(h) as f32 > w.max(h) as f32 * TILE_SKEW {
+        return false;
+    }
+    let alpha = |x: u32, y: u32| img.get_pixel(left + x, top + y).0[3];
+    let solid = (0..h).map(|y| (0..w).filter(|x| alpha(*x, y) > SOLID_ALPHA).count()).sum::<usize>();
+    if (solid as f32) < (w * h) as f32 * FULL_BLEED_FILL {
         return false;
     }
     let mut corner_alpha = 0u32;
-    let mut samples = 0u32;
     for (x0, y0) in [(0, 0), (w - CORNER_PROBE, 0), (0, h - CORNER_PROBE), (w - CORNER_PROBE, h - CORNER_PROBE)] {
         for dy in 0..CORNER_PROBE {
             for dx in 0..CORNER_PROBE {
-                let x = x0.saturating_add(dx).min(w - 1);
-                let y = y0.saturating_add(dy).min(h - 1);
-                corner_alpha += u32::from(img.get_pixel(x, y).0[3]);
-                samples += 1;
+                corner_alpha += u32::from(alpha(x0 + dx, y0 + dy));
             }
         }
     }
-    let mean = corner_alpha as f32 / samples.max(1) as f32;
-    mean < 40.0
+    (corner_alpha as f32) < CORNER_ALPHA * (4 * CORNER_PROBE * CORNER_PROBE) as f32
 }
 
 fn dominant_rgb(img: &image::RgbaImage) -> [u8; 3] {
@@ -288,15 +320,16 @@ pub fn bake_squircle(src: image::RgbaImage, edge: u32) -> image::RgbaImage {
                     px = [s[0], s[1], s[2], (a * 255.0) as u8];
                 }
             }
-            // Specular on the squircle's top rim only (first opaque row per column).
-            if mask > 0.5 && y > 0 {
+            // Specular on the squircle's top rim only (first opaque row per
+            // column), and only where the icon reaches it: on a clear pixel
+            // the light would show as a stray mark above the icon.
+            if px[3] > SOLID_ALPHA && mask > 0.5 && y > 0 {
                 let above = squircle_coverage((x as f32 - half) / half, ((y - 1) as f32 - half) / half, SQUIRCLE_N);
                 if above < 0.25 {
                     let a = 0.22 * mask;
                     for c in &mut px[..3] {
                         *c = (255.0 * a + f32::from(*c) * (1.0 - a)) as u8;
                     }
-                    px[3] = px[3].max((a * 255.0) as u8);
                 }
             }
             if px[3] > 0 {
@@ -326,21 +359,43 @@ pub fn fit_tile(src: image::RgbaImage, edge: u32) -> image::RgbaImage {
     out
 }
 
-/// Decode `path` at most `edge`, optionally bake a squircle, using the disk
+/// `src` over a soft dark outline of itself.
+fn outline(src: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = src.dimensions();
+    let r = (w.max(h) as f32 * OUTLINE_FRAC).round().max(1.0) as i32;
+    let around: Vec<(i32, i32)> = (-r..=r).flat_map(|y| (-r..=r).map(move |x| (x, y))).filter(|(x, y)| x * x + y * y <= r * r).collect();
+    let alpha = |x: i32, y: i32| if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) { src.get_pixel(x as u32, y as u32).0[3] } else { 0 };
+    image::RgbaImage::from_fn(w, h, |x, y| {
+        let px = src.get_pixel(x, y).0;
+        if px[3] == 255 {
+            return image::Rgba(px);
+        }
+        let near = around.iter().map(|(dx, dy)| alpha(x as i32 + dx, y as i32 + dy)).max().unwrap_or(0);
+        let own = f32::from(px[3]) / 255.0;
+        let all = own + f32::from(near) / 255.0 * OUTLINE_ALPHA * (1.0 - own);
+        if all <= 0.0 {
+            return image::Rgba([0; 4]);
+        }
+        let shade = |c: u8| (f32::from(c) * own / all).round() as u8;
+        image::Rgba([shade(px[0]), shade(px[1]), shade(px[2]), (all * 255.0).round() as u8])
+    })
+}
+
+/// Decode `path` at most `edge` and bake it into `shape`, using the disk
 /// cache. Returns RGBA8; caller uploads then drops. Safe for background threads.
-pub fn normalize_file(path: &Path, edge: u32, auto_squircle: bool) -> Option<image::RgbaImage> {
+pub fn normalize_file(path: &Path, edge: u32, shape: Shape) -> Option<image::RgbaImage> {
     let edge = edge.clamp(8, ATLAS_EDGE);
-    let cache = cache_path(path, edge, auto_squircle);
+    let cache = cache_path(path, edge, shape);
     if let Some(hit) = load_cached(&cache, edge) {
         return Some(hit);
     }
     let bytes = mandara_theme::file::read_regular(path, ICON_MAX_BYTES).ok()?;
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
     let mut rgba = if is_svg { render_svg(&bytes, edge)? } else { decode_raster(&bytes, edge)? };
-    let tile = if auto_squircle && !looks_like_squircle(&rgba) {
-        bake_squircle(std::mem::take(&mut rgba), edge)
-    } else {
-        fit_tile(std::mem::take(&mut rgba), edge)
+    let tile = match shape {
+        Shape::Squircle if !looks_like_squircle(&rgba) => bake_squircle(std::mem::take(&mut rgba), edge),
+        Shape::Squircle => fit_tile(std::mem::take(&mut rgba), edge),
+        Shape::Edged => outline(&fit_tile(std::mem::take(&mut rgba), edge)),
     };
     let _ = store_cached(&cache, &tile);
     Some(tile)
@@ -416,16 +471,16 @@ mod tests {
             }
             img.save(&src).unwrap();
             assert!(!looks_like_squircle(&img));
-            let tile = normalize_file(&src, 64, true).expect("bake");
+            let tile = normalize_file(&src, 64, Shape::Squircle).expect("bake");
             assert_eq!(tile.dimensions(), (64, 64));
             assert!(tile.pixels().any(|p| p.0[3] > 0));
             // Disk atlas must land a PNG after normalize (store_cached succeeded).
-            let on_disk = cache_path(&src, 64, true);
+            let on_disk = cache_path(&src, 64, Shape::Squircle);
             assert!(on_disk.is_file(), "expected cache file at {}", on_disk.display());
             // No mid-icon white stripe from a misplaced specular row.
             let mid = tile.get_pixel(32, 20).0;
             assert!(mid[3] == 0 || mid[0] < 250, "specular must not paint a full white row through content");
-            let again = normalize_file(&src, 64, true).expect("cache hit");
+            let again = normalize_file(&src, 64, Shape::Squircle).expect("cache hit");
             assert_eq!(tile.as_raw(), again.as_raw());
         });
     }
@@ -447,11 +502,65 @@ mod tests {
         assert_eq!(fit.dimensions(), (128, 128));
     }
 
+    /// A rounded square of `body` px in a 64 px canvas, over a soft shadow.
+    fn shadowed_tile(body: u32) -> image::RgbaImage {
+        let margin = (64 - body) as f32 / 2.0;
+        let half = body as f32 / 2.0;
+        image::RgbaImage::from_fn(64, 64, |x, y| {
+            let at = |v: u32| (v as f32 + 0.5 - margin - half).abs() / half;
+            let (nx, ny) = (at(x), at(y));
+            if nx.powf(5.0) + ny.powf(5.0) <= 1.0 {
+                image::Rgba([240, 240, 240, 255])
+            } else if nx.max(ny) < 1.08 {
+                image::Rgba([0, 0, 0, 50])
+            } else {
+                image::Rgba([0; 4])
+            }
+        })
+    }
+
+    #[test]
+    fn a_tile_with_a_shadow_around_it_keeps_its_own_shape_and_size() {
+        let tile = shadowed_tile(56);
+        assert!(looks_like_squircle(&tile));
+        let dir = tempfile::tempdir().unwrap();
+        with_cache_dir(dir.path().join("dock-icons"), || {
+            let src = dir.path().join("tile.png");
+            tile.save(&src).unwrap();
+            assert_eq!(solid_body(&normalize_file(&src, 64, Shape::Squircle).unwrap()), solid_body(&tile));
+        });
+        // Too much margin, a wide shape or square corners: still shaped.
+        assert!(!looks_like_squircle(&shadowed_tile(36)));
+        let wide = image::RgbaImage::from_fn(64, 64, |_, y| image::Rgba([90, 90, 90, if (8..56).contains(&y) { 255 } else { 0 }]));
+        assert!(!looks_like_squircle(&wide));
+        assert!(!looks_like_squircle(&image::RgbaImage::from_pixel(64, 64, image::Rgba([90, 90, 90, 255]))));
+    }
+
+    #[test]
+    fn shaping_an_icon_never_marks_the_space_around_it() {
+        let src = image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([200, 40, 40, if (20..44).contains(&x) && (20..44).contains(&y) { 255 } else { 0 }]));
+        let tile = bake_squircle(src, 128);
+        let (left, top, w, h) = solid_body(&tile).unwrap();
+        for (x, y, px) in tile.enumerate_pixels() {
+            let near = (left.saturating_sub(2)..left + w + 2).contains(&x) && (top.saturating_sub(2)..top + h + 2).contains(&y);
+            assert!(near || px.0[3] == 0, "stray mark at {x},{y}");
+        }
+    }
+
+    #[test]
+    fn an_edged_icon_is_outlined_and_otherwise_unchanged() {
+        let src = image::RgbaImage::from_fn(128, 128, |x, y| image::Rgba([245, 245, 245, if (32..96).contains(&x) && (32..96).contains(&y) { 255 } else { 0 }]));
+        let out = outline(&src);
+        assert_eq!(out.get_pixel(64, 64), src.get_pixel(64, 64));
+        assert_eq!(out.get_pixel(30, 64).0, [0, 0, 0, 64]);
+        assert_eq!(out.get_pixel(20, 64).0[3], 0);
+    }
+
     #[test]
     fn cache_paths_differ_by_options() {
         let p = Path::new("/tmp/demo.png");
-        assert_ne!(cache_path(p, 128, true), cache_path(p, 128, false));
-        assert_ne!(cache_path(p, 64, true), cache_path(p, 128, true));
+        assert_ne!(cache_path(p, 128, Shape::Squircle), cache_path(p, 128, Shape::Edged));
+        assert_ne!(cache_path(p, 64, Shape::Squircle), cache_path(p, 128, Shape::Squircle));
     }
 
     #[test]
@@ -460,7 +569,7 @@ mod tests {
         with_cache_dir(dir.path().join("dock-icons"), || {
             let src = dir.path().join("huge.bin");
             fs::write(&src, vec![0u8; (ICON_MAX_BYTES as usize) + 8]).unwrap();
-            assert!(normalize_file(&src, 64, true).is_none());
+            assert!(normalize_file(&src, 64, Shape::Squircle).is_none());
         });
     }
 }

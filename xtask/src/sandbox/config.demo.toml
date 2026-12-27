@@ -1,9 +1,10 @@
 # `cargo xtask sandbox up --config demo` (the default): the demo desktop —
-# Papirus icons, the dock with demo apps, a stacked depth clock and the
+# Colloid icons, the dock with demo apps, a stacked depth clock and the
 # procedural harbour wallpaper. Everything else keeps the shell's defaults.
 
 [appearance]
-icon_theme = "Papirus-Dark"
+icon_theme = "Colloid"
+icons_offered = true
 
 [desktop.widgets]
 migrated = true
