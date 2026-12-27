@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Locking the screen again while it unlocks is more dependable.
+
+### Fixed
+
+- **Locking the screen while it unlocks always locks it again.** That now
+  also holds when the shell can't keep an eye on the lock screen in the usual
+  way, and `mandara lock` run during the unlock waits for it instead of
+  failing.
+
 ## 0.66.1 — 2026-12-26
 
 Installing themes and plugins and leaving your computer locked are safer, and

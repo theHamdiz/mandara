@@ -47,6 +47,10 @@ mod adopt {
         None
     }
 
+    pub fn marker_holder() -> Option<u32> {
+        None
+    }
+
     /// Without `/proc` a locker can't be told from another process, so one
     /// that claimed a grace is taken at its word.
     pub fn is_running_locker(_pid: u32) -> bool {
@@ -395,7 +399,26 @@ const UNLOCK_POLL: Duration = Duration::from_millis(20);
 /// Waits, up to [`UNLOCK_WAIT`], for the running locker to finish unlocking.
 fn wait_for_unlock() {
     let deadline = Instant::now() + UNLOCK_WAIT;
-    while adopt::marker_locker().is_some() && Instant::now() < deadline {
+    // Its marker is gone once the shell has asked for a lock after it: then
+    // its claim names it.
+    while adopt::marker_locker().or_else(grace::claimant).is_some() && Instant::now() < deadline {
+        std::thread::sleep(UNLOCK_POLL);
+    }
+}
+
+/// How long, after this shell's locker was refused, the locker that holds
+/// the session instead gets to write its marker: it does so as the
+/// compositor confirms its lock, about when the refusal arrives.
+const WINNER_WAIT: Duration = Duration::from_secs(1);
+
+/// Waits, up to [`WINNER_WAIT`], for the marker of the locker that took the
+/// session when this shell's was refused, so that it is watched instead of
+/// the session counting as unlocked.
+fn wait_for_winner() {
+    let deadline = Instant::now() + WINNER_WAIT;
+    // A lock asked for meanwhile may have taken it over already (see
+    // [`lock_with_grace`]), and removed its marker.
+    while adopt::marker_holder().is_none() && !ADOPTED_LOCKER.load(Ordering::Relaxed) && Instant::now() < deadline {
         std::thread::sleep(UNLOCK_POLL);
     }
 }
@@ -1581,10 +1604,17 @@ struct Children {
     /// A lock was asked for while the running locker was already unlocking:
     /// the session is locked again once it is gone.
     relock: bool,
+    /// The pid of the real locker this shell started last, so that a claim
+    /// tells whose it is.
+    pid: Option<u32>,
+    /// The real locker was refused, and the one that holds the session
+    /// instead is being looked for (see [`wait_for_winner`]): a lock asked
+    /// for meanwhile is a relock.
+    refused: bool,
     demo: Option<u32>,
 }
 
-static CHILDREN: Mutex<Children> = Mutex::new(Children { real: false, relock: false, demo: None });
+static CHILDREN: Mutex<Children> = Mutex::new(Children { real: false, relock: false, pid: None, refused: false, demo: None });
 
 /// `$XDG_RUNTIME_DIR/mandara/relock`: exists while [`Children::relock`] is
 /// set, so a shell that restarts before the unlocking locker is gone still
@@ -1630,7 +1660,11 @@ pub fn is_locked() -> bool {
     if testing::pretends() {
         return true;
     }
-    PLASMA_LOCKED.load(Ordering::Relaxed) || ADOPTED_LOCKER.load(Ordering::Relaxed) || CHILDREN.lock().is_ok_and(|c| c.real)
+    // All read under the lock: a locker that takes over another's session
+    // (see [`locker_gone`]) is watched before that one is forgotten, and
+    // never seems to be neither.
+    let children = CHILDREN.lock();
+    PLASMA_LOCKED.load(Ordering::Relaxed) || ADOPTED_LOCKER.load(Ordering::Relaxed) || children.is_ok_and(|c| c.real)
 }
 
 fn plasma_lock_changed(locked: bool) {
@@ -1740,15 +1774,17 @@ pub fn lock_now() -> Result<bool, String> {
 /// session locked meanwhile), starts another through `relaunch`. Each kind
 /// of locker gets [`MAX_RESTARTS`] within [`RESTART_WINDOW`]: the full look
 /// first, then, in case something in it is what crashes, the bare one.
-/// Returns when a locker ends without crashing (it unlocked), when the bare
-/// one keeps crashing too, or when none can be started.
-fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind) -> std::io::Result<std::process::Child>) {
+/// Returns when a locker ends without crashing (it unlocked, or was
+/// refused), when the bare one keeps crashing too, or when none can be
+/// started: true when it was refused, as when another locker holds the
+/// session.
+fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind) -> std::io::Result<std::process::Child>) -> bool {
     let mut kind = LockerKind::Full;
     let mut restarts: Vec<Instant> = Vec::new();
     loop {
         let status = child.wait();
         if !status.as_ref().is_ok_and(|s| crashed(*s)) {
-            return;
+            return status.is_ok_and(|s| !s.success());
         }
         restarts.retain(|t| t.elapsed() < RESTART_WINDOW);
         if restarts.len() >= MAX_RESTARTS {
@@ -1764,7 +1800,7 @@ fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind
                          run `mandara msg lock` from a TTY to start a new locker",
                         restarts.len()
                     );
-                    return;
+                    return false;
                 }
             }
         }
@@ -1774,7 +1810,7 @@ fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind
             Ok(next) => child = next,
             Err(err) => {
                 tracing::error!("restarting the lock screen: {err}");
-                return;
+                return false;
             }
         }
     }
@@ -1787,6 +1823,8 @@ fn locker_gone(own: bool) {
     let (relock, newer) = CHILDREN.lock().map_or((false, false), |mut c| {
         if own {
             c.real = false;
+            c.refused = false;
+            c.pid = None;
         }
         // A lock asked for between its exit and now has already started the
         // next locker: the session never stopped being locked.
@@ -1794,9 +1832,28 @@ fn locker_gone(own: bool) {
         if newer {
             return (false, true);
         }
-        grace::clear();
-        // It was refused when another one runs, and the marker is that one's.
-        if adopt::marker_locker().is_none() {
+        // It was refused when another one runs (a `mandara lock` that was
+        // waiting for the unlock, say), and the marker is that one's: the
+        // session is still locked, by that one, watched from now on.
+        if let Some(pid) = adopt::marker_holder() {
+            // Unlocking already, its claim stays, so that a lock asked for
+            // from now on comes after it, and so does a relock. Otherwise a
+            // relock is answered by it.
+            // The marker vouches for the pid; it may not be readable now.
+            let unlocking = grace::claim_pid() == Some(pid);
+            if unlocking {
+                grace::revoke();
+            } else {
+                grace::clear();
+            }
+            if adopt::watch(pid) {
+                if !unlocking {
+                    set_relock(&mut c, false);
+                }
+                return (false, true);
+            }
+        } else {
+            grace::clear();
             let _ = std::fs::remove_file(locked_marker());
         }
         // Its flag stays until the next locker runs (see [`relock_now`]), and
@@ -1819,8 +1876,12 @@ fn locker_gone(own: bool) {
 /// stays too, and the next shell tries again.
 fn relock_now() {
     match lock_now() {
+        // Held while the flag goes, or a relock asked for in between would
+        // lose its own.
         Ok(_) => {
-            if CHILDREN.lock().is_ok_and(|c| !c.relock) {
+            if let Ok(c) = CHILDREN.lock()
+                && !c.relock
+            {
                 let _ = std::fs::remove_file(relock_flag());
             }
         }
@@ -1843,7 +1904,11 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
         // session doesn't count as locked, so a suspend waits. One this
         // shell didn't start (`mandara lock` run by hand or by an idle
         // daemon) is watched from now on, so that its end is seen too.
-        let ours = children.real || ADOPTED_LOCKER.load(Ordering::Relaxed);
+        // The claim says whose it is: this shell's locker's, unless that one
+        // was refused, when it is the one holding the session instead. Before
+        // its pid is in it, only the refusal tells.
+        let own_claim = grace::claim_pid().map_or(!children.refused, |pid| Some(pid) == children.pid);
+        let ours = (children.real && own_claim) || ADOPTED_LOCKER.load(Ordering::Relaxed);
         let outgoing = if ours { None } else { adopt::marker_locker().or_else(grace::claimant) };
         // Without a watch (no pidfds off Linux) it goes on as before.
         // On disk before the marker goes: a shell that restarts in between
@@ -1857,6 +1922,14 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
     // A lock already follows the one that is unlocking; a second locker now
     // would only be refused, or take that lock for itself.
     if children.relock && (children.real || ADOPTED_LOCKER.load(Ordering::Relaxed)) {
+        return Ok(true);
+    }
+    // This shell's locker was refused, and the one holding the session
+    // instead is still being looked for: the lock comes once that is known,
+    // from that one or from a new one (see [`locker_gone`]), instead of being
+    // taken for already answered.
+    if children.real && children.refused {
+        set_relock(&mut children, true);
         return Ok(true);
     }
     if children.real {
@@ -1881,6 +1954,7 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
     }
     let child = command.spawn().map_err(|e| format!("{}: {e}", t("Could not start the lock screen")))?;
     children.real = true;
+    children.pid = Some(child.id());
     // A relock this lock answers is forgotten on disk only once its
     // supervisor runs (below): until then a restart must still lock.
     let relock_pending = std::mem::take(&mut children.relock) || relock_flag().exists();
@@ -1893,15 +1967,26 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
     let handoff = Arc::clone(&slot);
     let spawned = std::thread::Builder::new().name("mandara-lock-supervisor".into()).spawn(move || {
         let child = handoff.lock().unwrap_or_else(PoisonError::into_inner).take();
-        if let Some(child) = child {
+        let refused = child.is_some_and(|child| {
             supervise(child, |kind| {
                 // It crashed instead of unlocking; the next one has no grace.
-                if let Ok(mut c) = CHILDREN.lock() {
-                    set_relock(&mut c, false);
+                let mut c = CHILDREN.lock().ok();
+                if let Some(c) = c.as_mut() {
+                    set_relock(c, false);
                     grace::clear();
                 }
-                locker_command(false, kind).spawn()
-            });
+                let next = locker_command(false, kind).spawn();
+                if let (Some(c), Ok(next)) = (c.as_mut(), &next) {
+                    c.pid = Some(next.id());
+                }
+                next
+            })
+        });
+        if refused {
+            if let Ok(mut c) = CHILDREN.lock() {
+                c.refused = true;
+            }
+            wait_for_winner();
         }
         locker_gone(true);
     });
@@ -2424,7 +2509,8 @@ mod tests {
     #[test]
     fn a_locker_that_unlocked_or_was_refused_is_not_restarted() {
         for code in [0, 1] {
-            supervise(ends_with(code).unwrap(), |_| -> std::io::Result<std::process::Child> { unreachable!("restarted after exit code {code}") });
+            let refused = supervise(ends_with(code).unwrap(), |_| -> std::io::Result<std::process::Child> { unreachable!("restarted after exit code {code}") });
+            assert_eq!(refused, code == 1, "exit code {code}");
         }
     }
 
