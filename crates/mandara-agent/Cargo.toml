@@ -27,7 +27,7 @@ half = "2.7.1"
 llguidance = { version = "1.9.1", default-features = false, features = ["lark"] }
 toktrie_hf_tokenizers = "1.9.1"
 # Match the grammar adapter's tokenizer; no native regex or HTTP backend.
-tokenizers = { version = "0.21.2", default-features = false, features = ["fancy-regex"] }
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 # The embedding model (ONNX), shared with the shell's OCR and depth models.
 tract-onnx.workspace = true
 sha2.workspace = true

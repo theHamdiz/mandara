@@ -38,7 +38,9 @@ futures.workspace = true
 async-channel.workspace = true
 ureq.workspace = true
 # RSS, Atom and JSON Feed share one parser and link-resolution model.
-feed-rs = "3"
+# Not 3.1: it swaps chrono for jiff in its API, a second date library with its
+# own time-zone database.
+feed-rs = "~3.0"
 # Feeds: relative links in articles and discovery pages, and feeds whose
 # bytes contradict their declared encoding. Both already in the tree
 # (feed-rs uses url, its quick-xml uses encoding_rs).

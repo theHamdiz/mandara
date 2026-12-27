@@ -26,7 +26,6 @@ resvg = { version = "0.46", default-features = false }
 tiny-skia.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 rustix.workspace = true
 # Unverified https imports (pinned catalog downloads go through the shared
 # theme fetcher).

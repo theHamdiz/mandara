@@ -167,6 +167,8 @@ wasmtime-wasi = { version = "50", default-features = false }
 
 # Async & errors
 # 5: the major GPUI's accesskit, ashpd and oo7 use, so one zbus is linked.
+# Cargo.lock keeps GPUI's notify-rust at 4.18 for the same reason (4.19 is on
+# zbus 6): `cargo update -p notify-rust --precise 4.18.2`.
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 # Share GPUI's keyring client and async runtime rather than linking another.
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", default-features = false, features = ["async-std", "native_crypto"] }
@@ -176,7 +178,9 @@ pure-onnx-ocr = "0.3.2"
 # The ONNX engine pure-onnx-ocr runs on (same version, nothing new to
 # build): the wallpaper depth model (mandara-services depth_model.rs).
 tract-onnx = "0.23.10"
-ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
+# Not 3.6: its `rustls` feature builds AWS-LC, a large C library that needs
+# cmake, where 3.5 uses ring.
+ureq = { version = "~3.5.1", default-features = false, features = ["rustls"] }
 async-channel = "2.5"
 # Pinnacle's gRPC socket: HTTP/2 frames over tokio (already linked by
 # wasmtime-wasi) and Mandara's own few messages; no generated client.
