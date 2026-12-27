@@ -20,6 +20,11 @@ monitor brightness on NVIDIA and app appearance on NixOS.
   One of the built-in templates you had approved, but that was never installed,
   is now installed by itself, and the same problem is logged once instead of
   over and over.
+- **The website reads better on wide screens.** The links at the top of
+  [mandara.sh](https://mandara.sh) now stand right after the name, in line with
+  the page, and the bar scrolls away instead of staying over what you read.
+  Sections lie on sheets that open as you reach them, and the film has a seek
+  bar with its time, for the mouse, touch and the keyboard.
 
 ### Fixed
 
