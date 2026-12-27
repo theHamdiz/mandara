@@ -53,12 +53,16 @@ plugin, so you can switch it off or remove it like any other.
 
 ## Applications and the uninstaller
 
-Studio → Applications has four tabs (`mandara studio applications --tab
-installed|defaults|startup|launching`):
+Studio → Applications has five tabs (`mandara studio applications --tab
+installed|mandara|defaults|startup|launching`):
 
 - **Installed**: search every app, see where it came from (pacman, APT,
   DNF / Zypper, XBPS, APK, Portage, eopkg, Nix, Flatpak, Snap, AppImage or a
   local entry), and open, hide, rename or uninstall it.
+- **Mandara apps**: the apps that come along with Mandara, skwir for files and
+  Playhead for music. Open, install or remove each here. Opening the tab asks
+  nothing of the network: press **Check for updates** to see and install a
+  newer version of just these apps.
 - **Defaults**, **Startup** (apps at login) and **Launching** (wrapper,
   systemd scope, terminal for terminal apps).
 

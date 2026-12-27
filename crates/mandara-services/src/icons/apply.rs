@@ -123,9 +123,11 @@ fn load(path: &Path) -> Option<Record> {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok())
 }
 
-/// Reads `[section] key` from INI text (the last occurrence wins).
+/// Reads `[section] key` from INI text (the last occurrence wins). An
+/// empty `section` is what stands before the first header, for files
+/// without sections.
 pub fn ini_get(text: &str, section: &str, key: &str) -> Option<String> {
-    let mut active = false;
+    let mut active = section.is_empty();
     let mut value = None;
     for line in text.lines().map(str::trim) {
         if line.starts_with(['#', ';']) {
@@ -147,8 +149,8 @@ pub fn ini_get(text: &str, section: &str, key: &str) -> Option<String> {
 /// at the end.
 pub fn ini_set(text: &str, section: &str, key: &str, value: Option<&str>) -> String {
     let mut out: Vec<String> = Vec::new();
-    let mut active = false;
-    let mut seen_section = false;
+    let mut active = section.is_empty();
+    let mut seen_section = active;
     let mut done = false;
     let mut section_end: Option<usize> = None;
     for line in text.lines() {

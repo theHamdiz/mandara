@@ -703,7 +703,7 @@ and verifies models, and provides a dry-run test bench. See
   (ErgoArabic) or APL are there too, marked *Extra*; the search also finds
   a layout by one of its variants (“ergoarabic” finds Arabic). It is read
   once, the first time the page opens.
-- **Applications**, in four tabs (the last one is remembered):
+- **Applications**, in five tabs (the last one is remembered):
   - **Installed**: every app with a launcher entry as a searchable card
     grid with its icon and where it came from (Pacman, APT, DNF, Zypper,
     XBPS, APK, Portage, eopkg, Nix, Flatpak, Snap, AppImage, Local), with
@@ -760,6 +760,10 @@ and verifies models, and provides a dry-run test bench. See
     rootless installs, Flatpak for you or everyone, allow native packages,
     offer to trash, keep or trash the original file, notify when done — are under
     **Plugins → App installer**.
+  - **Mandara apps**: skwir (files) and Playhead (music), Mandara's own copies,
+    with Open, Install, Update and Remove. **Check for updates** asks for these
+    apps only; until you press it, no newer version is offered here. An app
+    that is switched off has **Turn on**.
   - **Defaults**: default apps per kind of file or link (edits only those
     keys of `~/.config/mimeapps.list`) and the terminal / file manager /
     browser Mandara opens.

@@ -1361,7 +1361,7 @@ impl StudioView {
                                 div()
                                     .text_size(px(TEXT_13_5_PX))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(mandara_ui::bidi::paragraph(tr(s.label))),
+                                    .child(bundled_row::with_skwir(bundled_row::names_skwir(s.label) || bundled_row::names_skwir(s.help), mandara_ui::bidi::paragraph(tr(s.label)))),
                             )
                             .when(!help.is_empty(), |el| {
                                 el.child(

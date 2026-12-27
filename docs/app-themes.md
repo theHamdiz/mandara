@@ -42,8 +42,13 @@ Qt, Kvantum, KDE, terminal and editor integrations are described in
 | Zellij | `zellij/themes/mandara.kdl` | Set `theme "mandara"` in `zellij/config.kdl`. Theme files are reloaded live. |
 | Spicetify | `spicetify/Themes/Mandara/color.ini` and `user.css` | After installing and setting up Spicetify, select `current_theme Mandara` and `color_scheme Mandara` with its `config` command, then run `spicetify apply`. Use `spicetify refresh` after palette changes. |
 
-These built-in switches write only generated files. They do not edit apps' main
-configs, run Spicetify or signal other processes. Switching a built-in integration
+btop needs no step of yours: Mandara also sets `color_theme` in `btop/btop.conf`
+to its theme, once. Restart btop, or press Ctrl+R in it, to see it. A theme you
+pick in btop later stays, and switching btop off here brings back the one you had.
+
+Except for btop, Qt and KDE, whose settings are pointed at Mandara's theme, the
+built-in switches write only generated files or one include line. They never run
+Spicetify. Switching a built-in integration
 off removes its unchanged generated files and restores a file it backed up.
 If you edited a generated file, your changes are preserved instead. Remove
 your own include or theme selection when you stop using an integration.

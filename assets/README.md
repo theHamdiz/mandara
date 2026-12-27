@@ -167,6 +167,11 @@ when drawn.
 | Violet clover | [SVG](launcher-icons/violet-clover.svg) |
 | Violet woven diamond | [SVG](launcher-icons/violet-woven-diamond.svg) |
 
+## Apps
+
+[skwir's icon](apps/skwir.svg) is the skwir project's own, unchanged
+([Apache-2.0](apps/skwir.LICENSE)). Studio shows it wherever it names skwir.
+
 ## Palette and grid
 
 | Palette | sRGB anchors | Equivalent OKLCH anchors (L C h) |

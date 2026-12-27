@@ -15,9 +15,13 @@ can move through.
   now sets up [Playhead](https://github.com/edinabazi/playhead), a player for
   the music files on your computer, checks each release against its published
   checksums and updates it from Studio → About, next to the Files app. Search
-  for *Music*, *Music player* or *Songs* to open it. Leave it out with
+  for “Music”, “Music player” or “Songs” to open it. Leave it out with
   `--no-playhead`, or switch it off in Studio → About; a Playhead you
   installed yourself is left alone.
+- **Mandara's apps have their own tab.** Studio → Applications → Mandara apps
+  lists skwir and Playhead, and lets you open, install, update or remove them.
+  Newer versions are looked up only when you press **Check for updates**, and
+  skwir now shows its own icon everywhere Studio mentions it.
 
 ### Improved
 
@@ -35,6 +39,14 @@ can move through.
 
 ### Fixed
 
+- **btop wears Mandara's colors as soon as you switch its template on.**
+  Mandara wrote the theme but left choosing it to you, without saying so. It now
+  selects it in btop's settings, leaves a theme you pick in btop later alone,
+  and brings back your earlier one when you switch the template off.
+- **Mandara Studio always shows Mandara's icon.** Run from a folder instead of
+  an installed copy, its window had only a letter in the dock and on the bar.
+- **App icons are sharp in Studio.** The Applications page shrank large icons
+  crudely, which left their corners jagged.
 - **An interrupted app update never costs you the app.** If your computer
   went off at the exact moment an update of skwir was swapped in, the copy you
   had could be lost. It now comes back the next time Mandara looks after it.

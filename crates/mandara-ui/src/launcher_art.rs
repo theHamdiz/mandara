@@ -44,6 +44,10 @@ pub const ICONS: &[LauncherIcon] = &[
 /// Sized resource key for the existing phoenix artwork.
 pub const PHOENIX_PATH: &str = "bundled-launcher/phoenix.png";
 
+/// Sized resource key for skwir's own icon (Apache-2.0, see COPYRIGHT.md),
+/// so Studio shows it where skwir isn't installed too.
+pub const SKWIR_PATH: &str = "bundled-app/skwir.svg";
+
 /// Resolves a configuration value without allocating or consulting the disk.
 pub fn find(spec: &str) -> Option<&'static LauncherIcon> {
     ICONS.iter().find(|icon| icon.spec == spec)
@@ -54,6 +58,9 @@ pub(crate) fn asset(path: &Path) -> Option<&'static [u8]> {
     let path = path.to_str()?;
     if path == PHOENIX_PATH {
         return Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/brand/mandara-256.png")));
+    }
+    if path == SKWIR_PATH {
+        return Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/apps/skwir.svg")));
     }
     ICONS.iter().find(|icon| icon.path == path).map(|icon| icon.bytes)
 }

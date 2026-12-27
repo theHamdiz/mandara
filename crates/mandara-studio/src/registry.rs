@@ -5366,7 +5366,7 @@ fn build() -> Vec<Setting> {
             tk("App themes"),
             "/integrations/btop",
             "btop",
-            tk("A “mandara” btop theme"),
+            tk("Writes a mandara theme and selects it in btop.conf. Your earlier theme comes back when you switch this off."),
             Toggle,
         ),
     ]

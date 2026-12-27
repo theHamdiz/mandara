@@ -222,7 +222,7 @@ impl StudioView {
                 .flex_col()
                 .gap(px(SPACE_8_PX))
                 .child(div().text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM).child(mandara_ui::bidi::paragraph(tr(setting.label))))
-                .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(setting.help))));
+                .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(super::super::bundled_row::skwir_text(super::super::bundled_row::names_skwir(setting.help), mandara_ui::bidi::paragraph(tr(setting.help)))));
             if path == KVANTUM_PATH
                 && let Some(apply) = registry::by_path(KVANTUM_APPLY_PATH)
             {

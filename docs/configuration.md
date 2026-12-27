@@ -133,7 +133,7 @@ writes nothing for it outside `~/.config/mandara` and `~/.cache/mandara`.
 Switched on, Mandara writes its own theme file (backing up to
 `<file>.mandara-backup` anything already at that path that isn't Mandara's)
 or adds one include line to the app's config (backing the file up once
-first), and records what it did in
+first; for btop, Qt and KDE it sets the keys that select its theme), and records what it did in
 `~/.config/mandara/generated/app-themes.toml`. Switched off, it takes back
 exactly that: the line or block goes, files it created go if you didn't edit
 them, replaced files come back from their backup, and Kvantum's link and

@@ -69,6 +69,10 @@ pub struct Updates {
     failed_during_check: Vec<String>,
     /// skwir and Playhead, in [`Bundled::ALL`]'s order ([`super::bundled_row`]).
     pub(super) bundled: [super::bundled_row::BundledCard; Bundled::ALL.len()],
+    /// Applications → Mandara apps: its own check is running, and one was
+    /// asked for since Studio started.
+    pub(super) apps_checking: bool,
+    pub(super) apps_asked: bool,
     /// About → What's new: the release shown open (the running one first).
     pub(super) whats_new: Option<String>,
     /// About → What's new: the newest releases, parsed on About's first

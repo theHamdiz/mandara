@@ -384,7 +384,6 @@ A work desk along the bottom: focus timer in the middle, tasks, notes and system
 A “Mandara” Kvantum theme in ~/.cache/mandara/themes/kvantum
 A “Mandara” color scheme in ~/.config/wezterm/colors
 A “Mandara” editor theme
-A “mandara” btop theme
 AI Shell Agent
 AI agent companion
 AI rendering of the meaning
@@ -1490,6 +1489,7 @@ Check every package source now (read-only)
 Check everything now and answer with the results (JSON)
 Check failed
 Check for failed units every
+Check for updates
 Check for updates automatically
 Check integrity
 Check its address in Studio, or try again in a moment.
@@ -8709,6 +8709,7 @@ The app override moved. Refresh before using Undo.
 The app permissions changed. Refresh before saving.
 The app's icon answers when one of its windows minimizes
 The app's name, the window's title, or both
+The apps that come along with Mandara, each made by its own project. A newer version shows up here after you press Check for updates.
 The archive contains unsafe paths
 The archive has no {path}
 The archive has too many files
@@ -10470,6 +10471,7 @@ Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/deskto
 Write the settings to a file (changes = only values that differ from the defaults)
 Writes Mandara.colors and selects it in Plasma (kdeglobals); open apps reload
 Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours
+Writes a mandara theme and selects it in btop.conf. Your earlier theme comes back when you switch this off.
 Writes to Mandara's log, tagged with your plugin's id.
 Writes window rules, layouts, looks, input settings and your theme's border colors to Mandara's own drop-in, and reloads your compositor
 Writes your keyboard, mouse and touchpad settings to Mandara's compositor drop-in

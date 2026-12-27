@@ -1,5 +1,6 @@
 //! Native app actions that do not need an imported setup command.
 
+mod btop;
 mod kde;
 mod qt;
 
@@ -21,6 +22,7 @@ pub fn apply(name: &str, context: &Context<'_>) -> Result<()> {
     match name {
         "" => Ok(()),
         "kde-color-scheme" => kde::Kde.apply(context),
+        "btop-theme" => btop::Btop.apply(context),
         "qt-color-scheme" => qt::Qt.apply(context),
         other => anyhow::bail!("unknown app theme action: {other}"),
     }

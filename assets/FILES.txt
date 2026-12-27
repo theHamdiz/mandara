@@ -1,5 +1,7 @@
 assets/FILES.txt
 assets/README.md
+assets/apps/skwir.LICENSE
+assets/apps/skwir.svg
 assets/artwork/banner.html
 assets/artwork/corniche.png
 assets/artwork/embedded-budget.rs
