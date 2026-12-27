@@ -9,7 +9,7 @@ About → What's new shows it too.
 Your music gets an app of its own, and the website is tidier, with a film you
 can move through.
 
-### Added
+### New
 
 - **A Music app comes along: Playhead.** On a home-folder install, Mandara
   now sets up [Playhead](https://github.com/edinabazi/playhead), a player for
