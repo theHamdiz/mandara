@@ -3728,6 +3728,42 @@ mod tests {
         Ok(())
     }
 
+    /// Mandara patch 30: a blurred shadow is close to the true blur of its
+    /// box, and an inset one whose spread closed its hole fills the element.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn shadows_blur_like_a_gaussian() -> anyhow::Result<()> {
+        use gpui::{ScaledPixels, Shadow};
+        // The normal distribution, summed.
+        let below = |x: f32, sigma: f32| -> f32 {
+            (-600..(x / sigma * 100.0) as i32).map(|i| (-(i as f32 / 100.0).powi(2) / 2.0).exp()).sum::<f32>() / 250.6628
+        };
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let full = solid_quad(0.0, 0.0, 96.0, 96.0, gpui::black()).bounds;
+        let base = Shadow { order: 0, blur_radius: ScaledPixels(6.0), bounds: solid_quad(28.0, 28.0, 40.0, 40.0, gpui::red()).bounds, corner_radii: Corners::default(), content_mask: ContentMask::rect(full), color: gpui::white(), element_bounds: full, element_corner_radii: Corners::default(), inset: 0, pad: 0 };
+        let mut draw = |shadow: Shadow| {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0.0, 0.0, 96.0, 96.0, gpui::black()));
+            scene.insert_primitive(shadow);
+            scene.finish();
+            renderer.render_scene_to_image(&scene, device_size(96, 96))
+        };
+        let image = draw(base)?;
+        // Through the middle, out over an edge (away from the corners).
+        for x in 12..84u32 {
+            let at = x as f32 + 0.5;
+            let expected = (below(at - 28.0, 6.0) - below(at - 68.0, 6.0)) * 255.0;
+            let drawn = f32::from(image.get_pixel(x, 48).0[0]);
+            assert!((drawn - expected).abs() < 10.0, "{x}: {drawn} for {expected}");
+        }
+        let hole = gpui::Bounds { origin: base.bounds.center(), size: gpui::Size::default() };
+        let image = draw(Shadow { inset: 1, bounds: hole, ..base })?;
+        for (x, y) in [(1, 1), (48, 48), (47, 48), (94, 20)] {
+            assert_eq!(image.get_pixel(x, y).0, [255; 4], "{x}, {y}");
+        }
+        Ok(())
+    }
+
     /// Mandara patch 22 (with `gpui` patch 16): a glyph turned out of its
     /// line's upright layer is drawn turned, where the mask lets it show
     /// although its upright box is mostly outside the mask, and a quad

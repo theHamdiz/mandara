@@ -622,7 +622,7 @@ fn gaussian(x: f32, sigma: f32) -> f32 {
     (-(x * x) / (2.0 * sigma * sigma)).exp() / ((2.0 * std::f32::consts::PI).sqrt() * sigma)
 }
 
-/// Abramowitz–Stegun style approximation (GPUI's shader).
+/// Abramowitz–Stegun style approximation.
 fn erf(v: f32) -> f32 {
     let (s, a) = (v.signum(), v.abs());
     let r1 = 1.0 + (0.278_393 + (0.230_389 + (0.000_972 + 0.078_108 * a) * a) * a) * a;
@@ -639,7 +639,7 @@ fn blur_along_x(x: f32, y: f32, sigma: f32, corner: f32, half: (f32, f32)) -> f3
     hi - lo
 }
 
-/// Coverage of a blurred rounded box (GPUI's `fs_shadow`) at `p` relative
+/// Coverage of a blurred rounded box (summed along y) at `p` relative
 /// to the box centre.
 fn shadow_alpha(p: (f32, f32), half: (f32, f32), corner: f32, sigma: f32) -> f32 {
     let (low, high) = (p.1 - half.1, p.1 + half.1);
