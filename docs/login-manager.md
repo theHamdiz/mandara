@@ -651,7 +651,7 @@ text_size = 15.0
 width = 340.0
 height = 48.0
 placeholder = ""                 # "" = "Enter password" in your language
-show_placeholder = true          # false leaves the empty field blank
+show_placeholder = true          # false leaves the empty field blank; a question from the login (a code, say) still shows
 caps_hint = true
 reveal_toggle = true
 keystroke_ripple = true
