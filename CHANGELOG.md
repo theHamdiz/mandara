@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.66.5 — 2026-12-27
+
 Five fixes from your reports: touch, screenshots on Niri, app templates,
 monitor brightness on NVIDIA and app appearance on NixOS.
 
