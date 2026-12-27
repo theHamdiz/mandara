@@ -12380,3 +12380,4 @@
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "‏{plugin} از قبل از {repository} نصب شده است. برای نصب نسخهٔ {other}، ابتدا آن را حذف کنید."
+"The shell couldn't re-read its settings. Try again." = "پوسته نتوانست تنظیماتش را دوباره بخواند. دوباره تلاش کنید."
