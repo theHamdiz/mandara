@@ -43,7 +43,17 @@ pub const SEARCH_PER_PAGE: u32 = 100;
 pub const SEARCH_MAX_PAGES: u32 = 3;
 /// How long a search answer is reused (typing the same query again, page
 /// switches, reopening Studio) before GitHub is asked again.
-pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(60);
+pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+/// The whole list (no query) is kept on disk this long: opening the store
+/// again doesn't ask GitHub. Blocked plugins are still hidden at once (the
+/// policy has its own, shorter cache).
+const LIST_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+/// The saved list, in the cache folder.
+const LIST_CACHE_FILE: &str = "marketplace-list.json";
+/// Largest saved list read (300 repositories take about 200 KB).
+const MAX_LIST_CACHE_BYTES: u64 = 4 << 20;
+/// How long to wait after a refusal that doesn't say.
+const RATE_LIMIT_WAIT: Duration = Duration::from_secs(60);
 /// Distinct queries kept in the search cache.
 const SEARCH_CACHE_ENTRIES: usize = 32;
 /// Releases inspected when the latest one has no plugin archive (covers
@@ -352,8 +362,8 @@ pub(crate) fn rate_limit_wait(r: &ureq::http::Response<ureq::Body>) -> Option<u6
     if !exhausted && status == StatusCode::FORBIDDEN {
         return None;
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default();
-    Some(header_u64(r, "x-ratelimit-reset").map_or(SEARCH_CACHE_TTL.as_secs(), |reset| reset.saturating_sub(now)).max(MIN_RETRY_SECS))
+    let now = now_secs();
+    Some(header_u64(r, "x-ratelimit-reset").map_or(RATE_LIMIT_WAIT.as_secs(), |reset| reset.saturating_sub(now)).max(MIN_RETRY_SECS))
 }
 
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, Fetch> {
@@ -438,6 +448,10 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
     if let Some((_, _, cached)) = SEARCH_CACHE.lock().iter().find(|(k, at, _)| *k == key && at.elapsed() < SEARCH_CACHE_TTL) {
         return moderated(cached.clone(), &policy);
     }
+    let whole = query.trim().is_empty();
+    if whole && let Some(saved) = saved_list(&list_cache_path(), &key, now_secs()) {
+        return moderated(saved, &policy);
+    }
     let mut results = Results::default();
     for page in 1..=SEARCH_MAX_PAGES {
         if !keep_going() {
@@ -459,6 +473,9 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
     results.total = results.total.max(results.items.len() as u64);
     if !keep_going() {
         return Err(t("Search cancelled.").into());
+    }
+    if whole {
+        save_list(&list_cache_path(), &key, &results, now_secs());
     }
     let mut cache = SEARCH_CACHE.lock();
     cache.retain(|(k, at, _)| *k != key && at.elapsed() < SEARCH_CACHE_TTL);
@@ -485,9 +502,45 @@ fn moderated(mut results: Results, policy: &moderation::policy::Policy) -> Resul
     Ok(results)
 }
 
+/// The whole list as it was last read, before moderation.
+#[derive(Deserialize, serde::Serialize)]
+struct SavedList {
+    /// The search it answers (another API's list isn't this one's).
+    url: String,
+    saved_at: u64,
+    total: u64,
+    items: Vec<Listing>,
+}
+
+fn list_cache_path() -> PathBuf {
+    mandara_config::paths::cache_dir().join(LIST_CACHE_FILE)
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The saved list for `url`, while it is young enough.
+fn saved_list(path: &Path, url: &str, now: u64) -> Option<Results> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(MAX_LIST_CACHE_BYTES).read_to_end(&mut bytes).ok()?;
+    let saved: SavedList = serde_json::from_slice(&bytes).ok()?;
+    let fresh = now.checked_sub(saved.saved_at).is_some_and(|age| age < LIST_CACHE_TTL.as_secs());
+    (saved.url == url && fresh).then_some(Results { items: saved.items, total: saved.total })
+}
+
+fn save_list(path: &Path, url: &str, results: &Results, now: u64) {
+    let saved = SavedList { url: url.to_string(), saved_at: now, total: results.total, items: results.items.clone() };
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).map_err(anyhow::Error::from).and_then(|()| Ok(serde_json::to_vec(&saved)?)).and_then(|bytes| mandara_config::store::write_atomic(path, &bytes));
+    if let Err(error) = written {
+        tracing::warn!("saving the plugin store's list: {error:#}");
+    }
+}
+
 /// Forgets cached searches (the next search asks GitHub again).
 pub fn clear_cache() {
     SEARCH_CACHE.lock().clear();
+    let _ = std::fs::remove_file(list_cache_path());
 }
 
 /// Where marketplace plugins are installed.
@@ -1086,6 +1139,23 @@ mod tests {
 
     /// Issue #10: a renamed or transferred repository (GitHub redirects
     /// silently) isn't followed, and the archive matches SHA256SUMS.
+    #[test]
+    fn the_saved_list_answers_until_it_is_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache/list.json");
+        let listing: Listing = serde_json::from_value(serde_json::json!({ "id": 7, "full_name": "a/b", "name": "b", "html_url": "https://github.com/a/b", "owner": { "id": 1, "login": "a" } })).unwrap();
+        let list = Results { items: vec![listing], total: 1 };
+        assert_eq!(saved_list(&path, "api/list", 100), None);
+        save_list(&path, "api/list", &list, 100);
+        let hours = LIST_CACHE_TTL.as_secs();
+        assert_eq!(saved_list(&path, "api/list", 100 + hours - 1), Some(list), "reopening the store asks nothing");
+        for (url, now) in [("api/list", 100 + hours), ("api/list", 99), ("other/list", 101)] {
+            assert_eq!(saved_list(&path, url, now), None, "{url} {now}");
+        }
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(saved_list(&path, "api/list", 101), None);
+    }
+
     #[test]
     fn plugins_stay_with_their_repository_and_checksums() {
         let release = |page: &str| Release { tag_name: "v1".into(), draft: false, html_url: page.into(), assets: Vec::new() };

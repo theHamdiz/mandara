@@ -12,14 +12,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+
 /// How long a cached catalog stays fresh.
-const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const CACHE_TTL: Duration = Duration::from_secs(SECONDS_PER_DAY);
 /// Contributor pages are 100 entries; stop after this many pages.
 const MAX_CONTRIBUTOR_PAGES: u32 = 20;
 /// How far back About looks for commit authors and co-authors GitHub's
 /// contributor graph has not listed yet. A busy month is about a thousand
 /// commits, and a co-author from last week can sit past the first 500.
-const CONTRIBUTOR_LOOKBACK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const CONTRIBUTOR_LOOKBACK: Duration = Duration::from_secs(30 * SECONDS_PER_DAY);
+/// Commits keep the date they were written: how far before the last answer
+/// a later read looks for ones merged since.
+const CONTRIBUTOR_OVERLAP: Duration = Duration::from_secs(7 * SECONDS_PER_DAY);
 /// Commit pages fetched while looking back (100 commits each). Twenty
 /// pages covers a busy month with room to spare.
 const MAX_COMMIT_PAGES: u32 = 20;
@@ -124,11 +129,15 @@ pub fn contributors_cached() -> Option<Vec<Contributor>> {
 }
 
 /// Contributors of `theHamdiz/mandara`, bots removed, most contributions first.
-/// Always asks GitHub: the contributor graph lags, and a six-hour cache
-/// left About showing yesterday's names.
+/// Asks GitHub at most once a day ([`CACHE_TTL`]), whatever screen is
+/// opened: the names change slowly, and a full read takes many requests.
 pub fn contributors() -> Result<Vec<Contributor>, String> {
     let path = cache_file("contributors.json");
-    match fetch_contributors() {
+    if let Some(items) = read_fresh::<Vec<Contributor>>(&path) {
+        return Ok(items);
+    }
+    let known: Option<Cached<Vec<Contributor>>> = read_saved(&path);
+    match fetch_contributors(known) {
         Ok(items) => {
             write_cache(&path, &items);
             Ok(items)
@@ -449,7 +458,10 @@ fn is_project_entry(name: &str) -> bool {
     !rest.contains('/') && rest.ends_with(".json") && !rest.starts_with('.')
 }
 
-fn fetch_contributors() -> Result<Vec<Contributor>, String> {
+/// GitHub's contributor list and the people on recent commits. With the
+/// `known` answer of an earlier read only the commits since then (and
+/// [`CONTRIBUTOR_OVERLAP`]) are read, not a whole month of them.
+fn fetch_contributors(known: Option<Cached<Vec<Contributor>>>) -> Result<Vec<Contributor>, String> {
     let mut all = Vec::new();
     for page in 1..=MAX_CONTRIBUTOR_PAGES {
         let url = format!(
@@ -464,15 +476,21 @@ fn fetch_contributors() -> Result<Vec<Contributor>, String> {
         }
     }
     let listed = keep_people(all);
-    match fetch_commit_authors() {
-        Ok(extra) => Ok(merge_commit_authors(listed, extra)),
-        // The graph alone would drop co-authors a previous save already
-        // found. Keep those names, and let the fresh graph update counts.
-        Err(_) => Ok(match contributors_cached() {
-            Some(cached) => merge_commit_authors(listed, cached),
-            None => listed,
-        }),
+    // The graph alone would drop co-authors a previous save already found.
+    // Those names stay, also when the commits can't be read, and the fresh
+    // graph updates the counts.
+    let recent = fetch_commit_authors(&commits_since(known.as_ref().map(|k| k.saved_at), now_secs())).unwrap_or_default();
+    Ok(merge_commit_authors(listed, still_known(known.map(|k| k.items).unwrap_or_default(), recent)))
+}
+
+/// The people known from before and those on `recent` commits: each once,
+/// with the higher count (the two overlap, so they aren't added up).
+fn still_known(known: Vec<Contributor>, recent: Vec<Contributor>) -> Vec<Contributor> {
+    let mut by_login: std::collections::BTreeMap<String, Contributor> = known.into_iter().map(|c| (c.login.to_ascii_lowercase(), c)).collect();
+    for person in recent {
+        by_login.entry(person.login.to_ascii_lowercase()).and_modify(|have| have.contributions = have.contributions.max(person.contributions)).or_insert(person);
     }
+    by_login.into_values().collect()
 }
 
 fn get_contributors_page(url: &str) -> Result<Vec<u8>, String> {
@@ -627,15 +645,11 @@ fn noreply_login(rest: &str) -> Option<String> {
     .then(|| login.to_string())
 }
 
-/// UTC timestamp GitHub's `since` filter accepts.
-fn contributor_since() -> String {
-    let since = SystemTime::now()
-        .checked_sub(CONTRIBUTOR_LOOKBACK)
-        .unwrap_or(UNIX_EPOCH);
-    let secs = since
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+/// Since when commits are read (the UTC timestamp GitHub's `since` filter
+/// accepts): the answer `saved_at` and its overlap, at most the lookback.
+fn commits_since(saved_at: Option<u64>, now: u64) -> String {
+    let month = now.saturating_sub(CONTRIBUTOR_LOOKBACK.as_secs());
+    let secs = saved_at.map_or(month, |at| at.min(now).saturating_sub(CONTRIBUTOR_OVERLAP.as_secs()).max(month));
     chrono::DateTime::from_timestamp(secs as i64, 0)
         .unwrap_or(chrono::DateTime::UNIX_EPOCH)
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -648,11 +662,10 @@ fn commit_page_url(page: u32, since: &str) -> String {
     )
 }
 
-fn fetch_commit_authors() -> Result<Vec<Contributor>, String> {
+fn fetch_commit_authors(since: &str) -> Result<Vec<Contributor>, String> {
     let mut all = Vec::new();
-    let since = contributor_since();
     for page in 1..=MAX_COMMIT_PAGES {
-        let url = commit_page_url(page, &since);
+        let url = commit_page_url(page, since);
         let bytes = get(&url, MAX_JSON_BYTES, "application/vnd.github+json")?;
         let parsed = parse_commit_authors(&bytes)?;
         all.extend(parsed);
@@ -864,8 +877,11 @@ fn read_fresh_for<T: for<'de> Deserialize<'de>>(path: &Path, ttl: Duration) -> O
 }
 
 fn read_any<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
-    let cached: Cached<T> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    Some(cached.items)
+    read_saved(path).map(|cached: Cached<T>| cached.items)
+}
+
+fn read_saved<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<Cached<T>> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 fn write_cache<T: Serialize>(path: &Path, items: &T) {
@@ -993,6 +1009,22 @@ mod tests {
     }
 
     #[test]
+    fn a_later_read_only_asks_for_the_commits_since() {
+        let now = 1_800_000_000;
+        let day = SECONDS_PER_DAY;
+        let at = |secs: u64| chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        assert_eq!(commits_since(None, now), at(now - 30 * day), "nothing saved: the whole month");
+        assert_eq!(commits_since(Some(now - day), now), at(now - 8 * day));
+        assert_eq!(commits_since(Some(now - 90 * day), now), at(now - 30 * day), "never further back");
+        assert_eq!(commits_since(Some(now + day), now), at(now - 7 * day), "a clock set back");
+        // People stay once found, and an overlap isn't counted twice.
+        let person = |login: &str, n| Contributor { login: login.into(), contributions: n, avatar_url: String::new(), html_url: String::new(), kind: "User".into() };
+        let known = still_known(vec![person("Sam", 9), person("kai", 2)], vec![person("sam", 3), person("kai", 4), person("noor", 1)]);
+        let counts: Vec<_> = known.iter().map(|c| (c.login.as_str(), c.contributions)).collect();
+        assert_eq!(counts, [("kai", 4), ("noor", 1), ("Sam", 9)]);
+    }
+
+    #[test]
     fn commit_authors_fill_people_the_contributor_list_missed() {
         let listed = vec![Contributor {
             login: "ada".into(),
@@ -1070,7 +1102,7 @@ mod tests {
         let url = commit_page_url(2, "2026-11-23T12:00:00Z");
         assert!(url.contains("page=2"));
         assert!(url.contains("since=2026-11-23T12:00:00Z"));
-        assert!(contributor_since().ends_with('Z'));
+        assert!(commits_since(None, now_secs()).ends_with('Z'));
     }
 
     #[test]

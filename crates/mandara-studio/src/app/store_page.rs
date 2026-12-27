@@ -1967,7 +1967,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_8_PX))
-                    .child(pill("store-updates-check", Some("refresh"), if checking { t("Checking…") } else { t("Check now") }, Tone::Glass, ButtonSize::Small, p).when(!checking, |el| el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.updates_check(true, cx)))))
+                    .child(pill("store-updates-check", Some("refresh"), if checking { t("Checking…") } else { t("Check now") }, Tone::Glass, ButtonSize::Small, p).when(!checking, |el| el.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.updates_check(cx)))))
                     .when(pending.len() > 1 && !busy, |el| el.child(pill("store-updates-all", Some("download"), t("Update all"), Tone::Primary, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.plugin_update_all(cx))))),
             )
             .child(rim_overlay(CARD_RADIUS_PX, p));

@@ -884,10 +884,12 @@ method:
 - **Download full update** skips the patch.
 - **What's in it:** when a release is available, the card lists its notes
   (new, improved, fixed) before you install it.
-- **Check now** asks GitHub right away. Automatic checks (**Check for
-  updates automatically**, every **6 h** by default) reuse the last answer
-  in between and announce each new version once with a notification (quiet
-  modes apply).
+- **Check now** asks GitHub right away. Opening About, Plugins or any other
+  page never does: it shows the last answer and says when that was. The shell
+  checks quietly in the background (**Check for updates automatically**, every
+  **12 h** by default) and announces each new version once with a notification
+  (quiet modes apply). When GitHub can't be reached, it waits longer before
+  each new try.
 - Installed with a package manager? The card says so ("Installed with
   pacman — update through your package manager") and never touches the
   file.

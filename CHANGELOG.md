@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-A tidier website, with a film you can move through.
+Mandara asks GitHub far less often, and the website is tidier, with a film you
+can move through.
 
 ### Improved
 
@@ -15,6 +16,12 @@ A tidier website, with a film you can move through.
   the page, and the bar scrolls away instead of staying over what you read.
   Sections lie on sheets that open as you reach them, and the film has a seek
   bar with its time, for the mouse, touch and the keyboard.
+- **Opening a page never checks for updates.** About and Plugins now show the
+  last answer and how old it is, and only **Check now** asks GitHub. The quiet
+  check in the background runs every 12 hours instead of 6, and waits longer
+  after a failed try. The contributors on About are read once a day, and the
+  plugin store keeps its list for six hours, so a slow connection or GitHub's
+  hourly limit gets in your way less often.
 
 ## 0.66.5 — 2026-12-27
 
