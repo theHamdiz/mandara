@@ -4995,7 +4995,9 @@ impl Window {
         result
     }
 
-    pub(crate) fn with_element_opacity<R>(
+    /// Paints or prepaints `f` with its opacity multiplied by `opacity`.
+    /// Mandara patch 35: public, so an element can fade one picture it paints.
+    pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
         f: impl FnOnce(&mut Self) -> R,
