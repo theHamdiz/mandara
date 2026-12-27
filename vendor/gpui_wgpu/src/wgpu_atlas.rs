@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result};
 use etagere::{AtlasAllocator, size2};
 use gpui::{
-    AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
+    AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
     AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 use parking_lot::Mutex;
@@ -37,7 +37,9 @@ fn is_dedicated_size(size: Size<DevicePixels>) -> bool {
     size.width.0 > DEDICATED_TEXTURE_THRESHOLD || size.height.0 > DEDICATED_TEXTURE_THRESHOLD
 }
 
-pub struct WgpuAtlas(Mutex<AtlasState<WgpuAtlasTextures>>);
+/// The textures, and whether glyph tiles went: read every frame, so without
+/// taking the lock.
+pub struct WgpuAtlas(Mutex<AtlasState<WgpuAtlasTextures>>, AtlasInvalidationFlag);
 
 struct WgpuAtlasTextures {
     device: Arc<wgpu::Device>,
@@ -68,7 +70,7 @@ impl WgpuAtlas {
         color_texture_format: wgpu::TextureFormat,
     ) -> Self {
         let max_texture_size = device.limits().max_texture_dimension_2d;
-        WgpuAtlas(Mutex::new(AtlasState::new(WgpuAtlasTextures {
+        let state = AtlasState::new(WgpuAtlasTextures {
             device,
             queue,
             max_texture_size,
@@ -76,7 +78,9 @@ impl WgpuAtlas {
             storage: WgpuAtlasStorage::default(),
             next_texture_generation: 0,
             reclaim_pending: false,
-        })))
+        });
+        let glyphs_invalidated = state.glyphs_invalidated_flag();
+        WgpuAtlas(Mutex::new(state), glyphs_invalidated)
     }
 
     pub fn from_context(context: &WgpuContext) -> Self {
@@ -176,6 +180,10 @@ impl PlatformAtlas for WgpuAtlas {
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
         self.0.lock().texture_bytes(texture_id)
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.1.take()
     }
 }
 
