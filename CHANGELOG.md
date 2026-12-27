@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.66.2 — 2026-12-27
+
 Locking the screen again while it unlocks is more dependable, and installing a
 plugin that reuses another one's id is safer.
 
