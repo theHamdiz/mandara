@@ -9,7 +9,7 @@
 //!
 //! * **One decoder per clip.** A [`FrameStream`] thread per playing clip
 //!   (shared by every output showing it) decodes YUV pictures into a
-//!   two-picture queue. Each output converts the shared picture *directly*
+//!   short queue. Each output converts the shared picture *directly*
 //!   into its own `wl_shm` buffer ([`Host::paint_pixels`], buffers reused,
 //!   so nothing is allocated per frame), at the clip's resolution for the
 //!   visible crop; the compositor scales it to the output with
@@ -71,9 +71,14 @@ fn threads_for_pixels(pixels: Option<u64>) -> usize {
         DECODER_THREADS
     }
 }
-/// Pictures pulled ahead of presentation (the queue plus the one being
-/// looked at): enough to drop a frame when the cap is below the clip rate.
-const LOOKAHEAD: usize = mandara_media::player::STREAM_QUEUE + 1;
+/// Pictures pulled ahead of presentation: enough to drop a frame when the
+/// cap is below the clip rate. With the one queued and the one the decoder
+/// holds that is well over 100 ms of a usual clip; a [`FAST_CLIP`] needs
+/// more of them for the same time.
+const LOOKAHEAD: usize = 2;
+const FAST_LOOKAHEAD: usize = 4;
+/// Frames per second above which a clip is fast.
+const FAST_CLIP: f32 = 40.0;
 /// A stopped clip keeps its decoder this long (resuming continues
 /// seamlessly), then drops it to free its memory.
 pub const PARK_RELEASE: Duration = Duration::from_secs(60);
@@ -398,6 +403,8 @@ struct Clip {
     stream: Option<FrameStream>,
     /// Decoded, not yet presented (oldest first).
     queue: VecDeque<StreamFrame>,
+    /// How many of them ([`LOOKAHEAD`]).
+    ahead: usize,
     /// The frame on screen, kept for outputs that catch up.
     current: Option<StreamFrame>,
     /// Bumped per presented frame.
@@ -445,7 +452,8 @@ impl Clip {
     fn new() -> Self {
         Self {
             stream: None,
-            queue: VecDeque::with_capacity(LOOKAHEAD),
+            queue: VecDeque::with_capacity(FAST_LOOKAHEAD),
+            ahead: LOOKAHEAD,
             current: None,
             serial: 0,
             clock: Clock::default(),
@@ -544,7 +552,7 @@ impl Videos {
                 clip.copy_failed = false;
             }
             if clip.stream.is_none() {
-                let w = waker.clone();
+                let (w, done) = (waker.clone(), DecoderDone);
                 let threads = decoder_threads(path);
                 let settings = video.clone();
                 let copy_failed = clip.copy_failed;
@@ -584,7 +592,10 @@ impl Videos {
                             (play, ffmpeg, vaapi)
                         })),
                     },
-                    move || w.wake(),
+                    move || {
+                        let _until_it_ends = &done;
+                        w.wake();
+                    },
                 ));
             }
             // Outputs that missed the frame on screen catch up first.
@@ -645,7 +656,12 @@ impl Videos {
                                 clip.wake = Some(now);
                             }
                         }
-                        Some(StreamEvent::Info(_)) | None => {}
+                        Some(StreamEvent::Info(info)) => {
+                            clip.ahead = lookahead(info.fps);
+                            // The request to be woken is spent.
+                            clip.wake = Some(now);
+                        }
+                        None => {}
                     }
                 }
                 Plan::Wait(at) => clip.wake = Some(at),
@@ -712,19 +728,34 @@ fn note_stream_error(clip: &mut Clip, source: &Path, error: String) -> bool {
     true
 }
 
+/// Pictures to keep ahead of a clip of `fps`.
+fn lookahead(fps: f32) -> usize {
+    if fps > FAST_CLIP { FAST_LOOKAHEAD } else { LOOKAHEAD }
+}
+
+/// Goes with a clip's decode thread, whose pictures (12 MiB each at 4K)
+/// are free by then: their memory goes back to the system.
+struct DecoderDone;
+
+impl Drop for DecoderDone {
+    fn drop(&mut self) {
+        mandara_services::memory::request_trim();
+    }
+}
+
 /// Moves decoded pictures into the clip's lookahead; `false` when the
 /// stream failed (the poster stays).
 fn pull(clip: &mut Clip, source: &Path) -> bool {
     let Some(stream) = clip.stream.as_ref() else {
         return false;
     };
-    while clip.queue.len() < LOOKAHEAD {
+    while clip.queue.len() < clip.ahead {
         match stream.try_recv() {
             Some(StreamEvent::Frame(f)) => {
                 clip.failures = 0;
                 clip.queue.push_back(f);
             }
-            Some(StreamEvent::Info(_)) => {}
+            Some(StreamEvent::Info(info)) => clip.ahead = lookahead(info.fps),
             Some(StreamEvent::Error(e)) => {
                 note_stream_error(clip, source, e);
                 return false;

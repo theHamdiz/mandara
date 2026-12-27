@@ -409,6 +409,63 @@ fn frame_stream_loops_seamlessly_with_wrapping_timestamps() {
     );
 }
 
+/// A consumer that looks only when it is woken, and first asked before
+/// anything was there, gets the clip's details and then its pictures. The
+/// first picture must not wait behind details nobody was woken for.
+fn frames_reach_a_sleeping_consumer(ffmpeg: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = clip(dir.path(), "wall.webm", true, 6);
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let (asked, begin) = std::sync::mpsc::channel::<()>();
+    let begin = std::sync::Mutex::new(begin);
+    let s = FrameStream::spawn(
+        StreamOptions {
+            path,
+            threads: 2,
+            frame_delay: 1,
+            lite: false,
+            queue: mandara_media::player::STREAM_QUEUE,
+            ffmpeg,
+            vaapi: false,
+            choose: Some(std::sync::Arc::new(move |path, _, _| {
+                let _ = begin.lock().unwrap().recv();
+                (path.to_path_buf(), ffmpeg, false)
+            })),
+        },
+        move || {
+            let _ = woken.send(());
+        },
+    );
+    assert!(s.wake_on_next().is_none(), "nothing is there yet");
+    asked.send(()).unwrap();
+    let (mut details, mut frames) = (0, 0);
+    while frames < 12 {
+        wakes
+            .recv_timeout(Duration::from_secs(20))
+            .expect("woken for what is there");
+        while let Some(event) = s.wake_on_next() {
+            match event {
+                StreamEvent::Info(_) => details += 1,
+                StreamEvent::Frame(_) => frames += 1,
+                StreamEvent::Error(e) => panic!("{e}"),
+            }
+        }
+    }
+    assert_eq!(details, 1);
+}
+
+#[test]
+fn a_sleeping_consumer_is_woken_for_the_first_frame() {
+    frames_reach_a_sleeping_consumer(false);
+}
+
+#[test]
+fn a_sleeping_consumer_is_woken_for_ffmpegs_first_frame() {
+    if std::process::Command::new("ffmpeg").arg("-version").output().is_ok() {
+        frames_reach_a_sleeping_consumer(true);
+    }
+}
+
 /// ffmpeg children of this test process, by PID.
 fn ffmpeg_children() -> Vec<u32> {
     let me = std::process::id();

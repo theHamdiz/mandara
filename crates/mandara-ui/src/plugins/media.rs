@@ -445,8 +445,16 @@ struct ArtImages {
 fn decode_art(path: &Path, cover_px: u32, blur: bool) -> ArtImages {
     let cover_header = (cover_px > 0).then(PreparedImage::new);
     let backdrop_header = blur.then(PreparedImage::new);
-    let Ok(decoded) = mandara_theme::material::open_image(path) else {
-        return ArtImages::default();
+    // A large JPEG cover is decoded at the smallest scale that still has
+    // the pixels for both.
+    let _room = mandara_media::picture::Room::for_picture(path);
+    let edge = cover_px.max(BACKDROP_PX);
+    let decoded = match mandara_media::picture::reduced(path, |(w, h)| w.min(h) >= edge) {
+        Ok(Some(small)) => small,
+        _ => match mandara_theme::material::open_image(path) {
+            Ok(whole) => whole,
+            Err(_) => return ArtImages::default(),
+        },
     };
     let cover = (cover_px > 0).then(|| {
         decoded

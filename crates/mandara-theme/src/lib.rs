@@ -13,7 +13,7 @@
 pub mod color;
 pub mod desktop_colors;
 pub mod engine;
-pub mod file;
+pub use mandara_media::file;
 pub mod material;
 pub mod catalog;
 pub mod palette;

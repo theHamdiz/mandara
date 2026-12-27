@@ -80,45 +80,128 @@ pub fn triangle_gray(img: &GrayImage, w: u32, h: u32) -> GrayImage {
 /// [`triangle`] for `N`-channel 8-bit pixels in `src` (`stride` pixels per
 /// row).
 fn resize_px<const N: usize, P: Pixel<Subpixel = u8>>(src: &[u8], stride: u32, (x0, y0, cw, ch): (u32, u32, u32, u32), w: u32, h: u32) -> ImageBuffer<P, Vec<u8>> {
-    let (stride, x0, y0) = (stride as usize, x0 as usize, y0 as usize);
-    if (w, h) == (cw, ch) {
-        // Same size: a copy of the region, as `image` makes it.
-        let line = cw as usize * N;
-        let out: Vec<u8> = (0..ch as usize).flat_map(|y| &src[((y0 + y) * stride + x0) * N..][..line]).copied().collect();
-        return ImageBuffer::from_raw(w, h, out).unwrap_or_else(|| ImageBuffer::new(w, h));
+    let (stride, line) = (stride as usize * N, cw as usize * N);
+    let mut y = y0 as usize;
+    let mut out = Vec::with_capacity(w as usize * h as usize * N);
+    let filled = triangle_rows::<N, std::convert::Infallible>(
+        (cw, ch),
+        (w, h),
+        |row| {
+            row.copy_from_slice(&src[y * stride + x0 as usize * N..][..line]);
+            y += 1;
+            Ok(())
+        },
+        |_, row| out.extend_from_slice(row),
+    );
+    match filled {
+        Ok(()) => ImageBuffer::from_raw(w, h, out).unwrap_or_else(|| ImageBuffer::new(w, h)),
+        Err(never) => match never {},
     }
-    let cw = cw as usize;
-    let rows = taps(ch, h);
-    let cols = taps(cw as u32, w);
-    let mut out = vec![0u8; w as usize * h as usize * N];
-    // One vertically filtered row of the region.
-    let mut row = vec![0f32; cw * N];
-    for (oy, t) in rows.iter().enumerate() {
-        for (x, acc) in row.as_chunks_mut::<N>().0.iter_mut().enumerate() {
-            let mut sum = [0f32; N];
-            for (i, w) in t.weights.iter().enumerate() {
-                let at = ((y0 + t.first + i) * stride + x0 + x) * N;
-                for c in 0..N {
-                    sum[c] += f32::from(src[at + c]) * w;
-                }
-            }
-            *acc = sum;
+}
+
+/// The triangle filter over a picture that arrives a row at a time: `next`
+/// fills the next source row (`cw × N` bytes, `ch` of them at most) and
+/// `emit` takes each finished row (`w × N` bytes) with its number. Only the
+/// source rows one output row needs are held. The pixels are those of
+/// [`triangle`].
+pub fn triangle_rows<const N: usize, E>((cw, ch): (u32, u32), (w, h): (u32, u32), mut next: impl FnMut(&mut [u8]) -> Result<(), E>, mut emit: impl FnMut(u32, &[u8])) -> Result<(), E> {
+    let line = cw as usize * N;
+    if (w, h) == (cw, ch) {
+        // Same size: the row itself, as `image` copies it.
+        let mut row = vec![0u8; line];
+        for y in 0..h {
+            next(&mut row)?;
+            emit(y, &row);
         }
-        let line = &mut out[oy * w as usize * N..(oy + 1) * w as usize * N];
-        for (px, t) in line.as_chunks_mut::<N>().0.iter_mut().zip(&cols) {
+        return Ok(());
+    }
+    let rows = taps(ch, h);
+    let cols = taps(cw, w);
+    // The last `held` source rows; source row `y` sits at `y % held`.
+    let held = rows.iter().map(|t| t.weights.len()).max().unwrap_or(1).max(1);
+    let mut window = vec![0u8; held * line];
+    let mut read = 0;
+    // One vertically filtered row, then one finished row.
+    let mut row = vec![0f32; line];
+    let mut done = vec![0u8; w as usize * N];
+    for (oy, t) in rows.iter().enumerate() {
+        while read < t.first + t.weights.len() {
+            next(&mut window[read % held * line..][..line])?;
+            read += 1;
+        }
+        row.fill(0.0);
+        for (i, w) in t.weights.iter().enumerate() {
+            let src = &window[(t.first + i) % held * line..][..line];
+            for (acc, s) in row.iter_mut().zip(src) {
+                *acc += f32::from(*s) * w;
+            }
+        }
+        for (px, t) in done.as_chunks_mut::<N>().0.iter_mut().zip(&cols) {
             let mut sum = [0f32; N];
-            for (j, w) in t.weights.iter().enumerate() {
-                let at = (t.first + j) * N;
+            for (s, w) in row[t.first * N..].as_chunks::<N>().0.iter().zip(&t.weights) {
                 for c in 0..N {
-                    sum[c] += row[at + c] * w;
+                    sum[c] += s[c] * w;
                 }
             }
             for c in 0..N {
                 px[c] = sum[c].clamp(0.0, f32::from(u8::MAX)).round() as u8;
             }
         }
+        emit(oy as u32, &done);
     }
-    ImageBuffer::from_raw(w, h, out).unwrap_or_else(|| ImageBuffer::new(w, h))
+    Ok(())
+}
+
+/// Whether [`box_rows`] can shrink `cw × ch` to `w × h`: every output pixel
+/// must cover at least one whole source pixel.
+pub fn box_fits((cw, ch): (u32, u32), (w, h): (u32, u32)) -> bool {
+    w > 0 && h > 0 && cw >= w && ch >= h
+}
+
+/// The box average of `image::imageops::thumbnail` over a picture that
+/// arrives a row at a time (see [`triangle_rows`] for `next` and `emit`):
+/// the same pixels with one row of sums held. Only where [`box_fits`].
+pub fn box_rows<const N: usize, E>((cw, ch): (u32, u32), (w, h): (u32, u32), mut next: impl FnMut(&mut [u8]) -> Result<(), E>, mut emit: impl FnMut(u32, &[u8])) -> Result<(), E> {
+    // The source samples `[from, to)` of output sample `o`, as `thumbnail`
+    // computes them.
+    let span = |o: u32, len: u32, ratio: f32| {
+        let start = o as f32 * ratio;
+        let from = (start.ceil() as u32).min(len - 1);
+        (from, ((start + ratio).ceil() as u32).clamp(from, len))
+    };
+    let (rx, ry) = (cw as f32 / w as f32, ch as f32 / h as f32);
+    let cols: Vec<(u32, u32)> = (0..w).map(|x| span(x, cw, rx)).collect();
+    let mut src = vec![0u8; cw as usize * N];
+    let mut sums = vec![[0u32; N]; w as usize];
+    let mut done = vec![0u8; w as usize * N];
+    // Source rows read so far; `src` holds the last one.
+    let mut read = 0;
+    for oy in 0..h {
+        let (top, bottom) = span(oy, ch, ry);
+        sums.fill([0; N]);
+        for y in top..bottom {
+            while read <= y {
+                next(&mut src)?;
+                read += 1;
+            }
+            let px = src.as_chunks::<N>().0;
+            for (sum, &(from, to)) in sums.iter_mut().zip(&cols) {
+                for p in &px[from as usize..to as usize] {
+                    for c in 0..N {
+                        sum[c] += u32::from(p[c]);
+                    }
+                }
+            }
+        }
+        for ((px, sum), &(from, to)) in done.as_chunks_mut::<N>().0.iter_mut().zip(&sums).zip(&cols) {
+            let n = ((to - from) * (bottom - top)).max(1);
+            for c in 0..N {
+                px[c] = ((sum[c] + n / 2) / n).min(u32::from(u8::MAX)) as u8;
+            }
+        }
+        emit(oy, &done);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -185,6 +268,34 @@ mod tests {
                 assert!(ours.as_bytes() == theirs.as_bytes(), "{sw}x{sh} {region:?} -> {w}x{h} alpha {alpha}: pixels differ");
             }
         }
+    }
+
+    #[test]
+    fn the_box_average_matches_images_thumbnail_exactly() {
+        for (seed, ((sw, sh), (w, h))) in [((384, 216), (192, 108)), ((397, 211), (160, 100)), ((97, 61), (71, 40)), ((50, 40), (50, 40)), ((301, 7), (4, 5)), ((640, 480), (1, 1))].into_iter().enumerate() {
+            assert!(box_fits((sw, sh), (w, h)));
+            for alpha in [false, true] {
+                let img = picture(sw, sh, alpha, seed as u32 + 30);
+                let mut ours = Vec::new();
+                let mut y = 0;
+                let n = usize::from(img.color().channel_count());
+                let line = sw as usize * n;
+                let bytes = img.as_bytes();
+                let next = |row: &mut [u8]| {
+                    row.copy_from_slice(&bytes[y * line..][..line]);
+                    y += 1;
+                    Ok::<(), ()>(())
+                };
+                let emit = |_, row: &[u8]| ours.extend_from_slice(row);
+                if alpha { box_rows::<4, ()>((sw, sh), (w, h), next, emit) } else { box_rows::<3, ()>((sw, sh), (w, h), next, emit) }.unwrap();
+                let theirs = match &img {
+                    DynamicImage::ImageRgba8(b) => image::imageops::thumbnail(b, w, h).into_raw(),
+                    other => image::imageops::thumbnail(&other.to_rgb8(), w, h).into_raw(),
+                };
+                assert!(ours == theirs, "{sw}x{sh} -> {w}x{h} alpha {alpha}: pixels differ");
+            }
+        }
+        assert!(!box_fits((50, 40), (51, 40)));
     }
 
     #[test]

@@ -4,10 +4,12 @@
 //!
 //! Both files are compiled in and parsed once, on first use.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
+use serde_json::value::RawValue;
 
 const QURAN_JSON: &str = include_str!("../../data/jannah/quran.json");
 const HADITH_JSON: &str = include_str!("../../data/jannah/hadith.json");
@@ -135,7 +137,7 @@ impl Verse {
 
 /// `hadith.json`.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
 pub struct HadithFile {
     pub source: HadithSource,
     /// Sorted by collection, then number, then the sunnah.com letter.
@@ -188,7 +190,7 @@ impl Collection {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
 pub struct Hadith {
     /// `bukhari-3245`, `muslim-2699a`: the collection and the sunnah.com
     /// reference (the standard number plus sunnah.com's narration letter).
@@ -209,28 +211,47 @@ pub struct Hadith {
     pub themes: Vec<Theme>,
 }
 
+/// A text left where the bundled file has it (its JSON string), read when
+/// it is shown: one language's cards need few of the thousands there are.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(transparent)]
+pub struct Bundled(#[serde(borrow)] &'static RawValue);
+
+impl Bundled {
+    /// The text (empty if the file held something else there).
+    pub fn read(self) -> Cow<'static, str> {
+        let json = self.0.get();
+        // Without an escape, the words between the quotes are the text.
+        match json.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            Some(plain) if !plain.contains('\\') => Cow::Borrowed(plain),
+            _ => Cow::Owned(serde_json::from_str(json).unwrap_or_default()),
+        }
+    }
+}
+
 /// Translations by interface language code.
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "'de: 'static"))]
 pub struct HadithText {
-    pub en: Option<String>,
-    pub id: Option<String>,
-    pub tr: Option<String>,
-    pub ru: Option<String>,
-    pub fr: Option<String>,
+    pub en: Option<Bundled>,
+    pub id: Option<Bundled>,
+    pub tr: Option<Bundled>,
+    pub ru: Option<Bundled>,
+    pub fr: Option<Bundled>,
 }
 
 impl HadithText {
     /// The translation for a language code (`en`, `id`, `tr`, `ru`, `fr`).
-    pub fn get(&self, lang: &str) -> Option<&str> {
+    pub fn get(&self, lang: &str) -> Option<Cow<'static, str>> {
         match lang {
-            "en" => self.en.as_deref(),
-            "id" => self.id.as_deref(),
-            "tr" => self.tr.as_deref(),
-            "ru" => self.ru.as_deref(),
-            "fr" => self.fr.as_deref(),
+            "en" => self.en,
+            "id" => self.id,
+            "tr" => self.tr,
+            "ru" => self.ru,
+            "fr" => self.fr,
             _ => None,
         }
+        .map(Bundled::read)
     }
 }
 
@@ -474,7 +495,7 @@ mod tests {
             assert!(h.book > 0, "{} has no book", h.id);
             assert!(!h.arabic.trim().is_empty(), "{} has no Arabic", h.id);
             assert!(!h.themes.is_empty(), "{} has no theme", h.id);
-            let en = h.text.en.as_deref().unwrap_or_default();
+            let en = h.text.get("en").unwrap_or_default();
             assert!(!en.trim().is_empty(), "{} has no English", h.id);
             for lang in ["en", "id", "tr", "ru", "fr"] {
                 if let Some(t) = h.text.get(lang) {

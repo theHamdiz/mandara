@@ -50,6 +50,15 @@ mod tests {
         // SAFETY: a plain mkfifo(3) on a NUL-terminated path.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
         assert!(read_regular(&pipe, 4).is_err());
-        assert!(crate::material::open_image(&pipe).is_err());
+        // Nor does any way of reading a picture.
+        use crate::picture;
+        assert!(picture::open_image(&pipe).is_err());
+        assert!(picture::open_shared(&pipe).is_err());
+        assert!(picture::dimensions(&pipe).is_err());
+        assert!(picture::thumbnail(&pipe, 8).is_err());
+        assert!(picture::small(&pipe, 8).is_err());
+        assert!(picture::Rows::open(&pipe, false).is_err());
+        assert!(picture::Rows::streamed(&pipe, false).is_err());
+        assert!(picture::reduced(&pipe, |_| true).is_err());
     }
 }

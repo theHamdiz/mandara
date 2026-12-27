@@ -1,7 +1,8 @@
 //! Clipboard history, natively over Wayland: an ext-data-control or wlr-data-control
 //! watcher reads every new selection in-process, entries (text and images)
 //! persist under `~/.cache/mandara/clipboard/`, restores are served with
-//! `wl-clipboard-rs`, and auto-paste types Ctrl+V through a
+//! `wl-clipboard-rs` (pictures and long texts from their files, [`serve`]),
+//! and auto-paste types Ctrl+V through a
 //! `zwp_virtual_keyboard_v1`. Entries flagged as secrets by password
 //! managers are never recorded.
 //!
@@ -16,9 +17,11 @@
 //! (saved next to the history in `collections.json`); collected entries
 //! survive clears like pinned ones.
 
+pub mod blob;
 mod color;
 pub mod kind;
 mod lang;
+mod serve;
 mod watch;
 
 pub use kind::{ClipClass, Kind};
@@ -73,6 +76,7 @@ const EVENT_QUEUE: usize = 16;
 pub const THUMB_MAX_PX: u32 = 256;
 const IMAGE_MAX_DIM: u32 = 16_000;
 const IMAGE_MAX_ALLOC: u64 = 256 * 1024 * 1024;
+const RGB_BYTES: u64 = 3;
 const THUMB_JPEG_QUALITY: u8 = 85;
 /// Texts up to this byte length stay inline; longer copies are backed by `texts/`.
 const INLINE_TEXT_BYTES: usize = 2048;
@@ -609,20 +613,32 @@ fn thumb_file_names(image_path: &Path) -> Option<(String, String)> {
 /// Ensures a pre-scaled (`<= THUMB_MAX_PX`) thumbnail exists on disk for
 /// `image_path` and returns its path, keeping giant images out of memory.
 pub fn ensure_disk_thumb(image_path: &Path) -> Option<PathBuf> {
-    ensure_disk_thumb_in(&store_dir().join("thumbs"), image_path, None)
+    ensure_disk_thumb_in(&store_dir().join("thumbs"), image_path)
 }
 
-fn decode_bounded_reader<R: std::io::BufRead + std::io::Seek>(reader: image::ImageReader<R>) -> Option<image::DynamicImage> {
-    let mut reader = reader.with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(IMAGE_MAX_DIM);
-    limits.max_image_height = Some(IMAGE_MAX_DIM);
-    limits.max_alloc = Some(IMAGE_MAX_ALLOC);
-    reader.limits(limits);
-    reader.decode().ok()
+/// `path` scaled to fit [`THUMB_MAX_PX`] (small pictures grow to it). A
+/// larger one shrinks while it is read, never whole in memory where its
+/// format allows.
+fn thumb_of(path: &Path) -> Option<image::DynamicImage> {
+    use mandara_media::picture;
+    let (w, h) = picture::dimensions(path).ok()?;
+    if w.max(h) > IMAGE_MAX_DIM || u64::from(w) * u64::from(h) * RGB_BYTES > IMAGE_MAX_ALLOC {
+        return None;
+    }
+    // What can't shrink as it is read must fit whole, at its own depth.
+    if picture::whole_bytes(path).ok()?.is_some_and(|whole| whole > IMAGE_MAX_ALLOC) {
+        return None;
+    }
+    let _room = picture::Room::for_picture(path);
+    if w.max(h) <= THUMB_MAX_PX {
+        return Some(picture::open_image(path).ok()?.resize(THUMB_MAX_PX, THUMB_MAX_PX, image::imageops::FilterType::Triangle));
+    }
+    let scale = f64::from(THUMB_MAX_PX) / f64::from(w.max(h));
+    let side = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+    picture::shrunk(path, |size| ((0, 0, size.0, size.1), (side(w), side(h)))).ok()
 }
 
-fn ensure_disk_thumb_in(thumbs_dir: &Path, image_path: &Path, preloaded: Option<&[u8]>) -> Option<PathBuf> {
+fn ensure_disk_thumb_in(thumbs_dir: &Path, image_path: &Path) -> Option<PathBuf> {
     use image::ImageEncoder as _;
     let (jpg_name, png_name) = thumb_file_names(image_path)?;
     for existing in [&jpg_name, &png_name] {
@@ -631,12 +647,7 @@ fn ensure_disk_thumb_in(thumbs_dir: &Path, image_path: &Path, preloaded: Option<
             return Some(p);
         }
     }
-    let pic = match preloaded {
-        Some(bytes) => decode_bounded_reader(image::ImageReader::new(std::io::Cursor::new(bytes)))?,
-        None => decode_bounded_reader(image::ImageReader::open(image_path).ok()?)?,
-    };
-    let scaled = pic.resize(THUMB_MAX_PX, THUMB_MAX_PX, image::imageops::FilterType::Triangle).into_rgba8();
-    drop(pic);
+    let scaled = thumb_of(image_path)?.into_rgba8();
     let has_alpha = scaled.pixels().any(|p| p[3] < 255);
     let name = if has_alpha { &png_name } else { &jpg_name };
     let mut encoded = Vec::new();
@@ -833,10 +844,19 @@ fn capture(types: &[&str], policy: &ClipboardPolicy, app_id: &str, read: impl Fn
 
 #[cfg(test)]
 fn capture_in(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
-    capture_with_pin(dir, types, policy, app_id, None, read)
+    capture_bytes(dir, types, policy, app_id, None, read)
 }
 
-fn capture_with_pin(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, pin: Option<&mut BlobPin>, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
+/// [`capture_with_pin`] with a picture's bytes at hand.
+#[cfg(test)]
+fn capture_bytes(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, pin: Option<&mut BlobPin>, read: impl FnMut(&str) -> Option<Vec<u8>>) -> Option<ClipEntry> {
+    let read = std::cell::RefCell::new(read);
+    capture_with_pin(dir, types, policy, app_id, pin, |mime| (read.borrow_mut())(mime), |mime| (read.borrow_mut())(mime).map(|bytes| Arc::new(blob::Blob::of(&bytes).unwrap())))
+}
+
+/// The entry for a selection offered as `types`: `read` gets the bytes of
+/// one of them, `picture` a picture's file.
+fn capture_with_pin(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id: &str, pin: Option<&mut BlobPin>, mut read: impl FnMut(&str) -> Option<Vec<u8>>, mut picture: impl FnMut(&str) -> Option<Arc<blob::Blob>>) -> Option<ClipEntry> {
     if !policy.enabled || policy.excludes(app_id) {
         return None;
     }
@@ -878,8 +898,8 @@ fn capture_with_pin(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id
         }
         None => {
             let mime = pick_mime(kind, types)?;
-            let bytes = read(mime)?;
             if kind == "text" {
+                let bytes = read(mime)?;
                 if bytes.is_empty() || bytes.len() > policy.max_text {
                     return None;
                 }
@@ -895,22 +915,24 @@ fn capture_with_pin(dir: &Path, types: &[&str], policy: &ClipboardPolicy, app_id
                 };
                 Some(entry(content, class, app_id))
             } else {
-                if bytes.is_empty() || bytes.len() > policy.max_image {
+                let blob = picture(mime)?;
+                if blob.is_empty() || blob.len() > policy.max_image as u64 {
                     return None;
                 }
                 let ext = mime.trim_start_matches("image/").split(';').next().unwrap_or("img");
                 let images_dir = dir.join("images");
-                let file_name = format!("{:016x}.{ext}", hash(&bytes));
+                let file_name = format!("{:016x}.{ext}", blob.hash().ok()?);
                 let path = images_dir.join(&file_name);
                 if let Some(pin) = pin {
                     pin.pin(&path);
                 }
-                let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == bytes.len() as u64);
+                let already_complete = path.is_file() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() == blob.len());
                 if !already_complete {
-                    crate::private_fs::write_atomic(&images_dir, &file_name, &bytes).ok()?;
+                    blob.keep(&images_dir, &file_name).ok()?;
                 }
-                let _ = ensure_disk_thumb_in(&dir.join("thumbs"), &path, Some(&bytes));
-                let class = kind::classify_image(&bytes, app_id);
+                drop(blob);
+                let _ = ensure_disk_thumb_in(&dir.join("thumbs"), &path);
+                let class = kind::classify_image_file(&path, app_id);
                 Some(entry(ClipContent::Image { path, mime: mime.to_string() }, class, app_id))
             }
         }
@@ -1129,7 +1151,7 @@ pub fn serve_all(sources: Vec<(Vec<u8>, Option<String>)>) -> Result<(), String> 
 }
 
 /// Asked right before the clipboard is taken: whether it still should be.
-type Wanted = Box<dyn FnOnce() -> bool + Send>;
+type Wanted = Box<dyn Fn() -> bool + Send>;
 
 /// [`serve_all`] unless it is no longer `wanted` once everything is ready
 /// to be offered. Returns whether it was.
@@ -1174,23 +1196,34 @@ fn serve_if(sources: Vec<(Vec<u8>, Option<String>)>, wanted: Wanted) -> Result<b
     rx.recv().map_err(|_| t("The clipboard thread failed").to_string())?
 }
 
-/// Offers `entry` again, unless it is no longer `wanted` when its content
-/// has been read.
+/// Takes the clipboard with a file's data, which stays on disk: `types` is
+/// what it is offered as.
+pub fn serve_blob(blob: impl Into<Arc<blob::Blob>>, types: Vec<String>) -> Result<(), String> {
+    serve::serve(blob.into(), types, Box::new(|| true)).map(drop)
+}
+
+/// The types a text is offered as.
+const TEXT_TYPES: [&str; 5] = ["text/plain;charset=utf-8", "text/plain", "STRING", "UTF8_STRING", "TEXT"];
+
+/// Offers `entry` again, unless it is no longer `wanted` when everything is
+/// ready to be offered.
 fn restore(entry: &ClipEntry, paste: bool, wanted: Wanted) -> Result<String, String> {
-    let sources = match &entry.content {
-        ClipContent::Text { text } => vec![(text.clone().into_bytes(), None)],
-        ClipContent::TextFile { path, .. } => vec![(std::fs::read(path).map_err(|e| e.to_string())?, None)],
-        ClipContent::Image { path, mime } => vec![(std::fs::read(path).map_err(|e| e.to_string())?, Some(mime.clone()))],
+    let stored = |path: &Path, types: Vec<String>, wanted| serve::serve(Arc::new(blob::Blob::stored(path).map_err(|e| e.to_string())?), types, wanted);
+    let offered = match &entry.content {
+        ClipContent::Text { text } => serve_if(vec![(text.clone().into_bytes(), None)], wanted)?,
+        ClipContent::TextFile { path, .. } => stored(path, TEXT_TYPES.map(str::to_string).to_vec(), wanted)?,
+        ClipContent::Image { path, mime } => stored(path, vec![mime.clone()], wanted)?,
         ClipContent::Files { uris } => {
             let paths = entry.file_paths().iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\n");
-            vec![
+            let sources = vec![
                 (uris.join("\r\n").into_bytes(), Some(URI_LIST.into())),
                 (format!("copy\n{}", uris.join("\n")).into_bytes(), Some(GNOME_FILES.into())),
                 (paths.into_bytes(), Some("text/plain;charset=utf-8".into())),
-            ]
+            ];
+            serve_if(sources, wanted)?
         }
     };
-    if !serve_if(sources, wanted)? {
+    if !offered {
         return Ok("replaced".into());
     }
     if paste {
@@ -2028,7 +2061,7 @@ mod tests {
         image::RgbaImage::from_pixel(640, 320, image::Rgba([20, 40, 60, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let entry = capture_in(dir.path(), &["image/png"], &ClipboardPolicy::default(), "", |_| Some(png.clone())).unwrap();
         let ClipContent::Image { path, .. } = &entry.content else { panic!("expected Image") };
-        let thumb = ensure_disk_thumb_in(&dir.path().join("thumbs"), path, None).unwrap();
+        let thumb = ensure_disk_thumb_in(&dir.path().join("thumbs"), path).unwrap();
         assert!(thumb.is_file());
         let dim = image::image_dimensions(&thumb).unwrap();
         assert_eq!(dim, (THUMB_MAX_PX, THUMB_MAX_PX / 2));
@@ -2085,13 +2118,13 @@ mod tests {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let mut pin = BlobPin::new(shared.clone());
         let big = "in-flight ".repeat(400);
-        let text_entry = capture_with_pin(dir.path(), &["text/plain"], &policy, "", Some(&mut pin), |_| Some(big.clone().into_bytes())).unwrap();
+        let text_entry = capture_bytes(dir.path(), &["text/plain"], &policy, "", Some(&mut pin), |_| Some(big.clone().into_bytes())).unwrap();
         pin.release_into_queue();
 
         let mut png = Vec::new();
         image::RgbaImage::from_pixel(320, 320, image::Rgba([10, 20, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let mut img_pin = BlobPin::new(shared.clone());
-        let img_entry = capture_with_pin(dir.path(), &["image/png"], &policy, "", Some(&mut img_pin), |_| Some(png.clone())).unwrap();
+        let img_entry = capture_bytes(dir.path(), &["image/png"], &policy, "", Some(&mut img_pin), |_| Some(png.clone())).unwrap();
         img_pin.release_into_queue();
 
         let pending = shared.lock().unwrap().pending_blobs.clone();
@@ -2099,7 +2132,7 @@ mod tests {
         sweep_store_with_pending(dir.path(), &[], &pending);
         let ClipContent::TextFile { path: text_path, .. } = &text_entry.content else { panic!("expected TextFile") };
         let ClipContent::Image { path: img_path, .. } = &img_entry.content else { panic!("expected Image") };
-        let thumb_path = ensure_disk_thumb_in(&dir.path().join("thumbs"), img_path, None).unwrap();
+        let thumb_path = ensure_disk_thumb_in(&dir.path().join("thumbs"), img_path).unwrap();
         assert!(text_path.is_file() && img_path.is_file() && thumb_path.is_file());
 
         // In-flight `.tmp` staging files belonging to pinned captures survive concurrent sweeps,

@@ -9,6 +9,11 @@ authors.workspace = true
 [dependencies]
 rav1d.workspace = true
 image.workspace = true
+# The decoders the image crate uses, for reading a picture a few rows at a
+# time and at a reduced size.
+png.workspace = true
+zune-core.workspace = true
+zune-jpeg.workspace = true
 libc.workspace = true
 dirs.workspace = true
 tracing.workspace = true

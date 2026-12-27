@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use mandara_i18n::tf;
-use serde::Deserialize;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 use super::chain;
 use super::collections::{Collection, info};
@@ -69,6 +70,79 @@ pub struct RawGrade {
 /// Parses an edition file.
 pub fn parse(json: &str) -> Result<RawEdition, String> {
     serde_json::from_str(json).map_err(|e| tf("Unexpected hadith file: {error}", &[("error", &e)]))
+}
+
+/// Reads an edition file as it comes, handing each hadith's text to `trim`,
+/// which may cut it short: a reader after a few of them never holds the
+/// others.
+pub fn parse_trimmed(json: impl std::io::Read, trim: impl FnMut(usize, &mut String)) -> Result<RawEdition, String> {
+    let mut de = serde_json::Deserializer::from_reader(json);
+    let raw = Edition(trim).deserialize(&mut de).and_then(|raw| de.end().map(|()| raw));
+    raw.map_err(|e| tf("Unexpected hadith file: {error}", &[("error", &e)]))
+}
+
+/// [`RawEdition`], its texts passing through the closure.
+struct Edition<F>(F);
+
+impl<'de, F: FnMut(usize, &mut String)> DeserializeSeed<'de> for Edition<F> {
+    type Value = RawEdition;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<RawEdition, D::Error> {
+        d.deserialize_map(self)
+    }
+}
+
+impl<'de, F: FnMut(usize, &mut String)> Visitor<'de> for Edition<F> {
+    type Value = RawEdition;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("an edition with its hadiths")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(mut self, mut map: A) -> Result<RawEdition, A::Error> {
+        let (mut metadata, mut hadiths) = (None, None);
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "metadata" => metadata = Some(map.next_value()?),
+                "hadiths" => hadiths = Some(map.next_value_seed(Hadiths(&mut self.0))?),
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(RawEdition {
+            metadata: metadata.ok_or_else(|| serde::de::Error::missing_field("metadata"))?,
+            hadiths: hadiths.ok_or_else(|| serde::de::Error::missing_field("hadiths"))?,
+        })
+    }
+}
+
+/// The list in an [`Edition`].
+struct Hadiths<'f, F>(&'f mut F);
+
+impl<'de, F: FnMut(usize, &mut String)> DeserializeSeed<'de> for Hadiths<'_, F> {
+    type Value = Vec<RawHadith>;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Vec<RawHadith>, D::Error> {
+        d.deserialize_seq(self)
+    }
+}
+
+impl<'de, F: FnMut(usize, &mut String)> Visitor<'de> for Hadiths<'_, F> {
+    type Value = Vec<RawHadith>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a list of hadith")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<RawHadith>, A::Error> {
+        let mut all = Vec::new();
+        while let Some(mut h) = seq.next_element::<RawHadith>()? {
+            (self.0)(all.len(), &mut h.text);
+            all.push(h);
+        }
+        Ok(all)
+    }
 }
 
 /// The Arabic kept may fall short of the expected count by this share

@@ -100,6 +100,8 @@ const DRY_RUN_VARS: [&str; 4] = ["MANDARA_RESOURCES_DEMO", "MANDARA_UNINSTALL_DR
 const DEMO_USER: &str = "demo";
 const DEMO_HOME: &str = "/home/demo";
 const DEMO_HOST: &str = "mandara-demo";
+/// Where Mandara Login's shared wallpapers live on a real machine.
+const LOGIN_DIR: &str = "/var/lib/mandara-login";
 /// The built-in config presets.
 const CONFIG_DEMO: &str = include_str!("config.demo.toml");
 const CONFIG_HERO: &str = include_str!("config.hero.toml");
@@ -165,6 +167,10 @@ impl Sandbox {
     }
     fn etc(&self) -> PathBuf {
         self.root.join("demo-etc")
+    }
+    /// The demo machine's own [`LOGIN_DIR`].
+    fn login(&self) -> PathBuf {
+        self.root.join("demo-login")
     }
     fn mango_conf(&self) -> PathBuf {
         self.home().join(".config/mango/config.conf")
@@ -482,6 +488,7 @@ fn start_shell(sb: &Sandbox, state: &State) -> Result<()> {
     if headless::wayland_socket(&sb.runtime).is_none() {
         return Err("the sandbox compositor is not running".into());
     }
+    demo::login_folder(sb)?;
     let mut cmd = sb.command("bwrap");
     cmd.args(bwrap_args(sb, &state.bin)).arg(&state.bin).arg("run").env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
     let pid = sb.start("shell", &mut cmd)?;
@@ -501,6 +508,7 @@ fn run_bin(sb: &Sandbox, args: &[String]) -> Result<()> {
         return Err(USAGE.into());
     }
     let state = sb.state()?;
+    demo::login_folder(sb)?;
     let mut cmd = sb.command("bwrap");
     cmd.args(bwrap_args(sb, &state.bin)).arg(&state.bin).args(args).env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
     let pid = sb.start("run", &mut cmd)?;
@@ -513,6 +521,14 @@ fn i2c_masks(dev: &Path) -> Vec<String> {
     let mut nodes: Vec<String> = std::fs::read_dir(dev).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("i2c-")).collect();
     nodes.sort();
     nodes.into_iter().flat_map(|n| ["--ro-bind".to_string(), "/dev/null".to_string(), dev.join(n).to_string_lossy().into_owned()]).collect()
+}
+
+/// `--bind OURS THEIRS` over the folder where people share their wallpaper
+/// with the login screen, so the demo user writes into the sandbox and
+/// never into the real one. Nothing to hide where it doesn't exist (and
+/// bwrap couldn't create the mount point).
+fn login_mask(ours: &Path, theirs: &Path) -> Vec<String> {
+    if theirs.exists() { ["--bind".into(), ours.to_string_lossy().into_owned(), theirs.to_string_lossy().into_owned()].to_vec() } else { Vec::new() }
 }
 
 /// bwrap arguments for running `bin` as the demo user on the demo machine.
@@ -531,6 +547,7 @@ fn bwrap_args(sb: &Sandbox, bin: &Path) -> Vec<String> {
             a.extend(["--tmpfs".to_string(), dir.to_string()]);
         }
     }
+    a.extend(login_mask(&sb.login(), Path::new(LOGIN_DIR)));
     a.extend(["--tmpfs".to_string(), "/home".to_string()]);
     // The real /home is hidden: keep the sandbox and the binary reachable
     // when they live under it.
@@ -801,6 +818,19 @@ mod tests {
         assert!(a.contains("--setenv USER demo"));
         let under_home = bwrap_args(&sb, Path::new("/home/u/.local/bin/mandara")).join(" ");
         assert!(under_home.contains("--bind /home/u/.local/bin/mandara /home/u/.local/bin/mandara"));
+    }
+
+    #[test]
+    fn the_real_login_wallpapers_are_out_of_reach() {
+        let real = tempfile::tempdir().unwrap();
+        let ours = Path::new("/mnt/x/target/sandbox/demo-login");
+        let real_path = real.path().display().to_string();
+        assert_eq!(login_mask(ours, real.path()), ["--bind", "/mnt/x/target/sandbox/demo-login", &real_path]);
+        assert!(login_mask(ours, &real.path().join("missing")).is_empty(), "nothing to hide, nothing to mount");
+        assert!(Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR).starts_with(LOGIN_DIR));
+        let sb = Sandbox { root: PathBuf::from("/mnt/x/target/sandbox"), runtime: PathBuf::from("/tmp/sbx-rt") };
+        let a = bwrap_args(&sb, Path::new("/mnt/x/target/release/mandara"));
+        assert_eq!(a.iter().any(|a| a == LOGIN_DIR), Path::new(LOGIN_DIR).exists());
     }
 
     #[test]

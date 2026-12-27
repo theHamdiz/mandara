@@ -157,15 +157,17 @@ pub(super) fn button(
 
 /// CLI exports use the same worker gate and clipboard acknowledgement as buttons.
 pub(super) fn command(doc: Document, cx: &mut App) -> Result<mandara_plugins::Output, String> {
-    command_job(move || Ok(doc), cx)
+    command_job(move || Ok(doc), |_| {}, cx)
 }
 
 /// Builds the document with `make` and renders it on the background
 /// executor under the shared export slot, then copies the PNG. Cancels
 /// when the caller stops waiting, frees the slot and requests a memory
-/// trim before replying.
+/// trim before replying. `done` runs once `make` and the rest are over,
+/// however they ended.
 pub(super) fn command_job(
     make: impl FnOnce() -> Result<Document, String> + Send + 'static,
+    done: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<mandara_plugins::Output, String> {
     let lease = cx
@@ -175,7 +177,7 @@ pub(super) fn command_job(
         .ok_or_else(|| t("An image is already being prepared").to_string())?;
     let language = mandara_i18n::language();
     let (reply, result) = async_channel::bounded(1);
-    cx.background_executor()
+    let job = cx.background_executor()
         .spawn(async move {
             let _language = mandara_i18n::scoped(Some(language));
             let token = lease.token();
@@ -192,7 +194,11 @@ pub(super) fn command_job(
             let _ = reply.try_send(
                 copied.map(|()| serde_json::json!({"copied":true,"mime":"image/png"}).to_string()),
             );
-        })
-        .detach();
+        });
+    cx.spawn(async move |cx| {
+        job.await;
+        cx.update(done);
+    })
+    .detach();
     Ok(mandara_plugins::Output::Pending(result))
 }

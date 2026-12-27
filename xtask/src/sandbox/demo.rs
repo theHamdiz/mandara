@@ -121,8 +121,10 @@ const HOSTNAME: &str = "mandara-demo\n";
 /// WirePlumber without device monitors: no real sound cards, cameras or
 /// Bluetooth reach the sandbox.
 const WIREPLUMBER_CONF: &str = "wireplumber.profiles = {\n  main = {\n    monitor.alsa = disabled\n    monitor.alsa-midi = disabled\n    monitor.bluez = disabled\n    monitor.bluez.seat-monitoring = disabled\n    monitor.v4l2 = disabled\n    monitor.libcamera = disabled\n  }\n}\n";
-/// Host data the demo apps' icons and fonts come from.
-const SHARED_FROM_HOST: [&str; 4] = ["fonts", "icons", "mime", "pixmaps"];
+/// Host data the demo apps' icons and fonts come from, and the list of
+/// Vulkan drivers: without it the shell falls back to OpenGL, which no
+/// real session does, and every measurement carries the wrong driver.
+const SHARED_FROM_HOST: [&str; 5] = ["fonts", "icons", "mime", "pixmaps", "vulkan"];
 
 /// Generates whatever demo data is missing.
 pub fn ensure(sb: &Sandbox) -> Result<()> {
@@ -135,6 +137,7 @@ pub fn ensure(sb: &Sandbox) -> Result<()> {
     write(&sb.etc().join("passwd"), PASSWD)?;
     write(&sb.etc().join("group"), GROUP)?;
     write(&sb.etc().join("hostname"), HOSTNAME)?;
+    login_folder(sb)?;
     apps(sb)?;
     interface_font(&home.join("data/fonts"))?;
     downloads(&home.join("Downloads"))?;
@@ -142,6 +145,12 @@ pub fn ensure(sb: &Sandbox) -> Result<()> {
     covers(sb)?;
     track(sb)?;
     mattes(sb)
+}
+
+/// The sandbox's own folder for wallpapers shared with the login screen. A
+/// sandbox made before it had one gets it now.
+pub fn login_folder(sb: &Sandbox) -> Result<()> {
+    mkdir(&sb.login().join(Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR).file_name().unwrap_or_default()))
 }
 
 fn mkdir(dir: &Path) -> Result<()> {

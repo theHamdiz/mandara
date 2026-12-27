@@ -58,10 +58,11 @@ impl Source {
                     .filter(|card| card.key == *key)
                     .or_else(|| {
                         model
-                            .peeked
-                            .as_ref()
-                            .and_then(|(_, card)| card.as_ref())
-                            .filter(|card| card.key == *key)
+                            .peeks
+                            .cards
+                            .values()
+                            .flatten()
+                            .find(|card| card.key == *key)
                     })?;
                 let grades: Vec<_> = card
                     .grade
@@ -392,6 +393,8 @@ pub(super) fn command(
             .resolve(|entry| document(entry, design))
             .ok_or_else(|| t("This entry is no longer available").to_string())
         },
+        // The collection it read is let go again after a while.
+        |cx| crate::plugins::at_rest::used(&super::model(cx), cx),
         cx,
     )
 }

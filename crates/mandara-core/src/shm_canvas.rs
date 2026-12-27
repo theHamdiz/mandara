@@ -327,13 +327,207 @@ impl Waker {
 
 // ───────────────────────────── wayland state ─────────────────────────────
 
+/// A picture in memory the compositor can read: painted by any thread,
+/// then handed to a plane as it is ([`Host::attach`]), with no copy.
+/// Premultiplied, four bytes a pixel, rows packed; transparent when new.
+pub struct Frame {
+    map: memmap2::MmapMut,
+    file: File,
+    width: u32,
+    height: u32,
+    /// Stored B, G, R, A ([`Self::to_bgra`]) instead of R, G, B, A.
+    bgra: bool,
+}
+
+impl Frame {
+    pub fn new(width: u32, height: u32) -> Result<Self> {
+        let (width, height) = (width.max(1), height.max(1));
+        let size = u64::from(width) * u64::from(height) * u64::from(BYTES_PER_PIXEL);
+        // `wl_shm` counts in `i32`.
+        i32::try_from(size).context("buffer exceeds the wl_shm size limit")?;
+        let fd = rustix::fs::memfd_create("mandara-canvas", rustix::fs::MemfdFlags::CLOEXEC).context("memfd_create")?;
+        rustix::fs::ftruncate(&fd, size).context("ftruncate")?;
+        let file = File::from(fd);
+        // SAFETY: the memfd is private to this process and the compositor,
+        // which only reads it; it is never shrunk while mapped.
+        let map = unsafe { memmap2::MmapMut::map_mut(&file) }.context("mmap")?;
+        Ok(Self { map, file, width, height, bgra: false })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn data(&self) -> &[u8] {
+        &self.map
+    }
+
+    pub fn data_mut(&mut self) -> &mut [u8] {
+        &mut self.map
+    }
+
+    /// The frame for drawing on.
+    pub fn pixmap(&mut self) -> Option<tiny_skia::PixmapMut<'_>> {
+        tiny_skia::PixmapMut::from_bytes(&mut self.map, self.width, self.height)
+    }
+
+    /// Whether the pixels are stored B, G, R, A.
+    pub fn is_bgra(&self) -> bool {
+        self.bgra
+    }
+
+    /// Stores the pixels B, G, R, A from now on, in place: what every
+    /// compositor and the GPU take. Drawing expects R, G, B, A: draw first.
+    pub fn to_bgra(&mut self) {
+        if !self.bgra {
+            for px in self.map.as_chunks_mut::<4>().0 {
+                px.swap(0, 2);
+            }
+            self.bgra = true;
+        }
+    }
+
+    /// Another frame with the same pixels.
+    pub fn duplicate(&self) -> Result<Self> {
+        let mut copy = Self::new(self.width, self.height)?;
+        copy.map.copy_from_slice(&self.map);
+        copy.bgra = self.bgra;
+        Ok(copy)
+    }
+
+    /// Draws on `area` (clipped to the frame) and returns the pixels that
+    /// changed as they were. `draw` gets the frame a few whole rows at a
+    /// time, with the number of the first one.
+    pub fn draw_undoably(&mut self, area: Rect, mut draw: impl FnMut(&mut tiny_skia::PixmapMut<'_>, i32)) -> Patch {
+        let area = area.intersect(&Rect::new(0, 0, self.width, self.height));
+        let (left, stride) = (area.x as usize * PX, self.width as usize * PX);
+        let line = area.w as usize * PX;
+        let mut patch = Patch { rect: Rect::new(area.x, area.y, 0, 0), runs: Vec::new(), pixels: Vec::new() };
+        let mut before = Vec::with_capacity(line * UNDO_ROWS.min(area.h as usize));
+        let (mut top, end) = (area.y as usize, area.y as usize + area.h as usize);
+        while line > 0 && top < end {
+            let rows = UNDO_ROWS.min(end - top);
+            let strip = &mut self.map[top * stride..(top + rows) * stride];
+            before.clear();
+            strip.chunks_exact(stride).for_each(|row| before.extend_from_slice(&row[left..][..line]));
+            if let Some(mut pixmap) = tiny_skia::PixmapMut::from_bytes(strip, self.width, rows as u32) {
+                draw(&mut pixmap, top as i32);
+            }
+            for (i, (was, now)) in before.chunks_exact(line).zip(strip.chunks_exact(stride)).enumerate() {
+                patch.keep_changes((area.x as u32, (top + i) as u32), was, &now[left..][..line]);
+            }
+            top += rows;
+        }
+        patch.runs.shrink_to_fit();
+        patch.pixels.shrink_to_fit();
+        patch
+    }
+}
+
+impl std::fmt::Debug for Frame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Frame({} × {})", self.width, self.height)
+    }
+}
+
+/// Bytes of a pixel, for indexing.
+const PX: usize = BYTES_PER_PIXEL as usize;
+/// Rows [`Frame::draw_undoably`] draws at a time.
+const UNDO_ROWS: usize = 64;
+/// Changed pixels with fewer unchanged ones between them are kept as one
+/// run.
+const RUN_GAP: usize = 16;
+
+/// What drawing changed in a [`Frame`], as it was, to put back later: only
+/// the pixels that are different now. A picture's subject drawn over the
+/// same picture changes little but the clock behind it.
+pub struct Patch {
+    /// All the runs lie in here.
+    rect: Rect,
+    runs: Vec<Run>,
+    pixels: Vec<u8>,
+}
+
+/// `len` pixels from `(x, y)` rightwards.
+struct Run {
+    x: u32,
+    y: u32,
+    len: u32,
+}
+
+impl Patch {
+    /// Adds what of a row starting at `(x, y)` is no longer as it `was`.
+    fn keep_changes(&mut self, (x, y): (u32, u32), was: &[u8], now: &[u8]) {
+        if was == now {
+            return;
+        }
+        let (was, now) = (was.as_chunks::<PX>().0, now.as_chunks::<PX>().0);
+        let mut keep = |from: usize, to: usize| {
+            self.pixels.extend_from_slice(was[from..to].as_flattened());
+            let run = Run { x: x + from as u32, y, len: (to - from) as u32 };
+            self.rect = self.rect.union(&Rect::new(run.x as i32, y as i32, run.len, 1));
+            self.runs.push(run);
+        };
+        let mut open: Option<(usize, usize)> = None;
+        for i in (0..was.len()).filter(|&i| was[i] != now[i]) {
+            open = match open {
+                Some((from, to)) if i - to < RUN_GAP => Some((from, i + 1)),
+                Some((from, to)) => {
+                    keep(from, to);
+                    Some((i, i + 1))
+                }
+                None => Some((i, i + 1)),
+            };
+        }
+        if let Some((from, to)) = open {
+            keep(from, to);
+        }
+    }
+
+    /// The part of the frame anything changed in.
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// Bytes held.
+    pub fn len(&self) -> usize {
+        self.pixels.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pixels.is_empty()
+    }
+
+    /// Puts the pixels (taken as R, G, B, A) back into `frame`.
+    fn restore(&self, frame: &mut Frame) {
+        let mut pixels = self.pixels.as_slice();
+        for run in &self.runs {
+            let (row, rest) = pixels.split_at(run.len as usize * PX);
+            pixels = rest;
+            let out = &mut frame.map[(run.y as usize * frame.width as usize + run.x as usize) * PX..][..row.len()];
+            if frame.bgra { swizzle_into(row, out) } else { out.copy_from_slice(row) }
+        }
+    }
+}
+
+/// Undoes painting recorded as `patches` (each taken before what was
+/// painted there, in order) on `frame`.
+pub fn restore(frame: &mut Frame, patches: &[Patch]) {
+    for patch in patches.iter().rev() {
+        patch.restore(frame);
+    }
+}
+
 struct ShmBuffer {
     buffer: wl_buffer::WlBuffer,
     busy: Arc<AtomicBool>,
-    map: memmap2::MmapMut,
-    _file: File,
-    width: u32,
-    height: u32,
+    frame: Frame,
+    /// What the plane shows: attached last.
+    front: bool,
 }
 
 impl Drop for ShmBuffer {
@@ -342,23 +536,34 @@ impl Drop for ShmBuffer {
     }
 }
 
+impl ShmBuffer {
+    /// Free to paint on, at this size and byte order.
+    fn free(&self, size: (u32, u32), bgra: bool) -> bool {
+        !self.busy.load(Ordering::Acquire) && self.is(size, bgra)
+    }
+
+    fn is(&self, size: (u32, u32), bgra: bool) -> bool {
+        (self.frame.width, self.frame.height, self.frame.bgra) == (size.0, size.1, bgra)
+    }
+}
+
 fn new_buffer(shm: &wl_shm::WlShm, qh: &QueueHandle<State>, width: u32, height: u32, abgr: bool) -> Result<ShmBuffer> {
-    let stride = width.checked_mul(BYTES_PER_PIXEL).context("buffer stride overflow")?;
-    let size = u64::from(stride) * u64::from(height);
-    let wire = |v: u64| i32::try_from(v).context("buffer exceeds the wl_shm size limit");
-    let (size_i, width_i, height_i, stride_i) = (wire(size)?, wire(width.into())?, wire(height.into())?, wire(stride.into())?);
-    let fd = rustix::fs::memfd_create("mandara-canvas", rustix::fs::MemfdFlags::CLOEXEC).context("memfd_create")?;
-    rustix::fs::ftruncate(&fd, size).context("ftruncate")?;
-    let file = File::from(fd);
-    // SAFETY: the memfd is private to this process and the compositor, which
-    // only reads it; it is never shrunk while mapped.
-    let map = unsafe { memmap2::MmapMut::map_mut(&file) }.context("mmap")?;
-    let pool = shm.create_pool(file.as_fd(), size_i, qh, ());
+    let mut frame = Frame::new(width, height)?;
+    // Empty: the byte order is only a name yet.
+    frame.bgra = !abgr;
+    Ok(share(shm, qh, frame))
+}
+
+/// `frame` as a buffer the compositor can be given.
+fn share(shm: &wl_shm::WlShm, qh: &QueueHandle<State>, frame: Frame) -> ShmBuffer {
+    // In range: `Frame::new` checked the whole size.
+    let (width, height, stride) = (frame.width as i32, frame.height as i32, (frame.width * BYTES_PER_PIXEL) as i32);
+    let pool = shm.create_pool(frame.file.as_fd(), stride * height, qh, ());
     let busy = Arc::new(AtomicBool::new(false));
-    let format = if abgr { wl_shm::Format::Abgr8888 } else { wl_shm::Format::Argb8888 };
-    let buffer = pool.create_buffer(0, width_i, height_i, stride_i, format, qh, busy.clone());
+    let format = if frame.bgra { wl_shm::Format::Argb8888 } else { wl_shm::Format::Abgr8888 };
+    let buffer = pool.create_buffer(0, width, height, stride, format, qh, busy.clone());
     pool.destroy();
-    Ok(ShmBuffer { buffer, busy, map, _file: file, width, height })
+    ShmBuffer { buffer, busy, frame, front: false }
 }
 
 /// Premultiplied RGBA → `ARGB8888` (BGRA in memory on little-endian).
@@ -964,7 +1169,7 @@ impl Host {
         }
         let (w, h) = (size.0.max(1), size.1.max(1));
         let mut buf = new_buffer(&shm, &qh, w, h, abgr)?;
-        draw(&mut buf.map[..], abgr);
+        draw(&mut buf.frame.map[..], abgr);
         buf.busy.store(true, Ordering::Release);
         c.surface.attach(Some(&buf.buffer), 0, 0);
         c.surface.damage_buffer(0, 0, w as i32, h as i32);
@@ -1070,8 +1275,8 @@ impl Host {
         };
         self.realize(id, index);
         let Some(p) = self.plane(id, index) else { return Ok(false) };
-        p.buffers.retain(|b| (b.width == bw && b.height == bh) || b.busy.load(Ordering::Acquire));
-        let slot = match p.buffers.iter().position(|b| !b.busy.load(Ordering::Acquire) && b.width == bw && b.height == bh) {
+        p.buffers.retain(|b| b.is((bw, bh), !abgr) || b.busy.load(Ordering::Acquire));
+        let slot = match p.buffers.iter().position(|b| b.free((bw, bh), !abgr)) {
             Some(i) => i,
             None if p.buffers.len() < MAX_BUFFERS_PER_PLANE => {
                 p.buffers.push(new_buffer(&shm, &qh, bw, bh, abgr)?);
@@ -1079,16 +1284,30 @@ impl Host {
             }
             None => return Ok(false),
         };
-        let buf = &mut p.buffers[slot];
-        draw(&mut buf.map[..], bw, bh, abgr)?;
-        buf.busy.store(true, Ordering::Release);
-        let wl = buf.buffer.clone();
+        draw(&mut p.buffers[slot].frame.map[..], bw, bh, abgr)?;
         p.keep = keep;
+        self.show_buffer(id, index, slot, place, damage.as_ref().map(std::slice::from_ref))?;
+        Ok(true)
+    }
+
+    /// Attaches buffer `slot` of plane `index`, damaging the `damage` areas
+    /// (everything without).
+    fn show_buffer(&mut self, id: u32, index: usize, slot: usize, place: Place, damage: Option<&[Rect]>) -> Result<()> {
+        let Some(p) = self.plane(id, index) else { return Ok(()) };
         let surface = p.surface.clone().context("plane surface")?;
-        surface.attach(Some(&wl), 0, 0);
+        for (i, b) in p.buffers.iter_mut().enumerate() {
+            b.front = i == slot;
+        }
+        let buf = &p.buffers[slot];
+        buf.busy.store(true, Ordering::Release);
+        surface.attach(Some(&buf.buffer), 0, 0);
         match damage {
-            Some(d) => surface.damage_buffer(d.x, d.y, d.w as i32, d.h as i32),
-            None => surface.damage_buffer(0, 0, bw as i32, bh as i32),
+            Some(areas) => {
+                for d in areas {
+                    surface.damage_buffer(d.x, d.y, d.w as i32, d.h as i32);
+                }
+            }
+            None => surface.damage_buffer(0, 0, buf.frame.width as i32, buf.frame.height as i32),
         }
         p.mapped = true;
         let changed_place = p.place != Some(place);
@@ -1097,6 +1316,65 @@ impl Host {
         if changed_place {
             self.apply_geometry(id, index);
         }
+        Ok(())
+    }
+
+    /// Shows `frame` on plane `index`, over the whole output: the frame
+    /// itself becomes the plane's buffer. With `keep` it stays with the
+    /// plane after the compositor read it, for [`Self::repair`]. Gives the
+    /// frame back when the canvas isn't ready or has another size.
+    pub fn attach(&mut self, id: u32, index: usize, mut frame: Frame, keep: bool) -> Result<std::result::Result<(), Frame>> {
+        let (abgr, shm, qh) = (self.state.abgr, self.state.shm.clone(), self.state.qh.clone());
+        let Some(c) = self.state.canvas_mut(id) else { return Ok(Err(frame)) };
+        if !c.configured || c.physical() != (frame.width, frame.height) {
+            return Ok(Err(frame));
+        }
+        self.realize(id, index);
+        let Some(p) = self.plane(id, index) else { return Ok(Err(frame)) };
+        if !abgr {
+            frame.to_bgra();
+        }
+        // Buffers painted before go once the compositor let go of them.
+        p.buffers.retain(|b| b.busy.load(Ordering::Acquire));
+        p.buffers.push(share(&shm, &qh, frame));
+        p.keep = keep;
+        let slot = p.buffers.len() - 1;
+        self.show_buffer(id, index, slot, Place::Full, None)?;
+        Ok(Ok(()))
+    }
+
+    /// Puts `patches` back into what plane `index` shows (attached with
+    /// `keep`), last taken first, and lets the plane drop its buffers from
+    /// then on. In place when the compositor is done with the buffer, else
+    /// on a copy: a buffer it still reads is never written. `Ok(false)`
+    /// when no buffer is free for that (try again after the next frame).
+    pub fn repair(&mut self, id: u32, index: usize, patches: &[Patch]) -> Result<bool> {
+        let (shm, qh) = (self.state.shm.clone(), self.state.qh.clone());
+        let Some(p) = self.plane(id, index) else { return Ok(false) };
+        let (Some(front), Some(place)) = (p.buffers.iter().position(|b| b.front), p.place) else { return Ok(false) };
+        let shown = &p.buffers[front].frame;
+        let (size, bgra) = ((shown.width, shown.height), shown.bgra);
+        let slot = if p.buffers[front].free(size, bgra) {
+            front
+        } else {
+            let slot = match p.buffers.iter().position(|b| b.free(size, bgra)) {
+                Some(i) => i,
+                None if p.buffers.len() < MAX_BUFFERS_PER_PLANE => {
+                    p.buffers.push(new_buffer(&shm, &qh, size.0, size.1, !bgra)?);
+                    p.buffers.len() - 1
+                }
+                None => return Ok(false),
+            };
+            let [from, to] = p.buffers.get_disjoint_mut([front, slot]).ok().context("two buffers")?;
+            to.frame.map.copy_from_slice(&from.frame.map);
+            slot
+        };
+        for patch in patches.iter().rev() {
+            patch.restore(&mut p.buffers[slot].frame);
+        }
+        p.keep = false;
+        let areas: Vec<Rect> = patches.iter().map(Patch::rect).collect();
+        self.show_buffer(id, index, slot, place, Some(&areas))?;
         Ok(true)
     }
 
@@ -1268,17 +1546,17 @@ impl Host {
             let reuse_pixels = c.root_pixels
                 && c.root
                     .as_ref()
-                    .is_some_and(|buf| has_vp || (buf.width, buf.height) == c.physical());
+                    .is_some_and(|buf| has_vp || (buf.frame.width, buf.frame.height) == c.physical());
             if reuse_pixels {
                 let buf = c.root.as_ref().expect("root pixels");
                 c.surface.attach(Some(&buf.buffer), 0, 0);
-                c.surface.damage_buffer(0, 0, buf.width as i32, buf.height as i32);
+                c.surface.damage_buffer(0, 0, buf.frame.width as i32, buf.frame.height as i32);
             } else {
                 let rgba = c.root_rgba.unwrap_or([0; 4]);
                 let (w, h) = if has_vp { (1, 1) } else { c.physical() };
                 let mut buf = new_buffer(&shm, &qh, w, h, abgr)?;
                 let px = if abgr { rgba } else { [rgba[2], rgba[1], rgba[0], rgba[3]] };
-                for d in buf.map.as_chunks_mut::<4>().0 {
+                for d in buf.frame.map.as_chunks_mut::<4>().0 {
                     d.copy_from_slice(&px);
                 }
                 c.surface.attach(Some(&buf.buffer), 0, 0);
@@ -1354,7 +1632,7 @@ impl Host {
             .iter()
             .filter_map(|o| o.canvas.as_ref())
             .flat_map(|c| c.planes.iter().flat_map(|p| p.buffers.iter()).chain(c.root.iter()))
-            .map(|b| u64::from(b.width) * u64::from(b.height) * u64::from(BYTES_PER_PIXEL))
+            .map(|b| b.frame.map.len() as u64)
             .sum()
     }
 

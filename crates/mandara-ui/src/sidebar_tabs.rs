@@ -101,11 +101,14 @@ pub struct CardPool<V> {
     built: Vec<(String, Vec<V>)>,
     /// Live instances by plugin id, with their plugin build's generation.
     pool: HashMap<String, (u64, V)>,
+    /// Plugins whose instance a new layout dropped: what those cards kept
+    /// outside their views goes with the others' at [`Self::release`].
+    dropped: Vec<String>,
 }
 
 impl<V> Default for CardPool<V> {
     fn default() -> Self {
-        Self { layout: Vec::new(), built: Vec::new(), pool: HashMap::new() }
+        Self { layout: Vec::new(), built: Vec::new(), pool: HashMap::new(), dropped: Vec::new() }
     }
 }
 
@@ -114,7 +117,14 @@ impl<V: Clone> CardPool<V> {
     /// build stay; the rest go. Lists are rebuilt as their tab shows.
     pub fn set_layout(&mut self, layout: Vec<(String, Vec<String>)>, generation: impl Fn(&str) -> Option<u64>) {
         self.built.clear();
-        self.pool.retain(|id, (g, _)| layout.iter().any(|(_, ids)| ids.contains(id)) && generation(id) == Some(*g));
+        let dropped = &mut self.dropped;
+        self.pool.retain(|id, (g, _)| {
+            let stays = layout.iter().any(|(_, ids)| ids.contains(id)) && generation(id) == Some(*g);
+            if !stays && !dropped.contains(id) {
+                dropped.push(id.clone());
+            }
+            stays
+        });
         self.layout = layout;
     }
 
@@ -152,14 +162,16 @@ impl<V: Clone> CardPool<V> {
 
     /// Whether any card instance is alive.
     pub fn is_live(&self) -> bool {
-        !self.pool.is_empty() || !self.built.is_empty()
+        !self.pool.is_empty() || !self.built.is_empty() || !self.dropped.is_empty()
     }
 
     /// Drops every card instance (the layout stays), returning the plugins
     /// whose cards went. Spare capacity goes too.
     pub fn release(&mut self) -> Vec<String> {
         self.built = Vec::new();
-        let ids = self.pool.drain().map(|(id, _)| id).collect();
+        let mut ids = std::mem::take(&mut self.dropped);
+        ids.retain(|id| !self.pool.contains_key(id));
+        ids.extend(self.pool.drain().map(|(id, _)| id));
         self.pool.shrink_to_fit();
         ids
     }
@@ -1496,6 +1508,13 @@ mod tests {
         pool.set_layout(layout(&[("a", &["feeds"])]), gen2);
         let fresh = pool.ensure("a", gen2, |id| Some(Rc::new(id.to_string())))[0].clone();
         assert!(!Rc::ptr_eq(&fresh, &feeds));
+        // What a card taken off kept elsewhere goes with the closing sidebar.
+        pool.set_layout(layout(&[("a", &[])]), gen2);
+        assert!(pool.is_live());
+        let mut released = pool.release();
+        released.sort();
+        assert_eq!(released, ["feeds", "radio"]);
+        assert!(!pool.is_live() && pool.release().is_empty());
         // An unregistered plugin shows nothing.
         pool.set_layout(layout(&[("a", &["gone"])]), |_| None);
         assert!(pool.ensure("a", |_| None, |_| panic!("not registered")).is_empty());

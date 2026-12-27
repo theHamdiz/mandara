@@ -11,9 +11,12 @@
 pub mod av1;
 pub mod convert;
 pub mod ffmpeg;
+pub mod file;
 pub mod hw;
 pub mod ivf;
+pub mod picture;
 pub mod player;
+pub mod resample;
 pub mod webm;
 pub mod yuv;
 

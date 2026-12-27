@@ -454,6 +454,10 @@ fn load_avatar(user: &PasswdEntry, size: u32) -> Option<Pixmap> {
 /// and how light its top half is (0–1).
 type LoadedWallpaper = (Pixmap, Option<(Color, f32)>);
 
+/// Longest side of the picture behind the lock screen (blurred, then
+/// stretched).
+const BACKDROP_EDGE: u32 = 480;
+
 /// Decodes, shrinks and blurs the wallpaper (off the UI thread); with
 /// `seed`, also picks its leading colour from the small copy (Material's
 /// ranking, before the blur).
@@ -461,9 +465,7 @@ fn load_wallpaper(path: PathBuf, sigma: f32, seed: bool) -> std::sync::mpsc::Rec
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new().name("mandara-lock-wallpaper".into()).spawn(move || {
         // A video wallpaper: its poster (first frame).
-        let Ok(img) = crate::wallpaper::still(&path).and_then(|p| image::open(&p).map_err(|e| e.to_string())) else { return };
-        let thumb = img.thumbnail(480, 480);
-        drop(img);
+        let Ok(thumb) = crate::wallpaper::still(&path).and_then(|p| mandara_media::picture::thumbnail(&p, BACKDROP_EDGE).map_err(|e| e.to_string())) else { return };
         let lead = seed
             .then(|| {
                 let lead = mandara_theme::material::extract_seeds_from_image(&thumb, 1).ok()?.first()?.color;

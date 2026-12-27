@@ -402,6 +402,7 @@ impl View {
             ui.search_gen
         };
         let list: Vec<Collection> = have.iter().copied().filter(|x| key.1.is_none_or(|f| f == *x)).collect();
+        c.shared.borrow_mut().used.extend(&list);
         let q = Query { text: key.0.clone(), collections: None, grade: key.2 };
         let lang = super::ui_code(cx);
         let task = cx.background_spawn(async move {
@@ -429,6 +430,7 @@ impl View {
                     }
                 }
                 refresh(&shared, cx);
+                super::super::at_rest::used(&shared, cx);
             });
         })
         .detach();

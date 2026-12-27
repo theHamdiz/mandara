@@ -87,6 +87,7 @@ pub mod ocr;
 pub mod offline;
 pub mod outputs;
 pub mod phone_connect;
+mod pipe;
 pub mod plasma_lock;
 pub mod plugin_files;
 pub mod plugin_net;

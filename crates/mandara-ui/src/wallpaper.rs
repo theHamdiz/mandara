@@ -21,6 +21,7 @@ use mandara_config::ConfigStore;
 use mandara_config::surfaces::defaults::GLASS_BLUR_PX;
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf};
+use mandara_media::picture;
 use mandara_services::wallhaven::{self, Wall};
 use mandara_theme::{SchemeVariant, ThemeSource};
 
@@ -127,7 +128,7 @@ pub(crate) fn cover(img: &image::DynamicImage, w: u32, h: u32) -> image::Dynamic
 
 /// The `(x, y, width, height)` part of a `iw × ih` picture that [`cover`]
 /// shows in `w × h`: the largest `w:h` box in its middle.
-fn cover_region((iw, ih): (u32, u32), w: u32, h: u32) -> (u32, u32, u32, u32) {
+pub(crate) fn cover_region((iw, ih): (u32, u32), w: u32, h: u32) -> (u32, u32, u32, u32) {
     let (iw, ih) = (iw.max(1), ih.max(1));
     let target = w.max(1) as f32 / h.max(1) as f32;
     let (cw, ch) = if iw as f32 / ih as f32 > target { ((ih as f32 * target) as u32, ih) } else { (iw, (iw as f32 / target) as u32) };
@@ -204,12 +205,6 @@ fn thumbnail_serves(path: &Path, w: u32, h: u32) -> bool {
     thumbnail_covers(w, h) && source_size(path).is_some_and(|src| thumbnail_frames(src, w, h))
 }
 
-/// From this much smaller on, a picture is box-averaged straight to its
-/// size instead of resampled: the same anti-aliased result for a large
-/// shrink, without the float buffer of `w × source height × 16` bytes a
-/// two-pass resize allocates (265 MB to bring an 8K picture to 4K).
-const BOX_SHRINK: f32 = 1.25;
-
 /// `img` resized to exactly `w × h` (see [`shrink_region`]).
 pub fn shrink(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicImage {
     shrink_region(img, (0, 0, img.width(), img.height()), w, h)
@@ -222,7 +217,7 @@ pub fn shrink(img: &image::DynamicImage, w: u32, h: u32) -> image::DynamicImage 
 pub(crate) fn shrink_region(img: &image::DynamicImage, (x, y, cw, ch): (u32, u32, u32, u32), w: u32, h: u32) -> image::DynamicImage {
     use image::{DynamicImage, GenericImageView as _, imageops};
     let (w, h) = (w.max(1), h.max(1));
-    if (cw as f32) < w as f32 * BOX_SHRINK || (ch as f32) < h as f32 * BOX_SHRINK {
+    if (cw as f32) < w as f32 * picture::BOX_SHRINK || (ch as f32) < h as f32 * picture::BOX_SHRINK {
         return crate::resample::triangle(img, (x, y, cw, ch), w, h);
     }
     match img {
@@ -235,8 +230,14 @@ pub(crate) fn shrink_region(img: &image::DynamicImage, (x, y, cw, ch): (u32, u32
 /// `img` scaled to fit within `max_w × max_h`, keeping its shape (like
 /// [`image::DynamicImage::resize`], through [`shrink`]).
 pub fn fit_within(img: &image::DynamicImage, max_w: u32, max_h: u32) -> image::DynamicImage {
-    let scale = (max_w as f32 / img.width().max(1) as f32).min(max_h as f32 / img.height().max(1) as f32);
-    shrink(img, (img.width() as f32 * scale).round() as u32, (img.height() as f32 * scale).round() as u32)
+    let (w, h) = within((img.width(), img.height()), max_w, max_h);
+    shrink(img, w, h)
+}
+
+/// The size [`fit_within`] gives a `w × h` picture.
+pub fn within((w, h): (u32, u32), max_w: u32, max_h: u32) -> (u32, u32) {
+    let scale = (max_w as f32 / w.max(1) as f32).min(max_h as f32 / h.max(1) as f32);
+    (((w as f32 * scale).round() as u32).max(1), ((h as f32 * scale).round() as u32).max(1))
 }
 
 pub(crate) fn save_jpeg(img: &image::DynamicImage, out: &Path, quality: u8) -> Result<(), String> {
@@ -249,6 +250,11 @@ pub(crate) fn save_jpeg(img: &image::DynamicImage, out: &Path, quality: u8) -> R
             &converted
         }
     };
+    save_jpeg_view(rgb, out, quality)
+}
+
+/// [`save_jpeg`] of any RGB pixels, encoded where they are.
+pub(crate) fn save_jpeg_view(rgb: &impl image::GenericImageView<Pixel = image::Rgb<u8>>, out: &Path, quality: u8) -> Result<(), String> {
     cache::write(out, |writer| image::codecs::jpeg::JpegEncoder::new_with_quality(writer, quality).encode_image(rgb).map_err(|e| e.to_string()))
 }
 
@@ -294,10 +300,42 @@ fn made_thumbnail(path: &Path) -> Result<image::DynamicImage, String> {
 /// for a video native decoding can't read (not converted yet), its first
 /// frame through ffmpeg ([`video_frame`]).
 fn covered_still(path: &Path, w: u32, h: u32) -> Result<image::DynamicImage, String> {
-    match open_still(path) {
-        Ok(img) => Ok(cover(&img, w, h)),
-        Err(e) => video_frame(path, (w, h), w, h, e),
+    still_part(path, |size| (cover_region(size, w, h), (w, h))).or_else(|e| video_frame(path, (w, h), w, h, e))
+}
+
+/// The part of a wallpaper `pick` chooses for its size, at the size it
+/// chooses: for the small pictures that stand for it (thumbnails,
+/// previews). Neither the whole decoded picture nor more than a few others
+/// are held meanwhile: a JPEG is decoded at the smallest scale that still
+/// has the pixels, anything else shrinks as it is read, and jobs wait for
+/// their turn by the memory their files take.
+fn still_part(path: &Path, pick: impl Fn((u32, u32)) -> (picture::Region, (u32, u32))) -> Result<image::DynamicImage, String> {
+    if mandara_media::is_video(path) {
+        let _room = video_size(path).map(|(w, h)| picture::Room::wait(u64::from(w) * u64::from(h) * 4));
+        let frame = open_still(path)?;
+        let (region, (w, h)) = pick((frame.width(), frame.height()));
+        return Ok(shrink_region(&frame, region, w, h));
     }
+    let _room = picture::Room::for_picture(path);
+    let sharp = |size| {
+        let ((_, _, cw, ch), (w, h)) = pick(size);
+        cw >= w && ch >= h
+    };
+    let made = match picture::reduced(path, sharp) {
+        Ok(Some(small)) => {
+            let (region, (w, h)) = pick((small.width(), small.height()));
+            return Ok(shrink_region(&small, region, w, h));
+        }
+        Ok(None) => picture::shrunk(path, pick),
+        Err(e) => Err(e),
+    };
+    made.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The whole of a `size` picture scaled to fit `max`, never enlarged.
+fn fitting(size: (u32, u32), max: (u32, u32)) -> (picture::Region, (u32, u32)) {
+    let to = if size.0 > max.0 || size.1 > max.1 { within(size, max.0, max.1) } else { size };
+    ((0, 0, size.0, size.1), to)
 }
 
 /// For a video native decoding couldn't read (`unread`, which is returned
@@ -380,8 +418,9 @@ pub fn preview(path: &Path) -> Result<Preview, String> {
     };
     let file = mandara_config::paths::cache_dir().join("thumbnails").join(cache_key(path, &format!("preview{PREVIEW_EDGE}")));
     if !file.exists() {
-        let img = open_still(path)?;
-        let img = if img.width().max(img.height()) > PREVIEW_EDGE { std::sync::Arc::new(fit_within(&img, PREVIEW_EDGE, PREVIEW_EDGE)) } else { img };
+        // The size it has, not the one a reduced decode comes at.
+        let (_, to) = fitting(size, (PREVIEW_EDGE, PREVIEW_EDGE));
+        let img = still_part(path, |(w, h)| ((0, 0, w, h), if video { fitting((w, h), (PREVIEW_EDGE, PREVIEW_EDGE)).1 } else { to }))?;
         save_jpeg(&img, &file, PREVIEW_QUALITY)?;
     }
     Ok(Preview { file, size, video, bytes })
@@ -467,7 +506,7 @@ pub fn frosted(path: &Path, sigma: f32) -> Frost {
     std::thread::spawn(move || {
         let _done = done;
         let made = (|| -> Result<(), String> {
-            let small = open_still(&src)?.thumbnail(FROSTED_W, FROSTED_W).to_rgb8();
+            let small = picture::small(&still(&src)?, FROSTED_W).map_err(|e| format!("{}: {e}", src.display()))?.into_rgb8();
             let blurred = if sigma > 0.0 { image::imageops::blur(&small, sigma) } else { small };
             cache::write(&out, |writer| image::DynamicImage::ImageRgb8(blurred).write_to(writer, image::ImageFormat::Png).map_err(|e| e.to_string()))
         })();
@@ -488,6 +527,10 @@ pub fn frosted(path: &Path, sigma: f32) -> Frost {
 /// a gentle zoom; 1440p covers it without a multi-megabyte file).
 const LOGIN_SHARE_MAX: (u32, u32) = (2560, 1600);
 const LOGIN_SHARE_QUALITY: u8 = 88;
+/// How long a wallpaper has to stay before it is shared: nobody waits for
+/// the copy, so it is made after the change itself, and only once for
+/// someone trying several.
+const LOGIN_SHARE_AFTER: Duration = Duration::from_secs(4);
 
 /// Keeps a copy of your wallpaper where Mandara Login can show it when
 /// your account is picked (shell process). Off with
@@ -495,9 +538,13 @@ const LOGIN_SHARE_QUALITY: u8 = 88;
 /// Login's shared folder exists.
 pub fn init_login_share(cx: &mut App) {
     let last: std::rc::Rc<std::cell::RefCell<Option<PathBuf>>> = Default::default();
+    // The copy being waited for: another wallpaper replaces it.
+    let next: std::rc::Rc<std::cell::RefCell<Option<gpui::Task<()>>>> = Default::default();
     let share = move |cx: &mut App| {
         let c = config(cx).read(cx).snapshot();
         if !c.wallpaper.share_with_login {
+            next.borrow_mut().take();
+            last.borrow_mut().take();
             return;
         }
         let Some(shown) = mandara_config::desktop::effective_wallpaper(c.wallpaper.path.as_ref(), &c.wallpaper.variants, None, c.theme.mode.is_dark()) else { return };
@@ -505,13 +552,13 @@ pub fn init_login_share(cx: &mut App) {
             return;
         }
         *last.borrow_mut() = Some(shown.clone());
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(e) = share_with_login(&shown, Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR)) {
-                    tracing::debug!("login screen wallpaper: {e}");
-                }
-            })
-            .detach();
+        let wait = cx.background_executor().timer(LOGIN_SHARE_AFTER);
+        *next.borrow_mut() = Some(cx.background_executor().spawn(async move {
+            wait.await;
+            if let Err(e) = share_with_login(&shown, Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR)) {
+                tracing::debug!("login screen wallpaper: {e}");
+            }
+        }));
     };
     share(cx);
     cx.observe(&config(cx), move |_, cx| share(cx)).detach();
@@ -527,15 +574,17 @@ fn share_with_login(path: &Path, dir: &Path) -> Result<(), String> {
     }
     let user = std::env::var("USER").ok().filter(|u| !u.is_empty() && !u.contains('/')).ok_or("no user name")?;
     let uid = rustix::process::getuid().as_raw();
-    let img = open_still(path)?;
-    let img = if img.width() > LOGIN_SHARE_MAX.0 || img.height() > LOGIN_SHARE_MAX.1 { std::sync::Arc::new(fit_within(&img, LOGIN_SHARE_MAX.0, LOGIN_SHARE_MAX.1)) } else { img };
+    // A video's poster, which the desktop itself opens with.
+    let picture = still(path)?;
+    let img = picture::shrunk(&picture, |size| fitting(size, LOGIN_SHARE_MAX)).map_err(|e| format!("{}: {e}", picture.display()))?.into_rgb8();
     let target = mandara_config::paths::login_wallpaper_target(dir, &user, uid);
     let tmp = dir.join(format!(".{user}.{uid}.tmp"));
     let _ = std::fs::remove_file(&tmp);
     let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let mut out = std::io::BufWriter::new(file);
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, LOGIN_SHARE_QUALITY).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
-    drop(out);
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, LOGIN_SHARE_QUALITY).encode_image(&img).map_err(|e| e.to_string())?;
+    drop((out, img));
+    mandara_services::memory::request_trim();
     std::fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))
 }
 
@@ -554,6 +603,8 @@ pub fn still_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     let out = cache.join("posters").join(cache_key(path, "poster"));
     if !out.exists() {
         save_jpeg(&*open_still(path)?, &out, POSTER_QUALITY)?;
+        // A whole frame was decoded for it, once per clip.
+        mandara_services::memory::request_trim();
     }
     Ok(out)
 }
@@ -721,8 +772,8 @@ pub fn display_copy(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if iw <= w + w / 4 && ih <= h + h / 4 {
         return Ok(source);
     }
-    let img = open_still(&source)?;
-    save_jpeg(&cover(&img, w, h), &out, DISPLAY_QUALITY)?;
+    let img = picture::shrunk(&source, |size| (cover_region(size, w, h), (w, h))).map_err(|e| format!("{}: {e}", source.display()))?;
+    save_jpeg(&img, &out, DISPLAY_QUALITY)?;
     Ok(out)
 }
 
@@ -927,6 +978,21 @@ pub fn fit_size(px: f32) -> u32 {
     px.div_ceil(FIT_STEP).saturating_mul(FIT_STEP).clamp(FIT_STEP, FIT_MAX_SIDE)
 }
 
+/// The picture `path` covered to exactly `w × h` ([`cover`]) within
+/// [`fit`]'s budget: read row by row when its format allows, else decoded
+/// whole ([`decode_bounded`]).
+fn covered_bounded(path: &Path, w: u32, h: u32) -> Result<image::DynamicImage, String> {
+    let (sw, sh) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
+    if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
+        return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
+    }
+    let _room = picture::Room::for_picture(path);
+    match picture::Rows::streamed(path, false) {
+        Ok(Some(rows)) if rows.size() == (sw, sh) => rows.into_fitted(cover_region((sw, sh), w, h), (w, h)).map_err(|e| format!("{}: {e}", path.display())),
+        _ => Ok(cover(&decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?, w, h)),
+    }
+}
+
 /// `path` cover-cropped to exactly `w × h` (physical px, at most
 /// [`FIT_MAX_SIDE`]), cached: PNG when it has transparency, else JPEG.
 pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
@@ -940,17 +1006,7 @@ pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if png.exists() {
         return Ok(png);
     }
-    let src = if mandara_media::is_video(path) {
-        open_still(path)?
-    } else {
-        let (sw, sh) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
-        if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
-            return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
-        }
-        std::sync::Arc::new(decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?)
-    };
-    let out = cover(&src, w, h);
-    drop(src);
+    let out = if mandara_media::is_video(path) { cover(&*open_still(path)?, w, h) } else { covered_bounded(path, w, h)? };
     if out.color().has_alpha() {
         use image::ImageEncoder as _;
         let rgba = out.to_rgba8();
@@ -1152,14 +1208,15 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
         let thumb = decoded_thumbnail(path, cache)?;
         cover(&thumb, w, h)
     } else {
-        match open_still(path) {
-            Ok(src) => {
-                let region = match framing {
-                    Framing::Thumbnail => thumbnail_framed_region((src.width(), src.height()), w, h),
-                    Framing::Wallpaper => cover_region((src.width(), src.height()), w, h),
-                };
-                shrink_region(&src, region, w, h)
-            }
+        let part = still_part(path, |size| {
+            let region = match framing {
+                Framing::Thumbnail => thumbnail_framed_region(size, w, h),
+                Framing::Wallpaper => cover_region(size, w, h),
+            };
+            (region, (w, h))
+        });
+        match part {
+            Ok(img) => img,
             // A video native decoding can't read yet: its first frame at
             // this size, framed as the wallpaper, or as the thumbnail (the
             // middle of a frame of the thumbnail's shape that covers this
@@ -2389,12 +2446,12 @@ fn shader_frames(
             let [r, g, b, _] = shader::sketch_colours(ink, accent, shader::dominant(&to.tone)).0.to_rgba8();
             [r, g, b]
         });
-        aux = Some(shader::build_aux(to.pixmap.data_mut(), size, mask.as_ref(), keep));
+        aux = Some(shader::build_aux(to.frame.data_mut(), size, mask.as_ref(), keep));
     }
-    let to = shader::Image::from_rgba(size, to.pixmap.take());
+    let to = shader::Image::from_frame(to.frame);
     let old = image::open(old).map_err(|e| format!("{}: {e}", old.display()))?;
     let from = crate::backdrop::paint::background(old, fill, size, fill_color)?;
-    let from = shader::Image::from_rgba(size, from.pixmap.take());
+    let from = shader::Image::from_frame(from.frame);
     Ok((shader::Frames { from, to, aux }, subject))
 }
 
@@ -4827,6 +4884,32 @@ mod tests {
         let image = decode_bounded(&path, 100 * 100 * 4, 64 * 1024).unwrap();
         assert_eq!((image.width(), image.height()), (100, 100));
         assert!(decode_bounded(&path, 100 * 100 * 4 - 1, 64 * 1024).is_err(), "one byte short is refused before decoding");
+    }
+
+    /// Reading a plugin's picture row by row gives the pixels decoding it
+    /// whole did, whatever its format, and refuses the same pictures.
+    #[test]
+    fn plugin_pictures_are_covered_like_whole_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let sample = image::RgbaImage::from_fn(403, 251, |x, y| image::Rgba([(x * 7 % 256) as u8, (y * 5 % 256) as u8, ((x + y) % 256) as u8, if x > 200 { 255 } else { (y % 256) as u8 }]));
+        let whole = image::DynamicImage::ImageRgba8(sample);
+        let file = |name: &str, img: &image::DynamicImage| {
+            let path = dir.path().join(name);
+            img.save(&path).unwrap();
+            path
+        };
+        let opaque = image::DynamicImage::ImageRgb8(whole.to_rgb8());
+        let grey = image::DynamicImage::ImageLuma8(whole.to_luma8());
+        for path in [file("a.png", &whole), file("o.png", &opaque), file("g.png", &grey), file("o.jpg", &opaque), file("g.jpg", &grey), file("a.webp", &whole)] {
+            for (w, h) in [(64, 64), (200, 40), (403, 251), (500, 600)] {
+                let old = cover(&decode_bounded(&path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES).unwrap(), w, h);
+                let new = covered_bounded(&path, w, h).unwrap();
+                assert_eq!(old.color().has_alpha(), new.color().has_alpha(), "{}", path.display());
+                assert!(old.to_rgba8() == new.to_rgba8(), "{} at {w}×{h}", path.display());
+            }
+        }
+        let wide = file("wide.png", &image::DynamicImage::ImageRgb8(image::RgbImage::new(FIT_MAX_SOURCE_SIDE + 1, 1)));
+        assert!(covered_bounded(&wide, 8, 8).unwrap_err().contains("too large"));
     }
 
     /// A PNG's colour profile counts against the metadata budget, not

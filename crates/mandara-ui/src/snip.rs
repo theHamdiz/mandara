@@ -1271,12 +1271,12 @@ fn capture_frame(target: CaptureTarget, focus: &crate::capture_output::Focus, cu
     let image = if target == CaptureTarget::All {
         mandara_services::screencopy::composite(&captures).map_err(|e| e.to_string())?
     } else {
-        let cap = focus.select(&captures).ok_or(t("no outputs"))?;
+        let cap = focus.take(captures).ok_or(t("no outputs"))?;
         if target == CaptureTarget::Window {
             let (x, y, w, h) = focus.window_geometry().ok_or(t("the compositor did not report a focused window geometry"))?;
             cap.crop_logical((x - cap.logical.0) as f32, (y - cap.logical.1) as f32, w as f32, h as f32)
         } else {
-            cap.to_image()
+            cap.into_image()
         }
     };
     Ok(image)

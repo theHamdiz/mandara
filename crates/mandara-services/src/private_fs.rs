@@ -43,9 +43,14 @@ fn create_unique_tmp(dir: &Path, name: &str) -> std::io::Result<(PathBuf, std::f
 /// world-readable, and concurrent writers to the same target never clobber
 /// each other's temporary files.
 pub fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_from(dir, name, &mut &bytes[..])
+}
+
+/// [`write_atomic`] of all `source` gives, as it comes.
+pub fn write_atomic_from(dir: &Path, name: &str, source: &mut dyn std::io::Read) -> std::io::Result<()> {
     create_dir(dir)?;
     let (tmp, mut file) = create_unique_tmp(dir, name)?;
-    let wrote = file.write_all(bytes).and_then(|()| file.flush());
+    let wrote = std::io::copy(source, &mut file).and_then(|_| file.flush());
     drop(file);
     if let Err(err) = wrote {
         let _ = std::fs::remove_file(&tmp);

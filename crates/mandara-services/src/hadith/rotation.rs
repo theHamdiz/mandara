@@ -27,9 +27,23 @@ pub fn eligible(lib: &Library) -> Vec<u32> {
     lib.hadith
         .iter()
         .enumerate()
-        .filter(|(_, h)| h.arabic.contains(QUOTE) && (MIN_WORDS..=MAX_WORDS).contains(&h.words().chars().count()))
+        .filter(|(_, h)| fits(&h.arabic, h.words()))
         .map(|(i, _)| i as u32)
         .collect()
+}
+
+/// Whether a hadith may be the hadith of the day: its whole Arabic, and its
+/// words without the chain.
+fn fits(arabic: &str, words: &str) -> bool {
+    arabic.contains(QUOTE) && (MIN_WORDS..=MAX_WORDS).contains(&words.chars().count())
+}
+
+/// [`fits`] for a hadith's text in `c`'s file.
+pub fn eligible_text(c: Collection, arabic: &str) -> bool {
+    arabic.contains(QUOTE) && {
+        let (from, to) = super::chain::split_of(c, arabic);
+        fits(arabic, &arabic[from..to])
+    }
 }
 
 /// The pool over several collections, in the library's order.

@@ -9,7 +9,7 @@
 //! (a colour beats a link, a lone fenced block is code, Markdown with prose
 //! around its code is Markdown).
 
-use std::io::Read as _;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -19,8 +19,6 @@ use super::{color, lang};
 /// Bytes of a text copy that are inspected (the head of a longer copy
 /// decides; a whole value can't be longer than this anyway).
 pub const SCAN_BYTES: usize = 8 * 1024;
-/// Bytes of a saved image read to learn its size and origin.
-const IMAGE_HEAD_BYTES: u64 = 64 * 1024;
 
 /// The kinds the panel can filter by.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -544,23 +542,37 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Classifies a copied image from its bytes (only the header is decoded).
 pub fn classify_image(bytes: &[u8], app_id: &str) -> ClipClass {
-    let (width, height) = png_size(bytes)
-        .or_else(|| image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()))
-        .unwrap_or((0, 0));
+    let size = png_size(bytes).or_else(|| image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()));
+    image_class(size, png_software(std::io::Cursor::new(bytes)), app_id)
+}
+
+/// Classifies a saved image file (reads only its headers).
+pub fn classify_image_file(path: &Path, app_id: &str) -> ClipClass {
+    let mut head = Vec::new();
+    let mut software = None;
+    if let Ok(mut file) = std::fs::File::open(path) {
+        let _ = file.by_ref().take(PNG_SIZE_END).read_to_end(&mut head);
+        if file.rewind().is_ok() {
+            software = png_software(std::io::BufReader::new(file));
+        }
+    }
+    let size = png_size(&head).or_else(|| mandara_media::picture::dimensions(path).ok());
+    image_class(size, software, app_id)
+}
+
+fn image_class(size: Option<(u32, u32)>, software: Option<String>, app_id: &str) -> ClipClass {
+    let (width, height) = size.unwrap_or_default();
     let app = app_id.to_ascii_lowercase();
     let by_tool = |s: &str| SCREENSHOT_TOOLS.iter().any(|t| s.contains(t));
-    let screenshot = (!app.is_empty() && by_tool(&app)) || png_software(bytes).is_some_and(|s| by_tool(&s)) || DISPLAY_SIZES.contains(&(width, height));
+    let screenshot = (!app.is_empty() && by_tool(&app)) || software.is_some_and(|s| by_tool(&s)) || DISPLAY_SIZES.contains(&(width, height));
     ClipClass::Image { width, height, screenshot }
 }
 
-/// Classifies a saved image file (reads only its first bytes).
-pub fn classify_image_file(path: &Path, app_id: &str) -> ClipClass {
-    let mut head = Vec::new();
-    if let Ok(f) = std::fs::File::open(path) {
-        let _ = f.take(IMAGE_HEAD_BYTES).read_to_end(&mut head);
-    }
-    classify_image(&head, app_id)
-}
+/// Where a PNG's size ends.
+const PNG_SIZE_END: u64 = 24;
+/// Chunks looked at before a PNG's pixels, and bytes read of one text.
+const PNG_CHUNKS: usize = 1024;
+const PNG_TEXT: u64 = 4096;
 
 /// A PNG's size from its IHDR chunk (always first, right after the
 /// signature: 4-byte length, `IHDR`, then width and height).
@@ -574,35 +586,47 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// A PNG's `Software` text (tEXt / iTXt before the image data), lower-cased.
-fn png_software(bytes: &[u8]) -> Option<String> {
-    let mut at = bytes.strip_prefix(PNG_SIGNATURE).map(|_| PNG_SIGNATURE.len())?;
+/// The other chunks are skipped, however large (a colour profile can be).
+fn png_software(mut png: impl Read + Seek) -> Option<String> {
+    let mut signature = [0; PNG_SIGNATURE.len()];
+    png.read_exact(&mut signature).ok()?;
+    if signature != PNG_SIGNATURE {
+        return None;
+    }
     // Chunk: 4-byte length, 4-byte type, data, 4-byte CRC.
-    while let (Some(len), Some(kind)) = (bytes.get(at..at + 4), bytes.get(at + 4..at + 8)) {
-        let len = u32::from_be_bytes(len.try_into().ok()?) as usize;
-        let data = bytes.get(at + 8..at + 8 + len)?;
+    for _ in 0..PNG_CHUNKS {
+        let mut head = [0; 8];
+        png.read_exact(&mut head).ok()?;
+        let len = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+        let kind = &head[4..];
+        let mut read = 0;
         match kind {
             b"IDAT" | b"IEND" => return None,
             b"tEXt" | b"iTXt" => {
-                let nul = data.iter().position(|b| *b == 0)?;
-                if &data[..nul] == b"Software" {
-                    let text = if kind == b"iTXt" {
-                        // flag, method, language\0, translated keyword\0, text
-                        let rest = data.get(nul + 3..)?;
-                        let lang_end = rest.iter().position(|b| *b == 0)?;
-                        let rest = &rest[lang_end + 1..];
-                        let tr_end = rest.iter().position(|b| *b == 0)?;
-                        &rest[tr_end + 1..]
-                    } else {
-                        &data[nul + 1..]
-                    };
+                let mut data = Vec::new();
+                read = png.by_ref().take(len.min(PNG_TEXT)).read_to_end(&mut data).ok()? as u64;
+                if let Some(text) = software_text(&data, kind == b"iTXt") {
                     return Some(String::from_utf8_lossy(text).to_lowercase());
                 }
             }
             _ => {}
         }
-        at += 8 + len + 4;
+        png.seek(SeekFrom::Current((len - read + 4) as i64)).ok()?;
     }
     None
+}
+
+/// The text of a `Software` chunk's `data`.
+fn software_text(data: &[u8], international: bool) -> Option<&[u8]> {
+    let after_nul = |data: &'_ [u8]| data.iter().position(|b| *b == 0).map(|nul| nul + 1);
+    let text = data.strip_prefix(b"Software\0")?;
+    if !international {
+        return Some(text);
+    }
+    // flag, method, language\0, translated keyword\0, text
+    let rest = text.get(2..)?;
+    let rest = &rest[after_nul(rest)?..];
+    Some(&rest[after_nul(rest)?..])
 }
 
 #[cfg(test)]
@@ -765,6 +789,11 @@ mod tests {
 
     /// A PNG with a `Software` text chunk and an IHDR of `w` × `h`.
     fn png(w: u32, h: u32, software: Option<&str>) -> Vec<u8> {
+        png_with(w, h, &[], software)
+    }
+
+    /// The same, after a chunk of `profile` when it isn't empty.
+    fn png_with(w: u32, h: u32, profile: &[u8], software: Option<&str>) -> Vec<u8> {
         let chunk = |kind: &[u8], data: &[u8]| {
             let mut c = (data.len() as u32).to_be_bytes().to_vec();
             c.extend_from_slice(kind);
@@ -779,6 +808,9 @@ mod tests {
         ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
         let mut out = PNG_SIGNATURE.to_vec();
         out.extend(chunk(b"IHDR", &ihdr));
+        if !profile.is_empty() {
+            out.extend(chunk(b"iCCP", profile));
+        }
         if let Some(s) = software {
             out.extend(chunk(b"tEXt", format!("Software\0{s}").as_bytes()));
         }
@@ -806,5 +838,26 @@ mod tests {
         assert!(matches!(classify_image(&png(500, 300, None), "org.flameshot.Flameshot"), ClipClass::Image { screenshot: true, .. }));
         // Unreadable bytes still make an image entry, size unknown.
         assert_eq!(classify_image(b"not an image", ""), ClipClass::Image { width: 0, height: 0, screenshot: false });
+    }
+
+    /// The program's name counts wherever it is before the pixels, and a
+    /// file is classified like its bytes.
+    #[test]
+    fn a_large_colour_profile_does_not_hide_the_screenshot_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("picture");
+        for (bytes, screenshot) in [
+            (png_with(812, 377, &[7; 100_000], Some("Spectacle")), true),
+            (png_with(812, 377, &[7; 100_000], Some("GIMP 2.10")), false),
+            (png(812, 377, Some("Spectacle")), true),
+        ] {
+            std::fs::write(&path, &bytes).unwrap();
+            let class = ClipClass::Image { width: 812, height: 377, screenshot };
+            assert_eq!(classify_image(&bytes, ""), class);
+            assert_eq!(classify_image_file(&path, ""), class);
+        }
+        std::fs::write(&path, b"not an image").unwrap();
+        assert_eq!(classify_image_file(&path, ""), ClipClass::Image { width: 0, height: 0, screenshot: false });
+        assert_eq!(software_text(b"Software\0\0\0en\0Programme\0Satty", true), Some(&b"Satty"[..]));
     }
 }

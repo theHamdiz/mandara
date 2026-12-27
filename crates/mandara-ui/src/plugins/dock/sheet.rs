@@ -373,7 +373,7 @@ pub fn decode_thumb(path: &Path, side: u32) -> Option<Arc<RenderImage>> {
     if u64::from(w) * u64::from(h) > PREVIEW_MAX_PIXELS {
         return None;
     }
-    let img = image::open(path).ok()?.thumbnail(side, side);
+    let img = mandara_media::picture::small(path, side).ok()?;
     let mut rgba = img.into_rgba8();
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);

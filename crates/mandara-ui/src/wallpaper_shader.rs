@@ -22,11 +22,13 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, Bounds, DevicePixels, Element, ElementId, GlobalElementId, ImageId, InspectorElementId, IntoElement, LayoutId, Pixels, Position, Style, TransitionImage, TransitionParams, Window, size};
 use image::GrayImage;
 use mandara_config::desktop::{SketchFill, SketchInk, SketchOptions, SketchOrder, WallpaperFill, WallpaperTransition};
+use mandara_core::shm_canvas::Frame;
 use mandara_theme::Color;
 
 /// Alpha of the faint outline left over the wallpaper
@@ -247,17 +249,45 @@ pub fn fraction(point: Option<(f32, f32)>, size: (f32, f32)) -> [f32; 2] {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     pub size: (u32, u32),
-    pub bgra: Vec<u8>,
+    pub bgra: Bytes,
+}
+
+/// Where an [`Image`]'s pixels are.
+#[derive(Clone, Debug)]
+pub enum Bytes {
+    Own(Vec<u8>),
+    /// The wallpaper canvas's own memory: read from there, never copied.
+    Shared(Arc<Frame>),
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Own(bytes) => bytes,
+            Self::Shared(frame) => frame.data(),
+        }
+    }
+}
+
+impl PartialEq for Bytes {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
 }
 
 impl Image {
-    /// Opaque premultiplied RGBA (a `tiny_skia` pixmap's bytes), swizzled in
-    /// place: alpha is 255, so premultiplied equals straight.
-    pub fn from_rgba(size: (u32, u32), mut rgba: Vec<u8>) -> Self {
-        for p in rgba.as_chunks_mut::<4>().0 {
-            p.swap(0, 2);
-        }
-        Self { size, bgra: rgba }
+    /// An opaque canvas (premultiplied, which for alpha 255 is straight).
+    pub fn from_frame(mut frame: Frame) -> Self {
+        frame.to_bgra();
+        Self::shared(Arc::new(frame))
+    }
+
+    /// The pixels of `frame` (stored B, G, R, A) where they are.
+    pub fn shared(frame: Arc<Frame>) -> Self {
+        debug_assert!(frame.is_bgra());
+        Self { size: (frame.width(), frame.height()), bgra: Bytes::Shared(frame) }
     }
 }
 
@@ -409,7 +439,7 @@ pub fn build_aux(rgba: &mut [u8], size: (u32, u32), mask: Option<&GrayImage>, ke
     if let Some(ink) = keep {
         keep_outline(rgba, size, &edge, (aw_, ah_), mask, ink);
     }
-    Image { size: (aw, ah), bgra: out }
+    Image { size: (aw, ah), bgra: Bytes::Own(out) }
 }
 
 /// Draws the outline ([`KEEP_ALPHA`]) into the full-size `rgba`: the edge
@@ -452,7 +482,7 @@ fn keep_outline(rgba: &mut [u8], (w, h): (u32, u32), edge: &[f32], (aw, ah): (us
 struct Upload {
     id: ImageId,
     size: gpui::Size<DevicePixels>,
-    bytes: Option<Vec<u8>>,
+    bytes: Option<Bytes>,
 }
 
 impl Upload {
@@ -460,6 +490,11 @@ impl Upload {
         // A fresh id from GPUI's own image counter; the empty image is dropped.
         let id = gpui::RenderImage::new(smallvec::SmallVec::<[image::Frame; 1]>::new()).id;
         Self { id, size: size(DevicePixels(image.size.0 as i32), DevicePixels(image.size.1 as i32)), bytes: Some(image.bgra) }
+    }
+
+    /// The same image, once more.
+    fn uploaded(&self) -> Self {
+        Self { id: self.id, size: self.size, bytes: None }
     }
 
     fn texture(&self) -> TransitionImage<'_> {
@@ -472,11 +507,25 @@ impl Upload {
 pub enum State {
     /// Not painted yet.
     Waiting,
+    /// The outgoing image was painted, alone, until [`Player::bring`].
+    Covering,
+    /// Everything was painted and held at the start until [`Player::go`].
+    Ready,
     Playing,
     /// The last frame (progress 1) was painted.
     Done,
     /// The GPU lost an image (device loss): end it now.
     Lost,
+}
+
+/// What a [`Player`] waits for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Wait {
+    /// The incoming image.
+    Image,
+    /// The word to start.
+    Word,
+    Nothing,
 }
 
 /// Plays one transition: owns its images, frees their CPU copies after
@@ -490,6 +539,7 @@ pub struct Player {
     duration: Duration,
     start: Option<Instant>,
     state: State,
+    wait: Wait,
 }
 
 /// A shared player, for the element that paints it.
@@ -497,15 +547,41 @@ pub type Shared = Rc<RefCell<Player>>;
 
 impl Player {
     pub fn new(look: Look, frames: Frames, duration: Duration) -> Self {
-        let subject = look.subject && frames.aux.is_some();
-        Self {
-            look: Look { subject, ..look },
-            from: Upload::new(frames.from),
-            to: Upload::new(frames.to),
-            aux: frames.aux.map(Upload::new),
-            duration: duration.max(MIN_DURATION),
-            start: None,
-            state: State::Waiting,
+        let subject = look.subject;
+        let mut player = Self::covering(look, frames.from, duration);
+        player.wait = Wait::Nothing;
+        player.look.subject = subject;
+        player.take(frames.to, frames.aux);
+        player
+    }
+
+    /// A player that shows `from` alone until it is given the incoming
+    /// image ([`Self::bring`]): one picture in memory at a time.
+    pub fn covering(look: Look, from: Image, duration: Duration) -> Self {
+        let from = Upload::new(from);
+        let to = from.uploaded();
+        Self { look: Look { subject: false, ..look }, from, to, aux: None, duration: duration.max(MIN_DURATION), start: None, state: State::Waiting, wait: Wait::Image }
+    }
+
+    /// The incoming image and how the change looks. It is uploaded with the
+    /// next frame, which (like all until [`Self::go`]) still shows the
+    /// start.
+    pub fn bring(&mut self, look: Look, to: Image, aux: Option<Image>) {
+        self.look = look;
+        self.wait = Wait::Word;
+        self.take(to, aux);
+    }
+
+    fn take(&mut self, to: Image, aux: Option<Image>) {
+        self.look.subject &= aux.is_some();
+        self.to = Upload::new(to);
+        self.aux = aux.map(Upload::new);
+    }
+
+    /// Starts moving with the next frame.
+    pub fn go(&mut self) {
+        if self.wait == Wait::Word {
+            self.wait = Wait::Nothing;
         }
     }
 
@@ -513,14 +589,23 @@ impl Player {
         self.state
     }
 
-    /// Linear progress at `now` (0 until the first frame).
+    /// Whether the next frame shows or uploads something new.
+    pub fn wants_frame(&self) -> bool {
+        match self.state {
+            State::Done | State::Lost => false,
+            State::Waiting | State::Playing => true,
+            State::Covering | State::Ready => self.wait == Wait::Nothing || self.cpu_bytes() > 0,
+        }
+    }
+
+    /// Linear progress at `now` (0 until the first moving frame).
     pub fn progress(&self, now: Instant) -> f32 {
         self.start.map_or(0.0, |s| (now.saturating_duration_since(s).as_secs_f32() / self.duration.as_secs_f32()).clamp(0.0, 1.0))
     }
 
     /// Bytes still held on the CPU (0 once uploaded).
     pub fn cpu_bytes(&self) -> usize {
-        [Some(&self.from), Some(&self.to), self.aux.as_ref()].into_iter().flatten().filter_map(|u| u.bytes.as_ref()).map(Vec::capacity).sum()
+        [Some(&self.from), Some(&self.to), self.aux.as_ref()].into_iter().flatten().filter_map(|u| u.bytes.as_ref()).map(|b| b.len()).sum()
     }
 
     fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
@@ -528,9 +613,11 @@ impl Player {
             return;
         }
         let now = Instant::now();
-        let start = *self.start.get_or_insert(now);
+        if self.wait == Wait::Nothing {
+            self.start.get_or_insert(now);
+        }
         let progress = self.progress(now);
-        let params = self.look.params(progress, now.saturating_duration_since(start).as_secs_f32());
+        let params = self.look.params(progress, self.start.map_or(0.0, |s| now.saturating_duration_since(s).as_secs_f32()));
         let uploading = self.cpu_bytes();
         let painted = window.paint_transition(bounds, self.from.texture(), self.to.texture(), self.aux.as_ref().map(Upload::texture), params);
         if uploading > 0 {
@@ -542,7 +629,12 @@ impl Player {
                 for u in [Some(&mut self.from), Some(&mut self.to), self.aux.as_mut()].into_iter().flatten() {
                     u.bytes = None;
                 }
-                self.state = if progress >= 1.0 { State::Done } else { State::Playing };
+                self.state = match self.wait {
+                    Wait::Image => State::Covering,
+                    Wait::Word => State::Ready,
+                    Wait::Nothing if progress >= 1.0 => State::Done,
+                    Wait::Nothing => State::Playing,
+                };
             }
             Ok(false) => self.state = State::Lost,
             Err(err) => {
@@ -563,7 +655,7 @@ impl Player {
             u.bytes = None;
             window.drop_transition_image(u.id);
         }
-        self.from = Upload { id: self.to.id, size: self.to.size, bytes: None };
+        self.from = self.to.uploaded();
         self.aux = None;
         self.look.subject = false;
     }
@@ -769,17 +861,21 @@ mod tests {
 
     #[test]
     fn images_swizzle_in_place() {
-        let img = Image::from_rgba((1, 2), vec![1, 2, 3, 255, 4, 5, 6, 255]);
-        assert_eq!(img.bgra, vec![3, 2, 1, 255, 6, 5, 4, 255]);
+        let mut frame = Frame::new(1, 2).unwrap();
+        frame.data_mut().copy_from_slice(&[1, 2, 3, 255, 4, 5, 6, 255]);
+        let img = Image::from_frame(frame);
+        assert_eq!((img.size, &*img.bgra), ((1, 2), &[3, 2, 1, 255, 6, 5, 4, 255][..]));
     }
 
     #[test]
     fn players_count_their_cpu_copies() {
-        let frame = |n: usize| Image { size: (2, 2), bgra: vec![0; n] };
+        let frame = |n: usize| Image { size: (2, 2), bgra: Bytes::Own(vec![0; n]) };
         let p = Player::new(look(WallpaperTransition::Tear), Frames { from: frame(16), to: frame(16), aux: None }, Duration::from_secs(1));
         assert_eq!(p.cpu_bytes(), 32);
         assert_eq!(p.state(), State::Waiting);
         assert_eq!(p.progress(Instant::now()), 0.0, "nothing plays before the first frame");
         assert!(!p.look.subject, "no helper image, no subject");
+        let p = Player::new(look(WallpaperTransition::Sketch), Frames { from: frame(16), to: frame(16), aux: Some(frame(16)) }, Duration::from_secs(1));
+        assert!(p.look.subject, "the helper image marks the subject");
     }
 }

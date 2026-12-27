@@ -37,7 +37,7 @@ mandara-media.workspace = true
 mandara-wallgen-model.workspace = true
 tiny-skia.workspace = true
 # Already used by image: stream full reading cards without a full-height RGBA buffer.
-png = { version = "0.18.1", default-features = false }
+png.workspace = true
 nucleo-matcher.workspace = true
 pulldown-cmark.workspace = true
 dirs.workspace = true

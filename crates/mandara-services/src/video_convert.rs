@@ -244,6 +244,14 @@ pub enum TargetCodec {
     H264,
 }
 
+/// Threads for reading and for writing a clip. More of them hold more
+/// pictures at once without finishing any sooner.
+const MAX_THREADS: usize = 16;
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get()).min(MAX_THREADS)
+}
+
 /// The `ffmpeg` arguments that convert `source` into `out` (a WebM).
 pub fn args(source: &Path, out: &Path, encoder: Encoder) -> Vec<OsString> {
     args_as(source, out, TargetCodec::Av1, Some(encoder))
@@ -272,11 +280,14 @@ pub fn args_as(
         "-progress",
         "pipe:1",
         "-y",
-        "-i",
     ]
     .into_iter()
     .map(OsString::from)
     .collect();
+    // For reading the clip, and below for writing the copy.
+    let threads = ["-threads".into(), threads().to_string().into()];
+    v.extend(threads.clone());
+    v.push("-i".into());
     v.push(source.into());
     for a in [
         "-map",
@@ -291,6 +302,7 @@ pub fn args_as(
         v.push(a.into());
     }
     v.push(scale.into());
+    v.extend(threads);
     v.push("-fpsmax".into());
     v.push(MAX_FPS.to_string().into());
     v.push("-c:v".into());
@@ -598,6 +610,9 @@ mod tests {
         );
         assert!(vf.ends_with("format=yuv420p"), "{vf}");
         assert_eq!(a[at("-fpsmax") + 1], "60");
+        let threads: Vec<usize> = a.windows(2).filter(|w| w[0] == "-threads").map(|w| w[1].parse().unwrap()).collect();
+        assert!(threads.len() == 2 && threads.iter().all(|n| (1..=MAX_THREADS).contains(n)), "{threads:?}");
+        assert!(at("-threads") < at("-i"), "the first is for reading");
         assert!(at("-progress") < at("-i"), "global options come first");
         let aom: Vec<String> = args(Path::new("a"), Path::new("b"), Encoder::Aom)
             .into_iter()

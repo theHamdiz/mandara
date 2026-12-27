@@ -536,7 +536,9 @@ dir and session bus, a dead system bus), lets it settle for 3 minutes and
 fails when resident or anonymous memory, the thread count or idle CPU is
 over budget or can't be read, when the shell exits while it is measured,
 or when a Vulkan renderer also loaded the OpenGL driver. It also prints
-the idle wakeups per second, which have no budget yet.
+the idle wakeups per second and the fair share of memory of every Mandara
+process together ([how it is counted](performance.md#memory-the-fair-share)),
+which have no budget yet.
 
 Measured on 2026-10-28 that way on the development machine (RX 9070 XT,
 RADV), with copies of the real config, notes, to-dos and clipboard history,
@@ -683,6 +685,15 @@ Measured and not shipped, speed first:
   — Studio, the greeter's AV1 video, the lock screen, recording, OCR — is
   then treated as cold and optimized for size, so the training would have
   to cover all of them first.
+  It is the largest saving left: counted as a fair share (2026-12-26), the
+  program's own code and read-only data are about 64 of the 90–99 MiB of
+  an idle shell, so halving the code would take roughly 25 MiB off every
+  figure in [performance.md](performance.md#memory-the-fair-share). A
+  committed list of functions in their starting order (a linker ordering
+  file) needs no training run in the pipeline, but it goes stale: symbol
+  names carry hashes that change with the compiler and crate versions.
+  Either way the order has to be made for each release, in the release
+  workflow.
 
 ### Start-up memory
 

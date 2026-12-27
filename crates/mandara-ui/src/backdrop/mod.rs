@@ -57,7 +57,8 @@ use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
@@ -66,10 +67,10 @@ use mandara_config::desktop::{WallpaperFill, WallpaperTransition, effective_wall
 use mandara_config::outputs::{DisplaysConfig, SurfaceKind, assignment_any};
 use mandara_config::desktop_widgets::Insets;
 use mandara_config::WallpaperConfig;
-use mandara_core::shm_canvas::{CanvasLayer, FRAME_TIMEOUT, Host, OutputInfo, Place, Rect, View, Waker, snap};
+use mandara_core::shm_canvas::{CanvasLayer, FRAME_TIMEOUT, Frame, Host, OutputInfo, Patch, Place, Rect, View, Waker, snap};
 use mandara_theme::Color;
 
-use self::paint::{CutSource, DecorGeometry, DecorInput, FontNames};
+use self::paint::{Canvas, CutSource, DecorGeometry, DecorInput, FontNames};
 use crate::desktop::{self, DateLine, PILL_LIFT};
 use crate::lock::paint::TextPainter;
 
@@ -219,6 +220,44 @@ pub struct OutputBoxes {
 }
 
 impl Scene {
+    /// The wallpaper with nothing on it, for the time before the shell
+    /// knows the rest; `None` when it isn't a still picture everywhere.
+    fn wallpaper_only(cfg: &mandara_config::ShellConfig) -> Option<Self> {
+        let w = &cfg.wallpaper;
+        let v = &w.variants;
+        let moves = [&w.path, &v.light, &v.dark].into_iter().flatten().chain(v.monitors.values()).any(|p| video::is_video(p));
+        if !w.enabled || moves {
+            return None;
+        }
+        Some(Self {
+            enabled: true,
+            wallpaper: WallpaperConfig { desktop_clock: false, ..w.clone() },
+            live: HashMap::new(),
+            live_card_input: HashMap::new(),
+            live_play: Vec::new(),
+            dark: cfg.theme.mode.is_dark(),
+            h24: cfg.general.clock_24h,
+            rtl: cfg.general.locale.is_rtl(),
+            displays: cfg.displays.clone(),
+            primary: Color::default(),
+            fonts: FontNames::default(),
+            date: None,
+            masks: HashMap::new(),
+            mask_generation: 0,
+            ring: Vec::new(),
+            reduce_motion: cfg.motion.reduced(mandara_core::spring::system_reduced_motion()),
+            depth_clock_displays: Vec::new(),
+            widgets: widgets::WidgetScene::default(),
+            safe_bar: Insets::default(),
+            safe_bare: Insets::default(),
+            editing: false,
+            video_play: Vec::new(),
+            depth: DepthLook::default(),
+            intensity: cfg.motion.intensity(),
+            overlay: false,
+        })
+    }
+
     /// What the desktop keeps clear of on the output known by `names`
     /// (logical px).
     fn safe_for(&self, names: &[String]) -> Insets {
@@ -231,8 +270,7 @@ enum Msg {
     Scene(Box<Scene>),
     Edit(String, widgets::actions::Action),
     TextEditing(bool),
-    /// The transition surface of output `.0`'s change `.1` played to its
-    /// end, or could not open.
+    /// How far the transition surface `.1` of output `.0` is.
     Overlay(u32, u64, overlay::Reply),
     /// This wallpaper can be shown now (a video's converted copy is
     /// ready): load it again without waiting for [`LOAD_RETRY`].
@@ -263,12 +301,14 @@ enum Event {
     /// This wallpaper could not be shown (the reason): the shell converts
     /// a video that needs it, or says why ([`crate::wallpaper_convert`]).
     LoadFailed(PathBuf, String),
-    /// Play a transition on a GPU surface ([`overlay`]).
+    /// Cover an output with a GPU surface for a transition ([`overlay`]).
     Overlay(Box<overlay::Request>),
+    /// The desktop output `.0`'s surface `.1` changes to.
+    OverlayBring(u32, u64, Box<overlay::Incoming>),
     /// Output `.0`'s change `.1` was settled without its surface: close it.
     OverlayCancel(u32, u64),
-    /// The planes show output `.0`'s new desktop of change `.1`: the
-    /// surface may go.
+    /// The planes show the new desktop under output `.0`'s surface `.1`:
+    /// it may start moving.
     OverlaySwapped(u32, u64),
 }
 
@@ -302,6 +342,54 @@ pub fn running(cx: &App) -> bool {
     cx.has_global::<GlobalBackdrop>()
 }
 
+/// A running renderer's ends.
+struct Launched {
+    tx: mpsc::Sender<Msg>,
+    waker: Arc<Waker>,
+    events: async_channel::Receiver<Event>,
+}
+
+impl Launched {
+    fn on(layer: CanvasLayer) -> anyhow::Result<Self> {
+        let waker = Arc::new(Waker::new()?);
+        let (tx, rx) = mpsc::channel();
+        let (ev_tx, events) = async_channel::unbounded();
+        let thread_waker = waker.clone();
+        std::thread::Builder::new().name("mandara-wallpaper".into()).spawn(move || {
+            if let Err(err) = run(layer, rx, thread_waker, ev_tx.clone()) {
+                tracing::error!("wallpaper renderer stopped: {err:#}");
+                let _ = ev_tx.send_blocking(Event::Failed(format!("{err:#}")));
+            }
+        })?;
+        Ok(Self { tx, waker, events })
+    }
+}
+
+/// The renderer [`head_start`] launched, until [`init`] takes it over.
+static HEAD_START: Mutex<Option<Launched>> = Mutex::new(None);
+
+/// Puts the wallpaper on screen while the rest of the shell is still
+/// starting: the renderer needs nothing of it, and the picture's memory is
+/// back before the interface asks for its own. The clock and the widgets
+/// follow with [`init`]'s first scene.
+pub fn head_start(cfg: &mandara_config::ShellConfig) {
+    if !software_enabled() {
+        return;
+    }
+    let Some(scene) = Scene::wallpaper_only(cfg) else { return };
+    match Launched::on(CanvasLayer::Background) {
+        Ok(renderer) => {
+            if renderer.tx.send(Msg::Scene(Box::new(scene))).is_ok() {
+                renderer.waker.wake();
+            }
+            if let Ok(mut held) = HEAD_START.lock() {
+                *held = Some(renderer);
+            }
+        }
+        Err(err) => tracing::warn!("wallpaper: {err:#}"),
+    }
+}
+
 /// Starts the renderer on the background layer. `fallback` runs (once) if
 /// it cannot start, e.g. to open the GPUI windows instead.
 pub fn init(fallback: impl FnOnce(&mut App) + 'static, cx: &mut App) {
@@ -313,28 +401,15 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
     if running(cx) {
         return;
     }
-    let waker = match Waker::new() {
-        Ok(w) => Arc::new(w),
+    let head_start = HEAD_START.lock().ok().and_then(|mut h| h.take()).filter(|_| layer == CanvasLayer::Background);
+    let Launched { tx, waker, events: ev_rx } = match head_start.map_or_else(|| Launched::on(layer), Ok) {
+        Ok(renderer) => renderer,
         Err(err) => {
             tracing::error!("wallpaper renderer: {err:#}");
             fallback(cx);
             return;
         }
     };
-    let (tx, rx) = mpsc::channel();
-    let (ev_tx, ev_rx) = async_channel::unbounded();
-    let thread_waker = waker.clone();
-    let spawned = std::thread::Builder::new().name("mandara-wallpaper".into()).spawn(move || {
-        if let Err(err) = run(layer, rx, thread_waker, ev_tx.clone()) {
-            tracing::error!("wallpaper renderer stopped: {err:#}");
-            let _ = ev_tx.send_blocking(Event::Failed(format!("{err:#}")));
-        }
-    });
-    if let Err(err) = spawned {
-        tracing::error!("wallpaper renderer thread: {err}");
-        fallback(cx);
-        return;
-    }
     let driver = Rc::new(RefCell::new(Driver { tx, waker, outputs: Vec::new(), last: None, watching_idle: false, watching_power: false, overlay_failures: 0 }));
     cx.set_global(GlobalBackdrop(driver));
     crate::plugins::diagnostics::set_software_wallpaper(true);
@@ -372,6 +447,11 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
                 Event::Edit(id, action, placement) => crate::desktop_text::open(id, action, placement, cx),
                 Event::FinishText => { crate::desktop_text::finish(cx); }
                 Event::Overlay(req) => overlay::open(*req, overlay_reply, cx),
+                Event::OverlayBring(out, serial, incoming) => {
+                    if !overlay::bring(out, serial, *incoming, cx) {
+                        overlay_reply(out, serial, overlay::Reply::Failed, cx);
+                    }
+                }
                 Event::OverlayCancel(out, serial) => overlay::close(out, Some(serial), cx),
                 Event::OverlaySwapped(out, serial) => overlay::swapped(out, serial, cx),
                 Event::LoadFailed(path, why) => crate::wallpaper_convert::unshowable(path, why, cx),
@@ -464,8 +544,8 @@ pub(crate) fn wake(cx: &mut App) {
     refresh(cx);
 }
 
-/// Tells the renderer how a transition surface ended; failures in a row
-/// turn the surface off.
+/// Tells the renderer how far a transition surface is; failures in a row
+/// turn the surfaces off.
 fn overlay_reply(out: u32, serial: u64, reply: overlay::Reply, cx: &mut App) {
     let Some(driver) = cx.try_global::<GlobalBackdrop>().map(|g| g.0.clone()) else { return };
     let off = {
@@ -714,6 +794,9 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
     let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
+    if !items.iter().any(|w| matches!(w.kind, WidgetKind::Quran(_))) {
+        crate::plugins::quran::off_the_desktop(cx);
+    }
     if items.is_empty() {
         return widgets::WidgetScene::default();
     }
@@ -1117,8 +1200,41 @@ struct Want {
 type CutKey = (PathBuf, u64);
 
 enum Job {
-    Loaded { out: u32, serial: u64, want: Want, result: Result<(paint::Background, Option<(CutSource, CutKey)>, Option<Box<Prepared>>), String> },
+    /// The outgoing wallpaper again and its subject, for a transition
+    /// surface to start from.
+    Old { out: u32, serial: u64, result: Result<(paint::Background, Option<CutSource>), String> },
+    Loaded { out: u32, serial: u64, want: Want, result: Result<Loaded, String> },
     Cut { out: u32, want: Want, key: CutKey, result: Result<Option<CutSource>, String> },
+}
+
+/// A wallpaper ready to show.
+struct Loaded {
+    bg: paint::Background,
+    cut: Option<(CutSource, CutKey)>,
+    /// Sketch's helper image ([`crate::wallpaper_shader::build_aux`]).
+    aux: Option<crate::wallpaper_shader::Image>,
+    /// That image has the subject.
+    subject: bool,
+}
+
+/// The picture jobs of one output: one at a time, and only the newest
+/// request's to its end, however quickly wallpapers are changed.
+#[derive(Default)]
+struct Loader {
+    /// Serial of the newest request.
+    newest: AtomicU64,
+    turn: Mutex<()>,
+}
+
+impl Loader {
+    /// Runs `job` when its turn comes, unless a newer request came first.
+    fn run<T>(&self, serial: u64, job: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
+        if self.newest.load(Ordering::Acquire) != serial {
+            return Err("a newer wallpaper was chosen".into());
+        }
+        job()
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -1141,51 +1257,50 @@ struct Slot {
     cut_refresh: bool,
 }
 
-/// A wallpaper loaded and handed to a transition surface: shown on the
-/// planes when the surface reports its end ([`overlay`]).
-struct Pending {
+/// A change playing on a transition surface ([`overlay`]), until the planes
+/// under it show the new desktop.
+struct Cover {
+    /// The surface's own serial: it stays for the newest change when
+    /// wallpapers are changed quickly.
     serial: u64,
+    stage: Stage,
+}
+
+enum Stage {
+    /// It opens with the old desktop; shown without it if it hasn't
+    /// reported by then.
+    Opening(Instant),
+    /// It covers the output while the new wallpaper loads.
+    Loading,
+    /// It takes the new desktop (same deadline).
+    Taking(Box<Taking>, Instant),
+}
+
+/// The new desktop while a surface uploads it.
+struct Taking {
     want: Want,
-    bg: paint::Background,
+    /// Baked, and shared with the surface.
+    frame: Arc<Frame>,
+    /// The wallpaper's own pixels under what was baked onto it.
+    under: Vec<Patch>,
+    tone: RgbImage,
     cut: Option<(CutSource, CutKey)>,
-    /// Shown without the surface if it hasn't reported by then.
-    deadline: Instant,
 }
 
 /// What [`show`] does with a loaded wallpaper.
 enum Plan {
-    /// The transition picked for this change: on a GPU surface when
-    /// `Prepared` allows. `kind` is the pre–reduced-motion pick (so a
-    /// random roll is not re-rolled here).
-    Auto { prepared: Option<Box<Prepared>>, kind: WallpaperTransition },
-    /// Instantly (a transition surface just showed the change).
+    /// The transition picked for this change, as the planes play it.
+    Auto(WallpaperTransition),
+    /// Instantly (under a transition surface, or in its place).
     Cut,
-    /// A crossfade on the planes (a transition surface failed).
-    Fade,
 }
 
-/// What the load job prepared for a transition surface.
-struct Prepared {
-    /// The outgoing wallpaper's own pixels and its subject, decoded again
-    /// (the planes keep no copy).
-    old: paint::Background,
-    old_cut: Option<CutSource>,
-    /// Sketch's helper image ([`crate::wallpaper_shader::build_aux`]).
-    aux: Option<crate::wallpaper_shader::Image>,
-    subject: bool,
-}
+/// What a load job makes besides the wallpaper for Sketch: the subject
+/// mask of the incoming wallpaper, and the line colour to leave a faint
+/// outline in (keep the outline), if any.
+type SketchPrep = (Option<PathBuf>, Option<(mandara_config::desktop::SketchInk, Color)>);
 
-/// What the load job should prepare for a transition surface.
-#[derive(Clone)]
-struct Prep {
-    old: Want,
-    old_cut: Option<CutKey>,
-    /// Sketch: the incoming wallpaper's subject mask, and the line colour
-    /// to leave a faint outline in (keep the outline), if any.
-    sketch: Option<(Option<PathBuf>, Option<(mandara_config::desktop::SketchInk, Color)>)>,
-}
-
-/// How long past its length a transition surface may take to report.
+/// How long a transition surface may take to report.
 const PENDING_SLACK: Duration = Duration::from_secs(3);
 
 struct Trans {
@@ -1194,9 +1309,9 @@ struct Trans {
     start: Instant,
     dur: Duration,
     rtl: bool,
-    /// The incoming wallpaper's own pixels while its plane shows the baked
-    /// incoming desktop ([`bake`]); painted back when the transition ends.
-    raw: Option<tiny_skia::Pixmap>,
+    /// The incoming wallpaper's own pixels under what was baked onto its
+    /// plane ([`bake`]); put back when the transition ends.
+    under: Vec<Patch>,
     /// The baked desktop includes the incoming depth subject (one cut out
     /// later fades in once the transition is over).
     baked_cut: bool,
@@ -1240,10 +1355,11 @@ struct Out {
     failed: Option<(Want, Instant)>,
     trans: Option<Trans>,
     /// A change playing on a transition surface ([`overlay`]).
-    pending: Option<Pending>,
+    cover: Option<Cover>,
     /// Report to the shell, after the next commit, that the planes show
-    /// that change's new desktop.
+    /// the new desktop under that surface.
     swapped: Option<u64>,
+    loader: Arc<Loader>,
     painted: Painted,
     ring: f32,
     ring_at: Instant,
@@ -1266,8 +1382,9 @@ impl Out {
             last_transition: None,
             failed: None,
             trans: None,
-            pending: None,
+            cover: None,
             swapped: None,
+            loader: Arc::default(),
             painted: Painted::default(),
             ring: 0.0,
             ring_at: Instant::now(),
@@ -1279,13 +1396,20 @@ impl Out {
     fn reset(&mut self) {
         self.slots = [None, None];
         self.trans = None;
-        self.pending = None;
+        self.cover = None;
         self.loading = None;
         self.play_transition = None;
         self.painted = Painted::default();
         self.ring = 0.0;
         self.ring_painted = None;
         self.widgets.clear();
+    }
+
+    /// The serial of a new request, which makes older jobs useless.
+    fn next_load(&mut self) -> u64 {
+        self.serial += 1;
+        self.loader.newest.store(self.serial, Ordering::Release);
+        self.serial
     }
 
     fn current(&self) -> Option<&Slot> {
@@ -1325,7 +1449,7 @@ struct Renderer {
     /// Niri Overview / between-workspace wallpaper copy (`place-within-backdrop`).
     backdrop: Option<Host>,
     /// Wallpaper pixels waiting for the Niri backdrop canvas to configure.
-    backdrop_pending: HashMap<u32, Arc<tiny_skia::Pixmap>>,
+    backdrop_pending: HashMap<u32, Frame>,
 }
 
 fn key(parts: impl std::fmt::Debug) -> u64 {
@@ -1566,7 +1690,13 @@ impl Renderer {
 
     fn sync_outputs(&mut self, host: &Host, events: &async_channel::Sender<Event>) {
         let infos = host.outputs();
-        self.outs.retain(|o| infos.iter().any(|i| i.id == o.id));
+        self.outs.retain_mut(|o| {
+            let there = infos.iter().any(|i| i.id == o.id);
+            if !there {
+                uncover(o, events);
+            }
+            there
+        });
         // Drop Niri backdrop paints for outputs that are gone; keep entries
         // for connected canvases that have not configured yet.
         self.backdrop_pending.retain(|id, _| infos.iter().any(|i| i.id == *id));
@@ -1585,6 +1715,7 @@ impl Renderer {
                 _ => None,
             };
             if !info.has_canvas && out.geom.is_some() {
+                uncover(out, events);
                 out.reset();
             }
             if geom != out.geom {
@@ -1672,6 +1803,7 @@ impl Renderer {
         if !assigned {
             host.remove_canvas(id);
             clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
+            uncover(out, &self.events);
             out.reset();
             out.geom = None;
             return Ok(());
@@ -1680,9 +1812,7 @@ impl Renderer {
         // On the bottom layer the desktop widgets stay above the scene (on
         // the background layer) and below windows.
         if host.ensure_canvas(id, live.map(|_| CanvasLayer::Bottom)) {
-            if let Some(pending) = &out.pending {
-                let _ = self.events.send_blocking(Event::OverlayCancel(id, pending.serial));
-            }
+            uncover(out, &self.events);
             out.reset();
             out.geom = None;
         }
@@ -1710,7 +1840,7 @@ impl Renderer {
             }
             out.slots = [None, None];
             out.trans = None;
-            out.pending = None;
+            uncover(out, &self.events);
             out.loading = None;
             out.play_transition = None;
             out.painted.cut = [None, None];
@@ -1725,27 +1855,45 @@ impl Renderer {
             host.commit(id, false)?;
             return Ok(());
         };
-        // Load what should be shown (a change playing on a transition
-        // surface counts as shown).
-        let shown = out.current().map(|s| &s.want) == Some(&want) || out.pending.as_ref().is_some_and(|p| p.want == want);
+        // Load what should be shown (what a transition surface is taking
+        // counts as shown).
+        let taking = out.cover.as_ref().and_then(|c| if let Stage::Taking(t, _) = &c.stage { Some(&t.want) } else { None });
+        let shown = taking.or(out.current().map(|s| &s.want)) == Some(&want);
+        let taking = taking.is_some();
         let pending = out.loading.as_ref().is_some_and(|(_, w)| *w == want);
         let resting = out.failed.as_ref().is_some_and(|(w, at)| *w == want && at.elapsed() < LOAD_RETRY);
-        if !shown && !pending && !resting {
-            out.serial += 1;
-            out.loading = Some((out.serial, want.clone()));
+        if shown && !taking && out.loading.is_some() {
+            // Back to what is still there before the other one arrived.
+            out.next_load();
+            out.loading = None;
+            out.play_transition = None;
+            uncover(out, &self.events);
+        }
+        // A surface about to change its desktop finishes that first.
+        if !shown && !pending && !resting && !taking {
+            let serial = out.next_load();
+            out.loading = Some((serial, want.clone()));
             let kind = scene.wallpaper.change_transition(out.last_transition, crate::slideshow::seed());
             out.play_transition = Some(kind);
-            let mask = mask_for(scene, &want);
-            let prep = prep_for(scene, out, &want, kind);
-            spawn_load(id, out.serial, want.clone(), mask, prep, self.jobs_tx.clone(), self.waker.clone());
+            let jobs = Jobs { tx: self.jobs_tx.clone(), waker: self.waker.clone() };
+            match (out.cover.as_ref().map(|c| &c.stage), overlay_start(scene, out, &want, kind)) {
+                // Still opening: it asks for the newest one when it is there.
+                (Some(Stage::Opening(_)), Some(_)) => {}
+                (Some(_), Some(_)) => load_want(scene, out, true, &jobs),
+                (None, Some((old, cut))) => spawn_old(out, old, cut, &jobs),
+                (_, None) => {
+                    uncover(out, &self.events);
+                    load_want(scene, out, false, &jobs);
+                }
+            }
         }
-        // A transition surface that never reported: show its change.
-        if out.pending.as_ref().is_some_and(|p| now >= p.deadline) {
-            tracing::warn!("wallpaper transition on {}: no end reported; showing the new wallpaper", out.name);
-            let ring_bands = Vec::new();
-            let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
-            let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-            settle_pending(host, &mut self.outs[i], scene, self.alpha, &mut cx, &self.events, &mut self.backdrop, &mut self.backdrop_pending)?;
+        // A transition surface that never reported: go on without it.
+        let late = out.cover.as_ref().is_some_and(|c| matches!(&c.stage, Stage::Opening(at) | Stage::Taking(_, at) if now >= *at));
+        if late {
+            tracing::warn!("wallpaper transition on {}: the surface didn't report; showing the new wallpaper", out.name);
+            let serial = out.cover.as_ref().map_or(0, |c| c.serial);
+            let _ = self.events.send_blocking(Event::OverlayCancel(id, serial));
+            self.on_overlay(id, serial, overlay::Reply::Failed, host);
         }
         let out = &mut self.outs[i];
         // Depth masks of the shown slots.
@@ -1794,29 +1942,47 @@ impl Renderer {
         Ok(())
     }
 
-    /// A transition surface ended (`Done`: the planes take the new desktop
-    /// now) or could not open (`Failed`: the planes fade to it).
-    fn on_overlay(&mut self, out: u32, serial: u64, reply: overlay::Reply, host: &mut Host) {
+    /// A transition surface covers its output (the new wallpaper is loaded
+    /// now), took the new desktop (the planes change under it), or is not
+    /// there (the change goes on without it).
+    fn on_overlay(&mut self, id: u32, serial: u64, reply: overlay::Reply, host: &mut Host) {
         let Some(scene) = self.scene.as_ref() else { return };
-        let Some(i) = self.outs.iter().position(|o| o.id == out) else { return };
-        if self.outs[i].pending.as_ref().is_none_or(|p| p.serial != serial) {
-            return;
-        }
-        let Some(p) = self.outs[i].pending.take() else { return };
-        let plan = match reply {
-            overlay::Reply::Done => Plan::Cut,
-            overlay::Reply::Failed => Plan::Fade,
-        };
-        let ring_bands = Vec::new();
-        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
-        let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-        match show(host, &mut self.outs[i], p.want, p.bg, p.cut, scene, self.alpha, &mut cx, plan, &self.events, &mut self.backdrop, &mut self.backdrop_pending) {
-            Ok(()) if reply == overlay::Reply::Done => self.outs[i].swapped = Some(serial),
-            Ok(()) => {}
-            Err(err) => {
-                tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
-                // The surface must not stay over planes that couldn't change.
-                let _ = self.events.send_blocking(Event::OverlayCancel(out, serial));
+        let Some(i) = self.outs.iter().position(|o| o.id == id) else { return };
+        let out = &mut self.outs[i];
+        let Some(cover) = out.cover.take_if(|c| c.serial == serial) else { return };
+        let jobs = Jobs { tx: self.jobs_tx.clone(), waker: self.waker.clone() };
+        match (cover.stage, reply) {
+            (Stage::Opening(_), overlay::Reply::Covered) => {
+                out.cover = Some(Cover { serial, stage: Stage::Loading });
+                load_want(scene, out, true, &jobs);
+            }
+            (Stage::Opening(_), _) => {
+                out.play_transition = Some(WallpaperTransition::Fade);
+                load_want(scene, out, false, &jobs);
+            }
+            // Its picture is on the way and fades in.
+            (Stage::Loading, overlay::Reply::Failed) => out.play_transition = Some(WallpaperTransition::Fade),
+            (stage @ Stage::Loading, _) => out.cover = Some(Cover { serial, stage }),
+            (Stage::Taking(taking, _), reply) => {
+                let Taking { want, frame, under, tone, cut } = *taking;
+                let frame = Arc::try_unwrap(frame).or_else(|shared| shared.duplicate());
+                let shown = frame.and_then(|mut frame| {
+                    mandara_core::shm_canvas::restore(&mut frame, &under);
+                    drop(under);
+                    let ring_bands = Vec::new();
+                    let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+                    let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
+                    show(host, out, want, paint::Background { frame, tone }, cut, scene, self.alpha, &mut cx, Plan::Cut, &mut self.backdrop, &mut self.backdrop_pending)
+                });
+                match shown {
+                    Ok(()) if reply == overlay::Reply::Taken => out.swapped = Some(serial),
+                    Ok(()) => {}
+                    Err(err) => {
+                        tracing::warn!("wallpaper on {}: {err:#}", out.name);
+                        // The surface must not play over planes that couldn't change.
+                        let _ = self.events.send_blocking(Event::OverlayCancel(id, serial));
+                    }
+                }
             }
         }
     }
@@ -1845,13 +2011,14 @@ impl Renderer {
 
     fn on_job(&mut self, job: Job, host: &mut Host) {
         match job {
+            Job::Old { out, serial, result } => self.on_old(out, serial, result, host),
             Job::Loaded { out, serial, want, result } => {
                 let Some(i) = self.outs.iter().position(|o| o.id == out) else { return };
                 if self.outs[i].loading.as_ref().is_none_or(|(g, _)| *g != serial) {
                     return;
                 }
                 self.outs[i].loading = None;
-                let (bg, cut, prepared) = match result {
+                let Loaded { bg, cut, aux, subject } = match result {
                     Ok(v) => v,
                     Err(err) => {
                         tracing::warn!("wallpaper: {err} (trying again in {} s)", LOAD_RETRY.as_secs());
@@ -1863,17 +2030,16 @@ impl Renderer {
                         }
                         self.outs[i].failed = Some((want, Instant::now()));
                         self.outs[i].play_transition = None;
+                        uncover(&mut self.outs[i], &self.events);
                         return;
                     }
                 };
                 // Shown: a later failure of the same file is news again.
                 self.outs[i].failed = None;
-                if self.outs[i].geom.is_none_or(|g| g.physical != want.size) {
+                let fits = self.outs[i].geom.is_some_and(|g| g.physical == want.size);
+                let Some(scene) = self.scene.as_ref().filter(|_| fits) else {
                     self.outs[i].play_transition = None;
-                    return;
-                }
-                let Some(scene) = self.scene.as_ref() else {
-                    self.outs[i].play_transition = None;
+                    uncover(&mut self.outs[i], &self.events);
                     return;
                 };
                 let ring_bands = self.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands().to_vec()).unwrap_or_default();
@@ -1881,8 +2047,13 @@ impl Renderer {
                 let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
                 let kind = self.outs[i].play_transition.take().unwrap_or(scene.wallpaper.transition);
                 self.outs[i].last_transition = Some(kind);
-                if let Err(err) = show(host, &mut self.outs[i], want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto { prepared, kind }, &self.events, &mut self.backdrop, &mut self.backdrop_pending) {
-                    tracing::warn!("wallpaper on {}: {err:#}", self.outs[i].name);
+                let out = &mut self.outs[i];
+                if out.cover.is_some() {
+                    bring(out, want, Loaded { bg, cut, aux, subject }, kind, scene, host, &mut cx, &self.events);
+                    return;
+                }
+                if let Err(err) = show(host, out, want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto(kind), &mut self.backdrop, &mut self.backdrop_pending) {
+                    tracing::warn!("wallpaper on {}: {err:#}", out.name);
                 }
             }
             Job::Cut { out, want, key, result } => {
@@ -1913,6 +2084,38 @@ impl Renderer {
                 // Only this slot's plane changes (the other's key covers
                 // what it depends on).
                 o.painted.cut[index] = None;
+            }
+        }
+    }
+
+    /// The outgoing wallpaper is there again: bakes that desktop and opens
+    /// the transition surface with it.
+    fn on_old(&mut self, id: u32, serial: u64, result: Result<(paint::Background, Option<CutSource>), String>, host: &mut Host) {
+        let Some(scene) = self.scene.as_ref() else { return };
+        let Some(out) = self.outs.iter_mut().find(|o| o.id == id) else { return };
+        if out.loading.as_ref().is_none_or(|(g, _)| *g != serial) {
+            return;
+        }
+        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+        let ring_bands = self.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands().to_vec()).unwrap_or_default();
+        let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
+        let kind = out.play_transition.unwrap_or(scene.wallpaper.transition);
+        let request = result.and_then(|(old, cut)| {
+            // A fade still running ends here, or the change does without.
+            if !finish_transition(host, out, self.alpha).map_err(|e| format!("{e:#}"))? {
+                return Err("the last transition is still on the planes".into());
+            }
+            old_desktop(out, old, cut, kind, scene, host, &mut cx).ok_or_else(|| "the output changed".into())
+        });
+        let opened = request.map(|req| self.events.send_blocking(Event::Overlay(Box::new(req))).is_ok());
+        match opened {
+            Ok(true) => out.cover = Some(Cover { serial, stage: Stage::Opening(Instant::now() + PENDING_SLACK) }),
+            other => {
+                // Without it the change plays on the planes.
+                if let Err(err) = other {
+                    tracing::warn!("wallpaper transition: {err}");
+                }
+                load_want(scene, out, false, &Jobs { tx: self.jobs_tx.clone(), waker: self.waker.clone() });
             }
         }
     }
@@ -2044,8 +2247,8 @@ impl Renderer {
                 // Woken by the frame callback; the timeout covers a hidden desktop.
                 at(if host.frame_ready(out.id) { Duration::ZERO } else { FRAME_TIMEOUT });
             }
-            if let Some(p) = &out.pending {
-                at(p.deadline.saturating_duration_since(now));
+            if let Some(Stage::Opening(deadline) | Stage::Taking(_, deadline)) = out.cover.as_ref().map(|c| &c.stage) {
+                at(deadline.saturating_duration_since(now));
             }
             if out.ring > 0.0 {
                 at(frame_wake(RING_FRAME, out.ring_painted, host.frame_wait(out.id), now));
@@ -2106,61 +2309,95 @@ fn mask_for(scene: &Scene, want: &Want) -> Option<CutKey> {
     scene.masks.get(&want.path).map(|m| (m.clone(), scene.mask_generation))
 }
 
-/// What a change from `out`'s shown wallpaper to `want` needs prepared for
-/// a transition surface, if it will play on one. `kind` is the effect
-/// already chosen for this change (random or fixed).
-fn prep_for(scene: &Scene, out: &Out, want: &Want, kind: WallpaperTransition) -> Option<Prep> {
-    use crate::wallpaper_shader::{effective, existing_mask, uses_shader};
-    let kind = effective(kind, scene.reduce_motion);
-    let shown = out.current()?;
-    if want.live || shown.want.live || !scene.overlay || !uses_shader(kind) || shown.want.size != want.size || video::is_video(&want.path) || video::is_video(&shown.want.path) {
-        return None;
-    }
-    let sketch = (kind == WallpaperTransition::Sketch).then(|| {
-        let sk = &scene.wallpaper.sketch;
-        let mask = existing_mask(&want.path, crate::depth::Request::of(&scene.wallpaper));
-        (mask, sk.keep_outline.then_some((sk.ink, scene.primary)))
-    });
-    Some(Prep { old: shown.want.clone(), old_cut: shown.cut_key.clone(), sketch })
+/// Where background jobs report.
+struct Jobs {
+    tx: mpsc::Sender<Job>,
+    waker: Arc<Waker>,
 }
 
-/// Loads (on the job) what a transition surface shows besides the new
-/// wallpaper: the old one again, its subject, Sketch's helper image.
-fn prepare(bg: &mut paint::Background, prep: Prep) -> Result<Prepared, String> {
-    let size = (bg.pixmap.width(), bg.pixmap.height());
+/// Whether a change from `out`'s shown wallpaper to `want` plays on a
+/// transition surface: then the wallpaper it starts from and that one's
+/// depth mask. `kind` is the effect already chosen for this change (random
+/// or fixed).
+fn overlay_start(scene: &Scene, out: &Out, want: &Want, kind: WallpaperTransition) -> Option<(Want, Option<CutKey>)> {
+    use crate::wallpaper_shader::{effective, uses_shader};
+    let shown = out.current()?;
+    let still = |w: &Want| !w.live && !video::is_video(&w.path);
+    let plays = scene.overlay && uses_shader(effective(kind, scene.reduce_motion)) && still(want) && still(&shown.want) && shown.want.size == want.size;
+    plays.then(|| (shown.want.clone(), shown.cut_key.clone()))
+}
+
+/// Closes `out`'s transition surface: its planes still show the desktop it
+/// covers them with.
+fn uncover(out: &mut Out, events: &async_channel::Sender<Event>) {
+    if let Some(cover) = out.cover.take() {
+        let _ = events.send_blocking(Event::OverlayCancel(out.id, cover.serial));
+    }
+}
+
+/// Starts loading what `out` asked for last. `covered`: it plays on a
+/// transition surface, which for Sketch needs a helper image too.
+fn load_want(scene: &Scene, out: &Out, covered: bool, jobs: &Jobs) {
+    let Some((serial, want)) = out.loading.clone() else { return };
+    let mask = mask_for(scene, &want);
+    let kind = crate::wallpaper_shader::effective(out.play_transition.unwrap_or(scene.wallpaper.transition), scene.reduce_motion);
+    let sketch = (covered && kind == WallpaperTransition::Sketch).then(|| {
+        let sk = &scene.wallpaper.sketch;
+        let mask = crate::wallpaper_shader::existing_mask(&want.path, crate::depth::Request::of(&scene.wallpaper));
+        (mask, sk.keep_outline.then_some((sk.ink, scene.primary)))
+    });
+    let (id, loader, tx, waker) = (out.id, out.loader.clone(), jobs.tx.clone(), jobs.waker.clone());
+    let job = move || {
+        let result = loader.run(serial, || load(&want, mask, sketch, &stale(&loader, serial)));
+        let _ = tx.send(Job::Loaded { out: id, serial, want, result });
+        waker.wake();
+    };
+    if let Err(err) = std::thread::Builder::new().name("mandara-wp-load".into()).spawn(job) {
+        tracing::warn!("wallpaper loader: {err}");
+    }
+}
+
+/// Says when a newer request than `serial` came.
+fn stale(loader: &Arc<Loader>, serial: u64) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    let loader = loader.clone();
+    Arc::new(move || loader.newest.load(Ordering::Acquire) != serial)
+}
+
+fn load(want: &Want, mask: Option<CutKey>, sketch: Option<SketchPrep>, stale: &Arc<dyn Fn() -> bool + Send + Sync>) -> Result<Loaded, String> {
+    let mut bg = load_background(want, stale)?;
+    let cut = match &mask {
+        Some(k) => paint::cut_source(&bg.frame, &k.0).unwrap_or_else(|e| {
+            tracing::warn!("depth cut-out: {e}");
+            None
+        }),
+        None => None,
+    }
+    .zip(mask);
     let (mut aux, mut subject) = (None, false);
-    if let Some((mask, keep)) = prep.sketch {
-        let mask = mask.and_then(|m| crate::wallpaper_shader::aux_mask(&m, prep.old.fill, size));
+    if let Some((mask, keep)) = sketch {
+        let mask = mask.and_then(|m| crate::wallpaper_shader::aux_mask(&m, want.fill, want.size));
         subject = mask.is_some();
         let keep = keep.map(|(ink, accent)| {
             let (line, _) = crate::wallpaper_shader::sketch_colours(ink, accent, crate::wallpaper_shader::dominant(&bg.tone));
             let [r, g, b, _] = line.to_rgba8();
             [r, g, b]
         });
-        aux = Some(crate::wallpaper_shader::build_aux(bg.pixmap.data_mut(), size, mask.as_ref(), keep));
+        aux = Some(crate::wallpaper_shader::build_aux(bg.frame.data_mut(), want.size, mask.as_ref(), keep));
     }
-    let old = load_background(&prep.old)?;
-    let old_cut = prep.old_cut.and_then(|k| paint::cut_source(&old.pixmap, &k.0).ok().flatten());
-    Ok(Prepared { old, old_cut, aux, subject })
+    Ok(Loaded { bg, cut, aux, subject })
 }
 
-fn spawn_load(out: u32, serial: u64, want: Want, mask: Option<CutKey>, prep: Option<Prep>, tx: mpsc::Sender<Job>, waker: Arc<Waker>) {
+/// Reads `old`, the wallpaper `out` shows, again (the planes keep no copy).
+fn spawn_old(out: &Out, old: Want, cut: Option<CutKey>, jobs: &Jobs) {
+    let Some(serial) = out.loading.as_ref().map(|l| l.0) else { return };
+    let (id, loader, tx, waker) = (out.id, out.loader.clone(), jobs.tx.clone(), jobs.waker.clone());
     let job = move || {
-        let result = (|| {
-            let mut bg = load_background(&want)?;
-            let cut = match &mask {
-                Some(k) => paint::cut_source(&bg.pixmap, &k.0).unwrap_or_else(|e| {
-                    tracing::warn!("depth cut-out: {e}");
-                    None
-                }),
-                None => None,
-            }
-            .zip(mask);
-            // Without them the change plays on the planes.
-            let prepared = prep.and_then(|p| prepare(&mut bg, p).map(Box::new).map_err(|e| tracing::warn!("wallpaper transition: {e}")).ok());
-            Ok((bg, cut, prepared))
-        })();
-        let _ = tx.send(Job::Loaded { out, serial, want, result });
+        let result = loader.run(serial, || {
+            let bg = load_background(&old, &stale(&loader, serial))?;
+            let cut = cut.and_then(|k| paint::cut_source(&bg.frame, &k.0).ok().flatten());
+            Ok((bg, cut))
+        });
+        let _ = tx.send(Job::Old { out: id, serial, result });
         waker.wake();
     };
     if let Err(err) = std::thread::Builder::new().name("mandara-wp-load".into()).spawn(job) {
@@ -2170,7 +2407,8 @@ fn spawn_load(out: u32, serial: u64, want: Want, mask: Option<CutKey>, prep: Opt
 
 fn spawn_cut(out: u32, want: Want, key: CutKey, tx: mpsc::Sender<Job>, waker: Arc<Waker>) {
     let job = move || {
-        let result = load_background(&want).and_then(|bg| paint::cut_source(&bg.pixmap, &key.0));
+        let color = crate::wallpaper_fill::fill_color(&want.fill_color);
+        let result = crate::wallpaper_fill::cut_out(&want.path, want.size, color, &key.0, &mandara_config::paths::cache_dir());
         let _ = tx.send(Job::Cut { out, want, key, result });
         waker.wake();
     };
@@ -2179,12 +2417,9 @@ fn spawn_cut(out: u32, want: Want, key: CutKey, tx: mpsc::Sender<Job>, waker: Ar
     }
 }
 
-/// Decodes the (cached, output-sized) copy of the wallpaper and places it.
-fn load_background(want: &Want) -> Result<paint::Background, String> {
-    let (w, h) = want.size;
-    let (prepared, _) = crate::wallpaper_fill::prepare(&want.path, want.fill, w, h)?;
-    let img = image::open(&prepared).map_err(|e| format!("{}: {e}", prepared.display()))?;
-    paint::background(img, want.fill, want.size, crate::wallpaper_fill::fill_color(&want.fill_color))
+/// Reads the wallpaper onto a canvas of its output's size.
+fn load_background(want: &Want, stale: &Arc<dyn Fn() -> bool + Send + Sync>) -> Result<paint::Background, String> {
+    crate::wallpaper_fill::load(&want.path, want.fill, want.size, crate::wallpaper_fill::fill_color(&want.fill_color), &mandara_config::paths::cache_dir(), stale)
 }
 
 /// What [`bake`] needs besides the output and the scene.
@@ -2210,13 +2445,13 @@ fn text_painter<'a>(text: &'a mut Option<TextPainter>, arabic_font: &mut Option<
     text
 }
 
-fn write_root_pixels(dst: &mut [u8], src: &[u8], abgr: bool) {
-    for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0.iter()) {
-        if abgr {
-            d.copy_from_slice(s);
-        } else {
-            *d = [s[2], s[1], s[0], s[3]];
-        }
+fn write_root_pixels(dst: &mut [u8], src: &Frame, abgr: bool) {
+    if src.is_bgra() != abgr {
+        dst.copy_from_slice(src.data());
+        return;
+    }
+    for (d, s) in dst.as_chunks_mut::<4>().0.iter_mut().zip(src.data().as_chunks::<4>().0.iter()) {
+        *d = [s[2], s[1], s[0], s[3]];
     }
 }
 
@@ -2226,10 +2461,10 @@ fn write_root_pixels(dst: &mut [u8], src: &[u8], abgr: bool) {
 /// recorded too, for when `commit` cannot reuse the pixel root.
 /// Returns whether the pixel buffer was attached (`false` when the canvas
 /// is not ready or the upload failed — callers that queue paints keep them).
-fn paint_overview_root(host: &mut Host, id: u32, pixmap: &tiny_skia::Pixmap, fallback: Option<[u8; 4]>) -> bool {
+fn paint_overview_root(host: &mut Host, id: u32, frame: &Frame, fallback: Option<[u8; 4]>) -> bool {
     host.set_base(id, fallback);
-    let size = (pixmap.width(), pixmap.height());
-    match host.set_base_pixels(id, size, |dst, abgr| write_root_pixels(dst, pixmap.data(), abgr)) {
+    let size = (frame.width(), frame.height());
+    match host.set_base_pixels(id, size, |dst, abgr| write_root_pixels(dst, frame, abgr)) {
         Ok(true) => true,
         Ok(false) => false,
         Err(err) => {
@@ -2239,29 +2474,46 @@ fn paint_overview_root(host: &mut Host, id: u32, pixmap: &tiny_skia::Pixmap, fal
     }
 }
 
-/// Queues wallpaper pixels for Niri's Overview / between-workspace backdrop
-/// and paints them as soon as that canvas is configured.
-fn paint_niri_backdrop(
-    backdrop: &mut Option<Host>,
-    pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
-    id: u32,
-    pixmap: &tiny_skia::Pixmap,
-) {
-    if backdrop.is_none() {
+/// Paints the wallpaper on Niri's Overview / between-workspace backdrop. A
+/// copy waits only when that canvas is not configured yet.
+fn paint_niri_backdrop(backdrop: &mut Option<Host>, pending: &mut HashMap<u32, Frame>, id: u32, frame: &Frame) {
+    let Some(bd) = backdrop.as_mut() else { return };
+    pending.remove(&id);
+    let _ = bd.pump();
+    bd.ensure_canvas(id, None);
+    let _ = bd.pump();
+    if backdrop_ready(bd, id) && show_on_backdrop(bd, id, frame) {
         return;
     }
-    pending.insert(id, Arc::new(pixmap.clone()));
-    if let Some(bd) = backdrop.as_mut() {
-        let _ = bd.pump();
-        bd.ensure_canvas(id, None);
-        let _ = bd.pump();
-        flush_backdrop_pending_hosts(bd, pending);
+    match frame.duplicate() {
+        Ok(copy) => {
+            pending.insert(id, copy);
+        }
+        Err(err) => tracing::warn!("niri wallpaper backdrop: {err:#}"),
+    }
+}
+
+fn backdrop_ready(bd: &Host, id: u32) -> bool {
+    bd.outputs().iter().any(|o| o.id == id && o.logical.is_some())
+}
+
+/// `false` when it has to be tried again.
+fn show_on_backdrop(bd: &mut Host, id: u32, frame: &Frame) -> bool {
+    if !paint_overview_root(bd, id, frame, None) {
+        return false;
+    }
+    match bd.commit(id, false) {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::warn!("niri wallpaper backdrop: {err:#}");
+            false
+        }
     }
 }
 
 fn clear_niri_backdrop(
     backdrop: &mut Option<Host>,
-    pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
+    pending: &mut HashMap<u32, Frame>,
     id: u32,
 ) {
     pending.remove(&id);
@@ -2271,41 +2523,8 @@ fn clear_niri_backdrop(
 }
 
 /// Paints any queued Niri backdrop wallpaper whose canvas is ready.
-fn flush_backdrop_pending_hosts(bd: &mut Host, pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>) {
-    let ready: Vec<u32> = bd.outputs().into_iter().filter(|o| o.logical.is_some()).map(|o| o.id).collect();
-    let jobs: Vec<(u32, Arc<tiny_skia::Pixmap>)> = pending
-        .iter()
-        .filter(|(id, _)| ready.contains(id))
-        .map(|(id, pm)| (*id, Arc::clone(pm)))
-        .collect();
-    for (id, pixmap) in jobs {
-        if !paint_overview_root(bd, id, &pixmap, None) {
-            continue;
-        }
-        if let Err(err) = bd.commit(id, false) {
-            tracing::warn!("niri wallpaper backdrop: {err:#}");
-            continue;
-        }
-        pending.remove(&id);
-    }
-}
-
-/// Shows the change waiting for its transition surface now, and closes
-/// that surface.
-#[allow(clippy::too_many_arguments)]
-fn settle_pending(
-    host: &mut Host,
-    out: &mut Out,
-    scene: &Scene,
-    alpha: bool,
-    cx: &mut BakeCx<'_>,
-    events: &async_channel::Sender<Event>,
-    backdrop: &mut Option<Host>,
-    backdrop_pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
-) -> anyhow::Result<()> {
-    let Some(p) = out.pending.take() else { return Ok(()) };
-    let _ = events.send_blocking(Event::OverlayCancel(out.id, p.serial));
-    show(host, out, p.want, p.bg, p.cut, scene, alpha, cx, Plan::Cut, events, backdrop, backdrop_pending)
+fn flush_backdrop_pending_hosts(bd: &mut Host, pending: &mut HashMap<u32, Frame>) {
+    pending.retain(|id, frame| !(backdrop_ready(bd, *id) && show_on_backdrop(bd, *id, frame)));
 }
 
 /// Puts a freshly loaded wallpaper on screen (starting its transition).
@@ -2320,13 +2539,10 @@ fn show(
     alpha: bool,
     cx: &mut BakeCx<'_>,
     plan: Plan,
-    events: &async_channel::Sender<Event>,
     backdrop: &mut Option<Host>,
-    backdrop_pending: &mut HashMap<u32, Arc<tiny_skia::Pixmap>>,
+    backdrop_pending: &mut HashMap<u32, Frame>,
 ) -> anyhow::Result<()> {
     let id = out.id;
-    // A change still playing on a transition surface lands first.
-    settle_pending(host, out, scene, alpha, cx, events, backdrop, backdrop_pending)?;
     // An interrupted transition ends where it is. If its wallpaper cannot
     // get its own pixels back right now, its plane still holds a baked
     // desktop that must not become the outgoing one: cut to the new one.
@@ -2339,36 +2555,12 @@ fn show(
     let size_changed = out.current().is_some_and(|s| s.want.size != want.size);
     let incoming = if first { out.cur } else { 1 - out.cur };
     let from = out.cur;
-    // Reduced motion fades. The transition picked for this change plays on
-    // a GPU surface when the job prepared one; otherwise the planes crop
-    // and fade (`WallpaperTransition::software`).
-    let (kind, prepared, wanted) = match plan {
-        Plan::Auto { prepared, kind } => {
-            let wanted = crate::wallpaper_shader::effective(kind, scene.reduce_motion);
-            let prepared = prepared.filter(|_| !(cut_in || first || size_changed) && crate::wallpaper_shader::uses_shader(wanted));
-            (wanted.software(), prepared, wanted)
-        }
-        Plan::Cut => (WallpaperTransition::None, None, WallpaperTransition::None),
-        Plan::Fade => (WallpaperTransition::Fade, None, WallpaperTransition::Fade),
+    // Reduced motion fades; what a transition surface would play, the
+    // planes crop and fade (`WallpaperTransition::software`).
+    let kind = match plan {
+        Plan::Auto(kind) => crate::wallpaper_shader::effective(kind, scene.reduce_motion).software(),
+        Plan::Cut => WallpaperTransition::None,
     };
-    let mut cut = cut;
-    if let Some(prepared) = prepared {
-        // The incoming slot as it will be, for baking its desktop; its
-        // subject comes back out of it afterwards.
-        let shared = cut.map(|(c, k)| (Arc::new(c), k));
-        let slot = Slot { want: want.clone(), tone: bg.tone.clone(), cut: shared.as_ref().map(|(c, _)| c.clone()), cut_key: shared.as_ref().map(|(_, k)| k.clone()), cut_fade: CutFade::Shown, cut_loading: None, cut_refresh: false };
-        let request = overlay_request(host, out, &slot, &bg, *prepared, wanted, scene, cx);
-        drop(slot);
-        cut = shared.and_then(|(c, k)| Arc::try_unwrap(c).ok().map(|c| (c, k)));
-        let serial = out.serial;
-        let deadline = Instant::now() + Duration::from_millis(scene.wallpaper.crossfade_ms.max(MIN_TRANSITION_MS)) + PENDING_SLACK;
-        if let Some(req) = request
-            && events.send_blocking(Event::Overlay(Box::new(req))).is_ok()
-        {
-            out.pending = Some(Pending { serial, want, bg, cut, deadline });
-            return Ok(());
-        }
-    }
     let instant = want.live || out.current().is_some_and(|s| s.want.live) || cut_in || first || size_changed || kind == WallpaperTransition::None || (kind == WallpaperTransition::Fade && !alpha) || (kind != WallpaperTransition::Fade && !host.supports_viewport());
     let animated = !instant && incoming != from;
     host.hide(id, WALLPAPER[incoming]);
@@ -2380,7 +2572,7 @@ fn show(
         None => (None, None),
     };
     let slot = Slot { want: want.clone(), tone: bg.tone, cut, cut_key, cut_fade: CutFade::Shown, cut_loading: None, cut_refresh: false };
-    let pixmap = bg.pixmap;
+    let mut frame = bg.frame;
     // Live scenes sit on Background under a transparent canvas; an opaque
     // root would cover them. Otherwise, on Umbriel, the root carries the
     // wallpaper for its overview, which mirrors only that buffer; elsewhere
@@ -2390,28 +2582,27 @@ fn show(
     if want.live {
         host.set_base(id, None);
     } else if overview_mirrors_root() {
-        paint_overview_root(host, id, &pixmap, hyprland_opaque_root());
+        paint_overview_root(host, id, &frame, hyprland_opaque_root());
     } else {
         host.set_base(id, hyprland_opaque_root());
     }
     // Niri's Overview / between-workspace backdrop is a separate surface:
     // keep it filled even when the interactive root stays transparent.
-    paint_niri_backdrop(backdrop, backdrop_pending, id, &pixmap);
+    paint_niri_backdrop(backdrop, backdrop_pending, id, &frame);
     // A transition shows the whole incoming desktop on the incoming plane
-    // (module docs); the wallpaper's own pixels wait for its end.
-    let mut baked = None;
+    // (module docs), baked onto the frame the loader filled; what it covers
+    // is put back at its end.
+    let (mut baked, mut under) = (None, Vec::new());
     if !want.live {
-        let painted = host.paint(id, WALLPAPER[incoming], Place::Full, None, false, false, |pm| {
-            pm.data_mut().copy_from_slice(pixmap.data());
-            if animated {
-                baked = bake(pm, out, &slot, scene, cx);
-            }
-        })?;
-        if !painted {
-            anyhow::bail!("no free buffer for the wallpaper");
+        if animated {
+            let mut canvas = paint::Undoable { frame: &mut frame, under };
+            baked = bake(&mut canvas, out, &slot, scene, cx);
+            under = canvas.under;
+        }
+        if host.attach(id, WALLPAPER[incoming], frame, !under.is_empty())?.is_err() {
+            anyhow::bail!("the output is not ready for the wallpaper");
         }
     }
-    let raw = baked.is_some().then_some(pixmap);
     out.slots[incoming] = Some(slot);
     out.cur = incoming;
     out.painted.cut[incoming] = None;
@@ -2430,7 +2621,7 @@ fn show(
             WallpaperTransition::Fade => host.set_alpha(id, WALLPAPER[incoming], 0.0),
             _ => host.set_view(id, WALLPAPER[incoming], Some(reveal(kind, 0.0, geom, scene.rtl))),
         }
-        out.trans = Some(Trans { from, kind, start: Instant::now(), dur, rtl: scene.rtl, raw, baked_cut: baked == Some(true) });
+        out.trans = Some(Trans { from, kind, start: Instant::now(), dur, rtl: scene.rtl, under, baked_cut: baked == Some(true) });
     }
     Ok(())
 }
@@ -2449,56 +2640,73 @@ fn hyprland_opaque_root() -> Option<[u8; 4]> {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").map(|_| [0, 0, 0, 255])
 }
 
-/// The transition surface's request for a change on `out` to `slot`
-/// (`bg`, its subject in `slot`): the outgoing and incoming desktops baked
-/// whole, as the planes show them, plus the look. `None` without an
-/// output geometry.
-#[allow(clippy::too_many_arguments)]
-fn overlay_request(host: &Host, out: &Out, slot: &Slot, bg: &paint::Background, prepared: Prepared, kind: WallpaperTransition, scene: &Scene, cx: &mut BakeCx<'_>) -> Option<overlay::Request> {
-    use crate::wallpaper_shader::{Frames, Image, Look, dominant, fraction};
-    let geom = out.geom?;
-    let (w, h) = geom.physical;
-    let old_slot = out.current()?;
-    // The outgoing desktop: its wallpaper decoded again and its live planes
-    // (with its subject cut out again: the planes released those pixels).
-    let Prepared { old, old_cut, aux, subject } = prepared;
-    let mut from = old.pixmap.take();
-    let old_slot = Slot { want: old_slot.want.clone(), tone: old_slot.tone.clone(), cut: old_cut.map(Arc::new).or_else(|| old_slot.cut.clone()), cut_key: old_slot.cut_key.clone(), cut_fade: CutFade::Shown, cut_loading: None, cut_refresh: false };
-    if let Some(mut pm) = tiny_skia::PixmapMut::from_bytes(&mut from, w, h) {
-        bake(&mut pm, out, &old_slot, scene, cx);
-    }
-    drop(old_slot);
-    // The incoming desktop, as its planes will show it.
-    let mut to = bg.pixmap.data().to_vec();
-    if let Some(mut pm) = tiny_skia::PixmapMut::from_bytes(&mut to, w, h) {
-        bake(&mut pm, out, slot, scene, cx);
-    }
+/// How the change to a wallpaper toned `tone` looks on `out`'s surface.
+fn look(host: &Host, out: &Out, geom: Geom, kind: WallpaperTransition, tone: &RgbImage, subject: bool, scene: &Scene) -> crate::wallpaper_shader::Look {
+    use crate::wallpaper_shader::{Look, dominant, fraction};
     let logical = (geom.logical.0 as f32, geom.logical.1 as f32);
     let pointer = host.pointer().filter(|p| p.0 == out.id).map(|p| (p.1 as f32, p.2 as f32));
     let origin = if scene.wallpaper.transition_origin == mandara_config::desktop::TransitionOrigin::Pointer { fraction(pointer, logical) } else { [0.5, 0.5] };
-    let look = Look {
+    Look {
         kind,
         origin,
         focus: fraction(pointer, logical),
         seed: (out.serial as u32).wrapping_mul(0x9e37_79b9) ^ out.id,
         intensity: scene.intensity,
         logical,
-        scale: w as f32 / logical.0.max(1.0),
+        scale: geom.physical.0 as f32 / logical.0.max(1.0),
         rtl: scene.rtl,
         accent: scene.primary,
-        dominant: dominant(&slot.tone),
+        dominant: dominant(tone),
         sketch: scene.wallpaper.sketch.clone(),
         subject,
-    };
+    }
+}
+
+/// The request that covers `out` with its own desktop: `old`, the wallpaper
+/// it shows, with `cut`, its subject (the planes released those pixels),
+/// and all that its live planes show. `None` when `old` no longer fits.
+fn old_desktop(out: &Out, old: paint::Background, cut: Option<CutSource>, kind: WallpaperTransition, scene: &Scene, host: &Host, cx: &mut BakeCx<'_>) -> Option<overlay::Request> {
+    let (geom, shown) = (out.geom?, out.current()?);
+    let mut frame = old.frame;
+    if geom.physical != (frame.width(), frame.height()) {
+        return None;
+    }
+    let slot = Slot { want: shown.want.clone(), tone: shown.tone.clone(), cut: cut.map(Arc::new).or_else(|| shown.cut.clone()), cut_key: shown.cut_key.clone(), cut_fade: CutFade::Shown, cut_loading: None, cut_refresh: false };
+    bake(&mut frame.pixmap()?, out, &slot, scene, cx);
+    let kind = crate::wallpaper_shader::effective(kind, scene.reduce_motion);
     Some(overlay::Request {
         out: out.id,
         serial: out.serial,
         output: out.name.clone(),
         logical: geom.logical,
-        frames: Frames { from: Image::from_rgba((w, h), from), to: Image::from_rgba((w, h), to), aux },
-        look,
+        look: look(host, out, geom, kind, &old.tone, false, scene),
+        from: crate::wallpaper_shader::Image::from_frame(frame),
         duration: Duration::from_millis(scene.wallpaper.crossfade_ms.max(MIN_TRANSITION_MS)),
     })
+}
+
+/// Bakes the incoming desktop, as the planes will show it, and hands it to
+/// `out`'s transition surface.
+#[allow(clippy::too_many_arguments)]
+fn bring(out: &mut Out, want: Want, loaded: Loaded, kind: WallpaperTransition, scene: &Scene, host: &Host, cx: &mut BakeCx<'_>, events: &async_channel::Sender<Event>) {
+    let (Some(geom), Some(serial)) = (out.geom, out.cover.as_ref().map(|c| c.serial)) else { return };
+    let Loaded { bg, cut, aux, subject } = loaded;
+    let paint::Background { mut frame, tone } = bg;
+    let (cut, cut_key) = cut.map_or((None, None), |(c, k)| (Some(Arc::new(c)), Some(k)));
+    let slot = Slot { want: want.clone(), tone, cut, cut_key, cut_fade: CutFade::Shown, cut_loading: None, cut_refresh: false };
+    let mut canvas = paint::Undoable { frame: &mut frame, under: Vec::new() };
+    bake(&mut canvas, out, &slot, scene, cx);
+    let under = canvas.under;
+    frame.to_bgra();
+    let frame = Arc::new(frame);
+    let kind = crate::wallpaper_shader::effective(kind, scene.reduce_motion);
+    let look = look(host, out, geom, kind, &slot.tone, subject, scene);
+    let incoming = overlay::Incoming { to: crate::wallpaper_shader::Image::shared(frame.clone()), aux, look };
+    let Slot { tone, cut, cut_key, .. } = slot;
+    let cut = cut.and_then(Arc::into_inner).zip(cut_key);
+    // A shell that is gone has no surface either: the deadline shows it.
+    let _ = events.send_blocking(Event::OverlayBring(out.id, serial, Box::new(incoming)));
+    out.cover = Some(Cover { serial, stage: Stage::Taking(Box::new(Taking { want, frame, under, tone, cut }), Instant::now() + PENDING_SLACK) });
 }
 
 /// Ends the running transition: the incoming wallpaper stays alone, with
@@ -2509,14 +2717,16 @@ fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool) -> anyhow::Res
     let id = out.id;
     let Some(t) = out.trans.as_ref() else { return Ok(true) };
     // A plane of another size is replaced by the reload that size change
-    // started; it must not be filled from these pixels.
-    let fits = |raw: &tiny_skia::Pixmap| out.geom.is_some_and(|g| g.physical == (raw.width(), raw.height()));
-    if let Some(raw) = t.raw.as_ref().filter(|r| fits(r))
-        && !host.paint(id, WALLPAPER[out.cur], Place::Full, None, false, false, |pm| pm.data_mut().copy_from_slice(raw.data()))?
-    {
+    // started.
+    let fits = out.geom.zip(out.current()).is_some_and(|(g, slot)| g.physical == slot.want.size);
+    if fits && !t.under.is_empty() && !host.repair(id, WALLPAPER[out.cur], &t.under)? {
         return Ok(false);
     }
-    let Some(t) = out.trans.take() else { return Ok(true) };
+    let Some(mut t) = out.trans.take() else { return Ok(true) };
+    // Up to half a frame of pixels, needed until here.
+    if !std::mem::take(&mut t.under).is_empty() {
+        mandara_services::memory::request_trim();
+    }
     host.set_alpha(id, WALLPAPER[out.cur], 1.0);
     host.set_view(id, WALLPAPER[out.cur], None);
     host.hide(id, video::FILL_PLANE);
@@ -2854,7 +3064,7 @@ fn depth_clock(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPai
 /// stacks those planes ([`paint::compose`]). Run once when a transition
 /// starts; `None` when there is nothing to draw, else whether the subject
 /// was drawn.
-fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene, cx: &mut BakeCx<'_>) -> Option<bool> {
+fn bake(pm: &mut impl Canvas, out: &Out, slot: &Slot, scene: &Scene, cx: &mut BakeCx<'_>) -> Option<bool> {
     let geom = out.geom?;
     let cfg = &scene.wallpaper;
     let has_widgets = !scene.widgets.items.is_empty();
@@ -2877,21 +3087,21 @@ fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene
         let (geo, ink, input) = (&frame.geo, frame.ink, frame.input(scene, geom));
         let text = &mut *cx.text;
         if out.ring > RING_DRAW_MIN && let Some(p) = layer(geo.ring, &mut |p| paint::paint_ring(p, geo, cx.ring_bands, out.ring, ink.accent)) {
-            paint::compose(pm, &p, geo.ring, 1.0);
+            pm.compose(&p, geo.ring, 1.0);
         }
         if !geo.halo.is_empty() {
             let (w, h) = if cx.viewport { geo.halo_buffer } else { (geo.halo.w, geo.halo.h) };
             if let Some(p) = layer(Rect::new(0, 0, w, h), &mut |p| paint::paint_halo(p, geo, &ink)) {
-                paint::compose(pm, &p, geo.halo, 1.0);
+                pm.compose(&p, geo.halo, 1.0);
             }
         }
         if !geo.digits.is_empty() && let Some(p) = layer(geo.digits, &mut |p| paint::paint_digits(p, text, geo, &input)) {
-            paint::compose(pm, &p, geo.digits, 1.0);
+            pm.compose(&p, geo.digits, 1.0);
         }
         pill = geo.pill.and_then(|r| layer(r, &mut |p| paint::paint_pill(p, text, geo, &input)).map(|p| (p, r)));
     }
     if !plan_pill && let Some((p, r)) = &pill {
-        paint::compose(pm, p, *r, 1.0);
+        pm.compose(p, *r, 1.0);
     }
     let behind = if has_widgets { widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, &out.widgets, cx.text, &now, true) } else { Rect::default() };
     let plan = subject_plan(clock.as_ref().map(|c| &c.geo), cfg, cut, behind, geom);
@@ -2901,11 +3111,11 @@ fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene
         && plan.limit > 0.0
         && let Some(p) = layer(plan.rect, &mut |p| paint::paint_cut(p, c, plan.rect, plan.limit))
     {
-        paint::compose(pm, &p, plan.rect, 1.0);
+        pm.compose(&p, plan.rect, 1.0);
         drew_cut = true;
     }
     if plan_pill && let Some((p, r)) = &pill {
-        paint::compose(pm, p, *r, 1.0);
+        pm.compose(p, *r, 1.0);
     }
     if has_widgets {
         widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, &out.widgets, cx.text, &now, false);
@@ -2972,8 +3182,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
     let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
     let cfg = &input.cfg;
     let want = Want { path: input.wallpaper.clone(), live: false, fill: cfg.fill, fill_color: cfg.fill_color.clone(), size: (pw, ph) };
-    let bg = load_background(&want)?;
-    let mut canvas = bg.pixmap.clone();
+    let paint::Background { frame: mut canvas, tone } = load_background(&want, &(Arc::new(|| false) as _))?;
     let fonts = FontNames::from(&input.fonts);
     let mut info = serde_json::json!({ "path": input.out, "size": [pw, ph], "scale": scale, "clock": input.lines, "renderer": "software" });
     let ws = &input.widgets;
@@ -2987,12 +3196,12 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         Err("no clock or widget behind the subject".to_string())
     };
     let cut = match &mask {
-        Ok(r) => paint::cut_source(&bg.pixmap, &r.path)?,
+        Ok(r) => paint::cut_source(&canvas, &r.path)?,
         Err(_) => None,
     };
     let now = chrono::Local::now();
     let names: [&str; 0] = [];
-    let o = widgets::OutputCx { id: 0, names: &names, logical: (lw, lh), physical: (pw, ph), scale120, tone: Some(&bg.tone), primary: input.primary, fonts: &fonts, depth, subject: None, safe: Insets::default() };
+    let o = widgets::OutputCx { id: 0, names: &names, logical: (lw, lh), physical: (pw, ph), scale120, tone: Some(&tone), primary: input.primary, fonts: &fonts, depth, subject: None, safe: Insets::default() };
     let sampler = ws.items.iter().any(|w| matches!(w.kind, mandara_config::desktop_widgets::WidgetKind::Monitor(_))).then(|| {
         let mut s = widgets::sysmon::Sampler::waiting();
         let mut wants = widgets::sysmon::Wants::default();
@@ -3008,9 +3217,10 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         s
     });
     let bands = widgets::preview_bands();
-    let compose_widgets = |canvas: &mut tiny_skia::Pixmap, text: &mut TextPainter, behind: bool| {
+    let mut canvas = canvas.pixmap().ok_or("bad canvas")?;
+    let compose_widgets = |canvas: &mut tiny_skia::PixmapMut<'_>, text: &mut TextPainter, behind: bool| {
         for w in ws.items.iter().filter(|w| (w.place.depth == mandara_config::desktop_widgets::Depth::Behind && depth) == behind) {
-            widgets::compose(&mut canvas.as_mut(), w, &o, ws, sampler.as_ref(), text, &now, &bands);
+            widgets::compose(canvas, w, &o, ws, sampler.as_ref(), text, &now, &bands);
         }
     };
     let mut limit = 1.0;
@@ -3019,7 +3229,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
     let mut reach = None;
     if cfg.desktop_clock {
         let l = desktop::layout(lw, lh, cfg);
-        let tone = desktop::region_tone(&bg.tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
+        let tone = desktop::region_tone(&tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
         let ink = desktop::ink_for(Some(tone), input.primary);
         let date = input.date.as_ref();
         let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default() };
@@ -3027,10 +3237,10 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         let plane = |w: u32, h: u32| tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| "bad plane size".to_string());
         let mut halo = plane(geo.halo_buffer.0, geo.halo_buffer.1)?;
         paint::paint_halo(&mut halo.as_mut(), &geo, &ink);
-        paint::compose(&mut canvas.as_mut(), &halo, geo.halo, 1.0);
+        canvas.compose(&halo, geo.halo, 1.0);
         let mut digits = plane(geo.digits.w, geo.digits.h)?;
         paint::paint_digits(&mut digits.as_mut(), &mut text, &geo, &dinput);
-        paint::compose(&mut canvas.as_mut(), &digits, geo.digits, 1.0);
+        canvas.compose(&digits, geo.digits, 1.0);
         pill = match geo.pill {
             Some(r) => {
                 let mut pm = plane(r.w, r.h)?;
@@ -3049,7 +3259,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         };
         pill_on_top = pill_cover * limit > PILL_LIFT;
         if !pill_on_top && let Some((pm, r)) = &pill {
-            paint::compose(&mut canvas.as_mut(), pm, *r, 1.0);
+            canvas.compose(pm, *r, 1.0);
         }
         reach = Some(geo.reach(!pill_on_top, cfg.audio_ring));
         let mask_info = match &mask {
@@ -3075,21 +3285,20 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         if !rect.is_empty() && limit > 0.0 {
             let mut pm = tiny_skia::Pixmap::new(rect.w.max(1), rect.h.max(1)).ok_or("bad plane size")?;
             paint::paint_cut(&mut pm.as_mut(), c, rect, limit);
-            paint::compose(&mut canvas.as_mut(), &pm, rect, 1.0);
+            canvas.compose(&pm, rect, 1.0);
             info["cut_plane"] = serde_json::json!([rect.x, rect.y, rect.w, rect.h]);
         }
     }
     if pill_on_top && let Some((pm, r)) = &pill {
-        paint::compose(&mut canvas.as_mut(), pm, *r, 1.0);
+        canvas.compose(pm, *r, 1.0);
     }
     compose_widgets(&mut canvas, &mut text, false);
     info["widgets"] = serde_json::json!(ws.items.iter().map(|w| w.id.clone()).collect::<Vec<_>>());
     // Straight alpha for PNG (the canvas is opaque).
-    let out = image::RgbaImage::from_raw(pw, ph, canvas.take()).ok_or("bad output")?;
     if let Some(dir) = input.out.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    out.save_with_format(&input.out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    image::save_buffer_with_format(&input.out, canvas.data_mut(), pw, ph, image::ExtendedColorType::Rgba8, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(info)
 }
 
@@ -3199,12 +3408,57 @@ mod tests {
     #[test]
     fn overview_root_copy_follows_the_shm_byte_order() {
         let src = [10, 20, 30, 40];
-        let mut abgr = [0; 4];
-        write_root_pixels(&mut abgr, &src, true);
-        assert_eq!(abgr, src);
-        let mut argb = [0; 4];
-        write_root_pixels(&mut argb, &src, false);
-        assert_eq!(argb, [30, 20, 10, 40]);
+        let mut frame = Frame::new(1, 1).unwrap();
+        frame.data_mut().copy_from_slice(&src);
+        for stored in ["R, G, B, A", "B, G, R, A"] {
+            let mut abgr = [0; 4];
+            write_root_pixels(&mut abgr, &frame, true);
+            assert_eq!(abgr, src, "from {stored}");
+            let mut argb = [0; 4];
+            write_root_pixels(&mut argb, &frame, false);
+            assert_eq!(argb, [30, 20, 10, 40], "from {stored}");
+            frame.to_bgra();
+        }
+    }
+
+    /// Four quick changes: jobs run one at a time, those no longer wanted
+    /// do nothing, and one under way hears that it is.
+    #[test]
+    fn only_the_newest_wallpaper_is_loaded_to_the_end() {
+        let loader = Arc::new(Loader::default());
+        let (running, most, finished) = (AtomicU64::new(0), AtomicU64::new(0), Mutex::new(Vec::new()));
+        loader.newest.store(1, Ordering::Release);
+        std::thread::scope(|threads| {
+            let (started, first) = mpsc::channel();
+            for serial in 1..=4u64 {
+                let (loader, running, most, finished, started) = (&loader, &running, &most, &finished, started.clone());
+                if serial > 1 {
+                    loader.newest.store(serial, Ordering::Release);
+                }
+                let gone = stale(loader, serial);
+                threads.spawn(move || {
+                    let done = loader.run(serial, || {
+                        most.fetch_max(running.fetch_add(1, Ordering::AcqRel) + 1, Ordering::AcqRel);
+                        let _ = started.send(());
+                        let mut waited = Duration::ZERO;
+                        while serial != 4 && !gone() && waited < Duration::from_secs(10) {
+                            std::thread::sleep(Duration::from_millis(1));
+                            waited += Duration::from_millis(1);
+                        }
+                        running.fetch_sub(1, Ordering::AcqRel);
+                        if gone() { Err("stopped".to_string()) } else { Ok(()) }
+                    });
+                    if done.is_ok() {
+                        finished.lock().unwrap().push(serial);
+                    }
+                });
+                if serial == 1 {
+                    first.recv().unwrap();
+                }
+            }
+        });
+        assert_eq!(*finished.lock().unwrap(), [4]);
+        assert_eq!(most.load(Ordering::Acquire), 1, "one picture at a time");
     }
 
     #[test]
@@ -3281,7 +3535,7 @@ mod tests {
             let (hw, hh) = (HALO_RECT.w as f32 / 2.0, HALO_RECT.h as f32 / 2.0);
             let halo = plane(HALO_RECT, ink, |x, y| 0.55 * (1.0 - ((x as f32 - hw) / hw).powi(2) - ((y as f32 - hh) / hh).powi(2)));
             let digits = plane(DIGITS_RECT, ink, |x, y| if (x / 3 + y / 4) % 2 == 0 { 1.0 } else { 0.0 });
-            let cut = mask.and_then(|m| paint::cut_from_alpha(&wallpaper, &m)).and_then(|c| {
+            let cut = mask.and_then(|m| paint::cut_from_alpha(wallpaper.data(), (wallpaper.width(), wallpaper.height()), &m)).and_then(|c| {
                 // As the live canvas: the subject only where the clock layer reaches.
                 let rect = snap(HALO_RECT.union(&DIGITS_RECT).intersect(&c.rect), SCALE_1X);
                 let mut pm = tiny_skia::Pixmap::new(rect.w, rect.h)?;

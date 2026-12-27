@@ -134,7 +134,7 @@ fn pick_auto(source: Option<Codec>, decode: VideoDecode, hw: &hw::Vaapi) -> Code
     }
 }
 
-/// Codec of `path` when it can be read (ffmpeg, or native AV1).
+/// Codec of the clip `path` when it can be read (ffmpeg, or native AV1).
 pub fn source_codec(path: &Path) -> Option<Codec> {
     source_codec_until(path, None, None)
 }
@@ -144,7 +144,8 @@ fn source_codec_until(
     stop: Option<&std::sync::atomic::AtomicBool>,
     decoder: Option<&std::sync::Arc<std::sync::Mutex<Option<u32>>>>,
 ) -> Option<Codec> {
-    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+    // A still picture has none; ffprobe would read all of it to say so.
+    if !mandara_media::is_video(path) || stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
         return None;
     }
     if let Ok(p) = mandara_media::ffmpeg::probe_until(path, stop, decoder) {
@@ -517,5 +518,16 @@ mod tests {
         assert_eq!(fallback_file(source, copy, false), copy);
         assert_eq!(fallback_file(source, copy, true), source);
         assert_eq!(fallback_file(source, source, true), source);
+    }
+
+    /// Asking about a picture never starts ffprobe: it has no codec, even
+    /// where ffmpeg would name one.
+    #[test]
+    fn a_picture_has_no_codec() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("still.png");
+        image::RgbImage::new(64, 64).save(&path).unwrap();
+        assert_eq!(source_codec(&path), None);
+        assert!(plays_now(&path, &WallpaperVideo::default()));
     }
 }

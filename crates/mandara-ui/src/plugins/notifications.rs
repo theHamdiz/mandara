@@ -282,8 +282,7 @@ impl gpui::Asset for Thumbnail {
     fn load(source: Self::Source, _: &mut App) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         async move {
             let fail = |e: String| gpui::ImageCacheError::Asset(SharedString::from(e));
-            let decoded = mandara_theme::material::open_image(&source).map_err(|e| fail(format!("{}: {e}", source.display())))?;
-            let mut thumb = decoded.thumbnail(THUMB_PX, THUMB_PX).into_rgba8();
+            let mut thumb = mandara_media::picture::small(&source, THUMB_PX).map_err(|e| fail(format!("{}: {e}", source.display())))?.into_rgba8();
             // GPUI's renderer expects BGRA.
             for px in thumb.pixels_mut() {
                 px.0.swap(0, 2);

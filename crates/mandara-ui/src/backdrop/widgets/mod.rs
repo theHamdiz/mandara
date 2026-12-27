@@ -2998,7 +2998,7 @@ pub fn compose(
 
 /// Paint a laid-out widget into its fitted preview canvas.
 fn compose_laid(
-    canvas: &mut tiny_skia::PixmapMut<'_>,
+    canvas: &mut impl crate::backdrop::paint::Canvas,
     w: &DesktopWidget,
     o: &OutputCx<'_>,
     scene: &WidgetScene,
@@ -3022,7 +3022,7 @@ fn compose_laid(
             continue;
         };
         paint_preview(&mut pm, w, laid, text, is_live, r, &style, bands);
-        crate::backdrop::paint::compose(canvas, &pm, r, 1.0);
+        canvas.compose(&pm, r, 1.0);
     }
 }
 
@@ -3055,7 +3055,7 @@ fn paint_preview(
 /// the output shows now: a text scrolled there stays where it is.
 #[allow(clippy::too_many_arguments)]
 pub fn compose_side(
-    canvas: &mut tiny_skia::PixmapMut<'_>,
+    canvas: &mut impl crate::backdrop::paint::Canvas,
     o: &OutputCx<'_>,
     scene: &WidgetScene,
     shared: &Shared,
