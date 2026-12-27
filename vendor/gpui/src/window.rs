@@ -1483,9 +1483,9 @@ enum InputModality {
     Touch,
 }
 
-/// Mandara patch 31: upstream keeps 16,384. A window of Mandara draws far
-/// fewer, and this keeps the cache below half a megabyte.
-const MAX_GLYPH_CACHE_ENTRIES: usize = 4_096;
+/// Mandara patch 31: as many as a table of 8,192 slots holds, which stays
+/// under a megabyte. Upstream's 16,384 need four times the room.
+const MAX_GLYPH_CACHE_ENTRIES: usize = 7_168;
 
 #[derive(Clone, Copy)]
 struct CachedGlyph {
@@ -9447,6 +9447,9 @@ mod tests {
             cache.resolve_glyph(params, &text_system, &atlas).unwrap();
         }
         assert!(cache.entries.len() <= super::MAX_GLYPH_CACHE_ENTRIES);
+        let slot = std::mem::size_of::<(RenderGlyphParams, super::CachedGlyph)>() + 1;
+        assert!(8_192 * slot < 1024 * 1024, "{slot} bytes a slot");
+        assert!(cache.entries.capacity() <= super::MAX_GLYPH_CACHE_ENTRIES);
 
         cache.clear_if_fonts_changed(0);
         assert!(!cache.entries.is_empty(), "the fonts are the same");

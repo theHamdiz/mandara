@@ -726,8 +726,8 @@ system's nor the atlas's lock once a glyph is known.
 * Both caches are emptied when the fonts change (`font_generation`), metrics
   included: patch 17 can remove a font while running, and its glyphs are then
   drawn by the one that stands in for it.
-* At most 4,096 glyphs are kept, not 16,384, and `shrink_frame_buffers`
-  (patch 12) frees them.
+* At most 7,168 glyphs are kept, which stays under a megabyte, not 16,384;
+  `shrink_frame_buffers` (patch 12) frees them.
 
 ## Packaging changes
 
