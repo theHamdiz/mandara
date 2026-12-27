@@ -324,7 +324,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 439 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 475 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 
@@ -664,6 +664,70 @@ tray) don't say so on purpose: a tap there must not get lost.
 Tests: `gestures::tests::a_wandering_finger_still_taps_where_nothing_scrolls`,
 `window::tests::rolling_finger_taps_unless_something_scrolls` and
 `window::tests::a_list_with_rows_below_scrolls`.
+
+## Fixes brought over from newer GPUI
+
+GPUI has moved to [zed-industries/gpui](https://github.com/zed-industries/gpui).
+This copy stays at the revision above; patches 28 to 31 are eight of its later
+changes, ported by hand because the code around them had moved on. The numbers
+are Zed's pull requests. Drop them when this copy moves past them.
+
+## 28. Tooltips, menus, actions and web pictures (`elements/div.rs`, `elements/anchored.rs`, `elements/img.rs`, `app.rs`, `window.rs`)
+
+* **#66681**: scrolling forgets a tooltip that was about to show, which would
+  otherwise appear over whatever moved under the pointer. Patch 27's scroll
+  probe still answers first.
+* **#67866**: an `anchored()` element placed relative to its parent keeps its
+  place when it opens to the other side for want of room; it jumped to the
+  window's corner. Upstream's tests for `attach()` are left out with the
+  method, which this copy does not have.
+* **#67831**: `Window::is_action_available(_in)` also counts handlers the app
+  itself registered. `is_action_available_in` now takes `cx`.
+* **#68008**: a picture from the web is read up to 32 MiB, within a minute.
+  Upstream's limit for local files is left out: patch 26 already bounds them.
+
+## 29. A draw order tree that stays balanced (`bounds_tree.rs`, `scene.rs`, `geometry.rs`)
+
+**#67446**: the tree that decides what is drawn over what is a balanced, paged
+one whose bounds are compared eight at a time; overlapping and nested layouts
+took quadratic time before. Orderings are the same as before.
+
+* Upstream's tree also orders the kinds of primitives within one ordering, for
+  the batching of #66810, which is not taken here. This one keeps plain
+  orderings, so upstream's search for the bounds that decided one is gone too.
+* Patch 12's `shrink_to_fit` and patch 16's `insert_with_order` and
+  `max_order_under` are kept. Upstream's comparison with a brute-force oracle
+  runs with those in place of its primitive kinds.
+
+## 30. Textures of images that are gone (`app.rs`, `window.rs`, `platform.rs`, `assets.rs`)
+
+**#67659**, with patch 29 of `vendor/gpui_wgpu`:
+
+* A window notes the images each frame paints. One whose `RenderImage` is
+  gone leaves the atlas by itself; at most 64 MiB of images that are not on
+  screen stay, the longest unseen going first; the frames of an animation too
+  large for that go as soon as the next one shows.
+* `App::drop_image(image, None)` also reaches the window that is being
+  updated, once its update ends. An image still on screen goes with the frame
+  that no longer paints it, so nothing reuses its place too early.
+* A new scale factor drops the glyphs and icons made for the old one.
+* Choosing what to drop reuses its map and list from frame to frame instead
+  of upstream's new ones, so drawing allocates nothing for it.
+  `Window::shrink_frame_buffers` (patch 12) gives that room back.
+* Images a transition uploads (patch 7) are not tracked: they have ids of
+  their own and `drop_transition_image`.
+
+## 31. Glyphs found without locks (`window.rs`, `text_system.rs`, `text_system/line.rs`, `platform.rs`)
+
+**#67917**: each window remembers its glyphs' places in the atlas, its
+resolved fonts and their metrics, so painting text takes neither the text
+system's nor the atlas's lock once a glyph is known.
+
+* Both caches are emptied when the fonts change (`font_generation`), metrics
+  included: patch 17 can remove a font while running, and its glyphs are then
+  drawn by the one that stands in for it.
+* At most 4,096 glyphs are kept, not 16,384, and `shrink_frame_buffers`
+  (patch 12) frees them.
 
 ## Packaging changes
 

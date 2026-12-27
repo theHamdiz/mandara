@@ -74,8 +74,25 @@ Fine-tune section, and a website film you can move through.
   went off at the exact moment an update of skwir was swapped in, the copy you
   had could be lost. It now comes back the next time Mandara looks after it.
 
+### Fixed
+
+- **Pictures give their graphics memory back.** Animated pictures, album art
+  and wallpapers no longer leave parts of themselves on the graphics card
+  after they are gone.
+- **Tooltips stay with what they describe.** Scrolling no longer brings up the
+  tooltip of something that has moved away from the pointer.
+- **Color fonts show in color.** Emoji and symbol fonts other than Noto Color
+  Emoji are no longer drawn in one color or left blank.
+- **Menus open next to their button.** One without room on its side of the
+  window now opens on the other side instead of jumping to the corner.
+- **One odd message can't cut Mandara off.** A program that sends a D-Bus
+  message with parts Mandara doesn't know no longer ends its connection to
+  notifications, media players and the tray.
+
 ### Under the hood
 
+- Drawing does less work for text and for windows with many overlapping parts,
+  and a picture from the web is read up to a sensible size.
 - The libraries Mandara is built on are up to date, and the AI agent carries
   one text tokenizer instead of two.
 
