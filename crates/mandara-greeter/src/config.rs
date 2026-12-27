@@ -407,6 +407,9 @@ pub struct PasswordConfig {
     pub height: f32,
     /// Placeholder (empty = "Enter password" in the current language).
     pub placeholder: String,
+    /// Whether the empty field shows its placeholder. What the login itself
+    /// asks for (a code, say) always shows.
+    pub show_placeholder: bool,
     pub caps_hint: bool,
     /// An eye button to reveal what was typed.
     pub reveal_toggle: bool,
@@ -436,6 +439,7 @@ impl Default for PasswordConfig {
             width: L::FIELD_W,
             height: L::FIELD_H,
             placeholder: String::new(),
+            show_placeholder: true,
             caps_hint: true,
             reveal_toggle: true,
             keystroke_ripple: true,
@@ -888,7 +892,12 @@ impl GreeterConfig {
         self.clock = ClockConfig { format_24h: self.clock.format_24h, seconds: self.clock.seconds, ..base.clock.clone() };
         self.date = DateConfig { format: self.date.format.clone(), ..base.date.clone() };
         self.user = UserConfig { list: self.user.list, hidden: self.user.hidden.clone(), ..base.user.clone() };
-        self.password = PasswordConfig { placeholder: self.password.placeholder.clone(), caps_hint: self.password.caps_hint, ..base.password.clone() };
+        self.password = PasswordConfig {
+            placeholder: self.password.placeholder.clone(),
+            show_placeholder: self.password.show_placeholder,
+            caps_hint: self.password.caps_hint,
+            ..base.password.clone()
+        };
         self.session.style = base.session.style;
         self.power = PowerConfig { suspend: self.power.suspend, reboot: self.power.reboot, poweroff: self.power.poweroff, ..base.power.clone() };
         self.theme = ThemeConfig { switcher: self.theme.switcher.clone(), ..base.theme.clone() };

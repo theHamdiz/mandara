@@ -215,6 +215,38 @@ fn search_hits(query: &str, cfg: &ShellConfig, plugins: Option<&PluginRegistry>)
     hits
 }
 
+/// Scrolls `scroll` so `target` shows when it is one of its controls (its
+/// parents clip it to `clip`); returns how far the content moved.
+pub(super) fn reveal_in(scroll: &gpui::ScrollHandle, target: gpui::Bounds<gpui::Pixels>, clip: gpui::Bounds<gpui::Pixels>) -> Option<gpui::Pixels> {
+    let viewport = scroll.bounds();
+    // Inside it, its parents clip a control to its viewport (to nothing
+    // when a clipping card is scrolled right out of it).
+    let within = |inner: gpui::Bounds<gpui::Pixels>| {
+        inner.origin.x >= viewport.origin.x - px(1.0)
+            && inner.bottom_right().x <= viewport.bottom_right().x + px(1.0)
+    };
+    let clipped_out = clip.size.width <= px(0.0) || clip.size.height <= px(0.0);
+    let inside = within(target)
+        && (clipped_out
+            || (within(clip)
+                && clip.origin.y >= viewport.origin.y - px(1.0)
+                && clip.bottom_right().y <= viewport.bottom_right().y + px(1.0)));
+    let offset = scroll.offset();
+    let top = viewport.top() + offset.y - px(1.0);
+    let bottom = viewport.bottom() + offset.y + scroll.max_offset().y + px(1.0);
+    if !inside || target.top() < top || target.bottom() > bottom {
+        return None;
+    }
+    let y = super::keyboard::reveal_offset(
+        offset.y.into(),
+        scroll.max_offset().y.into(),
+        (viewport.top().into(), viewport.bottom().into()),
+        (target.top().into(), target.bottom().into()),
+    )?;
+    scroll.set_offset(gpui::point(offset.x, px(y)));
+    Some(px(y) - offset.y)
+}
+
 impl StudioView {
     /// Collapses or expands a sidebar group and remembers it.
     pub(super) fn toggle_group(&mut self, group: NavGroup, cx: &mut Context<Self>) {
@@ -260,7 +292,7 @@ impl StudioView {
     /// After Tab: scrolls the page so the control it reached shows, once a
     /// drawn frame says where that is. Controls outside the page (title
     /// bar, sidebar) leave it where it is.
-    pub(super) fn reveal_focused(&mut self, window: &mut Window) {
+    pub(super) fn reveal_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.reveal_focus == 0 {
             return;
         }
@@ -272,31 +304,13 @@ impl StudioView {
             return;
         };
         self.reveal_focus = 0;
-        let viewport = self.content_scroll.bounds();
-        // Inside the page its parents clip it to the page's viewport (to
-        // nothing when a clipping card is scrolled right out of it).
-        let within = |inner: gpui::Bounds<gpui::Pixels>| {
-            inner.origin.x >= viewport.origin.x - px(1.0)
-                && inner.bottom_right().x <= viewport.bottom_right().x + px(1.0)
+        // The login page lists its settings in a scroller of its own.
+        let login = self.section == Section::LoginScreen && self.auth_tab == super::auth_page::AuthTab::Login;
+        let target = match login.then(|| super::greeter_page::reveal(target, clip, cx)).flatten() {
+            Some(moved) => gpui::Bounds { origin: gpui::point(target.origin.x, target.origin.y + moved), ..target },
+            None => target,
         };
-        let clipped_out = clip.size.width <= px(0.0) || clip.size.height <= px(0.0);
-        let in_page = within(target)
-            && (clipped_out
-                || (within(clip)
-                    && clip.origin.y >= viewport.origin.y - px(1.0)
-                    && clip.bottom_right().y <= viewport.bottom_right().y + px(1.0)));
-        if !in_page {
-            return;
-        }
-        let offset = self.content_scroll.offset();
-        if let Some(y) = super::keyboard::reveal_offset(
-            offset.y.into(),
-            self.content_scroll.max_offset().y.into(),
-            (viewport.top().into(), viewport.bottom().into()),
-            (target.top().into(), target.bottom().into()),
-        ) {
-            self.content_scroll.set_offset(gpui::point(offset.x, px(y)));
-        }
+        reveal_in(&self.content_scroll, target, clip);
     }
 
     /// Studio-wide keys (bubbled from wherever focus is); returns whether

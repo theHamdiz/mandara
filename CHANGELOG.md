@@ -6,6 +6,29 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The password field on the login screen holds still while you look at it, and
+can stay blank if you like.
+
+### Improved
+
+- **The login screen's password field can stay blank.** Turn off Show the
+  placeholder in Studio → Login & Lock Screens → Login → Sign-in, or set
+  `show_placeholder = false`. A question from the login itself, such as a
+  verification code, always shows.
+- **The login screen's switches in Studio work from the keyboard.** Tab moves
+  between them and scrolls to the next one, and Space flips it.
+
+### Fixed
+
+- **The hint in an empty password field holds still.** On the login screen it
+  hopped sideways each time the text cursor blinked. The administrator,
+  keyring and KeePassXC prompts did the same by a hair. Thanks to
+  @bit-armando for the report.
+- **The login screen's password field is tidier.** In Arabic, Persian and Urdu
+  the hint no longer touches the edge and the buttons sit on the left. In
+  Ghostline the Enter key stays inside the field while you type, and in
+  Meridian the text cursor stands on the line.
+
 ## 0.66.3 — 2026-12-27
 
 Mandara needs much less memory for the big moments, and your wallpaper is there

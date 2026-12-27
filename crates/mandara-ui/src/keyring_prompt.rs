@@ -503,7 +503,8 @@ impl Render for KeyringDialog {
                 p.outline.with_alpha(0.16).hsla()
             };
             let empty = text.is_empty();
-            let caret = || div().w(px(m::CARET_W)).h(px(m::CARET_H)).bg(p.primary.hsla());
+            // It keeps its place while it blinks, so the text holds still.
+            let caret = div().flex_none().w(px(m::CARET_W)).h(px(m::CARET_H)).bg(p.primary.hsla()).when(!(caret_on && active), |d| d.opacity(0.0));
             div()
                 .id(("keyring-field", ix))
                 .ml(px(this.shake.value()))
@@ -532,9 +533,7 @@ impl Render for KeyringDialog {
                         .items_center()
                         .min_w_0()
                         .overflow_hidden()
-                        .when(caret_on && active && empty, |d| d.child(caret()))
-                        .child(content)
-                        .when(caret_on && active && !empty, |d| d.child(caret())),
+                        .children(if empty { [caret.into_any_element(), content] } else { [content, caret.into_any_element()] }),
                 )
                 .when(ix == FIELD_PASSWORD, |d| {
                     d.child(

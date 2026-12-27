@@ -721,7 +721,8 @@ impl Render for KeepassDialog {
         shadows.push(soft_shadow(dim::FIELD_SHADOW_BLUR, alpha::FIELD_SHADOW, dim::FIELD_SHADOW_Y));
         let rim = if flash > alpha::FLASH_MIN { p.urgent_coral.with_alpha(flash).hsla() } else { p.outline.with_alpha(alpha::RIM).hsla() };
         let empty = text.is_empty();
-        let caret = || div().w(px(dim::CARET_W)).h(px(dim::CARET_H)).bg(p.primary.hsla());
+        // It keeps its place while it blinks, so the text holds still.
+        let caret = div().flex_none().w(px(dim::CARET_W)).h(px(dim::CARET_H)).bg(p.primary.hsla()).when(!caret_on, |d| d.opacity(0.0));
         let field = (running && !hardware && form.db().is_some()).then(|| {
             div()
                 .id("keepassxc-field")
@@ -747,9 +748,7 @@ impl Render for KeepassDialog {
                         .items_center()
                         .min_w_0()
                         .overflow_hidden()
-                        .when(caret_on && empty, |d| d.child(caret()))
-                        .child(content)
-                        .when(caret_on && !empty, |d| d.child(caret())),
+                        .children(if empty { [caret.into_any_element(), content] } else { [content, caret.into_any_element()] }),
                 )
                 .child(
                     div()
