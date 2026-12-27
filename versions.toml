@@ -114,5 +114,5 @@ hash = "752108a99f76524a988fad1eec005ac5"
 
 [xtask]
 kind = "tool"
-version = "0.58.1"
-hash = "0cbb3fef9f6202b3d25186d35ab316f4"
+version = "0.59.0"
+hash = "a47ec56b5a1f9bfa1909c19ba744d71c"
