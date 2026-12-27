@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.66.3 — 2026-12-27
+
 Mandara needs much less memory for the big moments, and your wallpaper is there
 sooner.
 
