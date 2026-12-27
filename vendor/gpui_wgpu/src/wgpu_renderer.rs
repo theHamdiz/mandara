@@ -296,6 +296,10 @@ impl PathTextureRect {
     };
 }
 
+/// How soon after a frame the memory of dropped atlas textures is asked for
+/// again, when the GPU was still using it (Mandara patch 29).
+const ATLAS_RECLAIM_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Usage counters driving the release / shrink of the path textures
 /// (Mandara patch).
 #[derive(Default)]
@@ -326,12 +330,15 @@ impl WgpuRendererCore {
         let transitions = self.resources.transitions.as_ref().and_then(|t| {
             idle_remaining(Some(t.last_used), crate::transition::IDLE_RELEASE, now)
         });
-        [paths, transitions].into_iter().flatten().min()
+        // Mandara patch 29: textures dropped while the GPU was drawing.
+        let atlas = self.atlas.reclaim_pending().then_some(ATLAS_RECLAIM_DELAY);
+        [paths, transitions, atlas].into_iter().flatten().min()
     }
 
     /// Mandara patch 20: frees whatever has been idle long enough, without
     /// drawing a frame.
     fn release_idle(&mut self) {
+        self.atlas.reclaim(true);
         let now = std::time::Instant::now();
         let paths_idle = idle_remaining(
             self.path_texture_usage.last_path_frame,

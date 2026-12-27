@@ -1108,7 +1108,6 @@ mod tests {
         });
     }
 
-    const CRATE_MANIFEST_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
 
     #[cfg(not(target_family = "wasm"))]
     mod remote {
