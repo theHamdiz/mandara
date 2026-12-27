@@ -55,6 +55,8 @@ use std::rc::Rc;
 /// Themes settings drawn by the galleries instead of as rows: light / dark
 /// (the gallery's header) and the wallpaper scheme (the wallpaper card).
 const SHOWN_ABOVE: &[&str] = &["/theme/mode", "/theme/source/variant"];
+/// When a schedule switches light and dark.
+const SCHEDULE_TIMES: &[&str] = &["/theme/light_at", "/theme/dark_at"];
 /// The app-theme switches, drawn as tiles by `app_templates::native`.
 const APP_THEMES_GROUP: &str = "App themes";
 
@@ -949,22 +951,26 @@ impl StudioView {
         let wallpaper = self.wallpaper_schemes(cfg, p, cx);
         let tune_head = section_head(
             t("Fine-tune"),
-            t("Schedule, tuning, style and icons"),
+            t("Light and dark, colors, style, ink and icons"),
             Vec::new(),
             display,
             p,
         );
         // Cursor rows sit in the Cursor section, component designs in
-        // theirs, app themes in their grid.
-        let rows = self.rows(
+        // theirs, app themes in their grid; the times only matter on a
+        // schedule.
+        let scheduled = cfg.theme.auto == mandara_config::schema::ThemeAuto::Schedule;
+        let rows = self.rows_as(
             registry::in_section(Section::Themes).filter(|s| {
                 !SHOWN_ABOVE.contains(&s.path)
+                    && (scheduled || !SCHEDULE_TIMES.contains(&s.path))
                     && s.group != CURSOR
                     && s.group != APP_THEMES_GROUP
                     && s.group != COMPONENTS
                     && s.group != registry::studio_settings::GROUP
                     && !registry::grain_settings::GROUPS.contains(&s.group)
             }),
+            true,
             cfg,
             p,
             cx,

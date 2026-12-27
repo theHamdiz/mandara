@@ -5,6 +5,7 @@
 use anyhow::{Context as _, anyhow};
 use core::fmt::Debug;
 use derive_more::{Add, AddAssign, Div, DivAssign, Mul, Neg, Sub, SubAssign};
+use crate::util::canonical_float_bits;
 use refineable::Refineable;
 use schemars::{JsonSchema, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
@@ -48,7 +49,7 @@ pub trait Along {
     fn along(&self, axis: Axis) -> Self::Unit;
 
     /// Applies the given function to the unit along the given axis and returns a new value.
-    fn apply_along(&self, axis: Axis, f: impl FnOnce(Self::Unit) -> Self::Unit) -> Self;
+    fn apply_along(&self, axis: Axis, f: impl Fn(Self::Unit) -> Self::Unit) -> Self;
 }
 
 /// Describes a location in a 2D cartesian space.
@@ -169,7 +170,7 @@ impl<T: Clone + Debug + Default + PartialEq> Along for Point<T> {
         }
     }
 
-    fn apply_along(&self, axis: Axis, f: impl FnOnce(T) -> T) -> Point<T> {
+    fn apply_along(&self, axis: Axis, f: impl Fn(T) -> T) -> Point<T> {
         match axis {
             Axis::Horizontal => Point {
                 x: f(self.x.clone()),
@@ -516,7 +517,7 @@ where
     }
 
     /// Returns the value of this size along the given axis.
-    fn apply_along(&self, axis: Axis, f: impl FnOnce(T) -> T) -> Self {
+    fn apply_along(&self, axis: Axis, f: impl Fn(T) -> T) -> Self {
         match axis {
             Axis::Horizontal => Size {
                 width: f(self.width.clone()),
@@ -1761,6 +1762,22 @@ pub struct Edges<T: Clone + Debug + Default + PartialEq> {
     pub left: T,
 }
 
+impl<T> Add for Edges<T>
+where
+    T: Add<Output = T> + Clone + Debug + Default + PartialEq,
+{
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self::Output {
+        Self {
+            top: self.top + rhs.top,
+            right: self.right + rhs.right,
+            bottom: self.bottom + rhs.bottom,
+            left: self.left + rhs.left,
+        }
+    }
+}
+
 impl<T> Mul for Edges<T>
 where
     T: Mul<Output = T> + Clone + Debug + Default + PartialEq,
@@ -1769,9 +1786,9 @@ where
 
     fn mul(self, rhs: Self) -> Self::Output {
         Self {
-            top: self.top.clone() * rhs.top,
-            right: self.right.clone() * rhs.right,
-            bottom: self.bottom.clone() * rhs.bottom,
+            top: self.top * rhs.top,
+            right: self.right * rhs.right,
+            bottom: self.bottom * rhs.bottom,
             left: self.left * rhs.left,
         }
     }
@@ -2142,6 +2159,37 @@ impl Edges<Pixels> {
     /// The maximum `Pixels` value among all four edges.
     pub fn max(&self) -> Pixels {
         self.top.max(self.right).max(self.bottom).max(self.left)
+    }
+}
+
+impl<T> Along for Edges<T>
+where
+    T: Clone + Debug + Default + PartialEq + Add<Output = T>,
+{
+    type Unit = T;
+
+    fn along(&self, axis: Axis) -> Self::Unit {
+        match axis {
+            Axis::Horizontal => self.left.clone() + self.right.clone(),
+            Axis::Vertical => self.top.clone() + self.bottom.clone(),
+        }
+    }
+
+    fn apply_along(&self, axis: Axis, f: impl Fn(Self::Unit) -> Self::Unit) -> Self {
+        match axis {
+            Axis::Horizontal => Edges {
+                top: self.top.clone(),
+                bottom: self.bottom.clone(),
+                right: f(self.right.clone()),
+                left: f(self.left.clone()),
+            },
+            Axis::Vertical => Edges {
+                top: f(self.top.clone()),
+                bottom: f(self.bottom.clone()),
+                right: self.right.clone(),
+                left: self.left.clone(),
+            },
+        }
     }
 }
 
@@ -2803,6 +2851,12 @@ impl Pixels {
         self.0
     }
 
+    /// Converts to `i32`, truncating toward zero.
+    /// Out-of-range values saturate, and NaN becomes zero.
+    pub fn to_i32(self) -> i32 {
+        self.0 as i32
+    }
+
     /// Floors the `Pixels` value to the nearest whole number.
     ///
     /// # Returns
@@ -2896,13 +2950,15 @@ impl PartialOrd for Pixels {
 
 impl Ord for Pixels {
     fn cmp(&self, other: &Self) -> cmp::Ordering {
-        self.0.total_cmp(&other.0)
+        self.0
+            .partial_cmp(&other.0)
+            .unwrap_or_else(|| self.0.total_cmp(&other.0))
     }
 }
 
 impl std::hash::Hash for Pixels {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.to_bits().hash(state);
+        canonical_float_bits(self.0).hash(state);
     }
 }
 
@@ -3128,6 +3184,8 @@ impl PartialOrd for ScaledPixels {
     }
 }
 
+// `BoundsTree` encodes this ordering as integers in `total_order_bits`, so
+// changing it must change that too.
 impl Ord for ScaledPixels {
     fn cmp(&self, other: &Self) -> cmp::Ordering {
         self.0.total_cmp(&other.0)
@@ -3983,6 +4041,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_pixels_to_i32() {
+        for (value, expected) in [
+            (12.9, 12),
+            (-12.9, -12),
+            (f32::MAX, i32::MAX),
+            (f32::MIN, i32::MIN),
+            (f32::INFINITY, i32::MAX),
+            (f32::NEG_INFINITY, i32::MIN),
+            (f32::NAN, 0),
+        ] {
+            assert_eq!(px(value).to_i32(), expected);
+        }
+    }
 
     #[test]
     fn test_bounds_intersects() {

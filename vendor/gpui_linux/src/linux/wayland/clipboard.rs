@@ -291,7 +291,7 @@ pub(crate) fn write_when_writable<D: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Read, os::fd::FromRawFd as _, sync::Arc, time::Duration};
+    use std::{io::Read, sync::Arc, time::Duration};
 
     /// Mandara patch 5: a payload far larger than the pipe's buffer is
     /// written as the reader drains it, and a reader that has not read yet

@@ -265,7 +265,7 @@ fn miniature(preview: &Preview) -> AnyElement {
     frame.title_height = PREVIEW_TITLE_HEIGHT;
     frame.inset = SPACE_6_PX;
     frame.sidebar_inset = SPACE_6_PX;
-    let nav = studio_frame::sidebar(div(), Some(&frame), p)
+    let nav = studio_frame::sidebar(div(), Some(&frame), true, p)
         .w(px(PREVIEW_NAV_WIDTH))
         .flex_none()
         .p(px(SPACE_8_PX))
@@ -365,7 +365,7 @@ fn miniature(preview: &Preview) -> AnyElement {
     let title = studio_frame::title_surface(div(), &frame, p)
         .h(px(PREVIEW_TITLE_HEIGHT))
         .flex_none()
-        .px(px(SPACE_8_PX))
+        .px(px(SPACE_8_PX + frame.inset))
         .row()
         .items_center()
         .gap(px(SPACE_8_PX));

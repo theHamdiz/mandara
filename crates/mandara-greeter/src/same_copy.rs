@@ -1,7 +1,9 @@
-//! Whether two binaries are the same build, without reading them again.
+//! Whether two binaries are the same build, or have the same login screen,
+//! without looking at them again.
 //!
-//! "Is Mandara Login's copy current?" compares `mandara` (about 200 MB)
-//! byte for byte with the login screen's copy. The shell asks at every
+//! "Is Mandara Login's copy current?" runs `mandara` and the login screen's
+//! copy ([`crate::revision`]), or compares them (about 200 MB each) byte
+//! for byte. The shell asks at every
 //! start and Studio on every visit to its Login page, so the answer is
 //! remembered, keyed on this version and a cheap identity of both files
 //! (path, size, modification and change times, device and inode). The
@@ -47,18 +49,27 @@ struct Memo {
     same: bool,
 }
 
-/// The last comparison this process made.
+/// The last comparison this process made, of the bytes and of the login
+/// screens.
 static LAST: Mutex<Option<Memo>> = Mutex::new(None);
+static LAST_LOGIN: Mutex<Option<Memo>> = Mutex::new(None);
 
-/// The memo file in Mandara's state folder.
-fn memo_file() -> PathBuf {
-    mandara_config::paths::state_dir().join("greeter-refresh").join("same-copy.json")
+/// A memo file in Mandara's state folder.
+fn memo_file(name: &str) -> PathBuf {
+    mandara_config::paths::state_dir().join("greeter-refresh").join(name)
+}
+
+/// Whether the login screen's copy `b` does for `a`
+/// ([`crate::revision::same_login`]), asked once per version and pair of
+/// files. Call off the UI thread.
+pub fn same_login(a: &Path, b: &Path) -> bool {
+    same_with(&LAST_LOGIN, Some(&memo_file("same-login.json")), mandara_services::self_update::running_version(), a, b, crate::revision::same_login)
 }
 
 /// Whether `a` and `b` have the same bytes, reading them only when this
 /// version hasn't compared these exact files yet. Call off the UI thread.
 pub fn same_contents(a: &Path, b: &Path) -> bool {
-    same_with(&LAST, Some(&memo_file()), mandara_services::self_update::running_version(), a, b, mandara_config::admin::same_contents)
+    same_with(&LAST, Some(&memo_file("same-copy.json")), mandara_services::self_update::running_version(), a, b, mandara_config::admin::same_contents)
 }
 
 /// [`same_contents`] with the memo and the byte comparison injected.

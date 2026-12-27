@@ -193,24 +193,31 @@ fn self_update_and_plugin_updates_end_to_end() {
     let old_agent = [b"\x7fELF agent ".as_slice(), &noise(64 << 10, 41)].concat();
     let new_agent = [b"\x7fELF agent ".as_slice(), &noise(70 << 10, 42)].concat();
     let agent_top = format!("{}-{NEW}-{target}", agent.binary);
-    let agent_tarball_name = agent.archive_name(NEW, &target);
+    let agent_tarball_name = format!("{}{}", agent.archive_stem(NEW, &target), mandara_version::companions::GZ_SUFFIX);
     let agent_tarball = tar_gz(&[(format!("{agent_top}/{}", agent.archive_binary()), &new_agent), (format!("{agent_top}/share/licenses/gemma.LICENSE"), b"terms")]);
-    let (agent_entry, _) = mandara_delta::create::target_entry(agent.binary, NEW, Some(&target), &(agent_tarball_name.clone(), agent_tarball.clone()), &agent.archive_binary(), &new_agent, &[]).unwrap();
+    // OLD's published agent, a little different from the new one: only it
+    // has a patch (`old_agent` is a build no release published).
+    let mut published_agent = new_agent.clone();
+    published_agent.splice(9_000..9_000, noise(300, 43));
+    let (agent_entry, agent_patches) = mandara_delta::create::target_entry(agent.binary, NEW, Some(&target), &(agent_tarball_name.clone(), agent_tarball.clone()), &agent.archive_binary(), &new_agent, &[(OLD, &published_agent)]).unwrap();
+    let (agent_patch_name, agent_patch) = agent_patches.into_iter().next().unwrap();
+    assert!(agent_patch.len() * 20 < agent_tarball.len(), "{} vs {}", agent_patch.len(), agent_tarball.len());
     manifest.companions.entry(agent.id.into()).or_default().insert(target.clone(), agent_entry);
     // The release key: the mock release is signed like a real one.
     let (private, _) = mandara_delta::signing::sign::generate().unwrap();
     su::trust_keys_for_tests(vec![mandara_delta::signing::sign::public_key(&private).unwrap()]);
     let manifest_json = manifest.to_json();
     let sums = format!(
-        "{}  {tarball_name}\n{}  {sibling_tarball_name}\n{}  {agent_tarball_name}\n{}  {MANIFEST_FILE}\n",
+        "{}  {tarball_name}\n{}  {sibling_tarball_name}\n{}  {agent_tarball_name}\n{}  {agent_patch_name}\n{}  {MANIFEST_FILE}\n",
         mandara_delta::sha256_hex(&tarball),
         mandara_delta::sha256_hex(&sibling_tarball),
         mandara_delta::sha256_hex(&agent_tarball),
+        mandara_delta::sha256_hex(&agent_patch),
         mandara_delta::sha256_hex(manifest_json.as_bytes())
     );
     let sig = mandara_delta::signing::sign::sign(&private, sums.as_bytes()).unwrap();
     let release = |with_manifest: bool| {
-        let mut assets = vec![asset(&base, &tarball_name, tarball.len()), asset(&base, &patch_name, patch_bytes.len()), asset(&base, &older_patch_name, older_patch_bytes.len()), asset(&base, &sibling_tarball_name, sibling_tarball.len()), asset(&base, &sibling_patch_name, sibling_patch_bytes.len()), asset(&base, &agent_tarball_name, agent_tarball.len()), asset(&base, "SHA256SUMS", sums.len()), asset(&base, "SHA256SUMS.sig", sig.len())];
+        let mut assets = vec![asset(&base, &tarball_name, tarball.len()), asset(&base, &patch_name, patch_bytes.len()), asset(&base, &older_patch_name, older_patch_bytes.len()), asset(&base, &sibling_tarball_name, sibling_tarball.len()), asset(&base, &sibling_patch_name, sibling_patch_bytes.len()), asset(&base, &agent_tarball_name, agent_tarball.len()), asset(&base, &agent_patch_name, agent_patch.len()), asset(&base, "SHA256SUMS", sums.len()), asset(&base, "SHA256SUMS.sig", sig.len())];
         if with_manifest {
             assets.push(asset(&base, MANIFEST_FILE, 1));
         }
@@ -221,6 +228,7 @@ fn self_update_and_plugin_updates_end_to_end() {
         r.insert(format!("/repos/{}/releases/latest", su::REPO), release(true));
         r.insert(format!("/repos/{}/releases/tags/v{NEW}", su::REPO), release(true));
         r.insert(format!("/download/{agent_tarball_name}"), agent_tarball.clone());
+        r.insert(format!("/download/{agent_patch_name}"), agent_patch.clone());
         r.insert(format!("/download/{MANIFEST_FILE}"), manifest_json.clone().into_bytes());
         r.insert(format!("/download/{tarball_name}"), tarball.clone());
         r.insert(format!("/download/{patch_name}"), patch_bytes.clone());
@@ -597,6 +605,34 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(report.companions.iter().map(|c| (c.id, c.error.clone())).collect::<Vec<_>>(), [(agent.id, None)]);
     assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
     install::rollback(&exe).unwrap();
+    std::fs::write(&agent_path, &old_agent).unwrap();
+    // An agent an earlier release published is rebuilt with its patch, one
+    // that is already the new release's is kept, and `--full` still takes
+    // the archive. A patch that fails its check falls back to the archive.
+    let agent_requests = |from: usize| log.lock().unwrap()[from..].iter().filter(|r| r.contains(agent.binary)).cloned().collect::<Vec<_>>();
+    let with_agent = |installed: &[u8], full_only: bool| {
+        std::fs::write(&agent_path, installed).unwrap();
+        std::fs::set_permissions(&agent_path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let from = log.lock().unwrap().len();
+        let report = su::apply(&info, &exe, ApplyOptions { full_only, ..Default::default() }, &|_| {}).unwrap();
+        assert_eq!(report.companions.iter().map(|c| (c.id, c.error.clone())).collect::<Vec<_>>(), [(agent.id, None)]);
+        assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
+        install::rollback(&exe).unwrap();
+        agent_requests(from)
+    };
+    let only = |requests: &[String], file: &str| assert!(matches!(requests, [r] if r.ends_with(file)), "{requests:?}");
+    only(&with_agent(&published_agent, false), &agent_patch_name);
+    assert!(with_agent(&new_agent, false).is_empty(), "an unchanged companion is never downloaded");
+    only(&with_agent(&published_agent, true), &agent_tarball_name);
+    let genuine_patch = swap(&format!("/download/{agent_patch_name}"), Some(b"not the patch".to_vec()));
+    assert!(matches!(with_agent(&published_agent, false).as_slice(), [p, a] if p.ends_with(&agent_patch_name) && a.ends_with(&agent_tarball_name)));
+    swap(&format!("/download/{agent_patch_name}"), genuine_patch);
+    // The same when the agent is installed on its own.
+    std::fs::write(&agent_path, &published_agent).unwrap();
+    let from = log.lock().unwrap().len();
+    companions::install_with(&base, NEW, &target, agent, &exe, &|| Ok(()), &|_| {}).unwrap();
+    only(&agent_requests(from), &agent_patch_name);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
     std::fs::write(&agent_path, &old_agent).unwrap();
     // A feature in use needs the agent, which isn't installed (an update
     // from a version that had it built in): the update adds it, downloaded

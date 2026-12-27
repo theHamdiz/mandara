@@ -1,6 +1,7 @@
-//! Reading release archives (`.tar.gz`): the binary a patch rebuilds.
+//! Reading release archives (`.tar.zst`, or `.tar.gz`): the binary a patch
+//! rebuilds.
 
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read};
 use std::path::{Component, Path};
 
 /// Whether an archive entry is `wanted` (`bin/mandara`), either at the root
@@ -15,10 +16,28 @@ pub fn entry_matches(entry: &Path, wanted: &str) -> bool {
     tail(0) || tail(1)
 }
 
-/// The regular file `wanted` inside a gzip'd tarball, read up to `max`
-/// bytes (larger entries are an error). `None` when absent.
-pub fn extract_file(tar_gz: impl Read, wanted: &str, max: u64) -> io::Result<Option<Vec<u8>>> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(tar_gz));
+/// The first bytes of a zstd frame.
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
+/// The regular file `wanted` inside a compressed tarball, read up to `max`
+/// bytes (larger entries are an error). `None` when absent. What the bytes
+/// start with says how it is compressed, never a file name: zstd, else gzip.
+pub fn extract_file(mut archive: impl Read, wanted: &str, max: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut start = Vec::with_capacity(ZSTD_MAGIC.len());
+    archive.by_ref().take(ZSTD_MAGIC.len() as u64).read_to_end(&mut start)?;
+    let zstd = start == ZSTD_MAGIC;
+    let archive = Cursor::new(start).chain(archive);
+    if zstd {
+        let decoder = ruzstd::decoding::StreamingDecoder::new(archive).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("zstd: {e}")))?;
+        file_in(decoder, wanted, max)
+    } else {
+        file_in(flate2::read::GzDecoder::new(archive), wanted, max)
+    }
+}
+
+/// [`extract_file`] of a tarball already being decompressed.
+fn file_in(tar: impl Read, wanted: &str, max: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut archive = tar::Archive::new(tar);
     for entry in archive.entries()? {
         let entry = entry?;
         if !entry.header().entry_type().is_file() || !entry_matches(&entry.path()?, wanted) {
@@ -46,5 +65,38 @@ mod tests {
         assert!(!entry_matches(Path::new("../bin/mandara"), "bin/mandara"));
         assert!(!entry_matches(Path::new("top/bin/mandara.old"), "bin/mandara"));
         assert!(entry_matches(Path::new("moon-phase/plugin.wasm"), "plugin.wasm"));
+    }
+
+    /// A tarball with one `bin/mandara` holding `data`.
+    #[cfg(feature = "create")]
+    fn tarball(data: &[u8]) -> Vec<u8> {
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(0o755);
+        h.set_cksum();
+        tar.append_data(&mut h, "mandara-1.0.0/bin/mandara", data).unwrap();
+        tar.into_inner().unwrap()
+    }
+
+    #[cfg(feature = "create")]
+    #[test]
+    fn zstd_and_gzip_archives_are_told_apart_by_what_they_hold() {
+        use std::io::Write as _;
+        let data: Vec<u8> = (0..300_000u32).flat_map(u32::to_le_bytes).collect();
+        let tar = tarball(&data);
+        let zst = crate::create::compress(&tar).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&tar).unwrap();
+        let gz = gz.finish().unwrap();
+        for archive in [&zst, &gz] {
+            assert_eq!(extract_file(archive.as_slice(), "bin/mandara", 1 << 30).unwrap().as_deref(), Some(data.as_slice()));
+            assert_eq!(extract_file(archive.as_slice(), "bin/other", 1 << 30).unwrap(), None);
+            assert!(extract_file(archive.as_slice(), "bin/mandara", 10).is_err(), "larger than allowed");
+            assert!(extract_file(&archive[..archive.len() / 2], "bin/mandara", 1 << 30).is_err(), "cut short");
+        }
+        for garbage in [&b""[..], b"no", b"neither gzip nor zstd", &ZSTD_MAGIC] {
+            assert!(extract_file(garbage, "bin/mandara", 1 << 30).is_err(), "{garbage:?}");
+        }
     }
 }

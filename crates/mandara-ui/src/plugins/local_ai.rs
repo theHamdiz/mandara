@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, App, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px, size,
 };
@@ -448,22 +448,18 @@ fn act(action: Action, cx: &mut App) -> async_channel::Receiver<Result<String, S
 
 // ── Pieces ───────────────────────────────────────────────────────────────
 
-fn spinner(id: &'static str, tint: mandara_theme::Color) -> AnyElement {
+fn spinner(tint: mandara_theme::Color) -> AnyElement {
     gpui::svg()
         .path("icons/refresh.svg")
         .size(px(SMALL_ICON_PX))
         .flex_none()
         .text_color(tint.hsla())
-        .with_animation(id, Animation::new(SPIN).repeat(), |svg, delta| {
-            svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                delta * std::f32::consts::TAU,
-            )))
-        })
+        .with_timed_transformation(gpui::TimedTransformation::rotation(SPIN, gpui::Transformation::default()))
         .into_any_element()
 }
 
 /// A muted pill with a spinner (an action in flight).
-fn busy_pill(id: &'static str, label: &'static str, palette: &MandaraPalette) -> AnyElement {
+fn busy_pill(label: &'static str, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     div()
         .h(px(PILL_H_PX))
@@ -476,7 +472,7 @@ fn busy_pill(id: &'static str, label: &'static str, palette: &MandaraPalette) ->
         .gap(px(SECTION_GAP_PX))
         .text_size(px(text::LABEL))
         .text_color(palette.on_surface_variant.hsla())
-        .child(spinner(id, accent))
+        .child(spinner(accent))
         .child(label)
         .into_any_element()
 }
@@ -533,7 +529,7 @@ fn loaded_card(i: usize, m: &Loaded, unloading: bool, palette: &MandaraPalette) 
     );
     let name = m.name.clone();
     let action = if unloading {
-        busy_pill("ai-unloading", t("Unloading…"), palette)
+        busy_pill(t("Unloading…"), palette)
     } else {
         pill_button(
             ("ai-unload", i),
@@ -610,7 +606,7 @@ fn installed_row(
     let accent = readable(palette.primary, palette);
     let name = m.name.clone();
     let action = if loading {
-        busy_pill("ai-loading", t("Loading…"), palette)
+        busy_pill(t("Loading…"), palette)
     } else if loaded {
         div()
             .h(px(PILL_H_PX))

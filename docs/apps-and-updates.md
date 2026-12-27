@@ -275,15 +275,20 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   before it, so skipping a few updates still takes the small download. If a
   patch can't be used for any reason (or your version is older than that),
   Mandara falls back to the full download, verified the same way;
-  `mandara update rollback` restores the previous version. Before the
+  `mandara update rollback` restores the previous version. The
+  [companions](command-agent.md#companions) you have follow the same way: a
+  patch each, or nothing at all when one didn't change. Full downloads are
+  zstd archives, about a quarter smaller than before. Before the
   restart it also fetches the new version's
   [language packs](languages.md#language-packs) for the languages you use
   (about 300 KB each), and it says how the new version's size compares
   with yours.
 - **The login screen updates with `mandara update apply`.** If Mandara Login
   is already your login screen, that command re-invokes the just-installed
-  binary to refresh the login copy (so root copies that image, with one
-  authorization prompt per version). Studio → About → **Update now** refreshes
+  binary to refresh the login copy, which belongs to root. It asks for your
+  password only when the release changed the login screen: both copies say
+  which revision of it they carry (`mandara greeter revision`), and the same
+  revision is left alone. Nothing else in an update needs a password. Studio → About → **Update now** refreshes
   it the same way; by hand, run
   `sudo mandara greeter use mandara --apply --refresh-only`, which never
   switches login managers or replaces the login compositor's config. A

@@ -31,7 +31,7 @@ use crate::host::{Cmd, Fetch, Host, Io, Level, Row, TempDir};
 use crate::pkg::{PackageManager, Privilege};
 use crate::{index, packages};
 use crate::platform::{self, MIN_RUST, RELEASED_ARCHES};
-use crate::release::{self, ARCHIVE_SUFFIX, MAX_ARCHIVE_BYTES, MAX_JSON_BYTES, SUMS_FILE, SelfCheck};
+use crate::release::{self, ARCHIVE_SUFFIXES, MAX_ARCHIVE_BYTES, MAX_JSON_BYTES, SUMS_FILE, SelfCheck};
 use crate::tui;
 use mandara_i18n::{t, tf};
 use mandara_version::companions::{self as registry, Companion, Handshake, LockError, Malformed};
@@ -1056,13 +1056,42 @@ impl<'a> Installer<'a> {
         Ok(out)
     }
 
-    /// `companion` from the release at `base`: its archive for this
-    /// machine, checked against the release's (signature-checked) `sums`,
+    /// `companion` as installed already, when it is the very file the
+    /// release at `base` publishes for this machine (by its `update.json`,
+    /// which the signature-checked `sums` must list): nothing to download.
+    /// `None` whenever that isn't certain.
+    fn companion_in_place(&mut self, c: &'static Companion, base: &str, version: &str, sums: &str) -> Option<Vec<u8>> {
+        let path = self.companion_path(c);
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() <= release::MAX_BINARY_BYTES) {
+            return None;
+        }
+        let json = self.host.fetch(&format!("{base}/{MANIFEST_FILE}"), MAX_JSON_BYTES).ok()?;
+        release::verify_sums(&json, sums, MANIFEST_FILE).ok()?;
+        let manifest = mandara_delta::Manifest::parse(&json).ok()?;
+        let prefix = format!("{}-{version}-", files::BINARY);
+        let entry = platform::release_candidates(version, &self.facts.arch, self.facts.libc, self.facts.x86_64_v3).iter().find_map(|stem| manifest.companion(c.id, stem.strip_prefix(&prefix)?))?;
+        // Looked at again through the open file: it may not be the one from
+        // before the download.
+        let file = files::open_regular(&path).ok()?;
+        let mut bin = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, release::MAX_BINARY_BYTES), &mut bin).ok()?;
+        (manifest.version == version && mandara_delta::sha256_hex(&bin).eq_ignore_ascii_case(&entry.binary.sha256)).then_some(bin)
+    }
+
+    /// `companion` from the release at `base`: the installed one when it is
+    /// that release's already, else its archive for this machine, checked against the release's (signature-checked) `sums`,
     /// and the executable inside it, staged in the temp folder.
     fn fetch_companion(&mut self, c: &'static Companion, base: &str, version: &str, sums: &str) -> Result<PathBuf, String> {
+        if let Some(bin) = self.companion_in_place(c, base, version, sums) {
+            let path = self.tmp()?.join(c.binary);
+            write_executable(&path, &bin)?;
+            self.say(Level::Ok, tf("{binary} · already up to date", &[("binary", &c.binary)]));
+            return Ok(path);
+        }
         let names: Vec<String> = platform::release_candidates(version, &self.facts.arch, self.facts.libc, self.facts.x86_64_v3)
             .iter()
-            .filter_map(|stem| stem.strip_prefix(files::BINARY).map(|rest| format!("{}{rest}{ARCHIVE_SUFFIX}", c.binary)))
+            .filter_map(|stem| stem.strip_prefix(files::BINARY))
+            .flat_map(|rest| ARCHIVE_SUFFIXES.iter().map(move |suffix| format!("{}{rest}{suffix}", c.binary)))
             .collect();
         let found = names.iter().find_map(|file| self.host.fetch(&format!("{base}/{file}"), MAX_ARCHIVE_BYTES).ok().map(|bytes| (file.clone(), bytes)));
         let Some((file, archive)) = found else {
@@ -1181,8 +1210,8 @@ impl<'a> Installer<'a> {
         };
         let base = release::release_base(&repo, &version, self.facts.mirror.as_deref());
         let candidates = platform::release_candidates(&version, &self.facts.arch, self.facts.libc, self.facts.x86_64_v3);
-        let found = candidates.iter().find_map(|stem| {
-            let file = format!("{stem}{ARCHIVE_SUFFIX}");
+        let files = candidates.iter().flat_map(|stem| ARCHIVE_SUFFIXES.iter().map(move |suffix| format!("{stem}{suffix}")));
+        let found = files.into_iter().find_map(|file| {
             self.host.fetch(&format!("{base}/{file}"), MAX_ARCHIVE_BYTES).ok().map(|bytes| (file, bytes))
         });
         let Some((file, archive)) = found else {

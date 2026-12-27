@@ -308,7 +308,8 @@ these ranges:
 |---|---|---|
 | `design` | `classic` | `classic`, `glass`, `header`, `chassis`, `console`, `comic`, `editorial`, `terminal` |
 | `header_accent`, `controls_at_start` | `false` | Boolean |
-| `opacity` | 1 | 0.5–1 |
+| `opacity`, `sidebar_opacity` | 1 | 0.5–1, the pages' and the sidebar's own |
+| `blur`, `sidebar_blur` | `false` | Boolean, blur behind each (see [Blur](#blur)) |
 | `inset`, `sidebar_inset` | 0 | 0–28 |
 | `radius` | 18 | 0–48 |
 | `border` | 1 | 0–6 |
@@ -324,6 +325,24 @@ Other presets save their own values. A manually supplied partial
 to 46 and 252; the remaining defaults match the table above.
 `inset` pads the contents inside the painted window frame, rather than adding
 transparent space outside it. Dialog overlays are clipped to that frame too.
+
+### Blur
+
+`bar.blur` blurs what shows through the bar and everything that opens from
+it: its panels, the sidebar, the side bars and popped-out panels. Extra bars
+have their own switch. `studio.frame.blur` and `studio.frame.sidebar_blur` do
+the same behind Studio's pages and behind its sidebar, each on its own. All
+are off by default, and a surface shows its blur only while its opacity is
+below 1.
+
+The compositor draws the blur, so its strength is the compositor's setting,
+and it needs one that offers blur to apps through `ext-background-effect-v1`
+(such as niri 26.04 or KDE Plasma 6.7) or KDE's older blur protocol. On other
+compositors Studio locks these switches and says why.
+
+Text follows the opacity by itself, in light and dark: the more shows through
+a bar, a panel or either part of Studio, the stronger its text and icons get,
+so they stay readable over any wallpaper or window. There is nothing to set.
 
 ## What's configurable
 
@@ -1738,7 +1757,7 @@ grid_icon_size = 48.0        # px (32–96)
 grid_categories = true       # All / Pinned / category chips above the grid (Tab switches)
 group_results = false        # a Top hit, then headings: Applications, Actions & settings, Files…
 hints = false                # keyboard hints under the results
-beacon_width = 680.0         # the Beacon bar, px (480–960); its mode buttons sit beside it
+beacon_width = 680.0         # the Beacon bar, px (240–960); its mode buttons sit beside it
 beacon_top = 0.24            # the Beacon bar's top, a share of the screen height (0.08–0.45)
 type_in_overview = false     # typing in Niri's or Umbriel's overview opens the launcher with it
 ```

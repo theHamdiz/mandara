@@ -4,7 +4,7 @@ use std::{
     cell::{BorrowMutError, Cell, Ref, RefCell, RefMut},
     ffi::OsString,
     marker::PhantomData,
-    mem,
+    mem::{self, DropGuard},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -896,7 +896,12 @@ pub struct App {
 
     /// Per-App element arena. This isolates element allocations between different
     /// App instances (important for tests where multiple Apps run concurrently).
-    pub(crate) element_arena: RefCell<Arena>,
+    ///
+    /// Kept in its own allocation because draws reach it through a raw pointer
+    /// (`CURRENT_ELEMENT_ARENA`) while a `&mut App` is live. If it were stored
+    /// inline, those accesses would alias memory the `&mut App` claims
+    /// exclusively, which is undefined behavior.
+    pub(crate) element_arena: Rc<RefCell<Arena>>,
     /// Per-App event arena.
     pub(crate) event_arena: Arena,
 
@@ -932,7 +937,7 @@ pub struct App {
     pub(crate) name: Option<&'static str>,
     pub(crate) text_rendering_mode: Rc<Cell<TextRenderingMode>>,
 
-    pub(crate) window_update_stack: Vec<WindowId>,
+    pub(crate) window_update_stack: Vec<WindowUpdateEntry>,
     pub(crate) mode: GpuiMode,
     pub(crate) cursor_hide_mode: CursorHideMode,
     pub(crate) reduce_motion: bool,
@@ -949,6 +954,14 @@ pub struct App {
     // Otherwise it may report false positives.
     #[cfg(any(test, gpui_leak_detection))]
     _ref_counts: Arc<RwLock<EntityRefCounts>>,
+}
+
+/// A window being updated, and the images dropped from every window meanwhile:
+/// it can't be reached until its update ends, so they are dropped then.
+#[derive(Clone)]
+pub(crate) struct WindowUpdateEntry {
+    window_id: WindowId,
+    pending_image_drops: Vec<Arc<RenderImage>>,
 }
 
 impl App {
@@ -1051,7 +1064,7 @@ impl App {
 
                 #[cfg(any(test, feature = "test-support", debug_assertions))]
                 name: None,
-                element_arena: RefCell::new(Arena::new(1024 * 1024)),
+                element_arena: Rc::new(RefCell::new(Arena::new(1024 * 1024))),
                 event_arena: Arena::new(1024 * 1024),
 
                 #[cfg(any(test, gpui_leak_detection))]
@@ -1413,16 +1426,9 @@ impl App {
         &mut self,
         callback: impl FnOnce(&mut App) -> R,
     ) -> (R, FxHashSet<EntityId>) {
-        let accessed_entities_start = self.entities.accessed_entities.get_mut().clone();
+        self.entities.push_access_scope();
         let result = callback(self);
-        let entities_accessed_in_callback = self
-            .entities
-            .accessed_entities
-            .get_mut()
-            .difference(&accessed_entities_start)
-            .copied()
-            .collect::<FxHashSet<EntityId>>();
-        (result, entities_accessed_in_callback)
+        (result, self.entities.pop_access_scope())
     }
 
     pub(crate) fn record_entities_accessed(
@@ -1572,9 +1578,16 @@ impl App {
             let handle = WindowHandle::new(id);
             match Window::new(handle.into(), options, cx) {
                 Ok(mut window) => {
-                    cx.window_update_stack.push(id);
+                    cx.window_update_stack.push(WindowUpdateEntry {
+                        window_id: id,
+                        pending_image_drops: Vec::new(),
+                    });
                     let root_view = build_root_view(&mut window, cx);
-                    cx.window_update_stack.pop();
+                    if let Some(entry) = cx.window_update_stack.pop() {
+                        for image in entry.pending_image_drops {
+                            window.drop_image(image).log_err();
+                        }
+                    }
                     window.root.replace(root_view.into());
                     window.defer(cx, |window: &mut Window, cx| window.appearance_changed(cx));
 
@@ -2171,7 +2184,8 @@ impl App {
                 }
 
                 if self.pending_effects.is_empty() {
-                    for window in self.windows.values().filter_map(|window| window.as_deref()) {
+                    for window in self.windows.values_mut().flatten() {
+                        window.reap_dropped_images();
                         if window.invalidator.is_dirty()
                             || window.needs_present.get()
                             || !window.next_frame_callbacks.borrow().is_empty()
@@ -2905,18 +2919,15 @@ impl App {
     /// Checks if the given action is bound in the current context, as defined by the app's current focus,
     /// the bindings in the element tree, and any global action listeners.
     pub fn is_action_available(&mut self, action: &dyn Action) -> bool {
-        let mut action_available = false;
         if let Some(window) = self.active_window()
             && let Ok(window_action_available) =
                 window.update(self, |_, window, cx| window.is_action_available(action, cx))
         {
-            action_available = window_action_available;
+            return window_action_available;
         }
 
-        action_available
-            || self
-                .global_action_listeners
-                .contains_key(&action.as_any().type_id())
+        self.global_action_listeners
+            .contains_key(&action.as_any().type_id())
     }
 
     /// Sets the menu bar for this application. This will replace any existing menu bar.
@@ -3142,9 +3153,25 @@ impl App {
     }
 
     /// Remove an asset from GPUI's cache
+    ///
+    /// Views waiting for a pending load are notified, so they request the asset again.
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
         let asset_id = (TypeId::of::<A>(), hash(source));
-        self.loading_assets.remove(&asset_id);
+        let Some(entry) = self.loading_assets.remove(&asset_id) else {
+            return;
+        };
+        let views = entry
+            .downcast_ref::<CachedLoad<A::Output>>()
+            .map(CachedLoad::take_waiting_views)
+            .unwrap_or_default();
+        if !views.is_empty() {
+            // Deferred, because a notification during a draw does not schedule a frame.
+            self.defer(move |cx| {
+                for view in views {
+                    cx.notify(view);
+                }
+            });
+        }
     }
 
     /// Check whether an asset is present in GPUI's cache (loading or loaded),
@@ -3260,14 +3287,19 @@ impl App {
     /// If the current window is being updated, it will be removed from `App.windows`, you can use `current_window` to specify the current window.
     /// This is a no-op if the image is not in the sprite atlas.
     pub fn drop_image(&mut self, image: Arc<RenderImage>, current_window: Option<&mut Window>) {
-        // remove the texture from all other windows
         for window in self.windows.values_mut().flatten() {
-            _ = window.drop_image(image.clone());
+            window.drop_image(image.clone()).log_err();
         }
 
-        // remove the texture from the current window
+        let current_window_id = current_window.as_ref().map(|window| window.handle.id);
+        for entry in &mut self.window_update_stack {
+            if Some(entry.window_id) != current_window_id {
+                entry.pending_image_drops.push(image.clone());
+            }
+        }
+
         if let Some(window) = current_window {
-            _ = window.drop_image(image);
+            window.drop_image(image).log_err();
         }
     }
 
@@ -3309,11 +3341,17 @@ impl App {
 
             let root_view = window.root.clone().unwrap();
 
-            cx.window_update_stack.push(window.handle.id);
+            cx.window_update_stack.push(WindowUpdateEntry {
+                window_id: window.handle.id,
+                pending_image_drops: Vec::new(),
+            });
             update(Some((root_view, &mut window, cx)));
+            if let Some(entry) = cx.window_update_stack.pop() {
+                for image in entry.pending_image_drops {
+                    window.drop_image(image).log_err();
+                }
+            }
             fn trail(window_id: WindowId, window: Box<Window>, cx: &mut App) -> Option<()> {
-                cx.window_update_stack.pop();
-
                 if window.removed {
                     cx.end_platform_drag(window_id);
                     cx.window_handles.remove(&window_id);
@@ -3394,7 +3432,7 @@ impl AppContext for App {
             cx.push_effect(Effect::EntityCreated {
                 entity: handle.into_any(),
                 tid: TypeId::of::<T>(),
-                window: cx.window_update_stack.last().cloned(),
+                window: cx.window_update_stack.last().map(|entry| entry.window_id),
             });
 
             cx.entities.insert(slot, entity)
@@ -3675,8 +3713,7 @@ impl HttpClient for NullHttpClient {
 
 /// A mutable reference to an entity owned by GPUI
 pub struct GpuiBorrow<'a, T> {
-    inner: Option<Lease<T>>,
-    app: &'a mut App,
+    guard: DropGuard<(Lease<T>, &'a mut App), fn((Lease<T>, &'a mut App))>,
 }
 
 impl<'a, T: 'static> GpuiBorrow<'a, T> {
@@ -3684,21 +3721,24 @@ impl<'a, T: 'static> GpuiBorrow<'a, T> {
         app.start_update();
         let lease = app.entities.lease(&inner);
         Self {
-            inner: Some(lease),
-            app,
+            guard: DropGuard::new((lease, app), |(lease, app)| {
+                app.notify(lease.id);
+                app.entities.end_lease(lease);
+                app.finish_update();
+            }),
         }
     }
 }
 
 impl<'a, T: 'static> std::borrow::Borrow<T> for GpuiBorrow<'a, T> {
     fn borrow(&self) -> &T {
-        self.inner.as_ref().unwrap().borrow()
+        &self.guard.0
     }
 }
 
 impl<'a, T: 'static> std::borrow::BorrowMut<T> for GpuiBorrow<'a, T> {
     fn borrow_mut(&mut self) -> &mut T {
-        self.inner.as_mut().unwrap().borrow_mut()
+        &mut self.guard.0
     }
 }
 
@@ -3706,22 +3746,13 @@ impl<'a, T: 'static> std::ops::Deref for GpuiBorrow<'a, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        self.inner.as_ref().unwrap()
+        &self.guard.0
     }
 }
 
 impl<'a, T: 'static> std::ops::DerefMut for GpuiBorrow<'a, T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.inner.as_mut().unwrap()
-    }
-}
-
-impl<'a, T> Drop for GpuiBorrow<'a, T> {
-    fn drop(&mut self) {
-        let lease = self.inner.take().unwrap();
-        self.app.notify(lease.id);
-        self.app.entities.end_lease(lease);
-        self.app.finish_update();
+        &mut self.guard.0
     }
 }
 

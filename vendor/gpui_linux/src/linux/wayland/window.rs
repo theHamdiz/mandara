@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
+    ops::Range,
     ptr::NonNull,
     rc::Rc,
     sync::Arc,
@@ -18,6 +19,7 @@ use wayland_client::{
     Proxy,
     protocol::{wl_callback, wl_output, wl_seat, wl_surface},
 };
+use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1;
 use wayland_protocols::wp::viewporter::client::wp_viewport;
 use wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1;
 use wayland_protocols::xdg::shell::client::xdg_popup;
@@ -32,9 +34,9 @@ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
-use crate::linux::{Globals, Output, WaylandClientStatePtr, get_window};
+use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, ExternalDragPayload,
+    AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling, WindowAppearance,
@@ -89,6 +91,10 @@ impl rwh::HasDisplayHandle for RawWindow {
     }
 }
 
+fn layer_shell_protocol_size(size: Size<Pixels>) -> Size<u32> {
+    size.map(|dimension| f32::from(dimension) as u32)
+}
+
 #[derive(Debug)]
 struct InProgressConfigure {
     size: Option<Size<Pixels>>,
@@ -108,7 +114,8 @@ pub struct WaylandWindowState {
     pub surface: wl_surface::WlSurface,
     app_id: Option<String>,
     appearance: WindowAppearance,
-    blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
+    kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
+    background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
     viewport: Option<wp_viewport::WpViewport>,
     outputs: HashMap<ObjectId, Output>,
     display: Option<(ObjectId, Output)>,
@@ -147,6 +154,9 @@ pub struct WaylandWindowState {
     in_progress_window_controls: Option<WindowControls>,
     window_controls: WindowControls,
     client_inset: Option<Pixels>,
+    client_corner_radii: Corners<Pixels>,
+    // Mandara patch 12: the blur region is the app's own (`set_blur_region`).
+    own_blur_region: bool,
     accesskit_adapter: Option<accesskit_unix::Adapter>,
     /// Mandara patch 13: drags of data other than files enter as `ExternalData`.
     accepts_data_drops: bool,
@@ -182,9 +192,8 @@ impl WaylandSurfaceState {
                 surface.id(),
             );
 
-            let width = f32::from(params.bounds.size.width);
-            let height = f32::from(params.bounds.size.height);
-            layer_surface.set_size(width as u32, height as u32);
+            let requested_size = layer_shell_protocol_size(params.bounds.size);
+            layer_surface.set_size(requested_size.width, requested_size.height);
 
             layer_surface.set_anchor(super::layer_shell::wayland_anchor(options.anchor));
             layer_surface.set_keyboard_interactivity(
@@ -440,10 +449,8 @@ impl WaylandSurfaceState {
             WaylandSurfaceState::Xdg(WaylandXdgSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
-            WaylandSurfaceState::LayerShell(WaylandLayerSurfaceState { layer_surface, .. }) => {
-                // cannot set window position of a layer surface
-                layer_surface.set_size(width as u32, height as u32);
-            }
+            // The layer-shell requested size is independent of the configured drawable size.
+            WaylandSurfaceState::LayerShell(_) => {}
             WaylandSurfaceState::Popup(WaylandPopupSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
@@ -603,6 +610,13 @@ impl WaylandWindowState {
         options: WindowParams,
         parent: Option<WaylandWindowStatePtr>,
     ) -> anyhow::Result<Self> {
+        let mut bounds = options.bounds;
+        if matches!(&surface_state, WaylandSurfaceState::LayerShell(_)) {
+            // Zero is a protocol request for layer-shell, but not a valid drawable dimension.
+            bounds.size = bounds
+                .size
+                .map(|dimension| px(f32::from(dimension).max(1.0)));
+        }
         let renderer = {
             let raw_window = RawWindow {
                 window: surface.id().as_ptr().cast::<c_void>(),
@@ -615,8 +629,8 @@ impl WaylandWindowState {
             };
             let config = WgpuSurfaceConfig {
                 size: Size {
-                    width: DevicePixels(f32::from(options.bounds.size.width) as i32),
-                    height: DevicePixels(f32::from(options.bounds.size.height) as i32),
+                    width: DevicePixels(f32::from(bounds.size.width) as i32),
+                    height: DevicePixels(f32::from(bounds.size.height) as i32),
                 },
                 transparent: true,
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
@@ -648,13 +662,14 @@ impl WaylandWindowState {
             children: FxHashMap::default(),
             surface,
             app_id: options.app_id,
-            blur: None,
+            kde_blur: None,
+            background_effects: None,
             viewport,
             globals,
             outputs: HashMap::default(),
             display: None,
             renderer: Some(renderer),
-            bounds: options.bounds,
+            bounds,
             scale: 1.0,
             input_handler: None,
             decorations: WindowDecorations::Client,
@@ -663,7 +678,7 @@ impl WaylandWindowState {
             maximized: false,
             visibility: WindowVisibility::Visible,
             tiling: Tiling::default(),
-            window_bounds: options.bounds,
+            window_bounds: bounds,
             in_progress_configure: None,
             resize_throttle: false,
             client,
@@ -681,6 +696,8 @@ impl WaylandWindowState {
             in_progress_window_controls: None,
             window_controls: WindowControls::default(),
             client_inset: None,
+            client_corner_radii: Corners::default(),
+            own_blur_region: false,
             accesskit_adapter: None,
             accepts_data_drops: false,
         })
@@ -847,7 +864,7 @@ enum FrameLoop {
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
 pub enum ImeInput {
     InsertText(String),
-    SetMarkedText(String),
+    SetMarkedText(String, Option<Range<usize>>),
     UnmarkText,
     DeleteText,
 }
@@ -868,8 +885,13 @@ impl Drop for WaylandWindow {
         state.renderer.take();
 
         // Destroy blur first, this has no dependencies.
-        if let Some(blur) = &state.blur {
+        if let Some(blur) = &state.kde_blur {
             blur.release();
+        }
+
+        // Destroy background effects, this has no dependencies.
+        if let Some(background_effects) = &state.background_effects {
+            background_effects.destroy();
         }
 
         // Decorations must be destroyed before the xdg state.
@@ -1306,7 +1328,7 @@ impl WaylandWindowStatePtr {
             );
 
             let initial_configure = self.frame_loop.get() == FrameLoop::Unconfigured;
-            drop(state);
+            update_window(state);
             if initial_configure {
                 self.frame(None, FrameRequestSource::NativeCallback);
             } else {
@@ -1621,8 +1643,8 @@ impl WaylandWindowStatePtr {
                 ImeInput::InsertText(text) => {
                     input_handler.replace_text_in_range(None, &text);
                 }
-                ImeInput::SetMarkedText(text) => {
-                    input_handler.replace_and_mark_text_in_range(None, &text, None);
+                ImeInput::SetMarkedText(text, new_selected_range) => {
+                    input_handler.replace_and_mark_text_in_range(None, &text, new_selected_range);
                 }
                 ImeInput::UnmarkText => {
                     input_handler.unmark_text();
@@ -1679,13 +1701,11 @@ impl WaylandWindowStatePtr {
             self.callbacks.borrow_mut().resize = Some(fun);
         }
 
-        {
-            let state = self.state.borrow();
-            if let Some(viewport) = &state.viewport {
-                viewport
-                    .set_destination(f32::from(size.width) as i32, f32::from(size.height) as i32);
-            }
+        let state = self.state.borrow_mut();
+        if let Some(viewport) = &state.viewport {
+            viewport.set_destination(f32::from(size.width) as i32, f32::from(size.height) as i32);
         }
+        update_window(state);
     }
 
     pub fn resize(&self, size: Size<Pixels>) {
@@ -1901,6 +1921,15 @@ impl PlatformWindow for WaylandWindow {
         // stored bounds, so the compositor and GPUI agree on it.
         let size = whole_pixels(size);
         let state = self.borrow();
+
+        if let Some(layer_surface) = state.surface_state.layer_surface() {
+            let size = layer_shell_protocol_size(size);
+            layer_surface.set_size(size.width, size.height);
+            // Wait for configure before changing the drawable size.
+            state.surface.commit();
+            return;
+        }
+
         let state_ptr = self.0.clone();
 
         // A popup's placement is the compositor's, so a resize re-runs the positioner and the
@@ -2008,18 +2037,23 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn activate(&self) {
-        // Try to request an activation token. Even though the activation is likely going to be rejected,
-        // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
         {
-            state.client.set_pending_activation(state.surface.id());
-            let token = activation.get_activation_token(&state.globals.qh, ());
-            // The serial isn't exactly important here, since the activation is probably going to be rejected anyway.
-            let serial = state.client.get_serial(SerialKind::MousePress);
+            let token = activation.get_activation_token(
+                &state.globals.qh,
+                PendingActivation::Window(state.surface.id()),
+            );
             token.set_app_id(app_id);
-            token.set_serial(serial.as_raw(), &state.globals.seat);
-            token.set_surface(&state.surface);
+            // Without a recent press the compositor won't grant focus, but still request a
+            // token: KWin and Mutter mark the window as demanding attention and end their
+            // launch feedback once the token is passed to `activate`.
+            if let Some(context) = state.client.activation_context() {
+                token.set_serial(context.serial.as_raw(), &state.globals.seat);
+                token.set_surface(&context.requesting_surface);
+            } else {
+                token.set_surface(&state.surface);
+            }
             token.commit();
         }
     }
@@ -2391,6 +2425,52 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
+        let mut state = self.borrow_mut();
+        if radii != state.client_corner_radii {
+            state.client_corner_radii = radii;
+            update_window(state);
+            self.0.request_redraw();
+        }
+    }
+
+    // Mandara patch 12: blur behind the app's own shapes.
+    fn set_blur_region(&self, region: Option<&[Bounds<Pixels>]>) {
+        let mut state = self.borrow_mut();
+        let Some(rects) = region.filter(|rects| !rects.is_empty()) else {
+            if std::mem::take(&mut state.own_blur_region) {
+                // Back to the window's own background.
+                update_window(state);
+            }
+            return;
+        };
+        state.own_blur_region = true;
+        let region = state
+            .globals
+            .compositor
+            .create_region(&state.globals.qh, ());
+        for rect in rects {
+            let rect = rect.map(|value| value.to_i32());
+            region.add(
+                rect.origin.x,
+                rect.origin.y,
+                rect.size.width,
+                rect.size.height,
+            );
+        }
+        set_surface_blur(&mut state, Some(&region));
+        region.destroy();
+    }
+
+    fn supports_background_blur(&self) -> bool {
+        let globals = &self.borrow().globals;
+        if globals.background_effects_manager.is_some() {
+            globals.background_blur.get()
+        } else {
+            globals.kde_blur_manager.is_some()
+        }
+    }
+
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
         let state = self.borrow();
         if !state.active {
@@ -2470,31 +2550,166 @@ impl accesskit::DeactivationHandler for TrivialDeactivationHandler {
     }
 }
 
+fn add_rounded_rect(
+    area: Bounds<i32>,
+    radii: Corners<Pixels>,
+    mut add_rectangle: impl FnMut(i32, i32, i32, i32),
+) {
+    if area.size.width <= 0 || area.size.height <= 0 {
+        return;
+    }
+
+    let clamp_radius = |radius: Pixels| {
+        radius
+            .to_i32()
+            .max(0)
+            .min(area.size.width / 2)
+            .min(area.size.height / 2)
+    };
+    let top_left = clamp_radius(radii.top_left);
+    let top_right = clamp_radius(radii.top_right);
+    let bottom_left = clamp_radius(radii.bottom_left);
+    let bottom_right = clamp_radius(radii.bottom_right);
+
+    let corner_inset = |radius: i32, row: i32| {
+        if row >= radius {
+            return 0;
+        }
+        let y = f64::from(radius) - (f64::from(row) + 0.5);
+        let x = (f64::from(radius).powi(2) - y * y).sqrt();
+        (f64::from(radius) - x - 0.5).ceil() as i32
+    };
+
+    for (left_radius, right_radius, bottom) in [
+        (top_left, top_right, false),
+        (bottom_left, bottom_right, true),
+    ] {
+        for row in 0..left_radius.max(right_radius) {
+            let left_inset = corner_inset(left_radius, row);
+            let right_inset = corner_inset(right_radius, row);
+            let width = area.size.width - left_inset - right_inset;
+            if width <= 0 {
+                continue;
+            }
+            let y = if bottom {
+                area.origin.y + area.size.height - row - 1
+            } else {
+                area.origin.y + row
+            };
+            add_rectangle(area.origin.x + left_inset, y, width, 1);
+        }
+    }
+
+    let top_height = top_left.max(top_right);
+    let bottom_height = bottom_left.max(bottom_right);
+    let height = area.size.height - top_height - bottom_height;
+    if height > 0 {
+        add_rectangle(
+            area.origin.x,
+            area.origin.y + top_height,
+            area.size.width,
+            height,
+        );
+    }
+}
+
+#[cfg(test)]
+mod rounded_rect_tests {
+    use super::add_rounded_rect;
+    use gpui::{Bounds, Corners, Pixels, point, px, size};
+
+    fn rectangles(area: Bounds<i32>, radii: Corners<Pixels>) -> Vec<(i32, i32, i32, i32)> {
+        let mut rectangles = Vec::new();
+        add_rounded_rect(area, radii, |x, y, width, height| {
+            rectangles.push((x, y, width, height));
+        });
+        rectangles
+    }
+
+    #[test]
+    fn square_corners() {
+        let area = Bounds::new(point(10, 20), size(8, 8));
+        assert_eq!(rectangles(area, Corners::default()), vec![(10, 20, 8, 8)]);
+    }
+
+    #[test]
+    fn independent_corners() {
+        let area = Bounds::new(point(10, 20), size(8, 8));
+        let radii = Corners {
+            top_left: px(4.0),
+            top_right: px(0.0),
+            bottom_left: px(0.0),
+            bottom_right: px(4.0),
+        };
+        assert_eq!(
+            rectangles(area, radii),
+            vec![
+                (12, 20, 6, 1),
+                (11, 21, 7, 1),
+                (10, 22, 8, 1),
+                (10, 23, 8, 1),
+                (10, 27, 6, 1),
+                (10, 26, 7, 1),
+                (10, 25, 8, 1),
+                (10, 24, 8, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn clamps_radii() {
+        let area = Bounds::new(point(10, 20), size(10, 6));
+        assert_eq!(
+            rectangles(area, Corners::all(px(100.0))),
+            rectangles(area, Corners::all(px(3.0)))
+        );
+        assert_eq!(
+            rectangles(area, Corners::all(px(-1.0))),
+            rectangles(area, Corners::default())
+        );
+    }
+
+    #[test]
+    fn empty_area() {
+        for dimensions in [size(0, 10), size(10, 0), size(-1, 10), size(10, -1)] {
+            let area = Bounds::new(point(10, 20), dimensions);
+            assert!(rectangles(area, Corners::all(px(4.0))).is_empty());
+        }
+    }
+}
+
 fn update_window(mut state: RefMut<WaylandWindowState>) {
     let opaque = !state.is_transparent();
 
     if let Some(renderer) = &mut state.renderer {
         renderer.update_transparency(!opaque);
     }
-    let opaque_area = state.window_bounds.map(|v| f32::from(v) as i32);
-    opaque_area.inset(f32::from(state.inset()) as i32);
+
+    let area = inset_by_tiling(
+        state.bounds.map_origin(|_| px(0.0)),
+        state.inset(),
+        state.tiling,
+    )
+    .map(|value| value.to_i32())
+    .map_size(|value| value.max(0));
 
     let region = state
         .globals
         .compositor
         .create_region(&state.globals.qh, ());
-    region.add(
-        opaque_area.origin.x,
-        opaque_area.origin.y,
-        opaque_area.size.width,
-        opaque_area.size.height,
-    );
 
-    // Note that rounded corners make this rectangle API hard to work with.
-    // As this is common when using CSD, let's just disable this API.
+    // Client decorations include transparent shadows and antialiased corners,
+    // so don't promise the compositor an opaque region.
     if state.background_appearance == WindowBackgroundAppearance::Opaque
         && state.decorations == WindowDecorations::Server
     {
+        region.add(
+            area.origin.x,
+            area.origin.y,
+            area.size.width,
+            area.size.height,
+        );
+
         // Promise the compositor that this region of the window surface
         // contains no transparent pixels. This allows the compositor to skip
         // updating whatever is behind the surface for better performance.
@@ -2503,19 +2718,20 @@ fn update_window(mut state: RefMut<WaylandWindowState>) {
         state.surface.set_opaque_region(None);
     }
 
-    if let Some(ref blur_manager) = state.globals.blur_manager {
+    // Mandara patch 12: a region of the app's own shapes stays as it is.
+    if !state.own_blur_region {
         if state.background_appearance == WindowBackgroundAppearance::Blurred {
-            if state.blur.is_none() {
-                let blur = blur_manager.create(&state.surface, &state.globals.qh, ());
-                state.blur = Some(blur);
-            }
-            state.blur.as_ref().unwrap().commit();
+            let region = state
+                .globals
+                .compositor
+                .create_region(&state.globals.qh, ());
+            add_rounded_rect(area, state.client_corner_radii, |x, y, width, height| {
+                region.add(x, y, width, height);
+            });
+            set_surface_blur(&mut state, Some(&region));
+            region.destroy();
         } else {
-            // It probably doesn't hurt to clear the blur for opaque windows
-            blur_manager.unset(&state.surface);
-            if let Some(b) = state.blur.take() {
-                b.release()
-            }
+            set_surface_blur(&mut state, None);
         }
     }
 
@@ -2606,4 +2822,42 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
     }
 
     bounds
+}
+
+/// Mandara patch 12: blurs what is behind `region` of the surface, or nothing.
+/// Applies with the surface's next commit.
+fn set_surface_blur(state: &mut WaylandWindowState, region: Option<&wayland_client::protocol::wl_region::WlRegion>) {
+    // Prefer the ext-background-effect protocol, as it is DE agnostic and
+    // replaces the deprecated kde-blur protocol, which is no longer supported
+    // since KDE Plasma 6.7.
+    // https://invent.kde.org/plasma/kwin/-/commit/7f9e0aa1cd2c2ab4fea1097800893b6f780089eb
+    if let Some(manager) = &state.globals.background_effects_manager {
+        let Some(region) = region else {
+            if let Some(effects) = state.background_effects.take() {
+                effects.destroy();
+            }
+            return;
+        };
+        state
+            .background_effects
+            .get_or_insert_with(|| {
+                log::debug!("Using ext-background-effect protocol");
+                manager.get_background_effect(&state.surface, &state.globals.qh, ())
+            })
+            .set_blur_region(Some(region));
+    } else if let Some(manager) = &state.globals.kde_blur_manager {
+        let Some(region) = region else {
+            if let Some(blur) = state.kde_blur.take() {
+                manager.unset(&state.surface);
+                blur.release();
+            }
+            return;
+        };
+        let blur = state.kde_blur.get_or_insert_with(|| {
+            log::debug!("Using kde-blur protocol");
+            manager.create(&state.surface, &state.globals.qh, ())
+        });
+        blur.set_region(Some(region));
+        blur.commit();
+    }
 }

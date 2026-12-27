@@ -6,11 +6,27 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara's own apps get a home in Studio, with a Music app on its way, and
-Mandara asks GitHub far less often.
+A lifelike sky in the weather card, blur behind the bar and Studio, text you
+can read at any opacity, a Music app on its way, faster drawing that gives its
+memory back, and lighter updates that ask for your password only when they
+must.
 
 ### New
 
+- **A sky that looks like the weather.** The weather card now shows real-looking
+  clouds that drift at two depths, sunbeams, a cratered moon, rain and snow
+  near and far, fog and branching lightning. The current hour stands out, and a
+  dot marks today's temperature between the day's low and high.
+- **Blur behind the bar, its panels and Studio.** What shows through can be
+  blurred where the compositor offers it, such as Niri 26.04 or KDE Plasma 6.7.
+  Studio → Bars and Studio → Themes have the switches, off by default. Studio's
+  sidebar has a blur and an opacity of its own.
+- **Take the border off panels.** Studio → Themes → Fine-tune → Style →
+  **Panel borders** now removes the outline and the margin inside it, so
+  album art and backgrounds reach the panel's edge.
+- **The profiles item on the bar opens a menu.** Pick a saved profile from a
+  list instead of switching to the next one with every click; the item shows
+  the name of the one you picked.
 - **Ready for a Music app: Playhead.** Mandara can now set up and update
   [Playhead](https://github.com/edinabazi/playhead), a player for the music
   files on your computer, next to the Files app on a home-folder install. It
@@ -25,6 +41,30 @@ Mandara asks GitHub far less often.
 
 ### Improved
 
+- **Text stays readable however see-through you make things.** Turn down the
+  opacity of the bar, a panel or Studio, and text and icons get stronger to
+  match, in light and dark, over any wallpaper.
+- **Studio's title bar belongs to its window.** In every Look it now runs from
+  edge to edge, follows the window's corners and meets the sidebar cleanly.
+- **Less work for your computer.** The drawing library underneath got faster
+  and leaner. In our tests Studio needs less than half the processor work it
+  did, opening panels about a quarter less, and the weather card half, with
+  the same or less work for the graphics card.
+- **Less memory in use.** After opening a few panels, Mandara holds about
+  20 MB less graphics memory than before, and the weather card takes almost none
+  of its own.
+- **Updates download less.** The AI agent, the wallpaper generator and the
+  boot theme helper now arrive as small patches, and one that didn't change
+  isn't downloaded at all. Full downloads are about a quarter smaller.
+- **Updates ask for your password only when the login screen changed.** With
+  Mandara Login, every version used to ask, even when nothing about the login
+  screen was new. You are asked one last time by this version, which is the
+  first that can tell.
+- **Fine-tune is easier to find your way in.** Studio → Themes shows one list
+  in a clear order: light and dark, colors, style, ink and icons. The times
+  for light and dark appear only when you switch on a schedule.
+- **Beacon can be smaller and squarer.** Its bar goes down to 240 px, and
+  Corner roundness below 1 now applies to the bar and its buttons too.
 - **The website reads better on wide screens.** The links at the top of
   [mandara.sh](https://mandara.sh) now stand right after the name, in line with
   the page, and the bar scrolls away instead of staying over what you read.
@@ -39,6 +79,24 @@ Mandara asks GitHub far less often.
 
 ### Fixed
 
+- **Memory leaks are closed.** Animated pictures, album art and wallpapers
+  no longer leave parts of themselves on the graphics card after they are
+  gone, and text and pictures that were still loading when you closed
+  something no longer stay in memory.
+- **A long search stays in view.** When what you type is wider than the search
+  bar, the part around the cursor shows, in every language.
+- **Lines break where they should.** Long text follows the rules of its
+  language, and a shortened one never ends in the middle of an emoji or an
+  accented letter.
+- **Tooltips stay with what they describe.** Scrolling no longer brings up the
+  tooltip of something that has moved away from the pointer.
+- **Color fonts show in color.** Emoji and symbol fonts other than Noto Color
+  Emoji are no longer drawn in one color or left blank.
+- **Menus open next to their button.** One without room on its side of the
+  window now opens on the other side instead of jumping to the corner.
+- **One odd message can't cut Mandara off.** A program that sends a D-Bus
+  message with parts Mandara doesn't know no longer ends its connection to
+  notifications, media players and the tray.
 - **btop wears Mandara's colors as soon as you switch its template on.**
   Mandara wrote the theme but left choosing it to you, without saying so. It now
   selects it in btop's settings, leaves a theme you pick in btop later alone,
@@ -50,6 +108,13 @@ Mandara asks GitHub far less often.
 - **An interrupted app update never costs you the app.** If your computer
   went off at the exact moment an update of skwir was swapped in, the copy you
   had could be lost. It now comes back the next time Mandara looks after it.
+
+### Under the hood
+
+- Drawing does less work for text and for windows with many overlapping parts,
+  and a picture from the web is read up to a sensible size.
+- The libraries Mandara is built on are up to date, and the AI agent carries
+  one text tokenizer instead of two.
 
 ## 0.66.5 — 2026-12-27
 

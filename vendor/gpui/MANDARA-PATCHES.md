@@ -324,7 +324,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 439 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 533 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 
@@ -443,8 +443,8 @@ board is thousands of elements) stayed for good, about 1.2 MiB for one card.
 `Window::shrink_frame_buffers(cx)` frees that spare room once, at a lifecycle
 boundary the host chooses: both frames shrink to their contents
 (`Frame::shrink_to_fit`, with `DispatchTree`, `Scene` and `BoundsTree`
-helpers), the layout engine starts from a fresh tree (it is rebuilt at the
-start of every frame anyway) and the arena keeps only its first chunk
+helpers), the layout engine starts from a fresh tree (which the next frame
+fills again, see patch 32) and the arena keeps only its first chunk
 (`Arena::shrink`, which does nothing while a draw holds it or anything is
 allocated in it). It does nothing during a draw. Frames are unchanged
 otherwise, and a surface that shows again grows the room back on its first
@@ -664,6 +664,161 @@ tray) don't say so on purpose: a tap there must not get lost.
 Tests: `gestures::tests::a_wandering_finger_still_taps_where_nothing_scrolls`,
 `window::tests::rolling_finger_taps_unless_something_scrolls` and
 `window::tests::a_list_with_rows_below_scrolls`.
+
+## Fixes brought over from newer GPUI
+
+GPUI has moved to [zed-industries/gpui](https://github.com/zed-industries/gpui).
+This copy stays at the revision above; patches 28 to 31 are eight of its later
+changes and patch 32 is what else GPUI 0.3.0 has that Mandara can use, ported by
+hand because the code around them had moved on. The numbers are Zed's pull
+requests. Drop them when this copy moves past them.
+
+## 28. Tooltips, menus, actions and web pictures (`elements/div.rs`, `elements/anchored.rs`, `elements/img.rs`, `app.rs`, `window.rs`)
+
+* **#66681**: scrolling forgets a tooltip that was about to show, which would
+  otherwise appear over whatever moved under the pointer. Patch 27's scroll
+  probe still answers first.
+* **#67866**: an `anchored()` element placed relative to its parent keeps its
+  place when it opens to the other side for want of room; it jumped to the
+  window's corner. Upstream's tests for `attach()` are left out with the
+  method, which this copy does not have.
+* **#67831**: `Window::is_action_available(_in)` also counts handlers the app
+  itself registered. `is_action_available_in` now takes `cx`.
+* **#68008**: a picture from the web is read up to 32 MiB, within a minute.
+  Upstream's limit for local files is left out: patch 26 already bounds them.
+
+## 29. A draw order tree that stays balanced (`bounds_tree.rs`, `scene.rs`, `geometry.rs`)
+
+**#67446**: the tree that decides what is drawn over what is a balanced, paged
+one whose bounds are compared eight at a time; overlapping and nested layouts
+took quadratic time before. Orderings are the same as before.
+
+* Upstream's tree also orders the kinds of primitives within one ordering, for
+  the batching of #66810, which is not taken here. This one keeps plain
+  orderings, so upstream's search for the bounds that decided one is gone too.
+* Patch 12's `shrink_to_fit` and patch 16's `insert_with_order` and
+  `max_order_under` are kept. Upstream's comparison with a brute-force oracle
+  runs with those in place of its primitive kinds.
+
+## 30. Textures of images that are gone (`app.rs`, `window.rs`, `platform.rs`, `assets.rs`)
+
+**#67659**, with patch 29 of `vendor/gpui_wgpu`:
+
+* A window notes the images each frame paints. One whose `RenderImage` is
+  gone leaves the atlas by itself; at most 64 MiB of images that are not on
+  screen stay, the longest unseen going first; the frames of an animation too
+  large for that go as soon as the next one shows.
+* `App::drop_image(image, None)` also reaches the window that is being
+  updated, once its update ends. An image still on screen goes with the frame
+  that no longer paints it, so nothing reuses its place too early.
+* A new scale factor drops the glyphs and icons made for the old one.
+* Choosing what to drop reuses its map and list from frame to frame instead
+  of upstream's new ones, so drawing allocates nothing for it.
+  `Window::shrink_frame_buffers` (patch 12) gives that room back.
+* Images a transition uploads (patch 7) are not tracked: they have ids of
+  their own and `drop_transition_image`.
+
+## 31. Glyphs found without locks (`window.rs`, `text_system.rs`, `text_system/line.rs`, `platform.rs`)
+
+**#67917**: each window remembers its glyphs' places in the atlas, its
+resolved fonts and their metrics, so painting text takes neither the text
+system's nor the atlas's lock once a glyph is known.
+
+* Both caches are emptied when the fonts change (`font_generation`), metrics
+  included: patch 17 can remove a font while running, and its glyphs are then
+  drawn by the one that stands in for it.
+* At most 7,168 glyphs are kept, which stays under a megabyte, not 16,384;
+  `shrink_frame_buffers` (patch 12) frees them.
+
+## 32. What else GPUI 0.3.0 brought
+
+Taken as they are unless noted:
+
+* **Layouts that stay.** #67222 keeps layout nodes between frames and #67223 a
+  measured size while what it was measured from is unchanged, so text that did
+  not change is neither measured nor wrapped again. Patch 12's
+  `LayoutEngine::shrink` starts from a fresh tree; a frame builds it again.
+  Patch 20's check for clamped text and patch 24's `fonts_generation` (which
+  also counts a changed fallback font) are part of the new `TextMeasure`.
+  `randomized_element_tree.rs` is 0.3.0's: it draws random trees with kept
+  layouts and with fresh ones and compares the two.
+* **Less work and fewer copies.** #66898 sorts a scene through small keys (one
+  list, kept in `Scene` and given back by patch 12, instead of a new one per
+  sort), #66721 (tab order only when focus moves), #66719 (`Interactivity` out
+  of line), #66728, #66682, #66720 and #66722 (text shaping), #66634 (keys
+  before contexts), #67667 (glyph places). #66722's shared empty features are
+  patch 22, which stays.
+* **Memory that came to nobody.** #66206: pooled line wrappers kept the whole
+  text system alive (patch 17's early return stays). #67824: a load still
+  running when its asset is removed no longer stays. #66293: elements hold on
+  to the arena they live in, which was undefined behaviour.
+* **Text.** #64624 breaks lines by Unicode's rules (UAX #14; needs
+  `icu_segmenter` and `unicode-segmentation`), #66282 never shortens a text
+  inside a character made of several.
+* **Animations.** #66896 moves an icon without drawing its view again
+  (`Svg::with_timed_transformation`). An animated sprite is placed by where it
+  rests, as its pose may have no size, and turns with the window's
+  `SpriteGeometry` (patch 16). Our frame throttle has no low-power limit, so
+  only the animation's own cap joined it. #66317, #67261 (`with_steps`), #67371
+  and #67377 (chains), #66459 (animated WebP).
+* **Views and input.** #65951 and #65952 (cached views follow opacity and what
+  they read while painting), #67390 and #67130 (clipping of deferred and empty
+  parts), #66540 (the pointer's shape when a drag starts), #55800 (a modifier
+  pressed alone), #64056 (padding of `list()`), #66181 (closing a window while
+  the app is busy), #67361, #67346, #66614.
+* An inset shadow whose spread leaves no hole is placed by its element, not by
+  the empty hole, and so is drawn (#67130's test, which upstream's reworked
+  `Shadow` passes by itself).
+
+Left out, with why:
+
+* **#66810** (batching): changes the draw order patches 16, 25 and 29 build on,
+  for 2.5 to 4.5% of the GPU's time.
+* The depth buffer and the reworked quad and sprite shaders: more memory for
+  each surface, and they clash with rounded masks (patch 1).
+* The low-power frame limits, windows that open asynchronously, `resvg` 0.49
+  and `wgpu` 31 (Mandara would carry two of each), the GL fallback
+  (`gpui_wgpu` patch 18 does it), and what is only for macOS, Windows, the web
+  or Zed itself.
+* **#53746** (blur through `ext-background-effect`): it blurs a whole window or
+  nothing. Patch 33 blurs a region, so that a bar's pills, a panel and Studio's
+  sidebar can each have it or not.
+
+## 33. Blur behind part of a window (`window.rs`, `platform.rs`)
+
+`Window::set_blur_region(Option<&[Bounds<Pixels>]>)` names the rectangles the
+compositor should blur what is behind; `Window::supports_background_blur` says
+whether it can. Rounded and cut shapes are given as strips. The platform does
+the work (`gpui_linux` patch 12); others ignore the call. `mandara-core`'s
+`BlurRegistry` collects the shapes a frame paints and calls it only when they
+changed.
+
+## 34. Text readable on a see-through surface (`text_guard.rs`, `window.rs`, `view.rs`, `text_system/line.rs`)
+
+A surface's opacity decides how much of what is behind it mixes with its fill,
+and text chosen for the solid fill can vanish. `TextGuard::new(fill, behind)`
+holds a surface's fill (its alpha is the opacity) and what can be behind it
+(the worst case unless it is known); a solid fill gives none.
+`Window::with_text_guard(guard, f)` applies it to the glyphs and icons painted
+inside `f`:
+
+* a color meant for the fill is moved toward white or black until it has the
+  contrast it has on the solid fill, at most 4.5:1 for text and 3:1 for icons;
+* where the fill lets too much through, the text also gets a soft edge in the
+  fill's color, four faint copies three quarters of a pixel out, painted on a
+  layer under the line so that it never covers a neighbour;
+* a color on the other side of the fill (the label of an accent button) and
+  emoji are left alone.
+
+The last few colors are remembered, so a line costs one lookup. Without a guard
+the only cost is one check per line and icon. `ViewElementCacheKey` holds the
+guard: a cached view is painted again when the opacity changes. Tests:
+`text_guard::tests` (five).
+
+## 35. Fading one picture (`window.rs`)
+
+`Window::with_element_opacity` is public, so an element that paints several
+pictures (the weather's sky) can fade each.
 
 ## Packaging changes
 

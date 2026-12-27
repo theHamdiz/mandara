@@ -7,6 +7,12 @@ use std::{
     time::Duration,
 };
 
+/// The bits of `value` to hash it by: equal numbers have equal ones, so `-0.0`
+/// has those of `0.0`. (In a crate of its own upstream.)
+pub(crate) fn canonical_float_bits(value: f32) -> u32 {
+    if value == 0.0 { 0 } else { value.to_bits() }
+}
+
 /// A helper trait for building complex objects with imperative conditionals in a fluent style.
 pub trait FluentBuilder {
     /// Imperatively modify self with the given closure.

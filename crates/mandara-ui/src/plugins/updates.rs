@@ -24,7 +24,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ElementId, Entity, FontWeight,
+    AnyElement, App, AppContext as _, ElementId, Entity, FontWeight,
     InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
     Styled, Window, div, prelude::FluentBuilder as _, px, size,
 };
@@ -1345,11 +1345,7 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
         .size(px(SMALL_ICON_PX))
         .flex_none()
         .text_color(accent.hsla())
-        .with_animation("upd-spin", Animation::new(SPIN).repeat(), |svg, delta| {
-            svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                delta * std::f32::consts::TAU,
-            )))
-        });
+        .with_timed_transformation(gpui::TimedTransformation::rotation(SPIN, gpui::Transformation::default()));
     let m = m.clone();
     let fill = accent.with_alpha(alpha(TINT_FILL, palette));
     // While checking it is inert: no hover.

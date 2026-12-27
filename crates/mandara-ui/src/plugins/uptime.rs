@@ -18,7 +18,7 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AsyncApp, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, AsyncApp, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
@@ -503,7 +503,7 @@ fn check_button(running: bool, palette: &MandaraPalette) -> AnyElement {
                     .size(px(SMALL_ICON_PX))
                     .flex_none()
                     .text_color(accent.hsla())
-                    .with_animation("up-spin", Animation::new(SPIN).repeat(), |svg, d| svg.with_transformation(gpui::Transformation::rotate(gpui::radians(d * std::f32::consts::TAU)))),
+                    .with_timed_transformation(gpui::TimedTransformation::rotation(SPIN, gpui::Transformation::default())),
             )
             .child(t("Checking…"))
             .into_any_element();

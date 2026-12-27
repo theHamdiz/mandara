@@ -46,9 +46,9 @@ impl LoginProbe for InstallerProbe {
     }
 
     fn outdated(&self, exe: &Path) -> bool {
-        // The binaries are compared once per version and file identity, not
-        // on every shell start or Studio visit.
-        outdated_in(&SysRoot::system(), exe, &crate::same_copy::same_contents)
+        // The login revisions are compared once per version and file
+        // identity, not on every shell start or Studio visit.
+        outdated_in(&SysRoot::system(), exe, &crate::same_copy::same_login)
     }
 
     fn switch_plan(&self, exe: &Path, after_packages: bool) -> String {
@@ -83,13 +83,13 @@ impl LoginProbe for InstallerProbe {
 /// Whether Mandara Login on `root` runs something older than `exe`: an
 /// older greetd command (one that flashes the console) or no console
 /// drop-in, both read fresh without touching a binary, or else an
-/// installed copy whose bytes differ (`same_contents`). A package's own
+/// installed copy with another login screen (`same_login`). A package's own
 /// root-owned binary run directly has no copy to fall behind.
-pub(crate) fn outdated_in(root: &SysRoot, exe: &Path, same_contents: &dyn Fn(&Path, &Path) -> bool) -> bool {
+pub(crate) fn outdated_in(root: &SysRoot, exe: &Path, same_login: &dyn Fn(&Path, &Path) -> bool) -> bool {
     let Ok(plan) = InstallerProbe::plan_in(root, exe, &|_, _| true) else { return false };
     if plan.console.is_some() || plan.detection.greetd.command.as_deref().is_some_and(|c| plan.kiosk.outdated_command(&plan.greeter, c)) {
         return true;
     }
     let copy = crate::install::INSTALLED_EXE;
-    plan.already_active && plan.greeter == Path::new(copy) && !same_contents(exe, &root.path(copy))
+    plan.already_active && plan.greeter == Path::new(copy) && !same_login(exe, &root.path(copy))
 }

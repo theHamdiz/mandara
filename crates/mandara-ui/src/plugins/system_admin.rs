@@ -872,6 +872,7 @@ fn register_profiles(r: &mut PluginRegistry) {
             let profile = profiles::find(&name).ok_or_else(|| tf("No profile named \"{name}\"", &[("name", &name)]))?;
             let cfg = config(cx).read(cx).snapshot();
             let next = profiles::apply(&cfg, &profile).map_err(err)?;
+            profiles::note_applied(&profile.name);
             update_config(cx, |c| *c = next);
             Ok(json!({ "applied": profile.name }))
         })

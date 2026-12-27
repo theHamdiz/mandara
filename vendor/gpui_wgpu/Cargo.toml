@@ -41,6 +41,8 @@ profiling = "1"
 raw-window-handle = "0.6"
 smallvec = { version = "1.6", features = ["union", "const_new"] }
 swash = "0.2.6"
+# Mandara patch 28: which fonts have colour glyphs.
+ttf-parser = "0.25"
 unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
 unicode-segmentation = "1.10"
 # Mandara patch 24: the `Script` type of cosmic-text's `Fallback` trait.

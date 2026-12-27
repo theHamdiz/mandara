@@ -1362,6 +1362,18 @@ fn clipboard_cache_key(
     format!("{subq}\0{:016x}", hasher.finish())
 }
 
+/// Where `x` px into the search field is in a query `width` px long whose
+/// caret stands `head` px along. One that fits lies as it is; from a longer
+/// one both sides of the caret lose the same share, at their far ends.
+fn query_x(x: f32, head: f32, width: f32, field: f32) -> f32 {
+    let room = field - CARET_W_PX;
+    if width <= room {
+        return x;
+    }
+    let shown = head * room / width;
+    if x <= shown { x + head - shown } else { (x - shown - CARET_W_PX).max(0.0) + head }
+}
+
 fn clipboard_subquery<'a>(query: &'a str, ctx: &SearchCtx) -> Option<(&'a str, usize)> {
     provider_subquery("clipboard", query, ctx)
 }
@@ -3221,7 +3233,9 @@ impl LauncherView {
             &[run],
             None,
         );
-        let byte = line.closest_index_for_x(at.x - bounds.origin.x);
+        let head = line.x_for_index(self.caret_byte());
+        let x = query_x((at.x - bounds.origin.x).into(), head.into(), line.width.into(), bounds.size.width.into());
+        let byte = line.closest_index_for_x(px(x));
         self.caret = self.query[..byte.min(self.query.len())].chars().count();
     }
 
@@ -4215,10 +4229,13 @@ impl LauncherView {
                 .overflow_hidden()
                 .pad_start(px(CARET_W_PX))
                 .text_color(palette.on_surface.hsla())
+                // Longer than the field: the half with the caret shows.
+                .when(self.caret_byte() * 2 > self.query.len(), |el| el.justify_end())
                 .child(
                     div()
                         .relative()
                         .flex_none()
+                        .min_w_full()
                         .whitespace_nowrap()
                         .child(crate::bidi::editable_paragraph(
                             format!("{mark}{}", self.query),
@@ -4242,11 +4259,21 @@ impl LauncherView {
                 )
         } else {
             let (head, tail) = self.query.split_at(self.caret_byte());
+            // Longer than the field: each side of the caret gives way at
+            // its far end, so the caret is always in view.
+            let side = |text: &str| {
+                div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .row()
+                    .child(div().flex_none().child(text.to_string()))
+            };
             field
                 .text_color(palette.on_surface.hsla())
-                .when(!head.is_empty(), |el| el.child(head.to_string()))
+                .when(!head.is_empty(), |el| el.child(side(head).justify_end()))
                 .child(caret)
-                .when(!tail.is_empty(), |el| el.child(tail.to_string()))
+                .when(!tail.is_empty(), |el| el.child(side(tail)))
         }
     }
 
@@ -5165,6 +5192,20 @@ mod tests {
     use super::*;
 
     /// A game's first command answers once its save is read: as text.
+    #[test]
+    fn a_click_lands_on_the_letter_under_it_in_a_query_too_long_to_show() {
+        let field = 100.0 + CARET_W_PX;
+        assert_eq!(query_x(40.0, 80.0, 80.0, field), 40.0, "it fits");
+        // 400 px in 100, the caret at the end: the last 100 show.
+        assert_eq!(query_x(0.0, 400.0, 400.0, field), 300.0);
+        assert_eq!(query_x(100.0, 400.0, 400.0, field), 400.0);
+        // The caret in the middle: 50 px on each side of it.
+        assert_eq!(query_x(0.0, 200.0, 400.0, field), 150.0);
+        assert_eq!(query_x(60.0 + CARET_W_PX, 200.0, 400.0, field), 210.0);
+        // At the start, the first 100 show, after the caret.
+        assert_eq!(query_x(30.0 + CARET_W_PX, 0.0, 400.0, field), 30.0);
+    }
+
     #[test]
     fn a_reply_that_comes_later_reads_like_one_that_comes_at_once() {
         let status = serde_json::json!({ "size": 4, "score": 120, "board": [[2, 4], [0, 8]] });

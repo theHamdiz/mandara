@@ -50,7 +50,7 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         chip_gap: sb.chip_spacing(),
         center: sb.align,
         floating_frame: !joined && layout == mandara_config::BarLayout::MinimalEdge,
-        panel_pad: cfg.panels.padding_for(layout.is_attached()),
+        panel_pad: cfg.panels.padding_for(layout.is_attached(), cfg.style.borders),
         vertical: true,
         screen_frame: 0.0,
         frame_strips: 0.0,

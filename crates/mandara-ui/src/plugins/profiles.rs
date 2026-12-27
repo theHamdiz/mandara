@@ -3,7 +3,7 @@
 //! and import, page resets and the support report) and the `profile
 //! list|save|apply|delete` commands.
 //!
-//! The bar item cycles saved profiles. Switched off or removed, `profile …`
+//! The bar item opens a menu of the saved profiles. Switched off or removed, `profile …`
 //! is refused, Studio stops keeping its list of recent changes and lets go
 //! of the settings copies it held for Undo, and the page offers the plugin.
 //! Saved profiles stay on disk. Recovery never depends on the plugin:
@@ -11,14 +11,14 @@
 //! export|import|reset` belong to the core, so settings can always be backed
 //! up and put back from a terminal.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Styled, Window, div, px,
 };
 use mandara_config::PluginsConfig;
+use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId};
 use mandara_i18n::{t, tk};
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_theme::MandaraPalette;
@@ -55,37 +55,30 @@ fn profile_names() -> Vec<String> {
     })
 }
 
-fn view(
-    at: &Rc<Cell<usize>>,
-    p: &MandaraPalette,
-    _window: &mut Window,
-    _cx: &mut App,
-) -> AnyElement {
-    let names = profile_names();
-    let label = if names.is_empty() {
-        t("Presets").to_string()
-    } else {
-        let i = at.get() % names.len();
-        names[i].clone()
-    };
-    let names_click = names.clone();
-    let at_click = at.clone();
+/// The profile applied last, wherever it was applied: the chip's label. Read
+/// again only when the settings have changed, not for each frame.
+fn applied(cx: &App) -> Option<String> {
+    thread_local! {
+        static LAST: std::cell::RefCell<(std::sync::Weak<mandara_config::ShellConfig>, Option<String>)> = const { std::cell::RefCell::new((std::sync::Weak::new(), None)) };
+    }
+    let now = std::sync::Arc::downgrade(&crate::state::config(cx).read(cx).snapshot());
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        if !last.0.ptr_eq(&now) {
+            *last = (now, mandara_config::profiles::applied());
+        }
+        last.1.clone()
+    })
+}
+
+fn view(p: &MandaraPalette, _window: &mut Window, cx: &mut App) -> AnyElement {
+    let label = applied(cx).unwrap_or_else(|| t("Presets").to_string());
     div()
         .id("profiles-bar")
         .flex()
         .items_center()
         .gap(px(GAP_PX))
-        .cursor_pointer()
         .font_features(tabular_nums())
-        .on_click(move |_, _, cx| {
-            if names_click.is_empty() {
-                crate::state::open_studio_at(Some("profiles".into()), cx);
-                return;
-            }
-            let (i, next) = shown_then_next(at_click.get(), names_click.len());
-            apply(&names_click[i], cx);
-            at_click.set(next);
-        })
         .child(icon("layers", ICON_PX, p.on_surface))
         .child(
             div()
@@ -96,18 +89,31 @@ fn view(
         .into_any_element()
 }
 
-/// The profile the chip shows, and the index it moves to after a click.
-fn shown_then_next(at: usize, len: usize) -> (usize, usize) {
-    let i = at % len;
-    (i, (i + 1) % len)
+/// The menu a click opens: every saved profile, then the page that saves
+/// and edits them.
+fn menu_rows(names: Vec<String>) -> Vec<BarMenuItem> {
+    let page = BarMenuItem {
+        icon: "sliders".into(),
+        ..BarMenuItem::builtin(BarMenuItemId::Profiles)
+    };
+    names
+        .into_iter()
+        .map(|profile| BarMenuItem {
+            profile,
+            ..BarMenuItem::builtin(BarMenuItemId::Profiles)
+        })
+        .chain([page])
+        .collect()
 }
 
-fn apply(name: &str, cx: &mut App) {
+/// Applies the saved profile `name` to the settings.
+pub(crate) fn apply(name: &str, cx: &mut App) {
     let Some(profile) = mandara_config::profiles::find(name) else {
         return;
     };
     let cfg = crate::state::config(cx).read(cx).snapshot();
     if let Ok(next) = mandara_config::profiles::apply(&cfg, &profile) {
+        mandara_config::profiles::note_applied(&profile.name);
         crate::state::update_config(cx, |c| *c = next);
     }
 }
@@ -120,18 +126,12 @@ pub fn register(r: &mut PluginRegistry) {
             tk("Undo recent changes, switch between saved setups, export and import"),
             Some(Zone::Right),
         ),
-        |window, cx, _| {
-            let at = Rc::new(Cell::new(0));
-            let bar = fn_view(
-                None,
-                move |palette, window, cx| view(&at, palette, window, cx),
-                window,
-                cx,
-            );
-            PluginInstance {
-                bar: Some(bar),
-                ..PluginInstance::empty()
-            }
+        |window, cx, _| PluginInstance {
+            bar: Some(fn_view(None, view, window, cx)),
+            on_click: Some(Rc::new(|window, cx| {
+                crate::bar_menu::open_from_chip(menu_rows(profile_names()), window, cx);
+            })),
+            ..PluginInstance::empty()
         },
     );
 }
@@ -154,9 +154,12 @@ mod tests {
     }
 
     #[test]
-    fn a_click_applies_the_profile_on_the_chip() {
-        assert_eq!(shown_then_next(0, 3), (0, 1));
-        assert_eq!(shown_then_next(2, 3), (2, 0));
+    fn the_menu_lists_every_profile_then_the_page() {
+        let rows = menu_rows(vec!["Work".into(), "Night".into()]);
+        let profiles: Vec<&str> = rows.iter().map(|r| r.profile.as_str()).collect();
+        assert_eq!(profiles, ["Work", "Night", ""], "the last row opens Studio");
+        assert!(rows.iter().all(|r| r.enabled && r.id == BarMenuItemId::Profiles));
+        assert_eq!(menu_rows(Vec::new()).len(), 1, "nothing saved yet: only the page");
     }
 
     #[test]

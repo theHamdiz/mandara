@@ -1276,6 +1276,11 @@ pub(crate) fn set_client_controls(client: bool) {
     studio_settings::set_client_controls(client);
 }
 
+/// Whether the compositor can blur behind windows; prime this too.
+pub(crate) fn set_blur_support(on: bool) {
+    studio_settings::set_blur_support(on);
+}
+
 /// How Jannah's reminders are set to come (`None`: not set).
 fn jannah_mode(cfg: &ShellConfig) -> Option<&'static str> {
     jannah_reminders::mode(cfg.plugins.setting_str("jannah", "reminders"))
@@ -1315,7 +1320,7 @@ pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
             )
             .then_some(jannah_reminders::CROWDED)
         }
-        _ => None,
+        path => studio_settings::note(path, cfg),
     }
 }
 
@@ -1498,7 +1503,7 @@ fn build() -> Vec<Setting> {
         // Themes
         s(
             Themes,
-            tk("Mode"),
+            tk("Light & dark"),
             "/theme/mode",
             tk("Appearance"),
             tk("Light or dark surfaces for every theme"),
@@ -1506,7 +1511,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Mode"),
+            tk("Light & dark"),
             "/theme/auto",
             tk("Switch automatically"),
             tk("Follow the desktop's light/dark preference, or switch at set times every day"),
@@ -1522,7 +1527,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Mode"),
+            tk("Light & dark"),
             "/theme/light_at",
             tk("Light from"),
             tk("Scheduled: switch to light at this time"),
@@ -1530,7 +1535,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Mode"),
+            tk("Light & dark"),
             "/theme/dark_at",
             tk("Dark from"),
             tk("Scheduled: switch to dark at this time"),
@@ -1538,7 +1543,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Mode"),
+            tk("Light & dark"),
             "/theme/sync_system",
             tk("Match the desktop"),
             tk("Apps and the desktop switch light or dark with the shell, and the other way round"),
@@ -1546,7 +1551,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Tuning"),
+            tk("Colors"),
             "/theme/adjustments/chroma_scale",
             tk("Accent vividness"),
             tk("Scales the chroma of every accent"),
@@ -1554,7 +1559,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Tuning"),
+            tk("Colors"),
             "/theme/adjustments/hue_shift",
             tk("Hue shift"),
             tk("Rotates every hue of the palette"),
@@ -1562,7 +1567,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Tuning"),
+            tk("Colors"),
             "/theme/adjustments/lightness_shift",
             tk("Lightness"),
             tk("Shifts every token's lightness"),
@@ -1570,15 +1575,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Themes,
-            tk("Tuning"),
-            "/theme/adjustments/rim_intensity",
-            tk("Specular rim"),
-            tk("Strength of glass edge highlights"),
-            slider(0.0, 2.0, 0.05, "×"),
-        ),
-        s(
-            Themes,
-            tk("Tuning"),
+            tk("Colors"),
             "/theme/transition_ms",
             tk("Theme crossfade"),
             tk("Duration of the OKLCH palette transition"),
@@ -1691,6 +1688,14 @@ fn build() -> Vec<Setting> {
             tk("Background opacity"),
             tk("Lower it to let your wallpaper and windows show through the bar"),
             span(ranges::OPACITY, ""),
+        ),
+        s(
+            Bars,
+            surface_settings::APPEARANCE,
+            "/bar/blur",
+            tk("Blur behind the bar and its panels"),
+            tk("Softens what shows through. Your compositor draws the blur."),
+            Toggle,
         ),
         s(
             Bars,

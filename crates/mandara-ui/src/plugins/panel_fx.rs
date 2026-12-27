@@ -316,7 +316,7 @@ impl PanelShape {
         let attached = cfg.bar_layout().is_attached();
         let r = crate::style::concentric(
             crate::style::panel_radius(bar),
-            cfg.panels.padding_for(attached),
+            cfg.panels.padding_for(attached, cfg.style.borders),
         );
         // (Beside a side bar the panel's top and bottom are both free.)
         if attached && !vertical {
@@ -425,10 +425,11 @@ const RIM_DARK: (f32, f32) = (0.10, 0.28);
 /// Specular rim alphas `(light edge, shade edge)` on light paper.
 const RIM_LIGHT: (f32, f32) = (0.7, 0.06);
 
-/// Subtle 1 px specular rim (top-left light, bottom shade) for cards.
+/// Subtle 1 px specular rim (top-left light, bottom shade) for cards; none
+/// without borders (`style.borders`).
 pub fn rim(palette: &MandaraPalette) -> Vec<BoxShadow> {
     // Ink outlines replace the glass rim.
-    if crate::style::ink_outline() > 0.0 {
+    if crate::style::ink_outline() > 0.0 || !crate::style::borders() {
         return Vec::new();
     }
     if palette.is_dark {

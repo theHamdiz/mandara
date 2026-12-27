@@ -199,7 +199,7 @@ pub(super) const COMPONENTS: &[Component] = &[
     },
     Component {
         title: tk("Card style"),
-        detail: tk("How cards stand off their panel; panels and popups keep Shadows and Panel edges"),
+        detail: tk("How cards stand off their panel; panels and popups keep Shadows and Panel borders"),
         path: "/style/card_style",
         blurbs: &[tk("A tonal surface with a soft rim of light"), tk("Raised on a soft shadow"), tk("Flat, with a fine outline"), tk("Sunk into the panel, with a soft shade along the top")],
         rows: &[],

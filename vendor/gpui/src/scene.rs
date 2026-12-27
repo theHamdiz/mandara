@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    Point, Radians, ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree, point,
 };
 use std::{
     fmt::Debug,
     iter::Peekable,
     ops::{Add, Range, Sub},
     slice,
+    time::Duration,
 };
 
 #[allow(non_camel_case_types, unused)]
@@ -40,7 +41,7 @@ impl From<bool> for PaddedBool32 {
 #[expect(missing_docs)]
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
-    primitive_bounds: BoundsTree<ScaledPixels>,
+    primitive_bounds: BoundsTree,
     /// Each active layer's order and (upright) bounds, and whether a turned
     /// sprite raised its order (Mandara patch 16).
     layer_stack: Vec<(DrawOrder, Bounds<ScaledPixels>, bool)>,
@@ -54,9 +55,11 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     /// Mandara patch 7: full-surface image transitions ([`TransitionSprite`]).
     pub transitions: Vec<TransitionSprite>,
+    sort_keys: Vec<(u64, u32)>,
     /// Mandara patch 25: quads outside their mask are kept too, so that the
     /// places of live quads don't depend on how far they reach just now.
     pub(crate) keep_clipped: bool,
+    animations: Vec<SpriteAnimation>,
 }
 
 #[expect(missing_docs)]
@@ -74,6 +77,51 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.transitions.clear();
+        self.animations.clear();
+    }
+
+    /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+    /// sprite's color is taken as its color before the animation's alpha.
+    pub(crate) fn insert_animated_sprite(
+        &mut self,
+        mut sprite: MonochromeSprite,
+        mut animation: SpriteAnimation,
+    ) {
+        sprite.animation = SpriteAnimationId(self.animations.len() as u32);
+        animation.base_color = sprite.color;
+        if self.try_insert_primitive(sprite.into(), Some(animation.resting)) {
+            self.animations.push(animation);
+        }
+    }
+
+    /// How long the window may wait between presents of this scene while only
+    /// its animations need a frame: `None` when nothing in it animates, and
+    /// zero when an animation wants every frame.
+    pub(crate) fn animation_frame_interval(&self) -> Option<Duration> {
+        self.animations
+            .iter()
+            .map(|animation| {
+                animation
+                    .transformation
+                    .min_frame_interval()
+                    .unwrap_or_default()
+            })
+            .min()
+    }
+
+    /// Moves every animated sprite to its pose at `elapsed` time on the app's
+    /// synced animation clock, without the scene being rebuilt.
+    pub(crate) fn advance_animations(&mut self, elapsed: Duration) {
+        for animation in &self.animations {
+            let Some(sprite) = self.monochrome_sprites.get_mut(animation.sprite_index) else {
+                continue;
+            };
+            let pose = animation.transformation.at(elapsed);
+            sprite.transformation = animation
+                .resting
+                .compose(pose.into_matrix(animation.center, animation.scale_factor));
+            sprite.color = animation.base_color.opacity(pose.alpha_factor());
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -94,6 +142,8 @@ impl Scene {
         self.polychrome_sprites.shrink_to_fit();
         self.surfaces.shrink_to_fit();
         self.transitions.shrink_to_fit();
+        self.sort_keys = Vec::new();
+        self.animations.shrink_to_fit();
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
@@ -114,19 +164,32 @@ impl Scene {
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        let mut primitive = primitive.into();
+        self.try_insert_primitive(primitive.into(), None);
+    }
+
+    /// Returns whether the primitive was kept, rather than clipped away. An
+    /// animated sprite is placed by its bounds under `resting` instead of its
+    /// pose of the moment, which may be a scale of zero.
+    fn try_insert_primitive(
+        &mut self,
+        mut primitive: Primitive,
+        resting: Option<TransformationMatrix>,
+    ) -> bool {
         // Mandara patch 16: a turned image, glyph or icon is culled and
         // ordered by where it is drawn, not by its upright bounds.
         let (bounds, turned) = match &primitive {
             Primitive::PolychromeSprite(sprite) => (sprite.drawn_bounds(), sprite.transformation != TransformationMatrix::unit()),
-            Primitive::MonochromeSprite(sprite) => (turned_hull(sprite.bounds, &sprite.transformation, 0.0), sprite.transformation != TransformationMatrix::unit()),
+            Primitive::MonochromeSprite(sprite) => {
+                let transformation = resting.unwrap_or(sprite.transformation);
+                (turned_hull(sprite.bounds, &transformation, 0.0), transformation != TransformationMatrix::unit())
+            }
             Primitive::SubpixelSprite(sprite) => (turned_hull(sprite.bounds, &sprite.transformation, 0.0), sprite.transformation != TransformationMatrix::unit()),
             other => (*other.bounds(), false),
         };
         let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
 
         if clipped_bounds.is_empty() && !(self.keep_clipped && matches!(primitive, Primitive::Quad(_))) {
-            return;
+            return false;
         }
 
         let order = match self.layer_stack.last() {
@@ -203,12 +266,23 @@ impl Scene {
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
+        true
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                PaintOperation::Primitive(primitive) => {
+                    // Animation ids index the scene they were inserted into.
+                    if let Primitive::MonochromeSprite(sprite) = primitive
+                        && let Some(animation) =
+                            prev_scene.animations.get(sprite.animation.0 as usize)
+                    {
+                        self.insert_animated_sprite(*sprite, *animation);
+                    } else {
+                        self.insert_primitive(primitive.clone());
+                    }
+                }
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
@@ -216,18 +290,32 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
-        self.shadows.sort_by_key(|shadow| shadow.order);
-        self.quads.sort_by_key(|quad| quad.order);
+        // Mandara patch 32: kept between frames, so sorting allocates nothing.
+        let keys = &mut self.sort_keys;
+        sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
+        sort_in_place(&mut self.quads, keys, |quad| (quad.order, 0));
         self.paths.sort_by_key(|path| path.order);
-        self.underlines.sort_by_key(|underline| underline.order);
-        self.monochrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
-        self.subpixel_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
-        self.polychrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
+        sort_in_place(&mut self.underlines, keys, |underline| (underline.order, 0));
+        sort_in_place(&mut self.monochrome_sprites, keys, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
+        sort_in_place(&mut self.subpixel_sprites, keys, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
+        sort_in_place(&mut self.polychrome_sprites, keys, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
         self.surfaces.sort_by_key(|surface| surface.order);
         self.transitions.sort_by_key(|transition| transition.order);
+
+        // Sorting moved the sprites, so animations learn where theirs ended up.
+        if !self.animations.is_empty() {
+            for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
+                if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
+                    animation.sprite_index = index;
+                }
+            }
+        }
     }
 
     #[cfg_attr(
@@ -257,6 +345,46 @@ impl Scene {
             surfaces_iter: self.surfaces.iter().peekable(),
             transitions_start: 0,
             transitions_iter: self.transitions.iter().peekable(),
+        }
+    }
+}
+
+/// Sorts small `(key, index)` pairs instead of the primitives themselves, then moves each
+/// primitive into place once. Primitives are large, so a comparison sort that shuffles them
+/// directly spends most of its time copying. Ties keep insertion order, as `sort_by_key`
+/// does, because the index is part of what is sorted.
+fn sort_in_place<T: Copy>(
+    primitives: &mut [T],
+    keys: &mut Vec<(u64, u32)>,
+    key: impl Fn(&T) -> (u32, u32),
+) {
+    if primitives.is_sorted_by_key(&key) {
+        return;
+    }
+    keys.clear();
+    keys.extend(primitives.iter().enumerate().map(|(index, primitive)| {
+        let (major, minor) = key(primitive);
+        ((major as u64) << 32 | minor as u64, index as u32)
+    }));
+    keys.sort_unstable();
+
+    // `keys[target].1` is the source index for `target`. Follow each cycle of that
+    // permutation, marking visited slots by pointing them at themselves.
+    for start in 0..primitives.len() {
+        if keys[start].1 as usize == start {
+            continue;
+        }
+        let displaced = primitives[start];
+        let mut target = start;
+        loop {
+            let source = keys[target].1 as usize;
+            keys[target].1 = target as u32;
+            if source == start {
+                primitives[target] = displaced;
+                break;
+            }
+            primitives[target] = primitives[source];
+            target = source;
         }
     }
 }
@@ -308,6 +436,9 @@ pub enum Primitive {
 impl Primitive {
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
+            // Mandara patch 32: an inset shadow covers the element, also when its
+            // spread leaves no hole (then `bounds` is empty).
+            Primitive::Shadow(shadow) if shadow.inset != 0 => &shadow.element_bounds,
             Primitive::Shadow(shadow) => &shadow.bounds,
             Primitive::Quad(quad) => &quad.bounds,
             Primitive::Path(path) => &path.bounds,
@@ -802,12 +933,62 @@ impl Default for TransformationMatrix {
 #[expect(missing_docs)]
 pub struct MonochromeSprite {
     pub order: DrawOrder,
-    pub pad: u32,
+    pub animation: SpriteAnimationId,
     pub tile: AtlasTile,
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub transformation: TransformationMatrix,
+}
+
+/// Refers to an animation of the scene a sprite is inserted into.
+///
+/// A single `u32` so it fits the sprite's existing padding and leaves the
+/// instance layout unchanged on every backend; renderers ignore it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct SpriteAnimationId(u32);
+
+impl SpriteAnimationId {
+    /// No animation.
+    pub const NONE: Self = Self(u32::MAX);
+}
+
+impl Default for SpriteAnimationId {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+/// A [`TimedTransformation`] the window applies to a sprite right before
+/// every present, so the scene can be presented again without being redrawn.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct SpriteAnimation {
+    transformation: TimedTransformation,
+    /// Mandara patch 16: the turn of the window's [`crate::SpriteGeometry`],
+    /// applied after the animation's own.
+    pub(crate) resting: TransformationMatrix,
+    center: Point<Pixels>,
+    scale_factor: f32,
+    base_color: Hsla,
+    sprite_index: usize,
+}
+
+impl SpriteAnimation {
+    pub(crate) fn new(
+        transformation: TimedTransformation,
+        center: Point<Pixels>,
+        scale_factor: f32,
+    ) -> Self {
+        Self {
+            transformation,
+            resting: TransformationMatrix::unit(),
+            center,
+            scale_factor,
+            base_color: Hsla::default(),
+            sprite_index: usize::MAX,
+        }
+    }
 }
 
 impl From<MonochromeSprite> for Primitive {
@@ -1341,7 +1522,7 @@ mod tests {
                 .rotate(Radians(std::f32::consts::FRAC_PI_2))
                 .translate(Point { x: ScaledPixels(-cx), y: ScaledPixels(-cy) })
         };
-        let mono = |bounds, mask, transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
+        let mono = |bounds, mask, transformation| MonochromeSprite { order: 0, animation: SpriteAnimationId::NONE, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
         let subpixel = |bounds, mask, transformation| SubpixelSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
         let quad = |bounds| Quad {
             order: 0,
@@ -1399,7 +1580,7 @@ mod tests {
             .translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) })
             .rotate(Radians(std::f32::consts::FRAC_PI_2))
             .translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
-        let mono = |transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds: rect(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
+        let mono = |transformation| MonochromeSprite { order: 0, animation: SpriteAnimationId::NONE, tile, bounds: rect(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
         let quad = |bounds| Quad {
             order: 0,
             border_style: BorderStyle::default(),
@@ -1463,7 +1644,7 @@ mod tests {
             .translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) })
             .rotate(Radians(std::f32::consts::FRAC_PI_2))
             .translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
-        let mono = |bounds, transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
+        let mono = |bounds, transformation| MonochromeSprite { order: 0, animation: SpriteAnimationId::NONE, tile, bounds, content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
         let image = |bounds| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(screen), corner_radii: Corners::default(), transformation: TransformationMatrix::unit(), clip_planes: Default::default() };
         let line = rect(12.0, 28.0, 40.0, 8.0);
         let mut scene = Scene::default();
@@ -1566,5 +1747,46 @@ mod tests {
         replayed.replay(0..scene.paint_operations.len(), &scene);
         assert_eq!(replayed.transitions.len(), 2);
         assert!(replayed.transitions[0].order < replayed.transitions[1].order);
+    }
+
+    /// Mandara patch 32: an animated sprite is placed by where it rests, not by
+    /// its pose when painted (here nothing at all), and moves within the turn
+    /// of the window it is painted in, also after the scene is replayed.
+    #[test]
+    fn an_animated_sprite_rests_in_the_windows_turn() {
+        let bounds = Bounds::new(point(ScaledPixels(10.), ScaledPixels(20.)), crate::size(ScaledPixels(8.), ScaledPixels(8.)));
+        let turn = TransformationMatrix::unit().rotate(crate::radians(std::f32::consts::FRAC_PI_2));
+        let screen = Bounds::new(point(ScaledPixels(-100.), ScaledPixels(-100.)), crate::size(ScaledPixels(200.), ScaledPixels(200.)));
+        let grow = crate::TimedTransformation::new(Duration::from_secs(1))
+            .from(crate::Transformation::scale(crate::size(0., 0.)))
+            .to(crate::Transformation::default());
+        let mut animation = SpriteAnimation::new(grow, point(crate::px(14.), crate::px(24.)), 1.);
+        animation.resting = turn;
+        let sprite = MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::NONE,
+            tile: AtlasTile {
+                texture_id: AtlasTextureId { index: 0, kind: crate::AtlasTextureKind::Monochrome },
+                tile_id: crate::TileId(0),
+                padding: 0,
+                bounds: Bounds::default(),
+            },
+            bounds,
+            content_mask: ContentMask::rect(screen),
+            color: Hsla::default(),
+            transformation: TransformationMatrix::unit().scale(crate::size(0., 0.)),
+        };
+        let mut painted = Scene::default();
+        painted.insert_animated_sprite(sprite, animation);
+        let mut replayed = Scene::default();
+        replayed.replay(0..painted.len(), &painted);
+        for scene in [&mut painted, &mut replayed] {
+            scene.finish();
+            scene.advance_animations(Duration::from_millis(999_999) / 1000);
+            let moved = &scene.monochrome_sprites[0].transformation;
+            for (a, b) in moved.rotation_scale.as_flattened().iter().zip(turn.rotation_scale.as_flattened()) {
+                assert!((a - b).abs() < 0.01, "{moved:?}");
+            }
+        }
     }
 }

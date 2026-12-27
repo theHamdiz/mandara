@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use mandara_delta::{MANIFEST_FILE, Manifest, SHELL_BINARY};
+use mandara_version::companions::{GZ_SUFFIX, ZST_SUFFIX};
 
 /// The shell's GitHub repository.
 pub const DEFAULT_REPO: &str = "theHamdiz/mandara";
@@ -13,7 +14,9 @@ pub const REPO_ENV: &str = "MANDARA_REPO";
 pub const RELEASE_BASE_ENV: &str = "MANDARA_RELEASE_BASE";
 /// The checksum listing every release carries.
 pub const SUMS_FILE: &str = "SHA256SUMS";
-pub const ARCHIVE_SUFFIX: &str = ".tar.gz";
+/// The formats a release archive comes in, the smallest first: zstd, then
+/// gzip (all that releases up to 0.66.5 have).
+pub const ARCHIVE_SUFFIXES: [&str; 2] = [ZST_SUFFIX, GZ_SUFFIX];
 /// Largest JSON / checksum answer read.
 pub const MAX_JSON_BYTES: u64 = 4 << 20;
 /// Largest release archive downloaded.
@@ -88,7 +91,7 @@ pub fn manifest_binary_sha(update_json: &[u8], version: &str, target: &str) -> R
 /// download folder), then `cwd`. Both the versioned name and the
 /// version-less alias are looked for.
 pub fn local_archives(exe: &Path, cwd: &Path, version: &str, target: &str) -> Vec<PathBuf> {
-    let names = [format!("mandara-{version}-{target}{ARCHIVE_SUFFIX}"), format!("mandara-{target}{ARCHIVE_SUFFIX}")];
+    let names = ARCHIVE_SUFFIXES.iter().flat_map(|suffix| [format!("mandara-{version}-{target}{suffix}"), format!("mandara-{target}{suffix}")]).collect::<Vec<_>>();
     // `<dir>/mandara-<v>-<target>/bin/mandara` → `<dir>`.
     let extracted_in = exe.parent().and_then(Path::parent).and_then(Path::parent);
     let mut out = Vec::new();

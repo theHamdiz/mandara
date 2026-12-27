@@ -58,7 +58,7 @@ pub fn cpu_supports_x86_64_v3(cpuinfo: &str) -> bool {
 }
 
 /// The release archives to try for `version` on this platform, best first
-/// (file stems, without `.tar.gz`): the x86-64-v3 build when the CPU has
+/// (file stems, without the archive's suffix): the x86-64-v3 build when the CPU has
 /// it (glibc only), then the baseline.
 pub fn release_candidates(version: &str, arch: &str, libc: &str, v3: bool) -> Vec<String> {
     let base = format!("mandara-{version}-{}", platform(arch, libc));

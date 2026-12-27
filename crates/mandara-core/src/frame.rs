@@ -13,7 +13,7 @@
 //! tessellation jaggies). Concave flares are an SDF border ring clipped to a
 //! square. Fills are opaque, so adjoining pieces overlap without seams.
 
-use gpui::{AnyElement, Hsla, IntoElement, ParentElement as _, Styled, div, px};
+use gpui::{AnyElement, Bounds, ContentMask, Corners, Hsla, IntoElement, ParentElement as _, Pixels, Styled, Window, div, outline, point, px, size};
 
 /// Shapes thinner than this (logical px) are not drawn at all.
 const MIN_VISIBLE_PX: f32 = 0.5;
@@ -118,12 +118,21 @@ impl DrawerEnd {
     pub const BUTT: DrawerEnd = DrawerEnd { radius: 0.0, flare: 0.0 };
 }
 
-/// [`edge_drawer_snapped`] with each end shaped on its own.
+/// Where an [`edge_drawer_ends`] drawer's pieces go.
+pub(crate) struct DrawerParts {
+    pub(crate) body: Bounds<Pixels>,
+    pub(crate) corners: Corners<Pixels>,
+    /// `(x, y, radius, arc centre)` of the start and end flares.
+    pub(crate) flares: [(f32, f32, f32, FlareCenter); 2],
+}
+
+/// The pieces of an [`edge_drawer_ends`] drawer; `None` while it is too
+/// small to show.
 #[allow(clippy::too_many_arguments)]
-pub fn edge_drawer_ends(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: DrawerEnd, end: DrawerEnd, color: Hsla, scale: f32) -> AnyElement {
+pub(crate) fn drawer_parts(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: DrawerEnd, end: DrawerEnd, scale: f32) -> Option<DrawerParts> {
     let (x, y, w, h) = snap_rect(x, y, w, h, scale);
     if w < MIN_VISIBLE_PX || h < MIN_VISIBLE_PX {
-        return div().into_any_element();
+        return None;
     }
     let along = match edge {
         Edge::Top | Edge::Bottom => h,
@@ -137,14 +146,48 @@ pub fn edge_drawer_ends(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: Drawe
     // Flares shrink as the drawer emerges so they never outgrow it.
     let flare = |e: DrawerEnd| snap(e.flare, scale).min(along).max(0.0);
     let (rs, re, fs, fe) = (radius(start), radius(end), flare(start), flare(end));
-    let body = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).bg(color);
-    let (body, a, b) = match edge {
-        Edge::Top => (body.rounded_bl(rs).rounded_br(re), concave_flare(x - fs, y, fs, FlareCenter::BottomLeft, color), concave_flare(x + w, y, fe, FlareCenter::BottomRight, color)),
-        Edge::Bottom => (body.rounded_tl(rs).rounded_tr(re), concave_flare(x - fs, y + h - fs, fs, FlareCenter::TopLeft, color), concave_flare(x + w, y + h - fe, fe, FlareCenter::TopRight, color)),
-        Edge::Left => (body.rounded_tr(rs).rounded_br(re), concave_flare(x, y - fs, fs, FlareCenter::TopRight, color), concave_flare(x, y + h, fe, FlareCenter::BottomRight, color)),
-        Edge::Right => (body.rounded_tl(rs).rounded_bl(re), concave_flare(x + w - fs, y - fs, fs, FlareCenter::TopLeft, color), concave_flare(x + w - fe, y + h, fe, FlareCenter::BottomLeft, color)),
+    let square = Corners::<Pixels>::default();
+    let (corners, flares) = match edge {
+        Edge::Top => (
+            Corners { bottom_left: rs, bottom_right: re, ..square },
+            [(x - fs, y, fs, FlareCenter::BottomLeft), (x + w, y, fe, FlareCenter::BottomRight)],
+        ),
+        Edge::Bottom => (
+            Corners { top_left: rs, top_right: re, ..square },
+            [(x - fs, y + h - fs, fs, FlareCenter::TopLeft), (x + w, y + h - fe, fe, FlareCenter::TopRight)],
+        ),
+        Edge::Left => (
+            Corners { top_right: rs, bottom_right: re, ..square },
+            [(x, y - fs, fs, FlareCenter::TopRight), (x, y + h, fe, FlareCenter::BottomRight)],
+        ),
+        Edge::Right => (
+            Corners { top_left: rs, bottom_left: re, ..square },
+            [(x + w - fs, y - fs, fs, FlareCenter::TopLeft), (x + w - fe, y + h, fe, FlareCenter::BottomLeft)],
+        ),
     };
-    div().absolute().top_0().left_0().size_full().child(body).child(a).child(b).into_any_element()
+    let body = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+    Some(DrawerParts { body, corners, flares })
+}
+
+/// [`edge_drawer_snapped`] with each end shaped on its own.
+#[allow(clippy::too_many_arguments)]
+pub fn edge_drawer_ends(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: DrawerEnd, end: DrawerEnd, color: Hsla, scale: f32) -> AnyElement {
+    let Some(DrawerParts { body, corners, flares: [a, b] }) = drawer_parts(edge, x, y, w, h, start, end, scale) else {
+        return div().into_any_element();
+    };
+    let flare = |(x, y, r, center)| concave_flare(x, y, r, center, color);
+    let body = div()
+        .absolute()
+        .left(body.origin.x)
+        .top(body.origin.y)
+        .w(body.size.width)
+        .h(body.size.height)
+        .bg(color)
+        .rounded_tl(corners.top_left)
+        .rounded_tr(corners.top_right)
+        .rounded_bl(corners.bottom_left)
+        .rounded_br(corners.bottom_right);
+    div().absolute().top_0().left_0().size_full().child(body).child(flare(a)).child(flare(b)).into_any_element()
 }
 
 /// A concave fillet: the `r×r` square at `(x, y)` filled with `color`
@@ -192,6 +235,26 @@ pub fn concave_flare_overlapping(x: f32, y: f32, r: f32, center: FlareCenter, co
         .overflow_hidden()
         .child(circle)
         .into_any_element()
+}
+
+/// Paints a [`concave_flare`] over `square`, from another element's paint.
+pub fn paint_concave_flare(window: &mut Window, square: Bounds<Pixels>, center: FlareCenter, color: Hsla) {
+    let r = square.size.width;
+    let (outer, ring) = flare_ring(f32::from(r), 0.0);
+    let (outer, ring) = (px(outer), px(ring));
+    let at = |far: bool| if far { r } else { px(0.0) };
+    let arc = match center {
+        FlareCenter::TopLeft => (at(false), at(false)),
+        FlareCenter::TopRight => (at(true), at(false)),
+        FlareCenter::BottomLeft => (at(false), at(true)),
+        FlareCenter::BottomRight => (at(true), at(true)),
+    };
+    let arc = point(square.origin.x + arc.0, square.origin.y + arc.1);
+    let circle = Bounds { origin: point(arc.x - outer, arc.y - outer), size: size(outer * 2.0, outer * 2.0) };
+    let mask = ContentMask { bounds: square, corner_radii: Corners::default() };
+    window.with_content_mask(Some(mask), |window| {
+        window.paint_quad(outline(circle, color, gpui::BorderStyle::Solid).corner_radii(outer).border_widths(ring));
+    });
 }
 
 /// Widen inward only: changing the outer circle would change the flare's box.

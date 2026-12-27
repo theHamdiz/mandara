@@ -21,6 +21,8 @@ tempfile.workspace = true
 [dev-dependencies]
 flate2.workspace = true
 tar.workspace = true
+# Their archives as releases compress them.
+zstd = { version = "0.14", default-features = false }
 # Tests sign their fake releases with a key of their own.
 mandara-delta = { workspace = true, features = ["sign"] }
 

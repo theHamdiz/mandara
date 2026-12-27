@@ -89,8 +89,13 @@ pub struct LocalePack {
 /// One target's files in a release.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Target {
-    /// The full archive (the fallback download).
+    /// The full archive (the fallback download), gzip: what shells up to
+    /// 0.66.5 can read, so releases keep publishing it.
     pub archive: FileRef,
+    /// The same archive compressed with zstd: about a quarter smaller, read by every
+    /// later shell ([`Target::downloads`]). Older ones ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zst: Option<FileRef>,
     /// The binary inside the archive that patches rebuild.
     pub binary: Binary,
     /// Patches to this release, by the version they start from.
@@ -100,6 +105,13 @@ pub struct Target {
     /// downloaded alongside a patch so every other file is current too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<FileRef>,
+}
+
+impl Target {
+    /// Its full archives, the smallest download first.
+    pub fn downloads(&self) -> impl Iterator<Item = &FileRef> {
+        self.zst.iter().chain([&self.archive])
+    }
 }
 
 /// A release asset.
@@ -144,11 +156,14 @@ impl Manifest {
         let hashes = m.targets.values().flat_map(|t| {
             let mut h = vec![&t.archive.sha256, &t.binary.sha256];
             h.extend(t.patches.iter().flat_map(|p| [&p.sha256, &p.from_sha256]));
-            h.extend(t.meta.iter().map(|f| &f.sha256));
+            h.extend(t.meta.iter().chain(&t.zst).map(|f| &f.sha256));
             h
         });
         let hashes = hashes.chain(m.locales.values().flat_map(|l| [&l.sha256, &l.pack_sha256]));
-        let hashes = hashes.chain(m.companions.values().flat_map(BTreeMap::values).flat_map(|t| [&t.archive.sha256, &t.binary.sha256]));
+        let hashes = hashes.chain(m.companions.values().flat_map(BTreeMap::values).flat_map(|t| {
+            let patches = t.patches.iter().flat_map(|p| [&p.sha256, &p.from_sha256]);
+            [&t.archive.sha256, &t.binary.sha256].into_iter().chain(t.zst.iter().map(|f| &f.sha256)).chain(patches)
+        }));
         for h in hashes {
             if !is_sha256(h) {
                 return Err(format!("update.json: malformed SHA-256 {h:?}"));
@@ -260,7 +275,7 @@ mod tests {
                 archive: FileRef { file: "mandara-0.2.0-x86_64-linux-gnu.tar.gz".into(), sha256: h.clone(), size: 10 },
                 binary: Binary { path: SHELL_BINARY.into(), sha256: h.clone(), size: 20 },
                 patches: vec![Patch { from: "0.1.9".into(), from_sha256: h.clone(), file: patch_name("mandara", "0.1.9", "0.2.0", Some("x86_64-linux-gnu")), sha256: h, size: 3 }],
-                meta: None,
+                ..Default::default()
             },
         );
         m
@@ -351,6 +366,28 @@ mod tests {
         assert!(older.targets.contains_key("x86_64-linux-gnu"));
         m.companions.get_mut("agent").unwrap().get_mut("x86_64-linux-gnu").unwrap().binary.sha256 = "bad".into();
         assert!(Manifest::parse(m.to_json().as_bytes()).is_err());
+    }
+
+    /// The zstd archive comes first when a release has one, is checked like
+    /// every other file, and isn't written for a release without it.
+    #[test]
+    fn the_zstd_archive_is_optional_checked_and_preferred() {
+        let key = "x86_64-linux-gnu";
+        let mut m = manifest();
+        assert!(!m.to_json().contains("\"zst\":"));
+        assert_eq!(m.targets[key].downloads().map(|f| f.file.as_str()).collect::<Vec<_>>(), ["mandara-0.2.0-x86_64-linux-gnu.tar.gz"]);
+        let zst = FileRef { file: "mandara-0.2.0-x86_64-linux-gnu.tar.zst".into(), sha256: "d".repeat(SHA256_HEX_LEN), size: 7 };
+        m.targets.get_mut(key).unwrap().zst = Some(zst.clone());
+        let parsed = Manifest::parse(m.to_json().as_bytes()).unwrap();
+        assert_eq!(parsed, m);
+        assert_eq!(parsed.targets[key].downloads().next(), Some(&zst));
+        for bad in [true, false] {
+            let mut m = m.clone();
+            let mut entry = m.targets.remove(key).unwrap();
+            entry.zst.as_mut().unwrap().sha256 = "short".into();
+            if bad { m.targets.insert(key.into(), entry) } else { m.companions.entry("agent".into()).or_default().insert(key.into(), entry) };
+            assert!(Manifest::parse(m.to_json().as_bytes()).is_err());
+        }
     }
 
     #[test]

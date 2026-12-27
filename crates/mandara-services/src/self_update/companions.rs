@@ -18,11 +18,14 @@
 //!
 //! When the shell updates itself ([`super::apply`]), every installed
 //! companion, and every missing one a feature in use needs ([`wanted_by`]),
-//! is downloaded and staged first, then put in place with the shell under
+//! is readied and staged first, then put in place with the shell under
 //! one lock, its previous copy kept as `<binary>.old` for
-//! [`super::install::rollback`]. A companion that fails to download keeps
-//! its old copy and is reported; the shell update itself is never undone
-//! for it.
+//! [`super::install::rollback`]. One already installed is read before
+//! anything is downloaded ([`from_installed`]): a file the release still
+//! publishes unchanged is kept, and an earlier release's is rebuilt with a
+//! small patch; the whole archive is the fallback. A companion that fails
+//! to download keeps its old copy and is reported; the shell update itself
+//! is never undone for it.
 //!
 //! An update from a version that had a feature built in leaves no
 //! companion for it: the first start of each version looks for companions
@@ -47,7 +50,7 @@ pub use mandara_version::companions::{AGENT, ALL, BOOT_LOOK, Companion, INFO_FLA
 use serde::{Deserialize, Serialize};
 
 use super::install::{self, Install};
-use super::{AssetJson, Download, MAX_ARCHIVE_BYTES, MAX_BINARY_BYTES, MAX_JSON_BYTES, Progress, REPO, ReleaseJson, asset_url, fetch, human_size, listed, signed_sums, unexpected};
+use super::{AssetJson, Download, MAX_ARCHIVE_BYTES, MAX_BINARY_BYTES, MAX_JSON_BYTES, PatchDownload, Progress, REPO, ReleaseJson, asset_url, fetch, human_size, listed, signed_sums, unexpected};
 
 /// Longest a companion may take to answer [`INFO_FLAG`].
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -393,6 +396,10 @@ pub struct CompanionDownload {
     /// The executable inside the archive.
     pub binary_sha256: String,
     pub binary_size: u64,
+    /// Patches to it from earlier releases' builds (absent in answers
+    /// cached by older versions).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patches: Vec<PatchDownload>,
 }
 
 /// The companions a release publishes for `target`, from its (verified)
@@ -407,12 +414,49 @@ pub(crate) fn downloads(manifest: &Manifest, assets: &[AssetJson], target: &str)
 }
 
 fn download_for(entry: &Target, assets: &[AssetJson]) -> Option<CompanionDownload> {
-    let (url, _) = asset_url(assets, &entry.archive.file)?;
     Some(CompanionDownload {
-        archive: Download { file: entry.archive.file.clone(), url, size: entry.archive.size, sha256: Some(entry.archive.sha256.clone()) },
+        archive: super::archive_of(entry, assets)?,
         binary_sha256: entry.binary.sha256.clone(),
         binary_size: entry.binary.size,
+        patches: entry.patches.iter().filter_map(|p| super::patch_of(p, assets)).collect(),
     })
+}
+
+/// The executable `d` publishes, made from the copy installed at `path`:
+/// that copy itself when it is the same file (nothing is downloaded), or
+/// rebuilt from it with the patch published for exactly that build. The
+/// patch must match the signed `sums`, and the result `update.json`. An
+/// error says why the archive is needed instead.
+fn from_installed(companion: &Companion, d: &CompanionDownload, sums: &str, path: &Path, progress: &dyn Fn(Progress)) -> Result<Vec<u8>, String> {
+    let sha = super::sha256_file(path).map_err(|e| e.to_string())?;
+    let same = sha.eq_ignore_ascii_case(&d.binary_sha256);
+    let patch = d.patches.iter().find(|p| p.from_sha256.eq_ignore_ascii_case(&sha));
+    if !same && patch.is_none() {
+        return Err(t("no patch from your version is published").to_string());
+    }
+    // What is read is checked again below, whatever happened to the file
+    // since it was hashed.
+    let mut installed = Vec::new();
+    super::open_regular(path).and_then(|f| f.take(MAX_BINARY_BYTES).read_to_end(&mut installed)).map_err(|e| e.to_string())?;
+    let Some(patch) = patch.filter(|_| !same) else {
+        return if mandara_delta::sha256_hex(&installed).eq_ignore_ascii_case(&d.binary_sha256) { Ok(installed) } else { Err(tf("another install changed {path} meanwhile", &[("path", &path.display())])) };
+    };
+    progress(Progress::Step(tf("Downloading {title} ({size})…", &[("title", &tr(companion.title)), ("size", &human_size(patch.download.size))])));
+    let bytes = super::download(&patch.download, patch.download.size.max(1), progress).map_err(|(e, _)| e)?;
+    listed(sums, &patch.download.file, &bytes)?;
+    mandara_delta::apply_verified(&installed, &bytes, d.binary_size, &d.binary_sha256)
+}
+
+/// The executable `d` publishes, by the smallest download: from the copy
+/// `installed` when there is one ([`from_installed`]), else the archive.
+fn ready_binary(companion: &Companion, d: &CompanionDownload, sums: &str, installed: Option<&Path>, progress: &dyn Fn(Progress)) -> Result<Vec<u8>, String> {
+    if let Some(path) = installed {
+        match from_installed(companion, d, sums, path, progress) {
+            Ok(bin) => return Ok(bin),
+            Err(why) => tracing::info!("{} needs its whole archive: {why}", companion.binary),
+        }
+    }
+    fetch_binary(companion, d, sums, progress)
 }
 
 /// Downloads `d`, checks it against `update.json` and the signed
@@ -774,7 +818,7 @@ pub fn install_with(api: &str, version: &str, target: &str, companion: &Companio
         .companion(companion.id, target)
         .and_then(|entry| download_for(entry, &release.assets))
         .ok_or_else(|| tf("Mandara {version} has no {title} for {target}", &[("version", &version), ("title", &tr(companion.title)), ("target", &target)]))?;
-    let bin = fetch_binary(companion, &d, &sums, progress)?;
+    let bin = ready_binary(companion, &d, &sums, Some(dest.as_path()).filter(|p| p.is_file()), progress)?;
     progress(Progress::Step(t("Installing…").to_string()));
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -1099,10 +1143,12 @@ struct StagedFile {
 /// Before the shell at `exe` is replaced by `info`'s version: readies each
 /// companion installed beside it, and each missing one a feature in use
 /// needs (`wanted`), for that version, one at a time (so at most one
-/// companion is held in memory): downloaded and checked against the signed
-/// release, then written beside the shell under a staging name. Nothing is
-/// put in place yet. A companion that can't be readied carries why.
-pub(crate) fn stage_for_update(info: &super::UpdateInfo, exe: &Path, wanted: Wanted, progress: &dyn Fn(Progress)) -> Vec<Staged> {
+/// companion is held in memory): made from the installed copy or downloaded
+/// ([`ready_binary`]; always downloaded whole with `full_only`), checked
+/// against the signed release, then written beside the shell under a
+/// staging name. Nothing is put in place yet. A companion that can't be
+/// readied carries why.
+pub(crate) fn stage_for_update(info: &super::UpdateInfo, exe: &Path, wanted: Wanted, full_only: bool, progress: &dyn Fn(Progress)) -> Vec<Staged> {
     let Some(sums) = info.signed_sums.as_deref() else { return Vec::new() };
     let mut out = Vec::new();
     for companion in ALL.iter().copied() {
@@ -1115,7 +1161,7 @@ pub(crate) fn stage_for_update(info: &super::UpdateInfo, exe: &Path, wanted: Wan
         }
         let file = match info.companions.get(companion.id) {
             None => Err(tf("Mandara {version} has no {title} for {target}", &[("version", &info.latest), ("title", &tr(companion.title)), ("target", &info.target)])),
-            Some(d) => fetch_binary(companion, d, sums, progress)
+            Some(d) => ready_binary(companion, d, sums, (before.is_some() && !full_only).then_some(path.as_path()), progress)
                 .and_then(|bin| stage(&path, &bin).map_err(|e| format!("{}: {e}", path.display())))
                 .map(|file| StagedFile { file, size: d.binary_size, sha256: d.binary_sha256.clone() }),
         };

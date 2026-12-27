@@ -131,7 +131,10 @@ Mandara.
   also adds a missing companion that a feature you use needs: the agent
   when it is on or set up, the wallpaper generator when its plugin is on,
   Boot look when its plugin is on; it never downloads one
-  for a feature you don't use. Companions are downloaded and checked before
+  for a feature you don't use. A companion that didn't change isn't
+  downloaded, and one that did arrives as a small patch (about 1.5 MB for
+  the agent instead of 12 MB), or whole when no patch fits. Companions are
+  downloaded and checked before
   Mandara itself is replaced, then put in place together with it. A
   companion that can't be updated (its download failed, say) keeps its old
   copy beside the new Mandara, is reported (on the update card and by

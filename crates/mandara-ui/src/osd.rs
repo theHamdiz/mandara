@@ -1030,7 +1030,7 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
         .items_center()
         .gap(sz(PILL_GAP_PX))
         .child(chip(event, palette, s))
-        .child(body)
+        .child(mandara_core::legible(top.hsla(), None, body))
 }
 
 /// Left / right: chip on top, a vertical level bar filling upwards, the
@@ -1055,14 +1055,14 @@ fn vertical_pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraP
         .child(chip(event, palette, s))
         .child(div().flex_1().min_h(px(0.0)).child(level_bar(level.clamp(0.0, 1.0), from, to, palette, s, true)))
         .when(look.show_value, |el| {
-            el.child(
+            el.child(mandara_core::legible(top.hsla(), None,
                 div()
                     .text_size(px(text::LABEL * s))
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_features(tabular_nums())
                     .text_color(if warn && !event.muted { readable(palette.warning_amber, palette).hsla() } else { palette.on_surface.hsla() })
-                    .child(format!("{}", (level * PERCENT).round() as i32)),
-            )
+                    .child(format!("{}", (level * PERCENT).round() as i32))
+            ))
         })
 }
 

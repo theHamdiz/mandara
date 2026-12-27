@@ -215,6 +215,31 @@ presented commits a frame callback without a buffer, as a failed present
 already does, so the next frame comes with the next refresh. Nothing else uses
 it; other frames keep the timer.
 
+## 11. From GPUI 0.3.0 (`wayland/client.rs`, `wayland/window.rs`, `wayland/serial.rs`)
+
+See patch 32 of `vendor/gpui`:
+
+* **#61368**: a layer surface that leaves its width or height to the
+  compositor no longer sends that zero to `wp_viewport`, which ended the
+  connection when the scale arrived before the first size.
+* **#64058**: each activation request keeps its own token, so two at once
+  don't lose one, and names the press that caused it.
+* **#67417**: the part of a word an input method is converting is marked, and
+  the caret stands at it.
+* **#66774**: a frame is timed from when its callback arrives; the protocol
+  doesn't say which clock the compositor's own time is from.
+
+## 12. Blur behind an app's own shapes (`wayland/client.rs`, `wayland/window.rs`)
+
+The platform side of `gpui` patch 33. `ext_background_effect_manager_v1` is
+bound when offered; blur counts as available while its `capabilities` event
+says so (a compositor may take it back). The rectangles go into one `wl_region`
+in surface coordinates, set as the effect's blur region and applied with the
+frame's commit. Without that protocol the same region goes to
+`org_kde_kwin_blur`. An empty region removes the effect. Upstream's own blur
+(a window whose background is `Blurred`) still covers the whole surface, unless
+the app has named its shapes.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

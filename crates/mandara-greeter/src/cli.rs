@@ -156,6 +156,10 @@ pub enum GreeterAction {
     /// greetd starts. Never fails.
     #[command(hide = true)]
     PrepareConsole,
+    /// Internal: this build's login screen revision, which an update
+    /// compares with the installed copy's ([`crate::revision`]).
+    #[command(hide = true)]
+    Revision,
 }
 
 pub fn main(args: GreeterArgs) -> Result<()> {
@@ -177,6 +181,10 @@ pub fn main(args: GreeterArgs) -> Result<()> {
                     }
                 }
             }
+            Ok(())
+        }
+        Some(GreeterAction::Revision) => {
+            println!("{}", crate::revision::LOGIN_REVISION);
             Ok(())
         }
         Some(GreeterAction::KeyringUnlock { apply, remove, dry_run }) => {

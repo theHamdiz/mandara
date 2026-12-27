@@ -147,6 +147,11 @@ fn run_with_network(fault: Fault, exit: i32, language: &str, mask: &str, transie
 
 /// `system`: what `uname -s` and `uname -m` answer (`None`: this machine).
 fn run_on(fault: Fault, exit: i32, language: &str, mask: &str, transient: Option<(&'static str, usize)>, system: Option<(&str, &str)>) -> (std::process::Output, Option<String>, Vec<String>) {
+    run_release(fault, exit, language, mask, transient, system, false)
+}
+
+/// `zst`: the release also has zstd archives, as those after 0.66.5 do.
+fn run_release(fault: Fault, exit: i32, language: &str, mask: &str, transient: Option<(&'static str, usize)>, system: Option<(&str, &str)>, zst: bool) -> (std::process::Output, Option<String>, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let archive = archive(dir.path(), fault);
     let hash = mandara_delta::hex(&Sha256::digest(&archive));
@@ -163,6 +168,17 @@ fn run_on(fault: Fault, exit: i32, language: &str, mask: &str, transient: Option
     let name = "mandara-x86_64-freebsd.tar.gz";
     sums.push_str(&format!("{hash}  {name}\n"));
     files.insert(format!("/{name}"), if matches!(fault, Fault::Archive) { b"damaged archive".to_vec() } else { archive.clone() });
+    if zst {
+        let mut tar = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(archive.as_slice()), &mut tar).unwrap();
+        let archive = zstd::encode_all(tar.as_slice(), 1).unwrap();
+        let hash = mandara_delta::hex(&Sha256::digest(&archive));
+        for platform in ["x86_64-linux-gnu", "x86_64-linux-musl", "aarch64-linux-gnu", "aarch64-linux-musl", "x86_64-freebsd"] {
+            let name = format!("mandara-{platform}.tar.zst");
+            sums.push_str(&format!("{hash}  {name}\n"));
+            files.insert(format!("/{name}"), if matches!(fault, Fault::Archive) { b"damaged archive".to_vec() } else { archive.clone() });
+        }
+    }
     if matches!(fault, Fault::MissingChecksum) { sums = format!("{hash}  something-else.tar.gz\n"); }
     // Test keys are generated in memory and never replace the shipped trust root.
     let (private, public) = mandara_delta::signing::sign::generate().unwrap();
@@ -217,6 +233,19 @@ fn a_signed_download_forwards_arguments_and_installer_failures() {
             let (_, bytes) = line.rsplit_once(" (").unwrap();
             assert!(bytes.strip_suffix(" B)").unwrap().parse::<u64>().unwrap() > 0, "{line}");
         }
+    }
+}
+
+#[test]
+fn the_zstd_archive_is_used_where_zstd_is_installed() {
+    let suffix = if Command::new("zstd").arg("--version").output().is_ok() { ".tar.zst" } else { ".tar.gz" };
+    let (output, record, requests) = run_release(Fault::None, 0, "C", "0022", None, None, true);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(record.unwrap().split('\0').next(), Some("install"));
+    assert!(matches!(requests.as_slice(), [_, _, archive] if archive.ends_with(suffix)), "{requests:?}");
+    for fault in [Fault::Archive, Fault::MissingInstaller] {
+        let (output, record, _) = run_release(fault, 0, "C", "0022", None, None, true);
+        assert!(!output.status.success() && record.is_none());
     }
 }
 

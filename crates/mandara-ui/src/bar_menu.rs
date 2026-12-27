@@ -12,7 +12,7 @@ use gpui::{
 };
 use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId};
 use mandara_core::{SurfaceRole, ToGpui};
-use mandara_i18n::{t, tr};
+use mandara_i18n::t;
 use mandara_theme::MandaraPalette;
 
 use crate::bidi::Bidi as _;
@@ -96,6 +96,42 @@ pub fn open_edge(output: &str, which: usize, cx: &mut App) {
         KeyboardInteractivity::OnDemand,
         cx,
     );
+}
+
+/// Opens `rows` as a menu under the bar item just clicked in `window` (a
+/// bar), at the pointer.
+pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut App) {
+    let Some(output) = crate::outputs::output_of(window, cx).or_else(|| crate::outputs::focused_monitor(cx)) else {
+        return;
+    };
+    let pointer = window.mouse_position();
+    let bar = window.viewport_size();
+    let cfg = crate::state::config(cx).read(cx).snapshot();
+    let at = on_output(
+        (f32::from(pointer.x), f32::from(pointer.y)),
+        (f32::from(bar.width), f32::from(bar.height)),
+        crate::plugins::dock::output_size(&output, cx),
+        cfg.bar().position,
+    );
+    let vertical = cfg.bar().position.is_vertical();
+    open(&output, at, vertical, rows, KeyboardInteractivity::Exclusive, cx);
+}
+
+/// `at` in a bar's surface as a point of its output: a bottom bar's surface
+/// ends at the output's bottom, a right bar's at its right edge.
+fn on_output(at: (f32, f32), bar: (f32, f32), output: (f32, f32), position: mandara_config::BarPosition) -> (f32, f32) {
+    match position {
+        mandara_config::BarPosition::Bottom => (at.0, at.1 + output.1 - bar.1),
+        mandara_config::BarPosition::Right => (at.0 + output.0 - bar.0, at.1),
+        _ => at,
+    }
+}
+
+/// The card's top for a menu `h` tall opened at `y` on a screen `screen`
+/// tall: under the pointer, or above it in the lower half (a bottom bar).
+fn card_top(y: f32, h: f32, screen: f32) -> f32 {
+    let top = if y > screen * 0.5 { y - EDGE - h } else { y + EDGE };
+    top.clamp(EDGE, (screen - h - EDGE).max(EDGE))
 }
 
 fn open(
@@ -216,20 +252,10 @@ fn run_item(item: &BarMenuItem, output: &str, at: (f32, f32), vertical: bool, cx
         }
         BarMenuItemId::Wallpaper => crate::state::open_studio_at(Some("wallpaper".into()), cx),
         BarMenuItemId::NextWallpaper => crate::slideshow::advance_logged(cx),
-        BarMenuItemId::Profiles if !item.profile.is_empty() => apply_profile(&item.profile, cx),
+        BarMenuItemId::Profiles if !item.profile.is_empty() => crate::plugins::profiles::apply(&item.profile, cx),
         BarMenuItemId::Profiles => crate::state::open_studio_at(Some("profiles".into()), cx),
         BarMenuItemId::Custom => spawn(item),
         BarMenuItemId::Unknown => {}
-    }
-}
-
-fn apply_profile(name: &str, cx: &mut App) {
-    let Some(profile) = mandara_config::profiles::find(name) else {
-        return;
-    };
-    let cfg = crate::state::config(cx).read(cx).snapshot();
-    if let Ok(next) = mandara_config::profiles::apply(&cfg, &profile) {
-        crate::state::update_config(cx, |c| *c = next);
     }
 }
 
@@ -286,7 +312,7 @@ impl Render for BarMenu {
         let full_h = PAD * 2.0 + ROW_H * self.rows.len() as f32;
         let h = full_h.min((self.size.1 - EDGE * 2.0).max(ROW_H));
         let x = (self.at.0 - MENU_W * 0.5).clamp(EDGE, (self.size.0 - MENU_W - EDGE).max(EDGE));
-        let y = (self.at.1 + EDGE).clamp(EDGE, (self.size.1 - h - EDGE).max(EDGE));
+        let y = card_top(self.at.1, h, self.size.1);
         let hover = self.hover;
         div()
             .id("bar-menu-root")
@@ -361,12 +387,13 @@ fn card(
         .p(px(PAD))
         .rounded(px(crate::kit::tokens::LG))
         .bg(crate::shell::frame_color(p).hsla())
-        .border_1()
-        .border_color(
-            p.specular_rim_light
-                .with_alpha(crate::kit::alpha::SECONDARY_TEXT)
-                .hsla(),
-        )
+        .when(crate::style::borders(), |el| {
+            el.border_1().border_color(
+                p.specular_rim_light
+                    .with_alpha(crate::kit::alpha::SECONDARY_TEXT)
+                    .hsla(),
+            )
+        })
         .flex()
         .flex_col();
     for (i, item) in rows.iter().enumerate() {
@@ -405,7 +432,9 @@ fn card(
                     ICON,
                     if on { p.primary } else { p.on_surface_variant },
                 ))
-                .child(div().text_size(px(LABEL)).child(tr(&label))),
+                // As it is: the menu's own labels are translated already, and a
+                // profile's name or a person's label is theirs.
+                .child(div().text_size(px(LABEL)).child(label)),
         );
     }
     list
@@ -415,6 +444,19 @@ fn card(
 mod tests {
     use super::*;
     use mandara_config::bar_menu::BarMenuConfig;
+
+    /// The menu opens on the clicked item, clear of the bar at either edge.
+    #[test]
+    fn a_menu_opens_beside_the_bar_at_every_edge() {
+        use mandara_config::BarPosition;
+        let screen = (1920.0, 1080.0);
+        assert_eq!(on_output((900.0, 20.0), (1920.0, 60.0), screen, BarPosition::Top), (900.0, 20.0));
+        assert_eq!(on_output((900.0, 40.0), (1920.0, 60.0), screen, BarPosition::Bottom), (900.0, 1060.0));
+        assert_eq!(on_output((30.0, 500.0), (60.0, 1080.0), screen, BarPosition::Right), (1890.0, 500.0));
+        assert_eq!(card_top(20.0, 200.0, 1080.0), 20.0 + EDGE);
+        assert_eq!(card_top(1060.0, 200.0, 1080.0), 1060.0 - EDGE - 200.0, "above a bottom bar");
+        assert_eq!(card_top(600.0, 2000.0, 1080.0), EDGE, "a long list scrolls inside the screen");
+    }
 
     #[test]
     fn default_menu_keeps_every_shortcut() {
