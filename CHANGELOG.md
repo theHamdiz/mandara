@@ -103,6 +103,8 @@ updates that ask for your password only when they must.
   no longer leave parts of themselves on the graphics card after they are
   gone, and text and pictures that were still loading when you closed
   something no longer stay in memory.
+- **A long search stays in view.** When what you type is wider than the search
+  bar, the part around the cursor shows, in every language.
 - **Lines break where they should.** Long text follows the rules of its
   language, and a shortened one never ends in the middle of an emoji or an
   accented letter.

@@ -434,10 +434,10 @@ fn from_installed(companion: &Companion, d: &CompanionDownload, sums: &str, path
     if !same && patch.is_none() {
         return Err(t("no patch from your version is published").to_string());
     }
-    // It was a regular file just now ([`super::sha256_file`]); what is read
-    // is checked again below, whatever happened to it since.
+    // What is read is checked again below, whatever happened to the file
+    // since it was hashed.
     let mut installed = Vec::new();
-    std::fs::File::open(path).and_then(|f| f.take(MAX_BINARY_BYTES).read_to_end(&mut installed)).map_err(|e| e.to_string())?;
+    super::open_regular(path).and_then(|f| f.take(MAX_BINARY_BYTES).read_to_end(&mut installed)).map_err(|e| e.to_string())?;
     let Some(patch) = patch.filter(|_| !same) else {
         return if mandara_delta::sha256_hex(&installed).eq_ignore_ascii_case(&d.binary_sha256) { Ok(installed) } else { Err(tf("another install changed {path} meanwhile", &[("path", &path.display())])) };
     };

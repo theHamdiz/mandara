@@ -288,6 +288,8 @@ jobs:
                   if [ "$name" = mandara ]; then args+=(--previous "$RUNNER_TEMP/previous/$file"); fi
                   break
                 fi
+                # Half a file would be taken for the archive.
+                rm -f "$RUNNER_TEMP/previous/$file"
               done
             done
           done
@@ -422,6 +424,8 @@ jobs:
                   if [ "$name" = mandara ]; then args+=(--previous "$RUNNER_TEMP/previous/$file"); fi
                   break
                 fi
+                # Half a file would be taken for the archive.
+                rm -f "$RUNNER_TEMP/previous/$file"
               done
             done
           done
@@ -578,6 +582,8 @@ jobs:
                   if [ "$name" = mandara ]; then args+=(--previous "$RUNNER_TEMP/previous/$file"); fi
                   break
                 fi
+                # Half a file would be taken for the archive.
+                rm -f "$RUNNER_TEMP/previous/$file"
               done
             done
           done

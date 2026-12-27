@@ -651,18 +651,24 @@ fn offered_for(info: &UpdateInfo, exe: &Path) -> Result<(), String> {
     }
 }
 
+/// The regular file at `path`, opened without waiting on it: anything else
+/// there (a FIFO would never answer) is an error, and is never read.
+fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tf("{path} isn't a regular file", &[("path", &path.display())])));
+    }
+    Ok(file)
+}
+
 /// The SHA-256 of the regular file at `path`, read in pieces (never whole
-/// in memory). Opened without waiting on it: anything else there (a FIFO
-/// would never answer) is an error, and is never read.
+/// in memory; see [`open_regular`]).
 fn sha256_file(path: &Path) -> std::io::Result<String> {
     use sha2::Digest as _;
     use std::fmt::Write as _;
     use std::io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tf("{path} isn't a regular file", &[("path", &path.display())])));
-    }
+    let mut file = open_regular(path)?;
     let mut hasher = sha2::Sha256::new();
     let mut buf = [0; 64 << 10];
     loop {

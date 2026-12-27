@@ -627,6 +627,7 @@ impl StudioView {
                                 let cfg = config(cx).read(cx).snapshot();
                                 match profiles::apply(&cfg, &profile) {
                                     Ok(next) => {
+                                        profiles::note_applied(&profile.name);
                                         update_config(cx, move |c| *c = next);
                                         st(cx).note = Some((
                                             tf(

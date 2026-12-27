@@ -55,16 +55,24 @@ fn profile_names() -> Vec<String> {
     })
 }
 
-/// The profile applied last since the shell started: the chip's label.
-#[derive(Default)]
-struct Applied(String);
-impl gpui::Global for Applied {}
+/// The profile applied last, wherever it was applied: the chip's label. Read
+/// again only when the settings have changed, not for each frame.
+fn applied(cx: &App) -> Option<String> {
+    thread_local! {
+        static LAST: std::cell::RefCell<(std::sync::Weak<mandara_config::ShellConfig>, Option<String>)> = const { std::cell::RefCell::new((std::sync::Weak::new(), None)) };
+    }
+    let now = std::sync::Arc::downgrade(&crate::state::config(cx).read(cx).snapshot());
+    LAST.with(|last| {
+        let mut last = last.borrow_mut();
+        if !last.0.ptr_eq(&now) {
+            *last = (now, mandara_config::profiles::applied());
+        }
+        last.1.clone()
+    })
+}
 
 fn view(p: &MandaraPalette, _window: &mut Window, cx: &mut App) -> AnyElement {
-    let label = match cx.try_global::<Applied>() {
-        Some(Applied(name)) => name.clone(),
-        None => t("Presets").to_string(),
-    };
+    let label = applied(cx).unwrap_or_else(|| t("Presets").to_string());
     div()
         .id("profiles-bar")
         .flex()
@@ -105,7 +113,7 @@ pub(crate) fn apply(name: &str, cx: &mut App) {
     };
     let cfg = crate::state::config(cx).read(cx).snapshot();
     if let Ok(next) = mandara_config::profiles::apply(&cfg, &profile) {
-        cx.set_global(Applied(name.to_string()));
+        mandara_config::profiles::note_applied(&profile.name);
         crate::state::update_config(cx, |c| *c = next);
     }
 }

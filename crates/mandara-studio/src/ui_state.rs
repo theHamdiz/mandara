@@ -48,6 +48,15 @@ impl UiState {
     /// behavior.
     pub(crate) fn fold_state(&self, key: &str) -> Option<bool> {
         self.sections.get(key).copied().or_else(|| {
+            // Two groups of the Themes page have new names.
+            let renamed = match key {
+                "Themes/Light & dark" => Some("Themes/Mode"),
+                "Themes/Colors" => Some("Themes/Tuning"),
+                _ => None,
+            };
+            if let Some(former) = renamed {
+                return self.sections.get(former).copied();
+            }
             let (tab, group) = key.strip_prefix("Bars/")?.split_once('/')?;
             let (former_tab, former_page) = crate::registry::bars::BarsTab::parse(tab)?.former_keys(group);
             former_tab.and_then(|k| self.sections.get(&k).copied()).or_else(|| self.sections.get(&former_page).copied())
@@ -240,6 +249,18 @@ mod tests {
         assert!(back.looks_compact && !back.themes_compact);
         assert!(!std::fs::read_to_string(&file).unwrap().contains("looks_previews"), "the old key is gone once saved");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renamed_theme_groups_stay_as_they_were_left() {
+        let mut state = UiState::default();
+        state.sections.insert("Themes/Mode".into(), false);
+        state.sections.insert("Themes/Tuning".into(), true);
+        assert_eq!(state.fold_state("Themes/Light & dark"), Some(false));
+        assert_eq!(state.fold_state("Themes/Colors"), Some(true));
+        assert_eq!(state.fold_state("Themes/Style"), None);
+        state.sections.insert("Themes/Colors".into(), false);
+        assert_eq!(state.fold_state("Themes/Colors"), Some(false), "the new name wins");
     }
 
     #[test]

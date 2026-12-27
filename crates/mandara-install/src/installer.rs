@@ -1070,7 +1070,11 @@ impl<'a> Installer<'a> {
         let manifest = mandara_delta::Manifest::parse(&json).ok()?;
         let prefix = format!("{}-{version}-", files::BINARY);
         let entry = platform::release_candidates(version, &self.facts.arch, self.facts.libc, self.facts.x86_64_v3).iter().find_map(|stem| manifest.companion(c.id, stem.strip_prefix(&prefix)?))?;
-        let bin = std::fs::read(path).ok()?;
+        // Looked at again through the open file: it may not be the one from
+        // before the download.
+        let file = files::open_regular(&path).ok()?;
+        let mut bin = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, release::MAX_BINARY_BYTES), &mut bin).ok()?;
         (manifest.version == version && mandara_delta::sha256_hex(&bin).eq_ignore_ascii_case(&entry.binary.sha256)).then_some(bin)
     }
 

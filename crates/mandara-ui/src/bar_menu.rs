@@ -12,7 +12,7 @@ use gpui::{
 };
 use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId};
 use mandara_core::{SurfaceRole, ToGpui};
-use mandara_i18n::{t, tr};
+use mandara_i18n::t;
 use mandara_theme::MandaraPalette;
 
 use crate::bidi::Bidi as _;
@@ -432,7 +432,9 @@ fn card(
                     ICON,
                     if on { p.primary } else { p.on_surface_variant },
                 ))
-                .child(div().text_size(px(LABEL)).child(tr(&label))),
+                // As it is: the menu's own labels are translated already, and a
+                // profile's name or a person's label is theirs.
+                .child(div().text_size(px(LABEL)).child(label)),
         );
     }
     list

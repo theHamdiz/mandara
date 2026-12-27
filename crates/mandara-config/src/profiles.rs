@@ -399,7 +399,40 @@ pub fn find(name: &str) -> Option<Profile> {
 }
 
 pub fn delete(name: &str) -> Result<()> {
-    delete_in(&profiles_dir(), name)
+    delete_in(&profiles_dir(), name)?;
+    let state = crate::paths::state_dir();
+    if applied_in(&state).is_some_and(|applied| applied.eq_ignore_ascii_case(name)) {
+        let _ = std::fs::remove_file(state.join(APPLIED_FILE));
+    }
+    Ok(())
+}
+
+/// Holds the name of the profile applied last. A file, because Studio, the
+/// bar and the command line each apply profiles and the bar names it.
+const APPLIED_FILE: &str = "applied-profile";
+
+/// Remembers that `name` was applied. Call it before changing the settings:
+/// the bar looks again when they change.
+pub fn note_applied(name: &str) {
+    if let Err(error) = note_applied_in(&crate::paths::state_dir(), name) {
+        tracing::debug!("the applied profile's name isn't kept: {error}");
+    }
+}
+
+/// The profile applied last.
+pub fn applied() -> Option<String> {
+    applied_in(&crate::paths::state_dir())
+}
+
+fn note_applied_in(dir: &Path, name: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(APPLIED_FILE), name)
+}
+
+fn applied_in(dir: &Path) -> Option<String> {
+    let name = std::fs::read_to_string(dir.join(APPLIED_FILE)).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Studio → Maintenance's backup folder, `~/.local/share/mandara/backups`.
@@ -855,6 +888,17 @@ fn contains_redacted(t: &Table) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_applied_profile_is_remembered_as_it_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        assert_eq!(applied_in(&state), None);
+        note_applied_in(&state, "Panel borders").unwrap();
+        assert_eq!(applied_in(&state).as_deref(), Some("Panel borders"));
+        note_applied_in(&state, "ليل").unwrap();
+        assert_eq!(applied_in(&state).as_deref(), Some("ليل"));
+    }
 
     fn tweaked() -> ShellConfig {
         let mut c = ShellConfig::default();

@@ -25,7 +25,8 @@ candle-transformers = { version = "0.11.1", default-features = false }
 memmap2 = "0.9.12"
 half = "2.7.1"
 llguidance = { version = "1.9.1", default-features = false, features = ["lark"] }
-toktrie_hf_tokenizers = "1.9.1"
+# From 1.11 on it takes the `tokenizers` below.
+toktrie_hf_tokenizers = "1.11.0"
 # Match the grammar adapter's tokenizer; no native regex or HTTP backend.
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 # The embedding model (ONNX), shared with the shell's OCR and depth models.
