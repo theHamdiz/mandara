@@ -215,6 +215,9 @@ approx = "0.5"
 # Patches that upstream GPUI's workspace relies on (git deps don't inherit them).
 [patch.crates-io]
 xkbcommon = { path = "vendor/xkbcommon" }
+# zbus 5, which GPUI's libraries need, with the fix of RUSTSEC-2026-0724 that
+# upstream only released for 6: vendor/zbus/MANDARA-PATCHES.md.
+zbus = { path = "vendor/zbus" }
 async-task = { git = "https://github.com/zed-industries/async-task.git", rev = "015845a19fc31752c02367567d3b8900a406f9da" }
 calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
 khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
