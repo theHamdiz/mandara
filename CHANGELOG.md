@@ -24,9 +24,20 @@ Mandara asks GitHub far less often.
   skwir now shows its own icon everywhere Studio mentions it.
 Lighter updates that ask for your password only when they must, a tidier
 Fine-tune section, and a website film you can move through.
+A lifelike sky in the weather card, blur behind the bar and Studio, text you
+can read at any opacity, faster drawing that gives its memory back, and lighter
+updates that ask for your password only when they must.
 
 ### New
 
+- **A sky that looks like the weather.** The weather card now shows real-looking
+  clouds that drift at two depths, sunbeams, a cratered moon, rain and snow
+  near and far, fog and branching lightning. The current hour stands out, and a
+  dot marks today's temperature between the day's low and high.
+- **Blur behind the bar, its panels and Studio.** What shows through can be
+  blurred where the compositor offers it, such as Niri 26.04 or KDE Plasma 6.7.
+  Studio → Bars and Studio → Themes have the switches, off by default. Studio's
+  sidebar has a blur and an opacity of its own.
 - **Take the border off panels.** Studio → Themes → Fine-tune → Style →
   **Panel borders** now removes the outline and the margin inside it, so
   album art and backgrounds reach the panel's edge.
@@ -36,6 +47,18 @@ Fine-tune section, and a website film you can move through.
 
 ### Improved
 
+- **Text stays readable however see-through you make things.** Turn down the
+  opacity of the bar, a panel or Studio, and text and icons get stronger to
+  match, in light and dark, over any wallpaper.
+- **Studio's title bar belongs to its window.** In every Look it now runs from
+  edge to edge, follows the window's corners and meets the sidebar cleanly.
+- **Less work for your computer.** The drawing library underneath got faster
+  and leaner. In our tests Studio needs less than half the processor work it
+  did, opening panels about a quarter less, and the weather card half, with
+  the same or less work for the graphics card.
+- **Less memory in use.** After opening a few panels, Mandara holds about
+  20 MB less graphics memory than before, and the weather card takes almost none
+  of its own.
 - **Updates download less.** The AI agent, the wallpaper generator and the
   boot theme helper now arrive as small patches, and one that didn't change
   isn't downloaded at all. Full downloads are about a quarter smaller.
@@ -76,9 +99,13 @@ Fine-tune section, and a website film you can move through.
 
 ### Fixed
 
-- **Pictures give their graphics memory back.** Animated pictures, album art
-  and wallpapers no longer leave parts of themselves on the graphics card
-  after they are gone.
+- **Memory leaks are closed.** Animated pictures, album art and wallpapers
+  no longer leave parts of themselves on the graphics card after they are
+  gone, and text and pictures that were still loading when you closed
+  something no longer stay in memory.
+- **Lines break where they should.** Long text follows the rules of its
+  language, and a shortened one never ends in the middle of an emoji or an
+  accented letter.
 - **Tooltips stay with what they describe.** Scrolling no longer brings up the
   tooltip of something that has moved away from the pointer.
 - **Color fonts show in color.** Emoji and symbol fonts other than Noto Color
