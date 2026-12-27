@@ -911,7 +911,12 @@ impl GreeterPage {
             self.slider(p, "pw-w", tl("Width"), pw.width, 180.0, 560.0, 1.0, " px", |c, v| c.password.width = v, cx),
             self.slider(p, "pw-h", tl("Height"), pw.height, 30.0, 72.0, 1.0, " px", |c, v| c.password.height = v, cx),
             self.slider(p, "pw-text", tl("Text size"), pw.text_size, 10.0, 24.0, 0.5, " px", |c, v| c.password.text_size = v, cx),
-            self.text(p, "pw-ph", tl("Placeholder"), pw.placeholder.clone(), tl("Enter password"), |c, v| c.password.placeholder = v, cx),
+            self.toggle(p, "pw-ph-on", tl("Show the placeholder"), pw.show_placeholder, |c, v| c.password.show_placeholder = v, cx),
+        ]);
+        if pw.show_placeholder {
+            password.push(self.text(p, "pw-ph", tl("Placeholder"), pw.placeholder.clone(), tl("Enter password"), |c, v| c.password.placeholder = v, cx));
+        }
+        password.extend([
             self.toggle(p, "pw-caps", tl("Caps Lock hint"), pw.caps_hint, |c, v| c.password.caps_hint = v, cx),
             self.toggle(p, "pw-reveal", tl("Show / hide button"), pw.reveal_toggle, |c, v| c.password.reveal_toggle = v, cx),
             self.toggle(p, "pw-ripple", tl("Keystroke ripples"), pw.keystroke_ripple, |c, v| c.password.keystroke_ripple = v, cx),

@@ -22,6 +22,21 @@ sooner.
 - **Hadith, Qur'an and Jannah rest when you close them**, and are ready again
   when you open them. Today's hadith shows without loading whole books.
 - **The lock screen uses less memory.**
+- **The login screen's password field can stay blank.** Turn off Show the
+  placeholder in Studio → Login & Lock Screens → Login, or set
+  `show_placeholder = false`. A question from the login itself, such as a
+  verification code, always shows.
+
+### Fixed
+
+- **The hint in an empty password field holds still.** On the login screen it
+  hopped sideways each time the text cursor blinked. The administrator,
+  keyring and KeePassXC prompts did the same by a hair. Thanks to
+  @bit-armando for the report.
+- **The login screen's password field is tidier.** In Arabic, Persian and Urdu
+  the hint no longer touches the edge and the buttons sit on the left. In
+  Ghostline the Enter key stays inside the field while you type, and in
+  Meridian the text cursor stands on the line.
 
 ## 0.66.2 — 2026-12-27
 

@@ -402,13 +402,12 @@ impl GreeterView {
                 this.activity();
                 cx.notify();
             }));
+        // The caret stands on the line, like the name's.
+        let on_line = -(descent + RUN_LIFT * k);
+        let after = |el: gpui::Div, gap: f32| if f.rtl { el.mr(px(gap * k)) } else { el.ml(px(gap * k)) };
         if n == 0 && !busy {
-            let placeholder = match &self.prompt {
-                Some((_, msg)) if !msg.is_empty() => msg.trim_end_matches(':').to_string(),
-                _ if !cfg.password.placeholder.trim().is_empty() => cfg.password.placeholder.clone(),
-                _ => super::tl("Enter password"),
-            };
-            run = run.when(pw_focused, |el| el.child(div().mb(px(-RUN_LIFT * k)).child(caret(caret_on)))).child(div().ml(px(8.0 * k)).text_size(px(text_px)).line_height(px(text_px)).text_color(tone(cfg, SOFT_TONE)).child(placeholder));
+            let placeholder = self.password_hint();
+            run = run.when(pw_focused, |el| el.child(div().mb(px(on_line)).child(caret(caret_on)))).child(after(div(), 8.0).text_size(px(text_px)).line_height(px(text_px)).text_color(tone(cfg, SOFT_TONE)).child(placeholder));
         } else {
             let dot = (text_px * RUN_DOT).round();
             let slot = RUN_SLOT * k;
@@ -436,7 +435,7 @@ impl GreeterView {
             if busy {
                 run = run.child(pulse(k, self.started.elapsed().as_secs_f32(), ink, f.still));
             } else if pw_focused {
-                run = run.child(div().ml(px(4.0 * k)).mb(px(-RUN_LIFT * k)).child(caret(caret_on)));
+                run = run.child(after(div(), 4.0).mb(px(on_line)).child(caret(caret_on)));
             }
         }
         row.child(run).into_any_element()

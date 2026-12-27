@@ -657,15 +657,16 @@ impl Render for PolkitDialog {
             .child(icon("lock", m::PILL_GLYPH, p.on_surface_variant))
             .child({
                 let empty = self.input.is_empty();
-                let caret = || div().w(px(m::CARET_W)).h(px(m::CARET_H)).bg(p.primary.hsla());
+                // It keeps its place while it blinks, so the text holds still.
+                let caret = || div().flex_none().w(px(m::CARET_W)).h(px(m::CARET_H)).bg(p.primary.hsla()).when(!caret_on, |d| d.opacity(0.0));
                 div()
                     .flex_1()
                     .typed_row(if echo { &self.input } else { "" })
                     .items_center()
                     .min_w_0()
-                    .when(caret_on && empty, |d| d.child(caret()))
+                    .when(empty, |d| d.child(caret()))
                     .child(content)
-                    .when(caret_on && echo && !empty, |d| d.child(caret()))
+                    .when(echo && !empty, |d| d.child(caret()))
             });
 
         let note = self.note.clone().map(|(text, error)| {

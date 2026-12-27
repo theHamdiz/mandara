@@ -665,12 +665,14 @@ impl GreeterView {
         let keycap = is_pw && pc.submit == SubmitButton::Inside && !busy;
         let trail_w = if busy { h * 0.62 } else { f32::from(u8::from(reveal)) * h * 0.62 + f32::from(u8::from(keycap)) * (KEYCAP_W + 4.0) * k };
         let prompt_w = h * PROMPT_SHARE;
-        let room = (w - (FIELD_PAD_START + FIELD_PAD_END) * k - prompt_w - 2.0 * FIELD_GAP * k - trail_w).max(0.0);
+        // Gaps: after the prompt, and on both sides of the space before the keys.
+        let room = (w - 2.0 * hair - (FIELD_PAD_START + FIELD_PAD_END) * k - prompt_w - 3.0 * FIELD_GAP * k - trail_w).max(0.0);
         let block = |el: gpui::Div| el.flex_none().w(px(snap(h * CELL_SHARE, s))).h(px(snap(h * CARET_SHARE, s))).bg(accent.hsla());
         let content: AnyElement = if secret && !empty && !(self.reveal && is_pw) {
             self.cells(f, k, h, room, text.chars().count(), caret_on)
         } else {
-            let caret = caret_on.then(|| block(div()));
+            // It keeps its cell while it blinks, so the text holds still.
+            let caret = (focused && !busy && !self.is_preview()).then(|| block(div()).when(!caret_on, |el| el.opacity(0.0)));
             let line = div().flex_1().min_w_0().h(px(h)).flex().items_center().gap(px(4.0 * k)).overflow_hidden().font_family(field_font).text_size(px(pc.text_size * k)).when(f.rtl, |el| el.flex_row_reverse());
             if empty {
                 line.children(caret).child(div().truncate().text_color(white.opacity(LABEL_ALPHA)).child(placeholder)).into_any_element()
