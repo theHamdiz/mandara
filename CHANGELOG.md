@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+A tidier website, with a film you can move through.
+
 ### Improved
 
 - **The website reads better on wide screens.** The links at the top of
