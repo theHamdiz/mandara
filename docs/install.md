@@ -269,7 +269,8 @@ player for the music files on your computer. On a home-folder install for
 Playhead's latest release (never a pre-release), checks it against the
 release's `SHA256SUMS` and puts it in `~/.local/share/mandara/apps/playhead`,
 with its desktop entry and icon in `~/.local/share`. A release without
-`SHA256SUMS` is never installed. *Music*, *Music player* and *Songs* find it
+`SHA256SUMS` is never installed, and up to 1.0.6 Playhead published none, so it
+comes with the first release that has one. *Music*, *Music player* and *Songs* find it
 in the launcher.
 
 After that it updates with Mandara, like the Files app: Studio → About shows

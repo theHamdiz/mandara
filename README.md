@@ -246,8 +246,9 @@ file chooser and `skwir` on your PATH, and Studio → About keeps it up to
 date with Mandara, downloading only what changed. Skip it with `--no-skwir`, or switch it
 off later. [Files app](docs/install.md#files-app-skwir).
 
-[Playhead](https://github.com/edinabazi/playhead) comes along the same way as
-your Music app, a player for the music on your computer. Skip it with
+[Playhead](https://github.com/edinabazi/playhead), a player for the music on your
+computer, comes along the same way as your Music app, from its first release
+with published checksums. Skip it with
 `--no-playhead`, or switch it off later.
 [Music app](docs/install.md#music-app-playhead).
 

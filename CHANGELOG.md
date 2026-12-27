@@ -6,18 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Your music gets an app of its own, and the website is tidier, with a film you
-can move through.
+Mandara's own apps get a home in Studio, with a Music app on its way, and
+Mandara asks GitHub far less often.
 
 ### New
 
-- **A Music app comes along: Playhead.** On a home-folder install, Mandara
-  now sets up [Playhead](https://github.com/edinabazi/playhead), a player for
-  the music files on your computer, checks each release against its published
-  checksums and updates it from Studio → About, next to the Files app. Search
-  for “Music”, “Music player” or “Songs” to open it. Leave it out with
-  `--no-playhead`, or switch it off in Studio → About; a Playhead you
-  installed yourself is left alone.
+- **Ready for a Music app: Playhead.** Mandara can now set up and update
+  [Playhead](https://github.com/edinabazi/playhead), a player for the music
+  files on your computer, next to the Files app on a home-folder install. It
+  only installs releases that come with checksums, and Playhead's don't yet, so
+  it arrives with the first one that does. Then “Music”, “Music player” or
+  “Songs” opens it. Leave it out with `--no-playhead`, or switch it off in
+  Studio → About; a Playhead you installed yourself is left alone.
 - **Mandara's apps have their own tab.** Studio → Applications → Mandara apps
   lists skwir and Playhead, and lets you open, install, update or remove them.
   Newer versions are looked up only when you press **Check for updates**, and
