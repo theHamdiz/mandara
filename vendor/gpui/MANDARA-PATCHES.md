@@ -780,8 +780,45 @@ Left out, with why:
   and `wgpu` 31 (Mandara would carry two of each), the GL fallback
   (`gpui_wgpu` patch 18 does it), and what is only for macOS, Windows, the web
   or Zed itself.
-* **#53746** (blur through `ext-background-effect`): only for blurred windows,
-  and Mandara opens none.
+* **#53746** (blur through `ext-background-effect`): it blurs a whole window or
+  nothing. Patch 33 blurs a region, so that a bar's pills, a panel and Studio's
+  sidebar can each have it or not.
+
+## 33. Blur behind part of a window (`window.rs`, `platform.rs`)
+
+`Window::set_blur_region(Option<&[Bounds<Pixels>]>)` names the rectangles the
+compositor should blur what is behind; `Window::supports_background_blur` says
+whether it can. Rounded and cut shapes are given as strips. The platform does
+the work (`gpui_linux` patch 12); others ignore the call. `mandara-core`'s
+`BlurRegistry` collects the shapes a frame paints and calls it only when they
+changed.
+
+## 34. Text readable on a see-through surface (`text_guard.rs`, `window.rs`, `view.rs`, `text_system/line.rs`)
+
+A surface's opacity decides how much of what is behind it mixes with its fill,
+and text chosen for the solid fill can vanish. `TextGuard::new(fill, behind)`
+holds a surface's fill (its alpha is the opacity) and what can be behind it
+(the worst case unless it is known); a solid fill gives none.
+`Window::with_text_guard(guard, f)` applies it to the glyphs and icons painted
+inside `f`:
+
+* a color meant for the fill is moved toward white or black until it has the
+  contrast it has on the solid fill, at most 4.5:1 for text and 3:1 for icons;
+* where the fill lets too much through, the text also gets a soft edge in the
+  fill's color, four faint copies three quarters of a pixel out, painted on a
+  layer under the line so that it never covers a neighbour;
+* a color on the other side of the fill (the label of an accent button) and
+  emoji are left alone.
+
+The last few colors are remembered, so a line costs one lookup. Without a guard
+the only cost is one check per line and icon. `ViewElementCacheKey` holds the
+guard: a cached view is painted again when the opacity changes. Tests:
+`text_guard::tests` (five).
+
+## 35. Fading one picture (`window.rs`)
+
+`Window::with_element_opacity` is public, so an element that paints several
+pictures (the weather's sky) can fade each.
 
 ## Packaging changes
 

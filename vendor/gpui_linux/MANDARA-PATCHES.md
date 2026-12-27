@@ -229,6 +229,17 @@ See patch 32 of `vendor/gpui`:
 * **#66774**: a frame is timed from when its callback arrives; the protocol
   doesn't say which clock the compositor's own time is from.
 
+## 12. Blur behind an app's own shapes (`wayland/client.rs`, `wayland/window.rs`)
+
+The platform side of `gpui` patch 33. `ext_background_effect_manager_v1` is
+bound when offered; blur counts as available while its `capabilities` event
+says so (a compositor may take it back). The rectangles go into one `wl_region`
+in surface coordinates, set as the effect's blur region and applied with the
+frame's commit. Without that protocol the same region goes to
+`org_kde_kwin_blur`. An empty region removes the effect. Upstream's own blur
+(a window whose background is `Blurred`) still covers the whole surface, unless
+the app has named its shapes.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

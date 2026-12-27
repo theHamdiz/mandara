@@ -156,7 +156,7 @@ and tick off tasks where they sit.
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/audio-light.png"/><img src="docs/screenshots/audio.png" alt="Sound panel with per-app volume" width="100%"/></picture><br/><sub><b>Sound</b>: a volume slider that is its own visualizer, microphones and every app’s volume.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/weather-light.png"/><img src="docs/screenshots/weather.png" alt="Weather" width="100%"/></picture><br/><sub><b>Weather</b>: an animated sky, hourly and five-day forecasts.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/weather-light.png"/><img src="docs/screenshots/weather.png" alt="Weather" width="100%"/></picture><br/><sub><b>Weather</b>: a lifelike sky, hourly and five-day forecasts.</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/notifications-light.png"/><img src="docs/screenshots/notifications.png" alt="The notification center: notifications grouped by app (Mail, Corniche Radio, Calendar), do not disturb and clear" width="100%"/></picture><br/><sub><b>Notifications</b>: grouped by app, with do not disturb.</sub></td>
 </tr>
 </table>

@@ -340,6 +340,10 @@ and it needs one that offers blur to apps through `ext-background-effect-v1`
 (such as niri 26.04 or KDE Plasma 6.7) or KDE's older blur protocol. On other
 compositors Studio locks these switches and says why.
 
+Text follows the opacity by itself, in light and dark: the more shows through
+a bar, a panel or either part of Studio, the stronger its text and icons get,
+so they stay readable over any wallpaper or window. There is nothing to set.
+
 ## What's configurable
 
 Grouped by Studio page. Keys are config paths (`table.key`).
