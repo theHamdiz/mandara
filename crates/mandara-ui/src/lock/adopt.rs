@@ -28,24 +28,35 @@ fn is_locker_cmdline(raw: &[u8]) -> bool {
     args.next() == Some(b"lock") && !args.any(|arg| arg == b"--demo")
 }
 
-/// Whether process `pid` is a real locker. An error, such as running out of
-/// file descriptors, says nothing either way: only a missing process or
-/// another command line is a no.
+/// Whether process `pid` is a real locker. A missing process, one this user
+/// may not look at (another user's, behind `hidepid`), and another command
+/// line are a no. Any other error, such as running out of file descriptors,
+/// says nothing either way.
 fn locker_identity(pid: u32) -> std::io::Result<bool> {
     match std::fs::read(format!("/proc/{pid}/cmdline")) {
         Ok(raw) => Ok(is_locker_cmdline(&raw)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound || err.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) => Ok(false),
+        Err(err) if rules_out_a_locker(&err) => Ok(false),
         Err(err) => Err(err),
     }
+}
+
+/// Whether failing to read a process's command line with `err` says it is
+/// no locker of this user's: it is gone, or may not be looked at.
+fn rules_out_a_locker(err: &std::io::Error) -> bool {
+    matches!(err.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied)
+        || [rustix::io::Errno::SRCH, rustix::io::Errno::PERM].iter().any(|errno| err.raw_os_error() == Some(errno.raw_os_error()))
 }
 
 fn is_locker_process(pid: u32) -> bool {
     locker_identity(pid).unwrap_or(false)
 }
 
-/// Whether process `pid` is a running real locker.
+/// Whether process `pid`, named in a claim, is a running real locker. One
+/// that can't be looked at right now (out of file descriptors, say) counts:
+/// a claim that wrongly stands only makes a lock wait for an unlock, one
+/// wrongly gone loses the lock.
 pub fn is_running_locker(pid: u32) -> bool {
-    is_locker_process(pid)
+    !matches!(locker_identity(pid), Ok(false))
 }
 
 /// The running real locker the marker names, if any.
@@ -244,5 +255,18 @@ mod tests {
         assert!(matches!(locker_identity(other.id()), Ok(false)));
         let _ = other.kill();
         let _ = other.wait();
+    }
+
+    /// Another user's process, behind `hidepid`, is never this user's
+    /// locker; running out of file descriptors says nothing.
+    #[test]
+    fn only_a_process_out_of_reach_is_ruled_out() {
+        let error = |errno: rustix::io::Errno| std::io::Error::from_raw_os_error(errno.raw_os_error());
+        for errno in [rustix::io::Errno::NOENT, rustix::io::Errno::SRCH, rustix::io::Errno::ACCESS, rustix::io::Errno::PERM] {
+            assert!(rules_out_a_locker(&error(errno)), "{errno:?}");
+        }
+        for errno in [rustix::io::Errno::MFILE, rustix::io::Errno::NFILE, rustix::io::Errno::NOMEM, rustix::io::Errno::INTR] {
+            assert!(!rules_out_a_locker(&error(errno)), "{errno:?}");
+        }
     }
 }
