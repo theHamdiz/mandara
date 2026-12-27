@@ -12615,3 +12615,4 @@
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} 已从 {repository} 安装。要安装 {other} 的版本，请先卸载它。"
+"The shell couldn't re-read its settings. Try again." = "Shell 无法重新读取其设置。请重试。"

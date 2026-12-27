@@ -12650,3 +12650,4 @@
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} уже установлен из {repository}. Сначала удалите его, чтобы установить вариант из {other}."
+"The shell couldn't re-read its settings. Try again." = "Оболочке не удалось перечитать настройки. Повторите попытку."
