@@ -230,6 +230,19 @@ pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
     page.into_any_element()
 }
 
+/// The scroller of a tab's settings.
+const LIST: &str = "greeter-controls";
+
+/// After Tab: scrolls the settings list so the control it reached shows
+/// (`target`, which its parents clip to `clip`); how far the list moved.
+pub(super) fn reveal(target: Bounds<Pixels>, clip: Bounds<Pixels>, cx: &mut gpui::App) -> Option<Pixels> {
+    let page = cx.try_global::<PageHandle>()?.0.clone();
+    let moved = super::nav::reveal_in(&mandara_ui::scrollbar::keyed(LIST).0, target, clip)?;
+    // The list is a cached view.
+    page.update(cx, |_, cx| cx.notify());
+    Some(moved)
+}
+
 /// The live preview is 16:9 like a screen…
 const PREVIEW_ASPECT_W: f32 = 16.0;
 const PREVIEW_ASPECT_H: f32 = 9.0;
@@ -464,8 +477,7 @@ impl GreeterPage {
 
     fn toggle(&self, p: &MandaraPalette, id: &'static str, label: String, on: bool, set: fn(&mut GreeterConfig, bool), cx: &mut Context<Self>) -> AnyElement {
         let knob = div().size(px(DIM_18_PX)).rounded_full().bg(if on { p.on_primary.hsla() } else { p.on_surface_variant.hsla() });
-        let switch = div()
-            .id(id)
+        let track = div()
             .w(px(DIM_40_PX))
             .h(px(DIM_24_PX))
             .p(px(SPACE_3_PX))
@@ -473,9 +485,9 @@ impl GreeterPage {
             .row()
             .when(on, |el| el.justify_end())
             .bg(if on { p.primary.hsla() } else { p.surface_container_high.hsla() })
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.edit(cx, |c| set(c, !on))))
             .child(knob);
+        let switch = super::keyboard::switch_role(div().id(id).flex_none().rounded_full().cursor_pointer(), label.clone(), on);
+        let switch = super::keyboard::key_row(switch, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.edit(cx, |c| set(c, !on)))).child(track);
         Self::row(p, label, switch.into_any_element())
     }
 
@@ -1383,8 +1395,8 @@ impl GreeterPage {
             .gap(px(SPACE_12_PX))
             .child(tabs)
             .child({
-                let (scroll, bar) = mandara_ui::scrollbar::keyed("greeter-controls");
-                let controls = div().id("greeter-controls").flex_1().min_h(px(0.0)).overflow_y_scroll().track_scroll(&scroll).child(div().row().flex_col().gap(px(SPACE_16_PX)).pb(px(SPACE_24_PX)).children(body));
+                let (scroll, bar) = mandara_ui::scrollbar::keyed(LIST);
+                let controls = div().id(LIST).flex_1().min_h(px(0.0)).overflow_y_scroll().track_scroll(&scroll).child(div().row().flex_col().gap(px(SPACE_16_PX)).pb(px(SPACE_24_PX)).children(body));
                 mandara_ui::scrollbar::with_scrollbar(controls, &scroll, &bar, &p).flex_1().min_h(px(0.0)).flex().flex_col()
             })
             .into_any_element()

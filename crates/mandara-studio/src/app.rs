@@ -2884,7 +2884,7 @@ impl Render for StudioView {
         if window.focused(cx).is_none() {
             self.root_focus.focus(window, cx);
         }
-        self.reveal_focused(window);
+        self.reveal_focused(window, cx);
         let p = mandara_core::frame_palette(window, cx);
         let cfg = config(cx).read(cx).snapshot();
         // The layout designer edits the selected bar through the registry's

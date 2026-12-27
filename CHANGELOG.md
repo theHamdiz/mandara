@@ -12,9 +12,11 @@ can stay blank if you like.
 ### Improved
 
 - **The login screen's password field can stay blank.** Turn off Show the
-  placeholder in Studio → Login & Lock Screens → Login, or set
+  placeholder in Studio → Login & Lock Screens → Login → Sign-in, or set
   `show_placeholder = false`. A question from the login itself, such as a
   verification code, always shows.
+- **The login screen's switches in Studio work from the keyboard.** Tab moves
+  between them and scrolls to the next one, and Space flips it.
 
 ### Fixed
 
