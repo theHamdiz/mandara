@@ -54,6 +54,8 @@ Every release comes with notes in plain words (`CHANGELOG.md`, compiled into
 the binary). Studio → About → What's new shows the same.
 
 ```bash
+mandara icons                       # Mandara's icon set, Colloid: whether it is installed
+mandara icons install               # install it where it is missing (your choice of icons stays)
 mandara changelog                   # this version's notes
 mandara changelog 0.1.1             # one release
 mandara changelog --since 0.1.0     # everything newer than 0.1.0, up to this version

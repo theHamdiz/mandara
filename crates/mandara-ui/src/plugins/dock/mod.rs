@@ -2118,9 +2118,18 @@ pub fn themed_at(names: &[&str], glyph: &'static str, size_px: f32, decode_px: f
     }
 }
 
-/// The Trash: the theme's empty / full trash icon, else the glyph.
+/// The Trash: the theme's empty / full trash icon (outlined on a light
+/// dock), else the glyph.
 fn trash_tile(full: bool, size_px: f32, palette: &MandaraPalette) -> gpui::AnyElement {
     let names: &[&str] = if full { &["user-trash-full", "trash-full"] } else { &["user-trash", "trash-empty"] };
+    // Many sets draw a white can: outlined, it stays visible on a light dock.
+    if !palette.is_dark
+        && let Some(found) = names.iter().find_map(|n| crate::icon_theme::resolve(n, None, false)).filter(|r| !r.symbolic && crate::icon_raster::handles(&r.path))
+        && let Some(edged) = atlas::peek_or_queue(&found.path.into(), atlas::ATLAS_EDGE, atlas::Shape::Edged)
+    {
+        use gpui::{ObjectFit, StyledImage, img};
+        return div().size(px(size_px)).flex_none().child(img(crate::icon_raster::source(&edged, size_px)).size_full().object_fit(ObjectFit::Contain)).into_any_element();
+    }
     themed(names, "trash", size_px, palette, if full { palette.on_surface } else { palette.on_surface_variant })
 }
 
@@ -2134,7 +2143,7 @@ fn shaped_app_icon(app_id: &str, _shape: mandara_config::AppIconShape, size_px: 
         && let Some(path) = crate::plugins::workspaces::cached_raster_icon_path(app_id)
     {
         let edge = atlas::ATLAS_EDGE.min(crate::icon_raster::edge_for(decode_px.max(size_px), 2.0).max(64));
-        if let Some(cached) = atlas::peek_or_queue(&path, edge, true) {
+        if let Some(cached) = atlas::peek_or_queue(&path, edge, atlas::Shape::Squircle) {
             return div()
                 .size(px(size_px))
                 .flex_none()

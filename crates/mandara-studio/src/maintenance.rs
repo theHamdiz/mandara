@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mandara_config::compositor::{Target, include_installed, install_include};
 use mandara_config::{ShellConfig, paths};
 use mandara_i18n::{t, tf, tk};
+use mandara_services::icons::standard;
 use sha2::Digest as _;
 
 mod icons;
@@ -48,18 +49,22 @@ pub enum CheckId {
     CompositorConflicts,
     AppThemes,
     Fonts,
+    /// Mandara's own icon set is installed.
+    IconSet,
+    /// The icon theme in use is installed.
     Icons,
     PluginDirs,
 }
 
 impl CheckId {
-    pub const ALL: [CheckId; 8] = [
+    pub const ALL: [CheckId; 9] = [
         CheckId::Config,
         CheckId::CompositorInclude,
         CheckId::CompositorDropIn,
         CheckId::CompositorConflicts,
         CheckId::AppThemes,
         CheckId::Fonts,
+        CheckId::IconSet,
         CheckId::Icons,
         CheckId::PluginDirs,
     ];
@@ -73,6 +78,7 @@ impl CheckId {
             CheckId::CompositorConflicts => tk("Compositor conflicts"),
             CheckId::AppThemes => tk("App theme files"),
             CheckId::Fonts => tk("Mandara fonts"),
+            CheckId::IconSet => tk("Mandara icons"),
             CheckId::Icons => tk("Icon theme"),
             CheckId::PluginDirs => tk("Plugin folders"),
         }
@@ -87,6 +93,7 @@ impl CheckId {
             | CheckId::CompositorConflicts => "monitor",
             CheckId::AppThemes => "sun",
             CheckId::Fonts => "keyboard",
+            CheckId::IconSet => "package",
             CheckId::Icons => "grid",
             CheckId::PluginDirs => "grid",
         }
@@ -101,6 +108,7 @@ impl CheckId {
             CheckId::CompositorConflicts => tk("Retire"),
             CheckId::AppThemes => tk("Re-export"),
             CheckId::Fonts => tk("Download"),
+            CheckId::IconSet => tk("Install"),
             CheckId::Icons => tk("Themes"),
             CheckId::PluginDirs => tk("Create"),
         }
@@ -491,6 +499,7 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                 ))
             }
         }
+        CheckId::IconSet => icons::standard_check(standard::installed()),
         CheckId::Icons => icons::check(roots),
     }
 }
@@ -670,6 +679,10 @@ pub fn fix_in(
                 std::fs::create_dir_all(&d).map_err(|e| format!("{}: {e}", d.display()))?;
             }
             Ok((t("Plugin folders created").into(), Vec::new()))
+        }
+        CheckId::IconSet => {
+            standard::ensure(&|p| progress(p.done, p.total), stop)?;
+            Ok((tf("{model} installed", &[("model", &standard::name())]), Vec::new()))
         }
         CheckId::Icons => Err(icons::check(roots).detail().into()),
     }

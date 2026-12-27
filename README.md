@@ -252,6 +252,10 @@ with published checksums. Skip it with
 `--no-playhead`, or switch it off later.
 [Music app](docs/install.md#music-app-playhead).
 
+Your apps are drawn with the [Colloid](https://github.com/vinceliuice/Colloid-icon-theme)
+icons, by Vince Liuice. Keep your own with `--no-icons`, or choose others in
+Studio → Themes → Icons. [Icons](docs/install.md#icons-colloid).
+
 **Image-based systems** — Bazzite, Silverblue, Kinoite, Bluefin, Aurora,
 Aeon, Kalpa and Vanilla OS — use the same command. Mandara goes in your home
 folder; missing system packages use one approved `rpm-ostree`,

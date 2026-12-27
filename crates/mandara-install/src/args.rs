@@ -64,6 +64,10 @@ pub struct InstallArgs {
     /// install it later).
     #[arg(long, help = mandara_i18n::t("Don't install Playhead, Mandara's Music app (Studio → About can install it later)."))]
     pub no_playhead: bool,
+    /// Don't install Mandara's icon set, Colloid (Studio → Maintenance can
+    /// install it later).
+    #[arg(long, help = mandara_i18n::t("Don't install Mandara's icon set, Colloid (Studio → Maintenance can install it later)."))]
+    pub no_icons: bool,
     /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected).
     /// Missing compositors can be installed after asking. KWin requires an
     /// existing Plasma installation.
@@ -171,6 +175,7 @@ mod tests {
             "--no-greeter",
             "--no-skwir",
             "--no-playhead",
+            "--no-icons",
             "--compositor",
             "niri",
             "--repo",
@@ -181,7 +186,7 @@ mod tests {
         .unwrap();
         assert_eq!(a.wanted_version().as_deref(), Some("0.3.1"));
         assert_eq!(a.prefix.as_deref(), Some(std::path::Path::new("/opt/m")));
-        assert!(a.no_deps && a.no_autostart && a.no_greeter && a.no_skwir && a.no_playhead && a.dry_run && a.yes);
+        assert!(a.no_deps && a.no_autostart && a.no_greeter && a.no_skwir && a.no_playhead && a.no_icons && a.dry_run && a.yes);
         assert_eq!(a.compositor.as_deref(), Some("niri"));
         assert_eq!(a.repo.as_deref(), Some("me/fork"));
         let a = install(&[

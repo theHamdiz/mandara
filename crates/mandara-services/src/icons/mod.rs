@@ -3,7 +3,7 @@
 //! icon theme ([`apply`]), and reading installed themes for the gallery:
 //! their `index.theme` ([`IndexTheme`]), which themes are installed
 //! ([`installed_themes`]) and a few representative icons for previews
-//! ([`preview_paths`]).
+//! ([`preview_paths`]). [`standard`] is the set Mandara comes with.
 //!
 //! Nothing here runs anything from a theme archive: catalog archives are
 //! verified against a pinned SHA-256, everything is unpacked with
@@ -13,6 +13,7 @@
 pub mod apply;
 pub mod catalog;
 pub mod install;
+pub mod standard;
 
 use std::path::{Path, PathBuf};
 

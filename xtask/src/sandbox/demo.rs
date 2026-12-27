@@ -13,7 +13,7 @@ use super::player::TRACKS;
 use super::{Sandbox, write};
 use crate::Result;
 
-/// `(id suffix, name, comment, Papirus icon, categories)` of the demo apps.
+/// `(id suffix, name, comment, icon, categories)` of the demo apps.
 const APPS: [(&str, &str, &str, &str, &str); 21] = [
     ("browser", "Browser", "Browse the web", "web-browser", "Network;WebBrowser;"),
     ("calculator", "Calculator", "Perform arithmetic and unit conversions", "accessories-calculator", "Utility;Calculator;"),

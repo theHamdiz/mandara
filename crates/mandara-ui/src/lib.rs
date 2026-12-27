@@ -34,6 +34,7 @@ pub mod first_frame;
 pub mod floating;
 pub mod font_library;
 pub mod fonts;
+mod default_icons;
 pub mod font_sync;
 pub mod games;
 pub mod hstrip;

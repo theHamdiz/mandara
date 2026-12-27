@@ -101,7 +101,7 @@ and Solus**, and on image-based systems such as Bazzite, Silverblue, Bluefin
 and Aeon (see [Immutable systems](#immutable-systems)); on NixOS, use the
 [flake](#nixos) instead. Besides the
 runtime libraries it installs, one by one so a missing package never stops
-it, fonts and colour emoji, Papirus icons, `xdg-utils`, the desktop portals
+it, fonts and colour emoji, `xdg-utils`, the desktop portals
 of your compositors, and the services Studio talks to: PipeWire and
 WirePlumber (sound, plus the filter-chain filters and `pw-cli` the opt-in
 equalizer uses where a distribution packages them apart), NetworkManager and its OpenVPN plugin (Network panel,
@@ -127,6 +127,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-greeter` | Keep your login screen |
 | `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
 | `--no-playhead` | Don't install [Playhead](#music-app-playhead), Mandara's Music app |
+| `--no-icons` | Don't install [Colloid](#icons-colloid), Mandara's icon set |
 | `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
@@ -294,6 +295,27 @@ updates itself, so you're told about each version only once.
   Playhead; get it from Playhead's own releases.
 - **In a terminal:** `mandara update playhead` shows what's installed and the
   latest release, `mandara update playhead apply` installs or updates it.
+
+### Icons: Colloid
+
+Mandara draws your apps with [Colloid](https://github.com/vinceliuice/Colloid-icon-theme),
+one icon set for the dock, the launcher and every panel, dark and light. An
+app it doesn't draw keeps its own icon.
+
+- **On a new install** the installer downloads its pinned release (6 MB,
+  checked against its SHA-256) into `~/.local/share/icons` and uses it for
+  Mandara's icons. A Colloid from your distribution is used as it is. On
+  NixOS the module installs it.
+- **On an update** to the first version that has it, Mandara does the same
+  once, at its next start. If you chose an icon theme in Mandara, that one
+  stays and nothing is downloaded. Later updates never touch your icons.
+- **Only Mandara's icons change.** Your other apps keep the desktop's icon
+  theme; the [Icon themes](plugins.md#icon-themes) plugin sets both.
+- **Use another one:** Studio → Themes → Icons, or `icon_theme` under
+  `[appearance]`.
+- **Leave it out:** the Icons row of the setup screen, or `--no-icons`.
+- **Get it back:** Studio → Maintenance → Mandara icons → Install, or
+  `mandara icons install`.
 
 ### Languages
 
@@ -716,7 +738,7 @@ With `programs.mandara.enable` you get:
 | polkit | enabled; Mandara is your session's authentication agent, so don't run another one |
 | App appearance | `programs.dconf`, which saves the colour scheme, fonts and icons Mandara sets for other apps (its package brings the `gsettings` command and schemas it needs) |
 | Desktop portals | `xdg.portal` with GTK's portal as the fallback; your compositor's NixOS module adds its own |
-| Fonts and icons | Inter, JetBrains Mono, Noto (with CJK and colour emoji), Papirus icons, the freedesktop sound theme |
+| Fonts and icons | Inter, JetBrains Mono, Noto (with CJK and colour emoji), Colloid icons, the freedesktop sound theme |
 | Services | AccountsService, GeoClue, UDisks2, UPower, power-profiles-daemon (unless TLP or auto-cpufreq is on) and GNOME Keyring, each a default you can override |
 
 | Option | Default | Meaning |
@@ -1559,7 +1581,8 @@ login screen** flow; see [login and lock widgets](lock-and-login.md#widgets-on-l
 If application icons are missing after installation, open **Studio →
 Maintenance** and refresh its health checks. A missing icon theme links to
 **Themes → Icons**; install the named theme or select one already present.
-The check does not reset your choice.
+The check does not reset your choice. **Mandara icons**, on the same list,
+says when [Colloid](#icons-colloid) isn't installed and installs it.
 
 
 ### Optional storage and permission tools

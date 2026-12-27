@@ -185,8 +185,9 @@ names stay as you wrote them.
   link (a link has no known checksum, so it is marked unverified and Studio
   asks first), and the themes already on your system are listed with their
   previews. `mandara msg cursor list|install|apply|remove|import` scripts it.
-- **Icon themes** (opt-in plugin, `icon-themes`): switched off, Mandara
-  changes no icon setting. Switched on, Studio → Themes → Icons offers the
+- **Icon themes** (opt-in plugin, `icon-themes`): Mandara draws with
+  [Colloid](install.md#icons-colloid) unless you choose another set. Switched off, it
+  changes no icon setting of your other apps. Switched on, Studio → Themes → Icons offers the
   fifty most popular open-source icon themes (Papirus, WhiteSur, Tela,
   Colloid, Flat Remix, Kora, Gruvbox Plus and more) with search, style and
   light / dark filters and previews drawn from each installed theme's own

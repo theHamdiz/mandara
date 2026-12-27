@@ -122,7 +122,7 @@ in
     {
       environment.systemPackages = [
         cfg.package
-        pkgs.papirus-icon-theme
+        pkgs.colloid-icon-theme
         pkgs.sound-theme-freedesktop
         pkgs.xdg-utils
       ];

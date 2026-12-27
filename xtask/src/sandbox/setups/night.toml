@@ -13,7 +13,8 @@
 # `sandbox msg wallpaper set FILE` and `sandbox msg theme mode light`.
 
 [appearance]
-icon_theme = "Papirus-Dark"
+icon_theme = "Colloid"
+icons_offered = true
 
 [bar]
 layout = "notch"
