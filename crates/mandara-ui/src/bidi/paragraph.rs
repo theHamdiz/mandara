@@ -224,6 +224,10 @@ impl ParagraphLayout {
         let bounds = self.bounds.get()?;
         let rows = self.rows.borrow();
         let rows = rows.as_ref()?;
+        if rows.lines.is_empty() {
+            return None;
+        }
+        let index = crate::text_field::floor_boundary(rows.inputs.text.as_ref(), index);
         let r = rows.row_of(index);
         let x = rows.caret_x(r, index, bounds);
         Some(Bounds::new(point(x - width / 2.0, bounds.origin.y + rows.line_height * r as f32), gpui::size(width, rows.line_height)))
@@ -587,23 +591,28 @@ impl Rows {
 
     /// The row a caret at byte `index` sits on.
     fn row_of(&self, index: usize) -> usize {
-        let last = self.lines.len().saturating_sub(1);
-        (0..self.lines.len()).find(|&r| index <= self.ends[r] && (r == last || index < self.starts[r + 1].0)).unwrap_or(last)
+        let count = self.lines.len().min(self.starts.len()).min(self.ends.len());
+        let last = count.saturating_sub(1);
+        (0..count).find(|&r| index <= self.ends[r] && (r == last || index < self.starts[r + 1].0)).unwrap_or(last)
     }
 
     /// The window x of a caret before byte `index` on `row`.
     fn caret_x(&self, row: usize, index: usize, bounds: Bounds<Pixels>) -> Pixels {
         let left = self.row_left(row, bounds);
         let text = self.inputs.text.as_ref();
+        // IME callbacks can query caret bounds right after text mutates and
+        // before the next prepaint updates `self.inputs.text`.
+        let index = crate::text_field::floor_boundary(text, index);
         let glyphs = self.glyphs(row);
         let at = |i: usize| glyphs.iter().filter(|g| g.index == i).copied().reduce(|a, b| GlyphSpan { index: a.index, x0: a.x0.min(b.x0), x1: a.x1.max(b.x1) });
-        let rtl_at = |i: usize| text[i..].chars().next().is_some_and(super::is_rtl_char);
+        let rtl_at = |i: usize| text.get(i..).and_then(|s| s.chars().next()).is_some_and(super::is_rtl_char);
         // The leading edge of the character after the caret…
         if let Some(g) = at(index) {
             return left + px(if rtl_at(index) { g.x1 } else { g.x0 });
         }
         // …else the trailing edge of the one before it.
-        let prev = text[..index].char_indices().next_back().map(|(i, _)| i).filter(|&i| i >= self.starts[row].0);
+        let start = self.starts.get(row).map_or(0, |s| s.0);
+        let prev = text[..index].char_indices().next_back().map(|(i, _)| i).filter(|&i| i >= start);
         if let Some(g) = prev.and_then(|p| at(p).map(|g| (p, g))) {
             return left + px(if rtl_at(g.0) { g.1.x0 } else { g.1.x1 });
         }
@@ -630,7 +639,7 @@ impl Rows {
             return right_end;
         }
         let Some(g) = glyphs.iter().find(|g| x >= g.x0 && x < g.x1) else { return right_end };
-        let c = text[g.index..].chars().next().unwrap_or(' ');
+        let c = text.get(g.index..).and_then(|s| s.chars().next()).unwrap_or(' ');
         let after = x > (g.x0 + g.x1) / 2.0;
         if after != super::is_rtl_char(c) { g.index + c.len_utf8() } else { g.index }
     }
@@ -1457,5 +1466,54 @@ mod tests {
                 assert_eq!(paragraph_align(TextAlign::Right, super::super::rtl(), rtl, false), TextAlign::Right, "{text}");
             }
         });
+    }
+
+    /// Querying caret or selection bounds against a previous frame's shorter
+    /// layout (as Wayland IME `Done` does right after preedit mutates text)
+    /// clamps safely instead of panicking on out-of-bounds or mid-char indices.
+    #[test]
+    fn stale_layout_clamps_caret_and_selection_queries() {
+        let bounds = Bounds::new(point(px(10.0), px(20.0)), gpui::size(px(200.0), px(20.0)));
+        let empty = Rows {
+            inputs: inputs("", 14.0),
+            wrap_width: None,
+            lines: Vec::new(),
+            starts: Vec::new(),
+            ends: Vec::new(),
+            line_height: px(20.0),
+            align: TextAlign::Left,
+            size: Size::default(),
+            fonts: 0,
+        };
+        let layout = ParagraphLayout {
+            rows: Rc::new(RefCell::new(Some(Rc::new(empty)))),
+            bounds: Rc::new(Cell::new(Some(bounds))),
+        };
+        assert_eq!(layout.caret_bounds(3, px(1.5)), None);
+        assert!(layout.selection_rects(0..6).is_empty());
+
+        let one_line = Rows {
+            inputs: inputs("한", 14.0),
+            wrap_width: None,
+            lines: vec![ShapedLine::default()],
+            starts: vec![(0, 0)],
+            ends: vec![3],
+            line_height: px(20.0),
+            align: TextAlign::Left,
+            size: gpui::size(px(14.0), px(20.0)),
+            fonts: 0,
+        };
+        let layout = ParagraphLayout {
+            rows: Rc::new(RefCell::new(Some(Rc::new(one_line)))),
+            bounds: Rc::new(Cell::new(Some(bounds))),
+        };
+        // Past-end index (e.g. "한ㄱ" queried against previous frame's "한")
+        // and mid-codepoint indices must clamp cleanly without panicking.
+        for index in [0, 1, 2, 3, 6, 9] {
+            let caret = layout.caret_bounds(index, px(1.5)).expect("caret bounds");
+            assert_eq!(caret.origin.y, bounds.origin.y);
+            assert_eq!(caret.size.height, px(20.0));
+        }
+        assert!(layout.selection_rects(3..9).is_empty());
     }
 }

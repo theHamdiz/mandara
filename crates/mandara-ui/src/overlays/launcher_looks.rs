@@ -872,7 +872,7 @@ impl LauncherView {
                 .child(icon(m.glyph(), text::BODY, accent))
                 .child(t(m.label()))
         });
-        let field = self.query_field(BAR_TEXT, placeholder, &palette, self.focus.is_focused(window));
+        let field = self.query_field(BAR_TEXT, placeholder, &palette, self.focus.is_focused(window), cx);
         let bar_el = glass(&cfg, &palette, progress, pill_radius(bar.h, crate::style::radius_scale()))
             .id("beacon-bar")
             .absolute()
@@ -892,7 +892,9 @@ impl LauncherView {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                 this.focus.focus(window, cx);
                 if e.click_count >= 2 {
+                    this.marked_range = None;
                     this.select_all = !this.query.is_empty();
+                    this.ime_bounds_dirty.set(true);
                 } else {
                     this.caret_at(e.position, window, cx);
                 }
