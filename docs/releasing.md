@@ -179,6 +179,11 @@ On every push to `main` (not on its own `chore(release)` commits):
    (`cargo xtask build --no-readme`) optimized release builds: fat LTO, one
    codegen unit, stripped. Each build's manifest is added to the job summary.
 
+   Every archive below comes twice, with the same files inside: `.tar.zst`,
+   about a quarter smaller, is what Mandara, `install.sh` and the Arch package
+   download; `.tar.gz` stays for Mandara up to 0.66.5, which reads nothing
+   else, and for systems without zstd.
+
    | Artifact | Platform |
    |---|---|
    | `mandara-<v>-x86_64-linux-gnu.tar.gz` | any x86_64 |
@@ -192,8 +197,9 @@ On every push to `main` (not on its own `chore(release)` commits):
    | `<plugin>.mandara.tar.gz` | bundled plugins |
    | `mandara-<v>-<target>[-<variant>].build.toml` | build manifest: source fingerprint, toolchain, binary SHA-256, lines of code |
    | `mandara-<old>-to-<v>-<target>[-<variant>].patch.zst` | delta update from each of the last five releases (see below) |
+   | `mandara-agent-<old>-to-<v>-<target>[-<variant>].patch.zst`, and the same for `mandara-wallgen` and `mandara-boot-look` | delta updates of the companions, from the same releases |
    | `mandara-<v>-<code>.mlang`, `mandara-<v>-<code>.mlang.zst` | language packs, one per language (see [Language packs](#language-packs)); the `.zst` is what the shell downloads |
-   | `update.json` | update manifest: per target the tarball, `bin/mandara` and patches, with SHA-256s and sizes; `companions`: per companion and target its archive and binary; `locales`: the language packs |
+   | `update.json` | update manifest: per target the tarball, `bin/mandara` and patches, with SHA-256s and sizes; `companions`: per companion and target its archive, binary and patches; `locales`: the language packs |
    | `SHA256SUMS` | checksums of everything |
    | `SHA256SUMS.sig` | Ed25519 signature of `SHA256SUMS` by the release key (see [Signed releases](#signed-releases)) |
 
@@ -254,6 +260,17 @@ Fixed and Under the hood only (Studio styles and translates just those).
 A unit test checks the shipped file, headings included. Text after a `---` rule in a release body (the install command) isn't
 shown in Studio. Don't edit released entries except to fix mistakes, and
 never add the version heading yourself: the release bump does it.
+
+## The login screen's revision
+
+greetd runs a root-owned copy of `mandara`, and replacing it asks for a
+password. An update therefore replaces it only when the login screen itself
+changed: `LOGIN_REVISION` in `crates/mandara-greeter/src/revision.rs` counts
+those changes. A test fails when one of the login screen's sources differs
+from the ones the revision was counted for. Raise the revision when people
+should get the change (a fix, a new design, a setting it must understand),
+then update the test's checksum; for a comment or a rename, update only the
+checksum.
 
 ## Signed releases
 
@@ -318,9 +335,10 @@ atomically (`mandara.new` → fsync → rename) and the old one stays as
 
 ```bash
 # for each of the last DELTA_FROM_RELEASES (5) published releases:
-gh release download <earlier tag> --pattern 'mandara-<old>-<target>.tar.gz'
+gh release download <earlier tag> --pattern 'mandara-<old>-<target>.tar.zst'
+# and its companions' archives, into the same folder
 cargo xtask update-part --target <triple> [--variant v3] --out dist \
-  --previous mandara-<old1>-<target>.tar.gz --previous mandara-<old2>-<target>.tar.gz …
+  --previous mandara-<old1>-<target>.tar.zst --previous mandara-<old2>-<target>.tar.zst …
 ```
 
 `update-part` extracts `bin/mandara` from each tarball, creates a patch
@@ -336,9 +354,13 @@ releases still updates by patch; anything older takes the full download.
 The publish job merges the parts with `jq` into `update.json`, and patches
 and manifest go into `SHA256SUMS` and the provenance attestation like
 every other artifact. Each part also lists the target's companion archives
-(`companions`, merged per id): companions have no patches; the updater
-downloads them whole after the shell and checks them against `update.json`
-and `SHA256SUMS`. Builds older than companions ignore the field. Each extra patch adds about a minute to a build job.
+(`companions`, merged per id), with a patch from each earlier companion
+archive found beside a `--previous` tarball. The updater looks at the
+installed companion first: one that already is the release's file is kept
+and nothing is downloaded, one an earlier release published is rebuilt with
+its patch, and anything else (or a patch that fails) takes the whole
+archive, all checked against `update.json` and `SHA256SUMS`. Builds up to
+0.66.5 always download companions whole. Each extra patch adds about a minute to a build job.
 
 ```json
 {
@@ -346,6 +368,7 @@ and `SHA256SUMS`. Builds older than companions ignore the field. Each extra patc
   "targets": {
     "x86_64-linux-gnu-x86-64-v3": {
       "archive": { "file": "mandara-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.gz", "sha256": "…", "size": 41958862 },
+      "zst": { "file": "mandara-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.zst", "sha256": "…", "size": 31958862 },
       "binary": { "path": "bin/mandara", "sha256": "…", "size": 103729296 },
       "patches": [ { "from": "0.1.9", "from_sha256": "…", "file": "mandara-0.1.9-to-0.2.0-x86_64-linux-gnu-x86-64-v3.patch.zst", "sha256": "…", "size": 7223906 } ]
     }
@@ -355,7 +378,7 @@ and `SHA256SUMS`. Builds older than companions ignore the field. Each extra patc
       "x86_64-linux-gnu-x86-64-v3": {
         "archive": { "file": "mandara-agent-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.gz", "sha256": "…", "size": 9123456 },
         "binary": { "path": "bin/mandara-agent", "sha256": "…", "size": 21345678 },
-        "patches": []
+        "patches": [ { "from": "0.1.9", "from_sha256": "…", "file": "mandara-agent-0.1.9-to-0.2.0-x86_64-linux-gnu-x86-64-v3.patch.zst", "sha256": "…", "size": 912345 } ]
       }
     }
   },
@@ -884,7 +907,7 @@ anything is replaced. Companions already installed are kept at the
 shell's version; `mandara uninstall` removes them.
 
 Every release also carries version-less copies of the tarballs
-(`mandara-<target>.tar.gz`), so
+(`mandara-<target>.tar.zst` and `.tar.gz`), so
 `https://github.com/theHamdiz/mandara/releases/latest/download/mandara-x86_64-linux-gnu.tar.gz`
 always points at the newest build.
 

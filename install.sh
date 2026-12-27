@@ -726,7 +726,6 @@ main() {
         http://*) is_loopback_http "$release_base" || fail https; protocols=http ;;
         *) fail https ;;
     esac
-    archive="mandara-$arch-$platform.tar.gz"
     download_directory
 
     say "[1/5] $(message signature)"
@@ -748,7 +747,14 @@ main() {
     done
     [ "$verified" = yes ] || fail bad_signature "$(message openssl)"
     say "  ✓ $(message signature_ok)"
-    expected=$(awk -v file="$archive" '$2 == file { print $1 }' "$work/SHA256SUMS")
+    # The zstd archive is about a quarter smaller; gzip for a system without zstd
+    # and for releases up to 0.66.5, which have no other.
+    for suffix in zst gz; do
+        archive="mandara-$arch-$platform.tar.$suffix"
+        [ "$suffix" = gz ] || command -v zstd >/dev/null 2>&1 || continue
+        expected=$(awk -v file="$archive" '$2 == file { print $1 }' "$work/SHA256SUMS")
+        [ -z "$expected" ] || break
+    done
     case "$expected" in ''|*[!0-9a-f]*) fail missing_checksum "$archive" ;; esac
     [ "${#expected}" -eq 64 ] || fail missing_checksum "$archive"
 
@@ -759,7 +765,14 @@ main() {
     [ "$actual" = "$expected" ] || fail bad_checksum
     say "  ✓ $(message checksum_ok)"
     say "[4/5] $(message unpack)"
-    tar -xzf "$work/$archive" -C "$work" || fail failed_unpack
+    case "$archive" in
+        *.zst)
+            zstd -dqc "$work/$archive" > "$work/mandara.tar" && rm -f "$work/$archive" || fail failed_unpack
+            tar -xf "$work/mandara.tar" -C "$work" || fail failed_unpack
+            rm -f "$work/mandara.tar"
+            ;;
+        *) tar -xzf "$work/$archive" -C "$work" || fail failed_unpack ;;
+    esac
     installer=
     for candidate in "$work"/mandara-*/bin/mandara; do
         [ -f "$candidate" ] && [ -x "$candidate" ] || continue

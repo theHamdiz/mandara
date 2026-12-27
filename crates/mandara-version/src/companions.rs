@@ -3,8 +3,9 @@
 //! install (the on-device AI agent's inference runtime is the first one).
 //!
 //! A companion is built from this workspace with the shell, released with the
-//! shell (one archive per target, signed in the same `SHA256SUMS`) and always
-//! runs the **same version** as the shell that starts it. It lives next to the
+//! shell (one archive per target and small patches from the last releases'
+//! builds, signed in the same `SHA256SUMS`) and always runs the **same
+//! version** as the shell that starts it. It lives next to the
 //! shell executable (`~/.local/bin`, `/usr/bin`, a Nix store path or cargo's
 //! `target/<profile>/`), so finding it needs no configuration.
 //!
@@ -50,6 +51,12 @@ use std::time::{Duration, Instant};
 /// `{"id":…,"version":…,"protocol":…}`.
 pub const INFO_FLAG: &str = "--companion-info";
 
+/// Suffix of a release archive compressed with zstd (the smaller one).
+pub const ZST_SUFFIX: &str = ".tar.zst";
+/// Suffix of the same archive compressed with gzip, which releases keep for
+/// shells up to 0.66.5 and for systems without zstd.
+pub const GZ_SUFFIX: &str = ".tar.gz";
+
 /// One companion executable.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Companion {
@@ -71,10 +78,11 @@ pub struct Companion {
 }
 
 impl Companion {
-    /// `mandara-agent-<version>-<target>.tar.gz`: its release archive for
-    /// the release target key (`x86_64-linux-gnu`, `…-x86-64-v3`).
-    pub fn archive_name(&self, version: &str, target: &str) -> String {
-        format!("{}-{}-{target}.tar.gz", self.binary, version.trim_start_matches('v'))
+    /// `mandara-agent-<version>-<target>`: its release archive for the
+    /// release target key (`x86_64-linux-gnu`, `…-x86-64-v3`), without the
+    /// format's suffix ([`ZST_SUFFIX`], [`GZ_SUFFIX`]).
+    pub fn archive_stem(&self, version: &str, target: &str) -> String {
+        format!("{}-{}-{target}", self.binary, version.trim_start_matches('v'))
     }
 
     /// `bin/mandara-agent`: the executable inside its archive.
@@ -518,10 +526,10 @@ mod tests {
 
     #[test]
     fn archive_and_info_names() {
-        assert_eq!(AGENT.archive_name("v0.54.0", "x86_64-linux-gnu-x86-64-v3"), "mandara-agent-0.54.0-x86_64-linux-gnu-x86-64-v3.tar.gz");
+        assert_eq!(AGENT.archive_stem("v0.54.0", "x86_64-linux-gnu-x86-64-v3"), "mandara-agent-0.54.0-x86_64-linux-gnu-x86-64-v3");
         assert_eq!(AGENT.archive_binary(), "bin/mandara-agent");
         assert_eq!(AGENT.info_json("0.54.0"), r#"{"id":"agent","version":"0.54.0","protocol":1}"#);
-        assert_eq!(WALLGEN.archive_name("0.54.0", "aarch64-linux-gnu"), "mandara-wallgen-0.54.0-aarch64-linux-gnu.tar.gz");
+        assert_eq!(WALLGEN.archive_stem("0.54.0", "aarch64-linux-gnu"), "mandara-wallgen-0.54.0-aarch64-linux-gnu");
         assert_eq!(BOOT_LOOK.archive_binary(), "bin/mandara-boot-look");
         assert_eq!(find("boot-look"), Some(&BOOT_LOOK));
         assert_eq!(json_string("a\"b\\\n"), r#""a\"b\\\u000a""#);

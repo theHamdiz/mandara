@@ -3,7 +3,8 @@
 //! greetd runs root-owned copies (the binary at
 //! [`crate::install::INSTALLED_EXE`], its config, the console drop-in), so
 //! an update of your own `mandara` doesn't reach the login screen by
-//! itself. Every way of updating calls [`refresh`] once the new binary is
+//! itself. Replacing them needs your password, so it only happens for a
+//! version whose login screen changed ([`crate::revision`]). Every way of updating calls [`refresh`] once the new binary is
 //! in place (`mandara update apply`, Studio's Update now), and so do
 //! Studio's "Update login screen" and the shell's one-time notification
 //! when that didn't happen. It elevates through polkit, at most once per
@@ -44,9 +45,10 @@ impl Outcome {
 }
 
 /// Whether Mandara Login is the login screen and runs something older than
-/// `exe`: another build of the binary, an older greetd command (one that
-/// flashes the console), or no console drop-in. Reads `/etc` and compares
-/// both binaries: call it off the UI thread.
+/// `exe`: another login screen ([`crate::revision`]; a new build with the
+/// same one is current), an older greetd command (one that flashes the
+/// console), or no console drop-in. Reads `/etc` and asks both binaries:
+/// call it off the UI thread.
 pub fn outdated(exe: &Path) -> bool {
     let probe = crate::install_probe::InstallerProbe;
     probe.active() && probe.outdated(exe)

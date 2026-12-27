@@ -58,6 +58,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use mandara_delta::signing::{self, PublicKey, SIG_FILE};
 use mandara_delta::{MANIFEST_FILE, Manifest, SHELL_BINARY};
 use mandara_i18n::{t, tf};
+use mandara_version::companions::{GZ_SUFFIX, ZST_SUFFIX};
 use serde::{Deserialize, Serialize};
 
 pub use install::Install;
@@ -324,22 +325,32 @@ pub fn check_with(api: &str, current: &str, target: &str) -> Result<UpdateInfo, 
     };
     match manifest.as_ref().and_then(|m| m.targets.get(target)) {
         Some(entry) => {
-            info.full = asset_url(&release.assets, &entry.archive.file).map(|(url, _)| Download { file: entry.archive.file.clone(), url, size: entry.archive.size, sha256: Some(entry.archive.sha256.clone()) });
+            info.full = archive_of(entry, &release.assets);
             info.binary_sha256 = Some(entry.binary.sha256.clone());
             info.binary_size = Some(entry.binary.size);
-            info.patch = manifest.as_ref().and_then(|m| m.patch_for(target, current)).and_then(|p| {
-                asset_url(&release.assets, &p.file).map(|(url, _)| PatchDownload { from: p.from.clone(), from_sha256: p.from_sha256.clone(), download: Download { file: p.file.clone(), url, size: p.size, sha256: Some(p.sha256.clone()) } })
-            });
+            info.patch = manifest.as_ref().and_then(|m| m.patch_for(target, current)).and_then(|p| patch_of(p, &release.assets));
             info.companions = manifest.as_ref().map(|m| companions::downloads(m, &release.assets, target)).unwrap_or_default();
         }
         None => {
-            let file = format!("mandara-{latest}-{target}.tar.gz");
-            let sha256 = mandara_delta::sha256sums_lookup(&sums, &file);
-            info.full = asset_url(&release.assets, &file).map(|(url, size)| Download { file, url, size, sha256 });
+            info.full = [ZST_SUFFIX, GZ_SUFFIX].into_iter().find_map(|suffix| {
+                let file = format!("mandara-{latest}-{target}{suffix}");
+                let sha256 = mandara_delta::sha256sums_lookup(&sums, &file);
+                asset_url(&release.assets, &file).map(|(url, size)| Download { file, url, size, sha256 })
+            });
         }
     }
     info.signed_sums = Some(sums);
     Ok(info)
+}
+
+/// The smallest full archive of `entry` that the release really carries.
+pub(crate) fn archive_of(entry: &mandara_delta::Target, assets: &[AssetJson]) -> Option<Download> {
+    entry.downloads().find_map(|f| asset_url(assets, &f.file).map(|(url, _)| Download { file: f.file.clone(), url, size: f.size, sha256: Some(f.sha256.clone()) }))
+}
+
+/// `patch` as the release's assets carry it (`None`: it wasn't uploaded).
+pub(crate) fn patch_of(patch: &mandara_delta::Patch, assets: &[AssetJson]) -> Option<PatchDownload> {
+    asset_url(assets, &patch.file).map(|(url, _)| PatchDownload { from: patch.from.clone(), from_sha256: patch.from_sha256.clone(), download: Download { file: patch.file.clone(), url, size: patch.size, sha256: Some(patch.sha256.clone()) } })
 }
 
 /// Whether `bytes` (the asset `file`) match their line in the signed
@@ -574,7 +585,7 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     // name of its own (removed again on any failure below): the shell is
     // only replaced once they are ready, and at most one of them is in
     // memory at a time.
-    let staged = companions::stage_for_update(info, exe, opts.wanted, progress);
+    let staged = companions::stage_for_update(info, exe, opts.wanted, opts.full_only, progress);
     if !opts.full_only {
         // The installed binary is only needed to rebuild the new one.
         let delta = {
@@ -781,7 +792,7 @@ mod tests {
             let after_switch = |_: &Path| if sync_fails && std::fs::read(&exe).unwrap() == b"\x7fELF two" { Err(std::io::Error::other("sync failed")) } else { Ok(()) };
             let installed = companions::identity(&exe);
             let (followed, incomplete) = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
-                let staged = companions::stage_for_update(&info, &exe, companions::Wanted::NONE, &|_| {});
+                let staged = companions::stage_for_update(&info, &exe, companions::Wanted::NONE, false, &|_| {});
                 install_and_follow(&info, &exe, installed.as_deref(), b"\x7fELF two".to_vec(), staged, &after_switch)
             })
             .unwrap();

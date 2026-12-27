@@ -1040,6 +1040,53 @@ fn fake_release_with_agent(host: &mut FakeHost, version: &str, agent_bin: &[u8])
 }
 
 #[test]
+fn a_release_installs_from_its_zstd_archives_and_keeps_an_unchanged_companion() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    let base = "https://github.com/theHamdiz/mandara/releases/download/v9.9.9";
+    let agent_name = fake_release_with_agent(&mut host, "9.9.9", b"\x7fELF agent 9.9.9");
+    let shell_name = agent_name.replace("mandara-agent", "mandara");
+    // The same archives as zstd (what gzip holds is never asked for then).
+    let zst = |host: &mut FakeHost, name: &str| {
+        let gz = host.fetches.remove(&format!("{base}/{name}")).unwrap();
+        let mut tar = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(gz.as_slice()), &mut tar).unwrap();
+        let (name, bytes) = (name.replace(".tar.gz", ".tar.zst"), zstd::encode_all(tar.as_slice(), 1).unwrap());
+        host.fetches.insert(format!("{base}/{name}"), bytes.clone());
+        (name, bytes)
+    };
+    let (shell, agent) = (zst(&mut host, &shell_name), zst(&mut host, &agent_name));
+    let mut manifest = mandara_delta::Manifest { schema: mandara_delta::SCHEMA, name: "mandara".into(), version: "9.9.9".into(), ..Default::default() };
+    let sha = mandara_delta::sha256_hex(b"\x7fELF agent 9.9.9");
+    let entry = mandara_delta::Target {
+        archive: mandara_delta::FileRef { file: agent_name.clone(), sha256: sha.clone(), size: 1 },
+        binary: mandara_delta::Binary { path: registry::AGENT.archive_binary(), sha256: sha, size: 16 },
+        ..Default::default()
+    };
+    manifest.companions.entry("agent".into()).or_default().insert("x86_64-linux-gnu-x86-64-v3".into(), entry);
+    let json = manifest.to_json().into_bytes();
+    signed_sums(&mut host, base, &[(&shell.0, &shell.1), (&agent.0, &agent.1), ("update.json", &json)]);
+    host.fetches.insert(format!("{base}/update.json"), json);
+    let mut facts = f.facts(Family::Arch);
+    facts.x86_64_v3 = true;
+    let args = InstallArgs { version: Some("9.9.9".into()), companion: vec!["agent".into()], yes: true, no_deps: true, no_greeter: true, ..Default::default() };
+    let installed = f.home().join(".local/bin/mandara-agent");
+    host.stdout.insert(format!("{} --companion-info", installed.display()), registry::AGENT.info_json("9.9.9"));
+    run(&mut host, &FakeProbe::default(), facts.clone(), args.clone()).unwrap();
+    assert_eq!(std::fs::read(&installed).unwrap(), b"\x7fELF agent 9.9.9");
+    assert!(host.text().contains(&format!("mandara-agent · {} · SHA-256 verified", agent.0)), "{}", host.text());
+    // Installed again: the agent is that release's already, so its archive
+    // isn't needed (and is gone here).
+    host.fetches.remove(&format!("{base}/{}", agent.0));
+    run(&mut host, &FakeProbe::default(), facts.clone(), args.clone()).unwrap();
+    assert!(host.text().contains("mandara-agent · already up to date"), "{}", host.text());
+    // One that differs is downloaded again, so its absence is an error.
+    std::fs::write(&installed, b"\x7fELF agent changed").unwrap();
+    assert!(run(&mut host, &FakeProbe::default(), facts, args).is_err());
+    assert_eq!(std::fs::read(&installed).unwrap(), b"\x7fELF agent changed");
+}
+
+#[test]
 fn companions_come_from_the_same_release_checked_and_beside_the_shell() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo"]);

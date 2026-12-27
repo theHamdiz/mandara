@@ -439,7 +439,7 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
         // newest release's, so it has the companion once a release does);
         // the source recipes build it.
         let template = std::fs::read_to_string(crate::root().join("packaging/arch/PKGBUILD.in")).unwrap();
-        assert!(template.contains(&format!("{}-$pkgver-x86_64-linux-gnu.tar.gz", c.binary)) && template.contains(&format!("bin/{}", c.binary)) && template.contains(&format!("@SHA_{id}_X86_64@")), "packaging/arch/PKGBUILD.in");
+        assert!(template.contains(&format!("{}-$pkgver-x86_64-linux-gnu.tar.zst", c.binary)) && template.contains(&format!("bin/{}", c.binary)) && template.contains(&format!("@SHA_{id}_X86_64@")), "packaging/arch/PKGBUILD.in");
         for recipe in ["packaging/aur/mandara-shell/PKGBUILD", "packaging/aur/mandara-shell-git/PKGBUILD"] {
             let text = std::fs::read_to_string(crate::root().join(recipe)).unwrap();
             assert!(text.contains(&format!("-p {}", c.package)) && text.contains(&format!("target/release/{}", c.binary)), "{recipe}");

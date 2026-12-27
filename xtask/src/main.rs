@@ -17,7 +17,7 @@
 //! - `changelog [VERSION]`: a release's notes from `CHANGELOG.md` as
 //!   Markdown (the GitHub release body); the shell's version by default.
 //! - `dist --target <triple> [--bin <path>] [--out dist]`: the release
-//!   tarball (binary — its own installer —, desktop entry, icon, language
+//!   tarball, as `.tar.zst` and `.tar.gz` (binary — its own installer —, desktop entry, icon, language
 //!   packs in `share/mandara/locales/<v>/`, docs) and its SHA-256.
 //! - `langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR]`: the
 //!   language packs, as a folder or as release assets with their part of
@@ -90,6 +90,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use mandara_version::companions::{GZ_SUFFIX, ZST_SUFFIX};
 use mandara_version::manifest::{self, Bump, Component, Recorded};
 use sha2::{Digest, Sha256};
 
@@ -410,8 +411,36 @@ fn source_date_epoch() -> u64 {
     std::env::var("SOURCE_DATE_EPOCH").ok().and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
+/// A release archive being written: `<stem>.tar.zst` and `<stem>.tar.gz`
+/// with the same files.
+type ReleaseTar = tar::Builder<mandara_delta::create::ArchiveWriter<std::fs::File, std::fs::File>>;
+
+/// Starts `<stem>`'s archives in `out`.
+fn release_tar(out: &Path, stem: &str) -> Result<ReleaseTar> {
+    let create = |suffix: &str| {
+        let path = out.join(format!("{stem}{suffix}"));
+        std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let both = mandara_delta::create::ArchiveWriter::new(create(ZST_SUFFIX)?, create(GZ_SUFFIX)?).map_err(|e| e.to_string())?;
+    Ok(tar::Builder::new(both))
+}
+
+/// Ends `<stem>`'s archives in `out`, each with its `.sha256`, and prints
+/// where they are.
+fn finish_release_tar(tar: ReleaseTar, out: &Path, stem: &str) -> Result<()> {
+    tar.into_inner().and_then(|both| both.finish()).map_err(|e| e.to_string())?;
+    for suffix in [ZST_SUFFIX, GZ_SUFFIX] {
+        let name = format!("{stem}{suffix}");
+        let archive = out.join(&name);
+        let sum = sha256_file(&archive)?;
+        std::fs::write(out.join(format!("{name}.sha256")), format!("{sum}  {name}\n")).map_err(|e| e.to_string())?;
+        println!("{}", archive.display());
+    }
+    Ok(())
+}
+
 /// Appends `src` as `dest`, streamed from disk.
-fn add_file(tar: &mut tar::Builder<flate2::write::GzEncoder<std::fs::File>>, src: &Path, dest: &str, mode: u32) -> Result<()> {
+fn add_file<W: std::io::Write>(tar: &mut tar::Builder<W>, src: &Path, dest: &str, mode: u32) -> Result<()> {
     let err = |e: std::io::Error| format!("{}: {e}", src.display());
     let file = std::fs::File::open(src).map_err(err)?;
     let mut h = tar::Header::new_gnu();
@@ -441,9 +470,7 @@ fn dist(args: &[String]) -> Result<()> {
     let suffix = opt(args, "--variant").map(|v| format!("-{v}")).unwrap_or_default();
     let name = format!("mandara-{version}-{}{suffix}", short_target(&target));
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let archive = out.join(format!("{name}.tar.gz"));
-    let file = std::fs::File::create(&archive).map_err(|e| e.to_string())?;
-    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::best()));
+    let mut tar = release_tar(&out, &name)?;
     let r = root();
     add_file(&mut tar, &bin, &format!("{name}/bin/mandara"), MODE_EXECUTABLE)?;
     add_file(&mut tar, &r.join("packaging/org.mandara.studio.desktop"), &format!("{name}/share/applications/org.mandara.studio.desktop"), MODE_FILE)?;
@@ -466,14 +493,10 @@ fn dist(args: &[String]) -> Result<()> {
         let dest = format!("{name}/share/{}/{pack_version}/{}", mandara_i18n::packs::DIR, mandara_i18n::packs::file_name(lang));
         tar.append_data(&mut h, dest, bytes.as_slice()).map_err(|e| e.to_string())?;
     }
-    tar.into_inner().map_err(|e| e.to_string())?.finish().map_err(|e| e.to_string())?;
-    let sum = sha256_file(&archive)?;
-    std::fs::write(out.join(format!("{name}.tar.gz.sha256")), format!("{sum}  {name}.tar.gz\n")).map_err(|e| e.to_string())?;
-    println!("{}", archive.display());
+    finish_release_tar(tar, &out, &name)?;
     if !flag(args, "--no-companions") {
         for c in mandara_version::companions::ALL {
-            let archive = companion_archive(c, &bin, &out, &version, &format!("{}{suffix}", short_target(&target)))?;
-            println!("{}", archive.display());
+            companion_archive(c, &bin, &out, &version, &format!("{}{suffix}", short_target(&target)))?;
         }
     }
     Ok(())
@@ -494,27 +517,21 @@ fn companion_notices(c: &mandara_version::companions::Companion) -> Vec<(PathBuf
     notices
 }
 
-/// `<binary>-<version>-<target>[-<variant>].tar.gz`, beside the main
-/// tarball: `bin/<binary>` (built next to `shell_bin`) and its licence
-/// notices, with its `.sha256`. The main tarball never carries it.
-fn companion_archive(c: &mandara_version::companions::Companion, shell_bin: &Path, out: &Path, version: &str, target: &str) -> Result<PathBuf> {
+/// `<binary>-<version>-<target>[-<variant>].tar.zst` and `.tar.gz`, beside
+/// the main tarballs: `bin/<binary>` (built next to `shell_bin`) and its
+/// licence notices, with their `.sha256`. The main tarball never carries it.
+fn companion_archive(c: &mandara_version::companions::Companion, shell_bin: &Path, out: &Path, version: &str, target: &str) -> Result<()> {
     let bin = shell_bin.with_file_name(c.binary);
     if !bin.is_file() {
         return Err(format!("{} not found — build it first: cargo xtask build (or cargo build --release --locked -p {}), or pass --no-companions", bin.display(), c.package));
     }
-    let file_name = c.archive_name(version, target);
-    let top = file_name.trim_end_matches(".tar.gz").to_string();
-    let archive = out.join(&file_name);
-    let file = std::fs::File::create(&archive).map_err(|e| e.to_string())?;
-    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::best()));
+    let top = c.archive_stem(version, target);
+    let mut tar = release_tar(out, &top)?;
     add_file(&mut tar, &bin, &format!("{top}/{}", c.archive_binary()), MODE_EXECUTABLE)?;
     for (path, name) in companion_notices(c) {
         add_file(&mut tar, &path, &format!("{top}/{name}"), MODE_FILE)?;
     }
-    tar.into_inner().map_err(|e| e.to_string())?.finish().map_err(|e| e.to_string())?;
-    let sum = sha256_file(&archive)?;
-    std::fs::write(out.join(format!("{file_name}.sha256")), format!("{sum}  {file_name}\n")).map_err(|e| e.to_string())?;
-    Ok(archive)
+    finish_release_tar(tar, out, &top)
 }
 
 fn plugins(args: &[String]) -> Result<()> {

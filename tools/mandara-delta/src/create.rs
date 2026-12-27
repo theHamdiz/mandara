@@ -1,6 +1,6 @@
 //! Patch and manifest creation (release tooling; the `create` feature).
 
-use std::io::{self, Cursor, Read};
+use std::io::{self, Cursor, Read, Write};
 use std::path::Path;
 
 use crate::{Binary, FileRef, Manifest, PLUGIN_BINARY, PLUGIN_TARGET, Patch, SCHEMA, Target, apply_verified, patch_name, sha256_hex};
@@ -35,6 +35,44 @@ pub fn diff_verified(old: &[u8], new: &[u8]) -> Result<Vec<u8>, String> {
     Ok(patch)
 }
 
+/// Writes a release archive in both its formats at once, from one tar
+/// stream: `.tar.zst`, and `.tar.gz` for shells that only read gzip.
+pub struct ArchiveWriter<Z: Write, G: Write> {
+    zst: zstd::stream::write::Encoder<'static, Z>,
+    gz: flate2::write::GzEncoder<G>,
+}
+
+impl<Z: Write, G: Write> ArchiveWriter<Z, G> {
+    /// Both at their strongest regular level: written once, downloaded many
+    /// times. zstd keeps its regular window (8 MiB), which is all the memory
+    /// the updater's decoder needs.
+    pub fn new(zst: Z, gz: G) -> io::Result<Self> {
+        Ok(Self { zst: zstd::stream::write::Encoder::new(zst, ZSTD_LEVEL)?, gz: flate2::write::GzEncoder::new(gz, flate2::Compression::best()) })
+    }
+
+    /// Ends both archives.
+    pub fn finish(self) -> io::Result<(Z, G)> {
+        Ok((self.zst.finish()?, self.gz.finish()?))
+    }
+}
+
+impl<Z: Write, G: Write> Write for ArchiveWriter<Z, G> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.write_all(data)?;
+        Ok(data.len())
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+        self.zst.write_all(data)?;
+        self.gz.write_all(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.zst.flush()?;
+        self.gz.flush()
+    }
+}
+
 /// A release file: its asset name and bytes.
 pub type Asset = (String, Vec<u8>);
 
@@ -47,8 +85,7 @@ pub fn target_entry(name: &str, version: &str, target: Option<&str>, archive: &A
     let mut entry = Target {
         archive: FileRef { file: archive.0.clone(), sha256: sha256_hex(&archive.1), size: archive.1.len() as u64 },
         binary: Binary { path: binary_path.to_string(), sha256: sha256_hex(new_bin), size: new_bin.len() as u64 },
-        patches: Vec::new(),
-        meta: None,
+        ..Default::default()
     };
     let mut patches = Vec::new();
     let current = version.trim_start_matches('v');
@@ -200,6 +237,22 @@ mod tests {
         assert!(z.len() < data.len());
         assert_eq!(crate::decompress(&z, data.len() as u64).unwrap(), data);
         assert!(crate::decompress(&z, data.len() as u64 - 1).is_err(), "more output than allowed is refused");
+    }
+
+    #[test]
+    fn a_release_archive_holds_the_same_files_in_both_formats() {
+        let data = noise(200_000, 31);
+        let mut tar = tar::Builder::new(ArchiveWriter::new(Vec::new(), Vec::new()).unwrap());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(data.len() as u64);
+        h.set_mode(MODE_FILE);
+        h.set_cksum();
+        tar.append_data(&mut h, "top/bin/mandara", data.as_slice()).unwrap();
+        let (zst, gz) = tar.into_inner().unwrap().finish().unwrap();
+        assert_ne!(zst[..2], gz[..2]);
+        for archive in [zst, gz] {
+            assert_eq!(crate::archive::extract_file(archive.as_slice(), "bin/mandara", 1 << 20).unwrap(), Some(data.clone()));
+        }
     }
 
     #[test]
