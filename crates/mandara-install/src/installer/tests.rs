@@ -410,11 +410,11 @@ fn interactive_setup_chooses_the_compositor_then_the_rest_is_not_asked() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Setup → Compositor row, compositor list → Niri, Setup → Install (last row).
-    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 4];
+    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 5];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let (prompt, rows) = &host.shown[0];
     assert_eq!(prompt, "Setup");
-    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Install"]);
+    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Install"]);
     assert_eq!(host.shown[1].0, "Compositor");
     let labels: Vec<&str> = compositors::SUPPORTED.iter().filter(|c| c.id != "kwin").map(|c| c.label).collect();
     assert_eq!(host.shown[1].1, labels);
@@ -433,8 +433,9 @@ fn an_untouched_compositor_row_leaves_detection_to_setup() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
-    // Straight to Install: Compositor, autostart, login screen, Files app, Install.
-    host.menus = vec![4];
+    // Straight to Install: Compositor, autostart, login screen, Files app,
+    // Music app, Install.
+    host.menus = vec![5];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let bin = f.home().join(".local/bin/mandara");
     let ran = host.ran();
@@ -461,11 +462,11 @@ fn choices_given_on_the_command_line_are_not_offered() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo", "systemctl"]);
     host.tty = true;
-    // Rows left: autostart, login screen, Files app, Install.
-    host.menus = vec![3];
+    // Rows left: autostart, login screen, Files app, Music app, Install.
+    host.menus = vec![4];
     let args = InstallArgs { compositor: Some("niri".into()), ..Default::default() };
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
-    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Install"]);
+    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Install"]);
     assert!(host.ran().iter().any(|c| c.ends_with("setup --compositor niri --autostart")), "{:?}", host.ran());
 }
 
@@ -2241,10 +2242,11 @@ fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
     assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
     assert!(host.text().contains("Using the skwir already installed"));
-    for facts in [Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, Facts { libc: "musl", ..f.facts(Family::Arch) }] {
+    // On 64-bit Arm the Music app's row is still there.
+    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 4), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 3)] {
         let mut host = FakeHost::with(&["pacman", "sudo"]);
         host.tty = true;
-        host.menus = vec![3];
+        host.menus = vec![install];
         run(&mut host, &FakeProbe::default(), facts, InstallArgs { no_deps: true, ..Default::default() }).unwrap();
         assert!(!host.shown[0].1.iter().any(|r| r.contains("skwir")), "{:?}", host.shown);
         assert!(!host.ran().iter().any(|c| c.contains("update skwir")));
@@ -2271,10 +2273,73 @@ fn the_setup_screen_can_leave_skwir_out() {
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
     // Files app row (toggled off), then Install.
-    host.menus = vec![3, 4];
+    host.menus = vec![3, 5];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }).unwrap();
     assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
     assert!(host.text().contains("Files app: skipped"));
+}
+
+#[test]
+fn playhead_is_installed_and_removed_like_skwir() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let apply = format!("{} update playhead apply", bin.display());
+    let args = || InstallArgs { yes: true, no_deps: true, ..Default::default() };
+    let ran = |host: &mut FakeHost, facts: Facts, args: InstallArgs| {
+        run(host, &FakeProbe::default(), facts, args).unwrap();
+        host.ran().iter().any(|c| c.contains("update playhead"))
+    };
+    for arch in ["x86_64", "aarch64"] {
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        assert!(ran(&mut host, Facts { arch: arch.into(), ..f.facts(Family::Arch) }, args()), "{arch}");
+        assert!(host.ran().contains(&apply) && !host.text().contains("Playhead is in"), "{}", host.text());
+    }
+    // `--no-playhead` leaves it out, and skwir in.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    assert!(!ran(&mut host, f.facts(Family::Arch), InstallArgs { no_playhead: true, ..args() }));
+    assert!(host.text().contains("Music app: skipped. Install Playhead later") && host.ran().contains(&skwir_apply(&f)), "{}", host.text());
+    // Your own is used; without glibc or another processor there is none.
+    let mut host = FakeHost::with(&["pacman", "sudo", "playhead"]);
+    assert!(!ran(&mut host, f.facts(Family::Arch), args()));
+    assert!(host.text().contains("Using the Playhead already installed"));
+    for facts in [Facts { arch: "riscv64".into(), ..f.facts(Family::Arch) }, Facts { libc: "musl", ..f.facts(Family::Arch) }] {
+        assert!(!ran(&mut FakeHost::with(&["pacman", "sudo"]), facts, args()));
+    }
+    // A failed download never fails the install, and says how to retry.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.failing.insert(apply);
+    assert!(ran(&mut host, f.facts(Family::Arch), args()));
+    assert!(host.text().contains("Playhead wasn't installed. Install it later from Studio → About, or with `mandara update playhead apply`."), "{}", host.text());
+    // The setup screen's Music app row, then Install.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.tty = true;
+    host.menus = vec![4, 5];
+    assert!(!ran(&mut host, f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }));
+    // Uninstall asks about it, by name.
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, "x").unwrap();
+    let data = f.home().join(".local/share");
+    let copy = data.join("mandara/apps/playhead");
+    std::fs::create_dir_all(&copy).unwrap();
+    let uninstall = || InstallArgs { uninstall: true, ..Default::default() };
+    // Not a folder that isn't Mandara's copy.
+    let mut host = FakeHost { answers: Some(true), ..Default::default() };
+    assert!(!ran(&mut host, f.facts(Family::Arch), uninstall()) && !host.text().contains("Also remove Playhead"), "{}", host.text());
+    std::fs::write(copy.join(files::PLAYHEAD_SOURCE_FILE), "edinabazi/playhead\nv1.0.7\n").unwrap();
+    // Busy: what's left to remove by hand is named, the app menu entry too.
+    std::fs::write(&bin, "x").unwrap();
+    std::fs::create_dir_all(data.join("applications")).unwrap();
+    let entry = data.join("applications/playhead.desktop");
+    std::fs::write(&entry, format!("[Desktop Entry]\nExec=\"{}/Playhead\" %U\n", copy.display())).unwrap();
+    std::fs::write(data.join("applications/other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n").unwrap();
+    let mut host = FakeHost { answers: Some(true), ..Default::default() };
+    host.failing.insert(format!("{} update playhead remove", bin.display()));
+    assert!(ran(&mut host, f.facts(Family::Arch), uninstall()));
+    assert!(host.text().contains(&format!("Could not remove Playhead. Remove {}, {} yourself.", copy.display(), entry.display())), "{}", host.text());
+    std::fs::write(&bin, "x").unwrap();
+    let mut host = FakeHost { answers: Some(true), ..Default::default() };
+    assert!(ran(&mut host, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }));
+    assert!(host.text().contains("Also remove Playhead") && host.ran().contains(&format!("{} update playhead remove", bin.display())), "{:?}", host.ran());
 }
 
 #[test]
@@ -2295,7 +2360,7 @@ fn uninstall_removes_skwir_only_when_asked() {
     // meanwhile isn't held up by it.
     let free = std::rc::Rc::new(std::cell::Cell::new(None));
     let seen = free.clone();
-    let (asked, shell) = (format!("asked: Also remove skwir, the Files app Mandara installed in {}?", home.join(".local/share/mandara/apps/skwir").display()), bin.clone());
+    let (asked, shell) = (format!("asked: Also remove skwir, the app Mandara installed in {}?", home.join(".local/share/mandara/apps/skwir").display()), bin.clone());
     host.on_say.push((asked, Box::new(move || seen.set(Some(registry::lock_shell(&shell, std::time::Duration::ZERO).is_ok())))));
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }).unwrap();
     assert_eq!(free.get(), Some(true), "asked with the shell unlocked");

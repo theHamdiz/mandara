@@ -576,6 +576,25 @@ fn register_apps(r: &mut PluginRegistry) {
     );
     r.command(
         CORE,
+        CommandSpec::new("apps playhead", tk("Switch Mandara's own copy of Playhead, its Music app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)"), |a, cx| {
+            let current = config(cx).read(cx).get().apps.playhead;
+            let on = match a.get(0) {
+                None => current,
+                Some("on" | "true" | "1") => true,
+                Some("off" | "false" | "0") => false,
+                Some("toggle") => !current,
+                Some(_) => return Err(t("Expected on, off or toggle").to_string()),
+            };
+            if on != current {
+                update_config(cx, move |c| c.apps.playhead = on);
+            }
+            Ok(json!({ "playhead": on, "install": "mandara update playhead apply", "remove": "mandara update playhead remove" }))
+        })
+        .arg(ArgSpec::optional("state", ArgKind::Enum, tk("on / off")).choices(&["on", "off", "toggle"]))
+        .example("apps playhead off"),
+    );
+    r.command(
+        CORE,
         CommandSpec::new("apps preferred", tk("The terminal, file manager and browser Mandara launches"), |_, cx| {
             let a = config(cx).read(cx).get().apps.clone();
             Ok(json!({ "terminal": a.terminal_command(), "file_manager": a.file_manager_command(), "browser": a.browser_command() }))

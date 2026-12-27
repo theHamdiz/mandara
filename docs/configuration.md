@@ -133,7 +133,7 @@ writes nothing for it outside `~/.config/mandara` and `~/.cache/mandara`.
 Switched on, Mandara writes its own theme file (backing up to
 `<file>.mandara-backup` anything already at that path that isn't Mandara's)
 or adds one include line to the app's config (backing the file up once
-first), and records what it did in
+first; for btop, Qt and KDE it sets the keys that select its theme), and records what it did in
 `~/.config/mandara/generated/app-themes.toml`. Switched off, it takes back
 exactly that: the line or block goes, files it created go if you didn't edit
 them, replaced files come back from their backup, and Kvantum's link and
@@ -359,7 +359,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Network & Bluetooth | `network.*` (`network.secret_agent`, on by default: Mandara asks for the Wi-Fi, 802.1X, VPN and mobile passwords NetworkManager needs; restart the shell to apply), `bluetooth.*` |
 | Power & idle | idle stages per power source, lock grace, battery alert levels (`power.low_percent`, `power.critical_percent`, `power.peripheral_low_percent` — also the coral mark of the battery OSD and the Bluetooth device rings), power profiles, session menu (its entries, the edge dock, grid or cards style — `session_menu.style` = `dock`, `grid` or `cards`, the cards lined up by `session_menu.cards_layout` = `row`, the default, or `column`, both centred and wrapping when they don't fit —, and where the dock opens: `session_menu.position` = `side`, the default, opposite the sidebar; `left`; `right`; `top`; `bottom`. At the bar, the menu joins an edge-frame bar or opens as a card beside a floating bar; away from the bar, it opens from the screen edge. Around the Notch bar, the background dim follows its rounded ends and shoulders, keeping the bar bright without leaving bright wallpaper at the screen corners. A bottom dock keeps it in a card above the dock), hooks (`idle.*`, `power.*`, `session_menu.*`, `hooks.*`) |
 | Date, time & location | formats, the clock panel's calendar (week numbers, `weekend` days, `hijri_dates`, `eastern_numerals`), the digits and calendar of the desktop clocks and widgets (`desktop_numerals`, `desktop_calendar`), calendars (refresh, reminders, agenda days), location, weather refresh (`datetime.*`, `calendar.*`, `location.*`, `weather.*`) |
-| Applications | default and preferred apps, autostart (`apps.*`); `apps.skwir` (on by default; shown in About → Updates) installs and updates skwir, Mandara's Files app, on a home-folder install ([details](install.md#files-app-skwir)) |
+| Applications | default and preferred apps, autostart (`apps.*`); `apps.skwir` (on by default; shown in About → Updates) installs and updates skwir, Mandara's Files app, on a home-folder install ([details](install.md#files-app-skwir)), and `apps.playhead` does the same for Playhead, its Music app ([details](install.md#music-app-playhead)). Switching one on later doesn't install it by itself: use **Install** in Studio → About, or `mandara update playhead apply` (`skwir apply`) |
 | Compositor | the generated drop-in (`compositor.manage`), window look, effects, rules, tags and layouts (`compositor.*`), border colours (`integrations.compositor_borders`); on MangoWM, which overview the shell opens (`compositor.mango_overview.style` = `classic`, the default packed-card overview, or a MangoWM 0.19+ workspace overview: `workspace-all`, `workspace-occupied`, `workspace-scroll-all`, `workspace-scroll-occupied`) and optional overview visuals, written only when set: the classic overview's `gap_inner` and `gap_outer` (MangoWM's `overview_gap_inner` / `overview_gap_outer`, also used by its hot area and overcircle) and the workspace overview's `gap`, `scroll_direction`, `focused_dim_opacity` and `unfocused_dim_opacity`; the Config doctor's start-up notification about new problems in your compositor config (`compositor.doctor_notify`, on by default) |
 
 ### Security & accounts
@@ -1771,19 +1771,20 @@ type_in_overview = false     # typing in Niri's or Umbriel's overview opens the 
 
 ```toml
 [launcher]
-app_synonyms = true          # Mandara's everyday words for some apps (Files finds skwir)
+app_synonyms = true          # Mandara's everyday words for some apps (Files finds skwir, Music finds Playhead)
 ```
 
 Some apps answer to everyday words Mandara gives them, in English and in
 the language you use Mandara in, next to their own name and desktop-entry
-keywords. Today that is skwir (`org.skwir.skwir`, Mandara's Files app):
-*Files*, *File manager* and *Folders* find it, and typing a whole one of
-them (`files`, `file manager`, `folders`, not just `file`) ranks it like an
-app with that exact name, in every launcher look. The words come from
-Mandara's translations, so they work even where skwir's own entry isn't
-translated, and an open launcher picks up your language's words once its
-translations finish downloading. Nothing is added for apps that aren't
-installed.
+keywords. Today these are skwir (`org.skwir.skwir`, Mandara's Files
+app), which *Files*, *File manager* and *Folders* find, and Playhead
+(`playhead`, its Music app), which *Music*, *Music player* and *Songs*
+find. Typing a whole one of them (`files`, `file manager`, `folders`,
+not just `file`) ranks it like an app with that exact name, in every
+launcher look. The words come from Mandara's translations, so they work
+even where skwir's own entry isn't translated, and an open launcher
+picks up your language's words once its translations finish downloading.
+Nothing is added for apps that aren't installed.
 
 With `app_synonyms = false` (Studio → Launcher → Search & results → *Find
 apps by everyday words*, or `mandara msg launcher synonyms off`), apps match

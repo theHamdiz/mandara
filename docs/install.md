@@ -126,6 +126,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-autostart` | Don't start Mandara with the compositor |
 | `--no-greeter` | Keep your login screen |
 | `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
+| `--no-playhead` | Don't install [Playhead](#music-app-playhead), Mandara's Music app |
 | `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
@@ -137,7 +138,7 @@ With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
 (the cursor suggests one you already have; the row stays on *detect
 automatically* until you choose) and switches autostart and the login screen
-on or off, as well as the Files app, before anything is installed. Every choice there is also a
+on or off, as well as the Files and Music apps, before anything is installed. Every choice there is also a
 flag: one you pass is left out of the menu, and `--yes`, `--dry-run` or a
 run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
@@ -145,8 +146,8 @@ or Ctrl-C leaves it without changing anything.
 
 `mandara uninstall` removes the binary, its companions and the desktop entry
 and empties the compositor drop-ins; your settings are kept. If Mandara
-installed skwir, it asks whether to remove that too (the answer is no unless
-you say yes).
+installed skwir or Playhead, it asks about each whether to remove that too
+(the answer is no unless you say yes).
 
 The on-device AI agent is an optional [companion](command-agent.md#companions),
 `mandara-agent`, kept out of the main binary. Install it later from **Studio →
@@ -259,6 +260,40 @@ would leave Flatpak and Snap apps without an Open or Save dialog.
   installs and updates it; Mandara never touches it.
 - **In a terminal:** `mandara update skwir` shows what's installed and the
   latest release, `mandara update skwir apply` installs or updates it.
+
+### Music app (Playhead)
+
+[Playhead](https://github.com/edinabazi/playhead) is Mandara's Music app: a
+player for the music files on your computer. On a home-folder install for
+64-bit Intel, AMD or Arm Linux with glibc, `mandara install` downloads
+Playhead's latest release (never a pre-release), checks it against the
+release's `SHA256SUMS` and puts it in `~/.local/share/mandara/apps/playhead`,
+with its desktop entry and icon in `~/.local/share`. A release without
+`SHA256SUMS` is never installed, and up to 1.0.6 Playhead published none, so it
+comes with the first release that has one. *Music*, *Music player* and *Songs* find it
+in the launcher.
+
+After that it updates with Mandara, like the Files app: Studio → About shows
+its version and the latest release, and **Update now** builds the new copy
+beside the old one and swaps it in at once. This copy of Playhead never
+updates itself, so you're told about each version only once.
+
+- **Leave it out:** the Music app row of the setup screen, `--no-playhead`,
+  the *Install and update Playhead* switch in Studio → About, or
+  `mandara msg apps playhead off` (`[apps] playhead = false`). Switching it
+  off stops the checks and updates; a copy already installed stays until you
+  remove it in Studio → About, or with `mandara update playhead remove`.
+- **Your music stays yours.** Your music files, library and Playhead's
+  settings are never touched, also when you remove the copy.
+- **Usage data:** whether Playhead shares anonymous usage is Playhead's own
+  setting, in its Settings → General → *Share anonymous usage*.
+- **Already have Playhead?** If your system installed it, or you run its
+  AppImage or a copy of your own, Mandara leaves it to you and never installs
+  a second one.
+- **Installed Mandara with a package manager?** Then Mandara never installs
+  Playhead; get it from Playhead's own releases.
+- **In a terminal:** `mandara update playhead` shows what's installed and the
+  latest release, `mandara update playhead apply` installs or updates it.
 
 ### Languages
 

@@ -1,5 +1,5 @@
 //! Background update checks (`updates.self_check`): Mandara itself, with
-//! `updates.plugins` marketplace plugins and, with `apps.skwir`, the copy
+//! `updates.plugins` marketplace plugins and, with `apps.skwir` and `apps.playhead`, the copies
 //! of skwir (Mandara's Files app) Mandara installed. The checks reuse their
 //! cached answer for `updates.check_interval_hours`, so this ticks often
 //! but asks GitHub rarely; each new version is announced once with a
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gpui::App;
 use mandara_i18n::{t, tf};
-use mandara_services::self_update::{self as su, plugins, skwir};
+use mandara_services::self_update::{self as su, bundled::Bundled, plugins};
 
 use crate::state::config;
 
@@ -35,9 +35,9 @@ pub fn init(cx: &mut App) {
         let mut failures = 0u32;
         loop {
             let mut wait = TICK;
-            let (updates, with_skwir) = cx.update(|cx| {
+            let (updates, apps) = cx.update(|cx| {
                 let snapshot = config(cx).read(cx).snapshot();
-                (snapshot.updates.clone(), snapshot.apps.skwir)
+                (snapshot.updates.clone(), Bundled::ALL.into_iter().filter(|app| app.enabled(&snapshot.apps)).collect::<Vec<_>>())
             });
             if updates.self_check && !mandara_services::offline::is_offline() {
                 let interval = updates.interval();
@@ -47,18 +47,24 @@ pub fn init(cx: &mut App) {
                     let plugins = if with_plugins { plugins::check_all(false, interval).inspect_err(|e| tracing::debug!("plugin update check: {e}")) } else { Ok(Vec::new()) };
                     // Only a copy Mandara installed is checked here (Studio offers
                     // the first install); switched off, nothing is asked.
-                    let skwir = if with_skwir && skwir::Layout::current().installed().is_some() {
-                        skwir::check(&skwir::status(true), false, interval).inspect_err(|e| tracing::debug!("skwir update check: {e}"))
-                    } else {
-                        Ok(None)
-                    };
-                    let failed = shell.is_err() || plugins.is_err() || skwir.is_err();
+                    let mut failed = shell.is_err() || plugins.is_err();
+                    let mut app_updates = Vec::new();
+                    for which in apps.into_iter().filter(|which| which.installed().is_some()) {
+                        let app = which.app();
+                        match app.check(&which.status(true), false, interval) {
+                            Ok(Some(u)) if u.available && app.first_announcement(&u) => app_updates.push((app, u)),
+                            Ok(_) => {}
+                            Err(e) => {
+                                tracing::debug!("{} update check: {e}", which.key());
+                                failed = true;
+                            }
+                        }
+                    }
                     let shell = shell.ok().filter(|i| i.available && su::first_shell_announcement(&i.latest));
                     let plugins: Vec<_> = plugins.unwrap_or_default().into_iter().filter(|u| u.available && plugins::first_announcement(u)).collect();
-                    let skwir = skwir.ok().flatten().filter(|u| u.available && skwir::first_announcement(u));
-                    (shell, plugins, skwir, failed)
+                    (shell, plugins, app_updates, failed)
                 });
-                let (shell, plugin_updates, skwir_update, failed) = task.await;
+                let (shell, plugin_updates, app_updates, failed) = task.await;
                 failures = if failed { failures.saturating_add(1) } else { 0 };
                 wait = next_look(failures, interval);
                 cx.update(|cx| {
@@ -74,8 +80,8 @@ pub fn init(cx: &mut App) {
                     for u in plugin_updates {
                         notify(tf("{plugin} {version} is available", &[("plugin", &u.id), ("version", &u.latest_version())]), t("Update it from Studio → Plugins.").to_string(), cx);
                     }
-                    if let Some(u) = skwir_update {
-                        notify(tf("{plugin} {version} is available", &[("plugin", &skwir::NAME), ("version", &u.release.version)]), t("Install it from Studio → About.").to_string(), cx);
+                    for (app, u) in app_updates {
+                        notify(tf("{plugin} {version} is available", &[("plugin", &app.name), ("version", &u.release.version)]), t("Install it from Studio → About.").to_string(), cx);
                     }
                 });
             }

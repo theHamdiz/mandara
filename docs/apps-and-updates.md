@@ -53,12 +53,16 @@ plugin, so you can switch it off or remove it like any other.
 
 ## Applications and the uninstaller
 
-Studio → Applications has four tabs (`mandara studio applications --tab
-installed|defaults|startup|launching`):
+Studio → Applications has five tabs (`mandara studio applications --tab
+installed|mandara|defaults|startup|launching`):
 
 - **Installed**: search every app, see where it came from (pacman, APT,
   DNF / Zypper, XBPS, APK, Portage, eopkg, Nix, Flatpak, Snap, AppImage or a
   local entry), and open, hide, rename or uninstall it.
+- **Mandara apps**: the apps that come along with Mandara, skwir for files and
+  Playhead for music. Open, install or remove each here. Opening the tab asks
+  nothing of the network: press **Check for updates** to see and install a
+  newer version of just these apps.
 - **Defaults**, **Startup** (apps at login) and **Launching** (wrapper,
   systemd scope, terminal for terminal apps).
 
@@ -303,6 +307,10 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   checked with the plugins, at the same interval, and announced once. A
   packaged Mandara, or a skwir your system installed, is left to your
   package manager ([details](install.md#files-app-skwir)).
+- **And the Music app.** Playhead has its own row below skwir's and works the
+  same way: its latest release that carries a `SHA256SUMS` is downloaded,
+  checked against it and swapped in as one folder
+  ([details](install.md#music-app-playhead)).
 - **Polite.** Each new version is announced once, background checks respect
   offline mode, and installs owned by a package manager (pacman, apt, dnf)
   are left to it.

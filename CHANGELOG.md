@@ -6,8 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara asks GitHub far less often, and the website is tidier, with a film you
-can move through.
+Mandara's own apps get a home in Studio, with a Music app on its way, and
+Mandara asks GitHub far less often.
+
+### New
+
+- **Ready for a Music app: Playhead.** Mandara can now set up and update
+  [Playhead](https://github.com/edinabazi/playhead), a player for the music
+  files on your computer, next to the Files app on a home-folder install. It
+  only installs releases that come with checksums, and Playhead's don't yet, so
+  it arrives with the first one that does. Then “Music”, “Music player” or
+  “Songs” opens it. Leave it out with `--no-playhead`, or switch it off in
+  Studio → About; a Playhead you installed yourself is left alone.
+- **Mandara's apps have their own tab.** Studio → Applications → Mandara apps
+  lists skwir and Playhead, and lets you open, install, update or remove them.
+  Newer versions are looked up only when you press **Check for updates**, and
+  skwir now shows its own icon everywhere Studio mentions it.
 
 ### Improved
 
@@ -22,6 +36,20 @@ can move through.
   after a failed try. The contributors on About are read once a day, and the
   plugin store keeps its list for six hours, so a slow connection or GitHub's
   hourly limit gets in your way less often.
+
+### Fixed
+
+- **btop wears Mandara's colors as soon as you switch its template on.**
+  Mandara wrote the theme but left choosing it to you, without saying so. It now
+  selects it in btop's settings, leaves a theme you pick in btop later alone,
+  and brings back your earlier one when you switch the template off.
+- **Mandara Studio always shows Mandara's icon.** Run from a folder instead of
+  an installed copy, its window had only a letter in the dock and on the bar.
+- **App icons are sharp in Studio.** The Applications page shrank large icons
+  crudely, which left their corners jagged.
+- **An interrupted app update never costs you the app.** If your computer
+  went off at the exact moment an update of skwir was swapped in, the copy you
+  had could be lost. It now comes back the next time Mandara looks after it.
 
 ## 0.66.5 — 2026-12-27
 

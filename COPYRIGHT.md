@@ -25,7 +25,8 @@ from Reem Kufi (SIL Open Font License 1.1, its text in
 `crates/mandara-ui/assets/calligraphy/OFL.txt`). Ink Rush's comic display face is
 Bangers by Vernon Adams (SIL Open Font License 1.1, its text in
 `assets/fonts/bangers/OFL.txt`), downloaded on demand like the other Google
-Fonts.
+Fonts. The icon of [skwir](https://github.com/skwir-org/skwir), Mandara's Files
+app, is its project's own (Apache-2.0, its text in `assets/apps/skwir.LICENSE`).
 
 The full license text is in [LICENSE.md](LICENSE.md).
 

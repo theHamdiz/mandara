@@ -443,15 +443,26 @@ pub fn any_icon(spec: &str, size: f32, tint: Color) -> gpui::AnyElement {
     any_icon_at(spec, size, size, tint)
 }
 
+/// skwir's own icon, in colour, whether or not skwir is installed.
+pub fn skwir_icon(size: f32) -> gpui::AnyElement {
+    embedded(crate::launcher_art::SKWIR_PATH, size, size)
+}
+
+/// Artwork embedded in Mandara ([`crate::launcher_art`]).
+fn embedded(path: &str, size: f32, decode_size: f32) -> gpui::AnyElement {
+    use gpui::{ObjectFit, StyledImage as _, img};
+    div().size(px(size)).flex_none().child(img(crate::icon_raster::source(std::path::Path::new(path), decode_size.max(size))).size_full().object_fit(ObjectFit::Contain)).into_any_element()
+}
+
 /// [`any_icon`] drawn at `size` from a bitmap decoded for `decode_size`:
 /// an icon that grows or shrinks in an animation passes its final size, so
 /// it never waits on a decode per frame.
 pub fn any_icon_at(spec: &str, size: f32, decode_size: f32, tint: Color) -> gpui::AnyElement {
-    use gpui::{IntoElement as _, ObjectFit, StyledImage as _, img};
+    use gpui::{ObjectFit, StyledImage as _, img};
     let spec = spec.trim();
     let bundled = if spec == BRAND_SPEC { Some(crate::launcher_art::PHOENIX_PATH) } else { crate::launcher_art::find(spec).map(|icon| icon.path) };
     if let Some(path) = bundled {
-        return div().size(px(size)).flex_none().child(img(crate::icon_raster::source(std::path::Path::new(path), decode_size.max(size))).size_full().object_fit(ObjectFit::Contain)).into_any_element();
+        return embedded(path, size, decode_size);
     }
     if let Some(name) = ICON_NAMES.iter().find(|n| **n == spec) {
         return icon(name, size, tint).into_any_element();

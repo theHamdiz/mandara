@@ -638,6 +638,20 @@ fn export_with(
     } else if let Err(error) = super::post_action::undo("qt", locations) {
         native.errors.insert("qt".into(), error.to_string());
     }
+    if ended() {
+        return Ok(Report { files: native.files, errors: native.errors, ..Default::default() });
+    }
+    // btop shows a theme only once its config names it.
+    if targets.btop {
+        let theme = locations.config.join("btop/themes/mandara.theme");
+        if native.files.contains(&theme)
+            && let Err(error) = super::post_action::run("btop-theme", "btop", &[theme], locations)
+        {
+            native.errors.insert("btop".into(), error.to_string());
+        }
+    } else if let Err(error) = super::post_action::undo("btop", locations) {
+        native.errors.insert("btop".into(), error.to_string());
+    }
     if superseded() {
         return Ok(Report {
             files: native.files,

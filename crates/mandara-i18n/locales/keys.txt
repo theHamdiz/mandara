@@ -384,7 +384,6 @@ A work desk along the bottom: focus timer in the middle, tasks, notes and system
 A “Mandara” Kvantum theme in ~/.cache/mandara/themes/kvantum
 A “Mandara” color scheme in ~/.config/wezterm/colors
 A “Mandara” editor theme
-A “mandara” btop theme
 AI Shell Agent
 AI agent companion
 AI rendering of the meaning
@@ -663,7 +662,7 @@ Also installed
 Also installs {count} packages
 Also list boot, EFI and other internal system partitions
 Also put the window on tag {n}
-Also remove skwir, the Files app Mandara installed in {path}?
+Also remove {app}, the app Mandara installed in {path}?
 Also show apps that aren't kept in the dock while they run
 Also show tag {n}
 Also undoes the newer changes above
@@ -1490,6 +1489,7 @@ Check every package source now (read-only)
 Check everything now and answer with the results (JSON)
 Check failed
 Check for failed units every
+Check for updates
 Check for updates automatically
 Check integrity
 Check its address in Studio, or try again in a moment.
@@ -1963,7 +1963,7 @@ Could not read the logs
 Could not read this feed: {error}
 Could not read {path}: {error}. Left it unchanged.
 Could not refresh {feeds}; trying again later
-Could not remove skwir. Remove {path} yourself.
+Could not remove {app}. Remove {path} yourself.
 Could not remove {path}: {error}
 Could not restart into the firmware setup: {error}
 Could not restore the shortcut service: {error}
@@ -2421,6 +2421,7 @@ Doesn't parse: {error}
 Dokkodo
 Don Quixote I.46
 Don Quixote II.10
+Don't install Playhead, Mandara's Music app (Studio → About can install it later).
 Don't install skwir, Mandara's Files app (Studio → About can install it later).
 Done
 Done today
@@ -2474,7 +2475,6 @@ Downloading Mandara…
 Downloading in the Hadith panel
 Downloading languages for the new version…
 Downloading models {percent}%
-Downloading skwir {version} ({size})…
 Downloading the Qur'an
 Downloading the adhan: {error}
 Downloading the adhan… {percent}%
@@ -2484,6 +2484,7 @@ Downloading the recitation · {pct}%
 Downloading the recitation…
 Downloading the skwir {version} update ({size})…
 Downloading the smart update ({size})…
+Downloading {app} {version} ({size})…
 Downloading {collection}
 Downloading {file}: {error}
 Downloading {language}…
@@ -2943,14 +2944,12 @@ File transfer
 File, e.g. ~/mandara-settings.toml
 Files
 Files app
-Files app (skwir)
-Files app: skipped. Install skwir later from Studio → About.
 Files from skwird
 Files in a fan
 Files in a stack
 Files in plain searches
 Files prefix
-Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords
+Files, File manager and Folders find skwir, and Music, Music player and Songs find Playhead, in English and in Mandara's language. Off: apps match only their own names and keywords
 Files, pictures, text and links wait here until you drag them out
 Filesystem
 Filesystem maintenance
@@ -3942,6 +3941,7 @@ Install all
 Install an archive…
 Install an icon theme from an archive or a folder on this computer, or from a link. Every theme found in it is checked (a valid index.theme and its icons); scripts in it are never run or kept.
 Install and enable power-profiles-daemon to switch profiles
+Install and update Playhead
 Install and update skwir
 Install anyway
 Install apps
@@ -4011,8 +4011,8 @@ Installed, but not unlocked when you log in
 Installing
 Installing native packages is turned off in the App Installer settings
 Installing needed your password, and it wasn't given.
-Installing skwir…
 Installing system packages is turned off.
+Installing {app}…
 Installing {app}… {pct}%
 Installing {percent}%
 Installing {percent}% · Cancel
@@ -4822,14 +4822,14 @@ Mandara equalizer
 Mandara fonts
 Mandara handles idle
 Mandara handles notifications
-Mandara hasn't installed skwir
+Mandara hasn't installed {app}
 Mandara host
 Mandara installs .ttf, .otf and .ttc fonts, and .zip archives with them
 Mandara installs native packages only with your system's own package manager: it never converts them or runs them in a container.
 Mandara is free and always will be. If it makes your desktop a little nicer and you'd like to say thanks, you can chip in toward the AI credits and developer time behind it. Completely optional: using it, sharing it and reporting bugs help just as much.
 Mandara is installed.
 Mandara isn't drawing the wallpaper (Fit & effects)
-Mandara isn't installed in your home folder, so it leaves skwir to you
+Mandara isn't installed in your home folder, so it leaves {app} to you
 Mandara isn't running, so its dialog can't open.
 Mandara itself updates from About.
 Mandara lock screen
@@ -4852,7 +4852,7 @@ Mandara starts these at login
 Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed.
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
-Mandara uses the skwir already installed ({path}) and doesn't install a second copy
+Mandara uses the {app} already installed ({path}) and doesn't install a second copy
 Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
 Mandara wrote “{key}”, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
@@ -5187,7 +5187,9 @@ Muqaddimah
 Murasaki Shikibu
 Music
 Music & visualizers
+Music app
 Music or video playing over MPRIS holds back screen-off and sleep, never the lock
+Music player
 Music, screenshots, color and ambient sound
 Muslim
 Mute
@@ -6463,6 +6465,7 @@ Playback state, levels, preset and sleep timer
 Playful
 Playful springs that swing past and back
 Playful, bright cursors in bold colors
+Playhead, Mandara's Music app, comes from its latest release into your home folder and updates with Mandara's other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it. A packaged Mandara, or a Playhead your system installed, is left to your package manager
 Playing
 Playing to {device}
 Playlist
@@ -7059,9 +7062,9 @@ Removed · {size} freed
 Removes {home} and everything in it
 Removing
 Removing reviewed files…
-Removing skwir…
 Removing the selected snapshot…
 Removing turns it off and takes it out of the bar and sidebar. It waits under Removed Mandara plugins until you restore it.
+Removing {app}…
 Removing…
 Rename
 Rename a bar in Studio
@@ -8078,6 +8081,7 @@ Some of your settings were reset
 Something went wrong while installing. The details say what.
 Something went wrong with this font
 Somewhere in your config
+Songs
 Soothing pastel cursors in the Catppuccin flavors and accents
 Soothing pastel flavours, from the dark Mocha to the light Latte
 Sor Juana Inés de la Cruz
@@ -8372,6 +8376,7 @@ Swipe distance
 Swipe to dismiss
 Swirl
 Switch
+Switch Mandara's own copy of Playhead, its Music app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)
 Switch Mandara's own copy of skwir, its Files app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)
 Switch a bar off without deleting it
 Switch a bar on
@@ -8704,6 +8709,7 @@ The app override moved. Refresh before using Undo.
 The app permissions changed. Refresh before saving.
 The app's icon answers when one of its windows minimizes
 The app's name, the window's title, or both
+The apps that come along with Mandara, each made by its own project. A newer version shows up here after you press Check for updates.
 The archive contains unsafe paths
 The archive has no {path}
 The archive has too many files
@@ -9137,9 +9143,6 @@ The sidebar keeps at least one tab
 The sidebar opens on hover here
 The sidebar's tabs and their widgets
 The signed release has no unique checksum for this archive.
-The skwir download has no skwir program, so it wasn't installed
-The skwir download holds an entry Mandara doesn't install ({path}), so it wasn't installed
-The skwir download is larger than Mandara accepts, so it wasn't installed
 The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain
 The slideshow playlist is empty
 The slideshow's settings, source size, next change and pause
@@ -9220,6 +9223,9 @@ The window switcher is not open
 The window switcher is turned off (Studio → Window switcher)
 The world clock holds up to {n} cities
 The world is like a Mask dancing. If you want to see it well, you do not stand in one place.
+The {app} download has no {app} program, so it wasn't installed
+The {app} download holds an entry Mandara doesn't install ({path}), so it wasn't installed
+The {app} download is larger than Mandara accepts, so it wasn't installed
 The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
 The {title} at {path} isn't ready ({problem}); reinstall it with `{command}`
@@ -9645,7 +9651,7 @@ Tue
 Tuning
 Turbulence
 Turn
-Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)
+Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir; Music, Music player and Songs find Playhead)
 Turn Mandara's idle stages (fade, lock, screens off, sleep) on or off
 Turn a plugin off; it stops everything it runs
 Turn a plugin on (a removed Mandara plugin is restored)
@@ -10012,7 +10018,7 @@ Uses your GPU
 Uses your location from Studio → Date, time & location. Nothing is fetched from the network.
 Uses your sound theme (Studio → Audio & media → Sounds)
 Using the GITHUB_TOKEN variable
-Using the skwir already installed
+Using the {app} already installed
 Usual station
 Usually 6500 K (untinted)
 Usually silent
@@ -10465,6 +10471,7 @@ Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/deskto
 Write the settings to a file (changes = only values that differ from the defaults)
 Writes Mandara.colors and selects it in Plasma (kdeglobals); open apps reload
 Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours
+Writes a mandara theme and selects it in btop.conf. Your earlier theme comes back when you switch this off.
 Writes to Mandara's log, tagged with your plugin's id.
 Writes window rules, layouts, looks, input settings and your theme's border colors to Mandara's own drop-in, and reloads your compositor
 Writes your keyboard, mouse and touchpad settings to Mandara's compositor drop-in
@@ -10591,7 +10598,7 @@ Your own icon sets
 Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours
 Your own plugins while you build them: enabled automatically and reloaded on every change.
 Your package manager couldn't fit this package with what is already installed.
-Your package manager installs and updates skwir, along with Mandara
+Your package manager installs and updates {app}, along with Mandara
 Your palette in other apps, with a catalog of templates
 Your picture
 Your picture is ~/.face or your account picture.
@@ -11127,16 +11134,6 @@ serve one request on standard input
 session action
 settings
 short or long (default: the one due, else short)
-skwir can't be started from {path}
-skwir has no release for this system yet
-skwir is already being installed or updated
-skwir is in {path}
-skwir is switched off: Mandara doesn't install, check or update it
-skwir publishes its Linux build for 64-bit Intel and AMD systems with glibc only
-skwir was removed
-skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`.
-skwir {version} is already installed
-skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again.
 skwir {version} isn't signed, so it wasn't installed
 skwir {version}'s signature doesn't match skwir's release key, so it wasn't installed
 skwir's {file} can't be read ({what})
@@ -11313,18 +11310,31 @@ your default
 {action} in {seconds} s
 {action} — press and hold
 {apps} already controls the colours of {outputs}. Quit it, and take it out of your startup, to use Mandara's night light.
+{app} can't be started from {path}
+{app} changed since the last check. Check for updates again.
 {app} crashed
+{app} has no release for this system yet
 {app} holds {profile}
 {app} holds {profile} · {reason}
+{app} is already being installed or updated
+{app} is in {path}
 {app} is installed
 {app} is one of your default apps (terminal, browser or file manager)
 {app} is ready
+{app} is switched off: Mandara doesn't install, check or update it
 {app} now opens {kind}
+{app} publishes its Linux build for 64-bit Intel and AMD systems with glibc only
+{app} publishes its Linux build for 64-bit Intel, AMD and Arm systems with glibc only
+{app} was removed
 {app} was uninstalled
 {app} was uninstalled; {count} items moved to the Trash
 {app} wasn't installed
+{app} wasn't installed. Install it later from Studio → About, or with `{command}`.
+{app} {version} is already installed
+{app} {version} is installed, but it couldn't be added to your app menu ({error}). Run `{command}` to try again.
 {app} · minimized
 {app}, Mandara's Files app
+{app}, Mandara's Music app
 {app}: daily limit reached
 {author}, {work}
 {binary} answered with more than expected
@@ -11485,8 +11495,8 @@ your default
 {file} describes {other} instead of {version}
 {file} doesn't compile: {error}
 {file} doesn't include {drop_in}
-{file} doesn't match skwir's SHA256SUMS, so it wasn't installed
 {file} doesn't match the signed checksums
+{file} doesn't match {app}'s SHA256SUMS, so it wasn't installed
 {file} failed verification
 {file} failed verification (sha256 {got})
 {file} has no published checksum; not installing it
@@ -11500,7 +11510,7 @@ your default
 {file} isn't a file
 {file} isn't a sound file
 {file} isn't an app Mandara can install (AppImage, Flatpak, archive or package)
-{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed
+{file} isn't listed in {app}'s SHA256SUMS, so it wasn't installed
 {file} isn't needed any more
 {file} not found: build the plugin and copy the .wasm here
 {file} sources Mandara's drop-in
@@ -11658,6 +11668,7 @@ your default
 {path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`
+{path} holds files Mandara didn't put there, so {app} wasn't installed
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
@@ -11730,6 +11741,7 @@ your default
 {recorder} stopped unexpectedly
 {recorder} stopped: {reason}
 {region} memory
+{role}: skipped. Install {app} later from Studio → About.
 {running} of {count} running
 {running} running · {finished} finished
 {seconds}s timer
@@ -11785,6 +11797,7 @@ your default
 {total} frames drawn since start
 {unit}: {error}
 {url} has no known checksum, so Mandara can't tell whether it is what its author published. Install it only from a source you trust; it is checked like any theme and nothing in it is run.
+{url} isn't a secure address (https), so nothing was downloaded
 {url} isn't pinned to a checksum, so Mandara can't vouch for it. Run the command again with {flag} to install it anyway.
 {used} / {total}
 {used} of {total}

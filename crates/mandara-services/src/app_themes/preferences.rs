@@ -158,6 +158,12 @@ fn write_checked(path: &Path, original: &str, next: &str) -> Result<()> {
     mandara_config::store::write_atomic_checked(&lock, before, next.as_bytes()).map(|_| ())
 }
 
+/// Whether `owner` already changed `path` and hasn't been undone since.
+pub fn manages(owner: &str, path: &Path, locations: &Locations) -> Result<bool> {
+    let record = load(&record_path(locations))?;
+    Ok(record.owners.get(owner).is_some_and(|changes| changes.iter().any(|change| change.path == path)))
+}
+
 /// The write-ahead record survives a failed application or a shell restart.
 pub fn set(owner: &str, path: &Path, keys: &Sections, locations: &Locations) -> Result<()> {
     set_with(owner,path,keys,Format::Ini,locations,&write_checked)

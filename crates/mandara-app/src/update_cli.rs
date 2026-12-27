@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use mandara_greeter::refresh::{self, Outcome};
 use mandara_services::marketplace::{Finding, Vetting};
-use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Method, Progress, install, plugins, skwir};
+use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Method, Progress, bundled::Bundled, install, plugins};
 
 #[derive(Args)]
 pub struct UpdateArgs {
@@ -67,18 +67,23 @@ enum Action {
     /// skwir, Mandara's Files app, on a home-folder install (`[apps] skwir`).
     Skwir {
         #[command(subcommand)]
-        action: Option<SkwirAction>,
+        action: Option<BundledAction>,
+    },
+    /// Playhead, Mandara's Music app, on a home-folder install (`[apps] playhead`).
+    Playhead {
+        #[command(subcommand)]
+        action: Option<BundledAction>,
     },
 }
 
 #[derive(Subcommand)]
-enum SkwirAction {
+enum BundledAction {
     /// Show Mandara's copy and the newest release (the default).
     Check {
         #[arg(long)]
         json: bool,
     },
-    /// Install skwir's newest release, or update Mandara's copy to it.
+    /// Install the newest release, or update Mandara's copy to it.
     Apply {
         /// Show what would be downloaded without installing.
         #[arg(long)]
@@ -296,69 +301,81 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
         }
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
-        Action::Skwir { action } => skwir_main(action.unwrap_or(SkwirAction::Check { json: false })),
+        Action::Skwir { action } => bundled_main(Bundled::Skwir, action.unwrap_or(BundledAction::Check { json: false })),
+        Action::Playhead { action } => bundled_main(Bundled::Playhead, action.unwrap_or(BundledAction::Check { json: false })),
     }
 }
 
-/// `[apps] skwir`, read without creating anything.
-fn skwir_enabled() -> bool {
+/// The app's switch in `[apps]`, read without creating anything.
+fn bundled_enabled(which: Bundled) -> bool {
     let path = mandara_config::paths::config_file();
-    if path.exists() { mandara_config::ConfigStore::open(path).map(|s| s.get().apps.skwir).unwrap_or(true) } else { mandara_config::ShellConfig::default().apps.skwir }
+    if path.exists() { mandara_config::ConfigStore::open(path).map(|s| which.enabled(&s.get().apps)).unwrap_or(true) } else { which.enabled(&mandara_config::ShellConfig::default().apps) }
 }
 
-fn skwir_main(action: SkwirAction) -> Result<()> {
-    let layout = skwir::Layout::current();
-    if let SkwirAction::Remove = action {
+fn bundled_main(which: Bundled, action: BundledAction) -> Result<()> {
+    let (name, key) = (which.app().name, which.key());
+    let (dir, binary) = which.place();
+    if let BundledAction::Remove = action {
         // Removing works whatever the switch says: it is how you undo an install.
-        skwir::remove(&layout).map_err(anyhow::Error::msg)?;
-        println!("removed skwir from {}", layout.dir.display());
+        which.remove().map_err(anyhow::Error::msg)?;
+        println!("removed {name} from {}", dir.display());
         return Ok(());
     }
-    let status = skwir::status(skwir_enabled());
-    let json = matches!(action, SkwirAction::Check { json: true });
-    let Some(update) = skwir::check(&status, true, su::MIN_INTERVAL).map_err(anyhow::Error::msg)? else {
+    let status = which.status(bundled_enabled(which));
+    let json = matches!(action, BundledAction::Check { json: true });
+    let checked = which.app().check(&status, true, su::MIN_INTERVAL);
+    // The app menu entry of an installed copy needs no release: written
+    // again even when GitHub can't be reached, before saying so.
+    if checked.is_err()
+        && status.installed.is_some()
+        && matches!(action, BundledAction::Apply { dry_run: false })
+        && let Some(warning) = which.repair().map_err(anyhow::Error::msg)?
+    {
+        eprintln!("{warning}");
+    }
+    let Some(update) = checked.map_err(anyhow::Error::msg)? else {
         if json {
             println!("{}", serde_json::to_string_pretty(&status)?);
         } else {
             // Nothing for Mandara to do is no error (`mandara install` runs this).
-            println!("{}", status.blocked.as_ref().map(skwir::Blocked::note).unwrap_or_default());
+            println!("{}", status.blocked.as_ref().map(|b| b.note(which.app())).unwrap_or_default());
         }
         return Ok(());
     };
     match action {
-        SkwirAction::Check { json: true } => println!("{}", serde_json::to_string_pretty(&update)?),
-        SkwirAction::Check { json: false } => match (&update.installed, update.available) {
-            (Some(v), false) => println!("skwir {v} is up to date ({})", layout.dir.display()),
-            (Some(v), true) => println!("skwir {} is available (you have {v}), {}: install it with `mandara update skwir apply`", update.release.version, su::human_size(update.download_size())),
-            (None, _) => println!("skwir {} isn't installed, {}: install it with `mandara update skwir apply`", update.release.version, su::human_size(update.download_size())),
+        BundledAction::Check { json: true } => println!("{}", serde_json::to_string_pretty(&update)?),
+        BundledAction::Check { json: false } => match (&update.installed, update.available) {
+            (Some(v), false) => println!("{name} {v} is up to date ({})", dir.display()),
+            (Some(v), true) => println!("{name} {} is available (you have {v}), {}: install it with `mandara update {key} apply`", update.release.version, su::human_size(update.download_size())),
+            (None, _) => println!("{name} {} isn't installed, {}: install it with `mandara update {key} apply`", update.release.version, su::human_size(update.download_size())),
         },
-        SkwirAction::Apply { dry_run } => {
+        BundledAction::Apply { dry_run } => {
             if !update.available {
-                println!("skwir {} is up to date", update.release.version);
-                // Its app menu entry, file chooser and PATH links, written
-                // again (how a failed one is retried).
-                if !dry_run && let Some(warning) = skwir::repair(&layout).map_err(anyhow::Error::msg)? {
+                println!("{name} {} is up to date", update.release.version);
+                // Its app menu entry (and skwir's file chooser and PATH
+                // links), written again (how a failed one is retried).
+                if !dry_run && let Some(warning) = which.repair().map_err(anyhow::Error::msg)? {
                     eprintln!("{warning}");
                 }
             } else if dry_run {
                 let (likely, full) = (update.download(), update.full_download());
                 if likely.file == full.file {
-                    println!("would download {} ({}) and install it in {}", full.file, su::human_size(full.size), layout.dir.display());
+                    println!("would download {} ({}) and install it in {}", full.file, su::human_size(full.size), dir.display());
                 } else {
                     // The set applies only if the installed program is the
                     // release it starts from: known once update.json is read.
-                    println!("would download {} ({}), or {} ({}) if that update doesn't apply, and install it in {}", likely.file, su::human_size(likely.size), full.file, su::human_size(full.size), layout.dir.display());
+                    println!("would download {} ({}), or {} ({}) if that update doesn't apply, and install it in {}", likely.file, su::human_size(likely.size), full.file, su::human_size(full.size), dir.display());
                 }
             } else {
-                let report = skwir::apply(&update, &layout, &print_progress).map_err(anyhow::Error::msg)?;
-                println!("skwir {}: {}", report.version, describe(&report));
-                println!("installed {}", layout.binary().display());
+                let report = which.apply(&update, &print_progress).map_err(anyhow::Error::msg)?;
+                println!("{name} {}: {}", report.version, describe(&report));
+                println!("installed {}", binary.display());
                 if let Some(warning) = &report.incomplete {
                     eprintln!("{warning}");
                 }
             }
         }
-        SkwirAction::Remove => {}
+        BundledAction::Remove => {}
     }
     Ok(())
 }

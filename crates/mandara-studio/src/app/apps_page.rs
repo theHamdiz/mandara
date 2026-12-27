@@ -44,7 +44,7 @@ use crate::registry::{self, Section, Setting};
 use crate::tokens::*;
 
 /// App icon size in rows and cards.
-const APP_ICON_PX: f32 = 28.0;
+pub(super) const APP_ICON_PX: f32 = 28.0;
 /// App icon size on Installed cards.
 const CARD_ICON_PX: f32 = 40.0;
 /// Category cards.
@@ -96,18 +96,21 @@ const GRADIENT_DEG: f32 = 120.0;
 pub enum AppsTab {
     #[default]
     Installed,
+    /// The apps Mandara brings along ([`super::bundled_row`]).
+    Mandara,
     Defaults,
     Startup,
     Launching,
 }
 
 impl AppsTab {
-    pub const ALL: [AppsTab; 4] = [AppsTab::Installed, AppsTab::Defaults, AppsTab::Startup, AppsTab::Launching];
+    pub const ALL: [AppsTab; 5] = [AppsTab::Installed, AppsTab::Mandara, AppsTab::Defaults, AppsTab::Startup, AppsTab::Launching];
 
     /// Deep-link name (`mandara studio applications --tab startup`).
     pub fn slug(self) -> &'static str {
         match self {
             AppsTab::Installed => "installed",
+            AppsTab::Mandara => "mandara",
             AppsTab::Defaults => "defaults",
             AppsTab::Startup => "startup",
             AppsTab::Launching => "launching",
@@ -118,6 +121,7 @@ impl AppsTab {
         let s = s.trim().to_ascii_lowercase();
         Self::ALL.into_iter().find(|t| t.slug() == s).or(match s.as_str() {
             "apps" | "uninstall" | "all" => Some(AppsTab::Installed),
+            "mandara-apps" | "bundled" | "first-party" => Some(AppsTab::Mandara),
             "default" | "default-apps" | "mime" => Some(AppsTab::Defaults),
             "autostart" | "login" | "start" => Some(AppsTab::Startup),
             "launch" | "launch-options" | "wrapper" => Some(AppsTab::Launching),
@@ -128,6 +132,7 @@ impl AppsTab {
     fn label(self) -> &'static str {
         match self {
             AppsTab::Installed => t("Installed"),
+            AppsTab::Mandara => t("Mandara apps"),
             AppsTab::Defaults => t("Defaults"),
             AppsTab::Startup => t("Startup"),
             AppsTab::Launching => t("Launching"),
@@ -137,6 +142,7 @@ impl AppsTab {
     fn icon(self) -> &'static str {
         match self {
             AppsTab::Installed => "grid",
+            AppsTab::Mandara => "package",
             AppsTab::Defaults => "check",
             AppsTab::Startup => "zap",
             AppsTab::Launching => "sliders",
@@ -233,15 +239,21 @@ fn st(cx: &mut gpui::App) -> &mut AppsStudio {
     cx.default_global::<AppsStudio>()
 }
 
+/// An app was installed or removed here: its lists are read again.
+pub(super) fn apps_changed(cx: &mut gpui::App) {
+    let s = st(cx);
+    (s.entries_at, s.installed_at) = (None, None);
+}
+
 /// An app's icon from the icon theme, or a monogram glyph.
-fn app_icon(icon_name: &str, p: &MandaraPalette) -> AnyElement {
+pub(super) fn app_icon(icon_name: &str, p: &MandaraPalette) -> AnyElement {
     app_icon_sized(icon_name, APP_ICON_PX, p)
 }
 
 fn app_icon_sized(icon_name: &str, size: f32, p: &MandaraPalette) -> AnyElement {
     match mandara_ui::icon_theme::resolve(icon_name, None, false).filter(|_| !icon_name.is_empty()) {
         Some(found) if found.symbolic => gpui::svg().external_path(found.path.to_string_lossy().to_string()).size(px(size)).flex_none().text_color(p.on_surface.hsla()).into_any_element(),
-        Some(found) => div().size(px(size)).flex_none().child(gpui::img(found.path).size_full()).into_any_element(),
+        Some(found) => div().size(px(size)).flex_none().child(gpui::img(mandara_ui::icon_raster::sized(&found.path, size)).size_full()).into_any_element(),
         None => div().size(px(size)).flex_none().rounded_full().bg(p.surface_container_high.hsla()).row().items_center().justify_center().child(icon("package", ICON_14_PX, p.on_surface_variant)).into_any_element(),
     }
 }
@@ -420,6 +432,7 @@ impl StudioView {
         let bar = self.apps_tab_bar(tab, p, cx);
         let body = match tab {
             AppsTab::Installed => self.apps_installed(cfg, p, cx),
+            AppsTab::Mandara => self.apps_mandara_tab(cfg, p, cx),
             AppsTab::Defaults => self.apps_defaults_tab(cfg, p, window, cx),
             AppsTab::Startup if !is_on(default_apps::ID, cx) => self.plugin_gate(default_apps::ID, &DEFAULT_APPS_GATE, p, window, cx),
             AppsTab::Startup => self.apps_startup_tab(cfg, p, cx),
@@ -486,7 +499,7 @@ impl StudioView {
     }
 
     /// A tab's one-line introduction.
-    fn apps_intro(text: &str, p: &MandaraPalette) -> AnyElement {
+    pub(super) fn apps_intro(text: &str, p: &MandaraPalette) -> AnyElement {
         // In line with the group titles above it.
         div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(text.to_string())).into_any_element()
     }
@@ -910,8 +923,12 @@ impl StudioView {
 
     /// Starts an app with the launcher's options (wrapper, terminal).
     fn apps_launch(entry: &DesktopEntry, options: &mandara_config::workflow::LaunchOptions) -> Result<(), String> {
+        Self::apps_start(&mandara_ui::apps::launch_argv(&entry.exec, entry.terminal, options))
+    }
+
+    /// Starts `argv` on its own, with no input or output.
+    pub(super) fn apps_start(argv: &[String]) -> Result<(), String> {
         use std::os::unix::process::CommandExt as _;
-        let argv = mandara_ui::apps::launch_argv(&entry.exec, entry.terminal, options);
         let (program, args) = argv.split_first().ok_or_else(|| t("This app has no command to run").to_string())?;
         let child = std::process::Command::new(program)
             .args(args)
@@ -1585,6 +1602,7 @@ mod tests {
         }
         assert_eq!(AppsTab::parse("Autostart"), Some(AppsTab::Startup));
         assert_eq!(AppsTab::parse("uninstall"), Some(AppsTab::Installed));
+        assert_eq!(AppsTab::parse("Mandara-apps"), Some(AppsTab::Mandara));
         assert_eq!(AppsTab::parse("weather"), None);
         // The Launching tab shows the launcher's launch options (not auto-paste):
         // wrapper, systemd scope, terminal, already-open apps.

@@ -10,52 +10,16 @@
 //!
 //! One test function: it sets process-wide environment variables.
 
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+mod common;
+
+use common::{Routes, start_mock};
+use mandara_services::self_update::bundled::Blocked;
 use mandara_services::self_update::{self as su, skwir};
-
-type Routes = Arc<Mutex<HashMap<String, Vec<u8>>>>;
-
-fn serve(stream: TcpStream, routes: &Routes, hits: &AtomicUsize) {
-    let mut reader = BufReader::new(stream.try_clone().unwrap());
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() {
-        return;
-    }
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).map_or(true, |n| n == 0) || line == "\r\n" {
-            break;
-        }
-    }
-    hits.fetch_add(1, Ordering::SeqCst);
-    let target = request_line.split_whitespace().nth(1).unwrap_or("/").to_string();
-    let body = routes.lock().unwrap().get(target.split('?').next().unwrap_or_default()).cloned();
-    let (status, body) = match body {
-        Some(b) => ("200 OK", b),
-        None => ("404 Not Found", br#"{"message":"Not Found"}"#.to_vec()),
-    };
-    let mut out = stream;
-    let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-    let _ = out.write_all(head.as_bytes()).and_then(|_| out.write_all(&body)).and_then(|_| out.flush());
-    let _ = reader.read(&mut [0u8; 1]);
-}
-
-fn start_mock(routes: Routes, hits: Arc<AtomicUsize>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            serve(stream, &routes, &hits);
-        }
-    });
-    base
-}
 
 const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=skwir\nExec=skwir %f\nIcon=org.skwir.skwir\nMimeType=inode/directory;\n";
 const SERVICE: &str = "[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.skwir\nExec=/usr/bin/skwir --portal\n";
@@ -281,7 +245,7 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     let v100 = Published::new("v1.0.0", assets("1.0.0", &log, false, None)).signed_by(&signer);
     let v100_size = v100.assets[0].1.len() as u64;
     publish(&routes, &base, &[draft, rc, v100]);
-    let update = skwir::check(&home(None), true, Duration::ZERO).unwrap().unwrap();
+    let update = skwir::APP.check(&home(None), true, Duration::ZERO).unwrap().unwrap();
     assert_eq!(update.release.version, "1.0.0", "drafts and pre-releases are never installed");
     assert!(update.available && update.installed.is_none());
     let report = skwir::apply(&update, &layout, &quiet).unwrap();
@@ -316,7 +280,7 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     ];
     for (release, error) in refused {
         publish(&routes, &base, &[release]);
-        let update = skwir::check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
+        let update = skwir::APP.check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
         assert!(update.available && update.installed.as_deref() == Some("1.0.0"));
         let got = skwir::apply(&update, &layout, &quiet).unwrap_err();
         assert!(got.contains(error), "{got}");
@@ -330,7 +294,7 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     let release = Published::new("v1.0.1", v101.clone()).signed_by(&signer);
     let set_size = v101.iter().find(|(name, _)| name.ends_with(".patch.tar")).unwrap().1.len() as u64;
     publish(&routes, &base, &[release]);
-    let update = skwir::check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
+    let update = skwir::APP.check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
     assert_eq!(update.download_size(), set_size);
     let report = skwir::apply(&update, &layout, &quiet).unwrap();
     assert_eq!((report.method, report.downloaded, report.fallback.as_deref()), (su::Method::Delta, set_size, None));
@@ -338,14 +302,14 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     assert!(!layout.dir.join("usr/share/skwir/channel").exists());
     assert_eq!(std::fs::read_link(layout.dir.join("skw")).unwrap(), std::path::PathBuf::from("usr/bin/skwir"));
     assert_eq!(stops(), 2);
-    let update = skwir::check(&home(layout.installed()), false, Duration::from_secs(3600)).unwrap().unwrap();
+    let update = skwir::APP.check(&home(layout.installed()), false, Duration::from_secs(3600)).unwrap().unwrap();
     assert!(!update.available, "up to date");
 
     // ── A set that doesn't fit the installed program: the .tar.zst ─────────
     let v102 = assets("1.0.2", &log, true, Some(("1.0.1", Some("ab".repeat(32)))));
     let zst_size = v102.iter().find(|(name, _)| name.ends_with(".tar.zst")).unwrap().1.len() as u64;
     publish(&routes, &base, &[Published::new("v1.0.2", v102).signed_by(&signer)]);
-    let update = skwir::check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
+    let update = skwir::APP.check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
     let report = skwir::apply(&update, &layout, &quiet).unwrap();
     assert_eq!((report.method, report.downloaded), (su::Method::Full, zst_size));
     assert!(report.fallback.is_some_and(|why| why.contains("isn't skwir 1.0.1's")));
@@ -357,7 +321,7 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     let gz_size = v103[0].1.len() as u64;
     publish(&routes, &base, &[Published::new("v1.0.3", v103).signed_by(&signer)]);
     routes.lock().unwrap().remove("/dl/v1.0.3/skwir-1.0.3-linux-x86_64.tar.zst");
-    let update = skwir::check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
+    let update = skwir::APP.check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
     let report = skwir::apply(&update, &layout, &quiet).unwrap();
     assert_eq!(report.method, su::Method::Full);
     assert!(report.downloaded >= gz_size, "{} < {gz_size}", report.downloaded);
@@ -368,9 +332,9 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
 
     // ── Switched off, packaged or left to another skwir: no request ────────
     let before = hits.load(Ordering::SeqCst);
-    assert_eq!(skwir::status(false).blocked, Some(skwir::Blocked::Off));
-    for blocked in [skwir::Blocked::Off, skwir::Blocked::Packaged("pacman".into()), skwir::Blocked::System("/usr/bin/skwir".into())] {
-        assert_eq!(skwir::check(&skwir::Status { installed: layout.installed(), blocked: Some(blocked) }, true, Duration::ZERO), Ok(None));
+    assert_eq!(skwir::status(false).blocked, Some(Blocked::Off));
+    for blocked in [Blocked::Off, Blocked::Packaged("pacman".into()), Blocked::System("/usr/bin/skwir".into())] {
+        assert_eq!(skwir::APP.check(&skwir::Status { installed: layout.installed(), blocked: Some(blocked) }, true, Duration::ZERO), Ok(None));
     }
     assert_eq!(hits.load(Ordering::SeqCst), before, "no request was made");
     // Switching off never removes the copy: only an explicit removal does.

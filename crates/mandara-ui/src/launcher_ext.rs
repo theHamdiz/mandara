@@ -1073,7 +1073,7 @@ pub fn register(r: &mut mandara_plugins::PluginRegistry) {
     }));
     r.command(
         OWNER,
-        CommandSpec::new("launcher synonyms", tk("Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)"), |a, cx| {
+        CommandSpec::new("launcher synonyms", tk("Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir; Music, Music player and Songs find Playhead)"), |a, cx| {
             let current = crate::state::config(cx).read(cx).get().launcher.app_synonyms;
             let on = crate::slideshow::switch(a.str(0)?, current)?;
             if on != current {

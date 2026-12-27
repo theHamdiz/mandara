@@ -43,11 +43,14 @@ pub struct AppsConfig {
     /// copy stays until you remove it). A packaged Mandara or a skwir your
     /// system installed is always left to the package manager.
     pub skwir: bool,
+    /// Playhead, Mandara's Music app: installed and kept up to date the
+    /// same way, from Playhead's latest release that carries checksums.
+    pub playhead: bool,
 }
 
 impl Default for AppsConfig {
     fn default() -> Self {
-        Self { terminal: String::new(), file_manager: String::new(), browser: String::new(), id_map: Vec::new(), run_autostart: false, skwir: true }
+        Self { terminal: String::new(), file_manager: String::new(), browser: String::new(), id_map: Vec::new(), run_autostart: false, skwir: true, playhead: true }
     }
 }
 

@@ -50,7 +50,7 @@ mod page_tabs;
 mod plugin_credentials;
 mod plugin_pool;
 mod plugin_updates;
-mod skwir_row;
+mod bundled_row;
 mod popover;
 mod sidebar_tabs_page;
 mod time_card;
@@ -1361,7 +1361,7 @@ impl StudioView {
                                 div()
                                     .text_size(px(TEXT_13_5_PX))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(mandara_ui::bidi::paragraph(tr(s.label))),
+                                    .child(bundled_row::with_skwir(bundled_row::names_skwir(s.label) || bundled_row::names_skwir(s.help), mandara_ui::bidi::paragraph(tr(s.label)))),
                             )
                             .when(!help.is_empty(), |el| {
                                 el.child(

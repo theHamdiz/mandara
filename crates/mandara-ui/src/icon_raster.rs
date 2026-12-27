@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn bundled_launcher_art_is_coloured_and_sized_without_a_file() {
-        for path in crate::launcher_art::ICONS.iter().map(|icon| icon.path).chain([crate::launcher_art::PHOENIX_PATH]) {
+        for path in crate::launcher_art::ICONS.iter().map(|icon| icon.path).chain([crate::launcher_art::PHOENIX_PATH, crate::launcher_art::SKWIR_PATH]) {
             for edge in [24, 40, 64] {
                 let image = decode(Path::new(path), edge).unwrap();
                 assert!(image.size(0).width.0 <= edge as i32 && image.size(0).height.0 <= edge as i32, "{path}");

@@ -107,6 +107,8 @@ impl App {
 pub const APP_SYNONYMS: &[(&str, &[&str])] = &[
     // skwir, Mandara's Files app.
     ("org.skwir.skwir", &[tk("Files"), tk("File manager"), tk("Folders")]),
+    // Playhead, Mandara's Music app.
+    ("playhead", &[tk("Music"), tk("Music player"), tk("Songs")]),
 ];
 
 /// The synonym keys for desktop id `id` (empty for most apps).
@@ -349,7 +351,13 @@ pub(crate) fn icon_from_index(index: &EntryIndex, app_id: &str, theme: Option<&s
         .into_iter()
         .flatten()
         .collect();
-    names.iter().find_map(|n| crate::icon_theme::resolve(n, theme, prefer_symbolic))
+    names.iter().find_map(|n| crate::icon_theme::resolve(n, theme, prefer_symbolic)).or_else(|| own_icon(&key))
+}
+
+/// Mandara's own windows show its logo, also where its icon file isn't
+/// installed (a build run from its folder).
+fn own_icon(app_id: &str) -> Option<crate::icon_theme::ResolvedIcon> {
+    [mandara_core::STUDIO_APP_ID, mandara_core::SHELL_APP_ID].contains(&app_id).then(|| crate::icon_theme::ResolvedIcon { path: crate::launcher_art::PHOENIX_PATH.into(), symbolic: false })
 }
 
 /// The real name of a window's app from its desktop entry (matched like
@@ -786,6 +794,18 @@ mod tests {
 
     /// Studio → Applications' terminal runs `Terminal=true` apps with the
     /// right flag for that terminal.
+    #[test]
+    fn mandaras_own_windows_never_lack_an_icon() {
+        let empty = EntryIndex { icons: HashMap::new(), names: HashMap::new() };
+        for id in [mandara_core::STUDIO_APP_ID, mandara_core::SHELL_APP_ID] {
+            let icon = icon_from_index(&empty, id, Some("no-such-theme"), false).unwrap();
+            assert!(!icon.symbolic, "{id}");
+            // Its file, or the logo inside the program.
+            assert!(icon.path.is_file() || crate::launcher_art::asset(&icon.path).is_some(), "{id}: {}", icon.path.display());
+        }
+        assert!(own_icon("com.example.Studio").is_none());
+    }
+
     #[test]
     fn configured_terminals_get_their_run_flag() {
         assert_eq!(terminal_prefix("wezterm"), ["wezterm", "start", "--"]);

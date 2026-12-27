@@ -15,6 +15,7 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_version::changelog::{self, Release};
 
+use super::bundled_row::{names_skwir, skwir_text};
 use super::{StudioView, grouped};
 use crate::tokens::*;
 
@@ -41,15 +42,20 @@ fn section_style(title: &str, p: &MandaraPalette) -> (&'static str, Color, Share
 
 /// A release's summary and sections.
 pub(super) fn release_notes(r: &Release, p: &MandaraPalette) -> AnyElement {
-    let summary = (!r.summary.is_empty()).then(|| div().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).text_color(p.on_surface.with_alpha(ALPHA_85).hsla()).child(mandara_ui::bidi::paragraph(changelog::plain(&r.summary))));
+    let summary = (!r.summary.is_empty()).then(|| div().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).text_color(p.on_surface.with_alpha(ALPHA_85).hsla()).child(skwir_text(names_skwir(&r.summary), mandara_ui::bidi::paragraph(changelog::plain(&r.summary)))));
     let sections = r.sections.iter().filter(|s| !s.items.is_empty()).map(|s| {
         let (glyph, tone, title) = section_style(&s.title, p);
         let items = s.items.iter().map(|item| {
+            // skwir's icon stands in for the dot, on the first line.
+            let bullet = match names_skwir(item) {
+                true => div().flex_none().w(px(DIM_6_PX)).h(px(LEADING_19_PX)).row().items_center().justify_center().child(mandara_ui::icons::skwir_icon(ICON_17_PX)),
+                false => div().flex_none().mt(px(SPACE_8_PX)).size(px(DIM_6_PX)).rounded_full().bg(tone.with_alpha(ALPHA_80).hsla()),
+            };
             div()
                 .row()
                 .items_start()
                 .gap(px(SPACE_10_PX))
-                .child(div().flex_none().mt(px(SPACE_8_PX)).size(px(DIM_6_PX)).rounded_full().bg(tone.with_alpha(ALPHA_80).hsla()))
+                .child(bullet)
                 .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_19_PX)).child(mandara_ui::bidi::paragraph(changelog::plain(item))))
         });
         div()

@@ -246,6 +246,12 @@ file chooser and `skwir` on your PATH, and Studio → About keeps it up to
 date with Mandara, downloading only what changed. Skip it with `--no-skwir`, or switch it
 off later. [Files app](docs/install.md#files-app-skwir).
 
+[Playhead](https://github.com/edinabazi/playhead), a player for the music on your
+computer, comes along the same way as your Music app, from its first release
+with published checksums. Skip it with
+`--no-playhead`, or switch it off later.
+[Music app](docs/install.md#music-app-playhead).
+
 **Image-based systems** — Bazzite, Silverblue, Kinoite, Bluefin, Aurora,
 Aeon, Kalpa and Vanilla OS — use the same command. Mandara goes in your home
 folder; missing system packages use one approved `rpm-ostree`,

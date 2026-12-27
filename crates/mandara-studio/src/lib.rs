@@ -63,7 +63,7 @@ fn tab_target(target: &str) -> Option<(app::plugins_local::PluginsTab, Option<ap
     Some((tab, parts.next().and_then(LocalSection::parse)))
 }
 
-/// An Applications tab to show: `applications/<installed|defaults|startup|launching>`,
+/// An Applications tab to show: `applications/<installed|mandara|defaults|startup|launching>`,
 /// as passed by `mandara studio applications --tab startup`.
 fn apps_tab_target(target: &str) -> Option<app::apps_page::AppsTab> {
     let (section, tab) = target.split_once('/')?;
@@ -783,6 +783,7 @@ mod tests {
         assert!(plugin_target("plugins/updates").is_none() && plugin_target("plugins/discover").is_none(), "tab names aren't plugin ids");
         use app::apps_page::AppsTab;
         assert_eq!(apps_tab_target("applications/startup"), Some(AppsTab::Startup));
+        assert_eq!(apps_tab_target("applications/mandara"), Some(AppsTab::Mandara));
         assert_eq!(apps_tab_target("Applications/installed"), Some(AppsTab::Installed));
         assert_eq!(apps_tab_target("plugins/startup"), None);
         assert_eq!(tab_target("applications/installed"), None);

@@ -2215,8 +2215,9 @@ pub struct LauncherConfig {
     /// Your own name / icon per desktop id.
     pub overrides: BTreeMap<String, crate::workflow::AppOverride>,
     /// Mandara's everyday words for some apps (`Files`, `File manager` and
-    /// `Folders` find skwir), in English and in Mandara's language. Off:
-    /// apps match only their own names and desktop-entry keywords.
+    /// `Folders` find skwir; `Music`, `Music player` and `Songs` find
+    /// Playhead), in English and in Mandara's language. Off: apps match only
+    /// their own names and desktop-entry keywords.
     pub app_synonyms: bool,
     /// Size, placement and behaviour.
     pub look: crate::workflow::LauncherLook,
