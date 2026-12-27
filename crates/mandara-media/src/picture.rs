@@ -666,7 +666,11 @@ mod tests {
             img.save_with_format(&path, format).unwrap();
             path
         };
+        // As large as the others; the encoder here makes none of these.
+        let interlaced = dir.join("interlaced.png");
+        std::fs::write(&interlaced, include_bytes!("../tests/interlaced.png")).unwrap();
         vec![
+            interlaced,
             save("a.jpg", &rgb, ImageFormat::Jpeg),
             save("gray.jpg", &DynamicImage::ImageLuma8(rgb.to_luma8()), ImageFormat::Jpeg),
             save("b.png", &rgb, ImageFormat::Png),
@@ -790,13 +794,13 @@ mod tests {
                 "a.jpg" | "b.png" | "c.png" => None,
                 "gray.jpg" | "gray.png" => Some(pixels),
                 "deep.png" => Some(pixels * 6),
-                "d.webp" => Some(pixels * 3),
+                "d.webp" | "interlaced.png" => Some(pixels * 3),
                 other => panic!("{other}"),
             };
             assert_eq!(whole_bytes(&path).unwrap(), whole, "{name}");
             match (name, whole) {
                 ("b.png" | "c.png", _) => assert_eq!(held, strip, "{name}"),
-                ("gray.png" | "deep.png", Some(whole)) => assert_eq!(held, whole + strip, "{name}"),
+                ("gray.png" | "deep.png" | "interlaced.png", Some(whole)) => assert_eq!(held, whole + strip, "{name}"),
                 (_, None) => assert!(held < pixels * 4, "{name}: {held}"),
                 (_, Some(_)) => assert!(held > pixels * 4, "{name}: {held}"),
             }
