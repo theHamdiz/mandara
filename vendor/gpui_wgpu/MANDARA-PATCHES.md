@@ -655,6 +655,18 @@ GPUI **#67659** and **#67917**, the renderer's half of patches 30 and 31 of
   and patch 20's idle timer does so 100 ms after the frame. Neither waits.
 * The atlas tells windows when glyph tiles went, without its lock.
 
+## 30. Shadows by formula (`shaders.wgsl`, `wgpu_renderer.rs`)
+
+From GPUI 0.3.0 (patch 32 of `vendor/gpui`):
+
+* **#66812**: a blurred shadow is worked out from one distance and two error
+  functions for each pixel instead of a sum of four samples, 30% less GPU time
+  for shadows on upstream's machine. The clip distances of this copy moved to
+  the next free location. A shape without size returns early; its exponent
+  would be 0 / 0 (`shadows_blur_like_a_gaussian`).
+* **#67655**: running out of GPU memory while a surface is set up is an error,
+  not a panic.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
@@ -673,7 +685,7 @@ GPUI **#67659** and **#67917**, the renderer's half of patches 30 and 31 of
   transition tests, that path texture changes keep the transition resources
   (patch 21) and that `release_idle_resources` frees them without a frame
   (patch 20).
-* All crate tests pass (92 with patch 29), including naga validation of every shader variant
+* All crate tests pass (93 with patch 30), including naga validation of every shader variant
   and the updated WebGL record strides and fixed quad decoder.
   The cosmic-text tests `include_bytes!` Zed's `assets/`, so run them from a
   copy laid out like Zed's tree:
