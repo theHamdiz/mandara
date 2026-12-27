@@ -108,7 +108,7 @@ impl StudioView {
         let pending: Vec<(String, String, String, String)> = self.available_plugin_updates().map(|u| (u.id.clone(), u.repo.clone(), u.installed.clone(), u.latest.clone())).collect();
         let message = self.updates.plugin_message.clone().map(|(ok, text)| {
             div().row().flex_col().gap(px(SPACE_8_PX)).child(super::form::note(&text, !ok, p))
-                .when(!ok, |row| row.child(button("plugin-update-retry", "refresh", t("Check again"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.updates_check(true, cx)))))
+                .when(!ok, |row| row.child(button("plugin-update-retry", "refresh", t("Check again"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.updates_check(cx)))))
                 .into_any_element()
         });
         if pending.is_empty() {

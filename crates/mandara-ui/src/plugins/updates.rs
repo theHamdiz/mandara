@@ -590,7 +590,7 @@ fn fetch_news(m: &Shared, cx: &mut App) {
 }
 
 /// "Checked just now / 5 min ago / 3 h ago / 27 Oct".
-fn checked_label(ts: i64) -> String {
+pub fn checked_label(ts: i64) -> String {
     let secs = (now_secs() - ts).max(0);
     match secs {
         ..SECS_PER_MIN => t("Checked just now").to_string(),

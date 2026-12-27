@@ -220,6 +220,16 @@ fn marketplace_search_install_load_uninstall() {
     assert_eq!(marketplace::search_with_policy("many", &FixturePolicy).unwrap(), many);
     assert_eq!(requests(&log), before, "a repeated search is served from the cache");
 
+    // The whole list is kept for the next start; "Check now" forgets it.
+    let list = marketplace::search_with_policy("", &FixturePolicy).unwrap();
+    let saved = root.join("cache/mandara/marketplace-list.json");
+    assert!(saved.is_file());
+    marketplace::clear_cache();
+    assert!(!saved.exists());
+    let before = requests(&log);
+    assert_eq!(marketplace::search_with_policy("", &FixturePolicy).unwrap(), list);
+    assert!(requests(&log) > before);
+
     // Rate limit: a clear message with the wait, not a raw HTTP error.
     let err = marketplace::search_with_policy("ratelimited", &FixturePolicy).unwrap_err();
     assert!(err.contains("anonymous requests") && err.contains("Try again in"), "{err}");

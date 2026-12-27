@@ -228,8 +228,8 @@ fn restart_shell_if_running(exe: &std::path::Path, cx: &mut App) {
 }
 
 impl StudioView {
-    /// Loads the last answers (no network), detects the install, and runs
-    /// an automatic check when the cached one is older than the interval.
+    /// Loads the last answers and detects the install. Opening a page never
+    /// asks GitHub: the shell checks in the background, and **Check now** does.
     pub(super) fn updates_prime(&mut self, cx: &mut Context<Self>) {
         self.market_local_prime(cx);
         if self.updates.primed {
@@ -239,7 +239,6 @@ impl StudioView {
         self.updates.whats_new = super::whats_new::current_version();
         self.updates.info = su::cached();
         self.updates.plugins = plugins::cached();
-        let cfg = mandara_ui::state::config(cx).read(cx).snapshot().updates.clone();
         let task = cx.background_executor().spawn(async move {
             let install = install::detect();
             let size = su::binary_size(install.updatable(false).ok());
@@ -254,13 +253,11 @@ impl StudioView {
             });
         })
         .detach();
-        if cfg.self_check && !mandara_services::offline::is_offline() {
-            self.updates_check(false, cx);
-        }
     }
 
-    /// Checks the shell (and, when enabled, marketplace plugins).
-    pub(super) fn updates_check(&mut self, force: bool, cx: &mut Context<Self>) {
+    /// Checks the shell (and, when enabled, marketplace plugins) now, and
+    /// lets the plugin store read its list again.
+    pub(super) fn updates_check(&mut self, cx: &mut Context<Self>) {
         if self.updates.checking {
             return;
         }
@@ -273,10 +270,11 @@ impl StudioView {
         let with_plugins = cfg.plugins;
         let with_skwir = mandara_ui::state::config(cx).read(cx).get().apps.skwir;
         let task = cx.background_executor().spawn(async move {
-            let shell = su::check(force, interval);
-            let plugins = if with_plugins { Some(plugins::check_all(force, interval)) } else { None };
+            mandara_services::marketplace::clear_cache();
+            let shell = su::check(true, interval);
+            let plugins = if with_plugins { Some(plugins::check_all(true, interval)) } else { None };
             // Switched off, packaged or left to another copy: no request.
-            let skwir = skwir::check(&skwir::status(with_skwir), force, interval);
+            let skwir = skwir::check(&skwir::status(with_skwir), true, interval);
             (shell, plugins, skwir)
         });
         cx.spawn(async move |this, cx| {
@@ -428,6 +426,12 @@ impl StudioView {
             ("refresh", p.on_surface_variant, t("Mandara updates").to_string(), tf("You have {version}", &[("version", &current)]))
         };
 
+        // How old the answer is: opening this page doesn't ask again.
+        let subtitle = match &u.info {
+            Some(info) if !(running || installed || failed || u.checking) => format!("{subtitle} · {}", mandara_ui::plugins::updates::checked_label(info.checked_at as i64)),
+            _ => subtitle,
+        };
+
         // The headline size comparison: the patch is the main method.
         let size_line = available.as_ref().map(|info| match (info.patch.as_ref(), info.full_size()) {
             (Some(patch), Some(full)) => tf("Smart update: {patch} instead of {full}", &[("patch", &su::human_size(patch.download.size)), ("full", &su::human_size(full))]),
@@ -470,7 +474,7 @@ impl StudioView {
             }
         }
         if !running {
-            actions = actions.child(button("upd-check", "refresh", if u.checking { t("Checking…") } else { t("Check now") }, false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.updates_check(true, cx))));
+            actions = actions.child(button("upd-check", "refresh", if u.checking { t("Checking…") } else { t("Check now") }, false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.updates_check(cx))));
         }
         if let Some(url) = available.as_ref().map(|i| i.notes_url.clone()).filter(|u| !u.is_empty()) {
             actions = actions.child(button("upd-notes", "external", t("Release notes"), false, p).on_click(move |_, _, _| {
