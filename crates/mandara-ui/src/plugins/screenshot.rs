@@ -6,7 +6,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{App, FontWeight, IntoElement, ParentElement, Styled, div, px, size};
-use mandara_compositor::{CompositorBackend, CompositorKind};
 use mandara_core::ToGpui;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
@@ -154,7 +153,7 @@ pub(crate) fn start_delayed(mode: &str, delay: Option<u64>, cx: &mut App) -> Res
         // Niri's own screenshot UI knows where its windows are, so window
         // modes go through the countdown to `capture` (which hands them to
         // niri) instead of opening Mandara's overlay, which can't see them.
-        let niri = niri_backend(cx).is_some();
+        let niri = crate::snip::by_compositor::picker(cx).is_some();
         let snip = |mode, preselect, cx: &mut App| crate::snip::begin(mode, false, preselect, delay, None, Some(tx.clone()), cx);
         match mode {
             "region" => snip(crate::snip::SnipMode::Region, crate::snip::Preselect::None, cx),
@@ -187,44 +186,6 @@ fn shot_settings(cx: &App) -> mandara_config::workflow::ScreenshotSettings {
     mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins)
 }
 
-/// The compositor handle when the running compositor is niri.
-fn niri_backend(cx: &App) -> Option<std::sync::Arc<dyn CompositorBackend>> {
-    let backend = crate::hub::hub(cx).read(cx).compositor.clone()?;
-    (backend.kind() == CompositorKind::Niri).then_some(backend)
-}
-
-/// Picks a window with Niri's pointer pick, then captures it by id and
-/// delivers it like any other screenshot. Niri knows the window under the
-/// cursor; the capture and delivery are Mandara's. The pick waits for a
-/// click, far longer than an IPC reply lives, so the work runs detached and
-/// the caller is answered now: the finished capture is announced like any
-/// other (a cancelled pick says nothing).
-fn niri_picker(backend: std::sync::Arc<dyn CompositorBackend>, shot: mandara_config::workflow::ScreenshotSettings, cx: &mut App) -> async_channel::Receiver<Result<String, String>> {
-    cx.spawn(async move |cx| {
-        let result: Result<Option<String>, String> = cx
-            .background_executor()
-            .spawn(async move {
-                match crate::snip::by_compositor::capture_picked(backend.as_ref(), shot.cursor)? {
-                    // Niri copies the capture itself, so the result always counts as
-                    // copied - the same effective flag the direct window path uses.
-                    Some(image) => mandara_services::screenshot::deliver_with(&image, &shot, shot.save, true)
-                        .map(|result| Some(mandara_services::screenshot::describe(&result))),
-                    None => Ok(None),
-                }
-            })
-            .await;
-        cx.update(|cx| match result {
-            Ok(Some(message)) => crate::snip::report(Ok(message), cx),
-            Ok(None) => {}
-            Err(err) => crate::snip::report(Err(err), cx),
-        });
-    })
-    .detach();
-    let (tx, rx) = async_channel::bounded(1);
-    let _ = tx.try_send(Ok(mandara_i18n::t("Capturing…").to_string()));
-    rx
-}
-
 /// Performs a capture now. Immediate captures report through a
 /// notification too, so bar clicks get feedback (commands get the result).
 fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<String, String>>> {
@@ -232,9 +193,14 @@ fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<St
     // under the cursor. Mandara's overlay would get no window rectangles at
     // all on niri. (`window` is captured by niri too, in `capture_target`,
     // and delivered by Mandara like any capture.)
-    let niri = niri_backend(cx);
-    if mode == "pick-window" && let Some(backend) = niri.clone() {
-        return Some(niri_picker(backend, shot_settings(cx), cx));
+    let picker = crate::snip::by_compositor::picker(cx);
+    let niri = picker.is_some();
+    if mode == "pick-window" && let Some(compositor) = picker {
+        crate::snip::by_compositor::pick(compositor, cx);
+        // The pick waits for a click: the caller is answered now.
+        let (tx, rx) = async_channel::bounded(1);
+        let _ = tx.try_send(Ok(mandara_i18n::t("Capturing…").to_string()));
+        return Some(rx);
     }
     match mode {
         "region" => {
@@ -247,7 +213,7 @@ fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<St
         }
         // "Edit after capture": open the editor with the window / screen selected.
         // (Not on niri, which can't say where the window is.)
-        "window" | "screen" if shot_settings(cx).edit_after && !(mode == "window" && niri.is_some()) => {
+        "window" | "screen" if shot_settings(cx).edit_after && !(mode == "window" && niri) => {
             crate::snip::open_editor(if mode == "window" { crate::snip::Preselect::FocusedWindow } else { crate::snip::Preselect::Full }, cx);
             None
         }

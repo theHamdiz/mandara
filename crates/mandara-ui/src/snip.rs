@@ -320,7 +320,8 @@ impl SnipView {
     }
 
     fn set_mode(&mut self, mode: SnipMode, cx: &mut Context<Self>) {
-        if self.mode == mode {
+        let nothing_to_record = mode == SnipMode::Window && !self.window_mode();
+        if self.mode == mode || self.closing || nothing_to_record || (mode == SnipMode::Window && session::hand_over(mode, cx)) {
             return;
         }
         self.picks = if mode == SnipMode::Window && !self.record {
@@ -331,6 +332,12 @@ impl SnipView {
         self.selection = None;
         self.mode = mode;
         cx.notify();
+    }
+
+    /// Whether Window mode has anything to offer: a recording follows a
+    /// window's place on screen, which Niri doesn't tell for tiled windows.
+    fn window_mode(&self) -> bool {
+        !self.record || !self.windows.is_empty()
     }
 
     fn full(&self) -> Rect {
@@ -1089,7 +1096,7 @@ impl Render for SnipView {
         let toolbar = dock::frame(&palette, ts, fade)
             .occlude()
             .child(mode_btn("snip-region", SnipMode::Region, cx))
-            .child(mode_btn("snip-window", SnipMode::Window, cx))
+            .children(self.window_mode().then(|| mode_btn("snip-window", SnipMode::Window, cx)))
             .child(mode_btn("snip-screen", SnipMode::Screen, cx))
             .children(annotate_tools)
             .when(!self.record, |el| {

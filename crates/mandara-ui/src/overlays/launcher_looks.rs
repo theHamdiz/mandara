@@ -953,6 +953,7 @@ impl LauncherView {
                 .opacity(progress)
                 .overflow_hidden()
                 .occlude()
+                .scrolls_by_touch()
                 .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                     if this.grid_active() {
                         return;

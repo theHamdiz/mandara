@@ -272,7 +272,7 @@ pub struct FontGsettingsCommand;
 
 impl FontGsettings for FontGsettingsCommand {
     fn get(&self, key: &str) -> Result<GsettingsRead, String> {
-        let out = match std::process::Command::new("gsettings")
+        let out = match std::process::Command::new(crate::gsettings::program())
             .args(["get", GSETTINGS_SCHEMA, key])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -287,14 +287,14 @@ impl FontGsettings for FontGsettingsCommand {
         }
         let err = String::from_utf8_lossy(&out.stderr);
         // Missing schema / key: treat as unavailable so apply/restore skip it.
-        if err.contains("No such schema") || err.contains("does not contain") || err.contains("No such key") {
+        if err.contains("No such schema") || err.contains("No schemas installed") || err.contains("does not contain") || err.contains("No such key") {
             return Ok(GsettingsRead::Unavailable);
         }
         Err(format!("gsettings get {GSETTINGS_SCHEMA} {key} failed: {}", err.trim()))
     }
 
     fn set(&self, key: &str, value: &str) -> bool {
-        std::process::Command::new("gsettings")
+        std::process::Command::new(crate::gsettings::program())
             .args(["set", GSETTINGS_SCHEMA, key, value])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

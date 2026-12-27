@@ -4686,7 +4686,7 @@ impl Render for LauncherView {
             .relative()
             .h(px(list_h))
             .when(!grid, |el| {
-                el.on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                el.scrolls_by_touch().on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                     this.wheel_select(e, wheel_row, 1, cx)
                 }))
             })

@@ -6,6 +6,33 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Five fixes from your reports: touch, screenshots on Niri, app templates,
+monitor brightness on NVIDIA and app appearance on NixOS.
+
+### Improved
+
+- **Window mode works from the screenshot toolbar on Niri.** Choosing Window,
+  or pressing W, now closes the tool and lets you click the window you want.
+  Before, nothing could be picked there, because Niri doesn't say where its
+  tiled windows are.
+- **App templates explain themselves.** A template you enabled by hand in the
+  config file now says that it needs a review, and which command approves it.
+  One of the built-in templates you had approved, but that was never installed,
+  is now installed by itself, and the same problem is logged once instead of
+  over and over.
+
+### Fixed
+
+- **Taps on a touchscreen are no longer lost when your finger moves a
+  little.** On the bar, the dock and anywhere else nothing scrolls, a finger
+  that rolled a few pixels did nothing at all.
+- **Monitor brightness works with NVIDIA's driver.** Mandara finds the
+  monitor's connection on the graphics card, and only uses it when it is
+  certain it belongs to that monitor.
+- **On NixOS, other apps follow Mandara's light or dark look, fonts and
+  icons.** The Nix package now brings what it needs for that, and Mandara's
+  log says so when a system can't pass these settings on.
+
 ## 0.66.4 — 2026-12-27
 
 The password field on the login screen holds still while you look at it, and

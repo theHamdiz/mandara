@@ -1173,6 +1173,7 @@ impl JigsawView {
             })
             .when(g.won() && !covered, |el| el.child(self.finished(m, layout, tray_top, look, cx)))
             .children(over)
+            .scrolls_by_touch()
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                 if let Some(s) = this.stage.get().filter(|s| s.tray.contains(&e.position) && !this.covered(this.frame.model.read(cx))) {
                     let d = e.delta.pixel_delta(window.line_height());

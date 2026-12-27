@@ -13,7 +13,7 @@ use std::io::{Read as _, Write as _};
 use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -51,6 +51,10 @@ const RETRY_DELAY: Duration = Duration::from_millis(30);
 const PERCENT: f64 = 100.0;
 
 const DRM_ROOT: &str = "/sys/class/drm";
+/// The monitor's EDID on the same bus as DDC/CI (7-bit), and the size of its
+/// base block, which holds the maker, model and serial number.
+const EDID_ADDRESS: usize = 0x50;
+const EDID_BLOCK: usize = 128;
 
 /// One external monitor answering DDC/CI.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -129,10 +133,10 @@ fn parse_get_reply(r: &[u8], vcp: u8) -> Result<(u16, u16), String> {
     Ok((u16::from_be_bytes([r[8], r[9]]), u16::from_be_bytes([r[6], r[7]])))
 }
 
-fn open(bus: u32) -> std::io::Result<std::fs::File> {
+fn open(bus: u32, address: usize) -> std::io::Result<std::fs::File> {
     let file = std::fs::OpenOptions::new().read(true).write(true).open(format!("/dev/i2c-{bus}"))?;
     // SAFETY: I2C_SLAVE takes the 7-bit address by value.
-    unsafe { rustix::ioctl::ioctl(file.as_fd(), rustix::ioctl::IntegerSetter::<I2C_SLAVE>::new_usize(DDC_ADDRESS))? };
+    unsafe { rustix::ioctl::ioctl(file.as_fd(), rustix::ioctl::IntegerSetter::<I2C_SLAVE>::new_usize(address))? };
     Ok(file)
 }
 
@@ -153,7 +157,7 @@ fn retry<T>(mut f: impl FnMut() -> Result<T, String>) -> Result<T, String> {
 /// Reads a VCP feature: `(current, max)`.
 pub fn get_vcp(bus: u32, vcp: u8) -> Result<(u16, u16), String> {
     retry(|| {
-        let mut f = open(bus).map_err(|e| e.to_string())?;
+        let mut f = open(bus, DDC_ADDRESS).map_err(|e| e.to_string())?;
         f.write_all(&message(&[GET_VCP, vcp])).map_err(|e| e.to_string())?;
         std::thread::sleep(REPLY_DELAY);
         let mut r = [0u8; GET_REPLY_LEN];
@@ -166,7 +170,7 @@ pub fn get_vcp(bus: u32, vcp: u8) -> Result<(u16, u16), String> {
 pub fn set_vcp(bus: u32, vcp: u8, value: u16) -> Result<(), String> {
     let [hi, lo] = value.to_be_bytes();
     retry(|| {
-        let mut f = open(bus).map_err(|e| e.to_string())?;
+        let mut f = open(bus, DDC_ADDRESS).map_err(|e| e.to_string())?;
         f.write_all(&message(&[SET_VCP, vcp, hi, lo])).map_err(|e| e.to_string())?;
         std::thread::sleep(SET_DELAY);
         Ok(())
@@ -191,6 +195,77 @@ fn candidate_buses(connector_dir: &Path) -> Vec<u32> {
         }
     }
     out
+}
+
+/// The buses of the graphics card a connector is on, for a driver that ties
+/// none to the connector itself (NVIDIA's lists them beside `drm/`, under
+/// the card's PCI device). Any of them may be another monitor's.
+fn card_buses(connector_dir: &Path) -> Vec<u32> {
+    let Ok(device) = std::fs::canonicalize(connector_dir.join("device/device")) else { return Vec::new() };
+    let mut out: Vec<u32> = std::fs::read_dir(device).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("i2c-")?.parse().ok()).collect();
+    out.sort_unstable();
+    out
+}
+
+/// The base block of the EDID a monitor gives on `bus`.
+fn read_edid(bus: u32) -> Option<[u8; EDID_BLOCK]> {
+    let mut f = open(bus, EDID_ADDRESS).ok()?;
+    // From its first byte.
+    f.write_all(&[0]).ok()?;
+    let mut edid = [0u8; EDID_BLOCK];
+    f.read_exact(&mut edid).ok()?;
+    Some(edid)
+}
+
+/// The EDID base block the driver reports for a connector; `None` with no
+/// monitor on it.
+fn connector_edid(dir: &Path) -> Option<[u8; EDID_BLOCK]> {
+    std::fs::read(dir.join("edid")).ok()?.get(..EDID_BLOCK)?.try_into().ok()
+}
+
+/// Whether another connector of the same card has an identical monitor (one
+/// model, no serial numbers): a bus can't tell the two apart.
+fn has_twin(dir: &Path, edid: &[u8; EDID_BLOCK]) -> bool {
+    let Ok(own) = std::fs::canonicalize(dir) else { return true };
+    let Some(card) = own.parent() else { return true };
+    std::fs::read_dir(card).into_iter().flatten().flatten().map(|e| e.path()).any(|other| other != own && connector_edid(&other).as_ref() == Some(edid))
+}
+
+/// How long a monitor no bus answered for is left alone, so a brightness key
+/// doesn't search every bus each time; a read that failed once gets another
+/// chance after it.
+const UNMATCHED_FOR: Duration = Duration::from_secs(60);
+
+/// The bus of a monitor whose driver ties none to its connector, looked for
+/// again only when the monitor changes.
+fn card_bus(connector: &str, dir: &Path) -> Option<u32> {
+    type Found = ([u8; EDID_BLOCK], Option<u32>, Instant);
+    static FOUND: Mutex<Vec<(String, Found)>> = Mutex::new(Vec::new());
+    let edid = connector_edid(dir)?;
+    if has_twin(dir, &edid) {
+        return None;
+    }
+    if let Some((_, (known, bus, at))) = FOUND.lock().iter().find(|(name, _)| name == connector)
+        && *known == edid
+        && (bus.is_some() || at.elapsed() < UNMATCHED_FOR)
+    {
+        return *bus;
+    }
+    let bus = matching_bus(&edid, &card_buses(dir), read_edid);
+    let mut found = FOUND.lock();
+    found.retain(|(name, _)| name != connector);
+    found.push((connector.to_string(), (edid, bus, Instant::now())));
+    bus
+}
+
+/// The one bus whose monitor is the connector's: the EDID the driver reports
+/// for the connector is the one read on that bus. `None` when none matches,
+/// or several do (two monitors of one model without serial numbers): the
+/// brightness of another monitor must never change.
+fn matching_bus<const N: usize>(edid: &[u8; N], buses: &[u32], read: impl Fn(u32) -> Option<[u8; N]>) -> Option<u32> {
+    let mut matches = buses.iter().copied().filter(|&bus| read(bus).as_ref() == Some(edid));
+    let bus = matches.next()?;
+    matches.next().is_none().then_some(bus)
 }
 
 /// Connected external connectors (`card1-HDMI-A-2` → `HDMI-A-2`); laptop
@@ -219,12 +294,17 @@ fn bus_cache() -> &'static Mutex<HashMap<String, u32>> {
 
 /// The DDC/CI bus of a connector (probing its candidates once).
 fn bus_for(connector: &str, dir: &Path) -> Option<(u32, u16, u16)> {
-    if let Some(bus) = bus_cache().lock().get(connector).copied()
+    let mut buses = candidate_buses(dir);
+    if buses.is_empty() {
+        buses.extend(card_bus(connector, dir));
+    }
+    let known = bus_cache().lock().get(connector).copied().filter(|bus| buses.contains(bus));
+    if let Some(bus) = known
         && let Ok((cur, max)) = get_vcp(bus, VCP_BRIGHTNESS)
     {
         return Some((bus, cur, max));
     }
-    for bus in candidate_buses(dir) {
+    for bus in buses {
         if let Ok((cur, max)) = get_vcp(bus, VCP_BRIGHTNESS) {
             bus_cache().lock().insert(connector.to_string(), bus);
             return Some((bus, cur, max));
@@ -269,6 +349,65 @@ mod tests {
         assert_eq!(floored_percent(120.0, 10), PERCENT);
         assert_eq!(floored_percent(50.0, 150), PERCENT, "a floor above 100 % is capped, not a panic");
         assert_eq!(floored_percent(f64::NAN, 5), 5.0);
+    }
+
+    /// theHamdiz/mandara#473: the NVIDIA driver's connectors have no `ddc`
+    /// link and no buses of their own.
+    #[test]
+    fn a_connector_without_buses_finds_them_on_its_card() {
+        let sys = tempfile::tempdir().unwrap();
+        let pci = sys.path().join("devices/0000:01:00.0");
+        let connector = pci.join("drm/card1/card1-DP-1");
+        std::fs::create_dir_all(&connector).unwrap();
+        for name in ["i2c-10", "i2c-5", "i2c-x", "hwmon"] {
+            std::fs::create_dir(pci.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink("../../card1", connector.join("device")).unwrap();
+        std::os::unix::fs::symlink("../../../0000:01:00.0", pci.join("drm/card1/device")).unwrap();
+        // As sysfs has it: reached through a link in /sys/class/drm.
+        let class = sys.path().join("card1-DP-1");
+        std::os::unix::fs::symlink(&connector, &class).unwrap();
+        assert!(candidate_buses(&class).is_empty());
+        assert_eq!(card_buses(&class), [5, 10]);
+        assert!(card_buses(&sys.path().join("card9-DP-1")).is_empty());
+    }
+
+    #[test]
+    fn a_bus_of_the_card_is_used_only_for_the_monitor_on_it() {
+        let on_bus = |bus| match bus {
+            4 => Some([1, 2, 3]),
+            5 => Some([7, 8, 9]),
+            6 | 7 => Some([4, 4, 4]),
+            _ => None,
+        };
+        let buses = [3, 4, 5, 6, 7];
+        assert_eq!(matching_bus(&[7, 8, 9], &buses, on_bus), Some(5));
+        assert_eq!(matching_bus(&[7, 8, 1], &buses, on_bus), None, "another monitor");
+        assert_eq!(matching_bus(&[4, 4, 4], &buses, on_bus), None, "two alike: neither is guessed");
+    }
+
+    /// One twin's bus may fail to answer, which would leave the other's as
+    /// the only match.
+    #[test]
+    fn identical_monitors_are_never_guessed_between() {
+        let card = tempfile::tempdir().unwrap();
+        let connector = |name: &str, edid: &[u8]| {
+            let dir = card.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("edid"), edid).unwrap();
+            dir
+        };
+        // The driver's EDID goes on after the base block.
+        let one = connector("card1-DP-1", &[7; 2 * EDID_BLOCK]);
+        connector("card1-DP-2", &[8; EDID_BLOCK]);
+        let empty = connector("card1-DP-3", &[]);
+        let edid = connector_edid(&one).unwrap();
+        assert_eq!(edid, [7; EDID_BLOCK]);
+        assert_eq!(connector_edid(&empty), None);
+        assert!(!has_twin(&one, &edid));
+        connector("card1-DP-4", &[7; EDID_BLOCK]);
+        assert!(has_twin(&one, &edid));
+        assert_eq!(card_bus("card1-DP-1", &one), None);
     }
 
     #[test]

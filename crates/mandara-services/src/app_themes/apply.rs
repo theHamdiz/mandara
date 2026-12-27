@@ -150,6 +150,38 @@ struct Package {
     _lease: Option<std::sync::Arc<std::fs::File>>,
 }
 
+/// The installed copy of an enabled catalog template, once its files and
+/// commands were approved. An approved built-in template whose files are not
+/// here (the config came from another machine, or its state folder was
+/// cleared) is unpacked again from Mandara itself; the approval covers its
+/// exact content, so a changed one still needs a new review.
+fn reviewed(config: &AppThemesConfig, id: &str, locations: &Locations, cancel: &AtomicBool) -> Result<catalog::Installed> {
+    let root = locations.catalogs();
+    ensure!(config.approved.contains_key(id), needs_review(id));
+    if let Some((source, app)) = id.split_once(':')
+        && let Some(source) = config.sources.iter().find(|entry| entry.id == source)
+    {
+        catalog::restore(source, app, &root, cancel).with_context(|| format!("unpacking {id}"))?;
+    }
+    let package = match catalog::installed(&root, id) {
+        Err(error) if not_installed(&error) => anyhow::bail!(needs_review(id)),
+        package => package?,
+    };
+    super::approval::Review::new(id, &package, locations)?.check(config).map_err(|_| anyhow::anyhow!(needs_review(id)))?;
+    Ok(package)
+}
+
+/// Whether `error` only says that the template was never installed here.
+fn not_installed(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// What to do about a template switched on without an approval: naming it in
+/// the config is not enough, since it writes files and may run commands.
+fn needs_review(id: &str) -> String {
+    format!("{} `mandara msg theme apps enable {id}`", super::approval::needs_review())
+}
+
 /// A caller serializes jobs. Superseding a job stops before its next entry;
 /// a setup command already writing a config is allowed to finish.
 pub fn sync(
@@ -209,16 +241,10 @@ pub fn sync(
                 },
             }
         } else {
-            match catalog::installed(&locations.catalogs(), package_id) {
-                Ok(package) => {
-                    if let Err(error) = super::approval::Review::new(package_id, &package, locations).and_then(|review| review.check(config)) {
-                        report.errors.insert(package_id.into(), format!("{error:#}"));
-                        continue;
-                    }
-                    Package { root: package.root, manifest: package.manifest, category: package.category, _lease: package.lease }
-                },
+            match reviewed(config, package_id, locations, cancel) {
+                Ok(package) => Package { root: package.root, manifest: package.manifest, category: package.category, _lease: package.lease },
                 Err(error) => {
-                    report.errors.insert(package_id.into(), error.to_string());
+                    report.errors.insert(package_id.into(), format!("{error:#}"));
                     continue;
                 }
             }
@@ -748,6 +774,35 @@ pub(super) mod tests {
         assert!(sync(&AppThemesConfig::default(), &theme(), &locations, &AtomicBool::new(false), &||false).is_err());
         assert_eq!(std::fs::read_link(locations.applied()).unwrap(), target);
         assert!(!target.exists());
+    }
+
+    /// theHamdiz/mandara#472: naming a template in the config by hand left
+    /// it without files, and every theme change failed with "No such file or
+    /// directory".
+    #[test]
+    fn a_template_enabled_by_hand_says_how_to_enable_it_and_an_approved_one_is_unpacked() {
+        let root = tempfile::tempdir().unwrap();
+        let locations = locations(root.path());
+        let id = "community:fcitx5";
+        let mut config = AppThemesConfig { enabled: [id.to_string()].into(), run_hooks: false, ..Default::default() };
+        let run = |config: &AppThemesConfig| sync(config, &theme(), &locations, &AtomicBool::new(false), &|| false).unwrap();
+        let report = run(&config);
+        assert!(report.errors[id].contains(&format!("mandara msg theme apps enable {id}")), "{:?}", report.errors);
+        assert!(!locations.catalogs().join("community/fcitx5").exists() && report.files.is_empty(), "nothing is unpacked or written without an approval");
+        // The approval the review hands out, on a machine without the files.
+        let source = config.sources.iter().find(|source| source.id == "community").unwrap().clone();
+        let package = catalog::restore(&source, "fcitx5", &locations.catalogs(), &AtomicBool::new(false)).unwrap().unwrap();
+        let approval = super::super::approval::Review::new(id, &package, &locations).unwrap().fingerprint;
+        drop(package);
+        std::fs::remove_dir_all(locations.catalogs()).unwrap();
+        config.approve(id, &approval).unwrap();
+        let report = run(&config);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let theme = locations.data.join("fcitx5/themes/noctalia/theme.conf");
+        assert!(report.files.contains(&theme) && std::fs::read_to_string(&theme).unwrap().contains("[InputPanel]"));
+        // Another approval (an older version of the template) needs a review.
+        config.approved.insert(id.into(), "0".repeat(64));
+        assert!(run(&config).errors[id].contains("mandara msg theme apps enable"));
     }
 
     #[test]

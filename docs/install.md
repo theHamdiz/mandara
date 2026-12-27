@@ -679,6 +679,7 @@ With `programs.mandara.enable` you get:
 | The package | `mandara` on your `PATH`, Mandara Studio in your app launcher |
 | Lock screen | the `mandara-lock` PAM service `mandara lock` checks your password with |
 | polkit | enabled; Mandara is your session's authentication agent, so don't run another one |
+| App appearance | `programs.dconf`, which saves the colour scheme, fonts and icons Mandara sets for other apps (its package brings the `gsettings` command and schemas it needs) |
 | Desktop portals | `xdg.portal` with GTK's portal as the fallback; your compositor's NixOS module adds its own |
 | Fonts and icons | Inter, JetBrains Mono, Noto (with CJK and colour emoji), Papirus icons, the freedesktop sound theme |
 | Services | AccountsService, GeoClue, UDisks2, UPower, power-profiles-daemon (unless TLP or auto-cpufreq is on) and GNOME Keyring, each a default you can override |
@@ -752,6 +753,11 @@ and its socket variables to the systemd user manager: Niri does, and so
 does Hyprland's Home Manager module with its systemd integration
 (`wayland.windowManager.hyprland.systemd.enable`); for others, check your
 compositor's documentation.
+
+**App appearance.** Mandara's package brings the `gsettings` command and
+schemas it uses to pass its colour scheme, fonts and icons on to other apps.
+Saving them needs dconf's service, which the NixOS module turns on; without
+that module, set `programs.dconf.enable = true;` in your NixOS configuration.
 
 **Your compositor config.** Mandara writes its rules, binds and border
 colours to `~/.config/mandara/generated/` and never edits a file Home
@@ -912,6 +918,11 @@ adds your user to the device group if necessary. Log in again after a group
 change, and enable DDC/CI in your monitor's own menu. Existing access in the
 current boot does not skip the startup-module check. Studio → Displays →
 External brightness shows module and permission diagnostics.
+
+NVIDIA's driver doesn't say which of the card's buses belongs to which
+monitor. Mandara then reads each monitor's identity (its EDID) on those buses
+and uses the one that matches. Two identical monitors that report no serial
+number can't be told apart, so Mandara leaves their brightness alone.
 
 ### Plasma / KWin
 

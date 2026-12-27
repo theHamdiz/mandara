@@ -136,6 +136,10 @@ in
       # run alongside it.
       security.polkit.enable = true;
 
+      # Saves what Mandara tells other apps (colour scheme, fonts, icons):
+      # its `gsettings` writes to dconf, and the portal reads it from there.
+      programs.dconf.enable = mkDefault true;
+
       # Opening links and files, the file chooser and the system appearance
       # go through the desktop portal; GTK's is the fallback for every
       # desktop. Your compositor's module adds its own (screen sharing).

@@ -57,6 +57,7 @@ pub mod font_sync;
 pub mod freebsd;
 pub mod gamma;
 pub mod git_repos;
+mod gsettings;
 pub mod hadith;
 pub mod home_assistant;
 pub mod hooks;

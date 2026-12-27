@@ -6,6 +6,7 @@ mod apps;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, ensure};
@@ -50,8 +51,14 @@ pub struct Entry {
     pub aliases: Vec<String>,
     pub category: String,
     pub documentation_url: String,
+    /// The files a fetched index lists. A built-in template names none here
+    /// (it is unpacked whole), and an empty list isn't written out: it read
+    /// as a template with nothing in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<File>,
-    /// Manifest catalogs supply a selected slice of their shared manifest.
+    /// Manifest catalogs supply a selected slice of their shared manifest;
+    /// the others keep it in the package, so there is none to write out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest: Option<Manifest>,
     pub folder: String,
 }
@@ -327,6 +334,32 @@ pub struct Installed {
 /// Install on an explicit selection. Theme changes never fetch the network.
 pub fn install(source: &CatalogSource, entry: &Entry, root: &Path) -> Result<Installed> {
     install_with(source, entry, root, &Http::default())
+}
+
+/// Puts back a template switched on in the config whose files are not here
+/// (`None` when they are): a config written by hand or carried over from
+/// another machine names templates this one never unpacked. Only the
+/// catalogs built into Mandara, so a theme change still never uses the
+/// network.
+pub fn restore(source: &CatalogSource, app: &str, root: &Path, cancel: &AtomicBool) -> Result<Option<Installed>> {
+    ensure!(valid_id(&source.id) && valid_id(app), "invalid theme id");
+    if source.kind != CatalogKind::Builtin || super::file_io::present(&root.join(&source.id).join(app).join(INSTALLED_FILE))? {
+        return Ok(None);
+    }
+    let entry = builtin(source)?.into_iter().find(|entry| entry.id == app).ok_or_else(|| anyhow::anyhow!("this version of Mandara has no built-in template {app}"))?;
+    install_with(source, &entry, root, &Offline(cancel)).map(Some)
+}
+
+/// The transport of [`restore`]: it fetches nothing.
+struct Offline<'a>(&'a AtomicBool);
+impl Transport for Offline<'_> {
+    fn get(&self, _: &str, _: u64) -> Result<Vec<u8>> {
+        anyhow::bail!("built-in catalogs are not downloaded")
+    }
+
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 pub fn installed(root: &Path, qualified: &str) -> Result<Installed> {
@@ -745,6 +778,32 @@ mod tests {
         let gtk = entry(&bytes, &sources[1], "gtk3");
         assert_eq!((gtk.folder.as_str(), gtk.name.as_str()), ("gtk", "GTK 3"), "official templates live in their manifest's folder");
         assert!(gtk.manifest.is_some());
+    }
+
+    #[test]
+    fn a_listed_built_in_template_never_looks_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = list_with(&defaults()[0], dir.path(), false, &Offline).unwrap();
+        let json = serde_json::to_value(&listed[0]).unwrap();
+        assert!(json.get("files").is_none() && json.get("manifest").is_none(), "{json}");
+        let read: Entry = serde_json::from_value(json).unwrap();
+        assert!(read.files.is_empty() && read.manifest.is_none());
+    }
+
+    #[test]
+    fn a_missing_built_in_template_is_put_back_and_nothing_else_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (go, stop) = (AtomicBool::new(false), AtomicBool::new(true));
+        let community = &defaults()[0];
+        assert!(restore(community, "fcitx5", dir.path(), &stop).is_err(), "a cancelled job installs nothing");
+        assert!(!dir.path().join("community/fcitx5").join(INSTALLED_FILE).exists());
+        let restored = restore(community, "fcitx5", dir.path(), &go).unwrap().expect("it was missing");
+        assert_eq!(installed(dir.path(), "community:fcitx5").unwrap().root, restored.root);
+        assert!(restore(community, "fcitx5", dir.path(), &go).unwrap().is_none(), "installed: left as it is");
+        assert!(restore(community, "no-such-app", dir.path(), &go).unwrap_err().to_string().contains("no-such-app"));
+        assert!(restore(community, "../escape", dir.path(), &go).is_err());
+        let fetched = CatalogSource { id: "mine".into(), kind: CatalogKind::Index, ..community.clone() };
+        assert!(restore(&fetched, "term", dir.path(), &go).unwrap().is_none(), "a fetched catalog is never contacted");
     }
 
     #[test]

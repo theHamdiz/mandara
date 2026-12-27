@@ -4786,6 +4786,7 @@ impl Render for PickerView {
             // A light veil so the floating cards read against any desktop.
             .bg(gpui::black().opacity(veil))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
+            .scrolls_by_touch()
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let d = e.delta.pixel_delta(px(40.0));
                 this.scroll_accum += f32::from(d.y) + f32::from(d.x);

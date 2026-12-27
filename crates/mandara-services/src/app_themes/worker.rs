@@ -1,5 +1,6 @@
 //! One theme writer, with one coalesced request waiting behind it.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -660,10 +661,23 @@ fn export_with(
     let mut report = apply::sync(custom, &theme, locations, cancel, superseded)?;
     report.files.extend(native.files);
     report.errors.extend(native.errors);
-    for (entry, error) in &report.errors {
+    static LOGGED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    for (entry, error) in newly_failing(&mut LOGGED.lock(), &report.errors) {
         tracing::warn!("app theme {entry}: {error}");
     }
     Ok(report)
+}
+
+/// The errors that are not the ones already logged, which `logged` then
+/// holds: a wallpaper slideshow exports every few minutes, and a template
+/// waiting for its owner says so once, not at every change.
+fn newly_failing<'a>(logged: &mut BTreeMap<String, String>, errors: &'a BTreeMap<String, String>) -> Vec<(&'a str, &'a str)> {
+    if logged == errors {
+        return Vec::new();
+    }
+    let new = errors.iter().filter(|(entry, error)| logged.get(*entry) != Some(*error)).map(|(entry, error)| (entry.as_str(), error.as_str())).collect();
+    logged.clone_from(errors);
+    new
 }
 
 #[cfg(test)]
@@ -717,6 +731,18 @@ mod tests {
             undo_only: None,
             retire: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_error_is_logged_once_until_it_changes() {
+        let errors = |list: &[(&str, &str)]| list.iter().map(|(entry, error)| (entry.to_string(), error.to_string())).collect::<BTreeMap<_, _>>();
+        let mut logged = BTreeMap::new();
+        let first = errors(&[("a", "missing"), ("b", "broken")]);
+        assert_eq!(newly_failing(&mut logged, &first), [("a", "missing"), ("b", "broken")]);
+        assert!(newly_failing(&mut logged, &first).is_empty(), "the same export again");
+        assert_eq!(newly_failing(&mut logged, &errors(&[("a", "refused"), ("b", "broken")])), [("a", "refused")]);
+        assert!(newly_failing(&mut logged, &errors(&[])).is_empty(), "fixed");
+        assert_eq!(newly_failing(&mut logged, &first), [("a", "missing"), ("b", "broken")], "back after it was fixed");
     }
 
     #[test]

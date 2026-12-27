@@ -68,8 +68,7 @@ pub struct Gsettings;
 
 impl Gsettings {
     fn run(args: &[&str]) -> Option<String> {
-        let program = crate::updates::find_program("gsettings")?;
-        let mut child = std::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+        let mut child = std::process::Command::new(crate::gsettings::program()).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
         let start = std::time::Instant::now();
         loop {
             match child.try_wait() {

@@ -114,6 +114,25 @@ pub(super) fn set_mode(mode: SnipMode, cx: &mut App) {
     cx.default_global::<Session>().mode = mode;
 }
 
+/// Window mode where the compositor picks the window itself (Niri): the
+/// overlay goes and the compositor's pick starts ([`capture`]). `false`
+/// where the overlay picks windows, or while recording.
+pub(super) fn hand_over(mode: SnipMode, cx: &mut App) -> bool {
+    let recording = cx.default_global::<Session>().record;
+    if !compositor_picks(mode, recording, super::by_compositor::picker(cx).is_some()) {
+        return false;
+    }
+    set_mode(mode, cx);
+    send(Input::Capture, cx);
+    true
+}
+
+/// Whether a capture in `mode` is the compositor's own window pick. A
+/// recording needs an area of the screen, which no pick answers with.
+fn compositor_picks(mode: SnipMode, record: bool, picker: bool) -> bool {
+    picker && !record && mode == SnipMode::Window
+}
+
 /// Leaves snipping (Esc / pause) and keeps the tool as the idle toolbar.
 pub(super) fn pause(mode: SnipMode, input: Input, cx: &mut App) {
     set_mode(mode, cx);
@@ -274,9 +293,13 @@ fn tick(generation: u64, cx: &mut App) {
 /// overlay on it (or runs the pending job).
 fn capture(generation: u64, settle: Duration, cx: &mut App) {
     let focus = crate::capture_output::Focus::snapshot(cx);
+    let picker = super::by_compositor::picker(cx);
     let (record, job) = {
         let s = cx.default_global::<Session>();
-        let job = s.job.take();
+        // Window mode on Niri, from the overlay's or the idle toolbar's
+        // Window button: its own pick instead of an overlay without windows.
+        let picker = picker.filter(|_| compositor_picks(s.mode, s.record, true));
+        let job = s.job.take().or_else(|| picker.map(|compositor| -> Job { Box::new(move |cx| super::by_compositor::pick(compositor, cx)) }));
         // A job answers its command itself; the reply kept here was only
         // for a cancelled countdown.
         if job.is_some() {
@@ -442,5 +465,18 @@ fn open_countdown(left: u32, cx: &mut App) {
             // Count down without the pill rather than not at all.
             tracing::warn!("snip countdown: {e:#}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_window_screenshot_is_picked_by_the_compositor() {
+        assert!(compositor_picks(SnipMode::Window, false, true));
+        assert!(!compositor_picks(SnipMode::Window, false, false), "the overlay knows the windows");
+        assert!(!compositor_picks(SnipMode::Window, true, true), "a recording needs an area");
+        assert!(!compositor_picks(SnipMode::Region, false, true) && !compositor_picks(SnipMode::Screen, false, true));
     }
 }

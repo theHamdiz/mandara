@@ -111,6 +111,10 @@ pub struct GestureTuning {
     /// Distance a touch may travel before it stops being a potential tap and
     /// becomes a pan/drag.
     pub touch_slop: Pixels,
+    /// Mandara patch: the same distance where nothing under the finger can
+    /// scroll. The movement could only be lost there, so a finger that
+    /// rolls, or a digitizer that reports it unsteadily, still taps.
+    pub still_touch_slop: Pixels,
     /// Maximum interval between taps for them to accumulate a tap count.
     pub multi_tap_interval: Duration,
     /// Maximum distance between taps for them to accumulate a tap count.
@@ -129,6 +133,7 @@ impl Default for GestureTuning {
     fn default() -> Self {
         Self {
             touch_slop: px(8.),
+            still_touch_slop: px(20.),
             multi_tap_interval: Duration::from_millis(400),
             multi_tap_slop: px(16.),
             long_press_duration: Duration::from_millis(500),
@@ -555,6 +560,8 @@ enum TouchGestureState {
     /// still resolve into either a tap or a pan.
     Pending {
         touch: ActiveTouch,
+        /// Mandara patch: how far it may wander before it is a pan.
+        slop: Pixels,
         deadline: Instant,
         long_press_offered: bool,
         touch_drag_offered: bool,
@@ -676,6 +683,7 @@ impl TouchGestureRecognizer {
                     } else {
                         self.state = TouchGestureState::Pending {
                             touch,
+                            slop: self.tuning.touch_slop,
                             deadline: now + self.tuning.long_press_duration,
                             long_press_offered: false,
                             touch_drag_offered: false,
@@ -686,6 +694,7 @@ impl TouchGestureRecognizer {
             TouchPhase::Moved => match mem::replace(&mut self.state, TouchGestureState::Idle) {
                 TouchGestureState::Pending {
                     mut touch,
+                    slop,
                     deadline,
                     long_press_offered,
                     touch_drag_offered,
@@ -693,7 +702,7 @@ impl TouchGestureRecognizer {
                     touch.velocity_tracker.push(now, event.position);
                     touch.last_position = event.position;
                     let accumulated = event.position - touch.start_position;
-                    if accumulated.magnitude() > f64::from(self.tuning.touch_slop) {
+                    if accumulated.magnitude() > f64::from(slop) {
                         // Carry the full movement so far into the first scroll
                         // step: the content catches up to the finger instead
                         // of losing the slop distance.
@@ -716,8 +725,13 @@ impl TouchGestureRecognizer {
                         )));
                         self.state = TouchGestureState::Panning { touch, axis };
                     } else {
+                        // Mandara patch: only a tap may wander further. A
+                        // finger past the usual distance is not holding still.
+                        let long_press_offered = long_press_offered
+                            || accumulated.magnitude() > f64::from(self.tuning.touch_slop);
                         self.state = TouchGestureState::Pending {
                             touch,
+                            slop,
                             deadline,
                             long_press_offered,
                             touch_drag_offered,
@@ -789,10 +803,18 @@ impl TouchGestureRecognizer {
             },
             TouchPhase::Ended => match mem::replace(&mut self.state, TouchGestureState::Idle) {
                 TouchGestureState::Pending { touch, .. } if touch.id == event.id => {
+                    // Mandara patch: a finger that wandered means what it
+                    // landed on, not the neighbour it lifted from.
+                    let travel = (event.position - touch.start_position).magnitude();
+                    let position = if travel > f64::from(self.tuning.touch_slop) {
+                        touch.start_position
+                    } else {
+                        event.position
+                    };
                     let tap_count = match &self.last_tap {
                         Some(tap)
                             if now.duration_since(tap.time) <= self.tuning.multi_tap_interval
-                                && (event.position - tap.position).magnitude()
+                                && (position - tap.position).magnitude()
                                     <= f64::from(self.tuning.multi_tap_slop) =>
                         {
                             tap.count + 1
@@ -800,21 +822,21 @@ impl TouchGestureRecognizer {
                         _ => 1,
                     };
                     self.last_tap = Some(CompletedTap {
-                        position: event.position,
+                        position,
                         time: now,
                         count: tap_count,
                     });
                     recognized.push(RecognizedTouchGesture::Tap {
                         down: MouseDownEvent {
                             button: MouseButton::Left,
-                            position: event.position,
+                            position,
                             modifiers: Modifiers::default(),
                             click_count: tap_count,
                             first_mouse: false,
                         },
                         up: MouseUpEvent {
                             button: MouseButton::Left,
-                            position: event.position,
+                            position,
                             modifiers: Modifiers::default(),
                             click_count: tap_count,
                         },
@@ -938,6 +960,23 @@ impl TouchGestureRecognizer {
             },
         }
         recognized
+    }
+
+    /// Mandara patch: where touch `id` went down, while it can still be a
+    /// tap.
+    pub(crate) fn pending_position(&self, id: TouchId) -> Option<Point<Pixels>> {
+        match &self.state {
+            TouchGestureState::Pending { touch, .. } if touch.id == id => Some(touch.start_position),
+            _ => None,
+        }
+    }
+
+    /// Mandara patch: nothing under the pending touch can scroll, so it may
+    /// wander further and still tap.
+    pub(crate) fn nothing_scrolls(&mut self) {
+        if let TouchGestureState::Pending { slop, .. } = &mut self.state {
+            *slop = self.tuning.still_touch_slop.max(self.tuning.touch_slop);
+        }
     }
 
     pub(crate) fn pending_long_press(&self) -> Option<(TouchId, Duration)> {
@@ -1067,7 +1106,7 @@ impl TouchGestureRecognizer {
     }
 }
 
-fn scroll_event(
+pub(crate) fn scroll_event(
     position: Point<Pixels>,
     delta: Point<Pixels>,
     touch_phase: TouchPhase,
@@ -1324,6 +1363,39 @@ mod tests {
         assert_eq!(down.click_count, 1);
         assert_eq!(down.position, point(px(12.), px(11.)));
         assert_eq!(up.click_count, 1);
+    }
+
+    /// theHamdiz/mandara#470: on the bar, a finger that rolled 9 px became a
+    /// scroll of nothing and its tap was lost.
+    #[test]
+    fn a_wandering_finger_still_taps_where_nothing_scrolls() {
+        let tuning = GestureTuning::default();
+        let run = |nothing_scrolls: bool, travel: f32| {
+            let mut recognizer = TouchGestureRecognizer::new(tuning);
+            let now = Instant::now();
+            let touch = TouchId(1);
+            recognizer.handle_event_at(&touch_event(touch, TouchPhase::Started, 10., 10.), now);
+            assert_eq!(recognizer.pending_position(touch), Some(point(px(10.), px(10.))));
+            assert_eq!(recognizer.pending_position(TouchId(2)), None);
+            if nothing_scrolls {
+                recognizer.nothing_scrolls();
+            }
+            let at = |ms| now + Duration::from_millis(ms);
+            let moved = recognizer.handle_event_at(&touch_event(touch, TouchPhase::Moved, 10. + travel, 10.), at(20));
+            assert!(recognizer.pending_long_press().is_none(), "a wandering finger is not holding still");
+            let ended = recognizer.handle_event_at(&touch_event(touch, TouchPhase::Ended, 10. + travel, 10.), at(60));
+            // The tap means what the finger landed on.
+            let tapped = matches!(ended.as_slice(), [RecognizedTouchGesture::Tap { down, up }]
+                if down.position == point(px(10.), px(10.)) && up.position == down.position);
+            (moved.into_iter().next(), tapped)
+        };
+        let slop = f32::from(tuning.touch_slop) + 1.;
+        assert!(matches!(run(true, slop), (None, true)), "a tap");
+        assert!(matches!(run(false, slop), (Some(RecognizedTouchGesture::Scroll(_)), false)), "a list scrolls as before");
+        // Past the wider distance it is a pan again, with all its movement.
+        let far = f32::from(tuning.still_touch_slop) + 1.;
+        let (Some(RecognizedTouchGesture::Scroll(scroll)), false) = run(true, far) else { panic!("expected a pan") };
+        assert_eq!(scroll.delta.pixel_delta(px(1.)), point(px(far), px(0.)));
     }
 
     #[test]
