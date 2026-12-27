@@ -205,20 +205,20 @@ SVGs store sRGB values for desktop renderer compatibility. Use the OKLCH anchors
 
 ## Promo film
 
-The homepage hero's film (`index.html`, `.film`), *Presenting Mandara*: 2:47 at 1920×1080 and 30 fps, looping, cut from a 3840×2160 master.
+The homepage hero's film (`index.html`, `.film`): 2:13 at 1920×1080 and 60 fps, looping, scaled from a 3840×2160 master.
 
 | Preview | File | Notes |
 | --- | --- | --- |
-| <img src="video/mandara-promo-poster.webp" width="128" alt="The film's first frame: soft grey, blue and pink spheres and bubbles on a pale background"> | [WebM](video/mandara-promo.webm) | AV1 (SVT-AV1, 10-bit, CRF 28, preset 5) with Opus 112 kbit/s; the page tries it first |
-| — | [MP4](video/mandara-promo.mp4) | H.264 High (CRF 22) with AAC 128 kbit/s, `+faststart`; the fallback |
-| — | [Poster frame](video/mandara-promo-poster.webp) | The film's first frame, so a poster swap is seamless |
+| <img src="video/mandara-promo-poster.webp" width="128" alt="The film's title: the Mandara wing and name over a dark violet and teal glow"> | [WebM](video/mandara-promo.webm) | AV1 (SVT-AV1, 10-bit, CRF 32, preset 4) with Opus 128 kbit/s; the page tries it first |
+| — | [MP4](video/mandara-promo.mp4) | H.264 High (CRF 23) with AAC 160 kbit/s, `+faststart`; the fallback |
+| — | [Poster frame](video/mandara-promo-poster.webp) | The film's title |
 
 How it is made, so it can be remade for a release:
 
-- **Recording.** Only the headless sandbox, never a real session: `MANDARA_SANDBOX_RUNTIME=/tmp/mdr-promo WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 cargo xtask sandbox up --bin <release build> --size 3840x2160 --scale 2`, then `sandbox audio play` for the fictional tracks. Render on the discrete GPU. Each scene is recorded on its own with `wf-recorder -r 30 -c av1_vaapi -p qp=16` on the sandbox's Wayland socket (at 4K the built-in recorder keeps up with about 13 fps), driven by timed `mandara msg` commands, `wtype` for typing and `sandbox pointer` for clicks, then transcoded to constant 30 fps H.264.
-- **Scenes.** The home desktop; Looks (`look apply`, with Corniche Dusk and Phosphor left out because they show host readings); `theme set` through six themes; all twenty bar presets clicked in Studio → Bars; the wallpaper picker in its four styles; every `/wallpaper/transition` in turn on the demo wallpapers; the launcher (`music`, `=`, `:`, `/wiki`, `@`) and its Classic, Grid and Beacon looks; the desktop ring menu; the sidebar; media; Studio → Plugins (Installed, then Discover; never the Community tab, which shows real people's names) and Studio's pages. Run `look restore` and `bar style none` between scenes. No notifications, no personal data, no faith content.
-- **Edit.** Composed in Remotion outside this repository: each clip plays in a floating 3D card beside its caption, with spring zooms on the detail, on a pastel stage laid out at 1920×1080 and rendered at 2×. Captions are checked against this README, the code and Studio; the compositor scene says the film was recorded on MangoWM. The film ends on the same background it starts on, so the loop has no seam.
-- **Music.** Original and fully synthesised: 128 BPM in A minor (Am–F–C–G), with a four-on-the-floor kick, claps, hats, an off-beat bass, a side-chained supersaw pad, a plucked arpeggio with ping-pong echo and a lead hook every other 16 bars, built from oscillators and noise with no samples. The drop lands on the first desktop shot, a swish marks each cut, the groove rests under *Under the hood* and a riser leads into the final chord; mixed to −14 LUFS, −1.5 dB true peak, fading in and out for the loop.
+- **Recording.** Only the headless sandbox, never a real session: `cargo xtask sandbox up --bin <release build> --size 3840x2160 --scale 2.5`, then `sandbox audio play` for the demo tracks. Build the release's own commit, or the main menu shows a `-dev` version. Each scene is recorded on its own with `wf-recorder` at 60 fps on the sandbox's Wayland socket, driven by timed `mandara msg` commands, `wtype` for typing and `sandbox pointer` for clicks. Every command also writes its time beside the recording, and the edit follows those marks, so a scene can be filmed again without moving a cut. Keep the machine idle meanwhile.
+- **Scenes.** Nine Looks (`look apply`); the wallpaper picker in its four styles; one wallpaper after another recolouring the desktop; every `/wallpaper/transition`; ten bar presets; the media, sound, weather, clock, clipboard and main-menu panels; the sidebar's tabs; the Classic, Beacon and Grid launchers; the lock and login screens; Studio's pages, its Installed plugins and one plugin's page (never the Community tab, which shows real people's names); and the desktop in Arabic. Switch the GPUI Universe plugin off for the launcher, whose results name real projects. No notifications, no personal data, no faith content.
+- **Edit.** Composed in Remotion outside this repository, laid out at 1920×1080 and rendered at 2×. The whole screen, or a whole panel, is always in the frame: nothing is cropped. Behind it glows a blurred copy of the same recording, and below it a caption names what is shown, with one of the shell's own icons. The numbers are checked against the main README. The compositors come last, all of them by name.
+- **Music.** Original and fully synthesised, with no samples, mixed to −14 LUFS with true peaks below −1 dB.
 
 ## Sources and checks
 

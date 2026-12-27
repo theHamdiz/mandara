@@ -12618,3 +12618,4 @@
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ist bereits aus {repository} installiert. Deinstalliere es zuerst, um das aus {other} zu installieren."
+"The shell couldn't re-read its settings. Try again." = "Die Shell konnte ihre Einstellungen nicht neu einlesen. Erneut versuchen."

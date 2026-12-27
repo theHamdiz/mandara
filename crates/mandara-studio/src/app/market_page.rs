@@ -754,40 +754,80 @@ struct Handover {
 }
 
 /// Takes back what the config gives the earlier plugin called `id`, keeping a
-/// copy of its settings. Done once that is on disk: also when there is nothing
-/// left to take, as an earlier try may have failed to save it.
+/// copy of its settings. It is done on the file, under its lock, so what
+/// another program wrote there and Studio hasn't read yet goes too, and the
+/// settings removed are the ones kept. Done once Studio has read the result
+/// back with nothing of the earlier plugin's in it.
 async fn take_back(id: String, before: Before, cx: &mut gpui::AsyncApp) -> Result<(), String> {
-    let mut plugins = cx.update(|cx| {
+    let path = cx.update(|cx| {
         let store = mandara_ui::state::config(cx).read(cx);
-        // Then these are the defaults, and what the plugin was given is unknown.
-        store.load_error().map_or_else(|| Ok(store.get().plugins.clone()), |error| Err(error.to_string()))
+        // Then Studio holds the defaults, and what the plugin was given is unknown.
+        store.load_error().map_or_else(|| Ok(store.path().to_path_buf()), |error| Err(error.to_string()))
     })?;
-    if let Some(Some(settings)) = take_from(&mut plugins, &id, before) {
-        let id = id.clone();
-        cx.background_executor().spawn(async move { marketplace::keep_settings(&id, &settings) }).await?;
+    // Studio's own edits first, so they aren't written back over the file.
+    cx.update(mandara_ui::state::save_now).await?;
+    let taken = id.clone();
+    let saved = cx
+        .background_executor()
+        .spawn(async move {
+            // Nothing saved yet: the defaults give nobody anything, and there
+            // is nothing to read back.
+            if !path.exists() {
+                return Ok(false);
+            }
+            let edited = mandara_config::store::edit_file(&path, |config| {
+                if let Some(Some(settings)) = take_from(&mut config.plugins, &taken, before) {
+                    marketplace::keep_settings(&taken, &settings)?;
+                }
+                Ok::<_, String>(())
+            });
+            edited.map_err(|error| format!("{error:#}"))?.map(|_| true)
+        })
+        .await?;
+    if !saved {
+        return Ok(());
     }
-    cx.update(|cx| {
-        update_config(cx, |c| {
-            take_from(&mut c.plugins, &id, before);
-        });
-        mandara_ui::state::save_now(cx)
-    })
-    .await
+    cx.update(mandara_ui::state::reload_config_from_disk).await?;
+    // Something gave the earlier plugin something again meanwhile: a new try
+    // takes that too.
+    let given = cx.update(|cx| take_from(&mut mandara_ui::state::config(cx).read(cx).get().plugins.clone(), &id, before).is_some());
+    if given {
+        return Err(t("Plugin permissions changed. Try again.").to_string());
+    }
+    // The running shell reads it too before the new plugin is put in place,
+    // not when its file watcher gets to it, or the plugin isn't put there.
+    // One that isn't running reads the file when it starts.
+    if let Some(query) = cx.update(|cx| cx.try_global::<crate::perf::ShellQuery>().cloned()) {
+        let reloaded = mandara_services::runtime::unblock(move || (query.0)(vec!["config".into(), "reload".into()])).await;
+        match reloaded {
+            Ok(_) | Err(crate::perf::QueryError::Unavailable(_)) => {}
+            Err(crate::perf::QueryError::Failed(error)) => {
+                tracing::warn!("the shell didn't re-read its config before plugin {id} was replaced: {error}");
+                return Err(t("The shell couldn't re-read its settings. Try again.").to_string());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Removes what `plugins` gives the earlier plugin called `id`: permissions,
 /// others' permission to call it, and settings. Settings alone stay when
 /// nothing says there was an earlier plugin, as they may have been written
 /// ahead of a first install. `None` when there was nothing to remove, else
-/// the removed settings.
+/// the removed settings. Revoked grants stay as empty records a generation
+/// further on, as everywhere else, so a later grant never reuses one.
 fn take_from(plugins: &mut mandara_config::PluginsConfig, id: &str, before: Before) -> Option<Option<toml::Table>> {
-    let granted = plugins.grants.remove(id).is_some();
+    let earlier = plugins.clone();
+    // A record, even an empty one, says a plugin had this id.
+    let record = plugins.grants.remove(id);
+    let granted = record.as_ref().is_some_and(|grant| !grant.is_empty());
     let call = format!("plugins.call:{id}");
     let callers: Vec<String> = plugins.grants.iter().filter(|(_, grant)| grant.capabilities.contains(&call)).map(|(caller, _)| caller.clone()).collect();
     for caller in &callers {
         plugins.set_granted(caller, &call, false);
     }
-    let settings = (granted || before == Before::Other).then(|| plugins.settings.remove(id)).flatten();
+    let settings = (record.is_some() || before == Before::Other).then(|| plugins.settings.remove(id)).flatten();
+    mandara_config::keep_grant_generations(&earlier, plugins);
     (granted || !callers.is_empty() || settings.is_some()).then_some(settings)
 }
 
@@ -823,6 +863,14 @@ mod tests {
             assert_eq!(plugins.granted("caller"), ["clipboard.read"]);
             assert_eq!(take_from(&mut plugins, "notes", before), None, "nothing left to save");
         }
+        // Its grant is left revoked, a generation further on, as Studio and the
+        // shell keep it: a later grant never reuses one, and there is nothing
+        // more to take back.
+        let mut plugins = given.clone();
+        take_from(&mut plugins, "notes", Before::Other);
+        let revoked = &plugins.grants["notes"];
+        assert!(revoked.is_empty() && revoked.generation > given.grants["notes"].generation);
+        assert_eq!(take_from(&mut plugins, "notes", Before::Other), None);
         // Settings written ahead of a first install stay; another plugin's don't.
         given.grants.clear();
         let mut plugins = given.clone();

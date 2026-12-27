@@ -7,7 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 Mandara needs much less memory for the big moments, and your wallpaper is there
-sooner.
+sooner. Locking the screen again while it unlocks is more dependable, and
+installing a plugin that reuses another one's id is safer.
 
 ### Improved
 
@@ -22,6 +23,18 @@ sooner.
 - **Hadith, Qur'an and Jannah rest when you close them**, and are ready again
   when you open them. Today's hadith shows without loading whole books.
 - **The lock screen uses less memory.**
+
+### Fixed
+
+- **Locking the screen while it unlocks always locks it again.** That now
+  also holds when the shell can't keep an eye on the lock screen in the usual
+  way, and `mandara lock` run during the unlock waits for it instead of
+  failing. Thanks to @venator.
+- **A plugin that takes over an id starts clean in more cases.** Permissions
+  another program had just written to your settings, or an uninstall whose
+  record couldn't be saved, could still reach a plugin from another
+  repository with the same id. Mandara now takes them back on the settings
+  file itself and installs nothing it can't record. Thanks to @venator.
 
 ## 0.66.1 — 2026-12-26
 

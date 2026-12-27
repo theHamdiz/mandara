@@ -495,6 +495,26 @@ fn the_hero_film_reserves_its_frame_and_loads_late() {
     assert!(script.contains(r#"window.addEventListener("load", later, { once: true });"#));
 }
 
+/// The version beside the headline is the newest release a visitor can get:
+/// the release workflow writes it, once that release is published.
+#[test]
+fn the_headline_names_the_latest_release() {
+    let source = homepage();
+    let page = roxmltree::Document::parse(&source).unwrap();
+    let version = page.descendants().find(|n| has_class(*n, "eyebrow-version")).unwrap();
+    assert!(has_class(version.parent().unwrap(), "eyebrow"));
+    assert!(version.attribute("href").unwrap().ends_with("/releases/latest"));
+    let name = text_of(version);
+    let numbers: Vec<_> = name.trim().strip_prefix('v').unwrap().split('.').collect();
+    assert!(numbers.len() == 3 && numbers.iter().all(|n| n.parse::<u32>().is_ok()), "{name}");
+    assert_eq!(version.attribute("aria-label").unwrap(), format!("Latest release: {}", name.trim()));
+    // The workflow edits that one line, after the release is out.
+    assert_eq!(source.lines().filter(|line| line.contains(r#"class="eyebrow-version""#)).count(), 1);
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
+    let edit = workflow.find(r#"/class="eyebrow-version"/s/"#).unwrap();
+    assert!(workflow.find("gh release create").unwrap() < edit);
+}
+
 // ── Palettes ─────────────────────────────────────────────────────────────
 
 const ROLES: [&str; 13] = [
