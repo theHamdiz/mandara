@@ -40,7 +40,7 @@ impl From<bool> for PaddedBool32 {
 #[expect(missing_docs)]
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
-    primitive_bounds: BoundsTree<ScaledPixels>,
+    primitive_bounds: BoundsTree,
     /// Each active layer's order and (upright) bounds, and whether a turned
     /// sprite raised its order (Mandara patch 16).
     layer_stack: Vec<(DrawOrder, Bounds<ScaledPixels>, bool)>,
