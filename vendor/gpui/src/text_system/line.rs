@@ -539,6 +539,32 @@ fn paint_line(
         &mut Window,
     ),
 ) -> Result<()> {
+    // Mandara patch 34: on a layer of their own under the text, so no letter's
+    // edge covers its neighbour.
+    window.paint_text_edges(|window| {
+        paint_line_pass(origin, layout, line_height, align, align_width, decoration_runs, wrap_boundaries, window, paint_underline)
+    })?;
+    paint_line_pass(origin, layout, line_height, align, align_width, decoration_runs, wrap_boundaries, window, paint_underline)
+}
+
+
+fn paint_line_pass(
+    origin: Point<Pixels>,
+    layout: &LineLayout,
+    line_height: Pixels,
+    align: TextAlign,
+    align_width: Option<Pixels>,
+    decoration_runs: &[DecorationRun],
+    wrap_boundaries: &[WrapBoundary],
+    window: &mut Window,
+    paint_underline: &mut dyn FnMut(
+        Range<usize>,
+        Point<Pixels>,
+        Pixels,
+        &UnderlineStyle,
+        &mut Window,
+    ),
+) -> Result<()> {
     let line_bounds = line_paint_bounds(
         origin,
         layout,

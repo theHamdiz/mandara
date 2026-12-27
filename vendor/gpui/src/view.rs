@@ -334,6 +334,8 @@ struct ViewElementCacheKey {
     content_mask: ContentMask<Pixels>,
     text_style: TextStyle,
     opacity: f32,
+    /// Mandara patch 34.
+    text_guard: Option<crate::TextGuard>,
 }
 
 #[cfg(not(gpui_hot_reload))]
@@ -554,6 +556,7 @@ fn prepaint_view(
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                    && element_state.cache_key.text_guard == window.text_guard
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
                 {
@@ -590,6 +593,7 @@ fn prepaint_view(
                             content_mask,
                             text_style,
                             opacity,
+                            text_guard: window.text_guard,
                         },
                     },
                 )

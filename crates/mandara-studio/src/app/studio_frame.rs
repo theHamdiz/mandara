@@ -2,15 +2,16 @@
 
 mod glass;
 mod titlebar;
-pub(super) use glass::Glass;
+use glass::{Fills, Glass};
+use titlebar::header_fill;
 pub(super) use titlebar::{title_surface, titlebar};
 
-use gpui::{AnyElement, Div, ParentElement, Styled, canvas, div, px};
+use gpui::{AnyElement, Div, IntoElement as _, ParentElement, Styled, canvas, div, prelude::FluentBuilder as _, px};
 use mandara_config::{
     ShellConfig,
     studio::{FrameDesign, StudioFrame},
 };
-use mandara_core::ToGpui as _;
+use mandara_core::{ToGpui as _, legible};
 use mandara_theme::MandaraPalette;
 use mandara_ui::{
     bidi::Bidi as _,
@@ -40,23 +41,22 @@ pub(super) fn sidebar_width(frame: Option<&StudioFrame>, rail: bool) -> f32 {
     }
 }
 
-pub(super) fn sidebar(mut el: Div, frame: Option<&StudioFrame>, p: &MandaraPalette) -> Div {
+/// The sidebar; `titled` when the window has a title bar of its own.
+pub(super) fn sidebar(mut el: Div, frame: Option<&StudioFrame>, titled: bool, p: &MandaraPalette) -> Div {
     let Some(f) = frame else {
         return el.bg(p.surface_container_low.hsla());
     };
     el = el
         .m(px(f.sidebar_inset))
-        .rounded(px(f.nav_radius))
+        .with_corners(nav_corners(f, titled))
         .bg(sidebar_fill(f, p));
     match f.design {
         FrameDesign::Chassis => el
             .border_b(px(f.border))
-            .border_color(p.primary.with_alpha(ALPHA_35).hsla())
-            .with_corners(sidebar_corners(f, mandara_ui::bidi::rtl())),
+            .border_color(p.primary.with_alpha(ALPHA_35).hsla()),
         FrameDesign::Console => el
             .border(px(f.border))
-            .border_color(p.primary.with_alpha(ALPHA_35).hsla())
-            .with_corners(sidebar_corners(f, mandara_ui::bidi::rtl())),
+            .border_color(p.primary.with_alpha(ALPHA_35).hsla()),
         FrameDesign::Comic => el.border(px(f.border)).border_color(p.on_surface.hsla()),
         FrameDesign::Terminal => {
             let el = if mandara_ui::bidi::rtl() {
@@ -89,14 +89,36 @@ fn sidebar_fill(f: &StudioFrame, p: &MandaraPalette) -> gpui::Hsla {
     }
 }
 
-/// The sidebar's corners as [`sidebar`] draws them.
-fn nav_corners(f: &StudioFrame) -> gpui::Corners<gpui::Pixels> {
+/// The sidebar's corners as [`sidebar`] draws them: its own when it floats,
+/// the window's when it stands in the window's corners.
+fn nav_corners(f: &StudioFrame, titled: bool) -> gpui::Corners<gpui::Pixels> {
+    let rtl = mandara_ui::bidi::rtl();
     match f.design {
-        FrameDesign::Chassis | FrameDesign::Console => {
-            sidebar_corners(f, mandara_ui::bidi::rtl())
+        FrameDesign::Chassis | FrameDesign::Console => sidebar_corners(f, rtl),
+        _ if f.inset + f.sidebar_inset <= 0.0 => {
+            let window = px((f.radius - f.border).max(0.0));
+            let top = if titled && !title_beside_nav(f) { px(0.0) } else { window };
+            flush_corners(top, window, rtl)
         }
         _ => gpui::Corners::all(px(f.nav_radius)),
     }
+}
+
+/// The corners of a sidebar along the window's start side.
+fn flush_corners(top: gpui::Pixels, bottom: gpui::Pixels, rtl: bool) -> gpui::Corners<gpui::Pixels> {
+    let mut corners = gpui::Corners::all(px(0.0));
+    if rtl {
+        (corners.top_right, corners.bottom_right) = (top, bottom);
+    } else {
+        (corners.top_left, corners.bottom_left) = (top, bottom);
+    }
+    corners
+}
+
+/// Mandara's own window: the sidebar runs its full height and the title bar
+/// belongs to the pages beside it.
+fn title_beside_nav(f: &StudioFrame) -> bool {
+    f.design == FrameDesign::Classic
 }
 
 fn alternating_corners(large: f32, small: f32, rtl: bool) -> gpui::Corners<gpui::Pixels> {
@@ -197,9 +219,11 @@ fn window_with(
         Fill(p.surface_base.with_alpha(f.opacity), None)
     };
     let corner = shaped(family, radius);
+    let header = title.as_ref().and_then(|_| header_fill(f, p));
     let glass = Glass::new(
         f,
-        fill,
+        Fills { window: fill, header },
+        title.is_some(),
         match (corner, f.design) {
             (None, FrameDesign::Editorial) => {
                 alternating_corners(f.radius, PAPER_SMALL_CORNER, mandara_ui::bidi::rtl())
@@ -210,7 +234,8 @@ fn window_with(
         ink.err(),
         if ink.is_ok() { 0.0 } else { f.sidebar_inset },
     );
-    // The glass draws the fill around a see-through sidebar itself.
+    let fill_under = fill.0;
+    // The glass draws the fill around a see-through sidebar or a header itself.
     let fill = if glass.draws_fill() {
         Fill(p.surface_base.with_alpha(0.0), None)
     } else {
@@ -224,7 +249,6 @@ fn window_with(
         .min_w(px(0.0))
         .row()
         .flex_col()
-        .p(px(f.inset))
         .children(glass.layer());
     let rim = if f.design == FrameDesign::Glass {
         mandara_core::material::glass_rim_width(
@@ -257,7 +281,7 @@ fn window_with(
     if let Some(corner) = corner {
         let ink = cut::Ink::solid(None, Some((outline, f.border)));
         // The outline follows the chassis silhouette, outside its child mask.
-        surface = surface.p(px(f.inset + f.border)).child(
+        surface = surface.p(px(f.border)).child(
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -281,14 +305,32 @@ fn window_with(
             ))
             .clip_rounded();
     }
-    let body = glass.watch(div().flex_1().min_h(px(0.0)).row(), usize::from(nav_at_end(f)));
+    // Each part's text is kept readable at that part's own opacity.
+    let pages = fill_under.hsla();
+    let nav = legible(sidebar_fill(f, p), None, nav);
+    let content = legible(pages, None, content);
+    let title = title.map(|title| glass.watch_title(legible(header.map_or(pages, |c| c.hsla()), None, title)));
+    let (title, content) = if title_beside_nav(f) {
+        let column = div().flex_1().min_w(px(0.0)).h_full().row().flex_col();
+        (None, column.children(title).child(content).into_any_element())
+    } else {
+        (title, content)
+    };
+    // The inset is room inside the window, around the sidebar and the pages:
+    // the title bar runs from edge to edge. Under a header it is kept there
+    // too; a plain title is its own room.
+    let body = glass
+        .watch(div().flex_1().min_h(px(0.0)).row(), usize::from(nav_at_end(f)))
+        .px(px(f.inset))
+        .pb(px(f.inset))
+        .when(title.is_none() || header.is_some(), |el| el.pt(px(f.inset)));
     let body = if nav_at_end(f) {
         body.child(content).child(nav)
     } else {
         body.child(nav).child(content)
     };
-    // The frame fills the native window. Its inset is interior spacing;
-    // transparent outer padding becomes a second rectangle under compositor effects.
+    // The frame fills the native window; transparent outer padding becomes a
+    // second rectangle under compositor effects.
     surface.children(title).child(body)
 }
 
@@ -363,6 +405,7 @@ mod tests {
             );
         }
         assert!(frame(&ShellConfig::default()).is_none());
+        assert_eq!(flush_corners(px(1.0), px(2.0), false).bottom_left, flush_corners(px(1.0), px(2.0), true).bottom_right);
         assert!(nav_at_end(&StudioLook::Telemetry.appearance().frame));
         assert!(!nav_at_end(&StudioLook::Arcade.appearance().frame));
         assert_ne!(

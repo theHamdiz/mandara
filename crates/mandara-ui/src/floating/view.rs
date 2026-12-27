@@ -865,8 +865,8 @@ impl FloatingView {
                 }),
             )
             .child(grip)
-            .child(content)
-            .child(strip)
+            .child(mandara_core::legible(fill.hsla(), None, content))
+            .child(mandara_core::legible(fill.hsla(), None, strip))
             .child(resize)
             .into_any_element()
     }

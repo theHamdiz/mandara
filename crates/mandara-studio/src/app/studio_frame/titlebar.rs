@@ -9,7 +9,7 @@ use gpui::{
 use mandara_config::studio::{FrameDesign, StudioFrame};
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tk};
-use mandara_theme::MandaraPalette;
+use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::{bidi::Bidi as _, icons::icon};
 
 /// Traffic lights have an eight-pixel gap and non-overlapping hit targets.
@@ -92,7 +92,7 @@ pub(in crate::app) fn titlebar(
     let button = |id: &'static str,
                   glyph: &'static str,
                   label: &'static str,
-                  color: mandara_theme::Color,
+                  color: Color,
                   danger: bool,
                   control: Control| {
         let enabled = control.supported(capabilities);
@@ -208,7 +208,8 @@ pub(in crate::app) fn titlebar(
         .id("studio-titlebar")
         .h(px(f.title_height))
         .flex_none()
-        .px(px(SPACE_12_PX))
+        // The bar reaches the window's edges, its contents line up with the rest.
+        .px(px(SPACE_12_PX + f.inset))
         .row()
         .items_center()
         .gap(px(SPACE_12_PX))
@@ -238,40 +239,30 @@ pub(in crate::app) fn titlebar(
     }
 }
 
-/// Real windows and their still previews share the same header surfaces.
+/// The color of a title bar that is a header of its own; [`super::Glass`]
+/// draws it. The others are part of the window.
+pub(super) fn header_fill(f: &StudioFrame, p: &MandaraPalette) -> Option<Color> {
+    let tone = if f.header_accent {
+        p.primary_container
+    } else if header_border(f) > 0.0 || f.design == FrameDesign::Comic {
+        p.surface_container
+    } else {
+        return None;
+    };
+    Some(tone.with_alpha(f.opacity))
+}
+
+/// Real windows and their still previews share the same header edge.
 pub(in crate::app) fn title_surface(el: Div, f: &StudioFrame, p: &MandaraPalette) -> Div {
-    el.when(
-        matches!(
-            f.design,
-            FrameDesign::Header
-                | FrameDesign::Chassis
-                | FrameDesign::Console
-                | FrameDesign::Terminal
-        ),
-        |el| {
-            el.bg(if f.header_accent {
-                p.primary_container
-            } else {
-                p.surface_container
-            }
-            .hsla())
-                .border_b(px(header_border(f)))
-                .border_color(
-                    if matches!(f.design, FrameDesign::Chassis | FrameDesign::Console) {
-                        p.primary.with_alpha(ALPHA_35)
-                    } else {
-                        p.outline
-                    }
-                    .hsla(),
-                )
-        },
-    )
-    .when(f.design == FrameDesign::Comic, |el| {
-        el.bg(p.surface_container.hsla())
-            .border_b(px(header_border(f)))
-            .border_color(p.on_surface.hsla())
-    })
-    .when(f.header_accent, |el| el.bg(p.primary_container.hsla()))
+    let edge = match f.design {
+        FrameDesign::Chassis | FrameDesign::Console => p.primary.with_alpha(ALPHA_35),
+        FrameDesign::Comic => p.on_surface,
+        FrameDesign::Terminal => p.outline,
+        // As quiet as the window's own edge.
+        FrameDesign::Header => p.outline.with_alpha(ALPHA_35),
+        FrameDesign::Classic | FrameDesign::Glass | FrameDesign::Editorial => return el,
+    };
+    el.border_b(px(header_border(f))).border_color(edge.hsla())
 }
 
 #[cfg(test)]

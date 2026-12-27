@@ -584,6 +584,21 @@ struct ShownFrost {
     wall: std::path::PathBuf,
     path: std::path::PathBuf,
     image: std::sync::Arc<gpui::RenderImage>,
+    /// The darkest and the brightest it gets, for the text over it.
+    range: (f32, f32),
+}
+
+/// The darkest and brightest gray level (0 to 1) of a picture. A frosted
+/// copy is small and blurred, so this reads little and finds no outliers.
+fn gray_range(image: &gpui::RenderImage) -> (f32, f32) {
+    /// Rec. 709 weights of blue, green and red, the order of its bytes.
+    const WEIGHTS: [f32; 3] = [0.0722, 0.7152, 0.2126];
+    let bytes = image.as_bytes(0).unwrap_or_default();
+    let (low, high) = bytes.as_chunks::<4>().0.iter().fold((f32::MAX, f32::MIN), |(low, high), px| {
+        let gray = px.iter().zip(WEIGHTS).map(|(v, w)| f32::from(*v) * w).sum::<f32>() / 255.0;
+        (low.min(gray), high.max(gray))
+    });
+    if low > high { (0.0, 1.0) } else { (low, high) }
 }
 
 /// How far a panel's edge has swung past where it comes to rest, moving
@@ -1851,7 +1866,11 @@ impl ShellView {
                 .use_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(path.as_path().into()), cx)
             {
                 Some(Ok(image)) => {
-                    let shown = ShownFrost { wall, path, image: image.clone() };
+                    let range = match &self.frost {
+                        Some(last) if std::sync::Arc::ptr_eq(&last.image, &image) => last.range,
+                        _ => gray_range(&image),
+                    };
+                    let shown = ShownFrost { wall, path, image: image.clone(), range };
                     let path = shown.path.clone();
                     if let Some(old) = self.frost.replace(shown).filter(|old| old.path != path) {
                         crate::image_cache::evict_path(&old.path, window, cx);
@@ -2641,6 +2660,14 @@ impl Render for ShellView {
         } else {
             None
         };
+        // What the frosted wallpaper puts behind text at worst.
+        let frost_behind = |frost: &Option<ShownFrost>| {
+            frost.as_ref().map(|frost| {
+                let gray = if palette.is_dark { frost.range.1 } else { frost.range.0 };
+                gpui::Rgba { r: gray, g: gray, b: gray, a: 1.0 }
+            })
+        };
+        let menu_behind = menu_frost.as_ref().and_then(|_| frost_behind(&self.frost));
         // Separate glass side bars show the same frosted wallpaper.
         let side_frost =
             if cfg.side_bars.glass && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
@@ -2648,6 +2675,7 @@ impl Render for ShellView {
             } else {
                 None
             };
+        let side_behind = side_frost.as_ref().and_then(|_| frost_behind(&self.frost));
         // No glass left to show it on.
         if !cfg.panels.menu_translucent
             && !cfg.side_bars.glass
@@ -3622,7 +3650,7 @@ impl Render for ShellView {
                             this.schedule_sidebar_leave(window, cx);
                         }
                     }))
-                    .child({
+                    .child(mandara_core::legible(fill.with_alpha(fill.alpha() * side_alpha).hsla(), None, {
                         let pinned = cfg.sidebar.pinned();
                         let header = div()
                             .row()
@@ -3703,7 +3731,7 @@ impl Render for ShellView {
                                 )
                                 .into_any_element(),
                         }
-                    })
+                    }))
                     .children(tab_menu)
                     .child(self.mask.region()),
             );
@@ -3752,6 +3780,12 @@ impl Render for ShellView {
             _ => cfg.bar().blur,
         } && !menu_glass
             && panel_fade >= BLUR_FROM_ALPHA;
+        // What the panel's text stands on.
+        let panel_ground = if p_attached {
+            panel_bar_fill.with_alpha(panel_opacity(panel_bar_fill.alpha(), panel_alpha, over_sidebar))
+        } else {
+            fill.with_alpha(panel_opacity(fill.alpha(), panel_alpha, over_sidebar))
+        };
         if self.panel_visible {
             let b = self.panel.value();
             let (x, y, w, h) = (
@@ -3771,16 +3805,7 @@ impl Render for ShellView {
                 p_right,
                 p_bottom,
             );
-            let drawer_fill = panel_bar_fill
-                .with_alpha(panel_opacity(
-                    panel_bar_fill.alpha(),
-                    panel_alpha,
-                    over_sidebar,
-                ))
-                .hsla();
-            let panel_fill = fill
-                .with_alpha(panel_opacity(fill.alpha(), panel_alpha, over_sidebar))
-                .hsla();
+            let panel_fill = panel_ground.hsla();
             let panel_shape = Bounds {
                 origin: point(px(x), px(y)),
                 size: size(px(w), px(h)),
@@ -3798,9 +3823,9 @@ impl Render for ShellView {
                 };
                 let end = DrawerEnd::flared(panel_radius, pm.flare);
                 self.blur
-                    .layer(panel_blurred && drawer_fill.a < OPAQUE_ALPHA)
+                    .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
                     .drawer(edge, (x, y, w, h), end, end, scale);
-                edge_drawer_ends(edge, x, y, w, h, end, end, drawer_fill, scale)
+                edge_drawer_ends(edge, x, y, w, h, end, end, panel_fill, scale)
             } else {
                 let radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
                 self.blur
@@ -4061,6 +4086,7 @@ impl Render for ShellView {
                 Some(Zone::Extra(e, _)) => &extra_looks[e],
                 Some(Zone::Main(_)) => &main_look,
             };
+            let slot_behind = if matches!(zone_kind(z, self.extras.len()), Some(Zone::Side(..))) { side_behind } else { None };
             let zm = &look.m;
             let zone_vertical = zm.vertical;
             let rects = self.slot_rects(z);
@@ -4355,7 +4381,11 @@ impl Render for ShellView {
                         .when(active, |el| {
                             el.text_color(look.accent.lighten(ACTIVE_TEXT_LIGHTEN).hsla())
                         })
-                        .child(AnyView::from(host).cached(StyleRefinement::default().size_full())),
+                        .child(mandara_core::legible(
+                            look.under.hsla(),
+                            slot_behind,
+                            AnyView::from(host).cached(StyleRefinement::default().size_full()),
+                        )),
                 );
             }
         }
@@ -4534,9 +4564,13 @@ impl Render for ShellView {
                             // every frame (its reveal follows the progress).
                             // (Drawn for the bar it came out of: a side
                             // bar's panel is free at both ends.)
-                            .child(crate::bar::oriented(
-                                p_vertical,
-                                if progress >= 1.0 { spec.view.clone().cached(StyleRefinement::default().size_full()).into_any_element() } else { spec.view.clone().into_any_element() },
+                            .child(mandara_core::legible(
+                                panel_ground.hsla(),
+                                menu_behind,
+                                crate::bar::oriented(
+                                    p_vertical,
+                                    if progress >= 1.0 { spec.view.clone().cached(StyleRefinement::default().size_full()).into_any_element() } else { spec.view.clone().into_any_element() },
+                                ),
                             )),
                     )
                     // The plugin sizes itself while it renders, after this
@@ -4577,15 +4611,7 @@ impl Render for ShellView {
         {
             let pinned = self.shell.read(cx).is_pinned(&id);
             let capture = self.capture_for(&id, cx);
-            let fill = if p_attached {
-                panel_bar_fill.with_alpha(panel_opacity(
-                    panel_bar_fill.alpha(),
-                    panel_alpha,
-                    over_sidebar,
-                ))
-            } else {
-                fill.with_alpha(panel_opacity(fill.alpha(), panel_alpha, over_sidebar))
-            };
+            let fill = panel_ground;
             let controls = if slot == MENU_SLOT { 1.0 } else { 3.0 };
             let len = controls * TAB_BUTTON_PX + (controls - 1.0) * TAB_GAP_PX + 2.0 * TAB_PAD_PX;
             let depth = TAB_BUTTON_PX + 2.0 * TAB_PAD_PX;
@@ -4625,7 +4651,7 @@ impl Render for ShellView {
                     drawer
                 })
                 .child(
-                    place(bounds_of(t.rect))
+                    mandara_core::legible(fill.hsla(), None, place(bounds_of(t.rect))
                         .id("panel-tab")
                         .flex()
                         .when(t.vertical, |el| el.flex_col())
@@ -4702,7 +4728,7 @@ impl Render for ShellView {
                             window,
                             cx,
                         ))
-                        .child(self.mask.region()),
+                        .child(self.mask.region())),
                 );
         }
 

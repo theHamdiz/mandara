@@ -1041,7 +1041,7 @@ impl Render for ToastView {
                 .progress_bar
                 .then(|| item.elapsed_fraction(now))
                 .flatten();
-            let card = notification_card_styled(&item.n, &palette, &style);
+            let card = mandara_core::legible(fill, None, notification_card_styled(&item.n, &palette, &style));
             let hover_view = this.clone();
             let press_view = this.clone();
             let move_view = this.clone();
@@ -1166,7 +1166,7 @@ impl Render for ToastView {
                             (0.0, 0.0)
                         };
                         if dx == 0.0 && dy == 0.0 {
-                            card.into_any_element()
+                            card
                         } else {
                             div()
                                 .relative()

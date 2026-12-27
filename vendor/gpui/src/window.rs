@@ -20,7 +20,7 @@ use crate::{
     SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
     SubpixelSprite, SubscriberSet, Subscription, SystemWindowTab, SystemWindowTabController,
     TabStopMap, TaffyLayoutEngine, Task, TextInputConfiguration, TextInputStateChange,
-    TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
+    TextGuard, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
     TransitionParams, TransitionSprite, Underline, UnderlineStyle, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations, WindowInsets,
     WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point, prelude::*, px, rems,
@@ -29,6 +29,7 @@ use crate::{
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
 use crate::interactive::TouchEvent;
+use crate::text_guard::{EDGE_OFFSETS, EDGE_REACH, ICON_CONTRAST, TEXT_CONTRAST};
 use anyhow::{Context as _, Result, anyhow};
 use collections::{FxHashMap, FxHashSet};
 use derive_more::{Deref, DerefMut};
@@ -1487,6 +1488,9 @@ enum InputModality {
     Touch,
 }
 
+/// Mandara patch 34: text colors remembered at once.
+const GUARDED_INKS: usize = 8;
+
 /// Mandara patch 31: as many as a table of 8,192 slots holds, which stays
 /// under a megabyte. Upstream's 16,384 need four times the room.
 const MAX_GLYPH_CACHE_ENTRIES: usize = 7_168;
@@ -1597,6 +1601,12 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// Mandara patch 34: keeps text and icons readable on a see-through
+    /// surface; whether only their soft edges are being painted; the last
+    /// colors it worked out (a page has few, each on many glyphs).
+    pub(crate) text_guard: Option<TextGuard>,
+    text_edges: bool,
+    guarded_inks: SmallVec<[(Hsla, bool, Hsla); GUARDED_INKS]>,
     /// Mandara patch 16: set by [`Window::with_sprite_geometry`].
     pub(crate) sprite_geometry: Option<SpriteGeometry>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
@@ -2573,6 +2583,9 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             sprite_geometry: None,
+            text_guard: None,
+            text_edges: false,
+            guarded_inks: Default::default(),
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -3883,6 +3896,10 @@ impl Window {
         exclusions: &[Range<ScaledPixels>],
     ) {
         self.invalidator.debug_assert_paint();
+        // Mandara patch 34: only text has a soft edge.
+        if self.text_edges {
+            return;
+        }
         let underline = self.underline(origin, width, style);
         if exclusions.is_empty() {
             self.next_frame.scene.insert_primitive(underline);
@@ -5009,6 +5026,46 @@ impl Window {
         result
     }
 
+    /// Mandara patch 34: lays out or paints `f` with its text and icons kept
+    /// readable by `guard` (`None`: as they are). The innermost call wins.
+    pub fn with_text_guard<R>(&mut self, guard: Option<TextGuard>, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        let previous = std::mem::replace(&mut self.text_guard, guard);
+        self.guarded_inks.clear();
+        let result = f(self);
+        self.text_guard = previous;
+        self.guarded_inks.clear();
+        result
+    }
+
+    /// Mandara patch 34: paints only the soft edges of the text in `f`, when
+    /// it needs them.
+    pub(crate) fn paint_text_edges(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        if !self.text_guard.is_some_and(|guard| guard.has_edge()) {
+            return Ok(());
+        }
+        self.text_edges = true;
+        let result = f(self);
+        self.text_edges = false;
+        result
+    }
+
+    /// Mandara patch 34: the color the guard gives `color`.
+    fn guarded_ink(&mut self, color: Hsla, icon: bool) -> Hsla {
+        let Some(guard) = self.text_guard else {
+            return color;
+        };
+        if let Some((.., ink)) = self.guarded_inks.iter().find(|(from, kind, _)| *from == color && *kind == icon) {
+            return *ink;
+        }
+        let ink = guard.ink(color, if icon { ICON_CONTRAST } else { TEXT_CONTRAST });
+        if self.guarded_inks.len() == GUARDED_INKS {
+            self.guarded_inks.remove(0);
+        }
+        self.guarded_inks.push((color, icon, ink));
+        ink
+    }
+
     /// Mandara patch 16: the current [`SpriteGeometry`]'s turn in device
     /// pixels (the unit matrix outside one).
     fn sprite_transformation(&self) -> TransformationMatrix {
@@ -5605,6 +5662,10 @@ impl Window {
         style: &UnderlineStyle,
     ) {
         self.invalidator.debug_assert_paint();
+        // Mandara patch 34: only text has a soft edge.
+        if self.text_edges {
+            return;
+        }
         let underline = self.underline(origin, width, style);
         self.next_frame.scene.insert_primitive(underline);
     }
@@ -5619,6 +5680,10 @@ impl Window {
         style: &StrikethroughStyle,
     ) {
         self.invalidator.debug_assert_paint();
+        // Mandara patch 34: only text has a soft edge.
+        if self.text_edges {
+            return;
+        }
 
         let scale_factor = self.scale_factor();
         let height = style.thickness;
@@ -5648,6 +5713,28 @@ impl Window {
     ///
     /// This method should only be called as part of the paint phase of element drawing.
     pub fn paint_glyph(
+        &mut self,
+        origin: Point<Pixels>,
+        font_id: FontId,
+        glyph_id: GlyphId,
+        font_size: Pixels,
+        color: Hsla,
+    ) -> Result<()> {
+        // Mandara patch 34.
+        if self.text_edges {
+            if let Some(edge) = self.text_guard.and_then(|guard| guard.edge(color)) {
+                for (x, y) in EDGE_OFFSETS {
+                    let at = origin + point(px(x * EDGE_REACH), px(y * EDGE_REACH));
+                    self.paint_glyph_in(at, font_id, glyph_id, font_size, edge)?;
+                }
+            }
+            return Ok(());
+        }
+        let color = self.guarded_ink(color, false);
+        self.paint_glyph_in(origin, font_id, glyph_id, font_size, color)
+    }
+
+    fn paint_glyph_in(
         &mut self,
         origin: Point<Pixels>,
         font_id: FontId,
@@ -5763,6 +5850,10 @@ impl Window {
         font_size: Pixels,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
+        // Mandara patch 34: only text has a soft edge.
+        if self.text_edges {
+            return Ok(());
+        }
 
         let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
@@ -5824,6 +5915,27 @@ impl Window {
     /// Like [`Self::paint_svg`], with an `animation` the window applies before every
     /// present, so the view isn't re-rendered to advance it.
     pub(crate) fn paint_animated_svg(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        path: SharedString,
+        data: Option<&[u8]>,
+        transformation: TransformationMatrix,
+        animation: Option<SpriteAnimation>,
+        color: Hsla,
+        cx: &App,
+    ) -> Result<()> {
+        // Mandara patch 34.
+        if let Some(edge) = self.text_guard.and_then(|guard| guard.edge(color)) {
+            for (x, y) in EDGE_OFFSETS {
+                let at = bounds + point(px(x * EDGE_REACH), px(y * EDGE_REACH));
+                self.paint_svg_in(at, path.clone(), data, transformation, animation, edge, cx)?;
+            }
+        }
+        let color = self.guarded_ink(color, true);
+        self.paint_svg_in(bounds, path, data, transformation, animation, color, cx)
+    }
+
+    fn paint_svg_in(
         &mut self,
         bounds: Bounds<Pixels>,
         path: SharedString,

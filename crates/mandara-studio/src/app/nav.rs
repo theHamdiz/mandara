@@ -529,7 +529,8 @@ impl StudioView {
             let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
             search_hits(&self.query, &cfg, cx.try_global::<PluginRegistry>())
         });
-        let mut nav = super::studio_frame::sidebar(div(), frame, p)
+        let titled = crate::client_controls(window.window_decorations(), registry::running_compositor());
+        let mut nav = super::studio_frame::sidebar(div(), frame, titled, p)
             .id("studio-nav")
             .track_focus(&self.nav_focus)
             .track_scroll(&self.nav_scroll)
