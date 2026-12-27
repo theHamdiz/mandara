@@ -12632,6 +12632,9 @@
 "one:{n} moves" = "{n} ход"
 "few:{n} moves" = "{n} хода"
 "A saved game can't be opened" = "Не удаётся открыть сохранённую игру"
+"Blur behind the bar and its panels" = "Размытие за панелью и её окнами"
+"Blur behind the sidebar" = "Размытие за боковой панелью"
+"Blur behind the window" = "Размытие за окном"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara не может ни прочитать, ни переместить {file}, поэтому файл остаётся как есть, а эта игра не сохраняется. Проверьте права доступа к файлу и откройте игру снова."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll читает файл Mandara там, где его подключает ваш конфиг. Mandara добавляет эту строку в конец, поэтому её цвета, отступы и вид окон применяются поверх настроек выше, но не поверх тех, что вы добавите ниже. Кнопка раскладки на панели выбирает, ставить новые окна в ряд или друг над другом, а действие «Обзор» в Mandara показывает все рабочие столы scroll."
 "Mandara can't set this on scroll" = "Mandara не может задать это в scroll"
@@ -12660,14 +12663,21 @@
 "Blur strength" = "Сила размытия"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Действует при своём размытии; при 0 обои остаются чёткими"
 "Edit" = "Изменить"
+"Lower the bar's or the panels' opacity to see the blur through them" = "Уменьшите непрозрачность панели или её окон, чтобы увидеть размытие"
+"Lower the sidebar opacity to see the blur through it" = "Уменьшите непрозрачность боковой панели, чтобы увидеть размытие"
+"Lower the window opacity to see the blur through it" = "Уменьшите непрозрачность окна, чтобы увидеть размытие"
+"Sidebar opacity" = "Непрозрачность боковой панели"
+"Softens what shows through. Your compositor draws the blur." = "Смягчает то, что просвечивает. Размытие рисует композитор."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} уже установлен из {repository}. Сначала удалите его, чтобы установить вариант из {other}."
 "The shell couldn't re-read its settings. Try again." = "Оболочке не удалось перечитать настройки. Повторите попытку."
+"The sidebar's own, apart from the window's." = "Только для боковой панели, отдельно от окна."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings не находит схем, поэтому {key} будет восстановлен позже"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "У двух видеокарт есть монитор с именем {name}; настройте каждый в Studio → Дисплеи"
+"Your compositor doesn't offer blur to apps" = "Ваш композитор не предоставляет приложениям размытие"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · уже обновлено"

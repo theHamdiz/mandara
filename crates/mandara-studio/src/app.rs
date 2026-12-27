@@ -266,6 +266,8 @@ pub struct StudioView {
     /// Holds keyboard focus while no control does (a fresh window, a field
     /// left with Escape), so Tab and Studio's shortcuts still arrive.
     root_focus: gpui::FocusHandle,
+    /// What the compositor blurs behind (`studio.frame.blur`).
+    blur: mandara_core::BlurRegistry,
     /// Frames left to find the control Tab reached and scroll it into view
     /// ([`Self::reveal_focused`]).
     reveal_focus: u8,
@@ -461,6 +463,7 @@ impl StudioView {
             content_scroll: Default::default(),
             nav_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
+            blur: mandara_core::BlurRegistry::new(),
             reveal_focus: 0,
             overlay_open: false,
             page_dialog: None,
@@ -2940,6 +2943,8 @@ impl Render for StudioView {
         let client_controls =
             crate::client_controls(window.window_decorations(), registry::running_compositor());
         registry::set_client_controls(client_controls);
+        registry::set_blur_support(window.supports_background_blur());
+        self.blur.begin();
         registry::prime(&cfg);
         self.launcher_follow(&cfg, window, cx);
         if !self.query.is_empty() || !window.is_visible() {
@@ -3333,12 +3338,14 @@ impl Render for StudioView {
                     content.into_any_element(),
                     titlebar,
                     &p,
+                    &self.blur,
                 )
                 .children(modal)
                 .children(edge_choice)
                 .children(dock_picker)
                 .children(template_review),
             )
+            .child(self.blur.commit())
             .children(frame_meter::end())
     }
 }

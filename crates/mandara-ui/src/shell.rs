@@ -24,8 +24,8 @@ use gpui::{
 use mandara_config::surfaces::{BarSeparator, SidebarHeader, TabPosition, ranges};
 use mandara_config::{BarLayout, BarPosition, ConfigStore, ShellConfig};
 use mandara_core::{
-    DrawerEnd, Edge, FlareCenter, FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui,
-    concave_flare, edge_drawer_ends, edge_drawer_snapped,
+    BlurRegistry, DrawerEnd, Edge, FlareCenter, FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui,
+    concave_flare, edge_drawer_ends,
 };
 use mandara_plugins::{ClickHandler, PanelCx, PanelSpec, PluginRegistry};
 use mandara_theme::{Color, MandaraPalette};
@@ -117,6 +117,8 @@ pub struct ShellView {
     shell: Entity<ShellState>,
     monitor: String,
     mask: InputMaskRegistry,
+    /// The glass shapes the compositor blurs behind (`bar.blur`).
+    blur: BlurRegistry,
     focus: FocusHandle,
     clock: FrameClock,
     surface: (f32, f32),
@@ -297,7 +299,10 @@ pub(crate) fn bar_weight_for(
     gpui::FontWeight(f32::from(bar.font_weight(cfg.typography.weight)))
 }
 /// Bar opacity at or above which fills count as opaque (overlap seams).
-const OPAQUE_ALPHA: f32 = 0.999;
+pub(crate) const OPAQUE_ALPHA: f32 = 0.999;
+/// A fading shape is blurred behind once it is this visible: the compositor's
+/// blur is on or off, and under a barely drawn shape it would stand alone.
+pub(crate) const BLUR_FROM_ALPHA: f32 = 0.5;
 /// Specular rim highlight / shade alphas of the floating glass pills.
 const RIM_LIGHT_ALPHA: f32 = 0.12;
 const RIM_SHADOW_ALPHA: f32 = 0.3;
@@ -774,6 +779,7 @@ impl ShellView {
             shell,
             monitor,
             mask: InputMaskRegistry::new(),
+            blur: BlurRegistry::new(),
             focus: cx.focus_handle(),
             clock: FrameClock::new(),
             surface,
@@ -2708,6 +2714,16 @@ impl Render for ShellView {
         let bar_fill_h = bar_fill
             .with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0))
             .hsla();
+        // The same shapes, for the compositor to blur behind while they let
+        // the background through.
+        self.blur.begin();
+        let bar_glass = self
+            .blur
+            .layer(cfg.bar().blur && bar_fill_h.a < OPAQUE_ALPHA);
+        let bar_flare = |x: f32, y: f32, r: f32, center: FlareCenter| {
+            bar_glass.flare(x, y, r, center);
+            concave_flare(x, y, r, center, bar_fill_h)
+        };
         // Drop-down panels / side panels carry their own opacity.
         let menu_glass = menu_frost.is_some();
         mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
@@ -3007,6 +3023,7 @@ impl Render for ShellView {
                 m.frame(layout::bar_axes(&m, self.surface).0),
                 self.surface,
             );
+            bar_glass.rounded(shifted(frame), Corners::all(px(m.frame_radius())));
             root = root.child(
                 place(shifted(frame))
                     .id("bar-backdrop")
@@ -3026,6 +3043,10 @@ impl Render for ShellView {
                 px_snap(f32::from(strip.size.width)),
             );
             let r = px_snap(m.flare);
+            bar_glass.rect(Bounds {
+                origin: point(px(sx), px(0.0)),
+                size: size(px(sw_), px(self.surface.1)),
+            });
             root = root.child(
                 div()
                     .absolute()
@@ -3038,6 +3059,7 @@ impl Render for ShellView {
             );
             if let Some((strips, inner)) = layout::screen_frame(&m, self.surface) {
                 for b in strips {
+                    bar_glass.rect(b);
                     root = root.child(place(b).bg(bar_fill_h));
                 }
                 let (ix, iy) = (
@@ -3056,36 +3078,28 @@ impl Render for ShellView {
                 );
                 root = root
                     .when(left_free, |el| {
-                        el.child(concave_flare(
+                        el.child(bar_flare(
                             ix,
                             iy,
                             r,
-                            FlareCenter::BottomRight,
-                            bar_fill_h,
-                        ))
-                        .child(concave_flare(
+                            FlareCenter::BottomRight))
+                        .child(bar_flare(
                             ix,
                             iy1 - r,
                             r,
-                            FlareCenter::TopRight,
-                            bar_fill_h,
-                        ))
+                            FlareCenter::TopRight))
                     })
                     .when(right_free, |el| {
-                        el.child(concave_flare(
+                        el.child(bar_flare(
                             ix1 - r,
                             iy,
                             r,
-                            FlareCenter::BottomLeft,
-                            bar_fill_h,
-                        ))
-                        .child(concave_flare(
+                            FlareCenter::BottomLeft))
+                        .child(bar_flare(
                             ix1 - r,
                             iy1 - r,
                             r,
-                            FlareCenter::TopLeft,
-                            bar_fill_h,
-                        ))
+                            FlareCenter::TopLeft))
                     });
             } else if side_col.is_none() || !bar_on_sidebar_edge {
                 // (A sidebar out beside the bar carries these to its edge.)
@@ -3095,14 +3109,12 @@ impl Render for ShellView {
                     (sx + sw_, FlareCenter::BottomRight, FlareCenter::TopRight)
                 };
                 root = root
-                    .child(concave_flare(fx, 0.0, r, top_c, bar_fill_h))
-                    .child(concave_flare(
+                    .child(bar_flare(fx, 0.0, r, top_c))
+                    .child(bar_flare(
                         fx,
                         self.surface.1 - r,
                         r,
-                        bottom_c,
-                        bar_fill_h,
-                    ));
+                        bottom_c));
             }
             root = root.child(
                 place(self.backdrop.value())
@@ -3156,6 +3168,7 @@ impl Render for ShellView {
                     shade.rounded_b(px(radius))
                 });
             }
+            bar_glass.drawer(edge, (fx, fy, fw, bar_h), start, end, scale);
             root = root.child(edge_drawer_ends(
                 edge, fx, fy, fw, bar_h, start, end, bar_fill_h, scale,
             ));
@@ -3238,20 +3251,21 @@ impl Render for ShellView {
             if let Some(f) = frame {
                 for (x, y, sw_, sh_) in f.strips.into_iter().flatten() {
                     let (x0, y0) = (px_snap(x), px_snap(y));
-                    root = root.child(
-                        div()
-                            .absolute()
-                            .left(px(x0))
-                            .top(px(y0))
-                            .w(px(px_snap(x + sw_) - x0))
-                            .h(px(px_snap(y + sh_) - y0))
-                            .bg(bar_fill_h),
-                    );
+                    let strip = Bounds {
+                        origin: point(px(x0), px(y0)),
+                        size: size(px(px_snap(x + sw_) - x0), px(px_snap(y + sh_) - y0)),
+                    };
+                    bar_glass.rect(strip);
+                    root = root.child(place(strip).bg(bar_fill_h));
                 }
                 for (fx, fy, fr, c) in f.flares.into_iter().flatten() {
-                    root = root.child(concave_flare(px_snap(fx), px_snap(fy), fr, c, bar_fill_h));
+                    root = root.child(bar_flare(px_snap(fx), px_snap(fy), fr, c));
                 }
             }
+            bar_glass.rect(Bounds {
+                origin: point(px(0.0), px(strip_y)),
+                size: size(px(w), px(bar_h)),
+            });
             root = root
                 .child(
                     div()
@@ -3264,16 +3278,14 @@ impl Render for ShellView {
                         .children(bar_grain(px(0.0))),
                 )
                 .when(left_free, |el| {
-                    el.child(concave_flare(inset, flare_y, r, left_c, bar_fill_h))
+                    el.child(bar_flare(inset, flare_y, r, left_c))
                 })
                 .when(right_free, |el| {
-                    el.child(concave_flare(
+                    el.child(bar_flare(
                         w - inset - r,
                         flare_y,
                         r,
-                        right_c,
-                        bar_fill_h,
-                    ))
+                        right_c))
                 })
                 .child(
                     place(shifted(self.backdrop.value()))
@@ -3282,6 +3294,9 @@ impl Render for ShellView {
                         .when(!click_through, |el| el.child(self.mask.region())),
                 );
         } else if pill_alpha < OPAQUE_ALPHA {
+            if pill_alpha < BLUR_FROM_ALPHA {
+                bar_glass.rounded(shifted(self.backdrop.value()), Corners::all(pill_radius));
+            }
             root = root.child(
                 place(shifted(self.backdrop.value()))
                     .opacity(1.0 - pill_alpha)
@@ -3306,17 +3321,14 @@ impl Render for ShellView {
                 (y - seam, h + seam)
             };
             let (x0, x1) = (px_snap(x), px_snap(x + w));
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(px(x0))
-                    .top(px(px_snap(y)))
-                    .w(px(x1 - x0))
-                    .h(px(px_snap(y + h) - px_snap(y)))
-                    .bg(bar_fill_h),
-            );
+            let column = Bounds {
+                origin: point(px(x0), px(px_snap(y))),
+                size: size(px(x1 - x0), px(px_snap(y + h) - px_snap(y))),
+            };
+            bar_glass.rect(column);
+            root = root.child(place(column).bg(bar_fill_h));
             for &(fx, fy, r, c) in &col.flares {
-                root = root.child(concave_flare(px_snap(fx), px_snap(fy), r, c, bar_fill_h));
+                root = root.child(bar_flare(px_snap(fx), px_snap(fy), r, c));
             }
             // Beside the notch it fills the bar's band too: that part takes
             // clicks like the rest of the sidebar.
@@ -3339,6 +3351,22 @@ impl Render for ShellView {
         } else if sidebar_p > HIDDEN_EPSILON {
             let side_fill = fill.with_alpha(fill.alpha() * side_alpha).hsla();
             let floating_side = side_look.floats_with(cfg.bar());
+            // Square along the edge it slides out of.
+            let round = |on: bool| px(if on { side_radius } else { 0.0 });
+            self.blur
+                .layer(cfg.bar().blur && side_fill.a < OPAQUE_ALPHA)
+                .rounded(
+                    Bounds {
+                        origin: point(px(sidebar_x), px(side_top)),
+                        size: size(px(sidebar_w), px(side_h)),
+                    },
+                    Corners {
+                        top_left: round(floating_side || sidebar_right),
+                        bottom_left: round(floating_side || sidebar_right),
+                        top_right: round(floating_side || !sidebar_right),
+                        bottom_right: round(floating_side || !sidebar_right),
+                    },
+                );
             root = root.child(
                 div()
                     .absolute()
@@ -3385,6 +3413,7 @@ impl Render for ShellView {
                 scale,
                 side_frost.as_ref(),
                 out,
+                &bar_glass,
             ));
         }
         // Hairline: a 1 px accent line along the bar's inner edge (over the
@@ -3716,6 +3745,13 @@ impl Render for ShellView {
             Some(Zone::Extra(e, _)) => side_bars::extra_bar_fill(&self.extras[e].bar, &palette),
             _ => bar_fill.with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0)),
         };
+        // It is blurred like that bar, unless it carries its own frosted
+        // wallpaper or is only fading in.
+        let panel_blurred = match panel_zone {
+            Some(Zone::Extra(e, _)) => self.extras[e].bar.blur,
+            _ => cfg.bar().blur,
+        } && !menu_glass
+            && panel_fade >= BLUR_FROM_ALPHA;
         if self.panel_visible {
             let b = self.panel.value();
             let (x, y, w, h) = (
@@ -3745,60 +3781,37 @@ impl Render for ShellView {
             let panel_fill = fill
                 .with_alpha(panel_opacity(fill.alpha(), panel_alpha, over_sidebar))
                 .hsla();
-            let drawer = if p_attached && p_vertical {
-                // Grows sideways out of the side bar.
-                let edge = if p_right { Edge::Right } else { Edge::Left };
-                let (dx, dw) = if p_right {
-                    (x, w + seam)
+            let panel_shape = Bounds {
+                origin: point(px(x), px(y)),
+                size: size(px(w), px(h)),
+            };
+            let drawer = if p_attached {
+                // Grows out of its bar's edge, overlapping the bar by the seam.
+                let (edge, x, y, w, h) = if p_vertical && p_right {
+                    (Edge::Right, x, y, w + seam, h)
+                } else if p_vertical {
+                    (Edge::Left, x - seam, y, w + seam, h)
+                } else if p_bottom {
+                    (Edge::Bottom, x, y, w, h + seam)
                 } else {
-                    (x - seam, w + seam)
+                    (Edge::Top, x, y - seam, w, h + seam)
                 };
-                edge_drawer_snapped(
-                    edge,
-                    dx,
-                    y,
-                    dw,
-                    h,
-                    panel_radius,
-                    pm.flare,
-                    drawer_fill,
-                    scale,
-                )
-            } else if p_attached && p_bottom {
-                // Rises from the bar: attached along its bottom edge.
-                edge_drawer_snapped(
-                    Edge::Bottom,
-                    x,
-                    y,
-                    w,
-                    h + seam,
-                    panel_radius,
-                    pm.flare,
-                    drawer_fill,
-                    scale,
-                )
-            } else if p_attached {
-                edge_drawer_snapped(
-                    Edge::Top,
-                    x,
-                    y - seam,
-                    w,
-                    h + seam,
-                    panel_radius,
-                    pm.flare,
-                    drawer_fill,
-                    scale,
-                )
+                let end = DrawerEnd::flared(panel_radius, pm.flare);
+                self.blur
+                    .layer(panel_blurred && drawer_fill.a < OPAQUE_ALPHA)
+                    .drawer(edge, (x, y, w, h), end, end, scale);
+                edge_drawer_ends(edge, x, y, w, h, end, end, drawer_fill, scale)
             } else {
-                place(Bounds {
-                    origin: point(px(x), px(y)),
-                    size: size(px(w), px(h)),
-                })
-                .rounded(px(p_pill_radius + (panel_radius - p_pill_radius) * progress))
+                let radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
+                self.blur
+                    .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
+                    .rounded(panel_shape, Corners::all(radius));
+                place(panel_shape)
+                .rounded(radius)
                 .bg(panel_fill)
                 .children(crate::components::grain::layer(
                     crate::components::grain::Slot::Panels,
-                    Corners::all(px(p_pill_radius + (panel_radius - p_pill_radius) * progress)),
+                    Corners::all(radius),
                 ))
                 // One even hairline edge + soft elevation (the old
                 // top-highlight / bottom-shade rim faded along the
@@ -3905,6 +3918,9 @@ impl Render for ShellView {
                 if f32::from(b.size.width) < 1.0 {
                     continue;
                 }
+                if pill_alpha >= BLUR_FROM_ALPHA {
+                    bar_glass.rounded(shifted(b), Corners::all(pill_radius));
+                }
                 root = root.child(
                     place(shifted(b))
                         .opacity(pill_alpha)
@@ -3956,7 +3972,11 @@ impl Render for ShellView {
             } else {
                 f32::from(radius)
             };
+            let glass = self
+                .blur
+                .layer(extra.bar.blur && fill.a < OPAQUE_ALPHA);
             let mut draw = |b: Bounds<Pixels>| {
+                glass.rounded(b, Corners::all(px(px_snap(shape_radius))));
                 place(b)
                     .id(("extra-bar", i))
                     .rounded(px(px_snap(shape_radius)))
@@ -4587,6 +4607,9 @@ impl Render for ShellView {
                 Edge::Right => (t.rect.x + depth - d, t.rect.y, d + seam, t.rect.h),
             };
             let end = DrawerEnd::flared(depth / 2.0, TAB_FLARE_PX);
+            self.blur
+                .layer(panel_blurred && fill.alpha() < OPAQUE_ALPHA)
+                .drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
             let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, fill.hsla(), scale);
             let (pin_id, float_id, monitor) = (id.clone(), id.clone(), self.monitor.clone());
             let ink = palette.on_surface_variant;
@@ -5049,7 +5072,9 @@ impl Render for ShellView {
         if cfg.notifications.joined {
             crate::toasts::publish_bar_slide(&self.monitor, self.bar_shift.abs(), cx);
         }
-        root.child(self.mask.commit())
+        // The blur goes last: it travels with the frame, while the mask
+        // applies at once.
+        root.child(self.mask.commit()).child(self.blur.commit())
     }
 }
 

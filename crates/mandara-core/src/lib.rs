@@ -3,6 +3,7 @@
 //! chromatic-glass surface material.
 
 pub mod avatar_shape;
+pub mod blur_region;
 pub mod choreo;
 pub mod drm_usage;
 pub mod finger;
@@ -22,6 +23,7 @@ pub mod shm_canvas;
 pub mod spring;
 pub mod theme;
 
+pub use blur_region::{BlurLayer, BlurRegistry, Outline};
 pub use frame::{DrawerEnd, Edge, FlareCenter, FrameShape, PanelShape, concave_flare, concave_flare_overlapping, edge_drawer, edge_drawer_ends, edge_drawer_snapped, snap, snap_rect};
 pub use input_mask::InputMaskRegistry;
 pub use layer::{EXCLUSION_STRIP_THICKNESS_PX, LayerSurfaceSpec, SHELL_APP_ID, STUDIO_APP_ID, SurfaceRole};

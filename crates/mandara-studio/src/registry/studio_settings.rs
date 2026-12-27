@@ -9,13 +9,25 @@ pub(crate) const GROUP: &str = tk("Studio design");
 
 thread_local! {
     static CLIENT_CONTROLS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    static BLUR: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 pub(super) fn set_client_controls(client: bool) {
     CLIENT_CONTROLS.with(|value| value.set(client));
 }
 
+pub(super) fn set_blur_support(on: bool) {
+    BLUR.with(|value| value.set(on));
+}
+
 pub(super) fn locked(path: &str) -> Option<&'static str> {
+    if matches!(
+        path,
+        "/bar/blur" | "/studio/frame/blur" | "/studio/frame/sidebar_blur"
+    ) && !BLUR.with(std::cell::Cell::get)
+    {
+        return Some(tk("Your compositor doesn't offer blur to apps"));
+    }
     if matches!(
         path,
         "/studio/frame/header_accent"
@@ -26,6 +38,33 @@ pub(super) fn locked(path: &str) -> Option<&'static str> {
         Some(tk("Your compositor draws Studio's title bar."))
     } else {
         None
+    }
+}
+
+/// A blur that is on but has nothing to show through, in place of its help.
+pub(super) fn note(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'static str> {
+    let clear = |opacity: f32| opacity < 1.0;
+    let frame = cfg.studio.as_deref().map(|s| &s.frame);
+    match path {
+        "/bar/blur"
+            if cfg.bar().blur
+                && !clear(cfg.bar().opacity)
+                && !clear(cfg.panels.opacity)
+                && !clear(cfg.sidebar.look.opacity) =>
+        {
+            Some(tk(
+                "Lower the bar's or the panels' opacity to see the blur through them",
+            ))
+        }
+        "/studio/frame/blur" if frame.is_some_and(|f| f.blur && !clear(f.opacity)) => {
+            Some(tk("Lower the window opacity to see the blur through it"))
+        }
+        "/studio/frame/sidebar_blur"
+            if frame.is_some_and(|f| f.sidebar_blur && !clear(f.sidebar_opacity)) =>
+        {
+            Some(tk("Lower the sidebar opacity to see the blur through it"))
+        }
+        _ => None,
     }
 }
 
@@ -140,6 +179,30 @@ pub(super) fn entries(shell: &[Setting]) -> Vec<Setting> {
             tk("Window opacity"),
             span(ranges::OPACITY, ""),
         ),
+        s(
+            Section::Themes,
+            GROUP,
+            "/studio/frame/blur",
+            tk("Blur behind the window"),
+            tk("Softens what shows through. Your compositor draws the blur."),
+            Toggle,
+        ),
+        s(
+            Section::Themes,
+            GROUP,
+            "/studio/frame/sidebar_opacity",
+            tk("Sidebar opacity"),
+            tk("The sidebar's own, apart from the window's."),
+            span(ranges::OPACITY, ""),
+        ),
+        s(
+            Section::Themes,
+            GROUP,
+            "/studio/frame/sidebar_blur",
+            tk("Blur behind the sidebar"),
+            tk("Softens what shows through. Your compositor draws the blur."),
+            Toggle,
+        ),
         entry(
             "/studio/frame/controls_at_start",
             tk("Window buttons at start"),
@@ -236,6 +299,35 @@ mod tests {
             assert_eq!(base.theme, next.theme);
             assert_eq!(base.typography, next.typography);
         }
+    }
+
+    #[test]
+    fn blur_says_why_it_would_show_nothing() {
+        let paths = [
+            "/bar/blur",
+            "/studio/frame/blur",
+            "/studio/frame/sidebar_blur",
+        ];
+        set_blur_support(false);
+        assert!(paths.iter().all(|path| locked(path).is_some()));
+        set_blur_support(true);
+        assert!(paths.iter().all(|path| locked(path).is_none()));
+        let mut cfg = ShellConfig {
+            studio: Some(Box::new(StudioLook::Mandara.appearance())),
+            ..Default::default()
+        };
+        assert!(paths.iter().all(|path| note(path, &cfg).is_none()), "off");
+        let frame = &mut cfg.studio.as_mut().unwrap().frame;
+        (frame.blur, frame.sidebar_blur, frame.opacity) = (true, true, 0.8);
+        assert!(note("/studio/frame/blur", &cfg).is_none());
+        assert!(
+            note("/studio/frame/sidebar_blur", &cfg).is_some(),
+            "the sidebar is still opaque"
+        );
+        cfg.bar_mut().blur = true;
+        assert!(note("/bar/blur", &cfg).is_some());
+        cfg.panels.opacity = 0.9;
+        assert!(note("/bar/blur", &cfg).is_none(), "the panels show it");
     }
 
     #[test]

@@ -12363,6 +12363,9 @@
 "1 move" = "1 চাল"
 "{n} moves" = "{n} চাল"
 "A saved game can't be opened" = "সংরক্ষিত একটি খেলা খোলা যাচ্ছে না"
+"Blur behind the bar and its panels" = "বার ও তার প্যানেলের পেছনে ব্লার"
+"Blur behind the sidebar" = "সাইডবারের পেছনে ব্লার"
+"Blur behind the window" = "জানালার পেছনে ব্লার"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara {file} পড়তেও পারছে না, সরাতেও পারছে না, তাই ফাইলটি যেমন আছে তেমনই থাকছে এবং এই খেলাটি সংরক্ষণ করা হচ্ছে না। ফাইলটির অনুমতি দেখুন, তারপর খেলাটি আবার খুলুন।"
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "আপনার কনফিগ যেখানে Mandara-র ফাইল যুক্ত করে, scroll সেখানেই সেটি পড়ে। Mandara লাইনটি শেষে যোগ করে, তাই এর রং, ফাঁক ও উইন্ডোর চেহারা তার আগের সেটিংসের ওপরে প্রয়োগ হয়, কিন্তু তার পরে যোগ করা সেটিংসের ওপরে নয়। বারের লেআউট পিল নতুন উইন্ডো পাশাপাশি নাকি একটির ওপর আরেকটি বসবে তা বদলায়, আর Mandara-র “সারসংক্ষেপ” অ্যাকশন scroll-এর সব ওয়ার্কস্পেস দেখায়।"
 "Mandara can't set this on scroll" = "Mandara scroll-এ এটি সেট করতে পারে না"
@@ -12391,14 +12394,21 @@
 "Blur strength" = "ব্লারের মাত্রা"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "কাস্টম ব্লারের সঙ্গে ব্যবহৃত হয়; 0 হলে আপনার ওয়ালপেপার স্পষ্ট থাকে"
 "Edit" = "সম্পাদনা করুন"
+"Lower the bar's or the panels' opacity to see the blur through them" = "ব্লার দেখতে বার বা প্যানেলের অস্বচ্ছতা কমান"
+"Lower the sidebar opacity to see the blur through it" = "ব্লার দেখতে সাইডবারের অস্বচ্ছতা কমান"
+"Lower the window opacity to see the blur through it" = "ব্লার দেখতে জানালার অস্বচ্ছতা কমান"
+"Sidebar opacity" = "সাইডবারের অস্বচ্ছতা"
+"Softens what shows through. Your compositor draws the blur." = "পেছন থেকে যা দেখা যায় তা কোমল করে। ব্লার আপনার কম্পোজিটর তৈরি করে।"
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ইতিমধ্যে {repository} থেকে ইনস্টল করা আছে। {other} থেকেরটি ইনস্টল করতে আগে এটি আনইনস্টল করুন।"
 "The shell couldn't re-read its settings. Try again." = "শেল তার সেটিংস আবার পড়তে পারেনি। আবার চেষ্টা করুন।"
+"The sidebar's own, apart from the window's." = "শুধু সাইডবারের, জানালার থেকে আলাদা।"
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings কোনো স্কিমা খুঁজে পাচ্ছে না, তাই {key} পরে ফিরিয়ে আনা হবে"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "দুটি গ্রাফিক্স কার্ডে {name} নামে মনিটর আছে; স্টুডিও → ডিসপ্লে থেকে প্রতিটি আলাদাভাবে ঠিক করুন"
+"Your compositor doesn't offer blur to apps" = "আপনার কম্পোজিটর অ্যাপকে ব্লার দেয় না"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · আগে থেকেই হালনাগাদ"

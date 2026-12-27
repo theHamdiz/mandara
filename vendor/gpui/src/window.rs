@@ -3138,6 +3138,22 @@ impl Window {
         self.platform_window.set_input_region(region);
     }
 
+    /// Mandara patch 33. Linux (wayland) only: blurs what is behind the union of `region`'s
+    /// rectangles, in window coordinates, where the window lets it show through.
+    ///
+    /// It applies together with the next presented frame, so call it while drawing the frame
+    /// whose shapes it follows. `None` or an empty slice returns to what
+    /// [`Self::set_background_appearance`] asks for. A compositor without blur shows the
+    /// background as it is ([`Self::supports_background_blur`]).
+    pub fn set_blur_region(&self, region: Option<&[Bounds<Pixels>]>) {
+        self.platform_window.set_blur_region(region);
+    }
+
+    /// Mandara patch 33. Whether the compositor can blur what is behind this window.
+    pub fn supports_background_blur(&self) -> bool {
+        self.platform_window.supports_background_blur()
+    }
+
     /// Return the `WindowBounds` to indicate that how a window should be opened
     /// after it has been closed
     pub fn window_bounds(&self) -> WindowBounds {
@@ -3646,6 +3662,11 @@ impl Window {
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);
         self.platform_window.set_client_inset(inset);
+    }
+
+    /// Sets the client-drawn corner radii so platform effects can match the window's shape.
+    pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
+        self.platform_window.set_client_corner_radii(radii);
     }
 
     /// Returns the client_inset value by [`Self::set_client_inset`].

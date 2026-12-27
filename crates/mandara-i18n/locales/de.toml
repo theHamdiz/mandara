@@ -12600,6 +12600,9 @@
 "1 move" = "1 Zug"
 "{n} moves" = "{n} Züge"
 "A saved game can't be opened" = "Ein gespeichertes Spiel lässt sich nicht öffnen"
+"Blur behind the bar and its panels" = "Unschärfe hinter der Leiste und ihren Panels"
+"Blur behind the sidebar" = "Unschärfe hinter der Seitenleiste"
+"Blur behind the window" = "Unschärfe hinter dem Fenster"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara kann {file} weder lesen noch verschieben. Die Datei bleibt deshalb, wie sie ist, und dieses Spiel wird nicht gespeichert. Prüfe die Zugriffsrechte der Datei und öffne das Spiel dann erneut."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll liest Mandaras Datei an der Stelle, an der deine Konfiguration sie einbindet. Mandara fügt diese Zeile am Ende ein, daher gelten seine Farben, Abstände und das Fensteraussehen über den Einstellungen davor, aber nicht über denen, die du danach hinzufügst. Die Layout-Pille in der Leiste wechselt, ob neue Fenster nebeneinander oder übereinander platziert werden, und Mandaras Aktion „Übersicht“ zeigt alle Arbeitsflächen von scroll."
 "Mandara can't set this on scroll" = "Mandara kann das unter scroll nicht einstellen"
@@ -12628,14 +12631,21 @@
 "Blur strength" = "Stärke der Unschärfe"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Gilt bei benutzerdefinierter Unschärfe; bei 0 bleibt dein Hintergrund scharf"
 "Edit" = "Bearbeiten"
+"Lower the bar's or the panels' opacity to see the blur through them" = "Verringern Sie die Opazität der Leiste oder der Panels, um die Unschärfe zu sehen"
+"Lower the sidebar opacity to see the blur through it" = "Verringern Sie die Opazität der Seitenleiste, um die Unschärfe zu sehen"
+"Lower the window opacity to see the blur through it" = "Verringern Sie die Fensteropazität, um die Unschärfe zu sehen"
+"Sidebar opacity" = "Opazität der Seitenleiste"
+"Softens what shows through. Your compositor draws the blur." = "Zeichnet weich, was durchscheint. Ihr Compositor erzeugt die Unschärfe."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ist bereits aus {repository} installiert. Deinstalliere es zuerst, um das aus {other} zu installieren."
 "The shell couldn't re-read its settings. Try again." = "Die Shell konnte ihre Einstellungen nicht neu einlesen. Erneut versuchen."
+"The sidebar's own, apart from the window's." = "Nur für die Seitenleiste, unabhängig vom Fenster."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings findet keine Schemas, daher wird {key} später wiederhergestellt"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "An zwei Grafikkarten hängt ein Monitor namens {name}; stelle jeden einzeln unter Studio → Bildschirme ein"
+"Your compositor doesn't offer blur to apps" = "Ihr Compositor bietet Apps keine Unschärfe an"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · bereits aktuell"

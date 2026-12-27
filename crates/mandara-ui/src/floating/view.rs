@@ -29,7 +29,7 @@ use gpui::{
     canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_config::{BarPosition, ShellConfig};
-use mandara_core::{FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui};
+use mandara_core::{BlurRegistry, FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::tf;
 use mandara_plugins::plugin::BuildFn;
 use mandara_plugins::{PanelCx, PanelSpec};
@@ -138,6 +138,8 @@ pub struct FloatingView {
     output: String,
     surface: (f32, f32),
     mask: InputMaskRegistry,
+    /// The cards the compositor blurs behind, like the bar they came from.
+    blur: BlurRegistry,
     clock: FrameClock,
     root_focus: FocusHandle,
     /// Bottom to top.
@@ -183,6 +185,7 @@ impl FloatingView {
             output,
             surface,
             mask: InputMaskRegistry::new(),
+            blur: BlurRegistry::new(),
             clock: FrameClock::new(),
             root_focus: cx.focus_handle(),
             cards: Vec::new(),
@@ -680,6 +683,13 @@ impl FloatingView {
         let fill = fill.with_alpha(
             fill.alpha() * mandara_config::surfaces::ranges::OPACITY.clamp(cfg.panels.opacity, 1.0),
         );
+        self.blur
+            .layer(
+                cfg.bar().blur
+                    && fill.alpha() < crate::shell::OPAQUE_ALPHA
+                    && a >= crate::shell::BLUR_FROM_ALPHA,
+            )
+            .rounded(b, gpui::Corners::all(px(radius)));
         let dragging = self.drag.as_ref().is_some_and(|d| d.id == card.id);
         let settled = a >= 1.0 && !card.bounds.is_animating() && card.leaving.is_none();
         let (cw, ch) = card.content;
@@ -951,6 +961,7 @@ impl Render for FloatingView {
                     .on_mouse_down(MouseButton::Middle, release(MouseButton::Middle)),
             );
         }
+        self.blur.begin();
         let cards: Vec<AnyElement> = self
             .cards
             .iter()
@@ -967,7 +978,9 @@ impl Render for FloatingView {
         for r in geom::input_region(&rects, all) {
             self.mask.register(bounds_of(r));
         }
-        root.children(cards).child(self.mask.commit())
+        root.children(cards)
+            .child(self.mask.commit())
+            .child(self.blur.commit())
     }
 }
 

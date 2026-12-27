@@ -23,6 +23,7 @@ pub struct StudioAppearance {
     pub style: StyleConfig,
     pub typography: TypographyConfig,
     pub motion: MotionConfig,
+    #[serde(deserialize_with = "saved_frame")]
     pub frame: StudioFrame,
 }
 
@@ -80,13 +81,49 @@ pub enum FrameDesign {
     Terminal,
 }
 
+impl FrameDesign {
+    /// The glass sidebar's tint over the window's fill.
+    pub const GLASS_SIDEBAR: f32 = 0.7;
+
+    /// How opaque this design's sidebar is in a window whose fill is
+    /// `window` opaque: glass lets a little of the window through.
+    pub fn sidebar_opacity(self, window: f32) -> f32 {
+        match self {
+            FrameDesign::Glass => 1.0 - (1.0 - Self::GLASS_SIDEBAR) * (1.0 - window.clamp(0.0, 1.0)),
+            _ => 1.0,
+        }
+    }
+}
+
+/// A saved frame; one from before the sidebar had its own opacity keeps the
+/// sidebar it had.
+fn saved_frame<'de, D: serde::Deserializer<'de>>(from: D) -> Result<StudioFrame, D::Error> {
+    #[derive(Deserialize)]
+    struct Saved {
+        sidebar_opacity: Option<f32>,
+        #[serde(flatten)]
+        frame: StudioFrame,
+    }
+    let Saved { sidebar_opacity, mut frame } = Saved::deserialize(from)?;
+    frame.sidebar_opacity = sidebar_opacity.unwrap_or_else(|| frame.design.sidebar_opacity(frame.opacity));
+    Ok(frame)
+}
+
 /// Window and navigation measurements in logical pixels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StudioFrame {
     pub design: FrameDesign,
     pub header_accent: bool,
+    /// The window's own fill, behind the pages; the sidebar has its own.
     pub opacity: f32,
+    /// The sidebar's fill. Absent (saved before it existed), it is what the
+    /// design gave it ([`FrameDesign::sidebar_opacity`]).
+    pub sidebar_opacity: f32,
+    /// Blur what shows through the pages, or through the sidebar (needs a
+    /// compositor that can).
+    pub blur: bool,
+    pub sidebar_blur: bool,
     pub controls_at_start: bool,
     /// Interior frame padding; the painted silhouette fills the native window.
     pub inset: f32,
@@ -107,6 +144,9 @@ impl Default for StudioFrame {
             design: FrameDesign::Classic,
             header_accent: false,
             opacity: 1.0,
+            sidebar_opacity: 1.0,
+            blur: false,
+            sidebar_blur: false,
             controls_at_start: false,
             inset: 0.0,
             radius: 18.0,
@@ -142,6 +182,7 @@ impl StudioFrame {
             radius: ranges::RADIUS.clamp(self.radius, d.radius),
             border: ranges::BORDER.clamp(self.border, d.border),
             opacity: ranges::OPACITY.clamp(self.opacity, d.opacity),
+            sidebar_opacity: ranges::OPACITY.clamp(self.sidebar_opacity, d.sidebar_opacity),
             title_height: ranges::TITLE_HEIGHT.clamp(self.title_height, d.title_height),
             sidebar_width: ranges::SIDEBAR_WIDTH.clamp(self.sidebar_width, d.sidebar_width),
             sidebar_inset: ranges::INSET.clamp(self.sidebar_inset, d.sidebar_inset),

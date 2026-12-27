@@ -1,6 +1,8 @@
 //! Window chrome and navigation geometry for independent Studio Looks.
 
+mod glass;
 mod titlebar;
+pub(super) use glass::Glass;
 pub(super) use titlebar::{title_surface, titlebar};
 
 use gpui::{AnyElement, Div, ParentElement, Styled, canvas, div, px};
@@ -14,7 +16,7 @@ use mandara_ui::{
     bidi::Bidi as _,
     components::{
         CardStyle, SurfaceCorners, cut,
-        surfaces::{CardSurface as _, Fill, Surface as _, shaped},
+        surfaces::{CardSurface as _, Fill, Surface as _, corners, shaped},
     },
     style::ClipRounded as _,
 };
@@ -45,16 +47,7 @@ pub(super) fn sidebar(mut el: Div, frame: Option<&StudioFrame>, p: &MandaraPalet
     el = el
         .m(px(f.sidebar_inset))
         .rounded(px(f.nav_radius))
-        .bg(match f.design {
-            FrameDesign::Glass => p.surface_container_high.with_alpha(ALPHA_70),
-            FrameDesign::Chassis | FrameDesign::Console | FrameDesign::Terminal => {
-                p.surface_container_low
-            }
-            FrameDesign::Comic => p.surface_container_low,
-            FrameDesign::Editorial => p.surface_base,
-            FrameDesign::Classic | FrameDesign::Header => p.surface_container_low,
-        }
-        .hsla());
+        .bg(sidebar_fill(f, p));
     match f.design {
         FrameDesign::Chassis => el
             .border_b(px(f.border))
@@ -75,6 +68,34 @@ pub(super) fn sidebar(mut el: Div, frame: Option<&StudioFrame>, p: &MandaraPalet
         }
         FrameDesign::Editorial => el.border_b(px(f.border)).border_color(p.outline.hsla()),
         _ => el,
+    }
+}
+
+/// The sidebar's fill at its own opacity: the window's fill leaves its
+/// place free ([`Glass`]), so neither shows through the other.
+fn sidebar_fill(f: &StudioFrame, p: &MandaraPalette) -> gpui::Hsla {
+    let tone = match f.design {
+        FrameDesign::Glass => p.surface_base.hsla().blend(
+            p.surface_container_high
+                .with_alpha(FrameDesign::GLASS_SIDEBAR)
+                .hsla(),
+        ),
+        FrameDesign::Editorial => p.surface_base.hsla(),
+        _ => p.surface_container_low.hsla(),
+    };
+    gpui::Hsla {
+        a: f.sidebar_opacity,
+        ..tone
+    }
+}
+
+/// The sidebar's corners as [`sidebar`] draws them.
+fn nav_corners(f: &StudioFrame) -> gpui::Corners<gpui::Pixels> {
+    match f.design {
+        FrameDesign::Chassis | FrameDesign::Console => {
+            sidebar_corners(f, mandara_ui::bidi::rtl())
+        }
+        _ => gpui::Corners::all(px(f.nav_radius)),
     }
 }
 
@@ -114,8 +135,9 @@ pub(super) fn window(
     content: AnyElement,
     title: Option<AnyElement>,
     p: &MandaraPalette,
+    blur: &mandara_core::BlurRegistry,
 ) -> Div {
-    window_with(frame, nav, content, title, p, None)
+    window_with(frame, nav, content, title, p, Err(blur))
 }
 
 pub(super) fn preview(
@@ -126,7 +148,7 @@ pub(super) fn preview(
     p: &MandaraPalette,
     ink: mandara_config::desktop::InkStyle,
 ) -> Div {
-    window_with(Some(frame), nav, content, Some(title), p, Some(ink))
+    window_with(Some(frame), nav, content, Some(title), p, Ok(ink))
 }
 
 fn window_with(
@@ -135,7 +157,8 @@ fn window_with(
     content: AnyElement,
     title: Option<AnyElement>,
     p: &MandaraPalette,
-    ink: Option<mandara_config::desktop::InkStyle>,
+    // A preview's own ink, or where the real window's glass is registered.
+    ink: Result<mandara_config::desktop::InkStyle, &mandara_core::BlurRegistry>,
 ) -> Div {
     let Some(f) = frame else {
         return div()
@@ -165,15 +188,6 @@ fn window_with(
     } else {
         f.radius
     };
-    let surface = div()
-        .size_full()
-        .relative()
-        .flex_1()
-        .min_h(px(0.0))
-        .min_w(px(0.0))
-        .row()
-        .flex_col()
-        .p(px(f.inset));
     let fill = if f.design == FrameDesign::Glass {
         Fill(
             p.surface_base.with_alpha(f.opacity),
@@ -182,6 +196,36 @@ fn window_with(
     } else {
         Fill(p.surface_base.with_alpha(f.opacity), None)
     };
+    let corner = shaped(family, radius);
+    let glass = Glass::new(
+        f,
+        fill,
+        match (corner, f.design) {
+            (None, FrameDesign::Editorial) => {
+                alternating_corners(f.radius, PAPER_SMALL_CORNER, mandara_ui::bidi::rtl())
+            }
+            _ => corners(family, radius, mandara_ui::bidi::rtl()),
+        },
+        corner,
+        ink.err(),
+        if ink.is_ok() { 0.0 } else { f.sidebar_inset },
+    );
+    // The glass draws the fill around a see-through sidebar itself.
+    let fill = if glass.draws_fill() {
+        Fill(p.surface_base.with_alpha(0.0), None)
+    } else {
+        fill
+    };
+    let surface = div()
+        .size_full()
+        .relative()
+        .flex_1()
+        .min_h(px(0.0))
+        .min_w(px(0.0))
+        .row()
+        .flex_col()
+        .p(px(f.inset))
+        .children(glass.layer());
     let rim = if f.design == FrameDesign::Glass {
         mandara_core::material::glass_rim_width(
             p.specular_rim_light,
@@ -191,7 +235,7 @@ fn window_with(
     } else {
         Vec::new()
     };
-    let mut surface = if let Some(ink) = ink {
+    let mut surface = if let Ok(ink) = ink {
         let mut surface = surface.clipped_card_geometry_as(family, radius, fill, rim, p);
         if let Some(texture) = mandara_ui::plugins::panel_fx::ink_texture_as(ink.texture, p) {
             surface = surface.relative().child(texture);
@@ -210,7 +254,7 @@ fn window_with(
         FrameDesign::Chassis | FrameDesign::Console => p.primary.with_alpha(ALPHA_35),
         _ => p.outline.with_alpha(ALPHA_35),
     };
-    if let Some(corner) = shaped(family, radius) {
+    if let Some(corner) = corner {
         let ink = cut::Ink::solid(None, Some((outline, f.border)));
         // The outline follows the chassis silhouette, outside its child mask.
         surface = surface.p(px(f.inset + f.border)).child(
@@ -237,7 +281,7 @@ fn window_with(
             ))
             .clip_rounded();
     }
-    let body = div().flex_1().min_h(px(0.0)).row();
+    let body = glass.watch(div().flex_1().min_h(px(0.0)).row(), usize::from(nav_at_end(f)));
     let body = if nav_at_end(f) {
         body.child(content).child(nav)
     } else {
@@ -270,6 +314,7 @@ mod tests {
                 div().into_any_element(),
                 None,
                 &palette,
+                &mandara_core::BlurRegistry::new(),
             );
             let overflow = &surface.style().overflow;
             assert_eq!(

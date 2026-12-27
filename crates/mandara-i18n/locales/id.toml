@@ -12362,6 +12362,9 @@
 "1 move" = "1 langkah"
 "{n} moves" = "{n} langkah"
 "A saved game can't be opened" = "Permainan tersimpan tidak dapat dibuka"
+"Blur behind the bar and its panels" = "Buram di belakang bilah dan panelnya"
+"Blur behind the sidebar" = "Buram di belakang bilah samping"
+"Blur behind the window" = "Buram di belakang jendela"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara tidak dapat membaca maupun memindahkan {file}, jadi berkas itu dibiarkan apa adanya dan permainan ini tidak disimpan. Periksa izin berkas itu, lalu buka lagi permainannya."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll membaca file Mandara di tempat konfigurasi Anda menyertakannya. Mandara menambahkan baris itu di akhir, sehingga warna, celah, dan tampilan jendelanya berlaku di atas pengaturan sebelum baris itu, tetapi tidak di atas yang Anda tambahkan setelahnya. Pil tata letak di bilah berganti antara menempatkan jendela baru berdampingan atau bertumpuk atas-bawah, dan tindakan Ikhtisar Mandara menampilkan semua ruang kerja scroll."
 "Mandara can't set this on scroll" = "Mandara tidak bisa mengatur ini di scroll"
@@ -12390,14 +12393,21 @@
 "Blur strength" = "Kekuatan buram"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Dipakai dengan buram khusus; pada 0 wallpaper Anda tetap tajam"
 "Edit" = "Edit"
+"Lower the bar's or the panels' opacity to see the blur through them" = "Turunkan opasitas bilah atau panel untuk melihat buramnya"
+"Lower the sidebar opacity to see the blur through it" = "Turunkan opasitas bilah samping untuk melihat buramnya"
+"Lower the window opacity to see the blur through it" = "Turunkan opasitas jendela untuk melihat buramnya"
+"Sidebar opacity" = "Opasitas bilah samping"
+"Softens what shows through. Your compositor draws the blur." = "Melembutkan yang tembus pandang. Kompositor Anda menggambar buramnya."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} sudah terpasang dari {repository}. Copot dulu untuk memasang yang dari {other}."
 "The shell couldn't re-read its settings. Try again." = "Shell tidak dapat membaca ulang pengaturannya. Coba lagi."
+"The sidebar's own, apart from the window's." = "Khusus bilah samping, terpisah dari jendela."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings tidak menemukan skema, jadi {key} akan dipulihkan nanti"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Dua kartu grafis punya monitor bernama {name}; atur masing-masing di Studio → Layar"
+"Your compositor doesn't offer blur to apps" = "Kompositor Anda tidak menyediakan buram untuk aplikasi"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · sudah terbaru"

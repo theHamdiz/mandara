@@ -198,6 +198,7 @@ impl StudioLook {
         match self {
             Self::CupertinoGlass => {
                 frame.opacity = 0.98;
+                frame.sidebar_opacity = frame.design.sidebar_opacity(frame.opacity);
                 frame.controls_at_start = true;
                 frame.inset = 10.0;
                 frame.radius = 20.0;

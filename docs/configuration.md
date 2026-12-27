@@ -308,7 +308,8 @@ these ranges:
 |---|---|---|
 | `design` | `classic` | `classic`, `glass`, `header`, `chassis`, `console`, `comic`, `editorial`, `terminal` |
 | `header_accent`, `controls_at_start` | `false` | Boolean |
-| `opacity` | 1 | 0.5–1 |
+| `opacity`, `sidebar_opacity` | 1 | 0.5–1, the pages' and the sidebar's own |
+| `blur`, `sidebar_blur` | `false` | Boolean, blur behind each (see [Blur](#blur)) |
 | `inset`, `sidebar_inset` | 0 | 0–28 |
 | `radius` | 18 | 0–48 |
 | `border` | 1 | 0–6 |
@@ -324,6 +325,20 @@ Other presets save their own values. A manually supplied partial
 to 46 and 252; the remaining defaults match the table above.
 `inset` pads the contents inside the painted window frame, rather than adding
 transparent space outside it. Dialog overlays are clipped to that frame too.
+
+### Blur
+
+`bar.blur` blurs what shows through the bar and everything that opens from
+it: its panels, the sidebar, the side bars and popped-out panels. Extra bars
+have their own switch. `studio.frame.blur` and `studio.frame.sidebar_blur` do
+the same behind Studio's pages and behind its sidebar, each on its own. All
+are off by default, and a surface shows its blur only while its opacity is
+below 1.
+
+The compositor draws the blur, so its strength is the compositor's setting,
+and it needs one that offers blur to apps through `ext-background-effect-v1`
+(such as niri 26.04 or KDE Plasma 6.7) or KDE's older blur protocol. On other
+compositors Studio locks these switches and says why.
 
 ## What's configurable
 

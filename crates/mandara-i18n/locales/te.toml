@@ -12261,6 +12261,9 @@
 "1 move" = "1 ఎత్తు"
 "{n} moves" = "{n} ఎత్తులు"
 "A saved game can't be opened" = "సేవ్ చేసిన ఒక ఆట తెరుచుకోవడం లేదు"
+"Blur behind the bar and its panels" = "బార్, దాని ప్యానెల్‌ల వెనుక బ్లర్"
+"Blur behind the sidebar" = "పక్కపట్టీ వెనుక బ్లర్"
+"Blur behind the window" = "విండో వెనుక బ్లర్"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara {file}ను చదవలేకపోతోంది, తరలించలేకపోతోంది, కాబట్టి ఫైల్ ఉన్నట్లుగానే ఉంటుంది, ఈ ఆట సేవ్ కాదు. ఫైల్ అనుమతులను చూసి, ఆటను మళ్లీ తెరవండి."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "మీ కాన్ఫిగరేషన్‌లో చేర్చిన చోట scroll Mandara ఫైల్‌ను చదువుతుంది. Mandara ఆ పంక్తిని చివర జోడిస్తుంది కాబట్టి దాని రంగులు, అంతరాలు, విండో రూపం పై సెట్టింగ్‌లను భర్తీ చేస్తాయి, కానీ మీరు కింద జోడించే సెట్టింగ్‌లను కాదు. పట్టీలోని లేఅవుట్ బటన్ కొత్త విండోలను పక్కపక్కన ఉంచాలా లేదా ఒకదానిపై ఒకటి ఉంచాలా అనేది మారుస్తుంది, Mandara అవలోకన చర్య scroll వర్క్‌స్పేస్‌లన్నింటినీ చూపిస్తుంది."
 "Mandara can't set this on scroll" = "Mandara దీన్ని scroll లో సెట్ చేయలేదు"
@@ -12289,14 +12292,21 @@
 "Blur strength" = "బ్లర్ తీవ్రత"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "అనుకూల బ్లర్‌తో వాడబడుతుంది; 0 వద్ద మీ వాల్‌పేపర్ స్పష్టంగా ఉంటుంది"
 "Edit" = "సవరించండి"
+"Lower the bar's or the panels' opacity to see the blur through them" = "బ్లర్ చూడటానికి బార్ లేదా ప్యానెల్‌ల అస్పష్టత తగ్గించండి"
+"Lower the sidebar opacity to see the blur through it" = "బ్లర్ చూడటానికి పక్కపట్టీ అస్పష్టత తగ్గించండి"
+"Lower the window opacity to see the blur through it" = "బ్లర్ చూడటానికి విండో అస్పష్టత తగ్గించండి"
+"Sidebar opacity" = "పక్కపట్టీ అస్పష్టత"
+"Softens what shows through. Your compositor draws the blur." = "వెనుక నుండి కనిపించేదాన్ని మృదువుగా చేస్తుంది. బ్లర్‌ను మీ కంపోజిటర్ గీస్తుంది."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ఇప్పటికే {repository} నుండి ఇన్‌స్టాల్ అయింది. {other} లోనిది ఇన్‌స్టాల్ చేయడానికి ముందుగా దీన్ని అన్‌ఇన్‌స్టాల్ చేయండి."
 "The shell couldn't re-read its settings. Try again." = "షెల్ తన సెట్టింగ్‌లను మళ్లీ చదవలేకపోయింది. మళ్లీ ప్రయత్నించండి."
+"The sidebar's own, apart from the window's." = "పక్కపట్టీకి మాత్రమే, విండోకు వేరుగా."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettingsకు స్కీమాలు కనిపించలేదు, కాబట్టి {key} తర్వాత పునరుద్ధరించబడుతుంది"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "రెండు గ్రాఫిక్స్ కార్డులలో {name} పేరున్న మానిటర్ ఉంది; ఒక్కోదాన్ని Studio → డిస్‌ప్లేలులో సెట్ చేయండి"
+"Your compositor doesn't offer blur to apps" = "మీ కంపోజిటర్ యాప్‌లకు బ్లర్ ఇవ్వదు"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · ఇప్పటికే తాజాగా ఉంది"

@@ -1547,6 +1547,9 @@ pub struct BarConfig {
     /// Plugin ids per zone, in order.
     /// Opacity of the bar's own background (strip, pills, island), 0–1.
     pub opacity: f32,
+    /// Blur what shows through the bar and the panels that open from it
+    /// (needs a compositor that can: `ext-background-effect` or KDE's blur).
+    pub blur: bool,
     pub left: Vec<String>,
     pub center: Vec<String>,
     pub right: Vec<String>,
@@ -1791,6 +1794,7 @@ impl Default for BarConfig {
             panel_radius: defaults::PANEL_RADIUS_PX,
             show_seconds: false,
             opacity: 1.0,
+            blur: false,
             left: ids(&["launcher", "workspaces", "active-window"]),
             center: ids(&["clock", "media"]),
             right: ids(&[

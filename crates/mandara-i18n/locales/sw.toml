@@ -12260,6 +12260,9 @@
 "1 move" = "hatua 1"
 "{n} moves" = "hatua {n}"
 "A saved game can't be opened" = "Mchezo uliohifadhiwa haufunguki"
+"Blur behind the bar and its panels" = "Ukungu nyuma ya upau na paneli zake"
+"Blur behind the sidebar" = "Ukungu nyuma ya upau wa kando"
+"Blur behind the window" = "Ukungu nyuma ya dirisha"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara haiwezi kusoma wala kuhamisha {file}, kwa hiyo faili inabaki ilivyo na mchezo huu hauhifadhiwi. Angalia ruhusa za faili, kisha fungua mchezo tena."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll husoma faili la Mandara pale usanidi wako unapolijumuisha. Mandara huongeza mstari huo mwishoni, kwa hiyo rangi, nafasi na mwonekano wa madirisha yake huzidi mipangilio iliyo juu yake, lakini si ile utakayoongeza chini yake. Kitufe cha mpangilio kwenye upau hubadilisha kati ya kuweka madirisha mapya kando kando au moja juu ya jingine, na kitendo cha Muhtasari cha Mandara huonyesha nafasi zote za kazi za scroll."
 "Mandara can't set this on scroll" = "Mandara haiwezi kuweka hili katika scroll"
@@ -12288,14 +12291,21 @@
 "Blur strength" = "Nguvu ya ukungu"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Hutumika na ukungu maalum; kwenye 0 pazia lako hubaki wazi"
 "Edit" = "Hariri"
+"Lower the bar's or the panels' opacity to see the blur through them" = "Punguza ufifi wa upau au paneli ili kuona ukungu"
+"Lower the sidebar opacity to see the blur through it" = "Punguza ufifi wa upau wa kando ili kuona ukungu"
+"Lower the window opacity to see the blur through it" = "Punguza ufifi wa dirisha ili kuona ukungu"
+"Sidebar opacity" = "Uwazi wa upau wa kando"
+"Softens what shows through. Your compositor draws the blur." = "Hulainisha kinachoonekana nyuma. Komposita yako huchora ukungu."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} tayari imesakinishwa kutoka {repository}. Iondoe kwanza ili kusakinisha ile ya {other}."
 "The shell couldn't re-read its settings. Try again." = "Ganda halikuweza kusoma upya mipangilio yake. Jaribu tena."
+"The sidebar's own, apart from the window's." = "Wa upau wa kando pekee, tofauti na dirisha."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings haipati skima zozote, kwa hiyo {key} itarejeshwa baadaye"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Kadi mbili za michoro zina kichunguzi kiitwacho {name}; weka kila kimoja katika Studio → Vionyesho"
+"Your compositor doesn't offer blur to apps" = "Komposita yako haitoi ukungu kwa programu"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · tayari ni ya kisasa"

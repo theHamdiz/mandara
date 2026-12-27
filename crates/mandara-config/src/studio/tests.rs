@@ -103,3 +103,26 @@ fn studio_appearance_is_absent_without_a_heap_allocation_by_default() {
     );
     assert!(ShellConfig::default().studio.is_none());
 }
+
+#[test]
+fn a_frame_saved_before_the_sidebar_had_its_own_opacity_keeps_its_look() {
+    let saved = |look: StudioLook, opacity: f32| {
+        let mut value = serde_json::to_value(look.appearance()).unwrap();
+        let frame = value["frame"].as_object_mut().unwrap();
+        frame.insert("opacity".into(), opacity.into());
+        for key in ["sidebar_opacity", "blur", "sidebar_blur"] {
+            assert!(frame.remove(key).is_some(), "{key} is saved");
+        }
+        serde_json::from_value::<StudioAppearance>(value).unwrap().frame
+    };
+    let glass = saved(StudioLook::CupertinoGlass, 0.5);
+    assert!((glass.sidebar_opacity - 0.85).abs() < 1e-6, "{}", glass.sidebar_opacity);
+    assert!(!glass.blur && !glass.sidebar_blur);
+    assert_eq!(saved(StudioLook::Paper, 0.5).sidebar_opacity, 1.0);
+    // Its own value, once saved, is kept: through TOML as well.
+    let mut appearance = StudioLook::CupertinoGlass.appearance();
+    appearance.frame.sidebar_opacity = 0.6;
+    appearance.frame.sidebar_blur = true;
+    let text = toml::to_string(&appearance).unwrap();
+    assert_eq!(toml::from_str::<StudioAppearance>(&text).unwrap(), appearance);
+}

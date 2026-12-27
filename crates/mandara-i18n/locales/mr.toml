@@ -12261,6 +12261,9 @@
 "1 move" = "1 चाल"
 "{n} moves" = "{n} चाली"
 "A saved game can't be opened" = "जतन केलेला एक खेळ उघडता येत नाही"
+"Blur behind the bar and its panels" = "बार आणि त्याच्या पॅनेलमागे ब्लर"
+"Blur behind the sidebar" = "साइडबारमागे ब्लर"
+"Blur behind the window" = "खिडकीमागे ब्लर"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara ला {file} वाचताही येत नाही आणि हलवताही येत नाही, त्यामुळे फाइल आहे तशीच राहते आणि हा खेळ जतन होत नाही. फाइलच्या परवानग्या तपासा, मग खेळ पुन्हा उघडा."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll तुमची संरचना जिथे समाविष्ट करते तिथे Mandara ची फाइल वाचतो. Mandara ती ओळ शेवटी जोडतो, त्यामुळे त्याचे रंग, अंतर आणि खिडक्यांचे रूप वरील सेटिंग्जपेक्षा प्राधान्य घेतात, पण तुम्ही खाली जोडलेल्या सेटिंग्जपेक्षा नाही. पट्टीवरील मांडणी बटण नवीन खिडक्या शेजारी शेजारी ठेवायच्या की एकावर एक ते बदलते, आणि Mandara ची आढावा कृती scroll ची सर्व कार्यक्षेत्रे दाखवते."
 "Mandara can't set this on scroll" = "Mandara हे scroll वर ठरवू शकत नाही"
@@ -12289,14 +12292,21 @@
 "Blur strength" = "ब्लरची तीव्रता"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "सानुकूल ब्लरसोबत वापरले जाते; 0 वर आपला वॉलपेपर स्पष्ट राहतो"
 "Edit" = "संपादित करा"
+"Lower the bar's or the panels' opacity to see the blur through them" = "ब्लर पाहण्यासाठी बार किंवा पॅनेलची अपारदर्शकता कमी करा"
+"Lower the sidebar opacity to see the blur through it" = "ब्लर पाहण्यासाठी साइडबारची अपारदर्शकता कमी करा"
+"Lower the window opacity to see the blur through it" = "ब्लर पाहण्यासाठी खिडकीची अपारदर्शकता कमी करा"
+"Sidebar opacity" = "साइडबारची अपारदर्शकता"
+"Softens what shows through. Your compositor draws the blur." = "मागून दिसणारे मऊ करतो. ब्लर तुमचा कंपोझिटर काढतो."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} आधीच {repository} वरून इंस्टॉल केलेले आहे. {other} वरील इंस्टॉल करण्यासाठी आधी ते अनइंस्टॉल करा."
 "The shell couldn't re-read its settings. Try again." = "शेल त्याच्या सेटिंग्स पुन्हा वाचू शकला नाही. पुन्हा प्रयत्न करा."
+"The sidebar's own, apart from the window's." = "फक्त साइडबारची, खिडकीपेक्षा वेगळी."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings ला कोणतीही स्कीमा सापडली नाही, म्हणून {key} नंतर पूर्ववत केले जाईल"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "दोन ग्राफिक्स कार्डांवर {name} नावाचा मॉनिटर आहे; प्रत्येक Studio → डिस्प्ले मध्ये सेट करा"
+"Your compositor doesn't offer blur to apps" = "तुमचा कंपोझिटर अ‍ॅप्सना ब्लर देत नाही"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · आधीच अद्ययावत"

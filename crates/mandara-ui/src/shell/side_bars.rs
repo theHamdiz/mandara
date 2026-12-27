@@ -544,6 +544,7 @@ impl ShellView {
         scale: f32,
         frost: Option<&Arc<RenderImage>>,
         out: (f32, f32),
+        joined_glass: &mandara_core::BlurLayer,
     ) -> Vec<AnyElement> {
         let mut els = Vec::new();
         let joined = cfg.side_bars_join_on(&self.monitor);
@@ -576,19 +577,20 @@ impl ShellView {
                         (y, h + seam)
                     };
                     let (x0, x1) = (snap(x), snap(x + w));
+                    let column = Bounds {
+                        origin: point(px(x0), px(snap(y))),
+                        size: size(px(x1 - x0), px(snap(y + h) - snap(y))),
+                    };
+                    joined_glass.rect(column);
                     els.push(
-                        div()
-                            .absolute()
-                            .left(px(x0))
-                            .top(px(snap(y)))
-                            .w(px(x1 - x0))
-                            .h(px(snap(y + h) - snap(y)))
+                        place(column)
                             .bg(joined_fill)
                             .when(!click_through, |el| el.child(self.mask.region()))
                             .into_any_element(),
                     );
                 }
                 for &(fx, fy, r, c) in &col.flares {
+                    joined_glass.flare(snap(fx), snap(fy), r, c);
                     els.push(concave_flare(snap(fx), snap(fy), r, c, joined_fill));
                 }
                 continue;
@@ -634,8 +636,14 @@ impl ShellView {
                     .filter(|(g, _)| f32::from(g.size.width) >= 1.0)
                     .collect(),
             };
+            // A frosted side bar carries its own blurred wallpaper.
+            let frosted = sb.glass && frost.is_some();
+            let glass = self
+                .blur
+                .layer(cfg.bar().blur && !frosted && fill.a < OPAQUE_ALPHA);
             for (shape, radius) in shapes {
                 let b = self.side_rect(s, shape);
+                glass.rounded(b, Corners::all(px(radius)));
                 let (x, y) = (f32::from(b.origin.x), f32::from(b.origin.y));
                 els.push(
                     place(b)

@@ -12596,6 +12596,9 @@
 "1 move" = "1 movimiento"
 "{n} moves" = "{n} movimientos"
 "A saved game can't be opened" = "No se puede abrir una partida guardada"
+"Blur behind the bar and its panels" = "Desenfoque detrás de la barra y sus paneles"
+"Blur behind the sidebar" = "Desenfoque detrás de la barra lateral"
+"Blur behind the window" = "Desenfoque detrás de la ventana"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara no puede leer {file} ni moverlo, así que el archivo se queda como está y esta partida no se guarda. Revisa los permisos del archivo y vuelve a abrir el juego."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll lee el archivo de Mandara donde tu configuración lo incluye. Mandara añade esa línea al final, así que sus colores, espacios y aspecto de ventanas se aplican sobre los ajustes anteriores, pero no sobre los que añadas después. La píldora de disposición de la barra alterna entre colocar las ventanas nuevas lado a lado o una encima de otra, y la acción Resumen de Mandara muestra todos los espacios de trabajo de scroll."
 "Mandara can't set this on scroll" = "Mandara no puede ajustar esto en scroll"
@@ -12624,14 +12627,21 @@
 "Blur strength" = "Intensidad del desenfoque"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Se usa con un desenfoque personalizado; en 0 tu fondo de pantalla se ve nítido"
 "Edit" = "Editar"
+"Lower the bar's or the panels' opacity to see the blur through them" = "Reduce la opacidad de la barra o de los paneles para ver el desenfoque"
+"Lower the sidebar opacity to see the blur through it" = "Reduce la opacidad de la barra lateral para ver el desenfoque"
+"Lower the window opacity to see the blur through it" = "Reduce la opacidad de la ventana para ver el desenfoque"
+"Sidebar opacity" = "Opacidad de la barra lateral"
+"Softens what shows through. Your compositor draws the blur." = "Suaviza lo que se transparenta. El compositor dibuja el desenfoque."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ya está instalado desde {repository}. Desinstálalo primero para instalar el de {other}."
 "The shell couldn't re-read its settings. Try again." = "El shell no pudo volver a leer sus ajustes. Inténtalo de nuevo."
+"The sidebar's own, apart from the window's." = "Solo de la barra lateral, aparte de la ventana."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings no encuentra ningún esquema, así que {key} se restaurará más tarde"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Dos tarjetas gráficas tienen un monitor llamado {name}; ajusta cada uno en Studio → Pantallas"
+"Your compositor doesn't offer blur to apps" = "Tu compositor no ofrece desenfoque a las aplicaciones"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · ya está al día"

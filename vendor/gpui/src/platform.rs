@@ -1377,6 +1377,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
     fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}
     fn set_input_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
+    // Mandara patch 33: blur behind the app's own shapes.
+    fn set_blur_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
+    fn supports_background_blur(&self) -> bool {
+        false
+    }
     fn window_decorations(&self) -> Decorations {
         Decorations::Server
     }
@@ -1388,6 +1393,7 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         WindowControls::default()
     }
     fn set_client_inset(&self, _inset: Pixels) {}
+    fn set_client_corner_radii(&self, _radii: Corners<Pixels>) {}
     fn gpu_specs(&self) -> Option<GpuSpecs>;
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);

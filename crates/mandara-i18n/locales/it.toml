@@ -12261,6 +12261,9 @@
 "1 move" = "1 mossa"
 "{n} moves" = "{n} mosse"
 "A saved game can't be opened" = "Impossibile aprire una partita salvata"
+"Blur behind the bar and its panels" = "Sfocatura dietro la barra e i suoi pannelli"
+"Blur behind the sidebar" = "Sfocatura dietro la barra laterale"
+"Blur behind the window" = "Sfocatura dietro la finestra"
 "Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara non riesce né a leggere né a spostare {file}, quindi il file resta com'è e questa partita non viene salvata. Controlla i permessi del file, poi riapri il gioco."
 "scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces." = "scroll legge il file di Mandara dove la tua configurazione lo include. Mandara aggiunge quella riga alla fine, quindi i suoi colori, gli spazi e l'aspetto delle finestre si applicano sopra le impostazioni che la precedono, ma non sopra quelle che aggiungi dopo. La pillola del layout della barra passa tra il disporre le nuove finestre affiancate o una sopra l'altra, e l'azione Panoramica di Mandara mostra tutte le aree di lavoro di scroll."
 "Mandara can't set this on scroll" = "Mandara non può impostarlo su scroll"
@@ -12289,14 +12292,21 @@
 "Blur strength" = "Intensità della sfocatura"
 "Used with a custom blur; at 0 your wallpaper stays sharp" = "Si usa con una sfocatura personalizzata; a 0 il tuo sfondo resta nitido"
 "Edit" = "Modifica"
+"Lower the bar's or the panels' opacity to see the blur through them" = "Riduci l'opacità della barra o dei pannelli per vedere la sfocatura"
+"Lower the sidebar opacity to see the blur through it" = "Riduci l'opacità della barra laterale per vedere la sfocatura"
+"Lower the window opacity to see the blur through it" = "Riduci l'opacità della finestra per vedere la sfocatura"
+"Sidebar opacity" = "Opacità della barra laterale"
+"Softens what shows through. Your compositor draws the blur." = "Ammorbidisce ciò che traspare. Il tuo compositor disegna la sfocatura."
 
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} è già installato da {repository}. Disinstallalo prima per installare quello di {other}."
 "The shell couldn't re-read its settings. Try again." = "La shell non è riuscita a rileggere le sue impostazioni. Riprova."
+"The sidebar's own, apart from the window's." = "Solo della barra laterale, separata dalla finestra."
 
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings non trova schemi, quindi {key} verrà ripristinato più tardi"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Due schede grafiche hanno un monitor chiamato {name}; regola ciascuno in Studio → Schermi"
+"Your compositor doesn't offer blur to apps" = "Il tuo compositor non offre la sfocatura alle app"
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · già aggiornato"

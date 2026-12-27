@@ -1276,6 +1276,11 @@ pub(crate) fn set_client_controls(client: bool) {
     studio_settings::set_client_controls(client);
 }
 
+/// Whether the compositor can blur behind windows; prime this too.
+pub(crate) fn set_blur_support(on: bool) {
+    studio_settings::set_blur_support(on);
+}
+
 /// How Jannah's reminders are set to come (`None`: not set).
 fn jannah_mode(cfg: &ShellConfig) -> Option<&'static str> {
     jannah_reminders::mode(cfg.plugins.setting_str("jannah", "reminders"))
@@ -1315,7 +1320,7 @@ pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
             )
             .then_some(jannah_reminders::CROWDED)
         }
-        _ => None,
+        path => studio_settings::note(path, cfg),
     }
 }
 
@@ -1683,6 +1688,14 @@ fn build() -> Vec<Setting> {
             tk("Background opacity"),
             tk("Lower it to let your wallpaper and windows show through the bar"),
             span(ranges::OPACITY, ""),
+        ),
+        s(
+            Bars,
+            surface_settings::APPEARANCE,
+            "/bar/blur",
+            tk("Blur behind the bar and its panels"),
+            tk("Softens what shows through. Your compositor draws the blur."),
+            Toggle,
         ),
         s(
             Bars,
