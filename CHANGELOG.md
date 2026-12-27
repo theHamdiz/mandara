@@ -6,27 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara's own apps get a home in Studio, with a Music app on its way, and
-Mandara asks GitHub far less often.
-
-### New
-
-- **Ready for a Music app: Playhead.** Mandara can now set up and update
-  [Playhead](https://github.com/edinabazi/playhead), a player for the music
-  files on your computer, next to the Files app on a home-folder install. It
-  only installs releases that come with checksums, and Playhead's don't yet, so
-  it arrives with the first one that does. Then “Music”, “Music player” or
-  “Songs” opens it. Leave it out with `--no-playhead`, or switch it off in
-  Studio → About; a Playhead you installed yourself is left alone.
-- **Mandara's apps have their own tab.** Studio → Applications → Mandara apps
-  lists skwir and Playhead, and lets you open, install, update or remove them.
-  Newer versions are looked up only when you press **Check for updates**, and
-  skwir now shows its own icon everywhere Studio mentions it.
-Lighter updates that ask for your password only when they must, a tidier
-Fine-tune section, and a website film you can move through.
 A lifelike sky in the weather card, blur behind the bar and Studio, text you
-can read at any opacity, faster drawing that gives its memory back, and lighter
-updates that ask for your password only when they must.
+can read at any opacity, a Music app on its way, faster drawing that gives its
+memory back, and lighter updates that ask for your password only when they
+must.
 
 ### New
 
@@ -44,6 +27,17 @@ updates that ask for your password only when they must.
 - **The profiles item on the bar opens a menu.** Pick a saved profile from a
   list instead of switching to the next one with every click; the item shows
   the name of the one you picked.
+- **Ready for a Music app: Playhead.** Mandara can now set up and update
+  [Playhead](https://github.com/edinabazi/playhead), a player for the music
+  files on your computer, next to the Files app on a home-folder install. It
+  only installs releases that come with checksums, and Playhead's don't yet, so
+  it arrives with the first one that does. Then “Music”, “Music player” or
+  “Songs” opens it. Leave it out with `--no-playhead`, or switch it off in
+  Studio → About; a Playhead you installed yourself is left alone.
+- **Mandara's apps have their own tab.** Studio → Applications → Mandara apps
+  lists skwir and Playhead, and lets you open, install, update or remove them.
+  Newer versions are looked up only when you press **Check for updates**, and
+  skwir now shows its own icon everywhere Studio mentions it.
 
 ### Improved
 
@@ -85,20 +79,6 @@ updates that ask for your password only when they must.
 
 ### Fixed
 
-- **btop wears Mandara's colors as soon as you switch its template on.**
-  Mandara wrote the theme but left choosing it to you, without saying so. It now
-  selects it in btop's settings, leaves a theme you pick in btop later alone,
-  and brings back your earlier one when you switch the template off.
-- **Mandara Studio always shows Mandara's icon.** Run from a folder instead of
-  an installed copy, its window had only a letter in the dock and on the bar.
-- **App icons are sharp in Studio.** The Applications page shrank large icons
-  crudely, which left their corners jagged.
-- **An interrupted app update never costs you the app.** If your computer
-  went off at the exact moment an update of skwir was swapped in, the copy you
-  had could be lost. It now comes back the next time Mandara looks after it.
-
-### Fixed
-
 - **Memory leaks are closed.** Animated pictures, album art and wallpapers
   no longer leave parts of themselves on the graphics card after they are
   gone, and text and pictures that were still loading when you closed
@@ -117,6 +97,17 @@ updates that ask for your password only when they must.
 - **One odd message can't cut Mandara off.** A program that sends a D-Bus
   message with parts Mandara doesn't know no longer ends its connection to
   notifications, media players and the tray.
+- **btop wears Mandara's colors as soon as you switch its template on.**
+  Mandara wrote the theme but left choosing it to you, without saying so. It now
+  selects it in btop's settings, leaves a theme you pick in btop later alone,
+  and brings back your earlier one when you switch the template off.
+- **Mandara Studio always shows Mandara's icon.** Run from a folder instead of
+  an installed copy, its window had only a letter in the dock and on the bar.
+- **App icons are sharp in Studio.** The Applications page shrank large icons
+  crudely, which left their corners jagged.
+- **An interrupted app update never costs you the app.** If your computer
+  went off at the exact moment an update of skwir was swapped in, the copy you
+  had could be lost. It now comes back the next time Mandara looks after it.
 
 ### Under the hood
 
