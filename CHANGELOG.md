@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Improved
+
+- **The website reads better on wide screens.** The links at the top of
+  [mandara.sh](https://mandara.sh) now stand right after the name, in line with
+  the page, and the bar scrolls away instead of staying over what you read.
+  Sections lie on sheets that open as you reach them, and the film has a seek
+  bar with its time, for the mouse, touch and the keyboard.
+
 ## 0.66.5 — 2026-12-27
 
 Five fixes from your reports: touch, screenshots on Niri, app templates,

@@ -159,7 +159,8 @@
   // The film: its sources load only after the page has painted, never with
   // reduced motion until asked, and its controls appear only once it has a
   // frame. Without a video file the poster stays, as designed. The controls
-  // are a player's: play or pause, mute or unmute, and full screen.
+  // are a player's: the place in the film, play or pause, mute or unmute, and
+  // full screen.
   const film = document.querySelector(".film");
   const video = film?.querySelector("video");
   if (film && video) {
@@ -167,6 +168,8 @@
     const play = film.querySelector('[data-film="play"]');
     const sound = film.querySelector('[data-film="sound"]');
     const full = film.querySelector('[data-film="full"]');
+    const seek = film.querySelector(".film-seek");
+    const time = film.querySelector(".film-time");
     const name = (button, text) => { button.setAttribute("aria-label", text); button.title = text; };
     // Full screen takes the whole figure, so the controls come along; where
     // only the video itself can go full screen (iPhone), it uses its own.
@@ -212,6 +215,48 @@
     video.addEventListener("volumechange", label);
     document.addEventListener("fullscreenchange", label);
     document.addEventListener("webkitfullscreenchange", label);
+    // The seek bar follows the film, and the film follows the seek bar. While
+    // one jump is still loading only the newest place asked for is kept.
+    const clockText = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+    let wanted = null;
+    let going = null;
+    const follow = () => {
+      const { duration } = video;
+      const known = Number.isFinite(duration) && duration > 0;
+      seek.hidden = time.hidden = !known;
+      if (!known) return;
+      const at = wanted ?? video.currentTime;
+      seek.max = String(duration);
+      seek.value = String(at);
+      seek.style.setProperty("--at", `${(at / duration) * 100}%`);
+      const spoken = `${clockText(at)} of ${clockText(duration)}`;
+      seek.setAttribute("aria-valuetext", spoken);
+      time.textContent = `${clockText(at)} / ${clockText(duration)}`;
+    };
+    const go = () => { going = wanted; video.currentTime = going; };
+    const jump = (to) => {
+      // Not the very end: there the film starts over.
+      wanted = Math.min(Math.max(to, 0), Math.max(video.duration - 0.1, 0));
+      if (!video.seeking) go();
+      follow();
+      wake();
+    };
+    video.addEventListener("seeked", () => {
+      if (wanted !== null && wanted !== going) { go(); return; }
+      wanted = null;
+      follow();
+    });
+    for (const change of ["loadedmetadata", "durationchange", "timeupdate"]) video.addEventListener(change, follow);
+    seek.addEventListener("input", () => jump(Number(seek.value)));
+    // Arrows step five seconds and Page Up and Down fifteen; Home and End are
+    // the range's own.
+    const STEPS = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5, PageUp: 15, PageDown: -15 };
+    seek.addEventListener("keydown", (event) => {
+      const step = STEPS[event.key];
+      if (!step || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      jump((wanted ?? video.currentTime) + step);
+    });
     const togglePlay = () => (video.paused ? video.play().catch(() => {}) : video.pause());
     play.addEventListener("click", togglePlay);
     sound.addEventListener("click", () => {
@@ -234,6 +279,7 @@
     film.addEventListener("click", (event) => {
       const button = event.target.closest("button");
       if (button) { if (event.detail > 0) button.blur(); return; }
+      if (event.target === seek) return;
       if (!controls.hidden) togglePlay();
     });
     // Off screen, the film rests. "seen" is how much of it is on screen.
@@ -245,7 +291,7 @@
     }, { threshold: [0, 0.5] }).observe(film);
     // Space plays or pauses the film while at least half of it is on screen,
     // or in full screen, unless something that takes Space itself has focus.
-    const takesSpace = "input, textarea, select, button, a[href], summary, [contenteditable]:not([contenteditable='false']), [role='button'], [role='checkbox'], [role='radio'], [role='switch'], [role='tab'], [role='slider'], [role='menuitem'], [role='option']";
+    const takesSpace = "input:not([type='range']), textarea, select, button, a[href], summary, [contenteditable]:not([contenteditable='false']), [role='button'], [role='checkbox'], [role='radio'], [role='switch'], [role='tab'], [role='slider'], [role='menuitem'], [role='option']";
     document.addEventListener("keydown", (event) => {
       if (event.key !== " " || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || controls.hidden) return;
       if (fullElement() !== film && seen < 0.5) return;

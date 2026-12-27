@@ -488,11 +488,31 @@ fn the_hero_film_reserves_its_frame_and_loads_late() {
         controls.has_attribute("hidden"),
         "controls appear only once the film has a frame"
     );
+    let seek = controls
+        .descendants()
+        .find(|n| has_class(*n, "film-seek"))
+        .unwrap();
+    assert_eq!(seek.attribute("type"), Some("range"));
+    assert!(seek.has_attribute("aria-label") && seek.has_attribute("hidden"));
     let css = site_css();
     assert!(css.contains(".film { padding: 0; aspect-ratio: 16 / 9;"));
     let script = std::fs::read_to_string(crate::root().join("assets/js/site.js")).unwrap();
     assert!(script.contains(r#"if (reduceMotion.matches) video.removeAttribute("autoplay");"#));
     assert!(script.contains(r#"window.addEventListener("load", later, { once: true });"#));
+}
+
+/// The top bar is part of the page and scrolls away with it, and its links
+/// stand right after the name at any width.
+#[test]
+fn the_top_bar_scrolls_away_and_keeps_its_links_by_the_name() {
+    let css = site_css();
+    let rule = |start: &str| {
+        let from = css.find(start).unwrap_or_else(|| panic!("{start}"));
+        &css[from..from + css[from..].find('}').unwrap()]
+    };
+    assert!(rule("\n.topbar {").contains("position: absolute;"));
+    assert!(rule("\n.island-links {").contains("margin-right: auto;"));
+    assert!(!css.contains("position: fixed; z-index: var(--z-bar)"));
 }
 
 /// The version beside the headline is the newest release a visitor can get:
