@@ -126,6 +126,10 @@ const WIREPLUMBER_CONF: &str = "wireplumber.profiles = {\n  main = {\n    monito
 /// real session does, and every measurement carries the wrong driver.
 const SHARED_FROM_HOST: [&str; 5] = ["fonts", "icons", "mime", "pixmaps", "vulkan"];
 
+/// The icon theme the demo settings and setups use. The sandbox sees the
+/// host's packages, not the themes in your own icons folder.
+const ICONS: &str = "Colloid";
+
 /// Generates whatever demo data is missing.
 pub fn ensure(sb: &Sandbox) -> Result<()> {
     let home = sb.home();
@@ -175,6 +179,9 @@ fn apps(sb: &Sandbox) -> Result<()> {
         if std::fs::symlink_metadata(&link).is_err() {
             std::os::unix::fs::symlink(Path::new("/usr/share").join(d), &link).map_err(|e| format!("{}: {e}", link.display()))?;
         }
+    }
+    if !share.join("icons").join(ICONS).join("index.theme").is_file() && !sb.home().join("data/icons").join(ICONS).is_dir() {
+        eprintln!("warning: the {ICONS} icons are not in /usr/share/icons, so apps show stand-ins; run `mandara icons install` in the sandbox before taking screenshots");
     }
     Ok(())
 }

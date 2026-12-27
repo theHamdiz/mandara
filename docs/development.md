@@ -281,7 +281,9 @@ tests. It never touches the real session.
   (and is measured) with the driver a real session uses.
 - **Demo data:** generated on first use under `target/sandbox/`: 21 demo
   apps with Colloid icons, 18 Downloads, 10 procedural wallpapers, album
-  covers and a 24 s procedural music track.
+  covers and a 24 s procedural music track. Colloid comes from
+  `/usr/share/icons`; where your distribution's package isn't installed, run
+  `mandara icons install` in the sandbox once (its copy stays there).
 
 The sandbox compiles all 20 non-English language packs from the shell and
 login catalogs. Each `.mlang` holds both catalogs, with login wording kept

@@ -511,6 +511,12 @@ fn cmd(words: &[&str]) -> Vec<String> {
     words.iter().map(|s| s.to_string()).collect()
 }
 
+/// Icons installed here: the shell looks its own up again, or the dock and
+/// the launcher keep the stand-ins they drew without the set.
+fn standard_followups() -> Followups {
+    vec![cmd(&["icons", "reload"])]
+}
+
 /// Applies the fix for `id`. Returns a message and shell commands to run.
 /// Once `stop` is set a repair of several steps (the fonts, one by one)
 /// finishes the step it is on and ends with
@@ -682,7 +688,7 @@ pub fn fix_in(
         }
         CheckId::IconSet => {
             standard::ensure(&|p| progress(p.done, p.total), stop)?;
-            Ok((tf("{model} installed", &[("model", &standard::name())]), Vec::new()))
+            Ok((tf("{model} installed", &[("model", &standard::name())]), standard_followups()))
         }
         CheckId::Icons => Err(icons::check(roots).detail().into()),
     }

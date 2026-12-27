@@ -63,6 +63,8 @@ pub struct Updates {
     /// (the password prompt was refused, or there is no admin helper): why.
     login_failed: Option<String>,
     pub(super) plugins: Vec<plugins::PluginUpdate>,
+    /// When marketplace plugins were last checked (unix seconds).
+    pub(super) plugins_checked_at: Option<u64>,
     pub(super) plugin_jobs: std::collections::HashMap<String, JobHandle>,
     pub(super) plugin_message: Option<(bool, String)>,
     plugin_apply_revision: u64,
@@ -84,13 +86,30 @@ pub struct Updates {
 }
 
 impl Updates {
-    fn plugins_checked(&mut self, mut plugins: Vec<plugins::PluginUpdate>, started: u64) {
+    fn plugins_checked(&mut self, mut plugins: Vec<plugins::PluginUpdate>, at: Option<u64>, started: u64) {
         if self.plugin_apply_revision != started {
             plugins.retain(|plugin| !self.failed_during_check.contains(&plugin.id));
         } else if matches!(self.plugin_message, Some((false, _))) {
             self.plugin_message = None;
         }
         self.plugins = plugins;
+        self.plugins_checked_at = at;
+    }
+
+    /// Takes over an answer saved since (the shell checks in the
+    /// background while Studio is open).
+    pub(super) fn plugins_reload(&mut self, saved: Option<(u64, Vec<plugins::PluginUpdate>)>) {
+        if let Some((at, plugins)) = saved
+            && !self.checking
+            && self.plugin_jobs.is_empty()
+            && self.plugins_checked_at.is_none_or(|have| at > have)
+        {
+            (self.plugins_checked_at, self.plugins) = (Some(at), plugins);
+            // An earlier failure is over; what an update did still stands.
+            if matches!(self.plugin_message, Some((false, _))) {
+                self.plugin_message = None;
+            }
+        }
     }
 
     pub(super) fn plugin_applied(&mut self, id: &str, failed: bool) {
@@ -99,6 +118,10 @@ impl Updates {
             self.failed_during_check.push(id.to_owned());
         }
     }
+}
+
+fn unix_now() -> Option<u64> {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|now| now.as_secs())
 }
 
 pub(super) fn lock(job: &JobHandle) -> std::sync::MutexGuard<'_, Job> {
@@ -242,7 +265,7 @@ impl StudioView {
         self.updates.primed = true;
         self.updates.whats_new = super::whats_new::current_version();
         self.updates.info = su::cached();
-        self.updates.plugins = plugins::cached();
+        self.updates.plugins_reload(plugins::last_check());
         let task = cx.background_executor().spawn(async move {
             let install = install::detect();
             let size = su::binary_size(install.updatable(false).ok());
@@ -271,12 +294,14 @@ impl StudioView {
         self.updates.error = None;
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot().updates.clone();
         let interval = cfg.interval();
-        let with_plugins = cfg.plugins;
+        // Asked for on the plugins' own page, whatever automatic checks do.
+        let on_plugins = self.section == crate::registry::Section::Plugins && self.plugins_tab == super::plugins_local::PluginsTab::Updates;
+        let with_plugins = cfg.plugins || on_plugins;
         let apps = mandara_ui::state::config(cx).read(cx).snapshot().apps.clone();
         let task = cx.background_executor().spawn(async move {
             mandara_services::marketplace::clear_cache();
             let shell = su::check(true, interval);
-            let plugins = if with_plugins { Some(plugins::check_all(true, interval)) } else { None };
+            let plugins = if with_plugins { Some(plugins::check_all(true, interval).map(|list| (list, unix_now()))) } else { None };
             // Switched off, packaged or left to another copy: no request.
             let bundled = Bundled::ALL.map(|which| which.app().check(&which.status(which.enabled(&apps)), true, interval));
             (shell, plugins, bundled)
@@ -290,7 +315,7 @@ impl StudioView {
                     Err(e) => view.updates.error = Some(e),
                 }
                 match plugin_result {
-                    Some(Ok(list)) => view.updates.plugins_checked(list, plugin_apply_revision),
+                    Some(Ok((list, at))) => view.updates.plugins_checked(list, at, plugin_apply_revision),
                     Some(Err(e)) if view.updates.plugin_apply_revision == plugin_apply_revision => view.updates.plugin_message = Some((false, e)),
                     Some(Err(_)) => {}
                     None => {}
@@ -623,15 +648,43 @@ mod tests {
     #[test]
     fn a_successful_retry_replaces_offers_and_clears_the_previous_error() {
         let mut updates = Updates { plugin_message: Some((false, "network error".into())), ..Default::default() };
-        updates.plugins_checked(vec![plugins::PluginUpdate { id: "picker".into(), ..Default::default() }], 0);
+        updates.plugins_checked(vec![plugins::PluginUpdate { id: "picker".into(), ..Default::default() }], Some(1), 0);
         assert!(updates.plugin_message.is_none());
         assert_eq!(updates.plugins[0].id, "picker");
     }
 
     #[test]
+    fn a_missing_check_is_not_a_check_that_found_nothing() {
+        let plugin = |id: &str| plugins::PluginUpdate { id: id.into(), ..Default::default() };
+        let mut updates = Updates::default();
+        updates.plugins_reload(None);
+        assert_eq!(updates.plugins_checked_at, None);
+        updates.plugins_reload(Some((10, Vec::new())));
+        assert_eq!(updates.plugins_checked_at, Some(10));
+        // The shell checked while Studio was open.
+        updates.plugins_reload(Some((20, vec![plugin("picker")])));
+        assert_eq!((updates.plugins_checked_at, updates.plugins.len()), (Some(20), 1));
+        updates.plugins_reload(Some((15, Vec::new())));
+        assert_eq!(updates.plugins.len(), 1, "an older answer changes nothing");
+        updates.checking = true;
+        updates.plugins_reload(Some((30, Vec::new())));
+        assert_eq!(updates.plugins.len(), 1, "nor does one read during a check");
+        updates.plugins_checked(Vec::new(), Some(40), 0);
+        assert_eq!(updates.plugins_checked_at, Some(40));
+        // A check that worked since clears an error, not an update's result.
+        updates.checking = false;
+        updates.plugin_message = Some((false, "offline".into()));
+        updates.plugins_reload(Some((50, Vec::new())));
+        assert_eq!(updates.plugin_message, None);
+        updates.plugin_message = Some((true, "updated".into()));
+        updates.plugins_reload(Some((60, Vec::new())));
+        assert!(updates.plugin_message.is_some());
+    }
+
+    #[test]
     fn checking_preserves_a_completed_update_message() {
         let mut updates = Updates { plugin_message: Some((true, "updated".into())), ..Default::default() };
-        updates.plugins_checked(Vec::new(), 0);
+        updates.plugins_checked(Vec::new(), Some(1), 0);
         assert_eq!(updates.plugin_message, Some((true, "updated".into())));
     }
 
@@ -641,7 +694,7 @@ mod tests {
         let started = updates.plugin_apply_revision;
         updates.plugin_applied("picker", true);
         updates.plugin_message = Some((false, "download unavailable".into()));
-        updates.plugins_checked(["picker", "other"].map(|id| plugins::PluginUpdate { id: id.into(), ..Default::default() }).into(), started);
+        updates.plugins_checked(["picker", "other"].map(|id| plugins::PluginUpdate { id: id.into(), ..Default::default() }).into(), Some(1), started);
         assert_eq!(updates.plugins.iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(), ["other"]);
         assert_eq!(updates.plugin_message, Some((false, "download unavailable".into())));
     }

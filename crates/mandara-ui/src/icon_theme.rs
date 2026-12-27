@@ -130,11 +130,16 @@ pub(crate) fn refresh_files() {
     if let Some(chains) = CHAINS.get() { chains.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
 }
 
+/// Counts [`refresh_files`]: what was looked up before it may have changed.
+pub(crate) fn file_revision() -> u64 {
+    FILE_REVISION.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// [`search_chain`], computed once per theme (it reads every ancestor's
 /// `index.theme`; icon misses used to repeat that for each name).
 fn cached_chain(theme: &str) -> std::sync::Arc<[PathBuf]> {
     let chains = CHAINS.get_or_init(Default::default);
-    let key = (FILE_REVISION.load(std::sync::atomic::Ordering::Acquire), theme.to_string());
+    let key = (file_revision(), theme.to_string());
     if let Some(hit) = chains.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return hit;
     }
@@ -310,7 +315,7 @@ pub fn resolve(name: &str, theme: Option<&str>, prefer_symbolic: bool) -> Option
     // Absolute paths don't depend on the theme (and must not stat the file
     // system on every render either).
     let theme = if absolute { String::new() } else { theme.map(str::to_string).or_else(active_theme).unwrap_or_else(|| "hicolor".into()) };
-    let key = (FILE_REVISION.load(std::sync::atomic::Ordering::Acquire), name.to_string(), theme.clone(), prefer_symbolic);
+    let key = (file_revision(), name.to_string(), theme.clone(), prefer_symbolic);
     let cache = ICON_CACHE.get_or_init(Default::default);
     if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key)) {
         return hit;

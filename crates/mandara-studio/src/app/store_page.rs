@@ -899,6 +899,9 @@ impl StudioView {
         self.plugins_tab = tab;
         self.store.filter = Filter::All;
         self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        if tab == PluginsTab::Updates {
+            self.updates.plugins_reload(mandara_services::self_update::plugins::last_check());
+        }
         if tab == PluginsTab::Marketplace {
             self.market_follow_query(self.store.query.clone(), false, cx);
         }
@@ -1937,7 +1940,9 @@ impl StudioView {
         let pending: Vec<_> = self.available_plugin_updates().cloned().collect();
         let checking = self.updates.checking;
         let busy = !self.updates.plugin_jobs.is_empty();
+        let checked_at = self.updates.plugins_checked_at;
         let title = match pending.len() {
+            0 if checked_at.is_none() => t("Not checked yet").to_string(),
             0 => t("Everything is up to date").to_string(),
             1 => t("1 plugin update").to_string(),
             n => tf("{count} plugin updates", &[("count", &n)]),
@@ -1951,7 +1956,7 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_16_PX))
-            .child(div().flex_none().size(px(DIM_52_PX)).rounded(px(RADIUS_16_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_18).hsla()).child(icon(if pending.is_empty() { "check" } else { "download" }, ICON_22_PX, p.primary)))
+            .child(div().flex_none().size(px(DIM_52_PX)).rounded(px(RADIUS_16_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_18).hsla()).child(icon(if !pending.is_empty() { "download" } else if checked_at.is_none() { "refresh" } else { "check" }, ICON_22_PX, p.primary)))
             .child(
                 div()
                     .flex_1()
@@ -1960,7 +1965,9 @@ impl StudioView {
                     .flex_col()
                     .gap(px(SPACE_4_PX))
                     .child(div().text_size(px(TEXT_18_PX)).font_weight(FontWeight::SEMIBOLD).font_features(mandara_ui::fonts::tabular_nums()).child(title))
-                    .child(div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_19_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Marketplace plugins update with a small binary patch when there is one; their settings and on / off state are kept. Mandara's own plugins update with Mandara.")))),
+                    .child(div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_19_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Marketplace plugins update with a small binary patch when there is one; their settings and on / off state are kept. Mandara's own plugins update with Mandara."))))
+                    // How old the answer is: opening this page doesn't ask again.
+                    .children(checked_at.filter(|_| !checking).map(|at| div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(mandara_ui::plugins::updates::checked_label(at as i64)))),
             )
             .child(
                 div()
@@ -2016,7 +2023,8 @@ impl StudioView {
                     .children(warning),
             );
         }
-        let body = if pending.is_empty() {
+        // Not checked yet: the header says so, nothing below it can.
+        let body = (!pending.is_empty() || checked_at.is_some()).then(|| if pending.is_empty() {
             div()
                 .p(px(SPACE_24_PX))
                 .rounded(px(CARD_RADIUS_PX))
@@ -2032,8 +2040,8 @@ impl StudioView {
                 .into_any_element()
         } else {
             list.into_any_element()
-        };
-        div().row().flex_col().gap(px(SPACE_16_PX)).child(header).children(message).child(body).into_any_element()
+        });
+        div().row().flex_col().gap(px(SPACE_16_PX)).child(header).children(message).children(body).into_any_element()
     }
 }
 

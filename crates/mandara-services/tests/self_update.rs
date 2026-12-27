@@ -755,6 +755,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(u.download_size(false), Some(patch_size + meta_size));
     assert!(patch_size + meta_size < new_archive.len() as u64);
     assert_eq!(plugins::cached().len(), 1);
+    assert!(plugins::last_check().is_some_and(|(at, updates)| at > 0 && updates.len() == 1));
 
     let check_new = |dir: &Path| {
         assert_eq!(std::fs::read(dir.join("plugin.wasm")).unwrap(), new_wasm);

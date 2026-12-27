@@ -854,12 +854,23 @@ thread_local! {
     /// the entries were resolved under (a config change can switch the
     /// icon theme, so it drops the cache).
     static ICONS: RefCell<(usize, [HashMap<String, AppIcon>; 2])> = RefCell::new((0, Default::default()));
+    /// [`crate::icon_theme::file_revision`] the entries were resolved under.
+    static ICON_FILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Drops every cached app icon (the icon theme changed).
 pub fn clear_icon_cache() {
     ICONS.with(|c| c.borrow_mut().1.iter_mut().for_each(HashMap::clear));
     crate::plugins::dock::atlas::clear();
+}
+
+/// Drops cached icons when icons were installed or removed since they were
+/// resolved, whichever surface asks first.
+fn sync_icon_files() {
+    let files = crate::icon_theme::file_revision();
+    if ICON_FILES.replace(files) != files {
+        ICONS.with(|c| c.borrow_mut().1.iter_mut().for_each(HashMap::clear));
+    }
 }
 
 /// Drops cached icons when the shell config changed since they were
@@ -876,6 +887,7 @@ pub fn sync_icon_cache(cx: &gpui::App) {
 }
 
 fn resolve_icon(app_id: &str, monochrome: bool) -> AppIcon {
+    sync_icon_files();
     ICONS.with(|c| {
         let mut c = c.borrow_mut();
         let map = &mut c.1[usize::from(monochrome)];
@@ -1564,6 +1576,16 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_icons_are_looked_up_again_after_icons_were_installed() {
+        const APP: &str = "org.mandara.test.installed-later";
+        let put = |icon| ICONS.with_borrow_mut(|c| c.1[0].insert(APP.into(), icon));
+        assert!(matches!(resolve_icon(APP, false), AppIcon::Missing));
+        put(AppIcon::Symbolic("stale.svg".into()));
+        crate::icon_theme::refresh_files();
+        assert!(matches!(resolve_icon(APP, false), AppIcon::Missing), "looked up, not remembered");
+    }
 
     /// Label-mode parsing keeps the same fallback when TOML is not a string.
     #[test]

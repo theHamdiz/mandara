@@ -34,7 +34,13 @@ pub fn main(args: IconsArgs) -> Result<()> {
             Outcome::InUse => println!("Mandara uses the {name} icons"),
         },
         Some(Action::Install) => match standard::ensure(&|_| {}, &stop).map_err(anyhow::Error::msg)? {
-            true => println!("{name} is installed"),
+            true => {
+                println!("{name} is installed");
+                // A running shell looks its icons up again.
+                if std::env::var_os("MANDARA_NO_IPC").is_none() {
+                    let _ = crate::ipc::send(&mandara_config::paths::ipc_socket(), &["icons".to_string(), "reload".to_string()]);
+                }
+            }
             false => println!("{name} was already installed"),
         },
         Some(Action::Skip) => {

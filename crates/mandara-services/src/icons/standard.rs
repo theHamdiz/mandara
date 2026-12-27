@@ -4,7 +4,7 @@
 //! After that the choice is yours; Studio → Maintenance says when it is
 //! missing and installs it on request.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use mandara_config::{ConfigStore, ShellConfig};
@@ -45,11 +45,16 @@ pub fn ensure(progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<bool, 
     install::install(theme, variant, &Env::current(), progress, cancel).map(|_| true)
 }
 
+/// Whether `cfg` names an icon theme of your choosing.
+fn chosen(cfg: &ShellConfig) -> bool {
+    cfg.appearance.icon_theme.as_deref().is_some_and(|theme| !theme.trim().is_empty())
+}
+
 /// Records that the set was offered and, where Mandara has no icon theme of
 /// your choosing, uses it; `true` when Mandara's icons changed.
 pub fn settle(cfg: &mut ShellConfig) -> bool {
     cfg.appearance.icons_offered = true;
-    let unset = cfg.appearance.icon_theme.as_deref().is_none_or(|theme| theme.trim().is_empty());
+    let unset = !chosen(cfg);
     if unset {
         cfg.appearance.icon_theme = Some(name().into());
     }
@@ -70,20 +75,29 @@ pub enum Outcome {
 /// The set-up the installer runs, once per account: installs the set where
 /// it is missing and uses it, unless you chose an icon theme yourself.
 pub fn set_up(progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<Outcome, String> {
-    let mut store = ConfigStore::open_default().map_err(|e| format!("{e:#}"))?;
-    let appearance = store.get().appearance.clone();
-    if appearance.icons_offered {
+    set_up_in(&mandara_config::paths::config_file(), || ensure(progress, cancel).map(|_| ()))
+}
+
+/// [`set_up`] for the settings in `file`.
+fn set_up_in(file: &Path, install: impl FnOnce() -> Result<(), String>) -> Result<Outcome, String> {
+    let open = || ConfigStore::open(file).map_err(|e| format!("{e:#}"));
+    let before = open()?.get().clone();
+    if before.appearance.icons_offered {
         return Ok(Outcome::Before);
     }
-    let yours = appearance.icon_theme.is_some_and(|theme| !theme.trim().is_empty());
-    if !yours {
-        ensure(progress, cancel)?;
+    if !chosen(&before) {
+        install()?;
     }
-    store.update(|cfg| {
-        settle(cfg);
-    });
+    // The download takes a while: go by the settings as they are now, so an
+    // icon theme or an opt-out saved meanwhile stays.
+    let mut store = open()?;
+    if store.get().appearance.icons_offered {
+        return Ok(Outcome::Before);
+    }
+    let mut changed = false;
+    store.update(|cfg| changed = settle(cfg));
     store.flush().map_err(|e| format!("{e:#}"))?;
-    Ok(if yours { Outcome::Yours } else { Outcome::InUse })
+    Ok(if changed { Outcome::InUse } else { Outcome::Yours })
 }
 
 /// Records that you don't want it: the shell won't install it by itself.
@@ -118,5 +132,39 @@ mod tests {
         assert!(!settle(&mut cfg));
         assert_eq!(cfg.appearance.icon_theme.as_deref(), Some("Papirus"));
         assert!(cfg.appearance.icons_offered);
+    }
+
+    #[test]
+    fn a_choice_saved_during_the_download_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let save = |file: &Path, edit: &dyn Fn(&mut ShellConfig)| {
+            let mut store = ConfigStore::open(file).unwrap();
+            store.update(|cfg| edit(cfg));
+            store.flush().unwrap();
+        };
+        let appearance = |file: &Path| ConfigStore::open(file).unwrap().get().appearance.clone();
+
+        let file = dir.path().join("theme.toml");
+        let outcome = set_up_in(&file, || {
+            save(&file, &|cfg| cfg.appearance.icon_theme = Some("Papirus".into()));
+            Ok(())
+        });
+        assert_eq!(outcome, Ok(Outcome::Yours));
+        assert_eq!(appearance(&file).icon_theme.as_deref(), Some("Papirus"));
+        assert!(appearance(&file).icons_offered);
+
+        let file = dir.path().join("skipped.toml");
+        let outcome = set_up_in(&file, || {
+            save(&file, &|cfg| cfg.appearance.icons_offered = true);
+            Ok(())
+        });
+        assert_eq!(outcome, Ok(Outcome::Before));
+        assert_eq!(appearance(&file).icon_theme, None);
+
+        let file = dir.path().join("new.toml");
+        assert!(set_up_in(&file, || Err("offline".into())).is_err());
+        assert!(!appearance(&file).icons_offered, "tried again later");
+        assert_eq!(set_up_in(&file, || Ok(())), Ok(Outcome::InUse));
+        assert_eq!(set_up_in(&file, || unreachable!()), Ok(Outcome::Before));
     }
 }

@@ -136,8 +136,7 @@ pub fn contributors() -> Result<Vec<Contributor>, String> {
     if let Some(items) = read_fresh::<Vec<Contributor>>(&path) {
         return Ok(items);
     }
-    let known: Option<Cached<Vec<Contributor>>> = read_saved(&path);
-    match fetch_contributors(known) {
+    match fetch_contributors(read_any(&path).unwrap_or_default()) {
         Ok(items) => {
             write_cache(&path, &items);
             Ok(items)
@@ -458,10 +457,46 @@ fn is_project_entry(name: &str) -> bool {
     !rest.contains('/') && rest.ends_with(".json") && !rest.starts_with('.')
 }
 
-/// GitHub's contributor list and the people on recent commits. With the
-/// `known` answer of an earlier read only the commits since then (and
-/// [`CONTRIBUTOR_OVERLAP`]) are read, not a whole month of them.
-fn fetch_contributors(known: Option<Cached<Vec<Contributor>>>) -> Result<Vec<Contributor>, String> {
+/// Where [`CommitCounts`] are kept, beside the contributor list.
+const COMMIT_COUNTS_FILE: &str = "contributor-commits.json";
+
+/// The people on the commits read so far, each commit counted once.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct CommitCounts {
+    /// When every commit page was last read. A failed read leaves it, so
+    /// the next one goes back as far.
+    read_at: u64,
+    /// The commits of that read. A later read starts no earlier, so only
+    /// these can come back.
+    seen: std::collections::BTreeSet<String>,
+    people: Vec<Contributor>,
+}
+
+impl CommitCounts {
+    /// The counts before the first read, with the people an earlier
+    /// version found (they would be missed once their commits are older
+    /// than [`CONTRIBUTOR_LOOKBACK`]).
+    fn including(self, known: Vec<Contributor>) -> Self {
+        let mut by_login: std::collections::BTreeMap<String, Contributor> = known.into_iter().map(|c| (c.login.to_ascii_lowercase(), c)).collect();
+        for person in self.people {
+            by_login.entry(person.login.to_ascii_lowercase()).and_modify(|have| have.contributions = have.contributions.max(person.contributions)).or_insert(person);
+        }
+        Self { people: by_login.into_values().collect(), ..self }
+    }
+
+    /// These counts with the commits of a complete read added.
+    fn with_read(mut self, commits: Vec<ApiCommit>, now: u64) -> Self {
+        let seen = commits.iter().map(|c| c.sha.clone()).collect();
+        let new = commits.into_iter().filter(|c| !self.seen.contains(&c.sha)).collect();
+        self.people.extend(commit_authors(new));
+        Self { read_at: now, seen, people: combine_commit_authors(self.people) }
+    }
+}
+
+/// GitHub's contributor list and the people on recent commits. After the
+/// first read of [`CONTRIBUTOR_LOOKBACK`], only the commits since the last
+/// one (and [`CONTRIBUTOR_OVERLAP`]) are read. `known` is the last list.
+fn fetch_contributors(known: Vec<Contributor>) -> Result<Vec<Contributor>, String> {
     let mut all = Vec::new();
     for page in 1..=MAX_CONTRIBUTOR_PAGES {
         let url = format!(
@@ -476,21 +511,27 @@ fn fetch_contributors(known: Option<Cached<Vec<Contributor>>>) -> Result<Vec<Con
         }
     }
     let listed = keep_people(all);
-    // The graph alone would drop co-authors a previous save already found.
-    // Those names stay, also when the commits can't be read, and the fresh
-    // graph updates the counts.
-    let recent = fetch_commit_authors(&commits_since(known.as_ref().map(|k| k.saved_at), now_secs())).unwrap_or_default();
-    Ok(merge_commit_authors(listed, still_known(known.map(|k| k.items).unwrap_or_default(), recent)))
-}
-
-/// The people known from before and those on `recent` commits: each once,
-/// with the higher count (the two overlap, so they aren't added up).
-fn still_known(known: Vec<Contributor>, recent: Vec<Contributor>) -> Vec<Contributor> {
-    let mut by_login: std::collections::BTreeMap<String, Contributor> = known.into_iter().map(|c| (c.login.to_ascii_lowercase(), c)).collect();
-    for person in recent {
-        by_login.entry(person.login.to_ascii_lowercase()).and_modify(|have| have.contributions = have.contributions.max(person.contributions)).or_insert(person);
-    }
-    by_login.into_values().collect()
+    // The graph alone would drop co-authors a previous read already found:
+    // those stay, also when the commits can't be read this time.
+    let path = cache_file(COMMIT_COUNTS_FILE);
+    let saved = read_any::<CommitCounts>(&path);
+    let now = now_secs();
+    let since = commits_since(saved.as_ref().map(|c| c.read_at), now);
+    let people = match fetch_commits(&since) {
+        Ok(commits) => {
+            let counts = match saved {
+                Some(saved) => saved.with_read(commits, now),
+                None => CommitCounts::default().with_read(commits, now).including(known),
+            };
+            write_cache(&path, &counts);
+            counts.people
+        }
+        Err(error) => {
+            tracing::info!("reading recent commit authors: {error}");
+            saved.map_or(known, |saved| saved.people)
+        }
+    };
+    Ok(merge_commit_authors(listed, people))
 }
 
 fn get_contributors_page(url: &str) -> Result<Vec<u8>, String> {
@@ -518,6 +559,8 @@ fn get_contributors_page(url: &str) -> Result<Vec<u8>, String> {
 #[derive(Deserialize)]
 struct ApiCommit {
     #[serde(default)]
+    sha: String,
+    #[serde(default)]
     author: Option<ApiContributor>,
     #[serde(default)]
     commit: ApiCommitBody,
@@ -529,14 +572,13 @@ struct ApiCommitBody {
     message: String,
 }
 
-/// People named on recent commits, with how many of those commits they made.
-/// GitHub's contributor graph ignores co-authors, so `Co-authored-by` lines
-/// count too. Automation and coding-assistant trailers are dropped.
-pub fn parse_commit_authors(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
-    let page: Vec<ApiCommit> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+/// People named on `commits`, with how many of them they made. GitHub's
+/// contributor graph ignores co-authors, so `Co-authored-by` lines count
+/// too. Automation and coding-assistant trailers are dropped.
+fn commit_authors(commits: Vec<ApiCommit>) -> Vec<Contributor> {
     let mut counts: std::collections::BTreeMap<String, Contributor> =
         std::collections::BTreeMap::new();
-    for commit in page {
+    for commit in commits {
         // One commit counts once per person, even when the author is also
         // named on a Co-authored-by line or the trailer is repeated.
         let mut seen = std::collections::BTreeSet::new();
@@ -565,7 +607,7 @@ pub fn parse_commit_authors(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
             );
         }
     }
-    Ok(counts.into_values().collect())
+    counts.into_values().collect()
 }
 
 fn bump_author(
@@ -662,21 +704,21 @@ fn commit_page_url(page: u32, since: &str) -> String {
     )
 }
 
-fn fetch_commit_authors(since: &str) -> Result<Vec<Contributor>, String> {
+/// Every commit since `since`, up to [`MAX_COMMIT_PAGES`]. One page that
+/// can't be read fails the whole read.
+fn fetch_commits(since: &str) -> Result<Vec<ApiCommit>, String> {
     let mut all = Vec::new();
     for page in 1..=MAX_COMMIT_PAGES {
-        let url = commit_page_url(page, since);
-        let bytes = get(&url, MAX_JSON_BYTES, "application/vnd.github+json")?;
-        let parsed = parse_commit_authors(&bytes)?;
-        all.extend(parsed);
-        // A short page is the last one; GitHub still returns up to 100 commits
-        // whose unique authors can be fewer than 100.
-        let commits: Vec<ApiCommit> = serde_json::from_slice(&bytes).unwrap_or_default();
-        if commits.len() < 100 {
+        let bytes = get(&commit_page_url(page, since), MAX_JSON_BYTES, "application/vnd.github+json")?;
+        let commits: Vec<ApiCommit> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        // A short page is the last one.
+        let last = commits.len() < 100;
+        all.extend(commits);
+        if last {
             break;
         }
     }
-    Ok(combine_commit_authors(all))
+    Ok(all)
 }
 
 fn fetch_universe() -> Result<Vec<UniverseProject>, String> {
@@ -900,6 +942,10 @@ fn write_cache<T: Serialize>(path: &Path, items: &T) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn authors_of(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
+        serde_json::from_slice(bytes).map(commit_authors).map_err(|e| e.to_string())
+    }
     use std::io::Write;
 
     #[test]
@@ -1017,11 +1063,28 @@ mod tests {
         assert_eq!(commits_since(Some(now - day), now), at(now - 8 * day));
         assert_eq!(commits_since(Some(now - 90 * day), now), at(now - 30 * day), "never further back");
         assert_eq!(commits_since(Some(now + day), now), at(now - 7 * day), "a clock set back");
-        // People stay once found, and an overlap isn't counted twice.
+    }
+
+    #[test]
+    fn a_later_read_adds_new_commits_and_counts_repeated_ones_once() {
+        let commits = |shas: std::ops::Range<u32>, login: &str| -> Vec<ApiCommit> { shas.map(|n| serde_json::from_value(serde_json::json!({ "sha": format!("{login}{n}"), "author": { "login": login, "type": "User" } })).unwrap()).collect() };
+        let count = |c: &CommitCounts, login: &str| c.people.iter().find(|p| p.login.eq_ignore_ascii_case(login)).map(|p| p.contributions);
+        let first = CommitCounts::default().with_read(commits(0..9, "sam"), 1);
+        assert_eq!((first.read_at, count(&first, "sam")), (1, Some(9)));
+        // Weeks later only the new commit is in reach.
+        let second = first.with_read(commits(9..10, "sam"), 2);
+        assert_eq!(count(&second, "sam"), Some(10));
+        // It comes back in the overlap, with one more and someone new.
+        let mut read = commits(9..11, "sam");
+        read.extend(commits(0..1, "noor"));
+        let third = second.with_read(read, 3);
+        assert_eq!((count(&third, "sam"), count(&third, "noor")), (Some(11), Some(1)));
+        assert_eq!(third.seen.len(), 3, "only the last read's commits are kept");
+        // People an earlier version found stay, with the higher count.
         let person = |login: &str, n| Contributor { login: login.into(), contributions: n, avatar_url: String::new(), html_url: String::new(), kind: "User".into() };
-        let known = still_known(vec![person("Sam", 9), person("kai", 2)], vec![person("sam", 3), person("kai", 4), person("noor", 1)]);
-        let counts: Vec<_> = known.iter().map(|c| (c.login.as_str(), c.contributions)).collect();
-        assert_eq!(counts, [("kai", 4), ("noor", 1), ("Sam", 9)]);
+        let known = third.including(vec![person("Sam", 40), person("kai", 2), person("noor", 0)]);
+        assert_eq!((count(&known, "sam"), count(&known, "kai"), count(&known, "noor")), (Some(40), Some(2), Some(1)));
+        assert_eq!(known.people.len(), 3);
     }
 
     #[test]
@@ -1033,7 +1096,7 @@ mod tests {
             html_url: "https://github.com/ada".into(),
             kind: "User".into(),
         }];
-        let extra = parse_commit_authors(
+        let extra = authors_of(
             br#"[{"author":{"login":"ada","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4","html_url":"https://github.com/ada","type":"User"}},{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"}},{"author":{"login":"dependabot[bot]","type":"Bot"}},{"author":null}]"#,
         )
         .unwrap();
@@ -1048,11 +1111,11 @@ mod tests {
 
     #[test]
     fn commit_counts_add_up_across_pages() {
-        let first = parse_commit_authors(
+        let first = authors_of(
             br#"[{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"}},{"author":{"login":"grace","type":"User"}}]"#,
         )
         .unwrap();
-        let second = parse_commit_authors(
+        let second = authors_of(
             br#"[{"author":{"login":"Grace","avatar_url":"https://example.com/g.png","html_url":"","type":"User"}}]"#,
         )
         .unwrap();
@@ -1065,7 +1128,7 @@ mod tests {
 
     #[test]
     fn a_commit_counts_its_author_once() {
-        let extra = parse_commit_authors(
+        let extra = authors_of(
             br#"[{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"},"commit":{"message":"Ship it\n\nCo-authored-by: Grace <grace@users.noreply.github.com>\nCo-authored-by: Grace <grace@users.noreply.github.com>"}}]"#,
         )
         .unwrap();
@@ -1076,7 +1139,7 @@ mod tests {
 
     #[test]
     fn coauthors_count_and_assistants_do_not() {
-        let extra = parse_commit_authors(
+        let extra = authors_of(
             br#"[{"author":{"login":"ada","type":"User"},"commit":{"message":"fix\n\nCo-authored-by: kayshan1 <219321494+kayshan1@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Grok Build <cursoragent@cursor.com>\n"}}]"#,
         )
         .unwrap();
@@ -1085,7 +1148,7 @@ mod tests {
         assert!(logins.contains(&"kayshan1"));
         assert!(!logins.contains(&"cursoragent"));
         assert!(
-            !parse_commit_authors(
+            !authors_of(
                 br#"[{"author":{"login":"grokfan","type":"User"},"commit":{"message":"x"}}]"#,
             )
             .unwrap()

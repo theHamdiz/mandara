@@ -2121,16 +2121,22 @@ pub fn themed_at(names: &[&str], glyph: &'static str, size_px: f32, decode_px: f
 /// The Trash: the theme's empty / full trash icon (outlined on a light
 /// dock), else the glyph.
 fn trash_tile(full: bool, size_px: f32, palette: &MandaraPalette) -> gpui::AnyElement {
-    let names: &[&str] = if full { &["user-trash-full", "trash-full"] } else { &["user-trash", "trash-empty"] };
+    let names: &'static [&'static str] = if full { &["user-trash-full", "trash-full"] } else { &["user-trash", "trash-empty"] };
+    let tint = if full { palette.on_surface } else { palette.on_surface_variant };
     // Many sets draw a white can: outlined, it stays visible on a light dock.
     if !palette.is_dark
         && let Some(found) = names.iter().find_map(|n| crate::icon_theme::resolve(n, None, false)).filter(|r| !r.symbolic && crate::icon_raster::handles(&r.path))
         && let Some(edged) = atlas::peek_or_queue(&found.path.into(), atlas::ATLAS_EDGE, atlas::Shape::Edged)
     {
         use gpui::{ObjectFit, StyledImage, img};
-        return div().size(px(size_px)).flex_none().child(img(crate::icon_raster::source(&edged, size_px)).size_full().object_fit(ObjectFit::Contain)).into_any_element();
+        // The outlined copy is a cache file: without it, the theme's own icon.
+        let plain = {
+            let palette = palette.clone();
+            move || themed(names, "trash", size_px, &palette, tint)
+        };
+        return div().size(px(size_px)).flex_none().child(img(crate::icon_raster::source(&edged, size_px)).size_full().object_fit(ObjectFit::Contain).with_fallback(plain)).into_any_element();
     }
-    themed(names, "trash", size_px, palette, if full { palette.on_surface } else { palette.on_surface_variant })
+    themed(names, "trash", size_px, palette, tint)
 }
 
 /// A freestanding app icon: full tile, no plate / wash container behind it.

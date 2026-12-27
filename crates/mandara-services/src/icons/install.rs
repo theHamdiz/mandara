@@ -143,6 +143,31 @@ impl Manifest {
     }
 }
 
+/// How often a wait for another install looks whether it was cancelled.
+const LOCK_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Holds the icons folder and its [`Manifest`] until dropped. The shell,
+/// Studio and a terminal can each install a theme at the same time: without
+/// this the last to save would drop the others' records.
+fn hold(env: &Env, cancel: &AtomicBool) -> Result<std::fs::File, String> {
+    let path = env.manifest.with_extension("lock");
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(failed)?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                cancelled(cancel)?;
+                std::thread::sleep(LOCK_POLL);
+            }
+            Err(std::fs::TryLockError::Error(e)) => return Err(failed(e)),
+        }
+    }
+}
+
 /// The themes Mandara installed (and may remove).
 pub fn installed(env: &Env) -> Vec<Installed> {
     Manifest::load(&env.manifest).themes
@@ -233,6 +258,7 @@ pub fn install_archive(archive_path: &Path, theme: &IconTheme, variant: &IconVar
     if !variant.dirs.iter().all(|d| installable_name(d.name)) || variant.dirs.first().map(|d| d.name) != Some(variant.theme) {
         return Err(tf("“{theme}” isn't a valid theme name", &[("theme", &variant.theme)]));
     }
+    let _held = hold(env, cancel)?;
     let mut manifest = Manifest::load(&env.manifest);
     if exists(&env.icons.join(variant.theme)) && !manifest.owns(variant.theme) {
         return Err(tf("{theme} is already installed (not by Mandara), so it was left as it is", &[("theme", &variant.theme)]));
@@ -414,6 +440,7 @@ pub fn import(source: &ImportSource, env: &Env, progress: &dyn Fn(Progress), can
     if found.is_empty() {
         return Err(t("No icon theme found there (a folder with an index.theme)").to_string());
     }
+    let _held = hold(env, cancel)?;
     let mut manifest = Manifest::load(&env.manifest);
     let mut report = ImportReport::default();
     // Every theme folder, staged side by side so their links between each
@@ -479,6 +506,7 @@ pub fn import(source: &ImportSource, env: &Env, progress: &dyn Fn(Progress), can
 /// Themes Mandara didn't install are refused, and only folders it put
 /// there are deleted. Returns the folders removed.
 pub fn remove(theme: &str, env: &Env) -> Result<Vec<String>, String> {
+    let _held = hold(env, &AtomicBool::new(false))?;
     let mut manifest = Manifest::load(&env.manifest);
     let refused = || tf("{theme} wasn't installed by Mandara, so it stays", &[("theme", &theme)]);
     let Some(entry) = manifest.get(theme).cloned() else { return Err(refused()) };
@@ -631,6 +659,31 @@ mod tests {
         let dir = env.icons.join("Layered");
         assert!(dir.join("48/apps/web-browser.svg").is_symlink() && dir.join("48/apps/web-browser.svg").is_file());
         assert!(std::fs::read_to_string(dir.join("index.theme")).unwrap().contains("Name=Layered\n"));
+    }
+
+    #[test]
+    fn installs_at_the_same_time_keep_each_others_records() {
+        let root = tempfile::tempdir().unwrap();
+        let env = Env::under(root.path());
+        let packed = archive(root.path());
+        let other = Installed { theme: "Other".into(), title: "Other".into(), dirs: vec!["Other".into()], source: Source::Catalog { id: "other".into(), variant: "default".into() }, sha256: "def".into(), verified: true, installed_at: 1 };
+        let held = hold(&env, &NO_CANCEL).unwrap();
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| install_archive(&packed, &THEME, &VARIANTS[2], "abc", &env, &|_| {}, &NO_CANCEL));
+            std::thread::sleep(LOCK_POLL * 4);
+            assert!(!second.is_finished() && !exists(&env.icons.join("Layered")), "waits for its turn");
+            let mut manifest = Manifest::load(&env.manifest);
+            manifest.record(other, &["Other".to_string()]);
+            manifest.save(&env.manifest).unwrap();
+            drop(held);
+            second.join().unwrap().unwrap();
+        });
+        let manifest = Manifest::load(&env.manifest);
+        assert!(manifest.get("Other").is_some() && manifest.get("Layered").is_some());
+        assert!(manifest.owns("Other") && manifest.owns("Layered"));
+        // Waiting ends when it is cancelled.
+        let _held = hold(&env, &NO_CANCEL).unwrap();
+        assert!(hold(&env, &AtomicBool::new(true)).is_err());
     }
 
     #[test]

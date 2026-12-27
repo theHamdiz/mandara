@@ -156,9 +156,16 @@ fn check_release(repo: &str, dir: &Path, tag: &str) -> Result<PluginUpdate, Inst
 /// The last answer (no network), dropping plugins no longer installed or
 /// updated since.
 pub fn cached() -> Vec<PluginUpdate> {
-    let Some(cache) = std::fs::read(cache_path()).ok().and_then(|b| serde_json::from_slice::<Cache>(&b).ok()) else { return Vec::new() };
+    last_check().map(|(_, updates)| updates).unwrap_or_default()
+}
+
+/// [`cached`] with when it was (unix seconds); `None` when no check has
+/// finished yet, which isn't the same as finding nothing.
+pub fn last_check() -> Option<(u64, Vec<PluginUpdate>)> {
+    let cache: Cache = serde_json::from_slice(&std::fs::read(cache_path()).ok()?).ok()?;
     let installed = marketplace::installed_all();
-    cache.updates.into_iter().filter(|u| installed.get(&u.repo).is_some_and(|(dir, tag)| *dir == u.dir && *tag == u.installed)).collect()
+    let updates = cache.updates.into_iter().filter(|u| installed.get(&u.repo).is_some_and(|(dir, tag)| *dir == u.dir && *tag == u.installed)).collect();
+    Some((cache.checked_at, updates))
 }
 
 /// Checks every installed marketplace plugin, one request after another

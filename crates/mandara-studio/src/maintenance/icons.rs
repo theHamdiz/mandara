@@ -55,6 +55,7 @@ mod tests {
         assert!(matches!(standard_check(false), Health::Warn(detail) if detail.contains("Colloid")));
         assert!(super::super::CheckId::ALL.contains(&super::super::CheckId::IconSet));
         assert_eq!(super::super::CheckId::IconSet.fix_label(), "Install");
+        assert_eq!(super::super::standard_followups(), [["icons", "reload"]], "the shell draws them right away");
     }
 
     #[test]
