@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
+    ops::Range,
     ptr::NonNull,
     rc::Rc,
     sync::Arc,
@@ -32,7 +33,7 @@ use wayland_protocols_plasma::blur::client::org_kde_kwin_blur;
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
-use crate::linux::{Globals, Output, WaylandClientStatePtr, get_window};
+use crate::linux::{Globals, Output, PendingActivation, WaylandClientStatePtr, get_window};
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, ExternalDragPayload,
     FrameRequestSource, GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay,
@@ -87,6 +88,10 @@ impl rwh::HasDisplayHandle for RawWindow {
         let handle = rwh::WaylandDisplayHandle::new(display);
         Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
     }
+}
+
+fn layer_shell_protocol_size(size: Size<Pixels>) -> Size<u32> {
+    size.map(|dimension| f32::from(dimension) as u32)
 }
 
 #[derive(Debug)]
@@ -182,9 +187,8 @@ impl WaylandSurfaceState {
                 surface.id(),
             );
 
-            let width = f32::from(params.bounds.size.width);
-            let height = f32::from(params.bounds.size.height);
-            layer_surface.set_size(width as u32, height as u32);
+            let requested_size = layer_shell_protocol_size(params.bounds.size);
+            layer_surface.set_size(requested_size.width, requested_size.height);
 
             layer_surface.set_anchor(super::layer_shell::wayland_anchor(options.anchor));
             layer_surface.set_keyboard_interactivity(
@@ -440,10 +444,8 @@ impl WaylandSurfaceState {
             WaylandSurfaceState::Xdg(WaylandXdgSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
-            WaylandSurfaceState::LayerShell(WaylandLayerSurfaceState { layer_surface, .. }) => {
-                // cannot set window position of a layer surface
-                layer_surface.set_size(width as u32, height as u32);
-            }
+            // The layer-shell requested size is independent of the configured drawable size.
+            WaylandSurfaceState::LayerShell(_) => {}
             WaylandSurfaceState::Popup(WaylandPopupSurfaceState { xdg_surface, .. }) => {
                 xdg_surface.set_window_geometry(x, y, width, height);
             }
@@ -603,6 +605,13 @@ impl WaylandWindowState {
         options: WindowParams,
         parent: Option<WaylandWindowStatePtr>,
     ) -> anyhow::Result<Self> {
+        let mut bounds = options.bounds;
+        if matches!(&surface_state, WaylandSurfaceState::LayerShell(_)) {
+            // Zero is a protocol request for layer-shell, but not a valid drawable dimension.
+            bounds.size = bounds
+                .size
+                .map(|dimension| px(f32::from(dimension).max(1.0)));
+        }
         let renderer = {
             let raw_window = RawWindow {
                 window: surface.id().as_ptr().cast::<c_void>(),
@@ -615,8 +624,8 @@ impl WaylandWindowState {
             };
             let config = WgpuSurfaceConfig {
                 size: Size {
-                    width: DevicePixels(f32::from(options.bounds.size.width) as i32),
-                    height: DevicePixels(f32::from(options.bounds.size.height) as i32),
+                    width: DevicePixels(f32::from(bounds.size.width) as i32),
+                    height: DevicePixels(f32::from(bounds.size.height) as i32),
                 },
                 transparent: true,
                 // Prefer Mailbox to avoid blocking. Falls back to FIFO if Mailbox is unsupported.
@@ -654,7 +663,7 @@ impl WaylandWindowState {
             outputs: HashMap::default(),
             display: None,
             renderer: Some(renderer),
-            bounds: options.bounds,
+            bounds,
             scale: 1.0,
             input_handler: None,
             decorations: WindowDecorations::Client,
@@ -663,7 +672,7 @@ impl WaylandWindowState {
             maximized: false,
             visibility: WindowVisibility::Visible,
             tiling: Tiling::default(),
-            window_bounds: options.bounds,
+            window_bounds: bounds,
             in_progress_configure: None,
             resize_throttle: false,
             client,
@@ -847,7 +856,7 @@ enum FrameLoop {
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
 pub enum ImeInput {
     InsertText(String),
-    SetMarkedText(String),
+    SetMarkedText(String, Option<Range<usize>>),
     UnmarkText,
     DeleteText,
 }
@@ -1621,8 +1630,8 @@ impl WaylandWindowStatePtr {
                 ImeInput::InsertText(text) => {
                     input_handler.replace_text_in_range(None, &text);
                 }
-                ImeInput::SetMarkedText(text) => {
-                    input_handler.replace_and_mark_text_in_range(None, &text, None);
+                ImeInput::SetMarkedText(text, new_selected_range) => {
+                    input_handler.replace_and_mark_text_in_range(None, &text, new_selected_range);
                 }
                 ImeInput::UnmarkText => {
                     input_handler.unmark_text();
@@ -1901,6 +1910,15 @@ impl PlatformWindow for WaylandWindow {
         // stored bounds, so the compositor and GPUI agree on it.
         let size = whole_pixels(size);
         let state = self.borrow();
+
+        if let Some(layer_surface) = state.surface_state.layer_surface() {
+            let size = layer_shell_protocol_size(size);
+            layer_surface.set_size(size.width, size.height);
+            // Wait for configure before changing the drawable size.
+            state.surface.commit();
+            return;
+        }
+
         let state_ptr = self.0.clone();
 
         // A popup's placement is the compositor's, so a resize re-runs the positioner and the
@@ -2008,18 +2026,23 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn activate(&self) {
-        // Try to request an activation token. Even though the activation is likely going to be rejected,
-        // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone())
         {
-            state.client.set_pending_activation(state.surface.id());
-            let token = activation.get_activation_token(&state.globals.qh, ());
-            // The serial isn't exactly important here, since the activation is probably going to be rejected anyway.
-            let serial = state.client.get_serial(SerialKind::MousePress);
+            let token = activation.get_activation_token(
+                &state.globals.qh,
+                PendingActivation::Window(state.surface.id()),
+            );
             token.set_app_id(app_id);
-            token.set_serial(serial.as_raw(), &state.globals.seat);
-            token.set_surface(&state.surface);
+            // Without a recent press the compositor won't grant focus, but still request a
+            // token: KWin and Mutter mark the window as demanding attention and end their
+            // launch feedback once the token is passed to `activate`.
+            if let Some(context) = state.client.activation_context() {
+                token.set_serial(context.serial.as_raw(), &state.globals.seat);
+                token.set_surface(&context.requesting_surface);
+            } else {
+                token.set_surface(&state.surface);
+            }
             token.commit();
         }
     }

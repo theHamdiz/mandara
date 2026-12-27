@@ -92,6 +92,7 @@ futures-concurrency = { version = "7.7.1", optional = true }
 gpui_macros = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531" }
 gpui_shared_string = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531" }
 http_client = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531" }
+icu_segmenter = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
 # Mandara patch 3: only the formats GPUI's own `ImageFormat` names (no DDS,
 # EXR, farbfeld, HDR, QOI or TGA decoders).
 image = { version = "0.25.1", default-features = false, features = [
@@ -147,6 +148,7 @@ taffy = { version = "=0.15.0", default-features = false, features = [
     "content_size",
 ] }
 thiserror = "2.0.12"
+unicode-segmentation = "1.10"
 gpui_util = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531" }
 hdrhistogram = { version = "7", default-features = false, optional = true }
 waker-fn = "1.2.0"
@@ -232,7 +234,6 @@ gpui_util = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67ac
 lyon = { version = "1.0", features = ["extra"] }
 rand = { version = "0.9", default-features = true, features = ["std", "std_rng", "os_rng"] }
 scheduler = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531", features = ["test-support"] }
-unicode-segmentation = "1.10"
 util_macros = { git = "https://github.com/zed-industries/zed", rev = "ec86047d67acd6fddd81392f44ed6ebcc6e7f531" }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
