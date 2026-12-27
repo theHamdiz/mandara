@@ -47,6 +47,7 @@ assert after.programs.mandara.package.drvPath == host.mandaraHostProbe.drvPath;
 assert (system true { package = host.coreutils; }).config.programs.mandara.package.drvPath == host.coreutils.drvPath;
 assert (home { }).config.programs.mandara.package.drvPath == host.mandaraHostProbe.drvPath;
 assert (home { package = host.coreutils; }).config.programs.mandara.package.drvPath == host.coreutils.drvPath;
+assert after.programs.dconf.enable;
 assert before.boot.kernelPackages.kernel.drvPath == after.boot.kernelPackages.kernel.drvPath;
 assert paths before.boot.extraModulePackages == paths after.boot.extraModulePackages;
 assert before.boot.kernelModules == after.boot.kernelModules;

@@ -12620,3 +12620,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} zaten {repository} deposundan kurulu. {other} deposundakini kurmak için önce onu kaldırın."
 "The shell couldn't re-read its settings. Try again." = "Shell ayarlarını yeniden okuyamadı. Tekrar deneyin."
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings hiç şema bulamıyor, bu yüzden {key} daha sonra geri yüklenecek"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "İki ekran kartında {name} adlı monitör var; her birini Studio → Ekranlar bölümünde ayarlayın"

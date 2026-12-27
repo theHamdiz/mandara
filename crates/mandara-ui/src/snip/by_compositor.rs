@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::App;
-use mandara_compositor::CompositorBackend;
+use mandara_compositor::{CompositorBackend, CompositorKind};
+use mandara_config::workflow::ScreenshotSettings;
 
 /// The compositor, when it captures windows itself and Mandara knows no
 /// window's position. Makes no request.
@@ -16,6 +17,41 @@ pub(crate) fn compositor(cx: &App) -> Option<Arc<dyn CompositorBackend>> {
     let compositor = hub.compositor.clone()?;
     let placed = hub.clients.iter().chain(hub.focused.iter()).any(|w| w.geometry.is_some());
     (compositor.captures_windows() && !placed).then_some(compositor)
+}
+
+/// The compositor, when it picks the window under the pointer itself (Niri):
+/// it alone knows where its tiled windows are, so Mandara's overlay would
+/// have nothing to highlight. Makes no request.
+pub(crate) fn picker(cx: &App) -> Option<Arc<dyn CompositorBackend>> {
+    crate::hub::hub(cx).read(cx).compositor.clone().filter(|compositor| compositor.kind() == CompositorKind::Niri)
+}
+
+/// Picks a window with the compositor's own pointer pick, then captures it
+/// by id and delivers it like any other screenshot. The pick waits for a
+/// click, far longer than an IPC reply lives, so the work runs detached:
+/// the finished capture is announced like any other (a cancelled pick says
+/// nothing).
+pub(crate) fn pick(compositor: Arc<dyn CompositorBackend>, cx: &mut App) {
+    let shot = ScreenshotSettings::from_plugins(&crate::state::config(cx).read(cx).get().plugins);
+    cx.spawn(async move |cx| {
+        let result: Result<Option<String>, String> = cx
+            .background_executor()
+            .spawn(async move {
+                match capture_picked(compositor.as_ref(), shot.cursor)? {
+                    // Niri copies the capture itself, so the result always counts as
+                    // copied - the same effective flag the direct window path uses.
+                    Some(image) => mandara_services::screenshot::deliver_with(&image, &shot, shot.save, true).map(|result| Some(mandara_services::screenshot::describe(&result))),
+                    None => Ok(None),
+                }
+            })
+            .await;
+        cx.update(|cx| match result {
+            Ok(Some(message)) => super::report(Ok(message), cx),
+            Ok(None) => {}
+            Err(err) => super::report(Err(err), cx),
+        });
+    })
+    .detach();
 }
 
 /// Where the compositor writes the capture for Mandara to read: a private
@@ -51,7 +87,7 @@ mod tests {
     use std::sync::Mutex;
 
     use anyhow::Result;
-    use mandara_compositor::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel};
+    use mandara_compositor::{ClientInfo, CompositorEvent, MonitorInfo, NavigationModel};
 
     /// Writes a 3×2 PNG where it is asked to, or fails.
     struct Shooter { asked: Mutex<Option<(Option<u64>, bool, PathBuf)>>, fail: bool, picked: Option<u64> }

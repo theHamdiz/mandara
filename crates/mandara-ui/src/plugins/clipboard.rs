@@ -1323,6 +1323,7 @@ impl View {
                 }
             })
             // The wheel turns the pages (the chips strip takes its own).
+            .scrolls_by_touch(ui.borrow().pages > 1)
             .on_scroll({
                 let ui = ui.clone();
                 move |e: &ScrollEvent, window, cx| {

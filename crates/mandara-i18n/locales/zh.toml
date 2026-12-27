@@ -12616,3 +12616,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} 已从 {repository} 安装。要安装 {other} 的版本，请先卸载它。"
 "The shell couldn't re-read its settings. Try again." = "Shell 无法重新读取其设置。请重试。"
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings 找不到任何架构，因此稍后会恢复 {key}"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "两块显卡上都有名为 {name} 的显示器；请在 Studio → 显示器 中分别设置"

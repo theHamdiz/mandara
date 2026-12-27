@@ -430,6 +430,7 @@ impl Render for PickView {
                 cx.notify();
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.cancel(cx)))
+            .scrolls_by_touch(true)
             .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
                 let dy = f32::from(e.delta.pixel_delta(px(SCROLL_LINE_PX)).y);
                 if dy > 0.0 && this.zoom + 1 < ZOOM_STEPS.len() {

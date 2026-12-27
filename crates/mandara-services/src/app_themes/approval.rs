@@ -19,6 +19,11 @@ pub struct Review {
     pub shared_palette: bool,
 }
 
+/// Why a template that is switched on is not applied yet.
+pub(super) fn needs_review() -> &'static str {
+    mandara_i18n::t("Review files and commands before enabling this template. Commands can change other files too. Updates need a new review.")
+}
+
 struct Hash(Sha256);
 impl std::io::Write for Hash {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -176,9 +181,7 @@ impl Review {
     pub fn check(&self, config: &AppThemesConfig) -> Result<()> {
         ensure!(
             config.approved.get(&self.id) == Some(&self.fingerprint),
-            mandara_i18n::t(
-                "Review files and commands before enabling this template. Commands can change other files too. Updates need a new review."
-            )
+            needs_review()
         );
         Ok(())
     }

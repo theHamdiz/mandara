@@ -12279,3 +12279,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} đã được cài từ {repository}. Hãy gỡ cài đặt trước để cài bản từ {other}."
 "The shell couldn't re-read its settings. Try again." = "Shell không thể đọc lại cài đặt của nó. Hãy thử lại."
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings không tìm thấy lược đồ nào, nên {key} sẽ được khôi phục sau"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Hai card đồ họa đều có màn hình tên {name}; hãy chỉnh từng cái trong Studio → Màn hình"

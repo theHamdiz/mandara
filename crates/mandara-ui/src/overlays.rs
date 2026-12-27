@@ -4682,11 +4682,12 @@ impl Render for LauncherView {
         // the window follows it like the arrow keys (the grid scrolls
         // smoothly on its own).
         let wheel_row = cell_h;
+        let more_than_one = self.count() > 1;
         let list = div()
             .relative()
             .h(px(list_h))
             .when(!grid, |el| {
-                el.on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
+                el.scrolls_by_touch(more_than_one).on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                     this.wheel_select(e, wheel_row, 1, cx)
                 }))
             })

@@ -104,7 +104,8 @@ manifest that no longer turns on every codec of the `image` crate
 `vendor/gpui_linux` is GPUI's Linux platform with touchscreen input: its
 Wayland client takes the seat's touch device, so a tap on the bar, a panel
 or Studio clicks like the left mouse button, a swipe scrolls, and a finger
-on a slider drags it
+on a slider drags it. Where nothing can scroll, a finger may move up to 20 px
+and still tap
 ([`MANDARA-PATCHES.md`](../vendor/gpui_linux/MANDARA-PATCHES.md)).
 
 `vendor/xkbcommon` keeps GPUI’s keyboard API while loading the system

@@ -324,7 +324,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 425 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 439 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 
@@ -643,6 +643,27 @@ already brings), and one inside `data:` is skipped. `mandara-ui`'s
 The path itself can also name anything, so `img()` and `svg()` read it with
 `read_image_file`: only a regular file, opened without waiting, of at most
 256 MiB.
+
+## 27. A finger that rolls still taps (`gestures.rs`, `window.rs`, `elements/div.rs`, `elements/list.rs`)
+
+A touch that moved more than `touch_slop` (8 px) became a pan, also where
+nothing can scroll: on a bar item or a dock icon the movement went nowhere and
+the tap was lost without a trace (theHamdiz/mandara#470). When a touch lands,
+the window now asks the scroll containers under it whether they can scroll
+(`touch_can_scroll`: an empty scroll event their own listeners answer, so
+nothing is kept or allocated per frame). If none can, the touch may wander
+`still_touch_slop` (20 px) and still tap, on the spot where the finger landed;
+past that it is a pan with all its movement, as before. A long press keeps
+`touch_slop`. Over a container or list that can scroll nothing changes. An
+element that only listens with `on_scroll` does not count as one (the whole bar
+listens for the wheel), so a swipe reaches it after 20 px instead of 8, unless
+it says `scrolls_by_touch(true)`: the launcher's lists, the wallpaper picker,
+the clipboard's pages, the screen picker's zoom and the picture puzzle move
+their own content. Bar items that listen for the wheel (volume, brightness, the
+tray) don't say so on purpose: a tap there must not get lost.
+Tests: `gestures::tests::a_wandering_finger_still_taps_where_nothing_scrolls`,
+`window::tests::rolling_finger_taps_unless_something_scrolls` and
+`window::tests::a_list_with_rows_below_scrolls`.
 
 ## Packaging changes
 

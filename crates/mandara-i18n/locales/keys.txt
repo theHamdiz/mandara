@@ -9718,6 +9718,7 @@ Twenty-five to {hour}
 Twilight angles
 Two
 Two fingers
+Two graphics cards have a monitor named {name}; set each one in Studio → Displays
 Two round corners and two small ones, rounding out as you press
 Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
@@ -10838,6 +10839,7 @@ geoclue or ip (default: the configured mode)
 graded
 greetd greeter
 greetd isn't packaged for FreeBSD: build and install it from source first (Mandara's login manager guide has the steps), then apply
+gsettings finds no schemas, so {key} will be restored later
 h
 haiku, 1686
 has an unclosed [ ] set

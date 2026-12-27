@@ -12280,3 +12280,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} आधीच {repository} वरून इंस्टॉल केलेले आहे. {other} वरील इंस्टॉल करण्यासाठी आधी ते अनइंस्टॉल करा."
 "The shell couldn't re-read its settings. Try again." = "शेल त्याच्या सेटिंग्स पुन्हा वाचू शकला नाही. पुन्हा प्रयत्न करा."
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings ला कोणतीही स्कीमा सापडली नाही, म्हणून {key} नंतर पूर्ववत केले जाईल"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "दोन ग्राफिक्स कार्डांवर {name} नावाचा मॉनिटर आहे; प्रत्येक Studio → डिस्प्ले मध्ये सेट करा"

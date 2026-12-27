@@ -54,12 +54,12 @@ pub struct GsettingsCommand;
 
 impl Gsettings for GsettingsCommand {
     fn get(&self) -> Option<String> {
-        let out = std::process::Command::new("gsettings").args(["get", GSETTINGS_SCHEMA, GSETTINGS_KEY]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+        let out = std::process::Command::new(crate::gsettings::program()).args(["get", GSETTINGS_SCHEMA, GSETTINGS_KEY]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
         out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))
     }
 
     fn set(&self, value: &str) -> bool {
-        std::process::Command::new("gsettings")
+        std::process::Command::new(crate::gsettings::program())
             .args(["set", GSETTINGS_SCHEMA, GSETTINGS_KEY, value])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

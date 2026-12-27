@@ -864,6 +864,14 @@ impl StateInner {
         scroll_top.item_ix..cursor.start().count + 1
     }
 
+    /// Mandara patch: whether the items are taller than the list.
+    fn scrolls(&self, height: Pixels) -> bool {
+        let padding = self.last_padding.unwrap_or_default();
+        let items = self.items.summary();
+        // Rows below the view may not be measured yet: they count as more.
+        items.has_unknown_height || items.height + padding.top + padding.bottom > height
+    }
+
     fn scroll(
         &mut self,
         scroll_top: &ListOffset,
@@ -1622,6 +1630,12 @@ impl Element for List {
         let hitbox_id = prepaint.hitbox.id;
         let mut accumulated_scroll_delta = ScrollDelta::default();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            // Mandara patch: a finger landed; would this list scroll?
+            if window.answer_touch_scroll_probe(|window| {
+                hitbox_id.should_handle_scroll(window) && list_state.0.borrow().scrolls(height)
+            }) {
+                return;
+            }
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));

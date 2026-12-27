@@ -7,6 +7,7 @@
   rustPlatform,
   pkg-config,
   cmake,
+  makeWrapper,
   wayland,
   libxkbcommon,
   vulkan-loader,
@@ -15,6 +16,9 @@
   freetype,
   linux-pam,
   zstd,
+  glib,
+  dconf,
+  gsettings-desktop-schemas,
   # The flake's source tree, its revision (`self.rev`, or "unknown") and
   # last commit time (`self.lastModified`, Unix seconds).
   src,
@@ -46,6 +50,7 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     cmake
+    makeWrapper
   ];
 
   buildInputs = [
@@ -104,6 +109,14 @@ rustPlatform.buildRustPackage {
   '';
 
   postInstall = ''
+    # The colour scheme, fonts, icons and sounds other apps follow are set
+    # with `gsettings`, which finds neither its schemas nor dconf by itself
+    # here. Only Mandara runs this one
+    # (crates/mandara-services/src/gsettings.rs): the variables must not reach
+    # the apps it starts.
+    makeWrapper ${lib.getExe' glib "gsettings"} $out/libexec/mandara/gsettings \
+      --prefix GSETTINGS_SCHEMA_DIR : ${glib.getSchemaPath gsettings-desktop-schemas} \
+      --prefix GIO_EXTRA_MODULES : ${lib.getLib dconf}/lib/gio/modules
     # Every language pack for exactly this build's version, where the shell
     # looks first after the user's own data folder (<exe>/../share/…).
     v=$($out/bin/mandara --version | cut -d' ' -f2)

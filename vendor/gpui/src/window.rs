@@ -1326,6 +1326,9 @@ pub struct Window {
     pub(crate) window_profiler: profiler::WindowProfiler,
     last_input_modality: InputModality,
     touch_gestures: TouchGestureRecognizer,
+    /// Mandara patch: set while a scroll event only asks who would take it
+    /// ([`Window::touch_can_scroll`]); true once something would.
+    touch_scroll_probe: Option<bool>,
     touch_prediction_enabled: bool,
     long_press_timer: Option<Task<()>>,
     long_press_capture: Option<EntityId>,
@@ -2236,6 +2239,7 @@ impl Window {
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
             last_input_modality: InputModality::Mouse,
+            touch_scroll_probe: None,
             touch_gestures: TouchGestureRecognizer::new(
                 cx.platform
                     .gestures()
@@ -6312,6 +6316,14 @@ impl Window {
             event.predicted_position = None;
         }
         let recognized_gestures = self.touch_gestures.handle_event(&event);
+        // Mandara patch: a finger that can scroll nothing may wander further
+        // before it stops being a tap.
+        if event.phase == crate::TouchPhase::Started
+            && let Some(position) = self.touch_gestures.pending_position(event.id)
+            && !self.touch_can_scroll(position, cx)
+        {
+            self.touch_gestures.nothing_scrolls();
+        }
         if event.phase == crate::TouchPhase::Started
             && let Some(touch_drag) = self.touch_gestures.offer_touch_drag(event.id)
         {
@@ -6343,6 +6355,37 @@ impl Window {
         if self.touch_gestures.has_momentum() {
             self.schedule_touch_momentum_tick();
         }
+    }
+
+    /// Mandara patch: whether anything under `position` can scroll. Asked of
+    /// the scroll containers' own listeners, with an empty scroll event no
+    /// other listener hears, so nothing is kept per frame.
+    fn touch_can_scroll(&mut self, position: Point<Pixels>, cx: &mut App) -> bool {
+        self.mouse_position = position;
+        self.touch_scroll_probe = Some(false);
+        cx.propagate_event = true;
+        let probe = crate::gestures::scroll_event(
+            position,
+            Point::default(),
+            crate::TouchPhase::Started,
+        );
+        self.dispatch_mouse_event(&probe, cx);
+        self.touch_scroll_probe.take().unwrap_or(true)
+    }
+
+    /// Mandara patch: true while a scroll event is only a question, to which
+    /// `scrolls` is this listener's answer; the listener then does nothing.
+    pub(crate) fn answer_touch_scroll_probe(
+        &mut self,
+        scrolls: impl FnOnce(&mut Window) -> bool,
+    ) -> bool {
+        let Some(found) = self.touch_scroll_probe else {
+            return false;
+        };
+        if !found && scrolls(self) {
+            self.touch_scroll_probe = Some(true);
+        }
+        true
     }
 
     fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
@@ -10281,6 +10324,81 @@ mod tests {
                 bounds.left().0 as i32..bounds.right().0 as i32
             })
             .collect()
+    }
+
+    /// theHamdiz/mandara#470: a list measures only the rows it shows, so the
+    /// height it knows says nothing about the rest.
+    #[gpui::test]
+    fn a_list_with_rows_below_scrolls(cx: &mut TestAppContext) {
+        struct Rows(crate::ListState);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(200.)).h(px(100.)).child(
+                    crate::list(self.0.clone(), |_, _, _| {
+                        div().h(px(20.)).w_full().into_any_element()
+                    })
+                    .size_full(),
+                )
+            }
+        }
+        for (rows, scrolls) in [(3, false), (100, true)] {
+            let window = cx.add_window(|_, _| {
+                Rows(crate::ListState::new(rows, crate::ListAlignment::Top, px(0.)))
+            });
+            cx.run_until_parked();
+            let answer = window
+                .update(cx, |_, window, cx| window.touch_can_scroll(point(px(20.), px(10.)), cx))
+                .unwrap();
+            assert_eq!(answer, scrolls, "{rows} rows");
+        }
+    }
+
+    /// What a touch reaches in [`rolling_finger_taps_unless_something_scrolls`].
+    struct RollingFinger {
+        content_height: f32,
+        scrolls_itself: bool,
+        clicks: Rc<Cell<usize>>,
+        scrolls: Rc<Cell<usize>>,
+    }
+
+    impl Render for RollingFinger {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let (clicks, scrolls) = (self.clicks.clone(), self.scrolls.clone());
+            div().id("scroller").w(px(200.)).h(px(100.)).overflow_y_scroll().child(
+                div()
+                    .id("button")
+                    .w_full()
+                    .h(px(self.content_height))
+                    .scrolls_by_touch(self.scrolls_itself)
+                    .on_scroll(move |_, _, _| scrolls.set(scrolls.get() + 1))
+                    .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
+            )
+        }
+    }
+
+    /// theHamdiz/mandara#470: `on_click` on a bar item heard nothing from a
+    /// finger that rolled a few pixels while it was down.
+    #[gpui::test]
+    fn rolling_finger_taps_unless_something_scrolls(cx: &mut TestAppContext) {
+        // Content that fits (nothing scrolls), content that doesn't, and
+        // content that moves itself.
+        for (content_height, scrolls_itself, clicked, scrolled) in
+            [(100., false, 1, 0), (300., false, 0, 2), (100., true, 0, 2)]
+        {
+            let (clicks, scrolls) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+            let window = cx.add_window(|_, _| RollingFinger {
+                content_height,
+                scrolls_itself,
+                clicks: clicks.clone(),
+                scrolls: scrolls.clone(),
+            });
+            cx.run_until_parked();
+            dispatch_touch(window, cx, TouchId(1), TouchPhase::Started, 20.);
+            assert_eq!(scrolls.get(), 0, "a finger landing is not a scroll");
+            dispatch_touch(window, cx, TouchId(1), TouchPhase::Moved, 32.);
+            dispatch_touch(window, cx, TouchId(1), TouchPhase::Ended, 32.);
+            assert_eq!((clicks.get(), scrolls.get()), (clicked, scrolled), "content {content_height}, scrolls itself: {scrolls_itself}");
+        }
     }
 
     fn dispatch_touch<T: 'static>(

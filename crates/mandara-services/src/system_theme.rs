@@ -64,10 +64,14 @@ pub struct GsettingsCommand;
 
 impl Gsettings for GsettingsCommand {
     fn get(&self, key: &str) -> Result<Option<String>, String> {
-        match run("gsettings", &["get", SCHEMA, key], true, GSETTINGS_TIMEOUT) {
+        match run(crate::gsettings::program(), &["get", SCHEMA, key], true, GSETTINGS_TIMEOUT) {
             // Not installed, or no such schema or key.
             Run::Missing => Ok(None),
-            Run::Done(out) => Ok(out.status.success().then(|| unquote(String::from_utf8_lossy(&out.stdout).trim()))),
+            Run::Done(out) if out.status.success() => Ok(Some(unquote(String::from_utf8_lossy(&out.stdout).trim()))),
+            Run::Done(_) => {
+                crate::gsettings::unusable(&format!("gsettings has no {SCHEMA} {key} (are the GNOME desktop schemas installed?)"));
+                Ok(None)
+            }
             Run::TimedOut => Err(format!("gsettings get {SCHEMA} {key} timed out")),
             Run::Unreadable => Err(format!("gsettings get {SCHEMA} {key}: unreadable output")),
         }
@@ -76,7 +80,7 @@ impl Gsettings for GsettingsCommand {
     fn set(&self, key: &str, value: &str) -> Result<(), (String, bool)> {
         // Its output isn't read: the exit status decides, and the read-back
         // in `set_confirmed` whether the value was saved.
-        match run("gsettings", &["set", SCHEMA, key, value], false, GSETTINGS_TIMEOUT) {
+        match run(crate::gsettings::program(), &["set", SCHEMA, key, value], false, GSETTINGS_TIMEOUT) {
             Run::Done(out) if out.status.success() => Ok(()),
             // dconf may have taken it before the command was stopped.
             Run::TimedOut => Err((format!("gsettings set {SCHEMA} {key} {value} timed out"), true)),
@@ -99,7 +103,7 @@ enum Run {
 /// Runs `program` with `args` for at most `timeout`, its output included
 /// when `capture` (a process it started may hold the output open after it
 /// exits); without, the exit status alone ends it.
-fn run(program: &str, args: &[&str], capture: bool, timeout: Duration) -> Run {
+fn run(program: impl AsRef<std::ffi::OsStr>, args: &[&str], capture: bool, timeout: Duration) -> Run {
     let stdout = if capture { Stdio::piped() } else { Stdio::null() };
     let child = Command::new(program).args(args).stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null()).spawn();
     let Ok(mut child) = child else { return Run::Missing };

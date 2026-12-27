@@ -247,7 +247,7 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
             let mut set = serde_json::Map::new();
             let mut last_err: Option<String> = None;
             for m in ddc::monitors() {
-                match ddc::set_percent(&m.connector, percent, b.floor_percent()) {
+                match ddc::set_monitor(&m, percent, b.floor_percent()) {
                     Ok(value) => {
                         set.insert(m.connector.clone(), json!(value));
                     }
@@ -709,18 +709,24 @@ pub fn register(r: &mut PluginRegistry) {
                 if let ddc::Access::NoPermission { group } = ddc::access() {
                     return Err(tf("No access to /dev/i2c-*: add yourself to the {group} group and log in again", &[("group", &group.unwrap_or_else(|| "i2c".into()))]));
                 }
-                let names: Vec<String> = if target == "all" { ddc::monitors().into_iter().map(|m| m.connector).collect() } else { vec![target] };
                 // Like the brightness keys: every monitor is tried, and one
                 // that answers counts even when another fails.
                 let mut set = serde_json::Map::new();
                 let mut last_err = None;
-                for n in names {
-                    match ddc::set_percent(&n, percent, min) {
-                        Ok(taken) => {
-                            set.insert(n, json!(taken));
-                        }
-                        Err(err) => last_err = Some(err),
+                let mut note = |name: String, result: Result<u32, String>| match result {
+                    Ok(taken) => {
+                        set.insert(name, json!(taken));
                     }
+                    Err(err) => last_err = Some(err),
+                };
+                if target == "all" {
+                    for m in ddc::monitors() {
+                        let result = ddc::set_monitor(&m, percent, min);
+                        note(m.connector, result);
+                    }
+                } else {
+                    let result = ddc::set_percent(&target, percent, min);
+                    note(target, result);
                 }
                 if set.is_empty() {
                     return Err(last_err.unwrap_or_else(|| t("No DDC/CI monitors answered").into()));

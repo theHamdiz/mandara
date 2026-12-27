@@ -1299,6 +1299,15 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    /// Mandara patch: this element's own [`Self::on_scroll`] moves what it
+    /// shows, as a scroll container would. A finger that drifts here is then
+    /// scrolling, not tapping (a touch elsewhere gets more room to wander).
+    /// `false` while there is nothing to move.
+    fn scrolls_by_touch(mut self, scrolls: bool) -> Self {
+        self.interactivity().scrolls_by_touch = scrolls;
+        self
+    }
+
     /// Set the bounds of this element as a window control area for the platform window.
     /// The fluent API equivalent to [`Interactivity::window_control_area`].
     fn window_control_area(mut self, area: WindowControlArea) -> Self {
@@ -2190,6 +2199,11 @@ pub struct Interactivity {
     pub hovered: Option<bool>,
     pub(crate) tooltip_id: Option<TooltipId>,
     pub(crate) content_size: Size<Pixels>,
+    /// Mandara patch: how far this container can scroll, from the last
+    /// layout.
+    pub(crate) scroll_max: Cell<Point<Pixels>>,
+    /// Mandara patch: see [`InteractiveElement::scrolls_by_touch`].
+    pub(crate) scrolls_by_touch: bool,
     pub(crate) key_context: Option<KeyContext>,
     pub(crate) focusable: bool,
     pub(crate) tracked_focus_handle: Option<FocusHandle>,
@@ -2530,6 +2544,7 @@ impl Interactivity {
             let scroll_max = Point::from(padded_content_size - bounds.size)
                 .map(round_to_two_decimals)
                 .max(&Default::default());
+            self.scroll_max.set(scroll_max);
             // Clamp scroll offset in case scroll max is smaller now (e.g., if children
             // were removed or the bounds became larger).
             let mut scroll_offset = scroll_offset.borrow_mut();
@@ -2884,9 +2899,16 @@ impl Interactivity {
             })
         }
 
+        let scrolls_by_touch = self.scrolls_by_touch;
         for listener in self.scroll_listeners.drain(..) {
             let hitbox = hitbox.clone();
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                // Mandara patch: a finger landing is not a scroll yet.
+                if window.answer_touch_scroll_probe(|window| {
+                    scrolls_by_touch && hitbox.should_handle_scroll(window)
+                }) {
+                    return;
+                }
                 listener(event, phase, &hitbox, window, cx);
             })
         }
@@ -3413,7 +3435,16 @@ impl Interactivity {
             let line_height = window.line_height();
             let hitbox = hitbox.clone();
             let current_view = window.current_view();
+            // Mandara patch: what a finger landing here could scroll.
+            let scroll_max = self.scroll_max.get();
+            let scrolls = (overflow.x == Overflow::Scroll && scroll_max.x > Pixels::ZERO)
+                || (overflow.y == Overflow::Scroll && scroll_max.y > Pixels::ZERO);
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if window.answer_touch_scroll_probe(|window| {
+                    scrolls && hitbox.should_handle_scroll(window)
+                }) {
+                    return;
+                }
                 if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
                     let mut scroll_offset = scroll_offset.borrow_mut();
                     let old_scroll_offset = *scroll_offset;
@@ -3870,6 +3901,9 @@ pub(crate) fn register_tooltip_mouse_handlers(
     window.on_mouse_event({
         let active_tooltip = active_tooltip.clone();
         move |_: &ScrollEvent, _phase, window: &mut Window, _cx| {
+            if window.answer_touch_scroll_probe(|_| false) {
+                return;
+            }
             if !tooltip_id.is_some_and(|tooltip_id| tooltip_id.is_hovered(window)) {
                 clear_active_tooltip_if_not_hoverable(&active_tooltip, window);
             }
