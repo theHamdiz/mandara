@@ -152,7 +152,7 @@
 "A folding Completed group under each list" = "ہر فہرست کے نیچے سمٹنے والا «مکمل» گروپ"
 "A full-width strip of bars mirrored round its middle" = "پوری چوڑائی میں بارز کی پٹی، درمیان سے آئینے کی طرح دہری"
 "A gentle notification once an app has had this much of your day." = "ایک نرم سی اطلاع جب کوئی ایپ آپ کے دن کا اتنا وقت لے چکی ہو۔"
-"A hairline around floating panels" = "تیرتے پینلز کے گرد باریک لکیر"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "تیرتے پینلز، کارڈز اور پاپ اپس کے گرد لکیر اور حاشیہ۔ بند: البم کی تصویر اور پس منظر پینل کے کنارے تک پہنچتے ہیں"
 "A hairline edge around each capsule" = "ہر کیپسول کے گرد باریک کنارہ"
 "A hairline, or only the gap" = "ایک باریک لکیر، یا صرف فاصلہ"
 "A hook still running after this is stopped (rules can set their own)" = "اس کے بعد بھی چلنے والا ہُک روک دیا جاتا ہے (قواعد اپنا وقت خود طے کر سکتے ہیں)"
@@ -3789,7 +3789,7 @@
 "Pairs and connects devices through BlueZ" = "BlueZ کے ذریعے ڈیوائسز جوڑتا اور منسلک کرتا ہے"
 "Palette" = "پیلیٹ"
 "Panel animation" = "پینل اینیمیشن"
-"Panel edges" = "پینل کے کنارے"
+"Panel borders" = "پینل کے کنارے"
 "Panel radius" = "پینل کی گولائی"
 "Panels & plugins" = "پینلز اور پلگ اِنز"
 "Panels wider or narrower than their natural width" = "پینلز اپنی قدرتی چوڑائی سے زیادہ یا کم چوڑے"
@@ -4517,7 +4517,7 @@
 "SceneFX blur" = "SceneFX بلر"
 "Schedule" = "شیڈول"
 "Schedule & colour" = "شیڈول اور رنگ"
-"Schedule, tuning, style and icons" = "شیڈول، ترتیب، انداز اور آئیکنز"
+"Light and dark, colors, style, ink and icons" = "روشن اور تاریک، رنگ، انداز، سیاہی اور آئیکنز"
 "Scheduled" = "طے شدہ"
 "Scheduled: switch to dark at this time" = "طے شدہ: اس وقت ڈارک پر جائیں"
 "Scheduled: switch to light at this time" = "طے شدہ: اس وقت لائٹ پر جائیں"
@@ -9069,7 +9069,7 @@
 "Flat, with a fine outline" = "ہموار، باریک آؤٹ لائن کے ساتھ"
 "Fully rounded pills and round icon buttons" = "پوری طرح گول گولیاں اور گول آئیکن بٹن"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "کارڈ اپنے پینل سے کیسے الگ نظر آتے ہیں: ٹونل، سائے پر ابھرے ہوئے یا آؤٹ لائن والے"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "کارڈ اپنے پینل سے کیسے الگ نظر آتے ہیں؛ پینلز اور پاپ اپس کے لیے ”سائے“ اور ”پینل کے کنارے“ برقرار رہتے ہیں"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "کارڈ اپنے پینل سے کیسے الگ نظر آتے ہیں؛ پینلز اور پاپ اپس کے لیے ”سائے“ اور ”پینل کے کنارے“ برقرار رہتے ہیں"
 "How chips and choices between options look" = "چِپس اور آپشنز کے درمیان انتخاب کیسے دکھتے ہیں"
 "How meters and progress bars are drawn" = "میٹرز اور پیش رفت بارز کیسے بنتے ہیں"
 "How switches, check boxes and radio buttons look and move" = "سوئچ، چیک باکس اور ریڈیو بٹن کیسے دکھتے اور حرکت کرتے ہیں"
@@ -12398,3 +12398,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings کو کوئی اسکیما نہیں ملا، اس لیے {key} بعد میں بحال کیا جائے گا"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "دو گرافکس کارڈز پر {name} نام کا مانیٹر ہے؛ ہر ایک کو Studio ← ڈسپلے میں سیٹ کریں"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · پہلے سے تازہ ترین"

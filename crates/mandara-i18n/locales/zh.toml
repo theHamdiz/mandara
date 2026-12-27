@@ -2598,7 +2598,7 @@
 "A drag continues briefly after lifting the finger" = "抬起手指后拖动会短暂延续"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "/usr/share/sounds 中的文件夹；留空则跟随 GTK 设置"
 "A gentle notification once an app has had this much of your day." = "当某个应用占用你一天中这么多时间后，发送一条温和的通知。"
-"A hairline around floating panels" = "悬浮面板周围的细线描边"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "悬浮面板、卡片和弹出窗口周围的描边与边距。关闭后，专辑封面和背景会铺满到面板边缘"
 "A hairline between pinned and other running apps" = "固定应用与其他运行中应用之间的细分隔线"
 "A hook still running after this is stopped (rules can set their own)" = "停止后仍在运行的钩子（规则可自行设置）"
 "A launch counts half as much after this many days" = "启动记录在这么多天后权重减半"
@@ -3423,7 +3423,7 @@
 "Paired devices, their battery and trust." = "已配对的设备、其电量和信任状态。"
 "Pairing dialog" = "配对对话框"
 "Pairing…" = "正在配对…"
-"Panel edges" = "面板描边"
+"Panel borders" = "面板描边"
 "Password (8+ characters; empty keeps or makes one)" = "密码（8 个以上字符；留空则保留或自动生成）"
 "Password (OpenVPN, optional)" = "密码（OpenVPN，可选）"
 "Password (empty for open networks)" = "密码（开放网络留空）"
@@ -5771,7 +5771,7 @@
 "Music, screenshots, color and ambient sound" = "音乐、截图、颜色与环境音"
 "Other apps" = "其他应用"
 "Saves the wallpapers you pick in Mandara's data folder" = "将你选的壁纸保存到 Mandara 的数据文件夹"
-"Schedule, tuning, style and icons" = "计划、微调、样式与图标"
+"Light and dark, colors, style, ink and icons" = "浅色与深色、颜色、样式、墨线与图标"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "在壁纸选择器中直接搜索并下载 wallhaven.cc 壁纸"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "搜索 wallhaven.cc 并下载你选的壁纸"
 "Sets the cursor in Mandara's compositor drop-in and live" = "在 Mandara 的合成器附加配置中设置光标，并即时生效"
@@ -9307,7 +9307,7 @@
 "Flat, with a fine outline" = "扁平，带细描边"
 "Fully rounded pills and round icon buttons" = "全圆角胶囊和圆形图标按钮"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "卡片如何从面板中区分出来：色调、阴影浮起或描边"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "卡片如何从面板中区分出来；面板和弹出窗口仍遵循“阴影”和“面板描边”"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "卡片如何从面板中区分出来；面板和弹出窗口仍遵循“阴影”和“面板描边”"
 "How chips and choices between options look" = "标签和选项的外观"
 "How meters and progress bars are drawn" = "仪表和进度条的绘制方式"
 "How switches, check boxes and radio buttons look and move" = "开关、复选框和单选按钮的外观与动效"
@@ -12633,3 +12633,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings 找不到任何架构，因此稍后会恢复 {key}"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "两块显卡上都有名为 {name} 的显示器；请在 Studio → 显示器 中分别设置"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · 已是最新"

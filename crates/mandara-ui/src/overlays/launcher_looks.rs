@@ -497,6 +497,12 @@ fn hints(grid: bool, chips: bool, beacon: bool, file: bool, palette: &MandaraPal
     row.children(hint_list(grid, chips, beacon, file).into_iter().map(|(keys, what)| hint(keys, what, palette))).into_any_element()
 }
 
+/// The corners of Beacon's bar and buttons, `h` tall: a full pill, less
+/// round with a corner roundness under 1 (square at 0).
+fn pill_radius(h: f32, roundness: f32) -> f32 {
+    h / 2.0 * roundness.clamp(0.0, 1.0)
+}
+
 /// A glass surface: the panels' fill (its opacity setting), an even
 /// hairline edge, the specular rim and the panels' elevation.
 fn glass(cfg: &mandara_config::ShellConfig, palette: &MandaraPalette, progress: f32, radius: f32) -> gpui::Div {
@@ -867,7 +873,7 @@ impl LauncherView {
                 .child(t(m.label()))
         });
         let field = self.query_field(BAR_TEXT, placeholder, &palette, self.focus.is_focused(window));
-        let bar_el = glass(&cfg, &palette, progress, bar.h / 2.0)
+        let bar_el = glass(&cfg, &palette, progress, pill_radius(bar.h, crate::style::radius_scale()))
             .id("beacon-bar")
             .absolute()
             .left(px(bar.x))
@@ -906,7 +912,7 @@ impl LauncherView {
             let r = grow(Rect::new(x, rest.y, rest.w, rest.h));
             let on = self.mode == Some(m);
             let (fill_fg, label) = (if on { accent.best_on(Color::hex("#ffffff"), Color::hex("#101010")) } else { palette.on_surface }, m.label());
-            let el = glass(&cfg, &palette, progress, r.h / 2.0)
+            let el = glass(&cfg, &palette, progress, pill_radius(r.h, crate::style::radius_scale()))
                 .id(SharedString::from(format!("beacon-mode-{}", label.to_lowercase())))
                 .role(gpui::Role::Button)
                 .aria_label(t(label))
@@ -1175,6 +1181,14 @@ mod tests {
         assert_eq!(cycle(None, &all, true), all.last().copied());
         assert!(GridFilter::Pinned.keeps(&Item::App(apps[1].clone()), &["gimp".to_string()]));
         assert!(!GridFilter::Group(tk("Graphics")).keeps(&Item::App(apps[0].clone()), &[]));
+    }
+
+    #[test]
+    fn beacon_is_a_pill_until_corners_are_made_less_round() {
+        assert_eq!(pill_radius(56.0, 1.0), 28.0);
+        assert_eq!(pill_radius(56.0, 2.0), 28.0, "never past a half circle");
+        assert_eq!(pill_radius(56.0, 0.5), 14.0);
+        assert_eq!(pill_radius(56.0, 0.0), 0.0);
     }
 
     #[test]

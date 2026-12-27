@@ -236,7 +236,6 @@ A glowing gradient switch and each place's own check boxes
 A good head and a good heart are always a formidable combination.
 A grain of poetry suffices to season a century.
 A green retro terminal with a scanline glow
-A hairline around floating panels
 A hairline edge around each capsule
 A hairline, or only the gap
 A hook still running after this is stopped (rules can set their own)
@@ -3675,7 +3674,7 @@ How apps, files and commands are found
 How big the hot spot in each corner is
 How blurred your wallpaper is behind the glass menu and glass side bars
 How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
-How cards stand off their panel; panels and popups keep Shadows and Panel edges
+How cards stand off their panel; panels and popups keep Shadows and Panel borders
 How chips and choices between options look
 How dark the bar's shadow is
 How far a history card travels before it is dismissed
@@ -4462,6 +4461,7 @@ Lift
 Light
 Light & dark
 Light / dark
+Light and dark, colors, style, ink and icons
 Light angle
 Light appearance
 Light cell height
@@ -6221,8 +6221,8 @@ Pairing…
 Pairs and connects devices through BlueZ
 Palette
 Panel animation
+Panel borders
 Panel capture failed: {error}
-Panel edges
 Panel frame
 Panel grain
 Panel height
@@ -7451,7 +7451,6 @@ Scanning…
 SceneFX blur
 Schedule
 Schedule & colour
-Schedule, tuning, style and icons
 Scheduled
 Scheduled: switch to dark at this time
 Scheduled: switch to light at this time
@@ -9000,6 +8999,7 @@ The next prayer and time remaining
 The number puzzle with notes, hints and undo, in the bar and on the desktop
 The old pond: a frog jumps in — the sound of the water.
 The oldest go first
+The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge
 The package manager asks for a restart
 The package manager is busy
 The package manager needs a decision from you (a conflict or broken dependency). Nothing was forced; read the log and finish it in a terminal.
@@ -9648,7 +9648,6 @@ Try part of a unit name or its description
 Trying again at {time}
 Trying again without the optional packages: {packages}
 Tue
-Tuning
 Turbulence
 Turn
 Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir; Music, Music player and Songs find Playhead)
@@ -11345,6 +11344,7 @@ your default
 {binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source, or first remove the installed one with `{command}`
 {binary} stopped in the middle of its answer
 {binary} took too long and was stopped
+{binary} · already up to date
 {binary} · local build beside {path}
 {binary} · {file} · SHA-256 verified
 {binary}: Mandara's Boot look engine, started by the shell.

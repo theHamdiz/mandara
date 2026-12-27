@@ -730,7 +730,9 @@ pub struct StyleConfig {
     pub radius_scale: f32,
     /// Soft shadows under panels, toasts and popups.
     pub shadows: bool,
-    /// Hairline borders around panels and popups.
+    /// The border around panels and popups: their hairline, and the margin
+    /// floating panels keep round their content
+    /// ([`crate::surfaces::PanelsConfig::padding_for`]).
     pub borders: bool,
     /// Dims the desktop behind open panels / the launcher, 0–1.
     pub backdrop_dim: f32,

@@ -1393,8 +1393,21 @@ impl StudioView {
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.rows_as(settings, false, cfg, p, cx)
+    }
+
+    /// [`Self::rows`], or with `one_card` every group's fold in a single
+    /// card, divided by hairlines (one section of a page that has others).
+    fn rows_as<'a>(
+        &mut self,
+        settings: impl IntoIterator<Item = &'a Setting>,
+        one_card: bool,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let groups = self.visible_groups(settings, cfg, cx);
-        let two = self.page.column_w >= TWO_COLUMNS_FROM_PX && groups.len() > 1;
+        let two = !one_card && self.page.column_w >= TWO_COLUMNS_FROM_PX && groups.len() > 1;
         // A fold's settings card: its column, less the fold body's padding.
         let card_w = (if two {
             (self.page.column_w - SPACE_12_PX) / 2.0
@@ -1408,7 +1421,7 @@ impl StudioView {
                 .min_w(px(0.0))
                 .row()
                 .flex_col()
-                .gap(px(SPACE_12_PX)),
+                .when(!one_card, |el| el.gap(px(SPACE_12_PX))),
             div()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1462,7 +1475,7 @@ impl StudioView {
                 closed: false,
             };
             let list: Vec<Setting> = list.into_iter().cloned().collect();
-            let fold = self.fold_at(key, head, p, cx, move |this, cx| {
+            let body = move |this: &mut Self, cx: &mut Context<Self>| {
                 let refs: Vec<&Setting> = list.iter().collect();
                 let snap = config(cx).read(cx).snapshot();
                 if rotates_bar(this.section, this.selected_bar.as_deref(), &snap.bars.order) {
@@ -1475,7 +1488,16 @@ impl StudioView {
                     this.group_card(&refs, card_w, &snap, p, cx)
                         .into_any_element()
                 }
-            });
+            };
+            let fold = if one_card {
+                self.fold_row(key, head, p, cx, body)
+                    .when(n > 0, |el| {
+                        el.border_t_1().border_color(grouped::hairline(p))
+                    })
+                    .into_any_element()
+            } else {
+                self.fold_at(key, head, p, cx, body)
+            };
             let side = if two { sides[n] } else { 0 };
             let [first, second] = cols;
             cols = if side == 0 {
@@ -1492,6 +1514,19 @@ impl StudioView {
                 .gap(px(SPACE_12_PX))
                 .child(first)
                 .child(second)
+                .into_any_element()
+        } else if one_card {
+            use mandara_ui::components::surfaces::{CardSurface as _, Fill};
+            div()
+                .clipped_card_surface(
+                    RADIUS_20_PX,
+                    Fill(p.surface_container, None),
+                    Vec::new(),
+                    p,
+                )
+                .w_full()
+                .row()
+                .child(first)
                 .into_any_element()
         } else {
             first.w_full().into_any_element()
@@ -3443,13 +3478,13 @@ fn group_order(section: Section) -> Option<&'static [&'static str]> {
             "Pinned & hidden apps",
         ],
         Section::Themes => &[
-            "Mode",
+            "Light & dark",
+            "Colors",
             "Style",
-            "Components",
-            "Tuning",
-            "Accessibility",
-            "Wallpaper colors",
+            "Ink",
             "Icons",
+            "Components",
+            "Wallpaper colors",
             "Cursor",
         ],
         Section::Templates => &["App themes"],

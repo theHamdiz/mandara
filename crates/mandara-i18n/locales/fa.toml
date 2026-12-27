@@ -152,7 +152,7 @@
 "A folding Completed group under each list" = "گروه تاشوی «انجام‌شده» زیر هر فهرست"
 "A full-width strip of bars mirrored round its middle" = "نواری تمام‌عرض از میله‌ها که حول وسطش قرینه شده است"
 "A gentle notification once an app has had this much of your day." = "اعلانی ملایم وقتی یک برنامه این مقدار از روز شما را گرفته باشد."
-"A hairline around floating panels" = "خطی باریک دور پنل‌های شناور"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "خط دور و حاشیهٔ پنل‌های شناور، کارت‌ها و پنجره‌های بازشو. خاموش: جلد آلبوم و پس‌زمینه تا لبهٔ پنل می‌رسند"
 "A hairline edge around each capsule" = "لبه‌ای باریک دور هر کپسول"
 "A hairline, or only the gap" = "یک خط باریک، یا فقط فاصله"
 "A hook still running after this is stopped (rules can set their own)" = "قلابی که پس از این مدت هنوز در حال اجرا باشد متوقف می‌شود (قاعده‌ها می‌توانند مقدار خود را تعیین کنند)"
@@ -3789,7 +3789,7 @@
 "Pairs and connects devices through BlueZ" = "دستگاه‌ها را از طریق BlueZ جفت و متصل می‌کند"
 "Palette" = "پالت رنگ"
 "Panel animation" = "پویانمایی پنل"
-"Panel edges" = "لبه‌های پنل"
+"Panel borders" = "لبه‌های پنل"
 "Panel radius" = "شعاع گوشهٔ پنل"
 "Panels & plugins" = "پنل‌ها و افزونه‌ها"
 "Panels wider or narrower than their natural width" = "پنل‌ها پهن‌تر یا باریک‌تر از عرض طبیعی‌شان"
@@ -4517,7 +4517,7 @@
 "SceneFX blur" = "محوشدگی SceneFX"
 "Schedule" = "زمان‌بندی"
 "Schedule & colour" = "زمان‌بندی و رنگ"
-"Schedule, tuning, style and icons" = "زمان‌بندی، تنظیم دقیق، سبک و نمادها"
+"Light and dark, colors, style, ink and icons" = "روشن و تیره، رنگ‌ها، سبک، مرکب و نمادها"
 "Scheduled" = "زمان‌بندی‌شده"
 "Scheduled: switch to dark at this time" = "زمان‌بندی‌شده: در این ساعت به تیره تغییر کند"
 "Scheduled: switch to light at this time" = "زمان‌بندی‌شده: در این ساعت به روشن تغییر کند"
@@ -9069,7 +9069,7 @@
 "Flat, with a fine outline" = "تخت، با خط دوری باریک"
 "Fully rounded pills and round icon buttons" = "قرص‌های کاملاً گرد و دکمه‌های گرد نماد"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "اینکه کارت‌ها چگونه از پنل خود جدا می‌شوند: تونال، برآمده روی سایه یا با خط دور"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "اینکه کارت‌ها چگونه از پنل خود جدا می‌شوند؛ پنل‌ها و پنجره‌های بازشو «سایه‌ها» و «لبه‌های پنل» را نگه می‌دارند"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "اینکه کارت‌ها چگونه از پنل خود جدا می‌شوند؛ پنل‌ها و پنجره‌های بازشو «سایه‌ها» و «لبه‌های پنل» را نگه می‌دارند"
 "How chips and choices between options look" = "ظاهر تراشه‌ها و انتخاب میان گزینه‌ها"
 "How meters and progress bars are drawn" = "نحوهٔ رسم سنجه‌ها و نوارهای پیشرفت"
 "How switches, check boxes and radio buttons look and move" = "ظاهر و حرکت کلیدها، کادرهای انتخاب و دکمه‌های رادیویی"
@@ -12398,3 +12398,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings هیچ طرح‌واره‌ای پیدا نمی‌کند، بنابراین {key} بعداً بازگردانده می‌شود"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "دو کارت گرافیک نمایشگری با نام {name} دارند؛ هرکدام را در استودیو ← نمایشگرها تنظیم کنید"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · از قبل به‌روز است"

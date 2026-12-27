@@ -22,9 +22,32 @@ Mandara asks GitHub far less often.
   lists skwir and Playhead, and lets you open, install, update or remove them.
   Newer versions are looked up only when you press **Check for updates**, and
   skwir now shows its own icon everywhere Studio mentions it.
+Lighter updates that ask for your password only when they must, a tidier
+Fine-tune section, and a website film you can move through.
+
+### New
+
+- **Take the border off panels.** Studio → Themes → Fine-tune → Style →
+  **Panel borders** now removes the outline and the margin inside it, so
+  album art and backgrounds reach the panel's edge.
+- **The profiles item on the bar opens a menu.** Pick a saved profile from a
+  list instead of switching to the next one with every click; the item shows
+  the name of the one you picked.
 
 ### Improved
 
+- **Updates download less.** The AI agent, the wallpaper generator and the
+  boot theme helper now arrive as small patches, and one that didn't change
+  isn't downloaded at all. Full downloads are about a quarter smaller.
+- **Updates ask for your password only when the login screen changed.** With
+  Mandara Login, every version used to ask, even when nothing about the login
+  screen was new. You are asked one last time by this version, which is the
+  first that can tell.
+- **Fine-tune is easier to find your way in.** Studio → Themes shows one list
+  in a clear order: light and dark, colors, style, ink and icons. The times
+  for light and dark appear only when you switch on a schedule.
+- **Beacon can be smaller and squarer.** Its bar goes down to 240 px, and
+  Corner roundness below 1 now applies to the bar and its buttons too.
 - **The website reads better on wide screens.** The links at the top of
   [mandara.sh](https://mandara.sh) now stand right after the name, in line with
   the page, and the bar scrolls away instead of staying over what you read.
@@ -50,6 +73,11 @@ Mandara asks GitHub far less often.
 - **An interrupted app update never costs you the app.** If your computer
   went off at the exact moment an update of skwir was swapped in, the copy you
   had could be lost. It now comes back the next time Mandara looks after it.
+
+### Under the hood
+
+- The libraries Mandara is built on are up to date, and the AI agent carries
+  one text tokenizer instead of two.
 
 ## 0.66.5 — 2026-12-27
 

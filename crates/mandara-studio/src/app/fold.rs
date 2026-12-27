@@ -71,6 +71,14 @@ impl StudioView {
     /// Clear `fold_keys` once per render, then call in display order: registration
     /// decides the first-open default and the expand/collapse toolbar targets.
     pub(super) fn fold_at(&mut self, key: String, head: FoldHead, p: &MandaraPalette, cx: &mut Context<Self>, body: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement) -> AnyElement {
+        let fold = self.fold_row(key, head, p, cx, body);
+        // Shaped and lifted in the card designs of Themes → Components.
+        div().clipped_card_surface(RADIUS_20_PX, Fill(p.surface_container, None), Vec::new(), p).child(fold).into_any_element()
+    }
+
+    /// [`Self::fold_at`] without a card of its own: one row of a card that
+    /// holds several.
+    pub(super) fn fold_row(&mut self, key: String, head: FoldHead, p: &MandaraPalette, cx: &mut Context<Self>, body: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement) -> gpui::Div {
         let first_group = !head.closed && !self.fold_keys.iter().any(|(_, open)| *open);
         self.fold_keys.push((key.clone(), first_group));
         let open = self.fold_open(&key);
@@ -129,14 +137,12 @@ impl StudioView {
                 cx.notify();
             }));
         let content = open.then(|| body(self, cx));
-        // Shaped and lifted in the card designs of Themes → Components.
         div()
-            .clipped_card_surface(RADIUS_20_PX, Fill(p.surface_container, None), Vec::new(), p)
+            .w_full()
             .row()
             .flex_col()
             .child(header)
             .children(content.map(|c| div().border_t_1().border_color(super::grouped::hairline(p)).p(px(SPACE_6_PX)).child(c)))
-            .into_any_element()
     }
 
     /// "Expand all · Collapse all" for the page just built (`None` with few

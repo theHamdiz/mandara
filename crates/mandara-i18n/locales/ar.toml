@@ -2487,7 +2487,7 @@
 "A drag continues briefly after lifting the finger" = "يستمر السحب لحظة بعد رفع الإصبع"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "مجلد في ‎/usr/share/sounds؛ اتركه فارغًا لاتباع إعداد GTK"
 "A gentle notification once an app has had this much of your day." = "إشعار لطيف حين يستهلك تطبيق هذا القدر من يومك."
-"A hairline around floating panels" = "خط رفيع حول اللوحات العائمة"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "الإطار والهامش حول اللوحات العائمة والبطاقات والنوافذ المنبثقة. عند الإيقاف: تصل أغلفة الألبومات والخلفيات إلى حافة اللوحة"
 "A hairline between pinned and other running apps" = "خط رفيع بين التطبيقات المثبّتة والتطبيقات الأخرى قيد التشغيل"
 "A hook still running after this is stopped (rules can set their own)" = "خطّاف لا يزال يعمل بعد هذه المدة يُوقَف (يمكن للقواعد تحديد مدتها الخاصة)"
 "A label: size, bold and tone style it" = "تسمية: الحجم والخط العريض والدرجة تحدد نمطها"
@@ -3389,7 +3389,7 @@
 "Paired devices, their battery and trust." = "الأجهزة المقترنة وبطارياتها وحالة الثقة."
 "Pairing dialog" = "نافذة الاقتران"
 "Pairing…" = "جارٍ الاقتران…"
-"Panel edges" = "حواف اللوحات"
+"Panel borders" = "حواف اللوحات"
 "Password (8+ characters; empty keeps or makes one)" = "كلمة المرور (8 أحرف أو أكثر؛ اتركها فارغة لإبقائها أو إنشاء واحدة)"
 "Password (OpenVPN, optional)" = "كلمة المرور (OpenVPN، اختيارية)"
 "Password (empty for open networks)" = "كلمة المرور (فارغة للشبكات المفتوحة)"
@@ -5810,7 +5810,7 @@
 "Music, screenshots, color and ambient sound" = "الموسيقى ولقطات الشاشة والألوان والأصوات المحيطة"
 "Other apps" = "تطبيقات أخرى"
 "Saves the wallpapers you pick in Mandara's data folder" = "يحفظ الخلفيات التي تختارها في مجلد بيانات Mandara"
-"Schedule, tuning, style and icons" = "الجدولة والضبط والنمط والأيقونات"
+"Light and dark, colors, style, ink and icons" = "الفاتح والداكن والألوان والنمط والحبر والأيقونات"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "ابحث عن خلفيات من wallhaven.cc ونزّلها مباشرةً من منتقي الخلفيات"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "يبحث في wallhaven.cc وينزّل الخلفيات التي تختارها"
 "Sets the cursor in Mandara's compositor drop-in and live" = "يضبط المؤشر في ملف Mandara الإضافي للمدير المركّب ومباشرةً"
@@ -9359,7 +9359,7 @@
 "Flat, with a fine outline" = "مسطّح بإطار رفيع"
 "Fully rounded pills and round icon buttons" = "كبسولات مستديرة بالكامل وأزرار أيقونات دائرية"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "كيف تبرز البطاقات عن لوحتها: بدرجة لونية، أو مرتفعة على ظل، أو بإطار"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "كيف تبرز البطاقات عن لوحتها؛ وتحتفظ اللوحات والنوافذ المنبثقة بإعدادَي «الظلال» و«حواف اللوحات»"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "كيف تبرز البطاقات عن لوحتها؛ وتحتفظ اللوحات والنوافذ المنبثقة بإعدادَي «الظلال» و«حواف اللوحات»"
 "How chips and choices between options look" = "شكل الرقائق والاختيار بين الخيارات"
 "How meters and progress bars are drawn" = "طريقة رسم المقاييس وأشرطة التقدّم"
 "How switches, check boxes and radio buttons look and move" = "شكل المفاتيح ومربعات الاختيار وأزرار الاختيار وحركتها"
@@ -12718,3 +12718,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "لا يجد gsettings أي مخططات، لذا ستُستعاد قيمة {key} لاحقًا"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "بطاقتا رسوميات لديهما شاشة باسم {name}؛ اضبط كلًّا منهما من الستوديو ← الشاشات"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · محدّث بالفعل"

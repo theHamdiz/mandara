@@ -2468,7 +2468,7 @@
 "A drag continues briefly after lifting the finger" = "Перетаскивание ненадолго продолжается после того, как палец отпущен"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "Папка в /usr/share/sounds; если пусто — как в настройках GTK"
 "A gentle notification once an app has had this much of your day." = "Мягкое уведомление, когда приложение заняло столько времени вашего дня."
-"A hairline around floating panels" = "Тонкая линия вокруг плавающих панелей"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "Контур и поля вокруг плавающих панелей, карточек и всплывающих окон. Выкл.: обложки и фоны доходят до края панели"
 "A hairline between pinned and other running apps" = "Тонкая линия между закреплёнными и другими запущенными приложениями"
 "A hook still running after this is stopped (rules can set their own)" = "Хук, всё ещё работающий по истечении этого времени, останавливается (правила могут задать своё)"
 "A label: size, bold and tone style it" = "Надпись: размер, жирность и тон задают её стиль"
@@ -3375,7 +3375,7 @@
 "Paired devices, their battery and trust." = "Сопряжённые устройства, их батарея и доверие."
 "Pairing dialog" = "Диалог сопряжения"
 "Pairing…" = "Сопряжение…"
-"Panel edges" = "Края панелей"
+"Panel borders" = "Края панелей"
 "Password (8+ characters; empty keeps or makes one)" = "Пароль (от 8 символов; если пусто — сохраняется или создаётся)"
 "Password (OpenVPN, optional)" = "Пароль (OpenVPN, необязательно)"
 "Password (empty for open networks)" = "Пароль (пусто для открытых сетей)"
@@ -5786,7 +5786,7 @@
 "Music, screenshots, color and ambient sound" = "Музыка, снимки экрана, цвет и фоновые звуки"
 "Other apps" = "Другие приложения"
 "Saves the wallpapers you pick in Mandara's data folder" = "Сохраняет выбранные обои в папке данных Mandara"
-"Schedule, tuning, style and icons" = "Расписание, настройка, стиль и значки"
+"Light and dark, colors, style, ink and icons" = "Светлая и тёмная тема, цвета, стиль, чернила и значки"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "Ищите и скачивайте обои с wallhaven.cc прямо в выборе обоев"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "Ищет на wallhaven.cc и скачивает выбранные обои"
 "Sets the cursor in Mandara's compositor drop-in and live" = "Задаёт курсор в дополнительном файле композитора Mandara и сразу на экране"
@@ -9329,7 +9329,7 @@
 "Flat, with a fine outline" = "Плоские, с тонким контуром"
 "Fully rounded pills and round icon buttons" = "Полностью скруглённые капсулы и круглые кнопки-значки"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "Как карточки выделяются на панели: тоном, тенью снизу или контуром"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "Как карточки выделяются на панели; у панелей и всплывающих окон остаются «Тени» и «Края панелей»"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "Как карточки выделяются на панели; у панелей и всплывающих окон остаются «Тени» и «Края панелей»"
 "How chips and choices between options look" = "Как выглядят чипы и выбор между вариантами"
 "How meters and progress bars are drawn" = "Как рисуются шкалы и индикаторы выполнения"
 "How switches, check boxes and radio buttons look and move" = "Как выглядят и двигаются переключатели, флажки и радиокнопки"
@@ -12668,3 +12668,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings не находит схем, поэтому {key} будет восстановлен позже"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "У двух видеокарт есть монитор с именем {name}; настройте каждый в Studio → Дисплеи"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · уже обновлено"

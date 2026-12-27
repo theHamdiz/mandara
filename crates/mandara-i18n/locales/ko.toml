@@ -152,7 +152,7 @@
 "A folding Completed group under each list" = "각 목록 아래에 접을 수 있는 완료됨 그룹"
 "A full-width strip of bars mirrored round its middle" = "가운데를 기준으로 대칭되는 전체 너비 막대 띠"
 "A gentle notification once an app has had this much of your day." = "앱 사용 시간이 하루에 이만큼 되면 부드럽게 알려 줍니다."
-"A hairline around floating panels" = "떠 있는 패널 둘레의 가는 선"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "떠 있는 패널, 카드, 팝업 둘레의 테두리와 여백입니다. 끄면 앨범 아트와 배경이 패널 가장자리까지 채워집니다"
 "A hairline edge around each capsule" = "각 캡슐 둘레의 가는 테두리"
 "A hairline, or only the gap" = "가는 선 또는 간격만"
 "A hook still running after this is stopped (rules can set their own)" = "이 시간이 지나도 실행 중인 훅은 중지됩니다 (규칙마다 따로 지정 가능)"
@@ -3789,7 +3789,7 @@
 "Pairs and connects devices through BlueZ" = "BlueZ를 통해 장치를 페어링하고 연결합니다"
 "Palette" = "팔레트"
 "Panel animation" = "패널 애니메이션"
-"Panel edges" = "패널 가장자리"
+"Panel borders" = "패널 가장자리"
 "Panel radius" = "패널 모서리 반경"
 "Panels & plugins" = "패널 및 플러그인"
 "Panels wider or narrower than their natural width" = "패널을 기본 너비보다 넓거나 좁게"
@@ -4517,7 +4517,7 @@
 "SceneFX blur" = "SceneFX 흐림"
 "Schedule" = "일정"
 "Schedule & colour" = "일정 및 색상"
-"Schedule, tuning, style and icons" = "일정, 조정, 스타일, 아이콘"
+"Light and dark, colors, style, ink and icons" = "라이트와 다크, 색상, 스타일, 잉크, 아이콘"
 "Scheduled" = "예약됨"
 "Scheduled: switch to dark at this time" = "예약: 이 시각에 다크 모드로 전환"
 "Scheduled: switch to light at this time" = "예약: 이 시각에 라이트 모드로 전환"
@@ -9068,7 +9068,7 @@
 "Flat, with a fine outline" = "얇은 외곽선이 있는 평면"
 "Fully rounded pills and round icon buttons" = "완전히 둥근 알약과 둥근 아이콘 버튼"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "카드가 패널과 구분되는 방식: 톤, 그림자 위로 띄우기 또는 외곽선"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "카드가 패널과 구분되는 방식입니다. 패널과 팝업은 '그림자'와 '패널 가장자리' 설정을 따릅니다"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "카드가 패널과 구분되는 방식입니다. 패널과 팝업은 '그림자'와 '패널 가장자리' 설정을 따릅니다"
 "How chips and choices between options look" = "칩과 옵션 선택지의 모양"
 "How meters and progress bars are drawn" = "미터와 진행률 막대를 그리는 방식"
 "How switches, check boxes and radio buttons look and move" = "스위치, 체크박스, 라디오 버튼의 모양과 움직임"
@@ -12397,3 +12397,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings가 스키마를 찾지 못해 {key}은(는) 나중에 복원됩니다"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "그래픽 카드 두 개에 이름이 {name}인 모니터가 있습니다. Studio → 디스플레이에서 각각 설정하세요"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · 이미 최신 상태"

@@ -2454,7 +2454,7 @@
 "A drag continues briefly after lifting the finger" = "Cú kéo còn trôi một chút sau khi nhấc ngón"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "Một thư mục trong /usr/share/sounds; để trống thì theo cài đặt GTK"
 "A gentle notification once an app has had this much of your day." = "Một thông báo nhẹ khi một ứng dụng đã chiếm ngần này trong ngày của bạn."
-"A hairline around floating panels" = "Một nét mảnh quanh bảng nổi"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "Đường viền và khoảng lề quanh bảng nổi, thẻ và cửa sổ nổi. Tắt: ảnh bìa album và hình nền tràn đến mép bảng"
 "A hairline between pinned and other running apps" = "Một nét mảnh giữa ứng dụng đã ghim và ứng dụng đang chạy khác"
 "A hook still running after this is stopped (rules can set their own)" = "Một hook vẫn chạy sau khi mục này dừng (quy tắc có thể tự đặt)"
 "A label: size, bold and tone style it" = "Một nhãn: cỡ, đậm và giọng sẽ định kiểu"
@@ -3362,7 +3362,7 @@
 "Paired devices, their battery and trust." = "Thiết bị đã ghép, kèm pin và mức tin cậy."
 "Pairing dialog" = "Hộp thoại ghép đôi"
 "Pairing…" = "Đang ghép…"
-"Panel edges" = "Mép của bảng"
+"Panel borders" = "Mép của bảng"
 "Password (8+ characters; empty keeps or makes one)" = "Mật khẩu (từ 8 ký tự; để trống thì giữ cái cũ hoặc tự tạo)"
 "Password (OpenVPN, optional)" = "Mật khẩu (OpenVPN, không bắt buộc)"
 "Password (empty for open networks)" = "Mật khẩu (để trống nếu mạng không khóa)"
@@ -5718,7 +5718,7 @@
 "Music, screenshots, color and ambient sound" = "Nhạc, ảnh chụp màn hình, màu và tiếng nền"
 "Other apps" = "Ứng dụng khác"
 "Saves the wallpapers you pick in Mandara's data folder" = "Lưu hình nền bạn chọn vào thư mục dữ liệu của Mandara"
-"Schedule, tuning, style and icons" = "Lịch, chỉnh, kiểu và biểu tượng"
+"Light and dark, colors, style, ink and icons" = "Sáng và tối, màu sắc, kiểu, mực và biểu tượng"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "Tìm và tải hình nền từ wallhaven.cc ngay trong bộ chọn hình nền"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "Tìm trên wallhaven.cc và tải hình nền bạn chọn"
 "Sets the cursor in Mandara's compositor drop-in and live" = "Đặt con trỏ trong drop-in của trình tổ hợp và ngay lập tức"
@@ -8970,7 +8970,7 @@
 "Flat, with a fine outline" = "Phẳng, với nét viền mảnh"
 "Fully rounded pills and round icon buttons" = "Viên thuốc bo tròn hoàn toàn và nút biểu tượng tròn"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "Cách thẻ nổi lên khỏi bảng: theo tông màu, nâng trên bóng hoặc có nét viền"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "Cách thẻ nổi lên khỏi bảng; bảng và cửa sổ nổi vẫn theo “Bóng” và “Mép của bảng”"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "Cách thẻ nổi lên khỏi bảng; bảng và cửa sổ nổi vẫn theo “Bóng” và “Mép của bảng”"
 "How chips and choices between options look" = "Giao diện của chip và các lựa chọn giữa tùy chọn"
 "How meters and progress bars are drawn" = "Cách vẽ đồng hồ đo và thanh tiến độ"
 "How switches, check boxes and radio buttons look and move" = "Giao diện và chuyển động của công tắc, ô đánh dấu và nút chọn một"
@@ -12296,3 +12296,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings không tìm thấy lược đồ nào, nên {key} sẽ được khôi phục sau"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Hai card đồ họa đều có màn hình tên {name}; hãy chỉnh từng cái trong Studio → Màn hình"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · đã là bản mới nhất"

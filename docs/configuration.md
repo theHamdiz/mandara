@@ -1738,7 +1738,7 @@ grid_icon_size = 48.0        # px (32–96)
 grid_categories = true       # All / Pinned / category chips above the grid (Tab switches)
 group_results = false        # a Top hit, then headings: Applications, Actions & settings, Files…
 hints = false                # keyboard hints under the results
-beacon_width = 680.0         # the Beacon bar, px (480–960); its mode buttons sit beside it
+beacon_width = 680.0         # the Beacon bar, px (240–960); its mode buttons sit beside it
 beacon_top = 0.24            # the Beacon bar's top, a share of the screen height (0.08–0.45)
 type_in_overview = false     # typing in Niri's or Umbriel's overview opens the launcher with it
 ```

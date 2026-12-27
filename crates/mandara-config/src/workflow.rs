@@ -33,7 +33,7 @@ pub mod defaults {
     pub const LAUNCHER_GRID_ICON_RANGE_PX: (f32, f32) = (32.0, 96.0);
     /// The Beacon style's search bar width and its bounds, logical px.
     pub const LAUNCHER_BEACON_WIDTH_PX: f32 = 680.0;
-    pub const LAUNCHER_BEACON_WIDTH_RANGE_PX: (f32, f32) = (480.0, 960.0);
+    pub const LAUNCHER_BEACON_WIDTH_RANGE_PX: (f32, f32) = (240.0, 960.0);
     /// Where the Beacon bar's top sits, a share of the screen height, and
     /// its bounds.
     pub const LAUNCHER_BEACON_TOP: f32 = 0.24;

@@ -466,8 +466,9 @@ pub struct PanelsConfig {
     pub width_scale: f32,
     /// Tallest panel, as a share of the screen height the bar leaves.
     pub max_height: f32,
-    /// Inner padding around the content (`None`: 0 for the edge frame, a
-    /// little breathing room for floating styles).
+    /// Inner padding around the content (`None`: 0 for the edge frame and
+    /// without panel borders (`style.borders`), a little breathing room for
+    /// floating styles).
     pub padding: Option<f32>,
     /// Gap between a floating bar and its panels.
     pub gap: f32,
@@ -612,9 +613,12 @@ impl Default for PanelsConfig {
 }
 
 impl PanelsConfig {
-    /// Inner padding for a bar style (`attached`: the edge frame).
-    pub fn padding_for(&self, attached: bool) -> f32 {
-        let default = if attached {
+    /// Inner padding for a bar style (`attached`: the edge frame), with or
+    /// without `borders` ([`crate::StyleConfig::borders`]): the margin of a
+    /// floating panel shows as a frame round a card that fills it, so
+    /// panels without borders have none unless you set one.
+    pub fn padding_for(&self, attached: bool, borders: bool) -> f32 {
+        let default = if attached || !borders {
             0.0
         } else {
             defaults::PANEL_PADDING_PX
@@ -755,13 +759,15 @@ mod tests {
     fn panel_padding_follows_the_bar_style_until_set() {
         let mut p = PanelsConfig::default();
         assert_eq!(
-            p.padding_for(true),
+            p.padding_for(true, true),
             0.0,
             "edge-frame panels hang flush from the bar"
         );
-        assert_eq!(p.padding_for(false), defaults::PANEL_PADDING_PX);
+        assert_eq!(p.padding_for(false, true), defaults::PANEL_PADDING_PX);
+        assert_eq!(p.padding_for(false, false), 0.0, "no border, no margin that looks like one");
         p.padding = Some(99.0);
-        assert_eq!(p.padding_for(true), ranges::PANEL_PADDING.max);
+        assert_eq!(p.padding_for(true, true), ranges::PANEL_PADDING.max);
+        assert_eq!(p.padding_for(false, false), ranges::PANEL_PADDING.max, "a margin you set stays");
     }
 
     #[test]

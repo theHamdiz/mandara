@@ -149,7 +149,7 @@ pub struct FloatingView {
 
 fn chrome(cfg: &ShellConfig) -> Chrome {
     Chrome {
-        pad: cfg.panels.padding_for(false),
+        pad: cfg.panels.padding_for(false, cfg.style.borders),
         strip: STRIP_PX,
         margin: EDGE_MARGIN_PX,
     }

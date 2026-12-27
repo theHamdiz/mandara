@@ -2454,7 +2454,7 @@
 "A drag continues briefly after lifting the finger" = "Il trascinamento prosegue brevemente dopo aver sollevato il dito"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "Una cartella in /usr/share/sounds; se vuota segue l'impostazione GTK"
 "A gentle notification once an app has had this much of your day." = "Una notifica discreta quando un'app ha occupato questa parte della tua giornata."
-"A hairline around floating panels" = "Una linea sottile attorno ai pannelli fluttuanti"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "Il contorno e il margine attorno a pannelli fluttuanti, schede e popup. Disattivato: copertine e sfondi arrivano al bordo del pannello"
 "A hairline between pinned and other running apps" = "Una linea sottile tra le app fissate e le altre in esecuzione"
 "A hook still running after this is stopped (rules can set their own)" = "Un hook ancora in esecuzione dopo l'arresto (le regole possono definire il proprio)"
 "A label: size, bold and tone style it" = "Un'etichetta: dimensione, grassetto e tono ne definiscono lo stile"
@@ -3362,7 +3362,7 @@
 "Paired devices, their battery and trust." = "Dispositivi associati, la loro batteria e l'attendibilità."
 "Pairing dialog" = "Finestra di associazione"
 "Pairing…" = "Associazione in corso…"
-"Panel edges" = "Bordi del pannello"
+"Panel borders" = "Bordi del pannello"
 "Password (8+ characters; empty keeps or makes one)" = "Password (8+ caratteri; se vuoto ne mantiene o ne crea una)"
 "Password (OpenVPN, optional)" = "Password (OpenVPN, facoltativa)"
 "Password (empty for open networks)" = "Password (vuota per le reti aperte)"
@@ -5718,7 +5718,7 @@
 "Music, screenshots, color and ambient sound" = "Musica, screenshot, colore e suono ambientale"
 "Other apps" = "Altre app"
 "Saves the wallpapers you pick in Mandara's data folder" = "Salva gli sfondi che scegli nella cartella dei dati di Mandara"
-"Schedule, tuning, style and icons" = "Pianificazione, regolazione, stile e icone"
+"Light and dark, colors, style, ink and icons" = "Chiaro e scuro, colori, stile, inchiostro e icone"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "Cerca e scarica sfondi da wallhaven.cc direttamente nel selettore degli sfondi"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "Cerca su wallhaven.cc e scarica gli sfondi che scegli"
 "Sets the cursor in Mandara's compositor drop-in and live" = "Imposta il cursore nel file drop-in del compositor di Mandara e in tempo reale"
@@ -8969,7 +8969,7 @@
 "Flat, with a fine outline" = "Piatto, con un contorno sottile"
 "Fully rounded pills and round icon buttons" = "Pillole completamente arrotondate e pulsanti icona rotondi"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "Come le schede si staccano dal pannello: tonali, sollevate da un'ombra o con contorno"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "Come le schede si staccano dal pannello; pannelli e popup mantengono Ombre e Bordi dei pannelli"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "Come le schede si staccano dal pannello; pannelli e popup mantengono Ombre e Bordi dei pannelli"
 "How chips and choices between options look" = "Aspetto dei chip e delle scelte tra opzioni"
 "How meters and progress bars are drawn" = "Come vengono disegnati indicatori e barre di avanzamento"
 "How switches, check boxes and radio buttons look and move" = "Aspetto e movimento di interruttori, caselle di spunta e pulsanti di opzione"
@@ -12297,3 +12297,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings non trova schemi, quindi {key} verrà ripristinato più tardi"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Due schede grafiche hanno un monitor chiamato {name}; regola ciascuno in Studio → Schermi"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · già aggiornato"

@@ -2462,7 +2462,7 @@
 "A drag continues briefly after lifting the finger" = "Parmak kaldırıldıktan sonra sürükleme kısa bir süre devam eder"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "/usr/share/sounds içinde bir klasör; boş bırakılırsa GTK ayarınızı izler"
 "A gentle notification once an app has had this much of your day." = "Bir uygulama gününüzün bu kadarını aldığında nazik bir bildirim."
-"A hairline around floating panels" = "Yüzen panellerin çevresinde ince bir çizgi"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "Yüzen panellerin, kartların ve açılır pencerelerin çevresindeki çizgi ve boşluk. Kapalı: albüm kapakları ve arka planlar panelin kenarına kadar uzanır"
 "A hairline between pinned and other running apps" = "Sabitlenmiş ve diğer çalışan uygulamalar arasında ince bir çizgi"
 "A hook still running after this is stopped (rules can set their own)" = "Bu süreden sonra hâlâ çalışan bir kanca durdurulur (kurallar kendi süresini belirleyebilir)"
 "A label: size, bold and tone style it" = "Bir etiket: boyut, kalınlık ve ton onu biçimlendirir"
@@ -3370,7 +3370,7 @@
 "Paired devices, their battery and trust." = "Eşleştirilmiş cihazlar, pilleri ve güven durumları."
 "Pairing dialog" = "Eşleştirme iletişim kutusu"
 "Pairing…" = "Eşleştiriliyor…"
-"Panel edges" = "Panel kenarları"
+"Panel borders" = "Panel kenarları"
 "Password (8+ characters; empty keeps or makes one)" = "Parola (8+ karakter; boş bırakılırsa mevcut korunur veya yeni oluşturulur)"
 "Password (OpenVPN, optional)" = "Parola (OpenVPN, isteğe bağlı)"
 "Password (empty for open networks)" = "Parola (açık ağlar için boş)"
@@ -5776,7 +5776,7 @@
 "Music, screenshots, color and ambient sound" = "Müzik, ekran görüntüleri, renk ve ortam sesleri"
 "Other apps" = "Diğer uygulamalar"
 "Saves the wallpapers you pick in Mandara's data folder" = "Seçtiğin duvar kâğıtlarını Mandara'nın veri klasörüne kaydeder"
-"Schedule, tuning, style and icons" = "Zamanlama, ince ayar, stil ve simgeler"
+"Light and dark, colors, style, ink and icons" = "Açık ve koyu, renkler, stil, mürekkep ve simgeler"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "wallhaven.cc duvar kâğıtlarını doğrudan duvar kâğıdı seçicide ara ve indir"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "wallhaven.cc'de arar ve seçtiğin duvar kâğıtlarını indirir"
 "Sets the cursor in Mandara's compositor drop-in and live" = "İmleci Mandara'nın bileşikleştirici ek dosyasında ve anında ayarlar"
@@ -9311,7 +9311,7 @@
 "Flat, with a fine outline" = "Düz, ince bir kenarlıkla"
 "Fully rounded pills and round icon buttons" = "Tamamen yuvarlak haplar ve yuvarlak simge düğmeleri"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "Kartların panelden nasıl ayrıldığı: tonlu, bir gölge üzerinde yükseltilmiş ya da kenarlıklı"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "Kartların panelden nasıl ayrıldığı; paneller ve açılır pencereler \"Gölgeler\" ve \"Panel kenarları\" ayarlarını korur"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "Kartların panelden nasıl ayrıldığı; paneller ve açılır pencereler \"Gölgeler\" ve \"Panel kenarları\" ayarlarını korur"
 "How chips and choices between options look" = "Çiplerin ve seçenekler arasındaki seçimlerin görünümü"
 "How meters and progress bars are drawn" = "Göstergelerin ve ilerleme çubuklarının çizimi"
 "How switches, check boxes and radio buttons look and move" = "Anahtarların, onay kutularının ve radyo düğmelerinin görünümü ve hareketi"
@@ -12637,3 +12637,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings hiç şema bulamıyor, bu yüzden {key} daha sonra geri yüklenecek"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "İki ekran kartında {name} adlı monitör var; her birini Studio → Ekranlar bölümünde ayarlayın"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · zaten güncel"

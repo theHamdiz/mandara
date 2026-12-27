@@ -152,7 +152,7 @@
 "A folding Completed group under each list" = "Grup Selesai yang dapat dilipat di bawah setiap daftar"
 "A full-width strip of bars mirrored round its middle" = "Deretan batang selebar layar yang dicerminkan di tengahnya"
 "A gentle notification once an app has had this much of your day." = "Notifikasi lembut setelah sebuah aplikasi memakai waktu sebanyak ini dari hari Anda."
-"A hairline around floating panels" = "Garis tipis di sekeliling panel mengambang"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "Garis tepi dan jarak di sekeliling panel mengambang, kartu, dan popup. Mati: sampul album dan latar belakang mencapai tepi panel"
 "A hairline edge around each capsule" = "Tepi garis tipis di sekeliling setiap kapsul"
 "A hairline, or only the gap" = "Garis tipis, atau hanya celahnya"
 "A hook still running after this is stopped (rules can set their own)" = "Hook yang masih berjalan setelah waktu ini akan dihentikan (aturan dapat menetapkan sendiri)"
@@ -3788,7 +3788,7 @@
 "Pairs and connects devices through BlueZ" = "Memasangkan dan menghubungkan perangkat melalui BlueZ"
 "Palette" = "Palet"
 "Panel animation" = "Animasi panel"
-"Panel edges" = "Tepi panel"
+"Panel borders" = "Tepi panel"
 "Panel radius" = "Radius panel"
 "Panels & plugins" = "Panel & plugin"
 "Panels wider or narrower than their natural width" = "Panel lebih lebar atau lebih sempit dari lebar alaminya"
@@ -4516,7 +4516,7 @@
 "SceneFX blur" = "Blur SceneFX"
 "Schedule" = "Jadwal"
 "Schedule & colour" = "Jadwal & warna"
-"Schedule, tuning, style and icons" = "Jadwal, penyetelan, gaya, dan ikon"
+"Light and dark, colors, style, ink and icons" = "Terang dan gelap, warna, gaya, tinta, dan ikon"
 "Scheduled" = "Terjadwal"
 "Scheduled: switch to dark at this time" = "Terjadwal: beralih ke gelap pada waktu ini"
 "Scheduled: switch to light at this time" = "Terjadwal: beralih ke terang pada waktu ini"
@@ -9068,7 +9068,7 @@
 "Flat, with a fine outline" = "Datar, dengan garis tepi tipis"
 "Fully rounded pills and round icon buttons" = "Pil yang sepenuhnya bulat dan tombol ikon bundar"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "Cara kartu menonjol dari panelnya: tonal, terangkat di atas bayangan, atau bergaris tepi"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "Cara kartu menonjol dari panelnya; panel dan popup tetap mengikuti \"Bayangan\" dan \"Tepi panel\""
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "Cara kartu menonjol dari panelnya; panel dan popup tetap mengikuti \"Bayangan\" dan \"Tepi panel\""
 "How chips and choices between options look" = "Tampilan chip dan pilihan di antara opsi"
 "How meters and progress bars are drawn" = "Cara meter dan progres bar digambar"
 "How switches, check boxes and radio buttons look and move" = "Tampilan dan gerak sakelar, kotak centang, dan tombol radio"
@@ -12398,3 +12398,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings tidak menemukan skema, jadi {key} akan dipulihkan nanti"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Dua kartu grafis punya monitor bernama {name}; atur masing-masing di Studio → Layar"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · sudah terbaru"

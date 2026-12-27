@@ -2464,7 +2464,7 @@
 "A drag continues briefly after lifting the finger" = "Un glissement se poursuit brièvement après avoir levé le doigt"
 "A folder in /usr/share/sounds; empty follows your GTK setting" = "Un dossier dans /usr/share/sounds ; vide suit votre réglage GTK"
 "A gentle notification once an app has had this much of your day." = "Une notification discrète quand une application a occupé autant de votre journée."
-"A hairline around floating panels" = "Un filet fin autour des panneaux flottants"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "Le contour et la marge autour des panneaux flottants, des cartes et des fenêtres contextuelles. Désactivé : les pochettes et les arrière-plans vont jusqu'au bord du panneau"
 "A hairline between pinned and other running apps" = "Un filet fin entre les applications épinglées et les autres applications ouvertes"
 "A hook still running after this is stopped (rules can set their own)" = "Un hook encore en cours après ce délai est arrêté (les règles peuvent définir le leur)"
 "A label: size, bold and tone style it" = "Un libellé : taille, gras et ton le mettent en forme"
@@ -3370,7 +3370,7 @@
 "Paired devices, their battery and trust." = "Appareils appairés, leur batterie et leur approbation."
 "Pairing dialog" = "Boîte de dialogue d'appairage"
 "Pairing…" = "Appairage…"
-"Panel edges" = "Bords des panneaux"
+"Panel borders" = "Bords des panneaux"
 "Password (8+ characters; empty keeps or makes one)" = "Mot de passe (8 caractères ou plus ; vide le conserve ou en crée un)"
 "Password (OpenVPN, optional)" = "Mot de passe (OpenVPN, facultatif)"
 "Password (empty for open networks)" = "Mot de passe (vide pour les réseaux ouverts)"
@@ -5777,7 +5777,7 @@
 "Music, screenshots, color and ambient sound" = "Musique, captures, couleurs et sons d’ambiance"
 "Other apps" = "Autres applications"
 "Saves the wallpapers you pick in Mandara's data folder" = "Enregistre les fonds d’écran choisis dans le dossier de données de Mandara"
-"Schedule, tuning, style and icons" = "Planification, réglages, style et icônes"
+"Light and dark, colors, style, ink and icons" = "Clair et sombre, couleurs, style, encre et icônes"
 "Search and download wallpapers from wallhaven.cc right in the wallpaper picker" = "Recherchez et téléchargez des fonds d’écran de wallhaven.cc directement dans le sélecteur"
 "Searches wallhaven.cc and downloads the wallpapers you pick" = "Interroge wallhaven.cc et télécharge les fonds d’écran choisis"
 "Sets the cursor in Mandara's compositor drop-in and live" = "Définit le curseur dans le fichier complémentaire du compositeur de Mandara, en direct"
@@ -9312,7 +9312,7 @@
 "Flat, with a fine outline" = "Plat, avec un contour fin"
 "Fully rounded pills and round icon buttons" = "Des pastilles entièrement arrondies et des boutons d'icône ronds"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "Comment les cartes se détachent de leur panneau : tonales, surélevées sur une ombre ou à contour"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "Comment les cartes se détachent de leur panneau ; les panneaux et fenêtres contextuelles gardent « Ombres » et « Bords des panneaux »"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "Comment les cartes se détachent de leur panneau ; les panneaux et fenêtres contextuelles gardent « Ombres » et « Bords des panneaux »"
 "How chips and choices between options look" = "L'aspect des puces et des choix entre options"
 "How meters and progress bars are drawn" = "Comment les jauges et les barres de progression sont dessinées"
 "How switches, check boxes and radio buttons look and move" = "L'aspect et le mouvement des interrupteurs, cases à cocher et boutons radio"
@@ -12638,3 +12638,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings ne trouve aucun schéma, {key} sera donc restauré plus tard"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Deux cartes graphiques ont un écran nommé {name} ; réglez chacun dans Studio → Écrans"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · déjà à jour"

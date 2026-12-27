@@ -152,7 +152,7 @@
 "A folding Completed group under each list" = "প্রতিটি তালিকার নিচে ভাঁজযোগ্য একটি সম্পন্ন গ্রুপ"
 "A full-width strip of bars mirrored round its middle" = "পূর্ণ-প্রস্থের বারের সারি, মাঝখান বরাবর মিরর করা"
 "A gentle notification once an app has had this much of your day." = "কোনো অ্যাপ আপনার দিনের এতটা সময় নিলে একটি মৃদু বিজ্ঞপ্তি।"
-"A hairline around floating panels" = "ভাসমান প্যানেলের চারপাশে একটি সরু রেখা"
+"The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge" = "ভাসমান প্যানেল, কার্ড ও পপআপের চারপাশের রেখা ও ফাঁক। বন্ধ থাকলে অ্যালবামের ছবি ও পটভূমি প্যানেলের প্রান্ত পর্যন্ত পৌঁছায়"
 "A hairline edge around each capsule" = "প্রতিটি ক্যাপসুলের চারপাশে সরু রেখার প্রান্ত"
 "A hairline, or only the gap" = "একটি সরু রেখা, বা শুধু ফাঁক"
 "A hook still running after this is stopped (rules can set their own)" = "এর পরেও চলতে থাকা হুক থামিয়ে দেওয়া হয় (নিয়মগুলো নিজস্ব সময় ঠিক করতে পারে)"
@@ -3789,7 +3789,7 @@
 "Pairs and connects devices through BlueZ" = "BlueZ-এর মাধ্যমে ডিভাইস পেয়ার ও সংযোগ করে"
 "Palette" = "প্যালেট"
 "Panel animation" = "প্যানেল অ্যানিমেশন"
-"Panel edges" = "প্যানেলের প্রান্ত"
+"Panel borders" = "প্যানেলের প্রান্ত"
 "Panel radius" = "প্যানেলের কোণের ব্যাসার্ধ"
 "Panels & plugins" = "প্যানেল ও প্লাগইন"
 "Panels wider or narrower than their natural width" = "প্যানেলগুলো তাদের স্বাভাবিক প্রস্থের চেয়ে চওড়া বা সরু"
@@ -4517,7 +4517,7 @@
 "SceneFX blur" = "SceneFX ব্লার"
 "Schedule" = "সময়সূচি"
 "Schedule & colour" = "সময়সূচি ও রং"
-"Schedule, tuning, style and icons" = "সময়সূচি, টিউনিং, স্টাইল ও আইকন"
+"Light and dark, colors, style, ink and icons" = "হালকা ও গাঢ়, রং, স্টাইল, কালি ও আইকন"
 "Scheduled" = "নির্ধারিত সময়ে"
 "Scheduled: switch to dark at this time" = "নির্ধারিত: এই সময়ে ডার্কে বদলান"
 "Scheduled: switch to light at this time" = "নির্ধারিত: এই সময়ে লাইটে বদলান"
@@ -9069,7 +9069,7 @@
 "Flat, with a fine outline" = "সমতল, সূক্ষ্ম আউটলাইনসহ"
 "Fully rounded pills and round icon buttons" = "পুরোপুরি গোল পিল ও গোল আইকন বোতাম"
 "How cards stand off their panel: tonal, raised on a shadow or outlined" = "কার্ড কীভাবে তার প্যানেল থেকে আলাদা হয়ে ফোটে: টোনাল, ছায়ার ওপর উঁচু বা আউটলাইন করা"
-"How cards stand off their panel; panels and popups keep Shadows and Panel edges" = "কার্ড কীভাবে তার প্যানেল থেকে আলাদা হয়ে ফোটে; প্যানেল ও পপআপ \"ছায়া\" ও \"প্যানেলের প্রান্ত\" মেনে চলে"
+"How cards stand off their panel; panels and popups keep Shadows and Panel borders" = "কার্ড কীভাবে তার প্যানেল থেকে আলাদা হয়ে ফোটে; প্যানেল ও পপআপ \"ছায়া\" ও \"প্যানেলের প্রান্ত\" মেনে চলে"
 "How chips and choices between options look" = "চিপ ও বিকল্পের মধ্যে পছন্দ দেখতে কেমন"
 "How meters and progress bars are drawn" = "মিটার ও অগ্রগতি বার কীভাবে আঁকা হয়"
 "How switches, check boxes and radio buttons look and move" = "সুইচ, চেকবক্স ও রেডিও বোতাম দেখতে কেমন ও কীভাবে নড়ে"
@@ -12399,3 +12399,6 @@
 # ── Monitors and fonts that wait ────────────────────────────────
 "gsettings finds no schemas, so {key} will be restored later" = "gsettings কোনো স্কিমা খুঁজে পাচ্ছে না, তাই {key} পরে ফিরিয়ে আনা হবে"
 "Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "দুটি গ্রাফিক্স কার্ডে {name} নামে মনিটর আছে; স্টুডিও → ডিসপ্লে থেকে প্রতিটি আলাদাভাবে ঠিক করুন"
+
+# ── Installer: a companion that is already right ────────────────
+"{binary} · already up to date" = "{binary} · আগে থেকেই হালনাগাদ"
