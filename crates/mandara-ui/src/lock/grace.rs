@@ -117,8 +117,13 @@ fn claim_stands(path: &Path, alive: impl Fn(u32) -> bool) -> bool {
 /// The running locker that claimed its grace and is unlocking, once its pid
 /// is written in the claim.
 pub fn claimant() -> Option<u32> {
-    let pid = std::fs::read_to_string(claimed(&permit())).ok()?.trim().parse().ok()?;
-    super::adopt::is_running_locker(pid).then_some(pid)
+    claim_pid().filter(|pid| super::adopt::is_running_locker(*pid))
+}
+
+/// The pid written in the claim, whether or not it still runs: for a pid
+/// already known to be a locker.
+pub fn claim_pid() -> Option<u32> {
+    std::fs::read_to_string(claimed(&permit())).ok()?.trim().parse().ok()
 }
 
 /// Writes this process's pid as the claim at `path`, whole: it is written
