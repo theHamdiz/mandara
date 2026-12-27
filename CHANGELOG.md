@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.66.4 — 2026-12-27
+
 The password field on the login screen holds still while you look at it, and
 can stay blank if you like.
 
