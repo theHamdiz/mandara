@@ -12279,3 +12279,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} tayari imesakinishwa kutoka {repository}. Iondoe kwanza ili kusakinisha ile ya {other}."
 "The shell couldn't re-read its settings. Try again." = "Ganda halikuweza kusoma upya mipangilio yake. Jaribu tena."
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings haipati skima zozote, kwa hiyo {key} itarejeshwa baadaye"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "Kadi mbili za michoro zina kichunguzi kiitwacho {name}; weka kila kimoja katika Studio → Vionyesho"

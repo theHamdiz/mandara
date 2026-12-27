@@ -27,7 +27,7 @@ const HIDE_SETTLE: Duration = Duration::from_millis(150);
 /// The frozen overlay fades out before the next frame is taken.
 const OVERLAY_SETTLE: Duration = super::RECORD_START_DELAY;
 /// Then, how often to look whether it is gone, and how many times at most
-/// (5 s; an overlay that never leaves doesn't hold the capture forever).
+/// (5 s; one still there after that is removed without its fade).
 const OVERLAY_GONE_EVERY: Duration = Duration::from_millis(20);
 const OVERLAY_GONE_CHECKS: u32 = 250;
 /// Countdown step.
@@ -319,13 +319,16 @@ fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipV
         // The overlay fades at the pace of the motion settings: slower ones
         // outlast `settle`, and its frozen picture must not be captured, nor
         // cover the windows to pick from.
-        if let Some(overlay) = overlay {
-            for _ in 0..OVERLAY_GONE_CHECKS {
-                if overlay.update(cx, |_, _, _| ()).is_err() {
-                    break;
-                }
+        if let Some(overlay) = overlay
+            && overlay.update(cx, |_, _, _| ()).is_ok()
+        {
+            let mut checks = 0..OVERLAY_GONE_CHECKS;
+            while checks.next().is_some() && overlay.update(cx, |_, _, _| ()).is_ok() {
                 cx.background_executor().timer(OVERLAY_GONE_EVERY).await;
             }
+            // Still fading (or not drawn at all): it goes now.
+            let _ = overlay.update(cx, |_, window, _| window.remove_window());
+            cx.background_executor().timer(HIDE_SETTLE).await;
         }
         if !cx.update(|cx| current(generation, Stage::Capturing, cx)) {
             return;

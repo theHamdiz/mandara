@@ -1601,7 +1601,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 }
                 Ok(GsettingsRead::NoSchemas) => {
                     keep.push(pending.remove(idx));
-                    errors.push(format!("gsettings finds no schemas, so {key} is kept to be restored later"));
+                    errors.push(mandara_i18n::tf("gsettings finds no schemas, so {key} will be restored later", &[("key", &key)]));
                     continue;
                 }
                 Err(err) => {

@@ -31,7 +31,8 @@ monitor brightness on NVIDIA and app appearance on NixOS.
   fading out.
 - **Monitor brightness works with NVIDIA's driver.** Mandara finds the
   monitor's connection on the graphics card, and only uses it when it is
-  certain it belongs to that monitor.
+  certain it belongs to that monitor. Two monitors with the same name, on two
+  graphics cards, can now each be set too.
 - **On NixOS, other apps follow Mandara's light or dark look, fonts and
   icons.** The Nix package now brings what it needs for that, and Mandara's
   log says so when a system can't pass these settings on.

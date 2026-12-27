@@ -758,6 +758,9 @@ compositor's documentation.
 schemas it uses to pass its colour scheme, fonts and icons on to other apps.
 Saving them needs dconf's service, which the NixOS module turns on; without
 that module, set `programs.dconf.enable = true;` in your NixOS configuration.
+Before you go back to Mandara 0.66.4 or older, turn off System font sync in
+Studio → Typography: on NixOS those versions may not find `gsettings`, and then
+they can't put your previous fonts back.
 
 **Your compositor config.** Mandara writes its rules, binds and border
 colours to `~/.config/mandara/generated/` and never edits a file Home

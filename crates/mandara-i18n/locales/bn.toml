@@ -12382,3 +12382,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ইতিমধ্যে {repository} থেকে ইনস্টল করা আছে। {other} থেকেরটি ইনস্টল করতে আগে এটি আনইনস্টল করুন।"
 "The shell couldn't re-read its settings. Try again." = "শেল তার সেটিংস আবার পড়তে পারেনি। আবার চেষ্টা করুন।"
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings কোনো স্কিমা খুঁজে পাচ্ছে না, তাই {key} পরে ফিরিয়ে আনা হবে"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "দুটি গ্রাফিক্স কার্ডে {name} নামে মনিটর আছে; স্টুডিও → ডিসপ্লে থেকে প্রতিটি আলাদাভাবে ঠিক করুন"

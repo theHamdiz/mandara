@@ -12380,3 +12380,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin}은(는) 이미 {repository}에서 설치되었습니다. {other}의 플러그인을 설치하려면 먼저 제거하세요."
 "The shell couldn't re-read its settings. Try again." = "셸이 설정을 다시 읽지 못했습니다. 다시 시도하세요."
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettings가 스키마를 찾지 못해 {key}은(는) 나중에 복원됩니다"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "그래픽 카드 두 개에 이름이 {name}인 모니터가 있습니다. Studio → 디스플레이에서 각각 설정하세요"

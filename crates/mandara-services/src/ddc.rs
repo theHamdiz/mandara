@@ -61,6 +61,10 @@ const EDID_BLOCK: usize = 128;
 pub struct DdcMonitor {
     /// Wayland / DRM connector name, e.g. `HDMI-A-2`.
     pub connector: String,
+    /// The connector with its graphics card, e.g. `card1-HDMI-A-2`: two cards
+    /// can both have a `DP-1`.
+    #[serde(skip)]
+    pub place: String,
     /// `/dev/i2c-N`.
     pub bus: u32,
     pub brightness: u16,
@@ -242,18 +246,6 @@ fn has_twin(dir: &Path, edid: &[u8; EDID_BLOCK]) -> bool {
     std::fs::read_dir(card).into_iter().flatten().flatten().map(|e| e.path()).any(|other| other != own && connector_edid(&other).as_ref() == Some(edid))
 }
 
-/// Whether another card has a monitor on a connector of the same name
-/// (`card0-DP-1`, `card1-DP-1`): a request names only `DP-1`, so it can't say
-/// which of the two it means.
-fn name_shared(connector: &str, dir: &Path) -> bool {
-    let (Some(root), Some(own)) = (dir.parent(), dir.file_name()) else { return true };
-    std::fs::read_dir(root).into_iter().flatten().flatten().any(|other| {
-        other.file_name() != own
-            && other.file_name().to_str().and_then(|name| name.split_once('-')).is_some_and(|(card, name)| card.starts_with("card") && name == connector)
-            && std::fs::read_to_string(other.path().join("status")).is_ok_and(|status| status.trim() == "connected")
-    })
-}
-
 /// How long a monitor no bus answered for is left alone, so a brightness key
 /// doesn't search every bus each time; a read that failed once gets another
 /// chance after it.
@@ -262,11 +254,11 @@ const UNMATCHED_FOR: Duration = Duration::from_secs(60);
 /// The bus of a monitor whose driver ties none to its connector. The one
 /// found last is asked again who is on it, every time: bus numbers can
 /// change hands, and a write must never reach another monitor.
-fn card_bus(connector: &str, dir: &Path) -> Option<u32> {
+fn card_bus(dir: &Path) -> Option<u32> {
     type Found = ([u8; EDID_BLOCK], Option<u32>, Instant);
     static FOUND: Mutex<Vec<(PathBuf, Found)>> = Mutex::new(Vec::new());
     let edid = connector_edid(dir)?;
-    if has_twin(dir, &edid) || name_shared(connector, dir) {
+    if has_twin(dir, &edid) {
         return None;
     }
     let own = std::fs::canonicalize(dir).ok()?;
@@ -294,9 +286,10 @@ fn matching_bus<const N: usize>(edid: &[u8; N], buses: &[u32], read: impl Fn(u32
     matches.next().is_none().then_some(bus)
 }
 
-/// Connected external connectors (`card1-HDMI-A-2` → `HDMI-A-2`); laptop
-/// panels (eDP / LVDS / DSI) use the backlight instead.
-fn external_connectors() -> Vec<(String, PathBuf)> {
+/// Connected external connectors (`HDMI-A-2`), each with its place under
+/// [`DRM_ROOT`] (`card1-HDMI-A-2`); laptop panels (eDP / LVDS / DSI) use the
+/// backlight instead.
+fn external_connectors() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(DRM_ROOT).into_iter().flatten().flatten() {
         let file = e.file_name().to_string_lossy().to_string();
@@ -305,26 +298,27 @@ fn external_connectors() -> Vec<(String, PathBuf)> {
             continue;
         }
         if std::fs::read_to_string(e.path().join("status")).is_ok_and(|s| s.trim() == "connected") {
-            out.push((connector.to_string(), e.path()));
+            out.push((connector.to_string(), file));
         }
     }
     out.sort();
     out
 }
 
-/// Connector → bus that answered, so later calls skip probing.
+/// Connector (with its card) → bus that answered, so later calls skip probing.
 fn bus_cache() -> &'static Mutex<HashMap<String, u32>> {
     static CACHE: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
 /// The DDC/CI bus of a connector (probing its candidates once).
-fn bus_for(connector: &str, dir: &Path) -> Option<(u32, u16, u16)> {
+fn bus_for(place: &str) -> Option<(u32, u16, u16)> {
+    let dir = &Path::new(DRM_ROOT).join(place);
     let mut buses = candidate_buses(dir);
     if buses.is_empty() {
-        buses.extend(card_bus(connector, dir));
+        buses.extend(card_bus(dir));
     }
-    let known = bus_cache().lock().get(connector).copied().filter(|bus| buses.contains(bus));
+    let known = bus_cache().lock().get(place).copied().filter(|bus| buses.contains(bus));
     if let Some(bus) = known
         && let Ok((cur, max)) = get_vcp(bus, VCP_BRIGHTNESS)
     {
@@ -332,7 +326,7 @@ fn bus_for(connector: &str, dir: &Path) -> Option<(u32, u16, u16)> {
     }
     for bus in buses {
         if let Ok((cur, max)) = get_vcp(bus, VCP_BRIGHTNESS) {
-            bus_cache().lock().insert(connector.to_string(), bus);
+            bus_cache().lock().insert(place.to_string(), bus);
             return Some((bus, cur, max));
         }
     }
@@ -342,7 +336,7 @@ fn bus_for(connector: &str, dir: &Path) -> Option<(u32, u16, u16)> {
 /// Every connected external monitor that answers DDC/CI, with its
 /// brightness. Blocks (≈ 50–150 ms per monitor).
 pub fn monitors() -> Vec<DdcMonitor> {
-    external_connectors().into_iter().filter_map(|(connector, dir)| bus_for(&connector, &dir).map(|(bus, brightness, max)| DdcMonitor { connector, bus, brightness, max })).collect()
+    external_connectors().into_iter().filter_map(|(connector, place)| bus_for(&place).map(|(bus, brightness, max)| DdcMonitor { connector, place, bus, brightness, max })).collect()
 }
 
 /// `percent` within `min_percent..=100`. Never panics: a floor above 100
@@ -356,8 +350,39 @@ pub fn floored_percent(percent: f64, min_percent: u32) -> f64 {
 /// Sets a monitor's brightness in percent (floored at `min_percent`).
 /// Returns the percentage set.
 pub fn set_percent(connector: &str, percent: f64, min_percent: u32) -> Result<u32, String> {
-    let dir = external_connectors().into_iter().find(|(c, _)| c == connector).map(|(_, d)| d).ok_or_else(|| mandara_i18n::tf("No connected external monitor named {name}", &[("name", &connector)]))?;
-    let (bus, _, max) = bus_for(connector, &dir).ok_or_else(|| mandara_i18n::tf("{name} doesn't answer DDC/CI (enable it in the monitor's menu)", &[("name", &connector)]))?;
+    let places: Vec<String> = external_connectors().into_iter().filter(|(c, _)| c == connector).map(|(_, place)| place).collect();
+    if places.is_empty() {
+        return Err(mandara_i18n::tf("No connected external monitor named {name}", &[("name", &connector)]));
+    }
+    match the_one(places.iter().map(|place| bus_for(place))) {
+        Ok(Some((bus, _, max))) => write_percent(bus, max, percent, min_percent),
+        Ok(None) => Err(no_answer(connector)),
+        Err(Ambiguous) => Err(mandara_i18n::tf("Two graphics cards have a monitor named {name}; set each one in Studio → Displays", &[("name", &connector)])),
+    }
+}
+
+/// Like [`set_percent`], for exactly the monitor [`monitors`] found.
+pub fn set_monitor(monitor: &DdcMonitor, percent: f64, min_percent: u32) -> Result<u32, String> {
+    let (bus, _, max) = bus_for(&monitor.place).ok_or_else(|| no_answer(&monitor.connector))?;
+    write_percent(bus, max, percent, min_percent)
+}
+
+/// Several monitors answered to one name.
+#[derive(Debug, PartialEq)]
+struct Ambiguous;
+
+/// The only monitor that answered, if one did.
+fn the_one<T>(answers: impl IntoIterator<Item = Option<T>>) -> Result<Option<T>, Ambiguous> {
+    let mut answers = answers.into_iter().flatten();
+    let first = answers.next();
+    if answers.next().is_some() { Err(Ambiguous) } else { Ok(first) }
+}
+
+fn no_answer(connector: &str) -> String {
+    mandara_i18n::tf("{name} doesn't answer DDC/CI (enable it in the monitor's menu)", &[("name", &connector)])
+}
+
+fn write_percent(bus: u32, max: u16, percent: f64, min_percent: u32) -> Result<u32, String> {
     let p = floored_percent(percent, min_percent);
     let raw = ((p / PERCENT) * max as f64).round() as u16;
     set_vcp(bus, VCP_BRIGHTNESS, raw)?;
@@ -416,20 +441,11 @@ mod tests {
     }
 
     #[test]
-    fn a_connector_name_on_two_cards_names_neither_monitor() {
-        let drm = tempfile::tempdir().unwrap();
-        let connector = |name: &str, status: &str| {
-            let dir = drm.path().join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("status"), status).unwrap();
-            dir
-        };
-        let one = connector("card0-DP-1", "connected\n");
-        connector("card0-DP-2", "connected\n");
-        connector("card1-DP-1", "disconnected\n");
-        assert!(!name_shared("DP-1", &one));
-        connector("card1-DP-1", "connected\n");
-        assert!(name_shared("DP-1", &one));
+    fn a_name_two_cards_share_means_the_monitor_that_answers() {
+        let none: Option<u32> = None;
+        assert_eq!(the_one([none, Some(4), none]), Ok(Some(4)));
+        assert_eq!(the_one([none, none]), Ok(None));
+        assert_eq!(the_one([Some(4), Some(7)]), Err(Ambiguous), "either could be meant");
     }
 
     /// One twin's bus may fail to answer, which would leave the other's as
@@ -453,7 +469,7 @@ mod tests {
         assert!(!has_twin(&one, &edid));
         connector("card1-DP-4", &[7; EDID_BLOCK]);
         assert!(has_twin(&one, &edid));
-        assert_eq!(card_bus("card1-DP-1", &one), None);
+        assert_eq!(card_bus(&one), None);
     }
 
     #[test]
@@ -478,6 +494,6 @@ mod tests {
         unsupported[3] = 1;
         unsupported.push(checksum(REPLY_CHECKSUM_SEED, &unsupported));
         assert!(parse_get_reply(&unsupported, VCP_BRIGHTNESS).unwrap_err().contains("doesn't support"));
-        assert_eq!(DdcMonitor { connector: "DP-1".into(), bus: 3, brightness: 50, max: 100 }.percent(), 50);
+        assert_eq!(DdcMonitor { connector: "DP-1".into(), place: "card1-DP-1".into(), bus: 3, brightness: 50, max: 100 }.percent(), 50);
     }
 }

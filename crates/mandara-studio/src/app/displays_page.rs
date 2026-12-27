@@ -808,7 +808,7 @@ impl StudioView {
                     s.ddc_shown = found
                         .1
                         .iter()
-                        .map(|m| (m.connector.clone(), m.percent()))
+                        .map(|m| (m.place.clone(), m.percent()))
                         .collect();
                     s.ddc = Some(found);
                     cx.notify();
@@ -2161,17 +2161,17 @@ impl StudioView {
             Some((ddc::Access::Ready, list)) => {
                 let mut c = card(p).gap(px(SPACE_14_PX));
                 for m in list {
-                    let percent = shown.get(&m.connector).copied().unwrap_or_else(|| m.percent());
-                    let (connector, wants) = (m.connector.clone(), wants.clone());
-                    let slider = mandara_ui::kit::slider(SharedString::from(format!("ddc-{}", m.connector)), percent as f32 / PERCENT, p, move |f, _, cx| {
+                    let percent = shown.get(&m.place).copied().unwrap_or_else(|| m.percent());
+                    let (monitor, wants) = (m.clone(), wants.clone());
+                    let slider = mandara_ui::kit::slider(SharedString::from(format!("ddc-{}", m.place)), percent as f32 / PERCENT, p, move |f, _, cx| {
                         let v = ((f * PERCENT).round() as u32).clamp(min, PERCENT as u32);
-                        st(cx).ddc_shown.insert(connector.clone(), v);
-                        if let Some(generation) = wants.want(&connector, v, Instant::now(), WRITE_DEADLINE) {
+                        st(cx).ddc_shown.insert(monitor.place.clone(), v);
+                        if let Some(generation) = wants.want(&monitor.place, v, Instant::now(), WRITE_DEADLINE) {
                             // One writer per monitor; it always sends the newest value.
-                            let (connector, wants) = (connector.clone(), wants.clone());
+                            let (monitor, wants) = (monitor.clone(), wants.clone());
                             std::thread::spawn(move || {
-                                wants.run_writer(&connector, generation, |v| {
-                                    let _ = ddc::set_percent(&connector, v as f64, min);
+                                wants.run_writer(&monitor.place, generation, |v| {
+                                    let _ = ddc::set_monitor(&monitor, v as f64, min);
                                 });
                             });
                         }

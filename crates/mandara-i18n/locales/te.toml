@@ -12280,3 +12280,7 @@
 # ── Marketplace: one publisher per plugin ───────────────────────
 "{plugin} is already installed from {repository}. Uninstall it first to install the one from {other}." = "{plugin} ఇప్పటికే {repository} నుండి ఇన్‌స్టాల్ అయింది. {other} లోనిది ఇన్‌స్టాల్ చేయడానికి ముందుగా దీన్ని అన్‌ఇన్‌స్టాల్ చేయండి."
 "The shell couldn't re-read its settings. Try again." = "షెల్ తన సెట్టింగ్‌లను మళ్లీ చదవలేకపోయింది. మళ్లీ ప్రయత్నించండి."
+
+# ── Monitors and fonts that wait ────────────────────────────────
+"gsettings finds no schemas, so {key} will be restored later" = "gsettingsకు స్కీమాలు కనిపించలేదు, కాబట్టి {key} తర్వాత పునరుద్ధరించబడుతుంది"
+"Two graphics cards have a monitor named {name}; set each one in Studio → Displays" = "రెండు గ్రాఫిక్స్ కార్డులలో {name} పేరున్న మానిటర్ ఉంది; ఒక్కోదాన్ని Studio → డిస్‌ప్లేలులో సెట్ చేయండి"
