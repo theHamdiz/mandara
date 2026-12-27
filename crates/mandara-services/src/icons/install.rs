@@ -255,10 +255,15 @@ fn place(from: &Path, env: &Env, name: &str, manifest: &Manifest) -> Result<Path
 /// Installs `variant` of catalog theme `theme` from an already verified
 /// `archive_path`.
 pub fn install_archive(archive_path: &Path, theme: &IconTheme, variant: &IconVariant, sha256: &str, env: &Env, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<Installed, String> {
+    let _held = hold(env, cancel)?;
+    install_held(archive_path, theme, variant, sha256, env, progress, cancel)
+}
+
+/// [`install_archive`] for a caller that has [`hold`].
+fn install_held(archive_path: &Path, theme: &IconTheme, variant: &IconVariant, sha256: &str, env: &Env, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<Installed, String> {
     if !variant.dirs.iter().all(|d| installable_name(d.name)) || variant.dirs.first().map(|d| d.name) != Some(variant.theme) {
         return Err(tf("“{theme}” isn't a valid theme name", &[("theme", &variant.theme)]));
     }
-    let _held = hold(env, cancel)?;
     let mut manifest = Manifest::load(&env.manifest);
     if exists(&env.icons.join(variant.theme)) && !manifest.owns(variant.theme) {
         return Err(tf("{theme} is already installed (not by Mandara), so it was left as it is", &[("theme", &variant.theme)]));
@@ -333,8 +338,20 @@ pub fn install_archive(archive_path: &Path, theme: &IconTheme, variant: &IconVar
 /// afterwards (the installed folder is what previews read).
 pub fn install(theme: &IconTheme, variant: &IconVariant, env: &Env, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<Installed, String> {
     let pin = Pin { sha256: theme.archive.sha256, size: theme.archive.size };
-    let fetched = theme_pkg::fetch(theme.archive.url, Some(pin), MAX_DOWNLOAD, &env.cache, &|done, total| progress(Progress { phase: Phase::Download, done, total }), cancel)?;
-    let result = install_archive(&fetched.path, theme, variant, theme.archive.sha256, env, progress, cancel);
+    let fetch = || theme_pkg::fetch(theme.archive.url, Some(pin), MAX_DOWNLOAD, &env.cache, &|done, total| progress(Progress { phase: Phase::Download, done, total }), cancel);
+    install_fetched(&fetch, theme, variant, env, progress, cancel)
+}
+
+/// [`install`] with the download `fetch` makes (or finds in the cache).
+fn install_fetched(fetch: &dyn Fn() -> Result<theme_pkg::Fetched, String>, theme: &IconTheme, variant: &IconVariant, env: &Env, progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<Installed, String> {
+    let mut fetched = fetch()?;
+    let _held = hold(env, cancel)?;
+    // Two installations of one theme share the download, and the first one
+    // done deletes it.
+    if !fetched.path.is_file() {
+        fetched = fetch()?;
+    }
+    let result = install_held(&fetched.path, theme, variant, theme.archive.sha256, env, progress, cancel);
     let _ = std::fs::remove_file(&fetched.path);
     result
 }
@@ -684,6 +701,35 @@ mod tests {
         // Waiting ends when it is cancelled.
         let _held = hold(&env, &NO_CANCEL).unwrap();
         assert!(hold(&env, &AtomicBool::new(true)).is_err());
+    }
+
+    #[test]
+    fn a_download_deleted_while_waiting_is_fetched_again() {
+        let root = tempfile::tempdir().unwrap();
+        let env = Env::under(root.path());
+        let packed = archive(root.path());
+        let shared = root.path().join("shared.tar.gz");
+        let fetches = std::sync::atomic::AtomicUsize::new(0);
+        let held = hold(&env, &NO_CANCEL).unwrap();
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| {
+                let fetch = || {
+                    std::fs::copy(&packed, &shared).unwrap();
+                    fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(theme_pkg::Fetched { path: shared.clone(), sha256: "abc".into(), size: 1 })
+                };
+                install_fetched(&fetch, &THEME, &VARIANTS[2], &env, &|_| {}, &NO_CANCEL)
+            });
+            while fetches.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                std::thread::sleep(LOCK_POLL);
+            }
+            // The first installation is done with the file they share.
+            std::fs::remove_file(&shared).unwrap();
+            drop(held);
+            second.join().unwrap().unwrap();
+        });
+        assert_eq!(fetches.into_inner(), 2);
+        assert!(Manifest::load(&env.manifest).owns("Layered") && !exists(&shared));
     }
 
     #[test]

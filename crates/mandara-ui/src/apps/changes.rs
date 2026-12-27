@@ -87,6 +87,23 @@ pub fn init(cx: &mut App) -> Entity<Catalog> {
 /// Re-reads desktop entries off the UI thread and publishes them to the
 /// shared catalog (pins of a just-installed app, icon-theme changes).
 pub fn rescan(cx: &mut App) {
+    rescan_then(|_| {}, cx);
+}
+
+/// [`rescan`] for icon files that were installed or replaced: also drops
+/// every picture made from the old ones, then redraws each surface once.
+pub fn reload_icons(cx: &mut App) {
+    rescan_then(
+        |cx| {
+            crate::plugins::workspaces::clear_icon_cache();
+            crate::icon_raster::forget_all(cx);
+            cx.refresh_windows();
+        },
+        cx,
+    );
+}
+
+fn rescan_then(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let catalog = init(cx);
     let seq = catalog.read(cx).scan_ids.fetch_add(1, Ordering::Relaxed) + 1;
     catalog.update(cx, |_, cx| {
@@ -97,6 +114,7 @@ pub fn rescan(cx: &mut App) {
                     cx.notify();
                 }
             });
+            cx.update(done);
         })
         .detach();
     });

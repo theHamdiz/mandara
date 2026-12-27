@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use mandara_config::store::{edit_file, replace_file};
 use mandara_config::{ConfigStore, ShellConfig};
 
 use super::catalog::{self, IconTheme, IconVariant};
@@ -78,26 +79,36 @@ pub fn set_up(progress: &dyn Fn(Progress), cancel: &AtomicBool) -> Result<Outcom
     set_up_in(&mandara_config::paths::config_file(), || ensure(progress, cancel).map(|_| ()))
 }
 
-/// [`set_up`] for the settings in `file`.
-fn set_up_in(file: &Path, install: impl FnOnce() -> Result<(), String>) -> Result<Outcome, String> {
-    let open = || ConfigStore::open(file).map_err(|e| format!("{e:#}"));
-    let before = open()?.get().clone();
-    if before.appearance.icons_offered {
-        return Ok(Outcome::Before);
-    }
-    if !chosen(&before) {
+/// [`set_up`] for the settings in `file`. Each look at them is under the
+/// file's lock, so an icon theme or an opt-out saved during the download,
+/// or right before this saves, stays.
+fn set_up_in(file: &Path, mut install: impl FnMut() -> Result<(), String>) -> Result<Outcome, String> {
+    let mut installed = false;
+    if !file.exists() {
         install()?;
+        installed = true;
+        // A new account has no settings yet, unless it got them meanwhile.
+        if !file.exists() {
+            replace_file(file, &ShellConfig::default()).map_err(|e| format!("{e:#}"))?;
+        }
     }
-    // The download takes a while: go by the settings as they are now, so an
-    // icon theme or an opt-out saved meanwhile stays.
-    let mut store = open()?;
-    if store.get().appearance.icons_offered {
-        return Ok(Outcome::Before);
+    loop {
+        let settled = edit_file(file, |cfg| {
+            if cfg.appearance.icons_offered {
+                Err(Some(Outcome::Before))
+            } else if !installed && !chosen(cfg) {
+                Err(None)
+            } else {
+                Ok(if settle(cfg) { Outcome::InUse } else { Outcome::Yours })
+            }
+        });
+        match settled.map_err(|e| format!("{e:#}"))? {
+            Ok(edited) => return Ok(edited.out),
+            Err(Some(before)) => return Ok(before),
+            Err(None) => install()?,
+        }
+        installed = true;
     }
-    let mut changed = false;
-    store.update(|cfg| changed = settle(cfg));
-    store.flush().map_err(|e| format!("{e:#}"))?;
-    Ok(if changed { Outcome::InUse } else { Outcome::Yours })
 }
 
 /// Records that you don't want it: the shell won't install it by itself.
@@ -161,10 +172,20 @@ mod tests {
         assert_eq!(outcome, Ok(Outcome::Before));
         assert_eq!(appearance(&file).icon_theme, None);
 
+        // Cleared during the look at it: nothing is used that isn't there.
+        let file = dir.path().join("cleared.toml");
+        save(&file, &|cfg| cfg.appearance.icon_theme = Some(" ".into()));
+        assert!(set_up_in(&file, || Err("offline".into())).is_err());
+        assert_eq!(appearance(&file).icon_theme.as_deref(), Some(" "));
+
         let file = dir.path().join("new.toml");
         assert!(set_up_in(&file, || Err("offline".into())).is_err());
-        assert!(!appearance(&file).icons_offered, "tried again later");
+        assert!(!file.exists() && !appearance(&file).icons_offered, "tried again later");
         assert_eq!(set_up_in(&file, || Ok(())), Ok(Outcome::InUse));
+        // A theme of your own: nothing is downloaded.
+        let yours = dir.path().join("yours.toml");
+        save(&yours, &|cfg| cfg.appearance.icon_theme = Some("Papirus".into()));
+        assert_eq!(set_up_in(&yours, || unreachable!()), Ok(Outcome::Yours));
         assert_eq!(set_up_in(&file, || unreachable!()), Ok(Outcome::Before));
     }
 }

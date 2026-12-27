@@ -983,6 +983,7 @@ pub fn app_icon_at(
 
 /// Already-resolved dock icons to retain when a launcher surface is released.
 pub(crate) fn cached_raster_icon_path(app_id: &str) -> Option<Arc<Path>> {
+    sync_icon_files();
     ICONS.with_borrow(|cache| match cache.1[0].get(app_id) {
         Some(AppIcon::Raster(path)) if crate::icon_raster::handles(path) => Some(path.clone()),
         _ => None,
@@ -1585,6 +1586,11 @@ mod tests {
         put(AppIcon::Symbolic("stale.svg".into()));
         crate::icon_theme::refresh_files();
         assert!(matches!(resolve_icon(APP, false), AppIcon::Missing), "looked up, not remembered");
+        // The dock asks for a remembered file first.
+        put(AppIcon::Raster(Arc::from(Path::new("/stale.png"))));
+        assert!(cached_raster_icon_path(APP).is_some());
+        crate::icon_theme::refresh_files();
+        assert!(cached_raster_icon_path(APP).is_none());
     }
 
     /// Label-mode parsing keeps the same fallback when TOML is not a string.

@@ -466,8 +466,10 @@ struct CommitCounts {
     /// When every commit page was last read. A failed read leaves it, so
     /// the next one goes back as far.
     read_at: u64,
-    /// The commits of that read. A later read starts no earlier, so only
-    /// these can come back.
+    /// The time that read went back to.
+    since: u64,
+    /// The commits of that read. A read that starts no earlier can only
+    /// bring back these.
     seen: std::collections::BTreeSet<String>,
     people: Vec<Contributor>,
 }
@@ -484,12 +486,19 @@ impl CommitCounts {
         Self { people: by_login.into_values().collect(), ..self }
     }
 
+    /// The counts after a later read. One that goes further back (the clock
+    /// was set back) may bring commits that are counted but no longer in
+    /// `seen`: it is counted afresh, and nobody's count goes down.
+    fn followed_by(self, commits: Vec<ApiCommit>, since: u64, now: u64) -> Self {
+        if since >= self.since { self.with_read(commits, since, now) } else { Self::default().with_read(commits, since, now).including(self.people) }
+    }
+
     /// These counts with the commits of a complete read added.
-    fn with_read(mut self, commits: Vec<ApiCommit>, now: u64) -> Self {
+    fn with_read(mut self, commits: Vec<ApiCommit>, since: u64, now: u64) -> Self {
         let seen = commits.iter().map(|c| c.sha.clone()).collect();
         let new = commits.into_iter().filter(|c| !self.seen.contains(&c.sha)).collect();
         self.people.extend(commit_authors(new));
-        Self { read_at: now, seen, people: combine_commit_authors(self.people) }
+        Self { read_at: now, since, seen, people: combine_commit_authors(self.people) }
     }
 }
 
@@ -517,11 +526,11 @@ fn fetch_contributors(known: Vec<Contributor>) -> Result<Vec<Contributor>, Strin
     let saved = read_any::<CommitCounts>(&path);
     let now = now_secs();
     let since = commits_since(saved.as_ref().map(|c| c.read_at), now);
-    let people = match fetch_commits(&since) {
+    let people = match fetch_commits(since) {
         Ok(commits) => {
             let counts = match saved {
-                Some(saved) => saved.with_read(commits, now),
-                None => CommitCounts::default().with_read(commits, now).including(known),
+                Some(saved) => saved.followed_by(commits, since, now),
+                None => CommitCounts::default().with_read(commits, since, now).including(known),
             };
             write_cache(&path, &counts);
             counts.people
@@ -687,11 +696,15 @@ fn noreply_login(rest: &str) -> Option<String> {
     .then(|| login.to_string())
 }
 
-/// Since when commits are read (the UTC timestamp GitHub's `since` filter
-/// accepts): the answer `saved_at` and its overlap, at most the lookback.
-fn commits_since(saved_at: Option<u64>, now: u64) -> String {
+/// Since when commits are read: the answer `saved_at` and its overlap, at
+/// most the lookback.
+fn commits_since(saved_at: Option<u64>, now: u64) -> u64 {
     let month = now.saturating_sub(CONTRIBUTOR_LOOKBACK.as_secs());
-    let secs = saved_at.map_or(month, |at| at.min(now).saturating_sub(CONTRIBUTOR_OVERLAP.as_secs()).max(month));
+    saved_at.map_or(month, |at| at.min(now).saturating_sub(CONTRIBUTOR_OVERLAP.as_secs()).max(month))
+}
+
+/// `secs` as the UTC timestamp GitHub's `since` filter accepts.
+fn since_stamp(secs: u64) -> String {
     chrono::DateTime::from_timestamp(secs as i64, 0)
         .unwrap_or(chrono::DateTime::UNIX_EPOCH)
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -706,10 +719,11 @@ fn commit_page_url(page: u32, since: &str) -> String {
 
 /// Every commit since `since`, up to [`MAX_COMMIT_PAGES`]. One page that
 /// can't be read fails the whole read.
-fn fetch_commits(since: &str) -> Result<Vec<ApiCommit>, String> {
+fn fetch_commits(since: u64) -> Result<Vec<ApiCommit>, String> {
+    let since = since_stamp(since);
     let mut all = Vec::new();
     for page in 1..=MAX_COMMIT_PAGES {
-        let bytes = get(&commit_page_url(page, since), MAX_JSON_BYTES, "application/vnd.github+json")?;
+        let bytes = get(&commit_page_url(page, &since), MAX_JSON_BYTES, "application/vnd.github+json")?;
         let commits: Vec<ApiCommit> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         // A short page is the last one.
         let last = commits.len() < 100;
@@ -1059,27 +1073,30 @@ mod tests {
         let now = 1_800_000_000;
         let day = SECONDS_PER_DAY;
         let at = |secs: u64| chrono::DateTime::from_timestamp(secs as i64, 0).unwrap().format("%Y-%m-%dT%H:%M:%SZ").to_string();
-        assert_eq!(commits_since(None, now), at(now - 30 * day), "nothing saved: the whole month");
-        assert_eq!(commits_since(Some(now - day), now), at(now - 8 * day));
-        assert_eq!(commits_since(Some(now - 90 * day), now), at(now - 30 * day), "never further back");
-        assert_eq!(commits_since(Some(now + day), now), at(now - 7 * day), "a clock set back");
+        assert_eq!(since_stamp(commits_since(None, now)), at(now - 30 * day), "nothing saved: the whole month");
+        assert_eq!(since_stamp(commits_since(Some(now - day), now)), at(now - 8 * day));
+        assert_eq!(since_stamp(commits_since(Some(now - 90 * day), now)), at(now - 30 * day), "never further back");
+        assert_eq!(since_stamp(commits_since(Some(now + day), now)), at(now - 7 * day), "a clock set back");
     }
 
     #[test]
     fn a_later_read_adds_new_commits_and_counts_repeated_ones_once() {
         let commits = |shas: std::ops::Range<u32>, login: &str| -> Vec<ApiCommit> { shas.map(|n| serde_json::from_value(serde_json::json!({ "sha": format!("{login}{n}"), "author": { "login": login, "type": "User" } })).unwrap()).collect() };
         let count = |c: &CommitCounts, login: &str| c.people.iter().find(|p| p.login.eq_ignore_ascii_case(login)).map(|p| p.contributions);
-        let first = CommitCounts::default().with_read(commits(0..9, "sam"), 1);
+        let first = CommitCounts::default().with_read(commits(0..9, "sam"), 0, 1);
         assert_eq!((first.read_at, count(&first, "sam")), (1, Some(9)));
         // Weeks later only the new commit is in reach.
-        let second = first.with_read(commits(9..10, "sam"), 2);
+        let second = first.followed_by(commits(9..10, "sam"), 10, 2);
         assert_eq!(count(&second, "sam"), Some(10));
         // It comes back in the overlap, with one more and someone new.
         let mut read = commits(9..11, "sam");
         read.extend(commits(0..1, "noor"));
-        let third = second.with_read(read, 3);
+        let third = second.followed_by(read, 10, 3);
         assert_eq!((count(&third, "sam"), count(&third, "noor")), (Some(11), Some(1)));
         assert_eq!(third.seen.len(), 3, "only the last read's commits are kept");
+        // The clock was set back: commits counted long ago come back.
+        let back = third.clone().followed_by(commits(5..11, "sam"), 5, 4);
+        assert_eq!((back.since, count(&back, "sam"), count(&back, "noor")), (5, Some(11), Some(1)));
         // People an earlier version found stay, with the higher count.
         let person = |login: &str, n| Contributor { login: login.into(), contributions: n, avatar_url: String::new(), html_url: String::new(), kind: "User".into() };
         let known = third.including(vec![person("Sam", 40), person("kai", 2), person("noor", 0)]);
@@ -1165,7 +1182,7 @@ mod tests {
         let url = commit_page_url(2, "2026-11-23T12:00:00Z");
         assert!(url.contains("page=2"));
         assert!(url.contains("since=2026-11-23T12:00:00Z"));
-        assert!(commits_since(None, now_secs()).ends_with('Z'));
+        assert!(since_stamp(commits_since(None, now_secs())).ends_with('Z'));
     }
 
     #[test]

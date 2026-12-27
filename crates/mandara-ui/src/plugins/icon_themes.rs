@@ -191,7 +191,7 @@ pub fn register_commands(r: &mut PluginRegistry) {
     r.command(
         ID,
         CommandSpec::new_output("icons reload", tk("Use the icons as they are on disk now (Studio does this after installing them)"), |_, cx| {
-            crate::apps::changes::rescan(cx);
+            crate::apps::changes::reload_icons(cx);
             Ok(Output::Value(json!({ "reloading": true })))
         })
         // Mandara's own set is installed with the gallery off too.

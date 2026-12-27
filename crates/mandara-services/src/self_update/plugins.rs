@@ -90,6 +90,10 @@ fn newer_release(latest: &str, installed: &str) -> bool {
 #[derive(Default, Serialize, Deserialize)]
 struct Cache {
     checked_at: u64,
+    /// The next check asks again, however recent this answer is (an update
+    /// it offered failed).
+    #[serde(default)]
+    expired: bool,
     /// The installed set the answer is for (repo → tag).
     installed: BTreeMap<String, String>,
     updates: Vec<PluginUpdate>,
@@ -165,7 +169,8 @@ pub fn last_check() -> Option<(u64, Vec<PluginUpdate>)> {
     let cache: Cache = serde_json::from_slice(&std::fs::read(cache_path()).ok()?).ok()?;
     let installed = marketplace::installed_all();
     let updates = cache.updates.into_iter().filter(|u| installed.get(&u.repo).is_some_and(|(dir, tag)| *dir == u.dir && *tag == u.installed)).collect();
-    Some((cache.checked_at, updates))
+    // Earlier versions wrote 0 for an answer to ask for again.
+    (cache.checked_at > 0).then_some((cache.checked_at, updates))
 }
 
 /// Checks every installed marketplace plugin, one request after another
@@ -177,6 +182,7 @@ pub fn check_all(force: bool, interval: Duration) -> Result<Vec<PluginUpdate>, S
     let fingerprint: BTreeMap<String, String> = installed.iter().map(|(r, (_, t))| (r.clone(), t.clone())).collect();
     if !force
         && let Some(cache) = std::fs::read(cache_path()).ok().and_then(|b| serde_json::from_slice::<Cache>(&b).ok())
+        && !cache.expired
         && cache.installed == fingerprint
         && cache.updates.iter().all(|u| installed.get(&u.repo).is_some_and(|(dir, tag)| *dir == u.dir && *tag == u.installed))
         && now_secs().saturating_sub(cache.checked_at) < interval.max(super::MIN_INTERVAL).as_secs()
@@ -192,7 +198,7 @@ pub fn check_all(force: bool, interval: Duration) -> Result<Vec<PluginUpdate>, S
             Err(error) => return Err(error.to_string()),
         }
     }
-    let cache = Cache { checked_at: now_secs(), installed: fingerprint, updates: updates.clone() };
+    let cache = Cache { checked_at: now_secs(), expired: false, installed: fingerprint, updates: updates.clone() };
     let path = cache_path();
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -285,7 +291,7 @@ fn invalidate_cached(repo: &str) {
             Err(error) => return Err(error.into()),
         };
         let mut cache: Cache = serde_json::from_slice(&bytes)?;
-        cache.checked_at = 0;
+        cache.expired = true;
         cache.updates.retain(|update| update.repo != repo);
         mandara_config::store::write_atomic_locked(&lock, &serde_json::to_vec(&cache)?)?;
         Ok(())
