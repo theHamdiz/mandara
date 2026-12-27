@@ -202,7 +202,18 @@ fn candidate_buses(connector_dir: &Path) -> Vec<u32> {
 /// the card's PCI device). Any of them may be another monitor's.
 fn card_buses(connector_dir: &Path) -> Vec<u32> {
     let Ok(device) = std::fs::canonicalize(connector_dir.join("device/device")) else { return Vec::new() };
-    let mut out: Vec<u32> = std::fs::read_dir(device).into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("i2c-")?.parse().ok()).collect();
+    let mut out: Vec<u32> = std::fs::read_dir(device)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let bus = e.file_name().to_str()?.strip_prefix("i2c-")?.parse().ok()?;
+            // The card's own power management (amdgpu's "SMU" buses) is no
+            // monitor, and nothing to talk to.
+            let name = std::fs::read_to_string(e.path().join("name")).unwrap_or_default();
+            (!name.contains("SMU")).then_some(bus)
+        })
+        .collect();
     out.sort_unstable();
     out
 }
@@ -231,30 +242,45 @@ fn has_twin(dir: &Path, edid: &[u8; EDID_BLOCK]) -> bool {
     std::fs::read_dir(card).into_iter().flatten().flatten().map(|e| e.path()).any(|other| other != own && connector_edid(&other).as_ref() == Some(edid))
 }
 
+/// Whether another card has a monitor on a connector of the same name
+/// (`card0-DP-1`, `card1-DP-1`): a request names only `DP-1`, so it can't say
+/// which of the two it means.
+fn name_shared(connector: &str, dir: &Path) -> bool {
+    let (Some(root), Some(own)) = (dir.parent(), dir.file_name()) else { return true };
+    std::fs::read_dir(root).into_iter().flatten().flatten().any(|other| {
+        other.file_name() != own
+            && other.file_name().to_str().and_then(|name| name.split_once('-')).is_some_and(|(card, name)| card.starts_with("card") && name == connector)
+            && std::fs::read_to_string(other.path().join("status")).is_ok_and(|status| status.trim() == "connected")
+    })
+}
+
 /// How long a monitor no bus answered for is left alone, so a brightness key
 /// doesn't search every bus each time; a read that failed once gets another
 /// chance after it.
 const UNMATCHED_FOR: Duration = Duration::from_secs(60);
 
-/// The bus of a monitor whose driver ties none to its connector, looked for
-/// again only when the monitor changes.
+/// The bus of a monitor whose driver ties none to its connector. The one
+/// found last is asked again who is on it, every time: bus numbers can
+/// change hands, and a write must never reach another monitor.
 fn card_bus(connector: &str, dir: &Path) -> Option<u32> {
     type Found = ([u8; EDID_BLOCK], Option<u32>, Instant);
-    static FOUND: Mutex<Vec<(String, Found)>> = Mutex::new(Vec::new());
+    static FOUND: Mutex<Vec<(PathBuf, Found)>> = Mutex::new(Vec::new());
     let edid = connector_edid(dir)?;
-    if has_twin(dir, &edid) {
+    if has_twin(dir, &edid) || name_shared(connector, dir) {
         return None;
     }
-    if let Some((_, (known, bus, at))) = FOUND.lock().iter().find(|(name, _)| name == connector)
-        && *known == edid
-        && (bus.is_some() || at.elapsed() < UNMATCHED_FOR)
-    {
-        return *bus;
+    let own = std::fs::canonicalize(dir).ok()?;
+    let buses = card_buses(dir);
+    let known = FOUND.lock().iter().find(|(place, (known, ..))| *place == own && *known == edid).map(|(_, (_, bus, at))| (*bus, at.elapsed()));
+    match known {
+        Some((Some(bus), _)) if buses.contains(&bus) && read_edid(bus) == Some(edid) => return Some(bus),
+        Some((None, age)) if age < UNMATCHED_FOR => return None,
+        _ => {}
     }
-    let bus = matching_bus(&edid, &card_buses(dir), read_edid);
+    let bus = matching_bus(&edid, &buses, read_edid);
     let mut found = FOUND.lock();
-    found.retain(|(name, _)| name != connector);
-    found.push((connector.to_string(), (edid, bus, Instant::now())));
+    found.retain(|(place, _)| *place != own);
+    found.push((own, (edid, bus, Instant::now())));
     bus
 }
 
@@ -362,6 +388,9 @@ mod tests {
         for name in ["i2c-10", "i2c-5", "i2c-x", "hwmon"] {
             std::fs::create_dir(pci.join(name)).unwrap();
         }
+        std::fs::create_dir(pci.join("i2c-3")).unwrap();
+        std::fs::write(pci.join("i2c-3/name"), "AMDGPU SMU 0\n").unwrap();
+        std::fs::write(pci.join("i2c-5/name"), "NVIDIA i2c adapter 5 at 1:00.0\n").unwrap();
         std::os::unix::fs::symlink("../../card1", connector.join("device")).unwrap();
         std::os::unix::fs::symlink("../../../0000:01:00.0", pci.join("drm/card1/device")).unwrap();
         // As sysfs has it: reached through a link in /sys/class/drm.
@@ -384,6 +413,23 @@ mod tests {
         assert_eq!(matching_bus(&[7, 8, 9], &buses, on_bus), Some(5));
         assert_eq!(matching_bus(&[7, 8, 1], &buses, on_bus), None, "another monitor");
         assert_eq!(matching_bus(&[4, 4, 4], &buses, on_bus), None, "two alike: neither is guessed");
+    }
+
+    #[test]
+    fn a_connector_name_on_two_cards_names_neither_monitor() {
+        let drm = tempfile::tempdir().unwrap();
+        let connector = |name: &str, status: &str| {
+            let dir = drm.path().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("status"), status).unwrap();
+            dir
+        };
+        let one = connector("card0-DP-1", "connected\n");
+        connector("card0-DP-2", "connected\n");
+        connector("card1-DP-1", "disconnected\n");
+        assert!(!name_shared("DP-1", &one));
+        connector("card1-DP-1", "connected\n");
+        assert!(name_shared("DP-1", &one));
     }
 
     /// One twin's bus may fail to answer, which would leave the other's as

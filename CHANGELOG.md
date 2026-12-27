@@ -16,7 +16,7 @@ monitor brightness on NVIDIA and app appearance on NixOS.
   Before, nothing could be picked there, because Niri doesn't say where its
   tiled windows are.
 - **App templates explain themselves.** A template you enabled by hand in the
-  config file now says that it needs a review, and which command approves it.
+  config file now says that it needs a review, and which command starts it.
   One of the built-in templates you had approved, but that was never installed,
   is now installed by itself, and the same problem is logged once instead of
   over and over.
@@ -26,6 +26,9 @@ monitor brightness on NVIDIA and app appearance on NixOS.
 - **Taps on a touchscreen are no longer lost when your finger moves a
   little.** On the bar, the dock and anywhere else nothing scrolls, a finger
   that rolled a few pixels did nothing at all.
+- **A second screenshot is no longer too dark with slow animations.** Taking a
+  new picture while the screenshot tool was open could catch the tool itself
+  fading out.
 - **Monitor brightness works with NVIDIA's driver.** Mandara finds the
   monitor's connection on the graphics card, and only uses it when it is
   certain it belongs to that monitor.

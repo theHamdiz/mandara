@@ -147,8 +147,9 @@ of Mandara carries; when it differs from the one you approved, the review asks
 again.
 An id you add to `enabled` in the config file by hand still needs that
 review. Until then nothing is installed. Mandara's log says so once and the
-Templates page shows it, with the command that approves it:
-`mandara msg theme apps enable <id>`.
+Templates page shows it, with the command that starts the review:
+`mandara msg theme apps enable <id>`. It lists the template's files and
+commands; run it again with the token it returns to approve them.
 Approved revisions keep working offline. Changing a theme, a Look or light/dark mode uses installed files and works
 offline. Templates use Mandara's palette, so they work with built-in themes,
 wallpaper colours and your own themes without a separate theme for each app.

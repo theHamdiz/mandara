@@ -161,7 +161,7 @@ fn reviewed(config: &AppThemesConfig, id: &str, locations: &Locations, cancel: &
     if let Some((source, app)) = id.split_once(':')
         && let Some(source) = config.sources.iter().find(|entry| entry.id == source)
     {
-        catalog::restore(source, app, &root, cancel).with_context(|| format!("unpacking {id}"))?;
+        catalog::restore(source, app, &root, cancel)?;
     }
     let package = match catalog::installed(&root, id) {
         Err(error) if not_installed(&error) => anyhow::bail!(needs_review(id)),

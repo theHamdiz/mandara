@@ -10326,6 +10326,33 @@ mod tests {
             .collect()
     }
 
+    /// theHamdiz/mandara#470: a list measures only the rows it shows, so the
+    /// height it knows says nothing about the rest.
+    #[gpui::test]
+    fn a_list_with_rows_below_scrolls(cx: &mut TestAppContext) {
+        struct Rows(crate::ListState);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(200.)).h(px(100.)).child(
+                    crate::list(self.0.clone(), |_, _, _| {
+                        div().h(px(20.)).w_full().into_any_element()
+                    })
+                    .size_full(),
+                )
+            }
+        }
+        for (rows, scrolls) in [(3, false), (100, true)] {
+            let window = cx.add_window(|_, _| {
+                Rows(crate::ListState::new(rows, crate::ListAlignment::Top, px(0.)))
+            });
+            cx.run_until_parked();
+            let answer = window
+                .update(cx, |_, window, cx| window.touch_can_scroll(point(px(20.), px(10.)), cx))
+                .unwrap();
+            assert_eq!(answer, scrolls, "{rows} rows");
+        }
+    }
+
     /// What a touch reaches in [`rolling_finger_taps_unless_something_scrolls`].
     struct RollingFinger {
         content_height: f32,
@@ -10336,14 +10363,13 @@ mod tests {
 
     impl Render for RollingFinger {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            use crate::util::FluentBuilder as _;
             let (clicks, scrolls) = (self.clicks.clone(), self.scrolls.clone());
             div().id("scroller").w(px(200.)).h(px(100.)).overflow_y_scroll().child(
                 div()
                     .id("button")
                     .w_full()
                     .h(px(self.content_height))
-                    .when(self.scrolls_itself, |el| el.scrolls_by_touch())
+                    .scrolls_by_touch(self.scrolls_itself)
                     .on_scroll(move |_, _, _| scrolls.set(scrolls.get() + 1))
                     .on_click(move |_, _, _| clicks.set(clicks.get() + 1)),
             )

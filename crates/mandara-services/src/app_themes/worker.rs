@@ -525,7 +525,9 @@ fn export_with(
         // the first apply's record is never missed.
         // A template switched back on since is reported in both cases.
         if !super::file_io::present(&locations.config.join("mandara/generated"))? {
-            return Ok(apply::still_on(now.as_deref().unwrap_or(&inputs.integrations.app_themes), templates));
+            let report = apply::still_on(now.as_deref().unwrap_or(&inputs.integrations.app_themes), templates);
+            forget_solved(&mut LOGGED.lock(), templates, &report.errors);
+            return Ok(report);
         }
         let _lock = locations.lock()?;
         if superseded() || cancel.load(Ordering::Acquire) {
@@ -534,7 +536,9 @@ fn export_with(
         // Read again once the lock is ours: whatever changed while it
         // waited (a template back on, setup commands off) decides.
         let now = latest().or(now);
-        return apply::retire_disabled(now.as_deref().unwrap_or(&inputs.integrations.app_themes), templates, locations, cancel, superseded);
+        let report = apply::retire_disabled(now.as_deref().unwrap_or(&inputs.integrations.app_themes), templates, locations, cancel, superseded)?;
+        forget_solved(&mut LOGGED.lock(), templates, &report.errors);
+        return Ok(report);
     }
     let generated = locations.config.join("mandara/generated");
     let ledger_path = locations.ledger();
@@ -661,11 +665,21 @@ fn export_with(
     let mut report = apply::sync(custom, &theme, locations, cancel, superseded)?;
     report.files.extend(native.files);
     report.errors.extend(native.errors);
-    static LOGGED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
     for (entry, error) in newly_failing(&mut LOGGED.lock(), &report.errors) {
         tracing::warn!("app theme {entry}: {error}");
     }
     Ok(report)
+}
+
+/// The errors last logged, by template.
+static LOGGED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// After `templates` were switched off: an error one of them no longer has
+/// is said again should it come back.
+fn forget_solved(logged: &mut BTreeMap<String, String>, templates: &[String], errors: &BTreeMap<String, String>) {
+    for template in templates.iter().filter(|template| !errors.contains_key(*template)) {
+        logged.remove(template);
+    }
 }
 
 /// The errors that are not the ones already logged, which `logged` then
@@ -743,6 +757,16 @@ mod tests {
         assert_eq!(newly_failing(&mut logged, &errors(&[("a", "refused"), ("b", "broken")])), [("a", "refused")]);
         assert!(newly_failing(&mut logged, &errors(&[])).is_empty(), "fixed");
         assert_eq!(newly_failing(&mut logged, &first), [("a", "missing"), ("b", "broken")], "back after it was fixed");
+    }
+
+    #[test]
+    fn a_switched_off_templates_error_is_said_again_if_it_returns() {
+        let errors = BTreeMap::from([("a".to_string(), "missing".to_string()), ("b".to_string(), "broken".to_string())]);
+        let mut logged = errors.clone();
+        forget_solved(&mut logged, &["a".into()], &BTreeMap::new());
+        assert_eq!(newly_failing(&mut logged, &errors), [("a", "missing")], "and only that one");
+        forget_solved(&mut logged, &["a".into()], &errors);
+        assert!(newly_failing(&mut logged, &errors).is_empty(), "it could not be undone: still the same error");
     }
 
     #[test]

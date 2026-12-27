@@ -260,6 +260,9 @@ pub enum GsettingsRead {
     Value(String),
     /// gsettings / schema unavailable — skip this target.
     Unavailable,
+    /// No schemas could be found at all: nothing can be read or written now,
+    /// but a value to put back later is still worth keeping.
+    NoSchemas,
 }
 
 /// `gsettings` for the three interface font keys.
@@ -287,7 +290,10 @@ impl FontGsettings for FontGsettingsCommand {
         }
         let err = String::from_utf8_lossy(&out.stderr);
         // Missing schema / key: treat as unavailable so apply/restore skip it.
-        if err.contains("No such schema") || err.contains("No schemas installed") || err.contains("does not contain") || err.contains("No such key") {
+        if err.contains("No schemas installed") {
+            return Ok(GsettingsRead::NoSchemas);
+        }
+        if err.contains("No such schema") || err.contains("does not contain") || err.contains("No such key") {
             return Ok(GsettingsRead::Unavailable);
         }
         Err(format!("gsettings get {GSETTINGS_SCHEMA} {key} failed: {}", err.trim()))
@@ -1075,7 +1081,7 @@ fn apply_gsettings(env: &ApplyEnv, gs: &dyn FontGsettings, record: &mut Record, 
     let target = format!("gsettings:{key}");
     let previous = match gs.get(key)? {
         GsettingsRead::Value(v) => v,
-        GsettingsRead::Unavailable => return Ok(()),
+        GsettingsRead::Unavailable | GsettingsRead::NoSchemas => return Ok(()),
     };
     let already_recorded = record.before.iter().any(|b| b.target == target);
     remember(record, &target, "gtk", Some(previous.clone()), false);
@@ -1591,6 +1597,11 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 Ok(GsettingsRead::Unavailable) => {
                     // Schema gone — nothing left to restore.
                     pending.remove(idx);
+                    continue;
+                }
+                Ok(GsettingsRead::NoSchemas) => {
+                    keep.push(pending.remove(idx));
+                    errors.push(format!("gsettings finds no schemas, so {key} is kept to be restored later"));
                     continue;
                 }
                 Err(err) => {
@@ -2771,7 +2782,7 @@ mod tests {
     fn gs_value(gs: &impl FontGsettings, key: &str) -> Option<String> {
         match gs.get(key).ok()? {
             GsettingsRead::Value(v) => Some(v),
-            GsettingsRead::Unavailable => None,
+            GsettingsRead::Unavailable | GsettingsRead::NoSchemas => None,
         }
     }
 
@@ -3320,6 +3331,33 @@ mod tests {
         assert!(active(&env), "failed restore must keep the record");
         let record = load(&env.record).unwrap().expect("record");
         assert!(record.before.iter().any(|b| b.target == "gsettings:font-name"));
+    }
+
+    /// `gsettings` that finds no schemas now, though it did at the apply.
+    struct NoSchemasGs;
+
+    impl FontGsettings for NoSchemasGs {
+        fn get(&self, _key: &str) -> Result<GsettingsRead, String> {
+            Ok(GsettingsRead::NoSchemas)
+        }
+        fn set(&self, _key: &str, _value: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn missing_schemas_skip_an_apply_but_never_lose_the_old_font() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let targets = Targets { fontconfig: false, gtk: true, qt: false, kde: false, browsers: false };
+        apply(&families(), targets, &env, &NoSchemasGs).unwrap();
+        let gs = FakeGs::default();
+        gs.0.borrow_mut().insert("font-name".into(), "Old 10".into());
+        apply(&families(), targets, &env, &gs).unwrap();
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Inter 11"));
+        assert!(restore(&env, &NoSchemasGs).is_err(), "not restored, and it says so");
+        restore(&env, &gs).unwrap();
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
     }
 
     #[test]

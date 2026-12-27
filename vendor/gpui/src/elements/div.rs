@@ -1302,8 +1302,9 @@ pub trait InteractiveElement: Sized {
     /// Mandara patch: this element's own [`Self::on_scroll`] moves what it
     /// shows, as a scroll container would. A finger that drifts here is then
     /// scrolling, not tapping (a touch elsewhere gets more room to wander).
-    fn scrolls_by_touch(mut self) -> Self {
-        self.interactivity().scrolls_by_touch = true;
+    /// `false` while there is nothing to move.
+    fn scrolls_by_touch(mut self, scrolls: bool) -> Self {
+        self.interactivity().scrolls_by_touch = scrolls;
         self
     }
 

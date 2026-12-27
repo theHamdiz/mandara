@@ -26,6 +26,10 @@ use super::{Preselect, SnipMode, SnipView, report};
 const HIDE_SETTLE: Duration = Duration::from_millis(150);
 /// The frozen overlay fades out before the next frame is taken.
 const OVERLAY_SETTLE: Duration = super::RECORD_START_DELAY;
+/// Then, how often to look whether it is gone, and how many times at most
+/// (5 s; an overlay that never leaves doesn't hold the capture forever).
+const OVERLAY_GONE_EVERY: Duration = Duration::from_millis(20);
+const OVERLAY_GONE_CHECKS: u32 = 250;
 /// Countdown step.
 const TICK: Duration = Duration::from_secs(1);
 
@@ -241,7 +245,7 @@ fn apply(input: Input, cx: &mut App) {
                 stage if stage.visible() => HIDE_SETTLE,
                 _ => Duration::ZERO,
             };
-            capture(generation, settle, cx);
+            capture(generation, settle, snip, cx);
         }
         Stage::Idle => {
             if cx.default_global::<Session>().dock.is_none() {
@@ -291,7 +295,7 @@ fn tick(generation: u64, cx: &mut App) {
 
 /// Takes a fresh frame once the tool's surfaces are gone, then opens the
 /// overlay on it (or runs the pending job).
-fn capture(generation: u64, settle: Duration, cx: &mut App) {
+fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipView>>, cx: &mut App) {
     let focus = crate::capture_output::Focus::snapshot(cx);
     let picker = super::by_compositor::picker(cx);
     let (record, job) = {
@@ -311,6 +315,17 @@ fn capture(generation: u64, settle: Duration, cx: &mut App) {
     cx.spawn(async move |cx| {
         if !settle.is_zero() {
             cx.background_executor().timer(settle).await;
+        }
+        // The overlay fades at the pace of the motion settings: slower ones
+        // outlast `settle`, and its frozen picture must not be captured, nor
+        // cover the windows to pick from.
+        if let Some(overlay) = overlay {
+            for _ in 0..OVERLAY_GONE_CHECKS {
+                if overlay.update(cx, |_, _, _| ()).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(OVERLAY_GONE_EVERY).await;
+            }
         }
         if !cx.update(|cx| current(generation, Stage::Capturing, cx)) {
             return;

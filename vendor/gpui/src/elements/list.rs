@@ -867,7 +867,9 @@ impl StateInner {
     /// Mandara patch: whether the items are taller than the list.
     fn scrolls(&self, height: Pixels) -> bool {
         let padding = self.last_padding.unwrap_or_default();
-        self.items.summary().height + padding.top + padding.bottom > height
+        let items = self.items.summary();
+        // Rows below the view may not be measured yet: they count as more.
+        items.has_unknown_height || items.height + padding.top + padding.bottom > height
     }
 
     fn scroll(
