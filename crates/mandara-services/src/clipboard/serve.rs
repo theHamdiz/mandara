@@ -3,8 +3,7 @@
 //! be all day). It is also offered under a type of its own, by which the
 //! history knows it and takes it as it is instead of having it sent.
 
-use std::fs::File;
-use std::io::{self, Write as _};
+use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -15,6 +14,10 @@ use wayland_protocols_wlr::data_control::v1::client::{zwlr_data_control_device_v
 
 use super::blob::Blob;
 use super::*;
+use crate::pipe::{self, Patience};
+
+/// An app that takes nothing of a paste for this long won't any more.
+const PASTE_STALL: Duration = Duration::from_secs(10);
 
 /// The type a blob is also offered under, with its number.
 const OWN: &str = "x-mandara-blob/";
@@ -26,10 +29,25 @@ fn offered() -> std::sync::MutexGuard<'static, Option<(String, Arc<Blob>)>> {
     OFFERED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The blob these types belong to, when this shell offers it.
-pub(super) fn own(types: &[&str]) -> Option<Arc<Blob>> {
+/// Times a source of ours was asked for its [`OWN`] type.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// What a source of ours says when asked for its [`OWN`] type: never the
+/// same twice.
+fn answer(mark: &str) -> String {
+    format!("{mark} {}", ASKED.fetch_add(1, Ordering::SeqCst) + 1)
+}
+
+/// The blob these types belong to, when this shell offers it. Any app can
+/// list the same types, so the offer is asked (`ask` reads one of its
+/// types), and only a source of ours answers with a number given out since.
+pub(super) fn own(types: &[&str], ask: impl FnOnce(&str) -> Option<Vec<u8>>) -> Option<Arc<Blob>> {
     let mark = types.iter().find(|t| t.starts_with(OWN))?;
-    offered().as_ref().filter(|(own, _)| own == mark).map(|(_, blob)| blob.clone())
+    let blob = offered().as_ref().filter(|(own, _)| own == mark).map(|(_, blob)| blob.clone())?;
+    let before = ASKED.load(Ordering::SeqCst);
+    let said = ask(mark)?;
+    let number: u64 = std::str::from_utf8(&said).ok()?.strip_prefix(mark)?.trim_start().parse().ok()?;
+    (before < number && number <= ASKED.load(Ordering::SeqCst)).then_some(blob)
 }
 
 /// Takes the clipboard with `blob` as `types`, and serves it from a
@@ -88,6 +106,7 @@ struct Serving {
 
 struct State {
     blob: Arc<Blob>,
+    mark: String,
     /// Sources still offered (one per seat).
     sources: usize,
 }
@@ -98,7 +117,7 @@ impl Serving {
         let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
         let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
         let qh = queue.handle();
-        let mut state = State { blob, sources: 0 };
+        let mut state = State { blob, mark: mark.to_string(), sources: 0 };
         let types: Vec<String> = types.into_iter().chain([mark.to_string()]).collect();
         if !ready() {
             return Ok(None);
@@ -138,18 +157,24 @@ fn seats(globals: &GlobalList, qh: &QueueHandle<State>) -> Vec<wl_seat::WlSeat> 
 }
 
 impl State {
-    /// One paste. An app that stops reading early got what it wanted.
-    fn send(&self, fd: OwnedFd) {
-        let sent = || -> io::Result<()> {
-            // Without O_NONBLOCK, or the copy would stop half way.
-            rustix::fs::fcntl_setfl(&fd, rustix::fs::OFlags::empty())?;
-            let mut to = File::from(fd);
-            io::copy(&mut self.blob.reader(), &mut to)?;
-            to.flush()
+    /// One paste, on a thread of its own: a slow app holds up neither the
+    /// others' pastes nor the end of this offer. One that stops reading
+    /// early got what it wanted.
+    fn send(&self, mime: &str, fd: OwnedFd) {
+        let answer = (mime == self.mark).then(|| answer(&self.mark));
+        let blob = self.blob.clone();
+        let paste = move || {
+            let sent = match &answer {
+                Some(answer) => pipe::feed(&fd, &mut answer.as_bytes(), Patience::Between(PASTE_STALL)),
+                None => pipe::feed(&fd, &mut blob.reader(), Patience::Between(PASTE_STALL)),
+            };
+            if let Err(e) = sent
+                && e.kind() != io::ErrorKind::BrokenPipe
+            {
+                tracing::warn!("clipboard: pasting failed: {e}");
+            }
         };
-        if let Err(e) = sent()
-            && e.kind() != io::ErrorKind::BrokenPipe
-        {
+        if let Err(e) = std::thread::Builder::new().name("mandara-clipboard-paste".into()).spawn(paste) {
             tracing::warn!("clipboard: pasting failed: {e}");
         }
     }
@@ -190,7 +215,7 @@ macro_rules! data_control {
         impl Dispatch<$source::$Source, ()> for State {
             fn event(state: &mut Self, source: &$source::$Source, event: $source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
                 match event {
-                    $source::Event::Send { fd, .. } => state.send(fd),
+                    $source::Event::Send { mime_type, fd } => state.send(&mime_type, fd),
                     $source::Event::Cancelled => {
                         source.destroy();
                         state.sources = state.sources.saturating_sub(1);
@@ -224,10 +249,19 @@ mod tests {
     #[test]
     fn an_offer_is_known_by_its_mark() {
         *offered() = Some((format!("{OWN}1-2"), Arc::new(Blob::of(b"png").unwrap())));
-        assert_eq!(own(&["image/png", "x-mandara-blob/1-2"]).unwrap().len(), 3);
-        assert!(own(&["image/png", "x-mandara-blob/1-1"]).is_none(), "an earlier one");
-        assert!(own(&["image/png"]).is_none(), "another app's");
+        let ours = |mark: &str| Some(answer(mark).into_bytes());
+        assert_eq!(own(&["image/png", "x-mandara-blob/1-2"], ours).unwrap().len(), 3);
+        assert!(own(&["image/png", "x-mandara-blob/1-1"], ours).is_none(), "an earlier one");
+        assert!(own(&["image/png"], ours).is_none(), "another app's");
+        // Another app's that lists our type too: it can only repeat what a
+        // source of ours said before, or make something up.
+        let heard = answer("x-mandara-blob/1-2");
+        assert!(own(&["x-mandara-blob/1-2"], |_| Some(heard.into_bytes())).is_none(), "an old answer");
+        for made_up in ["", "png", "x-mandara-blob/1-2", "x-mandara-blob/1-2 99999", "99999"] {
+            assert!(own(&["x-mandara-blob/1-2"], |_| Some(made_up.into())).is_none(), "{made_up:?}");
+        }
+        assert!(own(&["x-mandara-blob/1-2"], |_| None).is_none(), "no answer");
         *offered() = None;
-        assert!(own(&["x-mandara-blob/1-2"]).is_none());
+        assert!(own(&["x-mandara-blob/1-2"], ours).is_none());
     }
 }

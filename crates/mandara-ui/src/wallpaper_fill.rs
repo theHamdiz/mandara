@@ -107,11 +107,13 @@ pub(crate) fn load(path: &Path, fill: WallpaperFill, size: (u32, u32), color: Co
         })
     };
     let Some(copy) = DisplayCopy::of(&source, whole, fill, size, cache) else { return place(&source, whole, false) };
-    // A damaged copy is made again.
-    if copy.file.exists()
-        && let Ok(bg) = place(&copy.file, copy.size, false)
-    {
-        return Ok(bg);
+    if copy.file.exists() {
+        match place(&copy.file, copy.size, false) {
+            Ok(bg) => return Ok(bg),
+            Err(e) if stale() => return Err(e),
+            // A damaged copy is made again.
+            Err(_) => {}
+        }
     }
     if matches!(fill, WallpaperFill::Stretch | WallpaperFill::Tile) {
         // Not on the canvas at the copy's own size: the copy comes first.
@@ -295,6 +297,17 @@ mod tests {
         let gone: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| true);
         assert!(load(&opaque, WallpaperFill::Cover, (160, 90), color, &dir.join("one"), &gone).is_err(), "no longer wanted");
         assert!(!dir.join("one/wallpapers").exists(), "and leaves nothing behind");
+        // Nor is a copy that is there made again for nobody.
+        let file = |path: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(path).unwrap());
+        for fill in [WallpaperFill::Cover, WallpaperFill::Stretch, WallpaperFill::Tile] {
+            let one = dir.join("one");
+            load(&opaque, fill, (160, 90), color, &one, &wanted).unwrap();
+            let kept = std::fs::read_dir(one.join("wallpapers")).unwrap().next().unwrap().unwrap().path();
+            let before = file(&kept);
+            assert!(load(&opaque, fill, (160, 90), color, &one, &gone).is_err(), "{fill:?}");
+            assert_eq!(file(&kept), before, "{fill:?}: the copy was written again");
+            std::fs::remove_dir_all(&one).unwrap();
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

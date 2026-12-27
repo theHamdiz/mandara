@@ -24,7 +24,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::SystemTime;
 
 use image::error::{DecodingError, ImageFormatHint, LimitError, LimitErrorKind};
-use image::{DynamicImage, ImageBuffer, ImageError, ImageFormat, ImageResult, RgbImage};
+use image::{DynamicImage, ImageBuffer, ImageDecoder as _, ImageError, ImageFormat, ImageResult, RgbImage};
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::{DecoderOptions, JpegScale};
 use zune_jpeg::{JpegDecoder, ScanlineReadStatus};
@@ -59,7 +59,9 @@ enum Source {
     /// `strip` holds `have` decoded rows, of which `used` were handed out.
     Jpeg { decoder: Box<Jpeg>, strip: Vec<u8>, have: usize, used: usize },
     Png { reader: Box<png::Reader<BufReader<File>>>, row: Vec<u8> },
-    Whole(Arc<DynamicImage>),
+    /// `strip` holds the last rows turned into RGB or RGBA, for a picture
+    /// that is something else (gray, 16 bits a sample).
+    Whole { img: Arc<DynamicImage>, strip: Vec<u8> },
 }
 
 /// A picture handed out from its top row to its bottom one.
@@ -108,9 +110,13 @@ const MAX_JPEG_BYTES: u64 = 512 << 20;
 fn jpeg(path: &Path) -> ImageResult<Option<Jpeg>> {
     let mut decoder = JpegDecoder::new_with_options(Cursor::new(read_regular(path, MAX_JPEG_BYTES)?), jpeg_options());
     decoder.decode_headers().map_err(jpeg_error)?;
+    Ok(in_one_pass(&decoder).then_some(decoder))
+}
+
+/// Whether [`jpeg`] takes the picture whose headers `decoder` read.
+fn in_one_pass<R: zune_core::bytestream::ZByteReaderTrait>(decoder: &JpegDecoder<R>) -> bool {
     let colour = matches!(decoder.input_colorspace(), Some(ColorSpace::YCbCr | ColorSpace::RGB));
-    let one_pass = decoder.buffers_all_coefficients() == Some(false);
-    Ok((colour && one_pass).then_some(decoder))
+    colour && decoder.buffers_all_coefficients() == Some(false)
 }
 
 fn png(file: File) -> ImageResult<Option<png::Reader<BufReader<File>>>> {
@@ -138,7 +144,7 @@ impl Rows {
     pub fn open(path: &Path, rgba: bool) -> ImageResult<Self> {
         match Self::streamed(path, rgba)? {
             Some(rows) => Ok(rows),
-            None => Ok(Self::of(path, plain(open_shared(path)?))),
+            None => Ok(Self::of(path, open_shared(path)?)),
         }
     }
 
@@ -167,13 +173,13 @@ impl Rows {
 
     /// The rows of an already decoded picture.
     pub fn of_image(img: Arc<DynamicImage>) -> Self {
-        Self::of(Path::new(""), plain(img))
+        Self::of(Path::new(""), img)
     }
 
-    /// The rows of an RGB or RGBA picture read from `path`.
+    /// The rows of a picture read from `path`.
     fn of(path: &Path, img: Arc<DynamicImage>) -> Self {
-        let channels = if matches!(*img, DynamicImage::ImageRgb8(_)) { RGB } else { RGBA };
-        Self { path: path.to_path_buf(), size: (img.width(), img.height()), channels, source: Source::Whole(img), at: 0, stale: None }
+        let channels = if img.color().has_alpha() { RGBA } else { RGB };
+        Self { path: path.to_path_buf(), size: (img.width(), img.height()), channels, source: Source::Whole { img, strip: Vec::new() }, at: 0, stale: None }
     }
 
     fn sized(path: &Path, size: (u32, u32), channels: usize, source: Source) -> ImageResult<Self> {
@@ -245,6 +251,7 @@ impl Rows {
         }
         let y = self.at as usize;
         self.at += 1;
+        let channels = self.channels;
         match &mut self.source {
             Source::Jpeg { strip, used, .. } => {
                 *used += 1;
@@ -255,7 +262,25 @@ impl Rows {
                 reader.read_row(row).map_err(png_error)?.ok_or_else(cut_short)?;
                 Ok(Some(row))
             }
-            Source::Whole(img) => Ok(Some(&img.as_bytes()[y * line..][..line])),
+            Source::Whole { img, strip } => {
+                let as_it_is = match &**img {
+                    DynamicImage::ImageRgb8(_) => channels == RGB,
+                    DynamicImage::ImageRgba8(_) => channels == RGBA,
+                    _ => false,
+                };
+                if as_it_is {
+                    return Ok(Some(&img.as_bytes()[y * line..][..line]));
+                }
+                let first = y % STRIP_ROWS;
+                if first == 0 || strip.is_empty() {
+                    // A few rows at a time: a second whole copy would be as
+                    // large as the picture.
+                    let top = (y - first) as u32;
+                    let part = img.crop_imm(0, top, img.width(), (STRIP_ROWS as u32).min(img.height() - top));
+                    *strip = if channels == RGBA { part.into_rgba8().into_raw() } else { part.into_rgb8().into_raw() };
+                }
+                Ok(Some(&strip[first * line..][..line]))
+            }
         }
     }
 
@@ -267,8 +292,7 @@ impl Rows {
         if (img.width(), img.height()) != self.size {
             return Err(cut_short());
         }
-        let img = if self.channels == RGBA && !matches!(*img, DynamicImage::ImageRgba8(_)) { Arc::new(DynamicImage::ImageRgba8(img.to_rgba8())) } else { plain(img) };
-        self.source = Source::Whole(img);
+        self.source = Source::Whole { img, strip: Vec::new() };
         Ok(())
     }
 
@@ -342,15 +366,6 @@ impl Rows {
 fn picture(pixels: Vec<u8>, (w, h): (u32, u32), channels: usize) -> ImageResult<DynamicImage> {
     let made = if channels == RGBA { ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgba8) } else { ImageBuffer::from_raw(w, h, pixels).map(DynamicImage::ImageRgb8) };
     made.ok_or_else(cut_short)
-}
-
-/// `img` as RGB or RGBA (as it is when it already is).
-fn plain(img: Arc<DynamicImage>) -> Arc<DynamicImage> {
-    match &*img {
-        DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_) => img,
-        other if other.color().has_alpha() => Arc::new(DynamicImage::ImageRgba8(other.to_rgba8())),
-        other => Arc::new(DynamicImage::ImageRgb8(other.to_rgb8())),
-    }
 }
 
 /// A picture's size from its header.
@@ -541,10 +556,31 @@ impl Drop for Room {
     }
 }
 
+/// Bytes of pixels [`Rows`] holds of `path` when it has to be decoded whole
+/// (16-bit samples count twice); `None` when it comes a few rows at a time.
+/// Judged from the header.
+pub fn whole_bytes(path: &Path) -> ImageResult<Option<u64>> {
+    let mut file = open_regular(path)?;
+    let streams = match format_of(&mut file)? {
+        Some(ImageFormat::Jpeg) => {
+            let mut decoder = JpegDecoder::new_with_options(BufReader::new(file), jpeg_options());
+            decoder.decode_headers().map_err(jpeg_error)?;
+            in_one_pass(&decoder)
+        }
+        Some(ImageFormat::Png) => png(file)?.is_some(),
+        _ => false,
+    };
+    if streams {
+        return Ok(None);
+    }
+    let decoder = image::ImageReader::new(BufReader::new(open_regular(path)?)).with_guessed_format()?.into_decoder()?;
+    Ok(Some(decoder.total_bytes()))
+}
+
 /// About how much reading `path` through [`Rows`] or [`reduced`] holds: the
 /// file, a few rows and a quarter-size copy for a JPEG that comes in one
-/// pass, two bytes a sample more for one that comes in several, a few rows for a PNG, and the
-/// whole picture for the rest.
+/// pass, two bytes a sample more for one that comes in several, a few rows
+/// for a PNG that comes in order, and the whole picture for the rest.
 fn decode_bytes(path: &Path) -> Option<u64> {
     let mut file = open_regular(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -554,13 +590,15 @@ fn decode_bytes(path: &Path) -> Option<u64> {
             let mut decoder = JpegDecoder::new_with_options(BufReader::new(file), jpeg_options());
             decoder.decode_headers().ok()?;
             let (w, h) = decoder.dimensions()?;
-            let whole = if decoder.buffers_all_coefficients()? { bytes(w as u32, h as u32) } else { 0 };
+            let whole = if in_one_pass(&decoder) { 0 } else { bytes(w as u32, h as u32) };
             let quarter = (w as u64).div_ceil(4) * (h as u64).div_ceil(4) * REDUCED_BYTES;
             Some(len + bytes(w as u32, 2 * STRIP_ROWS as u32) + quarter + whole)
         }
         format => {
-            let (w, h) = image::ImageReader::new(BufReader::new(file)).with_guessed_format().ok()?.into_dimensions().ok()?;
-            Some(if format == Some(ImageFormat::Png) { bytes(w, STRIP_ROWS as u32) } else { len + bytes(w, h) })
+            let (w, h) = dimensions(path).ok()?;
+            let strip = bytes(w, STRIP_ROWS as u32);
+            let Some(whole) = whole_bytes(path).ok()? else { return Some(strip) };
+            Some(if format == Some(ImageFormat::Png) { whole + strip } else { len + whole.max(bytes(w, h)) })
         }
     }
 }
@@ -704,7 +742,7 @@ mod tests {
         let path = dir.path().join("p.jpg");
         std::fs::write(&path, include_bytes!("../tests/progressive.jpg")).unwrap();
         let (a, b) = (Rows::open(&path, true).unwrap(), Rows::open(&path, false).unwrap());
-        assert!(matches!((&a.source, &b.source), (Source::Whole(a), Source::Whole(b)) if Arc::ptr_eq(a, b)));
+        assert!(matches!((&a.source, &b.source), (Source::Whole { img: a, .. }, Source::Whole { img: b, .. }) if Arc::ptr_eq(a, b)));
         assert!(reduced(&path, |_| true).unwrap().is_none(), "no decoder of its own");
         assert_eq!(thumbnail(&path, 8).unwrap().to_rgb8(), open_image(&path).unwrap().thumbnail(8, 8).to_rgb8());
     }
@@ -745,10 +783,23 @@ mod tests {
         waiting.join().unwrap();
         let dir = tempfile::tempdir().unwrap();
         for path in files(dir.path()) {
-            let whole = 403 * 251 * 4;
+            let (pixels, strip) = (403 * 251, 403 * STRIP_ROWS as u64 * 4);
             let held = decode_bytes(&path).unwrap();
-            let streamed = matches!(path.file_name().unwrap().to_str(), Some("a.jpg" | "b.png" | "c.png"));
-            assert_eq!(held < whole, streamed || path.extension().is_some_and(|e| e == "png" || e == "jpg"), "{path:?}: {held}");
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let whole = match name {
+                "a.jpg" | "b.png" | "c.png" => None,
+                "gray.jpg" | "gray.png" => Some(pixels),
+                "deep.png" => Some(pixels * 6),
+                "d.webp" => Some(pixels * 3),
+                other => panic!("{other}"),
+            };
+            assert_eq!(whole_bytes(&path).unwrap(), whole, "{name}");
+            match (name, whole) {
+                ("b.png" | "c.png", _) => assert_eq!(held, strip, "{name}"),
+                ("gray.png" | "deep.png", Some(whole)) => assert_eq!(held, whole + strip, "{name}"),
+                (_, None) => assert!(held < pixels * 4, "{name}: {held}"),
+                (_, Some(_)) => assert!(held > pixels * 4, "{name}: {held}"),
+            }
         }
         assert_eq!(decode_bytes(Path::new("/nonexistent")), None);
     }

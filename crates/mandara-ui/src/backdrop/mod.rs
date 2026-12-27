@@ -794,6 +794,9 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
     let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
+    if !items.iter().any(|w| matches!(w.kind, WidgetKind::Quran(_))) {
+        crate::plugins::quran::off_the_desktop(cx);
+    }
     if items.is_empty() {
         return widgets::WidgetScene::default();
     }
@@ -1687,7 +1690,13 @@ impl Renderer {
 
     fn sync_outputs(&mut self, host: &Host, events: &async_channel::Sender<Event>) {
         let infos = host.outputs();
-        self.outs.retain(|o| infos.iter().any(|i| i.id == o.id));
+        self.outs.retain_mut(|o| {
+            let there = infos.iter().any(|i| i.id == o.id);
+            if !there {
+                uncover(o, events);
+            }
+            there
+        });
         // Drop Niri backdrop paints for outputs that are gone; keep entries
         // for connected canvases that have not configured yet.
         self.backdrop_pending.retain(|id, _| infos.iter().any(|i| i.id == *id));
@@ -1706,6 +1715,7 @@ impl Renderer {
                 _ => None,
             };
             if !info.has_canvas && out.geom.is_some() {
+                uncover(out, events);
                 out.reset();
             }
             if geom != out.geom {

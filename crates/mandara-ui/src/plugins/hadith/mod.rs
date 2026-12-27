@@ -55,6 +55,7 @@ use mandara_services::hadith::{GradeClass, refs};
 use mandara_services::jannah::meanings::shorten;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
+use smallvec::SmallVec;
 
 use super::jannah::{ArabicSize, arabic_ui, gold};
 use super::at_rest::{self, Rest, Rests};
@@ -677,21 +678,22 @@ pub(crate) fn peek(shared: &Shared, by: i64, cx: &mut App) -> Option<Card> {
     let s = settings(cx);
     let (slot, pool) = today_key(&s);
     let at = slot + by;
-    let missing = {
+    let (missing, from) = {
         let mut m = shared.borrow_mut();
-        if m.peeks.pool != pool {
-            m.peeks = Peeks { pool: pool.clone(), ..Peeks::default() };
+        let from = Peeks::sources(&s.daily, |c| status(&m, c));
+        if m.peeks.pool != pool || m.peeks.from != from {
+            m.peeks = Peeks { pool: pool.clone(), from: from.clone(), ..Peeks::default() };
         }
         let missing = m.peeks.missing(at);
         if missing.is_empty() {
             return m.peeks.cards.get(&at).cloned().flatten();
         }
-        missing
+        (missing, from)
     };
-    let daily = daily_on_disk(shared, &s);
-    if daily.is_empty() {
+    if from.is_empty() {
         return None;
     }
+    let daily: Vec<Collection> = from.iter().map(|(c, _)| *c).collect();
     shared.borrow_mut().peeks.loading.extend(missing.iter().copied());
     let lang = s.lang.code();
     let task = cx.background_spawn(async move {
@@ -705,8 +707,9 @@ pub(crate) fn peek(shared: &Shared, by: i64, cx: &mut App) -> Option<Card> {
             let Some(shared) = weak.upgrade() else { return };
             {
                 let mut m = shared.borrow_mut();
-                // Other collections (or another language) were chosen since.
-                if m.peeks.pool != pool {
+                // Other collections (or another language) were chosen, or
+                // more was downloaded, since.
+                if m.peeks.pool != pool || m.peeks.from != from {
                     return;
                 }
                 for slot in &slots {
@@ -728,6 +731,8 @@ pub(crate) fn peek(shared: &Shared, by: i64, cx: &mut App) -> Option<Card> {
 struct Peeks {
     /// What they are picked from ([`rotation::pool_key`]).
     pool: String,
+    /// Those of them on disk, and whether with their translation.
+    from: SmallVec<[(Collection, bool); 4]>,
     cards: BTreeMap<i64, Option<Card>>,
     loading: BTreeSet<i64>,
 }
@@ -738,6 +743,11 @@ const PEEK_AROUND: i64 = 8;
 const PEEK_NEAR: i64 = 3;
 
 impl Peeks {
+    /// What a look at the `daily` collections can be picked from now.
+    fn sources<'a>(daily: &[Collection], status: impl Fn(Collection) -> Option<&'a Status>) -> SmallVec<[(Collection, bool); 4]> {
+        daily.iter().filter_map(|c| status(*c).filter(|s| s.arabic).map(|s| (*c, s.complete()))).collect()
+    }
+
     /// The slots to read now for a look at `at`: none while it and its
     /// neighbours are there or on their way.
     fn missing(&self, at: i64) -> Vec<i64> {
@@ -1446,5 +1456,18 @@ mod tests {
         assert_ne!(grade_color(GradeClass::Sahih, &p), grade_color(GradeClass::Daif, &p));
         assert_ne!(grade_color(GradeClass::Sahih, &p), grade_color(GradeClass::Hasan, &p));
         assert_eq!(grade_label(GradeClass::Daif), "Da'if");
+    }
+
+    /// Looks picked before a collection or its translation was downloaded
+    /// are picked again after it.
+    #[test]
+    fn looks_follow_what_is_downloaded() {
+        let on_disk = |collection, translated: bool| Status { collection, arabic: true, translation: Some(("eng".into(), translated)), bytes: 1 };
+        let sources = |have: &[Status]| Peeks::sources(&[Collection::Bukhari, Collection::Muslim], |c| have.iter().find(|s| s.collection == c));
+        let one = sources(&[on_disk(Collection::Bukhari, true)]);
+        assert_eq!(one[..], [(Collection::Bukhari, true)]);
+        assert!(one != sources(&[on_disk(Collection::Bukhari, true), on_disk(Collection::Muslim, true)]));
+        assert!(one != sources(&[on_disk(Collection::Bukhari, false)]));
+        assert!(sources(&[Status { arabic: false, ..on_disk(Collection::Bukhari, true) }]).is_empty());
     }
 }

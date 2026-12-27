@@ -625,6 +625,10 @@ fn thumb_of(path: &Path) -> Option<image::DynamicImage> {
     if w.max(h) > IMAGE_MAX_DIM || u64::from(w) * u64::from(h) * RGB_BYTES > IMAGE_MAX_ALLOC {
         return None;
     }
+    // What can't shrink as it is read must fit whole, at its own depth.
+    if picture::whole_bytes(path).ok()?.is_some_and(|whole| whole > IMAGE_MAX_ALLOC) {
+        return None;
+    }
     let _room = picture::Room::for_picture(path);
     if w.max(h) <= THUMB_MAX_PX {
         return Some(picture::open_image(path).ok()?.resize(THUMB_MAX_PX, THUMB_MAX_PX, image::imageops::FilterType::Triangle));

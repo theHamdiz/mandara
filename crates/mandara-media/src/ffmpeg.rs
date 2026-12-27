@@ -221,18 +221,24 @@ pub fn probe_until(
     Ok(probe)
 }
 
-/// A file as it was when it was probed.
+/// A file as it was when it was probed. Another one put in its place is
+/// told apart even when it kept the length and the modification time.
 #[derive(PartialEq)]
 struct Stamp {
     path: std::path::PathBuf,
+    /// Device and inode.
+    file: (u64, u64),
     len: u64,
     modified: Option<std::time::SystemTime>,
+    /// When the file was last touched in any way, in seconds and nanoseconds.
+    changed: (i64, i64),
 }
 
 impl Stamp {
     fn of(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt as _;
         let meta = std::fs::metadata(path).ok()?;
-        Some(Self { path: ffmpeg_input(path), len: meta.len(), modified: meta.modified().ok() })
+        Some(Self { path: ffmpeg_input(path), file: (meta.dev(), meta.ino()), len: meta.len(), modified: meta.modified().ok(), changed: (meta.ctime(), meta.ctime_nsec()) })
     }
 }
 
@@ -391,7 +397,8 @@ impl Decode {
             "-1",
         ]);
         // Every thread of ffmpeg's holds pictures of its own.
-        let device = hw::vaapi().device.as_ref().filter(|_| vaapi);
+        // The GPU is only asked about when it is wanted.
+        let device = if vaapi { hw::vaapi().device.as_ref() } else { None };
         let threads = if device.is_some() { 1 } else { software_threads(&probe) };
         cmd.args(["-threads", &threads.to_string()]);
         if let Some(dev) = device {
@@ -866,6 +873,22 @@ mod tests {
         assert!(probe(&dir.path().join("none.mkv")).is_err());
     }
 
+    /// A clip swapped for one of the same length and time is another clip.
+    #[test]
+    fn a_replaced_clip_has_another_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let (clip, other) = (dir.path().join("clip.mp4"), dir.path().join("other.mp4"));
+        std::fs::write(&clip, b"one").unwrap();
+        std::fs::write(&other, b"two").unwrap();
+        let before = Stamp::of(&clip).unwrap();
+        assert!(Stamp::of(&clip).as_ref() == Some(&before));
+        std::fs::File::options().write(true).open(&other).unwrap().set_modified(before.modified.unwrap()).unwrap();
+        std::fs::rename(&other, &clip).unwrap();
+        let after = Stamp::of(&clip).unwrap();
+        assert_eq!((after.len, after.modified), (before.len, before.modified));
+        assert!(after != before);
+    }
+
     /// Every way a clip can come out of ffmpeg shows the colours the filter
     /// chain gives.
     #[test]
@@ -889,11 +912,11 @@ mod tests {
             let raw = Command::new(&ffmpeg).args(["-nostdin", "-v", "error", "-i"]).arg(&clip).args(["-frames:v", "1", "-vf", "scale=320:240:out_color_matrix=bt709,format=yuv420p", "-f", "rawvideo", "pipe:1"]).output().unwrap().stdout;
             let want = Picture::from_yuv420(320, 240, Duration::ZERO, raw).unwrap().to_rgba_image().unwrap();
             for vaapi in [false, true] {
-                if vaapi && hw::vaapi().device.is_none() {
+                if vaapi && !(hw::vaapi().device.is_some() && hw::vaapi().h264) {
                     continue;
                 }
-                let Ok((mut decode, _)) = Decode::spawn(&clip, vaapi) else { continue };
-                let Ok(Some(got)) = decode.next_picture(&AtomicBool::new(false)) else { continue };
+                let (mut decode, _) = Decode::spawn(&clip, vaapi).unwrap_or_else(|e| panic!("{space} vaapi {vaapi}: {e}"));
+                let got = decode.next_picture(&AtomicBool::new(false)).unwrap().unwrap_or_else(|| panic!("{space} vaapi {vaapi}: no picture"));
                 let got = got.to_rgba_image().unwrap();
                 let off: u64 = got.as_raw().iter().zip(want.as_raw()).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
                 // The filter resamples the colours of the other kind, which

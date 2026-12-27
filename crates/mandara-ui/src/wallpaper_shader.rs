@@ -547,8 +547,10 @@ pub type Shared = Rc<RefCell<Player>>;
 
 impl Player {
     pub fn new(look: Look, frames: Frames, duration: Duration) -> Self {
+        let subject = look.subject;
         let mut player = Self::covering(look, frames.from, duration);
         player.wait = Wait::Nothing;
+        player.look.subject = subject;
         player.take(frames.to, frames.aux);
         player
     }
@@ -873,5 +875,7 @@ mod tests {
         assert_eq!(p.state(), State::Waiting);
         assert_eq!(p.progress(Instant::now()), 0.0, "nothing plays before the first frame");
         assert!(!p.look.subject, "no helper image, no subject");
+        let p = Player::new(look(WallpaperTransition::Sketch), Frames { from: frame(16), to: frame(16), aux: Some(frame(16)) }, Duration::from_secs(1));
+        assert!(p.look.subject, "the helper image marks the subject");
     }
 }

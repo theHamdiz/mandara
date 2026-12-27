@@ -137,7 +137,7 @@ pub fn ensure(sb: &Sandbox) -> Result<()> {
     write(&sb.etc().join("passwd"), PASSWD)?;
     write(&sb.etc().join("group"), GROUP)?;
     write(&sb.etc().join("hostname"), HOSTNAME)?;
-    mkdir(&sb.login().join(Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR).file_name().unwrap_or_default()))?;
+    login_folder(sb)?;
     apps(sb)?;
     interface_font(&home.join("data/fonts"))?;
     downloads(&home.join("Downloads"))?;
@@ -145,6 +145,12 @@ pub fn ensure(sb: &Sandbox) -> Result<()> {
     covers(sb)?;
     track(sb)?;
     mattes(sb)
+}
+
+/// The sandbox's own folder for wallpapers shared with the login screen. A
+/// sandbox made before it had one gets it now.
+pub fn login_folder(sb: &Sandbox) -> Result<()> {
+    mkdir(&sb.login().join(Path::new(mandara_config::paths::LOGIN_WALLPAPER_DIR).file_name().unwrap_or_default()))
 }
 
 fn mkdir(dir: &Path) -> Result<()> {

@@ -488,6 +488,7 @@ fn start_shell(sb: &Sandbox, state: &State) -> Result<()> {
     if headless::wayland_socket(&sb.runtime).is_none() {
         return Err("the sandbox compositor is not running".into());
     }
+    demo::login_folder(sb)?;
     let mut cmd = sb.command("bwrap");
     cmd.args(bwrap_args(sb, &state.bin)).arg(&state.bin).arg("run").env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
     let pid = sb.start("shell", &mut cmd)?;
@@ -507,6 +508,7 @@ fn run_bin(sb: &Sandbox, args: &[String]) -> Result<()> {
         return Err(USAGE.into());
     }
     let state = sb.state()?;
+    demo::login_folder(sb)?;
     let mut cmd = sb.command("bwrap");
     cmd.args(bwrap_args(sb, &state.bin)).arg(&state.bin).args(args).env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
     let pid = sb.start("run", &mut cmd)?;

@@ -2,7 +2,7 @@
 //! and/or put on the clipboard — all in-process Rust (capture comes from
 //! [`crate::screencopy`], clipboard from `wl-clipboard-rs`).
 
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use mandara_i18n::tf;
 use serde::Serialize;
 
 use crate::clipboard::blob::{self, Blob};
+use crate::pipe::{self, Patience};
 
 pub mod png;
 
@@ -118,7 +119,7 @@ fn pipe_to(command: &str, png: Arc<Blob>) -> Result<(), String> {
         .map_err(|e| format!("{command}: {e}"))?;
     let stdin = child.stdin.take().ok_or("no stdin")?;
     std::thread::spawn(move || {
-        if let Err(e) = write_before(&stdin, &mut png.reader(), PIPE_WRITE_TIMEOUT) {
+        if let Err(e) = pipe::feed(&stdin, &mut png.reader(), Patience::InAll(PIPE_WRITE_TIMEOUT)) {
             // The consumer never read its input: don't leave it waiting.
             tracing::warn!("screenshot pipe: {e}; stopping the command");
             let _ = child.kill();
@@ -131,40 +132,6 @@ fn pipe_to(command: &str, png: Arc<Blob>) -> Result<(), String> {
 
 /// How long a piped command gets to take the whole image.
 const PIPE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// Writes all of `source` to `pipe` (made non-blocking) within `timeout`.
-fn write_before(pipe: &std::process::ChildStdin, source: &mut dyn Read, timeout: std::time::Duration) -> std::io::Result<()> {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    fcntl_setfl(pipe, fcntl_getfl(pipe)? | OFlags::NONBLOCK)?;
-    let deadline = std::time::Instant::now() + timeout;
-    let mut chunk = vec![0; PIPE_CHUNK];
-    loop {
-        let read = source.read(&mut chunk)?;
-        if read == 0 {
-            return Ok(());
-        }
-        let mut rest = &chunk[..read];
-        while !rest.is_empty() {
-            match rustix::io::write(pipe, rest) {
-                Ok(n) => rest = &rest[n..],
-                Err(rustix::io::Errno::INTR) => {}
-                Err(rustix::io::Errno::AGAIN) => {
-                    let left = deadline.saturating_duration_since(std::time::Instant::now());
-                    if left.is_zero() {
-                        return Err(std::io::ErrorKind::TimedOut.into());
-                    }
-                    let wait = Timespec { tv_sec: left.as_secs() as i64, tv_nsec: i64::from(left.subsec_nanos()) };
-                    poll(&mut [PollFd::new(pipe, PollFlags::OUT)], Some(&wait))?;
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
-}
-
-/// Bytes handed to a pipe at a time (what a pipe holds).
-const PIPE_CHUNK: usize = 64 * 1024;
 
 /// Saves (folder, name pattern, format), copies (PNG) and / or pipes an
 /// image per the screenshot settings.
@@ -228,21 +195,6 @@ pub fn describe(r: &CaptureResult) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_pipe_nobody_reads_times_out_and_a_reader_gets_everything() {
-        let spawn = |cmd: &str| std::process::Command::new("sh").arg("-c").arg(cmd).stdin(std::process::Stdio::piped()).spawn().unwrap();
-        let big = vec![7u8; 4 << 20];
-        let mut stuck = spawn("sleep 30");
-        let err = super::write_before(stuck.stdin.as_ref().unwrap(), &mut &big[..], std::time::Duration::from_millis(100)).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
-        let _ = stuck.kill();
-        let _ = stuck.wait();
-        let mut reader = spawn("cat > /dev/null");
-        super::write_before(reader.stdin.as_ref().unwrap(), &mut &big[..], std::time::Duration::from_secs(20)).unwrap();
-        drop(reader.stdin.take());
-        assert!(reader.wait().unwrap().success());
-    }
-
     use super::*;
 
     #[test]

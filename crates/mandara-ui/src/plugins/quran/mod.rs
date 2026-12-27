@@ -316,9 +316,25 @@ pub(crate) struct Model {
     /// The book was let go and reads again when wanted: what
     /// `quran status` says of it meanwhile.
     resting: Option<About>,
-    /// A sidebar card or a desktop widget shows the book: it stays.
-    shown: bool,
+    /// What shows the book beside the panel: it stays meanwhile.
+    shown: Shown,
     rest: Rest,
+}
+
+/// The places beside the panel that show the book.
+#[derive(Copy, Clone, Default, PartialEq, Eq)]
+struct Shown {
+    /// The sidebar's card is there.
+    card: bool,
+    /// A widget is on the desktop.
+    widget: bool,
+}
+
+impl Shown {
+    /// `place` shows it no more: whether that was the last one.
+    fn gone(&mut self, place: fn(&mut Self) -> &mut bool) -> bool {
+        std::mem::take(place(self)) && *self == Self::default()
+    }
 }
 
 /// What `quran status` says of a loaded book.
@@ -364,7 +380,7 @@ impl Rests for Model {
     /// is missing: reading it again would go and download that unasked.
     fn let_go(shared: &Shared, _: &mut App) -> bool {
         let mut m = shared.borrow_mut();
-        if m.shown || m.pending || m.meaning_error.is_some() || m.playback.status != Status::Stopped {
+        if m.shown != Shown::default() || m.pending || m.meaning_error.is_some() || m.playback.status != Status::Stopped {
             return false;
         }
         let Data::Ready(book) = &m.data else { return false };
@@ -409,7 +425,7 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         open_request: None,
         waiters: Vec::new(),
         resting: None,
-        shown: false,
+        shown: Shown::default(),
         rest: Rest::default(),
     }));
     cx.set_global(GlobalQuran(shared.clone()));
@@ -726,6 +742,7 @@ fn load_command(cx: &mut App) -> Output {
             }
             changed(&shared, cx);
             let _ = tx.try_send(Ok(status_json(&shared).to_string()));
+            at_rest::used(&shared, cx);
         });
     })
     .detach();
@@ -871,14 +888,29 @@ pub(crate) fn copy_text(book: &Book, g: u16, with_meaning: bool) -> String {
     }
 }
 
+/// A place that showed the book is gone: after the last one, the book rests
+/// again.
+fn unshown(cx: &mut App, place: fn(&mut Shown) -> &mut bool) {
+    let Some(shared) = cx.try_global::<GlobalQuran>().map(|g| g.0.clone()) else { return };
+    let last = shared.borrow_mut().shown.gone(place);
+    if last {
+        at_rest::used(&shared, cx);
+    }
+}
+
 // ── Desktop widgets ──────────────────────────────────────────────────────
+
+/// No widget of the plugin is on the desktop.
+pub fn off_the_desktop(cx: &mut App) {
+    unshown(cx, |shown| &mut shown.widget);
+}
 
 /// What the desktop widgets show (`None` until the content is loaded).
 pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::QuranInfo> {
     let own = own_lang(cx);
     let _lang = mandara_i18n::scoped(own);
     let shared = model(cx);
-    shared.borrow_mut().shown = true;
+    shared.borrow_mut().shown.widget = true;
     ensure(&shared, cx);
     let book = book(&shared)?;
     let today = book.today()?;
@@ -972,7 +1004,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
 fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let shared = model(cx);
     shared.borrow().views.track(window);
-    shared.borrow_mut().shown = true;
+    shared.borrow_mut().shown.card = true;
     ensure(&shared, cx);
     let f = fonts(cx);
     let accent = gold(palette);
@@ -1115,12 +1147,18 @@ fn ayah_json(shared: &Shared, book: &Book, g: u16) -> Value {
     })
 }
 
+/// Commands that answer without the book, so they never wait for one that
+/// was let go (or have its missing files downloaded): the panel opens at
+/// once and the book follows, `quran load` and `quran download` read it
+/// themselves, and nothing is recited while it is away.
+const WITHOUT_BOOK: &[&str] =
+    &["quran open", "quran language", "quran status", "quran load", "quran download", "quran remove", "quran editions", "quran pause", "quran resume", "quran stop"];
+
 /// `spec`, answering once a book that was let go is read again (a few
 /// hundredths of a second, off the UI thread). With a book loaded, or none
 /// at all, it answers as it did.
 fn with_book(mut spec: CommandSpec) -> CommandSpec {
-    // The panel opens at once and the book follows.
-    if spec.path == "quran open" {
+    if WITHOUT_BOOK.contains(&spec.path) {
         return spec;
     }
     let handler = spec.handler.clone();
@@ -1452,8 +1490,8 @@ pub fn register(r: &mut PluginRegistry) {
             }
         },
     );
-    // The Qur'an text is the plugin's model (search, commands, panel); the card keeps only its view.
-    r.sidebar_card(ID, mandara_plugins::CardRelease::Views);
+    // The text the card showed rests once nothing else shows it.
+    r.sidebar_card(ID, mandara_plugins::CardRelease::shared(|cx| unshown(cx, |shown| &mut shown.card)));
     // Registered after the plugin (registering clears a plugin's kinds).
     use mandara_config::desktop_widgets::{DesktopWidget, Look, Plate, QuranLayout, QuranWidget, WidgetKind};
     let one = |w: QuranWidget| vec![DesktopWidget { kind: WidgetKind::Quran(w), ..DesktopWidget::default() }];
@@ -1521,6 +1559,34 @@ mod tests {
         let newer = loads.start();
         assert!(!loads.lands(again, &Data::Idle, false));
         assert!(loads.lands(newer, &Data::Idle, false));
+    }
+
+    /// The book rests again once the last place that shows it is gone, told
+    /// once.
+    #[test]
+    fn the_last_place_gone_lets_the_book_rest() {
+        let mut shown = Shown { card: true, widget: true };
+        assert!(!shown.gone(|s| &mut s.widget), "the card still shows it");
+        assert!(!shown.gone(|s| &mut s.widget));
+        assert!(shown.gone(|s| &mut s.card));
+        assert!(!shown.gone(|s| &mut s.card), "already gone");
+    }
+
+    /// Asking about the plugin, or loading and removing its files, must not
+    /// wait for the book or have anything downloaded.
+    #[test]
+    fn commands_without_the_book_are_real_ones_and_answer_as_they_are() {
+        let mut r = PluginRegistry::default();
+        register(&mut r);
+        for path in WITHOUT_BOOK {
+            assert!(r.commands.all().iter().any(|c| c.path == *path), "{path}");
+            let spec = CommandSpec::new(path, "", |_, _| Ok(Value::Null));
+            let handler = spec.handler.clone();
+            assert!(Rc::ptr_eq(&with_book(spec).handler, &handler), "{path}");
+        }
+        let spec = CommandSpec::new("quran today", "", |_, _| Ok(Value::Null));
+        let handler = spec.handler.clone();
+        assert!(!Rc::ptr_eq(&with_book(spec).handler, &handler));
     }
 
     /// Warm views reuse resolved settings; language and config edits still take effect.

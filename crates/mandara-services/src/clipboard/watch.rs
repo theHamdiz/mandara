@@ -131,7 +131,7 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
                     &app,
                     Some(&mut pin),
                     |mime| read(offer.borrow_mut().receive(mime).ok()?, READ_TIMEOUT, read_limit_for_mime(mime, &policy)),
-                    |mime| match serve::own(&types) {
+                    |mime| match serve::own(&types, |mark| read(offer.borrow_mut().receive(mark).ok()?, READ_TIMEOUT, MARK_LIMIT)) {
                         Some(blob) => Some(blob),
                         None => read_blob(offer.borrow_mut().receive(mime).ok()?, READ_TIMEOUT, read_limit_for_mime(mime, &policy)).map(Arc::new),
                     },
@@ -162,6 +162,9 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
     }
     Ok(())
 }
+
+/// Longest answer read from an offer that says it is this shell's.
+const MARK_LIMIT: usize = 256;
 
 /// Bounds pipe reads by the offered MIME type instead of always reading up to `READ_CEILING`.
 fn read_limit_for_mime(mime: &str, policy: &ClipboardPolicy) -> usize {

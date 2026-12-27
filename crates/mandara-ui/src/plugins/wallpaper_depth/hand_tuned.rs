@@ -182,7 +182,8 @@ pub fn segment(img: &DynamicImage) -> Segmentation {
     }
     let small = crate::wallpaper::fit_within(img, ANALYSIS_MAX, ANALYSIS_MAX).to_rgb8();
     let full = mask_size((img.width(), img.height()));
-    segment_small(&small, || Some(if full == (img.width(), img.height()) { img.to_rgb8() } else { crate::wallpaper::shrink(img, full.0, full.1).to_rgb8() }))
+    let Ok(seg) = segment_small::<std::convert::Infallible>(&small, || Ok(if full == (img.width(), img.height()) { img.to_rgb8() } else { crate::wallpaper::shrink(img, full.0, full.1).to_rgb8() }));
+    seg
 }
 
 /// [`segment`] of a picture file, shrunk while it is read: the whole of it
@@ -199,7 +200,7 @@ pub fn segment_file(path: &std::path::Path) -> image::ImageResult<Segmentation> 
     std::thread::scope(|scope| {
         let full = scope.spawn(|| read(mask_size(size)));
         let small = read(crate::wallpaper::within(size, ANALYSIS_MAX, ANALYSIS_MAX))?;
-        Ok(segment_small(&small, || full.join().ok()?.ok()))
+        segment_small(&small, || full.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     })
 }
 
@@ -211,9 +212,10 @@ fn declined(reason: &str, sky: f32) -> Segmentation {
 }
 
 /// [`segment`] of the picture at its working size; `full` gives it at the
-/// mask's, asked for only when there is a subject.
-fn segment_small(small: &RgbImage, full: impl FnOnce() -> Option<RgbImage>) -> Segmentation {
-    let decline = declined;
+/// mask's, asked for only when there is a subject. Its error is not a
+/// verdict about the picture.
+fn segment_small<E>(small: &RgbImage, full: impl FnOnce() -> Result<RgbImage, E>) -> Result<Segmentation, E> {
+    let decline = |reason: &str, sky: f32| Ok(declined(reason, sky));
     let (w, h) = (small.width() as usize, small.height() as usize);
     let raw = Grid { w, h, data: small.pixels().map(|p| oklab(p.0)).collect() };
     let lab = box_blur_lab(&raw);
@@ -410,7 +412,7 @@ fn segment_small(small: &RgbImage, full: impl FnOnce() -> Option<RgbImage>) -> S
         let g = Grid { w, h, data: soft.iter().map(|v| [*v, 0.0, 0.0]).collect() };
         soft = box_blur_lab(&g).data.into_iter().map(|v| v[0]).collect();
     }
-    let Some(full) = full() else { return declined("the picture can't be read", sky_fraction) };
+    let full = full()?;
     let (ow, oh) = full.dimensions();
     let sample = |fx: f32, fy: f32| -> f32 {
         let (fx, fy) = (fx.clamp(0.0, (w - 1) as f32), fy.clamp(0.0, (h - 1) as f32));
@@ -435,7 +437,7 @@ fn segment_small(small: &RgbImage, full: impl FnOnce() -> Option<RgbImage>) -> S
         }
         image::Luma([(out * 255.0).round() as u8])
     });
-    Segmentation { alpha: Some(alpha), sky_fraction, reason: stats }
+    Ok(Segmentation { alpha: Some(alpha), sky_fraction, reason: stats })
 }
 
 #[cfg(test)]
@@ -480,6 +482,16 @@ mod tests {
             assert!(whole.alpha == file.alpha, "{name}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A read that fails halfway says nothing about the picture: it is an
+    /// error to try again, not a verdict to remember.
+    #[test]
+    fn a_failed_read_is_not_a_verdict() {
+        let small = landscape(480, 270).to_rgb8();
+        assert_eq!(segment_small(&small, || Err("cut off")).unwrap_err(), "cut off");
+        let sky = RgbImage::from_pixel(480, 270, image::Rgb([90, 140, 220]));
+        assert!(segment_small(&sky, || Err("not asked for")).unwrap().alpha.is_none());
     }
 
     #[test]
