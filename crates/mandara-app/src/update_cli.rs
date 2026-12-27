@@ -323,7 +323,17 @@ fn bundled_main(which: Bundled, action: BundledAction) -> Result<()> {
     }
     let status = which.status(bundled_enabled(which));
     let json = matches!(action, BundledAction::Check { json: true });
-    let Some(update) = which.app().check(&status, true, su::MIN_INTERVAL).map_err(anyhow::Error::msg)? else {
+    let checked = which.app().check(&status, true, su::MIN_INTERVAL);
+    // The app menu entry of an installed copy needs no release: written
+    // again even when GitHub can't be reached, before saying so.
+    if checked.is_err()
+        && status.installed.is_some()
+        && matches!(action, BundledAction::Apply { dry_run: false })
+        && let Some(warning) = which.repair().map_err(anyhow::Error::msg)?
+    {
+        eprintln!("{warning}");
+    }
+    let Some(update) = checked.map_err(anyhow::Error::msg)? else {
         if json {
             println!("{}", serde_json::to_string_pretty(&status)?);
         } else {

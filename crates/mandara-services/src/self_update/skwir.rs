@@ -159,7 +159,7 @@ impl Layout {
     }
 
     fn lock(&self) -> Result<InstallLock, String> {
-        APP.lock(&self.parent())
+        APP.lock(&self.parent(), &self.dir)
     }
 }
 

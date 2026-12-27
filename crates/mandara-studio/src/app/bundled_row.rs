@@ -8,7 +8,7 @@
 use mandara_ui::bidi::Bidi as _;
 use std::sync::Arc;
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
 use mandara_services::self_update::bundled::{Blocked, Bundled, Status, Update};
@@ -31,16 +31,25 @@ pub(super) struct BundledCard {
     pub(super) update: Option<Update>,
     job: Option<JobHandle>,
     /// The last install, update or removal said this.
-    pub(super) message: Option<(bool, String)>,
+    message: Option<(bool, String)>,
+    /// Why the last check failed; gone once one succeeds.
+    check_error: Option<String>,
 }
 
 impl BundledCard {
     /// The check's answer, unless Mandara leaves the app alone.
     pub(super) fn checked(&mut self, result: Result<Option<Update>, String>) {
         match result {
-            Ok(update) => self.update = update,
-            Err(e) => self.message = Some((false, e)),
+            Ok(update) => (self.update, self.check_error) = (update, None),
+            Err(e) => self.check_error = Some(e),
         }
+    }
+
+    /// What can be installed with the switch at `enabled`: nothing while
+    /// the status is another setting's, or another copy's.
+    fn offered(&self, enabled: bool) -> Option<&Update> {
+        let (read_for, status) = self.status.as_ref()?;
+        self.update.as_ref().filter(|u| *read_for == enabled && status.managed() && u.installed == status.installed)
     }
 }
 
@@ -72,8 +81,10 @@ impl StudioView {
     }
 
     fn bundled_apply(&mut self, which: Bundled, cx: &mut Context<Self>) {
+        // The switch as it is now, not as it was when the button was drawn.
+        let enabled = which.enabled(&mandara_ui::state::config(cx).read(cx).get().apps);
         let card = &mut self.updates.bundled[which as usize];
-        let Some(update) = card.update.clone().filter(|u| u.available) else { return };
+        let Some(update) = card.offered(enabled).filter(|u| enabled && u.available).cloned() else { return };
         if card.job.is_some() {
             return;
         }
@@ -140,7 +151,8 @@ impl StudioView {
         let card = &self.updates.bundled[which as usize];
         let (_, status) = card.status.as_ref()?;
         let installed = status.installed.clone();
-        let update = card.update.clone().filter(|_| status.managed());
+        let update = card.offered(enabled).cloned();
+        let check_error = card.check_error.as_ref().filter(|_| enabled && status.managed());
         let running = card.job.as_ref().map(|j| {
             let j = lock(j);
             (if j.step.is_empty() { t("Working…").to_string() } else { j.step.clone() }, j.done, j.total)
@@ -171,7 +183,7 @@ impl StudioView {
             }
         }
         let progress = running.map(|(step, done, total)| div().row().flex_col().gap(px(SPACE_4_PX)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(step)).child(progress_bar(done, total, p)));
-        let message = card.message.as_ref().map(|(ok, text)| super::form::note(text, !ok, p));
+        let notes: Vec<_> = card.message.iter().map(|(ok, text)| (text, !ok)).chain(check_error.map(|e| (e, true))).map(|(text, failed)| super::form::note(text, failed, p)).collect();
         Some(
             div()
                 .p(px(SPACE_16_PX))
@@ -198,7 +210,7 @@ impl StudioView {
                         .child(actions),
                 )
                 .children(progress)
-                .when_some(message, |el, m| el.child(m))
+                .children(notes)
                 .into_any_element(),
         )
     }

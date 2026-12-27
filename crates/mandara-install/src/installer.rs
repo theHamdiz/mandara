@@ -2330,8 +2330,14 @@ impl<'a> Installer<'a> {
         // an update.
         let mut remove = Vec::new();
         for app in Bundled::ALL {
-            let (dir, _) = self.bundled_place(app);
-            if dir.is_dir() && bin.is_file() && self.ask(&tf("Also remove {app}, the app Mandara installed in {path}?", &[("app", &app.name()), ("path", &dir.display())]), false) {
+            let (dir, source) = self.bundled_place(app);
+            // A folder without Playhead's marker isn't Mandara's to remove
+            // (the first skwir copies had to do without theirs).
+            let there = match app {
+                Bundled::Skwir => dir.is_dir(),
+                Bundled::Playhead => source.is_file(),
+            };
+            if there && bin.is_file() && self.ask(&tf("Also remove {app}, the app Mandara installed in {path}?", &[("app", &app.name()), ("path", &dir.display())]), false) {
                 remove.push((app, dir));
             }
         }
@@ -2378,7 +2384,9 @@ impl<'a> Installer<'a> {
             } else if self.run(cmd).is_some_and(|o| o.success) {
                 self.say(Level::Ok, tf("{app} was removed", &[("app", &app.name())]));
             } else {
-                self.say(Level::Warn, tf("Could not remove {app}. Remove {path} yourself.", &[("app", &app.name()), ("path", &dir.display())]));
+                // Its app menu entries too: nothing is left to do it later.
+                let paths: Vec<String> = std::iter::once(dir.clone()).chain(entries_starting(&self.paths.data_dir.join(files::APPLICATIONS_DIR), &dir)).map(|p| p.display().to_string()).collect();
+                self.say(Level::Warn, tf("Could not remove {app}. Remove {path} yourself.", &[("app", &app.name()), ("path", &paths.join(", "))]));
             }
         }
         // Then the rest, each tried; every failure is reported. The shell
@@ -2479,6 +2487,15 @@ fn lock_error(e: &LockError) -> String {
 /// `ON` or `1`, any case, as rc.subr's `checkyesno` reads it.
 fn rc_yes(value: &str) -> bool {
     matches!(value.trim().to_ascii_uppercase().as_str(), "YES" | "TRUE" | "ON" | "1")
+}
+
+/// The desktop entries in `folder` that start a program inside `dir`.
+fn entries_starting(folder: &Path, dir: &Path) -> Vec<PathBuf> {
+    let inside = format!("{}/", dir.display());
+    let starts = |entry: &Path| std::fs::read_to_string(entry).is_ok_and(|text| text.lines().any(|l| l.starts_with("Exec=") && l.contains(&inside)));
+    let mut found: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "desktop") && starts(p)).collect();
+    found.sort();
+    found
 }
 
 /// `path` with its symlinks resolved, or as it is when it doesn't exist.

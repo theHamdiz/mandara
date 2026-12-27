@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use mandara_i18n::{t, tf};
 
-use super::bundled::{App, Limits, Release, Status, Update, WorkDir, check_program, download, other_program, seal, swap, sync_dir, sync_filesystem, top_folder, unpack, verify_file, write_file};
+use super::bundled::{App, Limits, PREVIOUS, Release, Status, Update, WorkDir, check_program, download, other_program, seal, secure, swap, sync_dir, sync_filesystem, top_folder, unpack, verify_file, write_file};
 use super::{ApplyReport, Method, Progress, fetch};
 
 /// Playhead's GitHub repository.
@@ -144,7 +144,7 @@ pub fn status(enabled: bool) -> Status {
 pub fn other_copy(layout: &Layout, path_var: Option<&std::ffi::OsStr>, data_dirs: &[PathBuf]) -> Option<PathBuf> {
     other_program(PACKAGED_PROGRAM, &layout.dir, path_var).or_else(|| data_dirs.iter().map(|d| d.join("applications").join(DESKTOP_ENTRY)).find(|p| p.is_file())).or_else(|| {
         let own = layout.entry();
-        (starts(&own, &layout.binary()) == Starts::Another).then_some(own)
+        (starts(&own, &layout.binary()).unwrap_or(Starts::Another) == Starts::Another).then_some(own)
     })
 }
 
@@ -163,30 +163,57 @@ enum Starts {
 
 /// What the desktop entry at `path` starts, `program` being Mandara's copy.
 /// The same file under another path is still that copy (`/home` leads to
-/// `/var/home` on some systems). An `Exec` that names no plain absolute
-/// path is taken at its word.
-fn starts(path: &Path, program: &Path) -> Starts {
+/// `/var/home` on some systems). An `Exec` that names no absolute path is
+/// taken at its word. `Err`: the entry can't be read.
+fn starts(path: &Path, program: &Path) -> std::io::Result<Starts> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Starts::Nothing,
-        Err(_) => return Starts::Another,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Starts::Nothing),
+        Err(e) => return Err(e),
     };
     let exec = text.lines().find_map(|l| l.strip_prefix("Exec=")).unwrap_or_default().trim();
     if quoted(program).is_some_and(|ours| exec.strip_prefix(&ours).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))) {
-        return Starts::Ours;
+        return Ok(Starts::Ours);
     }
-    let word = match exec.strip_prefix('"') {
-        Some(rest) => rest.split('"').next(),
-        None => exec.split(' ').next(),
-    }
-    .unwrap_or_default();
-    if !word.starts_with('/') || word.contains(['\\', '%']) {
-        return Starts::Another;
-    }
-    match (fs::metadata(word), fs::metadata(program)) {
+    let Some(word) = first_word(exec).filter(|word| word.starts_with('/')) else { return Ok(Starts::Another) };
+    Ok(match (fs::metadata(word), fs::metadata(program)) {
         (Ok(theirs), Ok(ours)) if (theirs.dev(), theirs.ino()) == (ours.dev(), ours.ino()) => Starts::Ours,
         (Err(e), _) if e.kind() == std::io::ErrorKind::NotFound => Starts::Gone,
         _ => Starts::Another,
+    })
+}
+
+/// The program of an `Exec` line: its first argument, with the file's
+/// string escapes, the quoting and `%%` undone (what [`quoted`] writes).
+/// `None` when it can't be told (an open quote, a field code).
+fn first_word(exec: &str) -> Option<String> {
+    // The file's own string escapes come off first.
+    let mut line = String::new();
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next()? {
+                's' => line.push(' '),
+                '\\' => line.push('\\'),
+                other => line.extend(['\\', other]),
+            },
+            c => line.push(c),
+        }
+    }
+    let mut chars = line.chars().peekable();
+    let open = chars.next_if_eq(&'"').is_some();
+    let mut word = String::new();
+    loop {
+        match chars.next() {
+            None if open => return None,
+            None => return Some(word),
+            Some('"') if open => return Some(word),
+            Some(' ') if !open => return Some(word),
+            Some('\\') if open => word.push(chars.next()?),
+            Some('"' | '\\') => return None,
+            Some('%') => word.push(chars.next_if_eq(&'%')?),
+            Some(c) => word.push(c),
+        }
     }
 }
 
@@ -220,7 +247,9 @@ fn entry(program: &str) -> String {
 }
 
 /// Installs or updates Playhead to `u`'s release: its `SHA256SUMS`, then
-/// the tarball against it. Any failure keeps the installed copy.
+/// the tarball against it. Any failure keeps the installed copy. Refused
+/// when the copy isn't the one the check saw any more (removed or updated
+/// elsewhere since), and when the folder isn't Mandara's to replace.
 pub fn apply(u: &Update, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<ApplyReport, String> {
     let release = &u.release;
     if !u.available {
@@ -228,7 +257,16 @@ pub fn apply(u: &Update, layout: &Layout, progress: &dyn Fn(Progress)) -> Result
     }
     // Held from the download to the swap: one install at a time.
     let parent = layout.parent();
-    let _lock = APP.lock(&parent)?;
+    let _lock = APP.lock(&parent, &layout.dir)?;
+    if fs::symlink_metadata(&layout.dir).is_ok() && !APP.owns(&layout.dir) {
+        return Err(tf("{path} holds files Mandara didn't put there, so {app} wasn't installed", &[("app", &NAME), ("path", &layout.dir.display())]));
+    }
+    if layout.installed() != u.installed {
+        return Err(tf("{app} changed since the last check. Check for updates again.", &[("app", &NAME)]));
+    }
+    // Its checksums aren't signed: they and the tarball come over https.
+    secure(&release.sums_url)?;
+    secure(&release.archive.url)?;
     let work = WorkDir::new(&parent, APP.work_prefixes[0])?;
     progress(Progress::Step(t("Checking the download…").to_string()));
     let sums = String::from_utf8_lossy(&fetch::get(&release.sums_url, MAX_SUMS_BYTES, &|_| {}).map_err(String::from)?).into_owned();
@@ -261,16 +299,17 @@ fn list(layout: &Layout, version: &str) -> Option<String> {
 /// update playhead apply` when Playhead is up to date): `Ok` holds a
 /// warning, as [`ApplyReport::incomplete`] does.
 pub fn repair(layout: &Layout) -> Result<Option<String>, String> {
-    let _lock = APP.lock(&layout.parent())?;
+    let _lock = APP.lock(&layout.parent(), &layout.dir)?;
     Ok(layout.installed().and_then(|version| list(layout, &version)))
 }
 
 /// The desktop entry and icon in the data folder, from the installed copy.
-/// An entry that starts another copy, still there, is kept as it is.
+/// An entry that starts another copy, still there, is kept as it is; so is
+/// one that can't be read, which is said.
 fn install_entry(layout: &Layout) -> Result<(), String> {
     let program = quoted(&layout.binary()).ok_or_else(|| tf("{app} can't be started from {path}", &[("app", &NAME), ("path", &layout.binary().display())]))?;
     let dest = layout.entry();
-    if starts(&dest, &layout.binary()) == Starts::Another {
+    if starts(&dest, &layout.binary()).map_err(|e| format!("{}: {e}", dest.display()))? == Starts::Another {
         tracing::info!("Playhead: keeping {}, which starts another copy", dest.display());
         return Ok(());
     }
@@ -282,16 +321,16 @@ fn install_entry(layout: &Layout) -> Result<(), String> {
 }
 
 /// Removes Mandara's copy of Playhead, its desktop entry and its icon (only
-/// on request: never as a side effect of switching it off). Your library
-/// and settings stay.
+/// on request: never as a side effect of switching it off). A folder there
+/// that isn't Mandara's copy is left alone. Your library and settings stay.
 pub fn remove(layout: &Layout) -> Result<(), String> {
     let parent = layout.parent();
-    let _lock = APP.lock(&parent)?;
-    if fs::symlink_metadata(&layout.dir).is_err() {
+    let _lock = APP.lock(&parent, &layout.dir)?;
+    if !APP.owns(&layout.dir) {
         return Err(tf("Mandara hasn't installed {app}", &[("app", &NAME)]));
     }
     let entry = layout.entry();
-    if starts(&entry, &layout.binary()) == Starts::Ours {
+    if starts(&entry, &layout.binary()).is_ok_and(|s| s == Starts::Ours) {
         fs::remove_file(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
         let icon = layout.icon();
         if fs::read(&icon).ok().is_some_and(|bytes| fs::read(layout.dir.join(TARBALL_ICON)).ok().as_deref() == Some(bytes.as_slice())) {
@@ -301,7 +340,7 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
     // Renamed aside first, so a half-removed folder is never taken for an
     // install.
     let work = WorkDir::new(&parent, APP.work_prefixes[2])?;
-    fs::rename(&layout.dir, work.path().join("previous")).map_err(|e| format!("{}: {e}", layout.dir.display()))?;
+    fs::rename(&layout.dir, work.path().join(PREVIOUS)).map_err(|e| format!("{}: {e}", layout.dir.display()))?;
     APP.forget_check();
     Ok(())
 }

@@ -15,7 +15,7 @@ use std::time::Duration;
 mod common;
 
 use common::{Routes, start_mock};
-use mandara_services::self_update::bundled::{Blocked, Status};
+use mandara_services::self_update::bundled::{Blocked, Status, Update};
 use mandara_services::self_update::{Progress, playhead};
 
 /// A tarball shaped like Playhead's: one top folder, the program, the icon.
@@ -110,4 +110,10 @@ fn playhead_is_installed_updated_and_removed() {
     assert!(!layout.dir.exists() && !entry.exists() && !icon.exists());
     let left: Vec<_> = std::fs::read_dir(layout.dir.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(left, [playhead::APP.lock_file], "no work folder stays");
+
+    // An answer from before the removal doesn't bring it back.
+    let stale = Update { installed: Some("1.0.8".into()), available: true, ..update };
+    let asked = hits.load(Ordering::SeqCst);
+    assert!(playhead::apply(&stale, &layout, &quiet).is_err() && !layout.dir.exists());
+    assert_eq!(hits.load(Ordering::SeqCst), asked);
 }

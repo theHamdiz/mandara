@@ -54,9 +54,16 @@ impl App {
         (lines.next()? == self.repo).then(|| lines.next().unwrap_or_default().trim().trim_start_matches('v').to_string()).filter(|v| !v.is_empty())
     }
 
+    /// Whether the folder `dir` is a copy Mandara put there: its marker
+    /// names the app's repository.
+    pub(super) fn owns(&self, dir: &Path) -> bool {
+        fs::read_to_string(dir.join(self.source_file)).is_ok_and(|text| text.lines().next() == Some(self.repo))
+    }
+
     /// Takes the install lock in the folder `parent`, or says the app is
-    /// busy.
-    pub(super) fn lock(&self, parent: &Path) -> Result<InstallLock, String> {
+    /// busy. `target` is the app's folder there: a copy an interrupted swap
+    /// left aside goes back to it.
+    pub(super) fn lock(&self, parent: &Path, target: &Path) -> Result<InstallLock, String> {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         let path = parent.join(self.lock_file);
         let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -64,6 +71,7 @@ impl App {
         let lock = InstallLock(file);
         // Holding the lock, no other run owns a work folder: any still here
         // is what an interrupted one (Ctrl-C, a kill, logging out) left.
+        put_back(self, parent, target);
         clean_leftovers(self, parent);
         Ok(lock)
     }
@@ -318,8 +326,22 @@ pub struct Update {
     pub checked_at: u64,
 }
 
+/// Refuses an address nothing may be downloaded from: only https counts,
+/// and plain http to this computer (tests, a mirror of yours). An app
+/// whose checksums aren't signed is only as safe as the way they came.
+pub(super) fn secure(url: &str) -> Result<(), String> {
+    let uri = url.parse::<ureq::http::Uri>().ok();
+    let safe = uri.as_ref().is_some_and(|uri| match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]")),
+        _ => false,
+    });
+    if safe { Ok(()) } else { Err(tf("{url} isn't a secure address (https), so nothing was downloaded", &[("url", &url)])) }
+}
+
 /// Asks `api` for the app's newest release (no cache).
 pub fn check_with(app: &App, api: &str, installed: Option<&str>) -> Result<Update, String> {
+    secure(api)?;
     let body = fetch::get(&format!("{api}/repos/{}/releases?per_page={RELEASES_PER_PAGE}", app.repo), MAX_JSON_BYTES, &|_| {}).map_err(String::from)?;
     let release = (app.pick)(&body)?.ok_or_else(|| tf("{app} has no release for this system yet", &[("app", &app.name)]))?;
     let available = installed.is_none_or(|v| newer(&release.version, v));
@@ -420,6 +442,33 @@ pub(super) fn remove_tree(root: &Path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => tracing::warn!("removing {}: {e}", root.display()),
+    }
+}
+
+/// Puts the installed copy back when a run was cut short between
+/// [`swap`]'s two renames: `target` is gone and the copy it held waits as
+/// [`PREVIOUS`] in a work folder (call with the install lock held). A copy
+/// you removed isn't brought back.
+pub(super) fn put_back(app: &App, dir: &Path, target: &Path) {
+    if !fs::symlink_metadata(target).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return;
+    }
+    let [downloads, staging, _removed] = app.work_prefixes;
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let previous = entry.path().join(PREVIOUS);
+        if !(name.starts_with(downloads) || name.starts_with(staging)) || !entry.file_type().is_ok_and(|t| t.is_dir()) || !app.owns(&previous) {
+            continue;
+        }
+        match fs::rename(&previous, target) {
+            Ok(()) => {
+                sync_dir(dir);
+                tracing::info!("{}: put back {}, which an interrupted update had moved aside", app.name, target.display());
+                return;
+            }
+            Err(e) => tracing::warn!("{}: putting {} back: {e}", app.name, target.display()),
+        }
     }
 }
 
@@ -592,11 +641,14 @@ pub(super) fn check_program(app: &App, root: &Path) -> Result<(), String> {
     if is_program { Ok(()) } else { Err(tf("The {app} download has no {app} program, so it wasn't installed", &[("app", &app.name)])) }
 }
 
+/// The replaced copy, in the work folder of the run that moved it there.
+pub(super) const PREVIOUS: &str = "previous";
+
 /// Swaps `new` in for `target`: `target` is renamed into `work` first and
 /// put back if `new` can't take its place; removed once `new` is there.
 pub fn swap(new: &Path, target: &Path, work: &Path) -> Result<(), String> {
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
-    let previous = work.join("previous");
+    let previous = work.join(PREVIOUS);
     let had = match fs::symlink_metadata(target) {
         Ok(_) => {
             fs::rename(target, &previous).map_err(|e| io(target, e))?;
@@ -715,7 +767,13 @@ impl Bundled {
         self.app().installed(&self.place().0)
     }
 
+    /// Installs `u`, unless another copy (or a package manager's Mandara)
+    /// turned up since the check. Whether its switch is on is the caller's
+    /// to say.
     pub fn apply(self, u: &Update, progress: &dyn Fn(Progress)) -> Result<super::ApplyReport, String> {
+        if let Some(blocked) = self.status(true).blocked {
+            return Err(blocked.note(self.app()));
+        }
         match self {
             Bundled::Skwir => skwir::apply(u, &skwir::Layout::current(), progress),
             Bundled::Playhead => playhead::apply(u, &playhead::Layout::current(), progress),

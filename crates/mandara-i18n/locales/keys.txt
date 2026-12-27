@@ -11309,6 +11309,7 @@ your default
 {action} — press and hold
 {apps} already controls the colours of {outputs}. Quit it, and take it out of your startup, to use Mandara's night light.
 {app} can't be started from {path}
+{app} changed since the last check. Check for updates again.
 {app} crashed
 {app} has no release for this system yet
 {app} holds {profile}
@@ -11665,6 +11666,7 @@ your default
 {path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`
+{path} holds files Mandara didn't put there, so {app} wasn't installed
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
@@ -11793,6 +11795,7 @@ your default
 {total} frames drawn since start
 {unit}: {error}
 {url} has no known checksum, so Mandara can't tell whether it is what its author published. Install it only from a source you trust; it is checked like any theme and nothing in it is run.
+{url} isn't a secure address (https), so nothing was downloaded
 {url} isn't pinned to a checksum, so Mandara can't vouch for it. Run the command again with {flag} to install it anyway.
 {used} / {total}
 {used} of {total}

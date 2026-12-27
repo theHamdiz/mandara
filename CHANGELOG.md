@@ -33,6 +33,12 @@ can move through.
   plugin store keeps its list for six hours, so a slow connection or GitHub's
   hourly limit gets in your way less often.
 
+### Fixed
+
+- **An interrupted app update never costs you the app.** If your computer
+  went off at the exact moment an update of skwir was swapped in, the copy you
+  had could be lost. It now comes back the next time Mandara looks after it.
+
 ## 0.66.5 — 2026-12-27
 
 Five fixes from your reports: touch, screenshots on Niri, app templates,

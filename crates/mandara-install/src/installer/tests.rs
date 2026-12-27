@@ -2318,7 +2318,25 @@ fn playhead_is_installed_and_removed_like_skwir() {
     // Uninstall asks about it, by name.
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(&bin, "x").unwrap();
-    std::fs::create_dir_all(f.home().join(".local/share/mandara/apps/playhead")).unwrap();
+    let data = f.home().join(".local/share");
+    let copy = data.join("mandara/apps/playhead");
+    std::fs::create_dir_all(&copy).unwrap();
+    let uninstall = || InstallArgs { uninstall: true, ..Default::default() };
+    // Not a folder that isn't Mandara's copy.
+    let mut host = FakeHost { answers: Some(true), ..Default::default() };
+    assert!(!ran(&mut host, f.facts(Family::Arch), uninstall()) && !host.text().contains("Also remove Playhead"), "{}", host.text());
+    std::fs::write(copy.join(files::PLAYHEAD_SOURCE_FILE), "edinabazi/playhead\nv1.0.7\n").unwrap();
+    // Busy: what's left to remove by hand is named, the app menu entry too.
+    std::fs::write(&bin, "x").unwrap();
+    std::fs::create_dir_all(data.join("applications")).unwrap();
+    let entry = data.join("applications/playhead.desktop");
+    std::fs::write(&entry, format!("[Desktop Entry]\nExec=\"{}/Playhead\" %U\n", copy.display())).unwrap();
+    std::fs::write(data.join("applications/other.desktop"), "[Desktop Entry]\nExec=/usr/bin/other\n").unwrap();
+    let mut host = FakeHost { answers: Some(true), ..Default::default() };
+    host.failing.insert(format!("{} update playhead remove", bin.display()));
+    assert!(ran(&mut host, f.facts(Family::Arch), uninstall()));
+    assert!(host.text().contains(&format!("Could not remove Playhead. Remove {}, {} yourself.", copy.display(), entry.display())), "{}", host.text());
+    std::fs::write(&bin, "x").unwrap();
     let mut host = FakeHost { answers: Some(true), ..Default::default() };
     assert!(ran(&mut host, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }));
     assert!(host.text().contains("Also remove Playhead") && host.ran().contains(&format!("{} update playhead remove", bin.display())), "{:?}", host.ran());
