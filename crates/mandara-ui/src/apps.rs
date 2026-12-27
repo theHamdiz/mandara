@@ -107,6 +107,8 @@ impl App {
 pub const APP_SYNONYMS: &[(&str, &[&str])] = &[
     // skwir, Mandara's Files app.
     ("org.skwir.skwir", &[tk("Files"), tk("File manager"), tk("Folders")]),
+    // Playhead, Mandara's Music app.
+    ("playhead", &[tk("Music"), tk("Music player"), tk("Songs")]),
 ];
 
 /// The synonym keys for desktop id `id` (empty for most apps).

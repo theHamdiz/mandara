@@ -2,7 +2,7 @@
 //! patches are the main update method (a few MB instead of the whole
 //! release); the full download is the automatic fallback. Logic in
 //! `mandara_services::self_update`; plugin updates in [`super::plugin_updates`],
-//! skwir (Mandara's Files app) in [`super::skwir_row`].
+//! the Files and Music apps in [`super::bundled_row`].
 
 use mandara_ui::bidi::Bidi as _;
 use std::sync::{Arc, Mutex};
@@ -13,7 +13,7 @@ use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement,
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tr};
-use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, companions, install, plugins, skwir};
+use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, bundled::Bundled, companions, install, plugins};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 
@@ -67,8 +67,8 @@ pub struct Updates {
     pub(super) plugin_message: Option<(bool, String)>,
     plugin_apply_revision: u64,
     failed_during_check: Vec<String>,
-    /// skwir, Mandara's Files app ([`super::skwir_row`]).
-    pub(super) skwir: super::skwir_row::SkwirCard,
+    /// skwir and Playhead, in [`Bundled::ALL`]'s order ([`super::bundled_row`]).
+    pub(super) bundled: [super::bundled_row::BundledCard; Bundled::ALL.len()],
     /// About → What's new: the release shown open (the running one first).
     pub(super) whats_new: Option<String>,
     /// About → What's new: the newest releases, parsed on About's first
@@ -268,17 +268,17 @@ impl StudioView {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot().updates.clone();
         let interval = cfg.interval();
         let with_plugins = cfg.plugins;
-        let with_skwir = mandara_ui::state::config(cx).read(cx).get().apps.skwir;
+        let apps = mandara_ui::state::config(cx).read(cx).snapshot().apps.clone();
         let task = cx.background_executor().spawn(async move {
             mandara_services::marketplace::clear_cache();
             let shell = su::check(true, interval);
             let plugins = if with_plugins { Some(plugins::check_all(true, interval)) } else { None };
             // Switched off, packaged or left to another copy: no request.
-            let skwir = skwir::check(&skwir::status(with_skwir), true, interval);
-            (shell, plugins, skwir)
+            let bundled = Bundled::ALL.map(|which| which.app().check(&which.status(which.enabled(&apps)), true, interval));
+            (shell, plugins, bundled)
         });
         cx.spawn(async move |this, cx| {
-            let (shell, plugin_result, skwir_result) = task.await;
+            let (shell, plugin_result, bundled_results) = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.updates.checking = false;
                 match shell {
@@ -292,7 +292,9 @@ impl StudioView {
                     None => {}
                 }
                 view.updates.failed_during_check = Vec::new();
-                view.updates.skwir.checked(skwir_result);
+                for (card, result) in view.updates.bundled.iter_mut().zip(bundled_results) {
+                    card.checked(result);
+                }
                 cx.notify();
             });
         })
@@ -530,7 +532,7 @@ impl StudioView {
             .child(mandara_ui::bidi::paragraph(t("Updates install as small binary patches against the version you have, checked byte for byte. If a patch can't be used, Mandara falls back to the full download automatically. Mandara's own plugins are built in and update with the shell.")));
 
         let plugin_banner = self.plugin_updates_banner(p, cx);
-        let skwir_banner = self.skwir_banner(cfg.apps.skwir, p, cx);
+        let bundled_banners: Vec<_> = Bundled::ALL.into_iter().filter_map(|which| self.bundled_banner(which, which.enabled(&cfg.apps), p, cx)).collect();
         let settings = self.rows_plain(registry::in_section(Section::About), self.page.column_w - 2.0 * SPACE_20_PX, cfg, p, cx);
 
         div()
@@ -558,7 +560,7 @@ impl StudioView {
                     .child(actions)
                     .child(method)
                     .children(plugin_banner)
-                    .children(skwir_banner)
+                    .children(bundled_banners)
                     .child(settings),
             )
             .into_any_element()

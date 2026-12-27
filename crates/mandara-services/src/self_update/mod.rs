@@ -37,14 +37,17 @@
 //!    [`mandara_version::companions`]).
 //!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
-//! Marketplace plugins use the same machinery ([`plugins`]), and skwir,
-//! Mandara's Files app, its own folder swap ([`skwir`]).
+//! Marketplace plugins use the same machinery ([`plugins`]). The apps
+//! Mandara brings along, skwir ([`skwir`]) and Playhead ([`playhead`]),
+//! share a folder swap of their own ([`bundled`]).
 
 pub mod companions;
 pub mod fetch;
 pub mod install;
 pub mod langpacks;
 pub mod plugins;
+pub mod bundled;
+pub mod playhead;
 pub mod skwir;
 mod processes;
 
@@ -453,7 +456,7 @@ pub struct ApplyReport {
     pub fallback: Option<String>,
     pub dry_run: bool,
     /// The companions updated (or added) with the shell (empty for plugins,
-    /// skwir and dry runs).
+    /// the bundled apps and dry runs).
     pub companions: Vec<companions::CompanionUpdate>,
     /// The new version is in place but its folder couldn't be saved to disk
     /// for certain, so the update isn't complete (translated; the next

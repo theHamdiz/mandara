@@ -88,11 +88,53 @@ pub const SETUP_CONFLICTS: i32 = 10;
 pub const SETUP_PREREQUISITE: i32 = 12;
 /// A compositor availability probe failed; no configuration error is implied.
 pub const SETUP_AVAILABILITY: i32 = 13;
-/// skwir's only Linux build: x86-64 with glibc.
-const SKWIR_ARCH: &str = "x86_64";
-const SKWIR_LIBC: &str = "gnu";
-/// skwir's program, when your system installed it.
-const SKWIR_PROGRAM: &str = "skwir";
+/// An app Mandara brings along on a home-folder install.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Bundled {
+    /// skwir, the Files app.
+    Skwir,
+    /// Playhead, the Music app.
+    Playhead,
+}
+
+impl Bundled {
+    const ALL: [Bundled; 2] = [Bundled::Skwir, Bundled::Playhead];
+
+    fn name(self) -> &'static str {
+        match self {
+            Bundled::Skwir => "skwir",
+            Bundled::Playhead => "Playhead",
+        }
+    }
+
+    /// Its program, when your system installed it, and its word in
+    /// `mandara update`.
+    fn program(self) -> &'static str {
+        match self {
+            Bundled::Skwir => "skwir",
+            Bundled::Playhead => "playhead",
+        }
+    }
+
+    /// What it is, translated.
+    fn role(self) -> &'static str {
+        match self {
+            Bundled::Skwir => t("Files app"),
+            Bundled::Playhead => t("Music app"),
+        }
+    }
+
+    /// The systems its releases carry a build for (all need glibc).
+    fn arches(self) -> &'static [&'static str] {
+        match self {
+            Bundled::Skwir => &["x86_64"],
+            Bundled::Playhead => &["x86_64", "aarch64"],
+        }
+    }
+}
+
+/// The C library both apps are built against.
+const BUNDLED_LIBC: &str = "gnu";
 /// The quiet log level for the setup commands the installer runs.
 const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
 
@@ -328,6 +370,16 @@ struct SetupChoices {
     autostart: bool,
     greeter: bool,
     skwir: bool,
+    playhead: bool,
+}
+
+impl SetupChoices {
+    fn bundled(self, app: Bundled) -> bool {
+        match app {
+            Bundled::Skwir => self.skwir,
+            Bundled::Playhead => self.playhead,
+        }
+    }
 }
 
 /// What a row of the setup screen does.
@@ -336,7 +388,7 @@ enum Choice {
     Compositor,
     Autostart,
     Greeter,
-    Skwir,
+    Bundled(Bundled),
     Install,
 }
 
@@ -542,7 +594,9 @@ impl<'a> Installer<'a> {
         self.greeter(&bin);
         self.lock_hint();
         self.i2c();
-        self.skwir(&bin);
+        for app in Bundled::ALL {
+            self.bundled(app, &bin);
+        }
         self.image_packages();
         if running {
             self.restart(&bin);
@@ -1354,7 +1408,9 @@ impl<'a> Installer<'a> {
         self.greeter(exe);
         self.i2c();
         let bin = self.paths.binary();
-        self.skwir(&bin);
+        for app in Bundled::ALL {
+            self.bundled(app, &bin);
+        }
         self.image_packages();
         Ok(())
     }
@@ -1706,7 +1762,7 @@ impl<'a> Installer<'a> {
         let mut compositor: Option<String> = self.args.compositor.clone();
         let mut autostart = !self.args.no_autostart;
         let mut greeter = !self.args.no_greeter;
-        let mut skwir = self.skwir_offered();
+        let mut bundled = Bundled::ALL.map(|app| self.bundled_offered(app));
         loop {
             let (mut rows, mut choices) = (Vec::new(), Vec::new());
             if self.args.compositor.is_none() {
@@ -1721,9 +1777,11 @@ impl<'a> Installer<'a> {
                 rows.push(Row::new(t("Login screen"), if greeter { "Mandara Login" } else { t("keep yours") }));
                 choices.push(Choice::Greeter);
             }
-            if self.skwir_offered() {
-                rows.push(Row::new(t("Files app (skwir)"), yes_no(skwir)));
-                choices.push(Choice::Skwir);
+            for (app, wanted) in Bundled::ALL.into_iter().zip(bundled) {
+                if self.bundled_offered(app) {
+                    rows.push(Row::new(format!("{} ({})", app.role(), app.name()), yes_no(wanted)));
+                    choices.push(Choice::Bundled(app));
+                }
             }
             let install = choices.len();
             rows.push(Row::new(t("Install"), ""));
@@ -1740,7 +1798,7 @@ impl<'a> Installer<'a> {
                 }
                 Choice::Autostart => autostart = !autostart,
                 Choice::Greeter => greeter = !greeter,
-                Choice::Skwir => skwir = !skwir,
+                Choice::Bundled(app) => bundled[app as usize] = !bundled[app as usize],
                 Choice::Install => break,
             }
         }
@@ -1749,7 +1807,7 @@ impl<'a> Installer<'a> {
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
-        self.setup = Some(SetupChoices { autostart, greeter, skwir });
+        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize] });
         Ok(true)
     }
 
@@ -2145,54 +2203,74 @@ impl<'a> Installer<'a> {
         }
     }
 
-    // ── skwir, the Files app ────────────────────────────────────────────
+    // ── The Files and Music apps ────────────────────────────────────────
 
-    /// skwir publishes its Linux build for x86-64 with glibc only, and
-    /// `--no-skwir` leaves it out.
-    fn skwir_offered(&self) -> bool {
-        !self.args.no_skwir && self.skwir_builds()
+    /// Offered where the app has a build, unless `--no-skwir` or
+    /// `--no-playhead` leaves it out.
+    fn bundled_offered(&self, app: Bundled) -> bool {
+        !self.bundled_declined(app) && self.bundled_builds(app)
     }
 
-    fn skwir_builds(&self) -> bool {
-        self.facts.family != Family::FreeBSD && self.facts.arch == SKWIR_ARCH && self.facts.libc == SKWIR_LIBC
+    fn bundled_declined(&self, app: Bundled) -> bool {
+        match app {
+            Bundled::Skwir => self.args.no_skwir,
+            Bundled::Playhead => self.args.no_playhead,
+        }
     }
 
-    /// skwir, Mandara's Files app: the installed binary downloads its
-    /// latest release, checks it against its SHA256SUMS and installs it in
-    /// the data folder (`mandara update skwir apply`, the same code Studio's
-    /// Update now runs). A skwir your system installed is used as it is.
-    /// Never fails the install.
-    fn skwir(&mut self, bin: &Path) {
-        if !self.skwir_builds() {
+    fn bundled_builds(&self, app: Bundled) -> bool {
+        self.facts.family != Family::FreeBSD && app.arches().contains(&self.facts.arch.as_str()) && self.facts.libc == BUNDLED_LIBC
+    }
+
+    /// Mandara's own copy of `app`: its folder, and the file that says it is
+    /// complete.
+    fn bundled_place(&self, app: Bundled) -> (PathBuf, PathBuf) {
+        let (dir, source) = match app {
+            Bundled::Skwir => (self.paths.skwir(), files::SKWIR_SOURCE_FILE),
+            Bundled::Playhead => (self.paths.playhead(), files::PLAYHEAD_SOURCE_FILE),
+        };
+        let source = dir.join(source);
+        (dir, source)
+    }
+
+    /// skwir, Mandara's Files app, or Playhead, its Music app: the installed
+    /// binary downloads its latest release, checks it against its
+    /// SHA256SUMS and installs it in the data folder (`mandara update skwir
+    /// apply`, the same code Studio's Update now runs). A copy your system
+    /// installed is used as it is. Never fails the install.
+    fn bundled(&mut self, app: Bundled, bin: &Path) {
+        if !self.bundled_builds(app) {
             return;
         }
-        if self.args.no_skwir || self.setup.is_some_and(|s| !s.skwir) {
-            self.say(Level::Detail, t("Files app: skipped. Install skwir later from Studio → About."));
+        let name = app.name();
+        if self.bundled_declined(app) || self.setup.is_some_and(|s| !s.bundled(app)) {
+            self.say(Level::Detail, tf("{role}: skipped. Install {app} later from Studio → About.", &[("role", &app.role()), ("app", &name)]));
             return;
         }
-        self.say(Level::Step, t("Files app"));
-        // Mandara's own copy is on PATH too (`~/.local/bin/skwir`): that one
-        // is updated, not taken for a skwir installed some other way.
-        let ours = self.paths.skwir().join(files::SKWIR_SOURCE_FILE).is_file();
-        if !ours && self.has(SKWIR_PROGRAM) {
-            self.say(Level::Ok, t("Using the skwir already installed"));
+        self.say(Level::Step, app.role());
+        // Mandara's own copy can be on PATH too (`~/.local/bin/skwir`): that
+        // one is updated, not taken for one installed some other way.
+        let (dir, source) = self.bundled_place(app);
+        if !source.is_file() && self.has(app.program()) {
+            self.say(Level::Ok, tf("Using the {app} already installed", &[("app", &name)]));
             return;
         }
         let exe = bin.to_string_lossy().into_owned();
-        let cmd = Cmd::new(&[exe.as_str(), "update", "skwir", "apply"]).io(Io::Inherit);
+        let cmd = Cmd::new(&[exe.as_str(), "update", app.program(), "apply"]).io(Io::Inherit);
         if self.dry() {
             self.say(Level::Detail, format!("would run: {}", cmd.display()));
             return;
         }
         if self.run(cmd).is_some_and(|o| o.success) {
-            // It succeeds without installing when Mandara leaves skwir alone
-            // (switched off, another copy, a read-only prefix), and says why.
-            let dir = self.paths.skwir();
-            if dir.join(files::SKWIR_SOURCE_FILE).is_file() {
-                self.say(Level::Ok, tf("skwir is in {path}", &[("path", &dir.display())]));
+            // It succeeds without installing when Mandara leaves the app
+            // alone (switched off, another copy, a read-only prefix), and
+            // says why.
+            if source.is_file() {
+                self.say(Level::Ok, tf("{app} is in {path}", &[("app", &name), ("path", &dir.display())]));
             }
         } else {
-            self.say(Level::Warn, t("skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`."));
+            let command = format!("mandara update {} apply", app.program());
+            self.say(Level::Warn, tf("{app} wasn't installed. Install it later from Studio → About, or with `{command}`.", &[("app", &name), ("command", &command)]));
         }
     }
 
@@ -2247,10 +2325,16 @@ impl<'a> Installer<'a> {
         }
         let bin = self.paths.binary();
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
-        // Mandara's copy of skwir is removed only when you say so, asked
-        // before the lock is taken: a question never holds up an update.
-        let skwir = self.paths.skwir();
-        let remove_skwir = skwir.is_dir() && bin.is_file() && self.ask(&tf("Also remove skwir, the Files app Mandara installed in {path}?", &[("path", &skwir.display())]), false);
+        // Mandara's copies of skwir and Playhead are removed only when you
+        // say so, asked before the lock is taken: a question never holds up
+        // an update.
+        let mut remove = Vec::new();
+        for app in Bundled::ALL {
+            let (dir, _) = self.bundled_place(app);
+            if dir.is_dir() && bin.is_file() && self.ask(&tf("Also remove {app}, the app Mandara installed in {path}?", &[("app", &app.name()), ("path", &dir.display())]), false) {
+                remove.push((app, dir));
+            }
+        }
         // The shell and its companions go together, never while an update,
         // a companion install or the installer writes them (the same locks).
         // A missing folder holds nothing to remove (and can't be locked).
@@ -2285,16 +2369,16 @@ impl<'a> Installer<'a> {
                 registry::remove_companion(&f).map_err(|e| e.to_string())?;
             }
         }
-        // Mandara's copy of skwir (you said so above), by the shell still in
-        // place: skwir has its own lock, not the shell's.
-        if remove_skwir {
-            let cmd = Cmd::new(&[bin.to_string_lossy().as_ref(), "update", "skwir", "remove"]);
+        // Those copies (you said so above), by the shell still in place:
+        // each has its own lock, not the shell's.
+        for (app, dir) in remove {
+            let cmd = Cmd::new(&[bin.to_string_lossy().as_ref(), "update", app.program(), "remove"]);
             if self.dry() {
                 self.say(Level::Detail, format!("would run: {}", cmd.display()));
             } else if self.run(cmd).is_some_and(|o| o.success) {
-                self.say(Level::Ok, t("skwir was removed"));
+                self.say(Level::Ok, tf("{app} was removed", &[("app", &app.name())]));
             } else {
-                self.say(Level::Warn, tf("Could not remove skwir. Remove {path} yourself.", &[("path", &skwir.display())]));
+                self.say(Level::Warn, tf("Could not remove {app}. Remove {path} yourself.", &[("app", &app.name()), ("path", &dir.display())]));
             }
         }
         // Then the rest, each tried; every failure is reported. The shell

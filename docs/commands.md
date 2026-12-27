@@ -29,6 +29,9 @@ mandara update plugins rollback ID
 mandara update skwir             # skwir, Mandara's Files app: what's installed and the latest release (--json)
 mandara update skwir apply       # install or update it (signed SHA256SUMS, patch set when there is one; --dry-run); up to date, writes its app menu entry, file chooser and PATH links again
 mandara update skwir remove      # remove Mandara's copy, its desktop entries, icon, file chooser and PATH links
+mandara update playhead          # Playhead, Mandara's Music app: what's installed and the latest release (--json)
+mandara update playhead apply    # install or update it (checked against its SHA256SUMS; --dry-run); up to date, writes its app menu entry again
+mandara update playhead remove   # remove Mandara's copy, its desktop entry and icon (your library stays)
 ```
 
 Studio → About → Update now does the same with one button. Either way, only
@@ -230,7 +233,7 @@ JSON save; a failed write can be retried without dropping the in-memory edits.
 
 ```bash
 mandara msg launcher pin firefox     # unpin|hide|unhide|rename|icon <app>; launcher usage list|reset; launcher emoji <words>
-mandara msg launcher synonyms off    # on|off|toggle: Files, File manager and Folders find skwir ([launcher] app_synonyms)
+mandara msg launcher synonyms off    # on|off|toggle: Files, File manager and Folders find skwir; Music, Music player and Songs find Playhead ([launcher] app_synonyms)
 mandara msg universe search git      # GPUI Universe matches, each with the link that opens it
 mandara msg universe open GitComet   # open a project by name or by its https link
 mandara msg launcher placement top-left   # center|top-*|bottom-* (left/center/right); no argument reports it; re-places an open launcher live
@@ -545,6 +548,7 @@ mandara msg wallgen schedule on --every 6h --mode variation --keep 30   # off, s
 ```bash
 mandara msg apps default set browser firefox   # apps defaults, autostart list|enable|disable|add|remove (refused while Default apps & startup is off), preferred
 mandara msg apps skwir off           # on | off | toggle: Mandara installs and updates skwir, its Files app (off keeps an installed copy)
+mandara msg apps playhead off        # on | off | toggle: Mandara installs and updates Playhead, its Music app (off keeps an installed copy)
 mandara msg apps installed           # every app with its source (pacman, apt, dnf, flatpak, snap, appimage, nix, mandara, local…)
 mandara msg apps installed --by-mandara  # what the app installer installed, with every file it wrote (registry.toml)
 mandara msg apps install ~/Downloads/Obsidian-1.6.7.AppImage  # [--yes] skip the on-screen card, [--no-path-shim], [--dry-run] print the plan

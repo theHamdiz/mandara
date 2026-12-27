@@ -303,6 +303,10 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   checked with the plugins, at the same interval, and announced once. A
   packaged Mandara, or a skwir your system installed, is left to your
   package manager ([details](install.md#files-app-skwir)).
+- **And the Music app.** Playhead has its own row below skwir's and works the
+  same way: its latest release that carries a `SHA256SUMS` is downloaded,
+  checked against it and swapped in as one folder
+  ([details](install.md#music-app-playhead)).
 - **Polite.** Each new version is announced once, background checks respect
   offline mode, and installs owned by a package manager (pacman, apt, dnf)
   are left to it.

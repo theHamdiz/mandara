@@ -1,8 +1,9 @@
-//! Studio → About → the updates card's skwir row: Mandara's Files app on a
-//! home-folder install (#398). It says what Mandara's copy is and offers
+//! Studio → About → the updates card's rows for the apps Mandara brings
+//! along on a home-folder install: skwir, its Files app (#398), and
+//! Playhead, its Music app. Each says what Mandara's copy is and offers
 //! Install, Update and Remove; checks run with the card's own (the same
 //! interval as the shell's and plugins'). Logic in
-//! `mandara_services::self_update::skwir`.
+//! `mandara_services::self_update::bundled`.
 
 use mandara_ui::bidi::Bidi as _;
 use std::sync::Arc;
@@ -10,7 +11,8 @@ use std::sync::Arc;
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
-use mandara_services::self_update::{self as su, skwir};
+use mandara_services::self_update::bundled::{Blocked, Bundled, Status, Update};
+use mandara_services::self_update::{self as su};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 
@@ -19,22 +21,22 @@ use super::compositor_page::button;
 use super::updates_card::{JobHandle, describe, lock, progress_bar, reporter, watch_job};
 use crate::tokens::*;
 
-/// The row's state.
+/// A row's state.
 #[derive(Default)]
-pub(super) struct SkwirCard {
-    /// What Mandara's copy is, and for which `[apps] skwir` it was read.
-    status: Option<(bool, skwir::Status)>,
+pub(super) struct BundledCard {
+    /// What Mandara's copy is, and for which switch in `[apps]` it was read.
+    status: Option<(bool, Status)>,
     /// A status read is running.
     reading: bool,
-    pub(super) update: Option<skwir::SkwirUpdate>,
+    pub(super) update: Option<Update>,
     job: Option<JobHandle>,
     /// The last install, update or removal said this.
     pub(super) message: Option<(bool, String)>,
 }
 
-impl SkwirCard {
-    /// The check's answer, unless Mandara leaves skwir alone.
-    pub(super) fn checked(&mut self, result: Result<Option<skwir::SkwirUpdate>, String>) {
+impl BundledCard {
+    /// The check's answer, unless Mandara leaves the app alone.
+    pub(super) fn checked(&mut self, result: Result<Option<Update>, String>) {
         match result {
             Ok(update) => self.update = update,
             Err(e) => self.message = Some((false, e)),
@@ -44,22 +46,22 @@ impl SkwirCard {
 
 impl StudioView {
     /// Reads the status (and the cached check) again, off the UI thread:
-    /// on About's first show, after `[apps] skwir` changes and after an
+    /// on About's first show, after the switch changes and after an
     /// install, update or removal.
-    pub(super) fn skwir_refresh(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.updates.skwir.reading {
+    pub(super) fn bundled_refresh(&mut self, which: Bundled, enabled: bool, cx: &mut Context<Self>) {
+        if self.updates.bundled[which as usize].reading {
             return;
         }
-        self.updates.skwir.reading = true;
+        self.updates.bundled[which as usize].reading = true;
         let task = cx.background_executor().spawn(async move {
-            let status = skwir::status(enabled);
-            let cached = skwir::cached(&status);
+            let status = which.status(enabled);
+            let cached = which.app().cached(&status);
             (status, cached)
         });
         cx.spawn(async move |this, cx| {
             let (status, cached) = task.await;
             let _ = this.update(cx, |view, cx| {
-                let card = &mut view.updates.skwir;
+                let card = &mut view.updates.bundled[which as usize];
                 card.reading = false;
                 card.update = cached.or_else(|| card.update.take().filter(|u| status.managed() && u.installed == status.installed));
                 card.status = Some((enabled, status));
@@ -69,8 +71,8 @@ impl StudioView {
         .detach();
     }
 
-    fn skwir_apply(&mut self, cx: &mut Context<Self>) {
-        let card = &mut self.updates.skwir;
+    fn bundled_apply(&mut self, which: Bundled, cx: &mut Context<Self>) {
+        let card = &mut self.updates.bundled[which as usize];
         let Some(update) = card.update.clone().filter(|u| u.available) else { return };
         if card.job.is_some() {
             return;
@@ -81,61 +83,61 @@ impl StudioView {
         card.message = None;
         let worker = job.clone();
         std::thread::spawn(move || {
-            let result = skwir::apply(&update, &skwir::Layout::current(), &reporter(worker.clone()));
+            let result = which.apply(&update, &reporter(worker.clone()));
             lock(&worker).result = Some(result);
         });
-        watch_job(job, cx, |view, result, cx| {
-            let card = &mut view.updates.skwir;
+        watch_job(job, cx, move |view, result, cx| {
+            let card = &mut view.updates.bundled[which as usize];
             card.job = None;
             card.update = None;
             card.message = Some(match result {
                 Ok(report) => match &report.incomplete {
                     // Installed, but not in the app menu: said, with how to retry.
-                    Some(warning) => (false, format!("skwir: {} · {warning}", describe(&report))),
-                    None => (true, format!("skwir: {}", describe(&report))),
+                    Some(warning) => (false, format!("{}: {} · {warning}", which.app().name, describe(&report))),
+                    None => (true, format!("{}: {}", which.app().name, describe(&report))),
                 },
                 Err(e) => (false, e),
             });
-            let enabled = mandara_ui::state::config(cx).read(cx).get().apps.skwir;
-            view.skwir_refresh(enabled, cx);
+            let enabled = which.enabled(&mandara_ui::state::config(cx).read(cx).get().apps);
+            view.bundled_refresh(which, enabled, cx);
         });
         cx.notify();
     }
 
-    fn skwir_remove(&mut self, cx: &mut Context<Self>) {
-        let card = &mut self.updates.skwir;
+    fn bundled_remove(&mut self, which: Bundled, cx: &mut Context<Self>) {
+        let card = &mut self.updates.bundled[which as usize];
         if card.job.is_some() {
             return;
         }
         let job: JobHandle = Arc::default();
-        lock(&job).step = t("Removing skwir…").to_string();
+        lock(&job).step = tf("Removing {app}…", &[("app", &which.app().name)]);
         card.job = Some(job.clone());
         card.message = None;
         let worker = job.clone();
         std::thread::spawn(move || {
-            let result = skwir::remove(&skwir::Layout::current()).map(|()| su::ApplyReport { method: su::Method::Full, version: String::new(), downloaded: 0, full_size: 0, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None });
+            let result = which.remove().map(|()| su::ApplyReport { method: su::Method::Full, version: String::new(), downloaded: 0, full_size: 0, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None });
             lock(&worker).result = Some(result);
         });
-        watch_job(job, cx, |view, result, cx| {
-            let card = &mut view.updates.skwir;
+        watch_job(job, cx, move |view, result, cx| {
+            let card = &mut view.updates.bundled[which as usize];
             card.job = None;
             card.update = None;
             card.message = Some(match result {
-                Ok(_) => (true, t("skwir was removed").to_string()),
+                Ok(_) => (true, tf("{app} was removed", &[("app", &which.app().name)])),
                 Err(e) => (false, e),
             });
-            let enabled = mandara_ui::state::config(cx).read(cx).get().apps.skwir;
-            view.skwir_refresh(enabled, cx);
+            let enabled = which.enabled(&mandara_ui::state::config(cx).read(cx).get().apps);
+            view.bundled_refresh(which, enabled, cx);
         });
         cx.notify();
     }
 
     /// The row, once the status is known.
-    pub(super) fn skwir_banner(&mut self, enabled: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.updates.skwir.status.as_ref().is_none_or(|(read_for, _)| *read_for != enabled) {
-            self.skwir_refresh(enabled, cx);
+    pub(super) fn bundled_banner(&mut self, which: Bundled, enabled: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.updates.bundled[which as usize].status.as_ref().is_none_or(|(read_for, _)| *read_for != enabled) {
+            self.bundled_refresh(which, enabled, cx);
         }
-        let card = &self.updates.skwir;
+        let card = &self.updates.bundled[which as usize];
         let (_, status) = card.status.as_ref()?;
         let installed = status.installed.clone();
         let update = card.update.clone().filter(|_| status.managed());
@@ -143,25 +145,29 @@ impl StudioView {
             let j = lock(j);
             (if j.step.is_empty() { t("Working…").to_string() } else { j.step.clone() }, j.done, j.total)
         });
-        // Nothing to say about a skwir Mandara never installed and leaves alone.
-        if installed.is_none() && running.is_none() && card.message.is_none() && matches!(status.blocked, Some(skwir::Blocked::Off | skwir::Blocked::Unsupported)) {
+        // Nothing to say about an app Mandara never installed and leaves alone.
+        if installed.is_none() && running.is_none() && card.message.is_none() && matches!(status.blocked, Some(Blocked::Off | Blocked::Unsupported)) {
             return None;
         }
         let state = match (&status.blocked, &installed, &update) {
-            (Some(blocked), _, _) => blocked.note(),
+            (Some(blocked), _, _) => blocked.note(which.app()),
             (None, Some(v), Some(u)) if u.available => format!("{v} → {} · {}", u.release.version, su::human_size(u.download_size())),
             (None, Some(v), _) => format!("{v} · {}", t("Up to date")),
             (None, None, Some(u)) => mandara_i18n::fill(&format!("{} · {{version}} · {{size}}", t("Not installed")), &[("version", &u.release.version), ("size", &su::human_size(u.download_size()))]),
             (None, None, None) => t("Not installed").to_string(),
         };
+        let (symbol, title, apply_id, remove_id) = match which {
+            Bundled::Skwir => ("folder", t("{app}, Mandara's Files app"), "skwir-apply", "skwir-remove"),
+            Bundled::Playhead => ("music", t("{app}, Mandara's Music app"), "playhead-apply", "playhead-remove"),
+        };
         let mut actions = div().row().flex_wrap().items_center().gap(px(SPACE_8_PX));
         if running.is_none() {
             if let Some(u) = update.as_ref().filter(|u| u.available) {
                 let label = if u.installed.is_some() { t("Update") } else { t("Install") };
-                actions = actions.child(button("skwir-apply", "download", label, true, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skwir_apply(cx))));
+                actions = actions.child(button(apply_id, "download", label, true, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bundled_apply(which, cx))));
             }
             if installed.is_some() {
-                actions = actions.child(button("skwir-remove", "trash", t("Remove"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skwir_remove(cx))));
+                actions = actions.child(button(remove_id, "trash", t("Remove"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bundled_remove(which, cx))));
             }
         }
         let progress = running.map(|(step, done, total)| div().row().flex_col().gap(px(SPACE_4_PX)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(step)).child(progress_bar(done, total, p)));
@@ -186,8 +192,8 @@ impl StudioView {
                                 .row()
                                 .items_center()
                                 .gap(px(SPACE_8_PX))
-                                .child(icon("folder", ICON_16_PX, p.primary))
-                                .child(div().row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(tf("{app}, Mandara's Files app", &[("app", &skwir::NAME)]))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(state))),
+                                .child(icon(symbol, ICON_16_PX, p.primary))
+                                .child(div().row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(mandara_i18n::fill(title, &[("app", &which.app().name)]))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(state))),
                         )
                         .child(actions),
                 )

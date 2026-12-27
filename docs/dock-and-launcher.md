@@ -118,7 +118,8 @@
   recent ranking entries), shows pinned
   and recent apps first, and lists desktop actions (*New Private Window*).
   **Everyday words:** *Files*, *File manager* and *Folders* find skwir,
-  Mandara's Files app, in English and in the language you use Mandara in,
+  Mandara's Files app, and *Music*, *Music player* and *Songs* find Playhead,
+  its Music app, in English and in the language you use Mandara in,
   and typing a whole one of them (`files`, `file manager`, `folders`, not
   just `file`) ranks it like an app with that exact name, in every look.
   Turn it off with

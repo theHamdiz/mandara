@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use mandara_i18n::{t, tf};
+use mandara_i18n::tf;
 use serde::Deserialize;
 use slh_dsa::{Sha2_128s, Signature, VerifyingKey};
 
@@ -148,7 +148,7 @@ impl Target {
     /// The tarball to download: the smallest Mandara can unpack (`.tar.zst`
     /// or `.tar.gz`), else [`Target::archive`].
     pub fn best_archive(&self) -> &FileRef {
-        self.archives.iter().filter(|a| super::Compression::of(&a.file).is_some()).min_by_key(|a| a.size).unwrap_or(&self.archive)
+        self.archives.iter().filter(|a| crate::self_update::bundled::Compression::of(&a.file).is_some()).min_by_key(|a| a.size).unwrap_or(&self.archive)
     }
 }
 
@@ -174,7 +174,7 @@ pub fn parse(bytes: &[u8], version: &str) -> Result<Target, String> {
     if manifest.schema != SCHEMA || manifest.name != NAME || manifest.version.trim_start_matches('v') != version.trim_start_matches('v') {
         return Err(bad("release"));
     }
-    let target = manifest.targets.get(PLATFORM).cloned().ok_or_else(|| t("skwir has no release for this system yet").to_string())?;
+    let target = manifest.targets.get(PLATFORM).cloned().ok_or_else(|| tf("{app} has no release for this system yet", &[("app", &super::NAME)]))?;
     let hashes = std::iter::once(&target.archive.sha256).chain(target.archives.iter().map(|a| &a.sha256)).chain(target.patches.iter().flat_map(|p| [&p.sha256, &p.from_sha256]));
     if !hashes.into_iter().all(|h| h.len() == mandara_delta::SHA256_HEX_LEN && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
         return Err(bad("sha256"));

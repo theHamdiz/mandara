@@ -2331,6 +2331,16 @@ fn build() -> Vec<Setting> {
         s(
             About,
             tk("Updates"),
+            "/apps/playhead",
+            tk("Install and update Playhead"),
+            tk(
+                "Playhead, Mandara's Music app, comes from its latest release into your home folder and updates with Mandara's other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it. A packaged Mandara, or a Playhead your system installed, is left to your package manager",
+            ),
+            Toggle,
+        ),
+        s(
+            About,
+            tk("Updates"),
             "/updates/check_interval_hours",
             tk("Check every"),
             tk("Hours between automatic checks"),

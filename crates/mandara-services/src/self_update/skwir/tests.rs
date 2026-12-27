@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::bundled::{Blocked, Update, clean_leftovers, decide, newer};
+use super::super::install::Install;
 use super::*;
 
 const ELF: &[u8] = b"\x7fELF skwir";
@@ -142,21 +144,21 @@ fn versions_compare_as_releases() {
 fn sha256sums_lines_are_parsed_and_a_mismatch_refuses() {
     let dir = tempfile::tempdir().unwrap();
     let (path, sums) = published(dir.path(), "1.0.0", b"tarball bytes");
-    verify_file(&path, &sums, &archive_name("1.0.0")).unwrap();
+    verify_file(&APP, &path, &sums, &archive_name("1.0.0")).unwrap();
     let starred = sums.replace("  skwir", " *skwir");
-    verify_file(&path, &starred, &archive_name("1.0.0")).unwrap();
+    verify_file(&APP, &path, &starred, &archive_name("1.0.0")).unwrap();
     let wrong = format!("{}  {}\n", mandara_delta::sha256_hex(b"other bytes"), archive_name("1.0.0"));
-    assert!(verify_file(&path, &wrong, &archive_name("1.0.0")).unwrap_err().contains("doesn't match"));
-    assert!(verify_file(&path, "garbage\n", &archive_name("1.0.0")).unwrap_err().contains("isn't listed"));
+    assert!(verify_file(&APP, &path, &wrong, &archive_name("1.0.0")).unwrap_err().contains("doesn't match"));
+    assert!(verify_file(&APP, &path, "garbage\n", &archive_name("1.0.0")).unwrap_err().contains("isn't listed"));
     let short = format!("abc123  {}\n", archive_name("1.0.0"));
-    assert!(verify_file(&path, &short, &archive_name("1.0.0")).is_err(), "a malformed hash is no line");
+    assert!(verify_file(&APP, &path, &short, &archive_name("1.0.0")).is_err(), "a malformed hash is no line");
 }
 
 fn unpack_fixture(items: &[Item], limits: &Limits) -> (tempfile::TempDir, Result<(), String>) {
     let dir = tempfile::tempdir().unwrap();
     let archive = dir.path().join("a.tar.gz");
     std::fs::write(&archive, tarball(items)).unwrap();
-    let result = unpack(&archive, &dir.path().join("tree"), limits);
+    let result = unpack(&APP, &archive, &dir.path().join("tree"), limits);
     (dir, result)
 }
 
@@ -314,7 +316,7 @@ fn installs_updates_and_keeps_the_old_copy_when_an_update_fails() {
     assert_eq!(std::fs::read(l.binary()).unwrap(), new_program);
     assert!(CHANNEL_FILES.iter().all(|rel| !l.dir.join(rel).exists()));
     let left: Vec<String> = std::fs::read_dir(l.dir.parent().unwrap()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(left.iter().filter(|n| *n != LOCK_FILE).collect::<Vec<_>>(), ["skwir"], "staging and the previous copy are gone");
+    assert_eq!(left.iter().filter(|n| *n != APP.lock_file).collect::<Vec<_>>(), ["skwir"], "staging and the previous copy are gone");
 
     // Removing is explicit, and takes only what Mandara put there.
     let own = l.data_home.join("applications/org.skwir.skwir.view.desktop");
@@ -397,9 +399,9 @@ fn switched_off_or_left_to_others_makes_no_check() {
     for blocked in [Blocked::Off, Blocked::Packaged("pacman".into()), Blocked::System("/usr/bin/skwir".into())] {
         let status = Status { installed: Some("0.9.3".into()), blocked: Some(blocked.clone()) };
         // Forced, with no cache: any request would fail (or reach GitHub).
-        assert_eq!(check(&status, true, Duration::from_secs(1)), Ok(None), "{blocked:?}");
-        assert_eq!(cached(&status), None);
-        assert!(!blocked.note().is_empty());
+        assert_eq!(APP.check(&status, true, std::time::Duration::from_secs(1)), Ok(None), "{blocked:?}");
+        assert_eq!(APP.cached(&status), None);
+        assert!(!blocked.note(&APP).is_empty());
     }
 }
 
@@ -507,30 +509,31 @@ fn a_copy_is_marked_installed_only_once_it_is_on_disk() {
     std::fs::create_dir_all(&root).unwrap();
     let synced = Cell::new(0);
     seal(
+        &APP,
         &root,
         "v1.0.0",
         &|p| {
             assert_eq!(p, root.as_path());
-            assert!(!root.join(SOURCE_FILE).exists(), "the marker comes after the tree is synced");
+            assert!(!root.join(APP.source_file).exists(), "the marker comes after the tree is synced");
             synced.set(synced.get() + 1);
             Ok(())
         },
     )
     .unwrap();
     assert_eq!(synced.get(), 1);
-    assert_eq!(std::fs::read_to_string(root.join(SOURCE_FILE)).unwrap(), format!("{REPO}\nv1.0.0\n"));
+    assert_eq!(std::fs::read_to_string(root.join(APP.source_file)).unwrap(), format!("{REPO}\nv1.0.0\n"));
     assert_eq!(Layout { dir: root.clone(), ..Layout::under(dir.path()) }.installed().as_deref(), Some("1.0.0"));
     // A failed sync never marks the copy.
-    std::fs::remove_file(root.join(SOURCE_FILE)).unwrap();
-    assert!(seal(&root, "v1.0.0", &|_| Err(std::io::Error::other("I/O error"))).is_err());
-    assert!(!root.join(SOURCE_FILE).exists());
+    std::fs::remove_file(root.join(APP.source_file)).unwrap();
+    assert!(seal(&APP, &root, "v1.0.0", &|_| Err(std::io::Error::other("I/O error"))).is_err());
+    assert!(!root.join(APP.source_file).exists());
     assert_eq!(Layout { dir: root, ..Layout::under(dir.path()) }.installed(), None);
 }
 
 #[test]
 fn the_download_named_is_the_one_measured() {
     let asset = |file: &str, size: u64| Download { file: file.into(), size, ..Default::default() };
-    let mut u = SkwirUpdate { installed: Some("1.0.0".into()), release: release("1.1.0"), available: true, checked_at: 0 };
+    let mut u = Update { installed: Some("1.0.0".into()), release: release("1.1.0"), available: true, checked_at: 0 };
     u.release.archive.size = 300;
     assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.gz", 300));
     u.release.assets.push(asset("skwir-1.1.0-linux-x86_64.tar.zst", 200));
@@ -560,13 +563,13 @@ fn release_assets_mandara_downloads_are_kept() {
 #[test]
 fn a_check_saved_without_a_signed_releases_assets_is_asked_again() {
     let status = Status { installed: Some("0.9.3".into()), blocked: None };
-    let saved = |version: &str, assets: Vec<Download>| SkwirUpdate { installed: Some("0.9.3".into()), release: Release { assets, ..release(version) }, available: true, checked_at: 0 };
+    let saved = |version: &str, assets: Vec<Download>| Update { installed: Some("0.9.3".into()), release: Release { assets, ..release(version) }, available: true, checked_at: 0 };
     // As Mandara 0.57 saved it: no `assets` at all.
-    let old: SkwirUpdate = serde_json::from_value(serde_json::json!({ "installed": "0.9.3", "release": { "tag": "v0.10.0", "version": "0.10.0", "notes_url": "", "archive": { "file": "a", "url": "u", "size": 1 }, "sums_url": "s" }, "available": true, "checked_at": 0 })).unwrap();
-    assert!(old.release.assets.is_empty() && !still_valid(&old, &status));
-    assert!(still_valid(&saved("0.10.0", vec![Download { file: signed::ED25519_SIG.into(), ..Default::default() }]), &status));
-    assert!(still_valid(&saved("0.9.3", Vec::new()), &status), "unsigned releases need nothing more");
-    assert!(!still_valid(&saved("0.9.3", Vec::new()), &Status { installed: None, blocked: None }), "for another copy");
+    let old: Update = serde_json::from_value(serde_json::json!({ "installed": "0.9.3", "release": { "tag": "v0.10.0", "version": "0.10.0", "notes_url": "", "archive": { "file": "a", "url": "u", "size": 1 }, "sums_url": "s" }, "available": true, "checked_at": 0 })).unwrap();
+    assert!(old.release.assets.is_empty() && !APP.still_valid(&old, &status));
+    assert!(APP.still_valid(&saved("0.10.0", vec![Download { file: signed::ED25519_SIG.into(), ..Default::default() }]), &status));
+    assert!(APP.still_valid(&saved("0.9.3", Vec::new()), &status), "unsigned releases need nothing more");
+    assert!(!APP.still_valid(&saved("0.9.3", Vec::new()), &Status { installed: None, blocked: None }), "for another copy");
 }
 
 /// Makes `dir` (below the copy) read-only with a file in it, as a release
@@ -594,9 +597,9 @@ fn copies_with_read_only_folders_are_replaced_and_removed_whole() {
     remove(&l).unwrap();
     assert!(!l.dir.exists() && leftovers().is_empty(), "removed whole: {:?}", leftovers());
     // And a run cut short leaves one that the next run clears.
-    let stuck = l.parent().join(format!("{}x", WORK_PREFIXES[1]));
+    let stuck = l.parent().join(format!("{}x", APP.work_prefixes[1]));
     lock_folder(&stuck, "tree/usr");
-    clean_leftovers(&l.parent());
+    clean_leftovers(&APP, &l.parent());
     assert!(!stuck.exists());
 }
 

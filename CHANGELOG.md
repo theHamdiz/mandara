@@ -6,8 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara asks GitHub far less often, and the website is tidier, with a film you
+Your music gets an app of its own, and the website is tidier, with a film you
 can move through.
+
+### Added
+
+- **A Music app comes along: Playhead.** On a home-folder install, Mandara
+  now sets up [Playhead](https://github.com/edinabazi/playhead), a player for
+  the music files on your computer, checks each release against its published
+  checksums and updates it from Studio → About, next to the Files app. Search
+  for *Music*, *Music player* or *Songs* to open it. Leave it out with
+  `--no-playhead`, or switch it off in Studio → About; a Playhead you
+  installed yourself is left alone.
 
 ### Improved
 

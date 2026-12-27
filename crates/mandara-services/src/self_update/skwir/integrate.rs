@@ -83,7 +83,7 @@ impl Portals {
         };
         let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').map(|d| d.trim().to_ascii_lowercase()).filter(|d| !d.is_empty() && !d.contains('/')).collect();
         let config_home = mandara_config::paths::config_dir().parent().map(Path::to_path_buf).unwrap_or_default();
-        Portals { desktops, config_home, config_dirs: list("XDG_CONFIG_DIRS", "/etc/xdg"), data_dirs: list("XDG_DATA_DIRS", super::DEFAULT_DATA_DIRS), system: SYSTEM.map(PathBuf::from) }
+        Portals { desktops, config_home, config_dirs: list("XDG_CONFIG_DIRS", "/etc/xdg"), data_dirs: list("XDG_DATA_DIRS", crate::self_update::bundled::DEFAULT_DATA_DIRS), system: SYSTEM.map(PathBuf::from) }
     }
 
     /// The folders xdg-desktop-portal reads, in order, `data_home` after

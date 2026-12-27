@@ -5820,6 +5820,29 @@ mod tests {
     }
 
     #[test]
+    fn music_finds_playhead_in_mandaras_language() {
+        let (_, _, index) = fixture();
+        use mandara_i18n::Lang;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("applications");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (id, text) in [
+            // Playhead's own desktop entry (1.0.6).
+            ("playhead", "[Desktop Entry]\nName=Playhead\nComment=Local-first desktop music player\nExec=playhead %U\nIcon=playhead\nType=Application\nCategories=AudioVideo;Audio;Player;\nStartupWMClass=playhead\n"),
+            ("org.example.MusicTagger", "[Desktop Entry]\nType=Application\nName=Music Tagger\nExec=tagger\n"),
+        ] {
+            std::fs::write(dir.join(format!("{id}.desktop")), text).unwrap();
+        }
+        for (language, words) in [(Lang::En, ["Music", "music player", "songs"]), (Lang::De, ["musik", "musikplayer", "lieder"]), (Lang::Ar, ["الموسيقى", "مشغّل الموسيقى", "الأغاني"])] {
+            let mut apps = apps::discover_in_for(&[root.path().to_path_buf()], language, None);
+            apps::apply_synonyms(&mut apps, language);
+            for q in words.into_iter().chain(["music", "songs", "playhead"]) {
+                assert_eq!(app_ids(&search(q, &apps, &index)).first().map(String::as_str), Some("playhead"), "{language:?} {q}");
+            }
+        }
+    }
+
+    #[test]
     fn skwir_synonyms_follow_mandaras_language() {
         let (_, _, index) = fixture();
         use mandara_i18n::Lang;
