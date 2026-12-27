@@ -3751,7 +3751,7 @@ mod tests {
         let mut scene = Scene::default();
         scene.insert_primitive(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::black()));
         scene.push_layer(bounds(12.0, 28.0, 40.0, 4.0));
-        scene.insert_primitive(MonochromeSprite { order: 0, pad: 0, tile, bounds: bounds(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(mask), color: gpui::red(), transformation: turn });
+        scene.insert_primitive(MonochromeSprite { order: 0, animation: gpui::SpriteAnimationId::NONE, tile, bounds: bounds(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(mask), color: gpui::red(), transformation: turn });
         scene.pop_layer();
         scene.insert_primitive(solid_quad(30.0, 14.0, 4.0, 4.0, gpui::blue()));
         scene.finish();
@@ -3797,7 +3797,7 @@ mod tests {
         scene.push_layer(line);
         // The blue glyph turned a quarter around (32, 32) runs from y 12
         // to y 52, over the red image.
-        scene.insert_primitive(MonochromeSprite { order: 0, pad: 0, tile: glyph, bounds: line, content_mask: ContentMask::rect(screen), color: gpui::blue(), transformation: turn });
+        scene.insert_primitive(MonochromeSprite { order: 0, animation: gpui::SpriteAnimationId::NONE, tile: glyph, bounds: line, content_mask: ContentMask::rect(screen), color: gpui::blue(), transformation: turn });
         // Painted later in the line: a green image over the glyph's lower end.
         scene.insert_primitive(picture(green, bounds(28.0, 44.0, 8.0, 8.0)));
         scene.pop_layer();
