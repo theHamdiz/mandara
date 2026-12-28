@@ -2,8 +2,8 @@
 //! change is written straight to the panel's own table.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    AnyElement, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use mandara_config::ShellConfig;
 use mandara_config::hover_panels::{
@@ -57,7 +57,7 @@ fn line(label: impl Into<SharedString>) -> Div {
         .gap(px(SPACE_8_PX))
         .child(
             div()
-                .w(px(DIM_130_PX))
+                .w(px(DIM_110_PX))
                 .text_size(px(TEXT_12_PX))
                 .child(label.into()),
         )
