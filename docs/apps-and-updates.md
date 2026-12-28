@@ -60,7 +60,8 @@ installed|mandara|defaults|startup|launching`):
   DNF / Zypper, XBPS, APK, Portage, eopkg, Nix, Flatpak, Snap, AppImage or a
   local entry), and open, hide, rename or uninstall it.
 - **Mandara apps**: the apps that come along with Mandara, skwir for files and
-  Playhead for music. Open, install or remove each here. Opening the tab asks
+  Playhead for music, and con, a terminal you can add
+  ([details](install.md#terminal-app-con)). Open, install or remove each here. Opening the tab asks
   nothing of the network: press **Check for updates** to see and install a
   newer version of just these apps.
 - **Defaults**, **Startup** (apps at login) and **Launching** (wrapper,
@@ -316,6 +317,9 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   same way: its latest release that carries a `SHA256SUMS` is downloaded,
   checked against it and swapped in as one folder
   ([details](install.md#music-app-playhead)).
+- **And con, if you added it.** The terminal has a row there once it is
+  installed, checked against its `SHA256SUMS-linux.txt`
+  ([details](install.md#terminal-app-con)).
 - **Polite.** Each new version is announced once, background checks respect
   offline mode, and installs owned by a package manager (pacman, apt, dnf)
   are left to it.

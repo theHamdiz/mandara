@@ -35,6 +35,8 @@ pub use ledger::{BACKUP_SUFFIX, Ledger, MARKER, backup_path, fnv1a};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Targets {
     pub ghostty: bool,
+    /// con reads Ghostty's format.
+    pub con: bool,
     pub gtk: bool,
     pub qt6: bool,
     pub zed: bool,
@@ -681,7 +683,7 @@ fn owned(out: &mut SyncReport, ledger: &mut Ledger, on: bool, app: &str, files: 
 pub fn sync_checked(p: &MandaraPalette, targets: Targets, cache_dir: &Path, config_dir: &Path, ledger: &mut Ledger, stopped: &dyn Fn() -> bool) -> SyncReport {
     let mut out = SyncReport::default();
     let fuzzel_ini = cache_dir.join("fuzzel.ini");
-    let steps: [&dyn Fn(&mut SyncReport, &mut Ledger); 8] = [
+    let steps: [&dyn Fn(&mut SyncReport, &mut Ledger); 9] = [
         &|out, _| {
             if targets.kvantum {
                 let dir = kvantum_dir(cache_dir);
@@ -690,6 +692,7 @@ pub fn sync_checked(p: &MandaraPalette, targets: Targets, cache_dir: &Path, conf
             }
         },
         &|out, ledger| owned(out, ledger, targets.ghostty, "ghostty", &[(config_dir.join("ghostty/themes/mandara"), ghostty)], p),
+        &|out, ledger| owned(out, ledger, targets.con, "con", &[(config_dir.join("con/themes/mandara"), ghostty)], p),
         &|out, ledger| owned(out, ledger, targets.qt6, "qt", &[(config_dir.join("qt6ct/colors/mandara.conf"), qt), (config_dir.join("qt5ct/colors/mandara.conf"), qt)], p),
         &|out, ledger| owned(out, ledger, targets.zed, "zed", &[(config_dir.join("zed/themes/mandara.json"), zed)], p),
         &|out, ledger| owned(out, ledger, targets.btop, "btop", &[(config_dir.join("btop/themes/mandara.theme"), btop)], p),
@@ -919,7 +922,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (cache, config, data) = (root.path().join("cache"), root.path().join("config"), root.path().join("data"));
         let ghostty_theme = config.join("ghostty/themes/mandara");
-        let targets = Targets { ghostty: true, gtk: false, qt6: false, zed: true, fuzzel: false, btop: false, kvantum: false, kvantum_apply: false };
+        let targets = Targets { ghostty: true, con: false, gtk: false, qt6: false, zed: true, fuzzel: false, btop: false, kvantum: false, kvantum_apply: false };
         let mut ledger = Ledger::default();
         // Switched off while Ghostty is written: the check after it stops.
         let out = sync_checked(&palette(), targets, &cache, &config, &mut ledger, &|| ghostty_theme.exists());
@@ -1005,7 +1008,7 @@ mod tests {
     fn kvantum_files_are_written_without_activation_unless_opted_in() {
         let dir = std::env::temp_dir().join(format!("mandara-kv-{}", std::process::id()));
         let (cache, config) = (dir.join("cache"), dir.join("config"));
-        let targets = Targets { ghostty: false, gtk: false, qt6: false, zed: false, fuzzel: false, btop: false, kvantum: true, kvantum_apply: false };
+        let targets = Targets { ghostty: false, con: false, gtk: false, qt6: false, zed: false, fuzzel: false, btop: false, kvantum: true, kvantum_apply: false };
         let mut ledger = Ledger::default();
         let files = sync(&palette(), targets, &cache, &config, &mut ledger);
         assert_eq!(files.len(), 2);
@@ -1133,8 +1136,8 @@ mod tests {
         (dir.clone(), dir.join("cache"), dir.join("config"), dir.join("data"))
     }
 
-    const ALL_TARGETS: Targets = Targets { ghostty: true, gtk: true, qt6: true, zed: true, fuzzel: true, btop: true, kvantum: true, kvantum_apply: false };
-    const NO_TARGETS: Targets = Targets { ghostty: false, gtk: false, qt6: false, zed: false, fuzzel: false, btop: false, kvantum: false, kvantum_apply: false };
+    const ALL_TARGETS: Targets = Targets { ghostty: true, con: true, gtk: true, qt6: true, zed: true, fuzzel: true, btop: true, kvantum: true, kvantum_apply: false };
+    const NO_TARGETS: Targets = Targets { ghostty: false, con: false, gtk: false, qt6: false, zed: false, fuzzel: false, btop: false, kvantum: false, kvantum_apply: false };
     const ALL_APPS: AppTargets = AppTargets { cava: true, tmux: true, zellij: true, spicetify: true, kitty: true, foot: true, alacritty: true, wezterm: true, helix: true, neovim: true, firefox: true, vesktop: true, kde: true };
 
     #[test]
@@ -1192,6 +1195,24 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "palette = 0=#000000\n");
         assert!(ledger.is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// con reads Ghostty's format from its own folder, and recolors open
+    /// windows once the colors and all 16 palette entries are there.
+    #[test]
+    fn con_gets_a_whole_ghostty_theme_of_its_own() {
+        let (dir, cache, config, _) = sandbox("con");
+        let mut ledger = Ledger::default();
+        let out = sync(&palette(), Targets { con: true, ..NO_TARGETS }, &cache, &config, &mut ledger);
+        let path = config.join("con/themes/mandara");
+        assert_eq!(out, std::slice::from_ref(&path));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(["background = ", "foreground = "].iter().all(|key| text.lines().any(|line| line.starts_with(key))));
+        assert!((0..16).all(|i| text.contains(&format!("palette = {i}=#"))), "{text}");
+        sync(&palette(), NO_TARGETS, &cache, &config, &mut ledger);
+        assert!(!path.exists() && ledger.is_empty());
+        // Mandara's copy is gone with every folder made for it.
+        assert!(!dir.exists());
     }
 
     #[test]

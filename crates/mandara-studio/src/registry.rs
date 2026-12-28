@@ -2346,6 +2346,16 @@ fn build() -> Vec<Setting> {
         s(
             About,
             tk("Updates"),
+            "/apps/con",
+            tk("Update con"),
+            tk(
+                "con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it",
+            ),
+            Toggle,
+        ),
+        s(
+            About,
+            tk("Updates"),
             "/updates/check_interval_hours",
             tk("Check every"),
             tk("Hours between automatic checks"),
@@ -2690,6 +2700,16 @@ fn build() -> Vec<Setting> {
             tk("Monospace font"),
             tk("Code and numbers"),
             Font { follows: None },
+        ),
+        s(
+            Typography,
+            tk("Families"),
+            "/typography/fallback_fonts",
+            tk("Fallback fonts"),
+            tk("Tried in order for scripts the interface font lacks (e.g. CJK)"),
+            List {
+                placeholder: "Pretendard, IBM Plex Sans JP",
+            },
         ),
         s(
             Typography,

@@ -6,7 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Your own Looks keep your changes, have clear names again and a place of their own in Studio.
+Add con, a fast terminal that wears your colors, choose your own fonts for
+Korean, Japanese, Chinese and other scripts, and keep your own Looks in order,
+with every change saved in place.
+
+### New
+
+- **A terminal you can add: con.** Mandara can now install
+  [con](https://github.com/nowledge-co/con-terminal), a fast terminal built with
+  the same toolkit as Mandara, and keep it up to date. You find it in Studio →
+  Applications → Mandara apps, with one button to make it your terminal.
+  Nothing changes unless you add it. For 64-bit Intel, AMD and Arm PCs; thanks
+  to con's makers for working on this with us.
+- **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
+  choose *mandara* once in con's settings, and its open windows follow every
+  theme change.
+- **Fallback fonts of your choice.** List the fonts you want for scripts your
+  interface font doesn't cover, such as Korean, Japanese or Chinese, in Studio →
+  Typography → Families. Leave the list empty and Mandara keeps choosing for
+  you. Thanks to @BerniceHole.
 
 ### Improved
 
@@ -22,6 +40,14 @@ Your own Looks keep your changes, have clear names again and a place of their ow
   themes in a group of their own, before the ones that come with Mandara. Fold
   the group away, or hide single ones with the eye button and bring them back
   with *Show hidden*.
+
+### Fixed
+
+- **Terminals with options start apps again.** An app that needs a terminal now
+  also opens when your terminal's own entry starts it with options, or with a
+  name that has spaces in it.
+- **Install and Update always fetch the newest version** of skwir, Playhead and
+  con, even when one came out after the last check.
 
 ## 0.69.0 — 2026-12-28
 

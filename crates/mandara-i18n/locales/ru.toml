@@ -12695,3 +12695,16 @@
 "Your themes" = "Ваши темы"
 "Show hidden ({count})" = "Показать скрытые ({count})"
 "Included with Mandara" = "В составе Mandara"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Установить также con, терминал (позже его можно установить в Studio → Приложения)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Включить или выключить обновления con, терминала, который можно добавить: включено — Mandara обновляет установленную им копию; выключено — проверки прекращаются (установленная копия остаётся, пока вы её не удалите)"
+"Terminal app" = "Терминал"
+"Update con" = "Обновлять con"
+"Use as my terminal" = "Сделать моим терминалом"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) — терминал, который можно добавить в «Приложения → Приложения Mandara». Затем Mandara обновляет свою копию вместе с остальными проверками. Выключено: Mandara больше не проверяет и не обновляет его, а установленную копию хранит, пока вы её не удалите"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} не установлен. Установите его позже в Studio → Приложения или командой `{command}`."
+"{app}, a terminal you can add" = "{app}, терминал, который можно добавить"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (выберите её один раз в настройках con, раздел Appearance)"
+"Fallback fonts" = "Резервные шрифты"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Применяются по порядку для письменностей, которых нет в шрифте интерфейса (напр., CJK)"

@@ -445,52 +445,7 @@ pub(crate) fn build_entry_index() -> EntryIndex {
     EntryIndex { icons, names }
 }
 
-/// Splits an `Exec` value into argv per the Desktop Entry spec: double
-/// quotes group, and inside them `\"`, `\``, `\$` and `\\` escape; field
-/// codes (`%f`, `%U`, …) are dropped and `%%` becomes `%`.
-pub fn parse_exec(exec: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut has_token = false;
-    let mut chars = exec.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                in_quotes = !in_quotes;
-                has_token = true;
-            }
-            '\\' if in_quotes => {
-                if let Some(&n) = chars.peek()
-                    && matches!(n, '"' | '`' | '$' | '\\')
-                {
-                    cur.push(n);
-                    chars.next();
-                } else {
-                    cur.push(c);
-                }
-            }
-            c if c.is_whitespace() && !in_quotes => {
-                if has_token {
-                    args.push(std::mem::take(&mut cur));
-                    has_token = false;
-                }
-            }
-            c => {
-                cur.push(c);
-                has_token = true;
-            }
-        }
-    }
-    if has_token {
-        args.push(cur);
-    }
-    args.into_iter()
-        .filter(|a| !(a.len() == 2 && a.starts_with('%') && a != "%%"))
-        .map(|a| a.replace("%%", "%"))
-        .filter(|a| !a.is_empty())
-        .collect()
-}
+pub use mandara_config::apps::{command_words, exec_words as parse_exec};
 
 /// Terminals tried, in order, for `Terminal=true` apps when neither the
 /// launcher setting nor `$TERMINAL` names one: `(program, flag that runs
@@ -511,7 +466,7 @@ pub fn on_path(program: &str) -> bool {
 pub fn terminal_prefix(configured: &str) -> Vec<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
-        let words = parse_exec(configured);
+        let words = command_words(configured);
         // A bare program name gets its own "run this" flag (`wezterm start
         // --`, `gnome-terminal --`), else the usual `-e`.
         return if words.len() == 1 { with_run_flag(&words[0]) } else { words };

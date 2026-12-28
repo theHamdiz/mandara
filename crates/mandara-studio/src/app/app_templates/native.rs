@@ -69,6 +69,7 @@ const GROUPS: &[(&str, &[AppTile])] = &[
             AppTile { path: "/integrations/foot", name: "foot", icon: "terminal" },
             AppTile { path: "/integrations/alacritty", name: "Alacritty", icon: "terminal" },
             AppTile { path: "/integrations/wezterm", name: "WezTerm", icon: "terminal" },
+            AppTile { path: "/integrations/con", name: "con", icon: "terminal" },
             AppTile { path: "/integrations/tmux", name: "tmux", icon: "terminal" },
             AppTile { path: "/integrations/zellij", name: "Zellij", icon: "terminal" },
         ],

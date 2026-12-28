@@ -264,12 +264,13 @@ fn decoration_image(
         ..Placement::default()
     };
     let t = &cfg.typography;
-    let fonts = FontNames::new(
+    let mut fonts = FontNames::new(
         look.ui_font,
         look.display_font,
         &t.arabic_font,
         &t.mono_font,
     );
+    fonts.fallbacks = t.fallback_fonts.clone();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (look.id, &fonts, lp.primary.to_rgba8(), format!("{w:?}")).hash(&mut h);
     let key = h.finish();
@@ -280,7 +281,7 @@ fn decoration_image(
             return Some(i.clone());
         }
         let text = painter.get_or_insert_with(TextPainter::new);
-        text.set_arabic_font(&t.arabic_font);
+        text.set_fallbacks(&t.arabic_font, &t.fallback_fonts);
         let rgba = mandara_ui::backdrop::widgets::thumbnail(&w, size, &fonts, lp.primary, text)?;
         text.release_glyphs();
         let image = mandara_ui::backdrop::widgets::render_image(rgba);

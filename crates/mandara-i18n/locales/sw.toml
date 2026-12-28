@@ -12323,3 +12323,16 @@
 "Your themes" = "Mandhari yako"
 "Show hidden ({count})" = "Onyesha zilizofichwa ({count})"
 "Included with Mandara" = "Zinazokuja na Mandara"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Sakinisha pia con, terminali (Studio → Programu inaweza kuisakinisha baadaye)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Washa au zima masasisho ya con, terminali unayoweza kuongeza: ikiwa imewashwa, Mandara huweka nakala iliyosakinisha ikiwa ya kisasa; ikizimwa, huacha kukagua (nakala iliyosakinishwa hubaki hadi uiondoe)"
+"Terminal app" = "Programu ya terminali"
+"Update con" = "Sasisha con"
+"Use as my terminal" = "Tumia kama terminali yangu"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) ni terminali unayoweza kuongeza katika Programu → Programu za Mandara. Kisha Mandara husasisha nakala yake pamoja na ukaguzi wake mwingine. Imezimwa: Mandara huacha kuikagua na kuisasisha, na huhifadhi nakala iliyosakinishwa hadi uiondoe"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} haikusakinishwa. Isakinishe baadaye kutoka Studio → Programu, au kwa `{command}`."
+"{app}, a terminal you can add" = "{app}, terminali unayoweza kuongeza"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (ichague mara moja katika mipangilio ya con, chini ya Appearance)"
+"Fallback fonts" = "Fonti mbadala"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Hujaribiwa kwa mpangilio kwa maandishi yasiyopatikana kwenye fonti ya kiolesura (k.m. CJK)"

@@ -595,6 +595,25 @@ fn register_apps(r: &mut PluginRegistry) {
     );
     r.command(
         CORE,
+        CommandSpec::new("apps con", tk("Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)"), |a, cx| {
+            let current = config(cx).read(cx).get().apps.con;
+            let on = match a.get(0) {
+                None => current,
+                Some("on" | "true" | "1") => true,
+                Some("off" | "false" | "0") => false,
+                Some("toggle") => !current,
+                Some(_) => return Err(t("Expected on, off or toggle").to_string()),
+            };
+            if on != current {
+                update_config(cx, move |c| c.apps.con = on);
+            }
+            Ok(json!({ "con": on, "install": "mandara update con apply", "remove": "mandara update con remove" }))
+        })
+        .arg(ArgSpec::optional("state", ArgKind::Enum, tk("on / off")).choices(&["on", "off", "toggle"]))
+        .example("apps con off"),
+    );
+    r.command(
+        CORE,
         CommandSpec::new("apps preferred", tk("The terminal, file manager and browser Mandara launches"), |_, cx| {
             let a = config(cx).read(cx).get().apps.clone();
             Ok(json!({ "terminal": a.terminal_command(), "file_manager": a.file_manager_command(), "browser": a.browser_command() }))

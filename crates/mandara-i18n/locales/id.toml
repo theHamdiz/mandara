@@ -12425,3 +12425,16 @@
 "Your themes" = "Tema Anda"
 "Show hidden ({count})" = "Tampilkan yang disembunyikan ({count})"
 "Included with Mandara" = "Bawaan Mandara"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Pasang juga con, sebuah terminal (Studio → Aplikasi dapat memasangnya nanti)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Nyalakan atau matikan pembaruan con, terminal yang bisa kamu tambahkan: nyala, Mandara menjaga salinan yang dipasangnya tetap terbaru; mati, pemeriksaan berhenti (salinan yang terpasang tetap ada sampai kamu menghapusnya)"
+"Terminal app" = "Aplikasi terminal"
+"Update con" = "Perbarui con"
+"Use as my terminal" = "Jadikan terminal saya"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) adalah terminal yang bisa kamu tambahkan di Aplikasi → Aplikasi Mandara. Mandara lalu memperbarui salinannya bersama pemeriksaan lainnya. Mati: Mandara berhenti memeriksa dan memperbaruinya, dan menyimpan salinan yang terpasang sampai kamu menghapusnya"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} tidak terpasang. Pasang nanti dari Studio → Aplikasi, atau dengan `{command}`."
+"{app}, a terminal you can add" = "{app}, terminal yang bisa kamu tambahkan"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (pilih sekali di pengaturan con, di bawah Appearance)"
+"Fallback fonts" = "Font cadangan"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Dicoba berurutan untuk aksara yang tidak ada di font antarmuka (mis. CJK)"

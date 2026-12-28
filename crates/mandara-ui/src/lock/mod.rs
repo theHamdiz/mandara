@@ -266,6 +266,7 @@ fn build_screen(demo: bool, deadline: Option<Instant>, minimal: bool) -> LockScr
             display: mandara_config::TypographyConfig::or(&typography.lock_clock_font, &typography.display_font).to_string(),
             ui: mandara_config::TypographyConfig::or(&typography.lock_font, &typography.ui_font).to_string(),
             arabic: typography.arabic_font.clone(),
+            fallbacks: typography.fallback_fonts.clone(),
         },
         cfg.general.clock_24h,
         user,
@@ -491,6 +492,7 @@ pub struct Fonts {
     pub display: String,
     pub ui: String,
     pub arabic: String,
+    pub fallbacks: Vec<String>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -623,7 +625,7 @@ impl LockScreen {
         reveal.set_target(1.0);
         let mut flash = SpringValue::new(0.0, SpringConfig::critical(90.0));
         let mut text = TextPainter::new();
-        text.set_arabic_font(&fonts.arabic);
+        text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
         flash.set_target(0.0);
         Self {
             demo,
@@ -2137,7 +2139,7 @@ mod tests {
         let mut s = LockScreen::new(
             demo,
             mandara_theme::engine::default_palette(true),
-            Fonts { display: "Inter".into(), ui: "Inter".into(), arabic: "Alexandria".into() },
+            Fonts { display: "Inter".into(), ui: "Inter".into(), arabic: "Alexandria".into(), fallbacks: Vec::new() },
             true,
             user,
             AuthWorker::new(make),

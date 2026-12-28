@@ -12745,3 +12745,16 @@
 "Your themes" = "سماتك"
 "Show hidden ({count})" = "إظهار المخفي ({count})"
 "Included with Mandara" = "مضمّنة في المندرة"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "ثبّت أيضًا con، وهو طرفية (يمكن تثبيته لاحقًا من الاستوديو ← التطبيقات)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "شغّل تحديثات con، وهو طرفية يمكنك إضافتها، أو أوقفها: عند التشغيل يُبقي Mandara النسخة التي ثبّتها محدّثة؛ وعند الإيقاف يتوقف عن التحقق (وتبقى النسخة المثبّتة حتى تزيلها)"
+"Terminal app" = "تطبيق الطرفية"
+"Update con" = "تحديث con"
+"Use as my terminal" = "استخدامه كطرفيتي"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) طرفية يمكنك إضافتها من التطبيقات ← تطبيقات المندرة. بعدها يحدّث Mandara نسخته مع عمليات التحقق الأخرى. عند الإيقاف: يتوقف Mandara عن التحقق منه وتحديثه، ويحتفظ بالنسخة المثبّتة حتى تزيلها"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "لم يُثبَّت {app}. ثبّته لاحقًا من الاستوديو ← التطبيقات، أو بالأمر `{command}`."
+"{app}, a terminal you can add" = "{app}، طرفية يمكنك إضافتها"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "‎~/.config/con/themes/mandara (اختره مرة واحدة من إعدادات con، تحت Appearance)"
+"Fallback fonts" = "خطوط بديلة"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "تُجرَّب بالترتيب للنصوص التي لا يغطيها خط الواجهة (مثل CJK)"

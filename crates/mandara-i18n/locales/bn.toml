@@ -12426,3 +12426,16 @@
 "Your themes" = "আপনার থিম"
 "Show hidden ({count})" = "লুকানোগুলো দেখান ({count})"
 "Included with Mandara" = "Mandara-র সঙ্গে থাকা"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "con নামের একটি টার্মিনালও ইনস্টল করুন (স্টুডিও → অ্যাপ্লিকেশন থেকে পরেও ইনস্টল করা যায়)।"
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "con, যোগ করা যায় এমন একটি টার্মিনাল, এর আপডেট চালু বা বন্ধ করুন: চালু থাকলে Mandara নিজের ইনস্টল করা কপি হালনাগাদ রাখে; বন্ধ থাকলে যাচাই থেমে যায় (ইনস্টল করা কপি আপনি না সরানো পর্যন্ত থাকে)"
+"Terminal app" = "টার্মিনাল অ্যাপ"
+"Update con" = "con আপডেট করুন"
+"Use as my terminal" = "আমার টার্মিনাল হিসেবে ব্যবহার করুন"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) একটি টার্মিনাল, যা অ্যাপ্লিকেশন → মানদারা অ্যাপস থেকে যোগ করা যায়। এরপর Mandara অন্যান্য যাচাইয়ের সঙ্গে নিজের কপি আপডেট করে। বন্ধ: Mandara যাচাই ও আপডেট থামায়, আর ইনস্টল করা কপি আপনি না সরানো পর্যন্ত রাখে"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} ইনস্টল হয়নি। পরে স্টুডিও → অ্যাপ্লিকেশন থেকে বা `{command}` দিয়ে ইনস্টল করুন।"
+"{app}, a terminal you can add" = "{app}, একটি টার্মিনাল যা যোগ করা যায়"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (con-এর সেটিংসে Appearance থেকে একবার বেছে নিন)"
+"Fallback fonts" = "ফলব্যাক ফন্ট"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "ইন্টারফেসের ফন্টে না থাকা লিপির জন্য (যেমন CJK) ক্রমানুসারে ব্যবহৃত হয়"

@@ -860,26 +860,28 @@ impl gpui::Global for InterfaceLanguage {}
 /// chosen is also checked against the published pack
 /// (`mandara_services::self_update::langpacks`).
 pub fn init_language(cx: &mut App) {
-    init_language_with_font(cx, |config| &config.typography.arabic_font);
+    init_language_with_font(cx, |config| &config.typography);
 }
 
 /// The interface language stays shared; Studio's font fallback uses its own recipe.
 pub fn init_studio_language(cx: &mut App) {
-    init_language_with_font(cx, |config| &config.studio_typography().arabic_font);
+    init_language_with_font(cx, |config| config.studio_typography());
 }
 
-fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
+fn init_language_with_font(cx: &mut App, typography: fn(&ShellConfig) -> &mandara_config::TypographyConfig) {
     use mandara_services::self_update::langpacks;
     langpacks::install_hooks();
     let store = config(cx);
     let mut last = store.read(cx).get().general.locale;
-    let mut last_arabic = arabic(store.read(cx).get()).to_string();
+    let initial_typo = typography(store.read(cx).get());
+    let mut last_arabic = initial_typo.arabic_font.clone();
+    let mut last_fallbacks = initial_typo.fallback_fonts.clone();
     let mut last_settings = store.read(cx).get().plugins.settings.clone();
     let mut in_use = langpacks::plugin_languages(store.read(cx).get());
     mandara_i18n::set_language(last.lang());
     // The font fallback chain follows the language (Urdu's Nastaliq, the
-    // CJK / Bengali / Devanagari / Telugu faces).
-    crate::fonts::sync_fallbacks(&last_arabic, cx);
+    // CJK / Bengali / Devanagari / Telugu faces) and user fallback fonts.
+    crate::fonts::sync_fallbacks(&last_arabic, &last_fallbacks, cx);
     cx.set_global(InterfaceLanguage(mandara_i18n::language()));
     let packs = langpacks::subscribe();
     cx.spawn(async move |cx| {
@@ -899,7 +901,9 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
     cx.observe(&store, move |store, cx| {
         let current = store.read(cx).get();
         let locale = current.general.locale;
-        let current_arabic = arabic(current);
+        let current_typo = typography(current);
+        let current_arabic = current_typo.arabic_font.as_str();
+        let current_fallbacks = current_typo.fallback_fonts.as_slice();
         // Plugin languages only depend on plugin settings; skip the scan (and
         // its allocation/sort) on unrelated slider steps.
         if current.plugins.settings != last_settings {
@@ -910,7 +914,7 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
             }
             in_use = now;
         }
-        if locale != last || current_arabic != last_arabic {
+        if locale != last || current_arabic != last_arabic || current_fallbacks != last_fallbacks.as_slice() {
             if locale != last {
                 last = locale;
                 mandara_i18n::set_language(locale.lang());
@@ -918,7 +922,9 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
             }
             last_arabic.clear();
             last_arabic.push_str(current_arabic);
-            crate::fonts::sync_fallbacks(&last_arabic, cx);
+            last_fallbacks.clear();
+            last_fallbacks.extend(current_fallbacks.iter().cloned());
+            crate::fonts::sync_fallbacks(&last_arabic, &last_fallbacks, cx);
             cx.refresh_windows();
         }
     })
@@ -1027,6 +1033,7 @@ mod tests {
             cava: false, tmux: false, zellij: false, spicetify: false,
             version: mandara_config::upgrade::INTEGRATIONS_VERSION,
             ghostty: false,
+            con: false,
             gtk4: false,
             qt6: false,
             zed: false,
@@ -1048,9 +1055,11 @@ mod tests {
         };
         let (t, a) = app_theme_targets(&all_off);
         assert_eq!(a, mandara_theme::templates::AppTargets::default());
-        assert!(!(t.ghostty || t.gtk || t.qt6 || t.zed || t.fuzzel || t.btop || t.kvantum || t.kvantum_apply));
+        assert!(!(t.ghostty || t.con || t.gtk || t.qt6 || t.zed || t.fuzzel || t.btop || t.kvantum || t.kvantum_apply));
         let gtk = app_theme_targets(&mandara_config::IntegrationsConfig { gtk4: true, ..all_off.clone() }).0;
         assert!(gtk.gtk && !gtk.qt6);
+        let con = app_theme_targets(&mandara_config::IntegrationsConfig { con: true, ..all_off.clone() }).0;
+        assert!(con.con && !con.ghostty);
         let kde = app_theme_targets(&mandara_config::IntegrationsConfig { kde: true, ..all_off }).1;
         assert!(kde.kde && !kde.kitty);
     }

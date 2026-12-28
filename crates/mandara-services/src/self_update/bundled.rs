@@ -1,8 +1,8 @@
 //! What the apps Mandara brings along on a home-folder install share:
-//! skwir, its Files app ([`super::skwir`]), and Playhead, its Music app
-//! ([`super::playhead`]). An app is a folder of its own in Mandara's data
-//! folder, made from the newest final release that carries its Linux
-//! tarball and `SHA256SUMS`: streamed to a file, checked, extracted into a
+//! skwir, its Files app ([`super::skwir`]), Playhead, its Music app
+//! ([`super::playhead`]), and con, a terminal you can add ([`super::con`]).
+//! An app is a folder of its own in Mandara's data folder, made from the
+//! newest release that carries its Linux tarball and checksums: streamed to a file, checked, extracted into a
 //! staging folder that accepts nothing unsafe, then swapped in whole. A
 //! failure at any step keeps the installed copy. Mandara leaves an app
 //! alone when it is switched off, when a package manager owns Mandara, and
@@ -17,7 +17,7 @@ use mandara_i18n::tf;
 use serde::{Deserialize, Serialize};
 
 use super::install::Install;
-use super::{AssetJson, Download, MIN_INTERVAL, Progress, asset_url, fetch, now_secs, playhead, skwir, unexpected};
+use super::{AssetJson, Download, MIN_INTERVAL, Progress, asset_url, con, fetch, now_secs, playhead, skwir, tarball, unexpected};
 
 /// What tells one app from another here.
 pub struct App {
@@ -288,18 +288,36 @@ struct ReleaseJson {
     assets: Vec<AssetJson>,
 }
 
+/// Which of a project's releases count, and what their files are called.
+pub struct Rules {
+    /// The Linux tarball of a version.
+    pub archive_name: fn(&str) -> String,
+    /// The checksums that list it.
+    pub sums_file: &'static str,
+    /// Whether a version counts.
+    pub accepts: fn(&semver::Version) -> bool,
+    /// Which of the other assets to keep.
+    pub wanted: fn(&str) -> bool,
+}
+
+impl Rules {
+    /// Final versions only, with a `SHA256SUMS`.
+    pub fn finals(archive_name: fn(&str) -> String, wanted: fn(&str) -> bool) -> Rules {
+        Rules { archive_name, sums_file: super::SUMS_FILE, accepts: |v| v.pre.is_empty(), wanted }
+    }
+}
+
 /// The newest release in a `releases` list that is published (no draft),
-/// final (not a pre-release, no pre-release version) and carries the Linux
-/// tarball (`archive_name` of its version) and `SHA256SUMS`; `wanted`
-/// says which of its other assets to keep.
-pub fn pick_release(body: &[u8], archive_name: fn(&str) -> String, wanted: fn(&str) -> bool) -> Result<Option<Release>, String> {
+/// not marked as a pre-release, of a version `rules` accepts, and carries
+/// the Linux tarball and its checksums.
+pub fn pick_release(body: &[u8], rules: &Rules) -> Result<Option<Release>, String> {
     let list: Vec<ReleaseJson> = serde_json::from_slice(body).map_err(unexpected)?;
     let usable = list.into_iter().filter(|r| !r.draft && !r.prerelease).filter_map(|r| {
-        let version = semver::Version::parse(r.tag_name.trim().trim_start_matches('v')).ok().filter(|v| v.pre.is_empty())?;
-        let file = archive_name(&version.to_string());
+        let version = semver::Version::parse(r.tag_name.trim().trim_start_matches('v')).ok().filter(rules.accepts)?;
+        let file = (rules.archive_name)(&version.to_string());
         let (url, size) = asset_url(&r.assets, &file)?;
-        let (sums_url, _) = asset_url(&r.assets, super::SUMS_FILE)?;
-        let assets = r.assets.iter().filter(|a| wanted(&a.name)).map(|a| Download { file: a.name.clone(), url: a.browser_download_url.clone(), size: a.size, sha256: None }).collect();
+        let (sums_url, _) = asset_url(&r.assets, rules.sums_file)?;
+        let assets = r.assets.iter().filter(|a| (rules.wanted)(&a.name)).map(|a| Download { file: a.name.clone(), url: a.browser_download_url.clone(), size: a.size, sha256: None }).collect();
         Some((version.clone(), Release { tag: r.tag_name, version: version.to_string(), notes_url: r.html_url, archive: Download { file, url, size, sha256: None }, sums_url, assets }))
     });
     Ok(usable.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, release)| release))
@@ -717,16 +735,24 @@ pub(super) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 pub enum Bundled {
     Skwir,
     Playhead,
+    Con,
 }
 
 impl Bundled {
-    pub const ALL: [Bundled; 2] = [Bundled::Skwir, Bundled::Playhead];
+    pub const ALL: [Bundled; 3] = [Bundled::Skwir, Bundled::Playhead, Bundled::Con];
 
     pub fn app(self) -> &'static App {
         match self {
             Bundled::Skwir => &skwir::APP,
-            Bundled::Playhead => &playhead::APP,
+            Bundled::Playhead => &playhead::PLAYHEAD.app,
+            Bundled::Con => &con::CON.app,
         }
+    }
+
+    /// Whether only you add it: nothing installs it by itself, and it isn't
+    /// brought up where it isn't installed.
+    pub fn optional(self) -> bool {
+        matches!(self, Bundled::Con)
     }
 
     /// Its key in `[apps]`, and its word in `mandara update`.
@@ -734,6 +760,7 @@ impl Bundled {
         match self {
             Bundled::Skwir => "skwir",
             Bundled::Playhead => "playhead",
+            Bundled::Con => "con",
         }
     }
 
@@ -742,6 +769,7 @@ impl Bundled {
         match self {
             Bundled::Skwir => apps.skwir,
             Bundled::Playhead => apps.playhead,
+            Bundled::Con => apps.con,
         }
     }
 
@@ -751,15 +779,36 @@ impl Bundled {
         match self {
             Bundled::Skwir => skwir::status(enabled),
             Bundled::Playhead => playhead::status(enabled),
+            Bundled::Con => con::status(enabled),
+        }
+    }
+
+    /// Where a plain tarball app's copy is (skwir has a layout of its own).
+    fn tarball(self) -> Option<tarball::Layout> {
+        match self {
+            Bundled::Skwir => None,
+            Bundled::Playhead => Some(tarball::Layout::current(&playhead::PLAYHEAD)),
+            Bundled::Con => Some(tarball::Layout::current(&con::CON)),
         }
     }
 
     /// The folder and the program of Mandara's copy.
     pub fn place(self) -> (PathBuf, PathBuf) {
-        match self {
-            Bundled::Skwir => (skwir::Layout::current().dir, skwir::Layout::current().binary()),
-            Bundled::Playhead => (playhead::Layout::current().dir, playhead::Layout::current().binary()),
+        match self.tarball() {
+            Some(layout) => (layout.dir.clone(), layout.binary()),
+            None => (skwir::Layout::current().dir, skwir::Layout::current().binary()),
         }
+    }
+
+    /// The command that opens Mandara's copy, as the app menu does: with
+    /// the options its entry gives it.
+    pub fn open_argv(self) -> Vec<String> {
+        let program = self.place().1.to_string_lossy().into_owned();
+        self.tarball()
+            .and_then(|layout| std::fs::read_to_string(layout.data_home.join("applications").join(layout.spec.desktop_entry)).ok())
+            .map(|text| mandara_config::apps::exec_words(&mandara_config::apps::parse_desktop("", &text).exec))
+            .filter(|words| words.first() == Some(&program))
+            .unwrap_or_else(|| vec![program])
     }
 
     /// The version Mandara installed, if any.
@@ -774,23 +823,23 @@ impl Bundled {
         if let Some(blocked) = self.status(true).blocked {
             return Err(blocked.note(self.app()));
         }
-        match self {
-            Bundled::Skwir => skwir::apply(u, &skwir::Layout::current(), progress),
-            Bundled::Playhead => playhead::apply(u, &playhead::Layout::current(), progress),
+        match self.tarball() {
+            Some(layout) => tarball::apply(u, &layout, progress),
+            None => skwir::apply(u, &skwir::Layout::current(), progress),
         }
     }
 
     pub fn repair(self) -> Result<Option<String>, String> {
-        match self {
-            Bundled::Skwir => skwir::repair(&skwir::Layout::current()),
-            Bundled::Playhead => playhead::repair(&playhead::Layout::current()),
+        match self.tarball() {
+            Some(layout) => tarball::repair(&layout),
+            None => skwir::repair(&skwir::Layout::current()),
         }
     }
 
     pub fn remove(self) -> Result<(), String> {
-        match self {
-            Bundled::Skwir => skwir::remove(&skwir::Layout::current()),
-            Bundled::Playhead => playhead::remove(&playhead::Layout::current()),
+        match self.tarball() {
+            Some(layout) => tarball::remove(&layout),
+            None => skwir::remove(&skwir::Layout::current()),
         }
     }
 }

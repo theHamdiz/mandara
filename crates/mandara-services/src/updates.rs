@@ -1491,7 +1491,7 @@ pub fn terminal_script(command: &str, prompt: &str) -> String {
 /// argv that runs `script` with `sh -c` in `terminal` (`ghostty`, a path,
 /// or a command with its own flags such as `kitty --single-instance`).
 pub fn terminal_argv(terminal: &str, script: &str) -> Vec<String> {
-    let mut argv: Vec<String> = terminal.split_whitespace().map(str::to_string).collect();
+    let mut argv = mandara_config::apps::command_words(terminal);
     let base = argv
         .first()
         .map(|p| {

@@ -657,6 +657,7 @@ Also checks the plugins you installed from the marketplace (Mandara's own plugin
 Also fire while a fullscreen app is shown (on MangoWM the bar must show over fullscreen windows too)
 Also here: {places}
 Also inside articles
+Also install con, a terminal (Studio → Applications can install it later).
 Also installed
 Also installs {count} packages
 Also list boot, EFI and other internal system partitions
@@ -2884,6 +2885,7 @@ Fair
 Faith
 Fajr
 Fall down seven times, get up eight.
+Fallback fonts
 Families
 Family
 Family and kin
@@ -8420,6 +8422,7 @@ Switch to the next power profile
 Switch to the next tiling layout
 Switch to this profile when running on battery
 Switch to this profile when the charger is plugged in
+Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)
 Switch workspace
 Switch workspaces
 Switched to generation {n}
@@ -8561,6 +8564,7 @@ Ten rounded steps
 Ten rounded steps that fill one after another
 Ten to {hour}
 Terminal
+Terminal app
 Terminal colors follow the theme
 Terminal green: a monospace status line of stat blocks, a pixel clock and a system monitor column.
 Terminals
@@ -9632,6 +9636,7 @@ Trash item
 Tray
 Tray items (role, status, icons, menus)
 Treble boost
+Tried in order for scripts the interface font lacks (e.g. CJK)
 Tries before giving up on a station that dropped
 Trigger size
 Trim is unavailable for this filesystem or mount.
@@ -9929,6 +9934,7 @@ Upcoming events listed under the calendar
 Update
 Update all
 Update cancelled
+Update con
 Update in Mandara (all sources with updates, or one); never opens a terminal
 Update installed
 Update it from Login & Lock Screens → Login.
@@ -9988,6 +9994,7 @@ Use an https:// address, or a local IP address, when sending an API key
 Use an inspect request to read snapshots.
 Use another adapter (auto = the first)
 Use another folder while the theme is light or dark (clear to remove)
+Use as my terminal
 Use as the splash
 Use for my theme
 Use hour, day, week, month, year or all
@@ -10764,6 +10771,7 @@ command, e.g. systemctl --user restart pipewire
 commands separated by ;  e.g. notifications dnd on; pomodoro start
 comment or remove (your files), regenerate (Mandara's drop-in)
 community name
+con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it
 connection name (default: the file name)
 connection name or UUID
 connection refused
@@ -11352,11 +11360,13 @@ your default
 {app} was uninstalled; {count} items moved to the Trash
 {app} wasn't installed
 {app} wasn't installed. Install it later from Studio → About, or with `{command}`.
+{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`.
 {app} {version} is already installed
 {app} {version} is installed, but it couldn't be added to your app menu ({error}). Run `{command}` to try again.
 {app} · minimized
 {app}, Mandara's Files app
 {app}, Mandara's Music app
+{app}, a terminal you can add
 {app}: daily limit reached
 {author}, {work}
 {binary} answered with more than expected
@@ -11848,6 +11858,7 @@ your default
 {zone} · default
 ~/.cache/mandara/themes/alacritty.toml (add it to general.import)
 ~/.cache/mandara/themes/foot.ini (include= it from foot.ini)
+~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)
 ~/.config/kitty/themes/mandara.conf (pick it with kitten themes or include it)
 ~/.icons/default/index.theme is yours, so X11 apps keep its cursor; change it there for {theme}.
 ~/.local/share/mandara/notes

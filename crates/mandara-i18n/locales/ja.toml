@@ -12666,3 +12666,16 @@
 "Your themes" = "自分のテーマ"
 "Show hidden ({count})" = "非表示のものを表示（{count}）"
 "Included with Mandara" = "Mandara に同梱"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "ターミナルの con もインストールします（後から Studio → アプリケーション でもインストールできます）。"
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "追加できるターミナル con の更新をオンまたはオフにします。オンでは Mandara がインストールしたコピーを最新に保ち、オフでは確認をやめます（インストール済みのコピーは削除するまで残ります）"
+"Terminal app" = "ターミナルアプリ"
+"Update con" = "con を更新"
+"Use as my terminal" = "自分のターミナルとして使う"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con（nowledge-co/con-terminal）は、アプリケーション → Mandara アプリ で追加できるターミナルです。追加後は、Mandara がほかの確認と一緒に自分のコピーを更新します。オフ:Mandara は確認と更新をやめ、インストール済みのコピーは削除するまで残します"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} はインストールされませんでした。後で Studio → アプリケーション、または `{command}` でインストールしてください。"
+"{app}, a terminal you can add" = "{app}、追加できるターミナル"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara（con の設定の Appearance で一度だけ選びます）"
+"Fallback fonts" = "フォールバックフォント"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "インターフェイスフォントに含まれない文字体系（CJK など）で順に適用されます"

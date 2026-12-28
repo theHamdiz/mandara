@@ -74,6 +74,11 @@ enum Action {
         #[command(subcommand)]
         action: Option<BundledAction>,
     },
+    /// con, a terminal you can add, on a home-folder install (`[apps] con`).
+    Con {
+        #[command(subcommand)]
+        action: Option<BundledAction>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -303,6 +308,7 @@ pub fn main(args: UpdateArgs) -> Result<()> {
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
         Action::Skwir { action } => bundled_main(Bundled::Skwir, action.unwrap_or(BundledAction::Check { json: false })),
         Action::Playhead { action } => bundled_main(Bundled::Playhead, action.unwrap_or(BundledAction::Check { json: false })),
+        Action::Con { action } => bundled_main(Bundled::Con, action.unwrap_or(BundledAction::Check { json: false })),
     }
 }
 
