@@ -952,6 +952,10 @@ impl Render for TextField {
             if focused {
                 self.ime_bounds_dirty.set(true);
             } else {
+                // In-window focus changes (Tab or programmatic blur) do not
+                // trigger Wayland `wl_keyboard::Leave`, so clear stale preedit
+                // marking here. Cross-window focus loss follows GPUI's Wayland
+                // `DeleteText` path for uncommitted preedit.
                 crate::ime::finish_unmark(
                     &self.value,
                     &mut self.caret,

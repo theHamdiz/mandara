@@ -7,12 +7,87 @@ use std::ops::Range;
 
 use crate::text_field::floor_boundary;
 
-/// Background tint opacity behind active IME preedit (composing) text.
+/// Fixed subtle tint behind active IME preedit text: stays a low-contrast
+/// fraction of `palette.primary` (below `PREEDIT_SELECTION_ALPHA`) so
+/// composing text stands out from committed text without competing with
+/// selection highlights or needing a separate user setting.
 pub(crate) const PREEDIT_BG_ALPHA: f32 = 0.12;
-/// Underline thickness for active IME preedit text, in logical pixels.
+/// Fixed highlight opacity for an active conversion clause inside IME preedit
+/// (for example Japanese/Chinese clause selection): matches the text-field
+/// selection cue so the active segment reads clearly above `PREEDIT_BG_ALPHA`.
+pub(crate) const PREEDIT_SELECTION_ALPHA: f32 = 0.30;
+/// Fixed underline thickness (logical px) for active IME preedit text: stays
+/// at 1.5 px so the composition cue remains crisp below CJK, Hangul, and
+/// diacritic baselines across all typography scales without adding a setting.
 pub(crate) const PREEDIT_UNDERLINE_PX: f32 = 1.5;
-/// Underline opacity for active IME preedit text.
+/// Fixed underline opacity for active IME preedit text: high enough against
+/// both light and dark glass surfaces to mark uncommitted composition clearly
+/// while staying softer than the solid caret bar.
 pub(crate) const PREEDIT_UNDERLINE_ALPHA: f32 = 0.8;
+
+/// Visual role of a slice inside a single-line field during IME composition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PreeditSpanKind {
+    Plain,
+    Marked,
+    Selected,
+}
+
+/// Splits `slice_range` of `text` into contiguous non-empty UTF-8 byte spans
+/// classified as plain text, marked IME preedit, or the active selection
+/// inside preedit. Ranges are clamped to valid character boundaries.
+pub(crate) fn preedit_spans(
+    text: &str,
+    slice_range: Range<usize>,
+    marked: Option<Range<usize>>,
+    selected: Option<Range<usize>>,
+) -> Vec<(Range<usize>, PreeditSpanKind)> {
+    let slice_start = floor_boundary(text, slice_range.start);
+    let slice_end = floor_boundary(text, slice_range.end.max(slice_range.start));
+    if slice_start >= slice_end {
+        return Vec::new();
+    }
+    let Some(marked) = clamp_marked_range(text, marked) else {
+        return vec![(slice_start..slice_end, PreeditSpanKind::Plain)];
+    };
+    let selected = selected.and_then(|sel| {
+        let s = floor_boundary(text, sel.start).clamp(marked.start, marked.end);
+        let e = floor_boundary(text, sel.end.max(sel.start)).clamp(marked.start, marked.end);
+        (s < e).then_some(s..e)
+    });
+    let mut cuts = Vec::with_capacity(6);
+    cuts.push(slice_start);
+    cuts.push(slice_end);
+    for point in [marked.start, marked.end] {
+        if point > slice_start && point < slice_end {
+            cuts.push(point);
+        }
+    }
+    if let Some(sel) = &selected {
+        for point in [sel.start, sel.end] {
+            if point > slice_start && point < slice_end {
+                cuts.push(point);
+            }
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    cuts.windows(2)
+        .filter_map(|w| {
+            let (a, b) = (w[0], w[1]);
+            (a < b).then(|| {
+                let kind = if selected.as_ref().is_some_and(|s| a >= s.start && b <= s.end) {
+                    PreeditSpanKind::Selected
+                } else if a >= marked.start && b <= marked.end {
+                    PreeditSpanKind::Marked
+                } else {
+                    PreeditSpanKind::Plain
+                };
+                (a..b, kind)
+            })
+        })
+        .collect()
+}
 
 /// Replaces CR/LF characters with spaces for single-line text inputs without
 /// allocating when no line break is present.
@@ -377,5 +452,87 @@ mod tests {
     fn sanitize_single_line_replaces_breaks_without_copying_clean_text() {
         assert!(matches!(sanitize_single_line("한글 text"), Cow::Borrowed("한글 text")));
         assert_eq!(sanitize_single_line("a\nb\rc").as_ref(), "a b c");
+    }
+
+    #[test]
+    fn chinese_japanese_taiwanese_and_vietnamese_ime_sequences() {
+        // Simplified Chinese (Pinyin) with 4-byte UTF-8 CJK Extension B surrogate pair ('𠮷').
+        let mut text = String::new();
+        let mut caret = 0;
+        let mut anchor = None;
+        let mut marked = None;
+        apply_preedit(&mut text, &mut caret, &mut anchor, &mut marked, None, "ni'hao", None, None);
+        assert_eq!((text.as_str(), marked.clone()), ("ni'hao", Some(0..6)));
+        apply_commit(&mut text, &mut caret, &mut anchor, &mut marked, None, "你好𠮷", None);
+        assert_eq!((text.as_str(), marked.clone()), ("你好𠮷", None));
+        // '你'(1 u16) + '好'(1 u16) + '𠮷'(2 u16) = 4 UTF-16 code units.
+        assert_eq!(utf8_to_utf16(&text, text.len()), 4);
+        assert_eq!(utf16_to_utf8(&text, 2), "你好".len());
+        assert_eq!(utf16_to_utf8(&text, 4), text.len());
+
+        // Japanese (Mozc) multi-clause conversion: active clause highlighted via new_selected_utf16.
+        let mut ja_text = String::from("前");
+        let mut ja_caret = ja_text.len();
+        let mut ja_anchor = None;
+        let mut ja_marked = None;
+        apply_preedit(
+            &mut ja_text,
+            &mut ja_caret,
+            &mut ja_anchor,
+            &mut ja_marked,
+            None,
+            "今日はいい天気",
+            Some(0..2),
+            None,
+        );
+        assert_eq!(ja_text, "前今日はいい天気");
+        let m = ja_marked.clone().unwrap();
+        let sel = ja_anchor.unwrap()..ja_caret;
+        assert_eq!(&ja_text[sel.clone()], "今日");
+        let left_spans = preedit_spans(&ja_text, 0..ja_caret, Some(m.clone()), Some(sel.clone()));
+        assert_eq!(
+            left_spans.iter().map(|(r, k)| (&ja_text[r.clone()], *k)).collect::<Vec<_>>(),
+            vec![("前", PreeditSpanKind::Plain), ("今日", PreeditSpanKind::Selected)],
+        );
+        let right_spans = preedit_spans(&ja_text, ja_caret..ja_text.len(), Some(m), Some(sel));
+        assert_eq!(
+            right_spans.iter().map(|(r, k)| (&ja_text[r.clone()], *k)).collect::<Vec<_>>(),
+            vec![("はいい天気", PreeditSpanKind::Marked)],
+        );
+        apply_commit(&mut ja_text, &mut ja_caret, &mut ja_anchor, &mut ja_marked, None, "今日はいい天気", None);
+        assert_eq!((ja_text.as_str(), ja_marked, ja_anchor), ("前今日はいい天気", None, None));
+
+        // Traditional Chinese / Taiwanese (Zhuyin / Bopomofo) with mid-preedit caret movement.
+        let mut zh_tw = String::new();
+        let mut zh_caret = 0;
+        let mut zh_anchor = None;
+        let mut zh_marked = None;
+        apply_preedit(
+            &mut zh_tw,
+            &mut zh_caret,
+            &mut zh_anchor,
+            &mut zh_marked,
+            None,
+            "ㄓㄨˋㄧㄣ",
+            Some(3..3),
+            None,
+        );
+        assert_eq!(zh_tw, "ㄓㄨˋㄧㄣ");
+        assert_eq!(zh_anchor, None);
+        assert_eq!(&zh_tw[..zh_caret], "ㄓㄨˋ");
+        apply_commit(&mut zh_tw, &mut zh_caret, &mut zh_anchor, &mut zh_marked, None, "注音", None);
+        assert_eq!((zh_tw.as_str(), zh_marked), ("注音", None));
+
+        // Vietnamese (Telex / Unikey / Bamboo) preedit with stacked diacritics + commit.
+        let mut vi = String::new();
+        let mut vi_caret = 0;
+        let mut vi_anchor = None;
+        let mut vi_marked = None;
+        for step in ["t", "ti", "tie", "tiê", "tiên", "tiêng", "tiếng"] {
+            apply_preedit(&mut vi, &mut vi_caret, &mut vi_anchor, &mut vi_marked, None, step, None, None);
+        }
+        assert_eq!((vi.as_str(), vi_caret, vi_marked.clone()), ("tiếng", "tiếng".len(), Some(0.."tiếng".len())));
+        apply_commit(&mut vi, &mut vi_caret, &mut vi_anchor, &mut vi_marked, None, "tiếng Việt", None);
+        assert_eq!((vi.as_str(), vi_marked), ("tiếng Việt", None));
     }
 }

@@ -1379,7 +1379,8 @@ fn query_x(x: f32, head: f32, width: f32, field: f32) -> f32 {
 fn query_screen_x(text_x: f32, head: f32, width: f32, field: f32) -> f32 {
     let room = (field - CARET_W_PX).max(0.0);
     if width <= room {
-        return text_x.clamp(0.0, field.max(0.0));
+        let gap = if text_x > head { CARET_W_PX } else { 0.0 };
+        return (text_x + gap).clamp(0.0, field.max(0.0));
     }
     let shown = if width > 0.0 { head * room / width } else { 0.0 };
     if text_x <= head {
@@ -2739,6 +2740,9 @@ pub struct LauncherView {
     select_all: bool,
     /// Active IME composition (preedit) byte range into `query`, if any.
     marked_range: Option<std::ops::Range<usize>>,
+    /// Selection anchor byte offset inside `marked_range` when the IME sets a
+    /// non-collapsed preedit selection (e.g. an active conversion clause).
+    preedit_anchor: Option<usize>,
     /// Where the query text was laid out (for click-to-place-caret).
     text_bounds: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Set when caret or query changes so the next paint refreshes Wayland
@@ -2920,6 +2924,8 @@ impl LauncherView {
             this.closing = !shell.read(cx).launcher_open;
             if this.closing {
                 this.agent = None;
+                this.marked_range = None;
+                this.preedit_anchor = None;
                 // An answer during the close animation is not shown: give up
                 // now ([`Self::schedule_file_search`] asks nothing while closing).
                 this.file_search = None;
@@ -3124,6 +3130,7 @@ impl LauncherView {
             caret: 0,
             select_all: false,
             marked_range: None,
+            preedit_anchor: None,
             text_bounds: Default::default(),
             ime_bounds_dirty: std::rc::Rc::new(std::cell::Cell::new(true)),
             query_layout: Default::default(),
@@ -3231,6 +3238,7 @@ impl LauncherView {
     fn caret_at(&mut self, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &App) {
         self.select_all = false;
         self.marked_range = None;
+        self.preedit_anchor = None;
         self.ime_bounds_dirty.set(true);
         self.blink_from = Instant::now();
         if crate::bidi::rtl() {
@@ -3270,6 +3278,7 @@ impl LauncherView {
             self.caret = 0;
             self.select_all = false;
             self.marked_range = None;
+            self.preedit_anchor = None;
         }
     }
 
@@ -3687,6 +3696,7 @@ impl LauncherView {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.agent = None;
         self.marked_range = None;
+        self.preedit_anchor = None;
         launcher_ext::remember_query(&self.query);
         self.closing = true;
         self.shell.update(cx, |s, cx| s.set_launcher(false, cx));
@@ -3730,8 +3740,25 @@ impl LauncherView {
         self.caret = q.chars().count();
         self.query = q;
         self.marked_range = None;
+        self.preedit_anchor = None;
         self.ime_bounds_dirty.set(true);
         self.refilter(cx);
+    }
+
+    /// Active non-collapsed selection byte range inside `marked_range`, if any.
+    fn preedit_selection(&self) -> Option<std::ops::Range<usize>> {
+        let marked = crate::ime::clamp_marked_range(&self.query, self.marked_range.clone())?;
+        let anchor = crate::text_field::floor_boundary(&self.query, self.preedit_anchor?);
+        let caret = self.caret_byte();
+        let start = anchor.min(caret).clamp(marked.start, marked.end);
+        let end = anchor.max(caret).clamp(marked.start, marked.end);
+        (start < end).then_some(start..end)
+    }
+
+    /// Clears active preedit marking and its clause selection.
+    fn clear_preedit(&mut self) {
+        self.marked_range = None;
+        self.preedit_anchor = None;
     }
 
     /// Starts the search with `seed` (see [`open_launcher_with`]).
@@ -3757,7 +3784,7 @@ impl LauncherView {
         self.blink_from = Instant::now();
         let beacon = self.look.style == mandara_config::workflow::LauncherStyle::Beacon;
         if beacon_keyboard::handle(self.look.style, &self.focus, k, window, cx) {
-            self.marked_range = None;
+            self.clear_preedit();
             self.ime_bounds_dirty.set(true);
             cx.stop_propagation();
             return;
@@ -3768,7 +3795,7 @@ impl LauncherView {
             && k.modifiers.control
             && let Some(mode) = BeaconMode::from_digit(&k.key)
         {
-            self.marked_range = None;
+            self.clear_preedit();
             self.ime_bounds_dirty.set(true);
             self.toggle_mode(mode, cx);
             return;
@@ -3777,7 +3804,7 @@ impl LauncherView {
             && self.mode.is_some()
             && (k.key == "escape" || (k.key == "backspace" && self.query.is_empty()))
         {
-            self.marked_range = None;
+            self.clear_preedit();
             self.ime_bounds_dirty.set(true);
             self.mode = None;
             self.refilter(cx);
@@ -3787,7 +3814,7 @@ impl LauncherView {
         // Grid: arrows move in two dimensions, Tab switches the category.
         if self.grid_active() && !k.modifiers.control {
             if k.key == "tab" && self.look.grid_categories && !self.categories.is_empty() {
-                self.marked_range = None;
+                self.clear_preedit();
                 let next =
                     launcher_looks::cycle(self.category, &self.categories, k.modifiers.shift);
                 self.set_category(next, cx);
@@ -3797,7 +3824,7 @@ impl LauncherView {
                 launcher_looks::grid_step(&k.key, self.grid_cols.max(1), crate::bidi::rtl())
                     .filter(|_| count > 0)
             {
-                self.marked_range = None;
+                self.clear_preedit();
                 self.selected = (self.selected as isize + d).clamp(0, count as isize - 1) as usize;
                 self.reveal_selected();
                 cx.notify();
@@ -3827,7 +3854,7 @@ impl LauncherView {
         if k.modifiers.control {
             match k.key.as_str() {
                 "a" => {
-                    self.marked_range = None;
+                    self.clear_preedit();
                     self.select_all = !self.query.is_empty();
                     self.ime_bounds_dirty.set(true);
                     cx.notify();
@@ -3841,7 +3868,7 @@ impl LauncherView {
                         self.query.clear();
                         self.caret = 0;
                         self.select_all = false;
-                        self.marked_range = None;
+                        self.clear_preedit();
                         self.ime_bounds_dirty.set(true);
                         self.refilter(cx);
                     }
@@ -3852,7 +3879,7 @@ impl LauncherView {
                 "v" => {
                     if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                         self.take_selection();
-                        self.marked_range = None;
+                        self.clear_preedit();
                         let text = crate::ime::sanitize_single_line(&text);
                         let at = self.caret_byte();
                         self.query.insert_str(at, &text);
@@ -3873,7 +3900,7 @@ impl LauncherView {
         );
         if matches!(key, "left" | "right" | "home" | "end") && self.select_all {
             self.select_all = false;
-            self.marked_range = None;
+            self.clear_preedit();
             self.caret = if matches!(key, "left" | "home") {
                 0
             } else {
@@ -3937,6 +3964,7 @@ impl LauncherView {
                     if let Some(marked) =
                         crate::ime::clamp_marked_range(&self.query, self.marked_range.take())
                     {
+                        self.preedit_anchor = None;
                         self.query.replace_range(marked.clone(), &clean);
                         self.caret = self.query[..marked.start + clean.len()].chars().count();
                         self.select_all = false;
@@ -3956,7 +3984,7 @@ impl LauncherView {
             }
         }
         if matches!(key, "left" | "right" | "home" | "end" | "backspace" | "delete") {
-            self.marked_range = None;
+            self.clear_preedit();
             self.ime_bounds_dirty.set(true);
         }
         cx.notify();
@@ -3982,15 +4010,20 @@ impl gpui::EntityInputHandler for LauncherView {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<gpui::UTF16Selection> {
-        let range = if self.select_all && !self.query.is_empty() {
-            0..self.query.len()
+        let (range, reversed) = if self.select_all && !self.query.is_empty() {
+            (0..self.query.len(), false)
+        } else if let Some(sel) = self.preedit_selection() {
+            let reversed = self.preedit_anchor.is_some_and(|a| {
+                crate::text_field::floor_boundary(&self.query, a) > self.caret_byte()
+            });
+            (sel, reversed)
         } else {
             let at = self.caret_byte();
-            at..at
+            (at..at, false)
         };
         Some(gpui::UTF16Selection {
             range: crate::ime::range_utf8_to_utf16(&self.query, range),
-            reversed: false,
+            reversed,
         })
     }
 
@@ -4004,7 +4037,17 @@ impl gpui::EntityInputHandler for LauncherView {
     }
 
     fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.marked_range.take().is_some() {
+        if self.closing {
+            return;
+        }
+        let mut caret_byte = self.caret_byte();
+        if crate::ime::finish_unmark(
+            &self.query,
+            &mut caret_byte,
+            &mut self.preedit_anchor,
+            &mut self.marked_range,
+        ) {
+            self.caret = self.query[..caret_byte].chars().count();
             self.ime_bounds_dirty.set(true);
             cx.notify();
         }
@@ -4017,12 +4060,17 @@ impl gpui::EntityInputHandler for LauncherView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.closing {
+            return;
+        }
         let clean = crate::ime::sanitize_single_line(text);
         let mut caret_byte = self.caret_byte();
-        let mut anchor = (self.select_all && !self.query.is_empty()).then_some(0);
-        if anchor.is_some() {
+        let mut anchor = if self.select_all && !self.query.is_empty() {
             caret_byte = self.query.len();
-        }
+            Some(0)
+        } else {
+            self.preedit_anchor
+        };
         crate::ime::apply_commit(
             &mut self.query,
             &mut caret_byte,
@@ -4033,6 +4081,7 @@ impl gpui::EntityInputHandler for LauncherView {
             None,
         );
         self.caret = self.query[..caret_byte].chars().count();
+        self.preedit_anchor = None;
         self.select_all = false;
         self.ime_bounds_dirty.set(true);
         self.blink_from = Instant::now();
@@ -4048,12 +4097,17 @@ impl gpui::EntityInputHandler for LauncherView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.closing {
+            return;
+        }
         let clean = crate::ime::sanitize_single_line(new_text);
         let mut caret_byte = self.caret_byte();
-        let mut anchor = (self.select_all && !self.query.is_empty()).then_some(0);
-        if anchor.is_some() {
+        let mut anchor = if self.select_all && !self.query.is_empty() {
             caret_byte = self.query.len();
-        }
+            Some(0)
+        } else {
+            self.preedit_anchor
+        };
         crate::ime::apply_preedit(
             &mut self.query,
             &mut caret_byte,
@@ -4065,6 +4119,7 @@ impl gpui::EntityInputHandler for LauncherView {
             None,
         );
         self.caret = self.query[..caret_byte].chars().count();
+        self.preedit_anchor = anchor;
         self.select_all = false;
         self.ime_bounds_dirty.set(true);
         self.blink_from = Instant::now();
@@ -4505,9 +4560,17 @@ impl LauncherView {
             let mark = crate::bidi::typed_mark(&self.query);
             let (layout, at) = (self.query_layout.clone(), mark.len() + self.caret_byte());
             let marked_d = marked.map(|r| (mark.len() + r.start)..(mark.len() + r.end));
+            let preedit_sel_d = focused
+                .then(|| self.preedit_selection())
+                .flatten()
+                .map(|r| (mark.len() + r.start)..(mark.len() + r.end));
             let (color, height) = (palette.primary.hsla(), px(size + CARET_GROW_PX));
-            let (preedit_bg, preedit_underline) = (
+            let (preedit_bg, preedit_sel_bg, preedit_underline) = (
                 palette.primary.with_alpha(crate::ime::PREEDIT_BG_ALPHA).hsla(),
+                palette
+                    .primary
+                    .with_alpha(crate::ime::PREEDIT_SELECTION_ALPHA)
+                    .hsla(),
                 palette
                     .primary
                     .with_alpha(crate::ime::PREEDIT_UNDERLINE_ALPHA)
@@ -4553,6 +4616,11 @@ impl LauncherView {
                                             ));
                                         }
                                     }
+                                    if let Some(r) = preedit_sel_d.clone() {
+                                        for b in layout.selection_rects(r) {
+                                            window.paint_quad(gpui::fill(b, preedit_sel_bg));
+                                        }
+                                    }
                                     let Some(line) = layout.caret_bounds(at, px(CARET_W_PX)).filter(|_| caret_on) else {
                                         return;
                                     };
@@ -4567,7 +4635,7 @@ impl LauncherView {
                 )
         } else {
             // Longer than the field: each side of the caret gives way at
-            // its far end, so the caret (and any active preedit) stays in view.
+            // its far end, so the caret stays in view even during long preedit.
             let side = |text: &str| {
                 div()
                     .min_w(px(0.0))
@@ -4577,44 +4645,61 @@ impl LauncherView {
                     .child(div().flex_none().child(text.to_string()))
             };
             if let Some(marked) = marked {
-                let before = &self.query[..marked.start];
-                let after = &self.query[marked.end..];
                 let caret_byte = self.caret_byte();
-                let preedit_box = || {
+                let preedit_sel = self.preedit_selection();
+                let preedit_bg = palette
+                    .primary
+                    .with_alpha(crate::ime::PREEDIT_BG_ALPHA)
+                    .hsla();
+                let preedit_sel_bg = palette
+                    .primary
+                    .with_alpha(crate::ime::PREEDIT_SELECTION_ALPHA)
+                    .hsla();
+                let preedit_underline = palette
+                    .primary
+                    .with_alpha(crate::ime::PREEDIT_UNDERLINE_ALPHA)
+                    .hsla();
+                let span_side = |range: std::ops::Range<usize>| {
+                    let spans = crate::ime::preedit_spans(
+                        &self.query,
+                        range,
+                        Some(marked.clone()),
+                        preedit_sel.clone(),
+                    );
+                    let inner = div().flex_none().row().items_center().children(
+                        spans.into_iter().map(|(span, kind)| {
+                            let text = self.query[span].to_string();
+                            match kind {
+                                crate::ime::PreeditSpanKind::Plain => div().child(text),
+                                crate::ime::PreeditSpanKind::Marked => div()
+                                    .bg(preedit_bg)
+                                    .border_b_1()
+                                    .border_color(preedit_underline)
+                                    .child(text),
+                                crate::ime::PreeditSpanKind::Selected => div()
+                                    .bg(preedit_sel_bg)
+                                    .border_b_1()
+                                    .border_color(preedit_underline)
+                                    .child(text),
+                            }
+                        }),
+                    );
                     div()
-                        .flex_none()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
                         .row()
-                        .items_center()
-                        .bg(palette.primary.with_alpha(crate::ime::PREEDIT_BG_ALPHA).hsla())
-                        .border_b_1()
-                        .border_color(
-                            palette
-                                .primary
-                                .with_alpha(crate::ime::PREEDIT_UNDERLINE_ALPHA)
-                                .hsla(),
-                        )
+                        .child(inner)
                 };
-                if (marked.start..=marked.end).contains(&caret_byte) {
-                    let pre_head = &self.query[marked.start..caret_byte];
-                    let pre_tail = &self.query[caret_byte..marked.end];
-                    let preedit_el = preedit_box()
-                        .when(!pre_head.is_empty(), |el| el.child(pre_head.to_string()))
-                        .child(caret)
-                        .when(!pre_tail.is_empty(), |el| el.child(pre_tail.to_string()));
-                    field
-                        .text_color(palette.on_surface.hsla())
-                        .when(!before.is_empty(), |el| el.child(side(before).justify_end()))
-                        .child(preedit_el)
-                        .when(!after.is_empty(), |el| el.child(side(after)))
-                } else {
-                    let preedit_el = preedit_box().child(self.query[marked.clone()].to_string());
-                    field
-                        .text_color(palette.on_surface.hsla())
-                        .when(!before.is_empty(), |el| el.child(side(before).justify_end()))
-                        .child(preedit_el)
-                        .child(caret)
-                        .when(!after.is_empty(), |el| el.child(side(after)))
-                }
+                field
+                    .text_color(palette.on_surface.hsla())
+                    .when(caret_byte > 0, |el| {
+                        el.child(span_side(0..caret_byte).justify_end())
+                    })
+                    .child(caret)
+                    .when(caret_byte < self.query.len(), |el| {
+                        el.child(span_side(caret_byte..self.query.len()))
+                    })
             } else {
                 let (head, tail) = self.query.split_at(self.caret_byte());
                 field
@@ -5166,7 +5251,7 @@ impl Render for LauncherView {
                 cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                     this.focus.focus(window, cx);
                     if e.click_count >= 2 {
-                        this.marked_range = None;
+                        this.clear_preedit();
                         this.select_all = !this.query.is_empty();
                         this.ime_bounds_dirty.set(true);
                     } else {
@@ -5560,8 +5645,10 @@ mod tests {
     #[test]
     fn query_screen_x_tracks_caret_and_inverts_query_x() {
         let field = 100.0 + CARET_W_PX;
-        // Fitting query maps 1:1.
+        // Fitting query: text before/at caret maps 1:1; text after caret shifts by CARET_W_PX.
         assert_eq!(query_screen_x(40.0, 80.0, 80.0, field), 40.0);
+        assert_eq!(query_screen_x(40.0, 40.0, 80.0, field), 40.0);
+        assert_eq!(query_screen_x(60.0, 40.0, 80.0, field), 60.0 + CARET_W_PX);
         // 400 px in 100, caret at end: caret sits at 100 px, 300 px sits at 0.
         assert_eq!(query_screen_x(300.0, 400.0, 400.0, field), 0.0);
         assert_eq!(query_screen_x(400.0, 400.0, 400.0, field), 100.0);

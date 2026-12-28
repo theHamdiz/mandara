@@ -892,7 +892,7 @@ impl LauncherView {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                 this.focus.focus(window, cx);
                 if e.click_count >= 2 {
-                    this.marked_range = None;
+                    this.clear_preedit();
                     this.select_all = !this.query.is_empty();
                     this.ime_bounds_dirty.set(true);
                 } else {

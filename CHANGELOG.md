@@ -11,10 +11,10 @@ Input method (fcitx5, IBus) support in text fields and the launcher.
 ### New
 
 - **Input methods (fcitx5, IBus) work in the launcher, Studio and panels.**
-  You can now type and compose Korean, Japanese, Chinese and other languages
-  in the launcher search bar, Mandara Studio, clipboard search, notes and
-  other text fields, with underlined preedit text and candidate popups placed
-  at the caret.
+  You can now type and compose Korean, Chinese (Simplified and Traditional),
+  Japanese, Vietnamese and other languages in the launcher search bar, Mandara
+  Studio, clipboard search, notes and other text fields, with underlined
+  preedit text and candidate popups placed at the caret.
 
 ## 0.67.0 — 2026-12-28
 
