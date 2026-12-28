@@ -11,8 +11,11 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{App, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _};
+use gpui::{App, InteractiveElement as _, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _, px};
+use mandara_core::material::ToGpui as _;
 use mandara_plugins::wasm::{EventValue, Kind, Node, PluginEvent, SurfaceKind};
+
+use mandara_theme::MandaraPalette;
 
 use super::Frame;
 
@@ -86,8 +89,14 @@ fn opened_at(plugin: &str, node: &str) -> bool {
     })
 }
 
+/// Whether a click on `n` opens the panel and does nothing else: no action
+/// makes it a control, so it is made a Tab stop here (Enter and Space click).
+fn only_opens(n: &Node, panel: Panel) -> bool {
+    panel.click && n.action.is_empty()
+}
+
 /// `el` listening for what node `n` asks.
-pub(super) fn listen(el: gpui::Stateful<gpui::Div>, n: &Node, frame: &Frame) -> gpui::Stateful<gpui::Div> {
+pub(super) fn listen(el: gpui::Stateful<gpui::Div>, n: &Node, p: &MandaraPalette, frame: &Frame) -> gpui::Stateful<gpui::Div> {
     let asked = Asked::of(n);
     if asked.is_empty() {
         return el;
@@ -156,6 +165,9 @@ pub(super) fn listen(el: gpui::Stateful<gpui::Div>, n: &Node, frame: &Frame) -> 
                 sink(event.clone(), window, cx);
             })
         })
+        .when(only_opens(n, panel), |el| {
+            el.focusable().tab_index(0).focus(|s| s.border(px(super::FOCUS_RING_PX)).border_color(p.primary.with_alpha(super::FOCUS_RING_ALPHA).hsla()))
+        })
         .when(panel.own, |el| {
             el.cursor_pointer().on_click(move |_, window, cx| {
                 cx.stop_propagation();
@@ -201,6 +213,15 @@ mod tests {
         assert!(Asked::of(&n).is_empty(), "a choice's options are its choices");
         let n = Node { disabled: true, ..node(&[("hover", "over")]) };
         assert!(Asked::of(&n).is_empty());
+    }
+
+    #[test]
+    fn a_part_that_only_opens_a_panel_can_be_reached_with_tab() {
+        let own_stop = |n: &Node| only_opens(n, Asked::of(n).panel);
+        assert!(own_stop(&node(&[("panel", "click")])));
+        assert!(!own_stop(&node(&[("panel", "hover")])));
+        assert!(!own_stop(&Node { action: "go".into(), ..node(&[("panel", "click")]) }), "its control has one already");
+        assert!(!own_stop(&Node { disabled: true, ..node(&[("panel", "click")]) }));
     }
 
     #[test]

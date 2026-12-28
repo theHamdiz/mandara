@@ -863,6 +863,15 @@ pub fn whole_setup(parent: &'static LookDef, cfg: &ShellConfig, taken: &[String]
     look
 }
 
+/// What `cfg` changes on `parent`, with what only `active` holds (the parent
+/// leaves it as it finds it) as it is now.
+pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Option<&UserLook>) -> Delta {
+    let mut delta = delta_over(parent, cfg);
+    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s))).collect();
+    hold(&mut delta, cfg, &held);
+    delta
+}
+
 /// The spring fields of `[motion]` a Look owns.
 const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
 
@@ -1177,11 +1186,7 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
     let Some(parent) = parent else {
         return Customized::No;
     };
-    let mut delta = delta_over(parent, cfg);
-    // A section only this Look holds (the parent leaves it as it is) stays
-    // in it, as it is now.
-    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s))).collect();
-    hold(&mut delta, cfg, &held);
+    let delta = delta_with_held(parent, cfg, active);
     let current = active.map(UserLook::delta).unwrap_or_default();
     let palette = active.is_none_or(|look| look.wallpaper_colors == wallpaper_palette(cfg));
     if palette && same_delta(&delta, &current) {

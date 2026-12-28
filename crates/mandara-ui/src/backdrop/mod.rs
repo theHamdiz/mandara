@@ -57,7 +57,7 @@ pub mod video;
 pub mod widgets;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1429,6 +1429,14 @@ impl Out {
         self.widgets.clear();
     }
 
+    /// The canvas a still wallpaper was on is gone: it isn't shown any more.
+    fn forget_still(&mut self) {
+        if self.current().is_some_and(|s| s.want.still) {
+            self.slots = [None, None];
+            self.trans = None;
+        }
+    }
+
     /// The serial of a new request, which makes older jobs useless.
     fn next_load(&mut self) -> u64 {
         self.serial += 1;
@@ -1752,8 +1760,16 @@ impl Renderer {
     /// wallpaper's outputs (same `wl_output` globals).
     fn sync_backdrop_canvases(&mut self, main: &Host) {
         if let Some(bd) = self.backdrop.host.as_mut() {
+            let have: HashSet<u32> = bd.outputs().iter().filter(|o| o.has_canvas).map(|o| o.id).collect();
             for info in main.outputs() {
                 bd.ensure_canvas(info.id, None);
+                // A new canvas is empty, and a wallpaper that stays still
+                // shows on it alone: load it again.
+                if !have.contains(&info.id) && !self.backdrop.pending.contains_key(&info.id)
+                    && let Some(out) = self.outs.iter_mut().find(|o| o.id == info.id)
+                {
+                    out.forget_still();
+                }
             }
         }
         self.backdrop.pump();
@@ -3251,7 +3267,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
     let behind_widgets = ws.any_behind();
     let mut text = TextPainter::new();
     text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
-    let depth = cfg.depth_effect && cfg.fill == WallpaperFill::Cover;
+    let depth = cfg.depth_effect && cfg.fill == WallpaperFill::Cover && !stays_still(cfg);
     let mask = if cfg.desktop_clock || behind_widgets {
         crate::depth::resolve(&input.wallpaper, if depth { crate::depth::Request::of(cfg) } else { None }, false)
     } else {

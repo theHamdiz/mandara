@@ -249,6 +249,10 @@ impl DisplaysStudio {
             TestState::Failed => Some(Testing::Failed),
             TestState::Idle | TestState::Reverted => None,
         };
+        // It ended without being kept here: another test isn't about it.
+        if self.testing.is_none() {
+            self.trying = None;
+        }
         if was.is_some() && state == TestState::Reverted {
             self.message = Some((t("Reverted to the previous arrangement").into(), false));
         }
@@ -272,7 +276,7 @@ impl DisplaysStudio {
         self.finish_change();
         self.heads_at = None;
         match result {
-            Ok(()) => (self.testing, self.message) = (None, None),
+            Ok(()) => (self.testing, self.trying, self.message) = (None, None, None),
             Err(error) => self.message = Some((error, true)),
         }
     }
@@ -282,7 +286,7 @@ impl DisplaysStudio {
         self.heads_at = None;
         match result {
             Ok(true) => {
-                self.testing = None;
+                (self.testing, self.trying) = (None, None);
                 self.message = Some((t("Reverted").into(), false));
             }
             // It ended meanwhile: how is what the next answer tells.
@@ -2650,6 +2654,27 @@ mod persistence_tests {
         state.left();
         assert!(state.message.is_none() && !state.alive);
         assert_eq!(state.testing, Some(Testing::Until(at)), "a change still being tested can be kept on the next visit");
+    }
+    /// A profile whose test was undone isn't the one a later test keeps.
+    #[test]
+    fn a_profile_is_forgotten_when_its_test_ends_without_keeping_it() {
+        let testing = || DisplaysStudio { testing: Some(Testing::Reverting), trying: Some("desk".into()), ..Default::default() };
+        for state in [TestState::Reverted, TestState::Idle] {
+            let mut s = testing();
+            s.heard(state, None);
+            assert_eq!(s.trying, None);
+        }
+        let mut s = testing();
+        s.reverted(Ok(true), None);
+        assert_eq!(s.trying, None);
+        let mut s = testing();
+        s.dismissed(Ok(()));
+        assert_eq!(s.trying, None);
+        // Still counting after a Keep that failed: it can be kept again.
+        let mut s = testing();
+        s.kept(Err("busy".into()));
+        s.heard(TestState::Counting, Some(std::time::Duration::from_secs(5)));
+        assert_eq!(s.trying.as_deref(), Some("desk"));
     }
     #[test]
     fn live_refresh_retains_the_original_baseline_for_only_the_users_edits() {

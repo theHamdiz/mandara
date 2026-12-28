@@ -631,6 +631,22 @@ fn two_looks_saved_at_once_get_a_file_each() {
     assert_eq!((ids.len(), list_in(dir.path()).len()), (8, 8), "{saved:?}");
 }
 
+/// A Look made of your whole setup holds the motion its parent leaves alone;
+/// another copy saved while it is on holds it too, as it is now.
+#[test]
+fn a_copy_of_a_look_holds_what_its_parent_leaves_alone() {
+    let mut cfg = ShellConfig::default();
+    cfg.motion.speed = 1.3;
+    let first = whole_setup(corniche(), &cfg, &[], "2026-12-01");
+    assert!(first.sets("motion"));
+    cfg.looks.active = first.id.clone();
+    cfg.motion.speed = 1.6;
+    let mut copy = UserLook::child(corniche(), Delta::default(), &[], "2026-12-02");
+    copy.take(delta_with_held(corniche(), &cfg, Some(&first)), &cfg);
+    let speed = crate::profiles::get_path(&copy.delta().settings, "motion.speed").and_then(Value::as_float);
+    assert!(speed.is_some_and(|v| (v - 1.6).abs() < 1e-4), "{speed:?}");
+}
+
 /// A corner that runs a command stays on your desktop: the file, which may
 /// be shared, leaves it out and can be read again.
 #[test]

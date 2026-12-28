@@ -2135,7 +2135,7 @@ pub fn save_current_look(
         ul::whole_setup(parent, cfg, &names, &today)
     } else {
         let mut look = UserLook::child(parent, ul::Delta::default(), &names, &today);
-        look.take(ul::delta_over(parent, cfg), cfg);
+        look.take(ul::delta_with_held(parent, cfg, active.as_ref()), cfg);
         look
     };
     if let Some(name) = name {
