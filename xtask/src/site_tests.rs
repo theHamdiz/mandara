@@ -72,6 +72,14 @@ fn the_sitemap_lists_every_page_and_robots_names_it() {
     assert!(!robots.contains("Disallow"));
 }
 
+/// GitHub's builder gives Markdown its layout by itself, but not HTML.
+#[test]
+fn a_missing_address_gets_the_site_s_own_page() {
+    let page = read("404.html");
+    let front = page.split("---").nth(1).unwrap();
+    assert!(front.lines().any(|line| line == "layout: default") && front.lines().any(|line| line == "permalink: /404.html"));
+}
+
 #[test]
 fn language_models_get_every_guide_at_an_address_that_exists() {
     let pages = listed();
