@@ -241,6 +241,43 @@ jobs:
           name: plugins
           path: dist/*.mandara.tar.gz
 
+  # The website, built the way GitHub Pages builds it on main: every address
+  # in the sitemap must exist, with one headline, its own sharing card and
+  # structured data that parses.
+  website:
+    name: Website
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
+        with:
+          destination: ./_site
+      - name: Check the built pages
+        run: |
+          bad() { echo "::error::$1"; failed=1; }
+          first() { grep -oPm1 "$1" "$2" || true; }
+          urls="$(sed -n 's#.*<loc>https://mandara.sh/\([^<]*\)</loc>.*#\1#p' _site/sitemap.xml | sed 's/^$/index.html/')"
+          [ -n "$urls" ] || bad "sitemap.xml is missing or lists no pages"
+          for url in $urls 404.html; do
+            page="_site/${url/%\//\/index.html}"
+            [ -f "$page" ] || { bad "$url is missing"; continue; }
+            title="$(first '(?<=<title>)[^<]*' "$page")"
+            echo "$url: $title"
+            [ -n "$title" ] || bad "$url has no title"
+            [ "$(grep -o '<h1' "$page" | wc -l)" = 1 ] || bad "$url needs one headline"
+            card="$(first '(?<=<meta property="og:image" content="https://mandara.sh/)[^"]*' "$page")"
+            [ -n "$card" ] && [ -f "_site/$card" ] || bad "$url has no sharing card"
+            perl -0777 -ne 'print "$1\n" while m{<script type="application/ld\+json">(.*?)</script>}sg' "$page" | jq -e . > data.json || bad "$url has broken structured data"
+            [ -s data.json ] || bad "$url has no structured data"
+          done
+          jq -c 'select(."@type" == "FAQPage") | .mainEntity[] | [.name, .acceptedAnswer.text[:80]]' <(perl -0777 -ne 'print "$1\n" while m{<script type="application/ld\+json">(.*?)</script>}sg' _site/docs/faq.html)
+          sed -n '/<head>/,/<\/head>/p' _site/docs/install.html
+          wc -c _site/llms.txt _site/llms-full.txt
+          grep -q '{{ colors.surface.default.hex }}' _site/llms-full.txt || bad "llms-full.txt lost an example"
+          exit "${failed:-0}"
+
   # Every line Mandara writes into a compositor's config must pass that
   # compositor's own checker. Sway and River ship in Arch, so their checker
   # tests run for real here: Sway's drop-ins and include line through

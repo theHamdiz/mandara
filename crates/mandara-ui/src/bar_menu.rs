@@ -302,7 +302,7 @@ impl BarMenu {
         };
         let (output, at, vertical) = (self.output.clone(), self.at, self.vertical);
         dismiss(window, cx);
-        cx.defer(move |cx| run_item(&item, &output, at, vertical, cx));
+        cx.defer(move |cx| crate::state::on_bar(&output, cx, |cx| run_item(&item, &output, at, vertical, cx)));
     }
 }
 

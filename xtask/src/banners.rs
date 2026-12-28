@@ -15,6 +15,15 @@ fn encode_webp(img: &RgbaImage) -> Result<Vec<u8>, String> {
 const BANNER_CSS_W: u32 = 1280;
 const BANNER_CSS_H: u32 = 400;
 const BANNER_SCALE: u32 = 2;
+const BANNER: Shot = Shot { width: BANNER_CSS_W, height: BANNER_CSS_H, scale: BANNER_SCALE };
+
+/// The page area a picture is taken of, in CSS pixels, and its scale.
+#[derive(Clone, Copy)]
+pub struct Shot {
+    pub width: u32,
+    pub height: u32,
+    pub scale: u32,
+}
 
 /// Render [`assets/artwork/banner.html`] for both colour schemes.
 pub fn banners(args: &[String]) -> Result<(), String> {
@@ -43,6 +52,7 @@ pub fn banners(args: &[String]) -> Result<(), String> {
             &browser,
             &format!("{base_url}?theme={theme}"),
             &png,
+            BANNER,
         )?;
         let img = image::open(&png).map_err(|e| e.to_string())?.to_rgba8();
         let (w, h) = img.dimensions();
@@ -59,7 +69,7 @@ pub fn banners(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn temp_work_dir(label: &str) -> Result<PathBuf, String> {
+pub fn temp_work_dir(label: &str) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join(format!(
         "mandara-banners-{label}-{}-{}",
         std::process::id(),
@@ -72,7 +82,7 @@ fn temp_work_dir(label: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn percent_encode_segment(segment: &str) -> String {
+pub fn percent_encode_segment(segment: &str) -> String {
     let mut out = String::new();
     for byte in segment.bytes() {
         match byte {
@@ -85,7 +95,7 @@ fn percent_encode_segment(segment: &str) -> String {
     out
 }
 
-fn file_url(path: &Path) -> Result<String, String> {
+pub fn file_url(path: &Path) -> Result<String, String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     let mut url = String::from("file://");
     for component in path.components() {
@@ -108,15 +118,15 @@ fn file_url(path: &Path) -> Result<String, String> {
     Ok(url)
 }
 
-fn render_png(browser: &Path, url: &str, out: &Path) -> Result<(), String> {
+pub fn render_png(browser: &Path, url: &str, out: &Path, shot: Shot) -> Result<(), String> {
     let output = std::process::Command::new(browser)
         .args([
             "--headless=new",
             "--hide-scrollbars",
             "--disable-gpu",
             "--allow-file-access-from-files",
-            &format!("--force-device-scale-factor={BANNER_SCALE}"),
-            &format!("--window-size={BANNER_CSS_W},{BANNER_CSS_H}"),
+            &format!("--force-device-scale-factor={}", shot.scale),
+            &format!("--window-size={},{}", shot.width, shot.height),
             "--default-background-color=00000000",
             &format!("--screenshot={}", out.display()),
             url,
@@ -135,7 +145,7 @@ fn render_png(browser: &Path, url: &str, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn find_chromium() -> Option<PathBuf> {
+pub fn find_chromium() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("MANDARA_SITE_BROWSER") {
         let path = PathBuf::from(path);
         if path.is_file() {
@@ -174,7 +184,7 @@ fn ensure_committed_match_source() -> Result<Option<()>, String> {
     let work = temp_work_dir("check")?;
     for theme in ["light", "dark"] {
         let png = work.join(format!("mandara-banner-{theme}.png"));
-        render_png(&browser, &format!("{base_url}?theme={theme}"), &png)?;
+        render_png(&browser, &format!("{base_url}?theme={theme}"), &png, BANNER)?;
         let fresh = image::open(&png).map_err(|e| e.to_string())?.to_rgba8();
         let committed_path = root().join(format!("assets/brand/mandara-banner-{theme}.webp"));
         let committed = image::open(&committed_path)

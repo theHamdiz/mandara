@@ -3,18 +3,28 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mandara — a design-first Wayland desktop</title>
-  <meta name="description" content="A design-first Wayland desktop shell in Rust for fifteen compositors, with Looks, a live design studio, 111 plugins and optional offline AI control in natural language." />
+  <title>Mandara Shell: a design-first Wayland desktop in Rust</title>
+  <meta name="description" content="Mandara is a free Wayland desktop shell for fifteen compositors, Hyprland, Niri, Sway and KWin among them: bar, dock, launcher, widgets and live settings." />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
   <meta name="color-scheme" content="dark light" />
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a1520" />
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f8f8" />
   <meta property="og:title" content="Mandara — your desktop, your rhythm" />
-  <meta property="og:description" content="A design-first Wayland desktop in Rust: Looks, a live design studio, fifteen compositors and optional local AI control in natural language." />
-  <meta property="og:image" content="https://mandara.sh/docs/screenshots/hero.webp" />
+  <meta property="og:description" content="A free Wayland desktop shell in Rust: bar, dock, launcher, widgets, lock screen and live settings, in your wallpaper’s colours." />
   <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://mandara.sh/" />
+  <meta property="og:site_name" content="Mandara" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:image" content="https://mandara.sh/assets/cards/home.jpg" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="The Mandara phoenix and the words “Your desktop, your rhythm.” beside a desktop with a clock, notes, a calendar and a dock." />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="canonical" href="https://mandara.sh/" />
   <link rel="icon" type="image/png" sizes="128x128" href="assets/brand/mandara-128.png" />
+  <link rel="apple-touch-icon" href="assets/brand/mandara-256.png" />
+  <link rel="alternate" type="text/plain" title="Mandara for language models" href="llms.txt" />
   <link rel="preload" as="font" type="font/woff2" href="assets/fonts/alexandria.woff2" crossorigin="anonymous" />
   <link rel="preload" as="image" href="docs/screenshots/hero.webp" media="(prefers-color-scheme: dark)" fetchpriority="high" />
   <link rel="preload" as="image" href="docs/screenshots/hero-light.webp" media="(prefers-color-scheme: light)" fetchpriority="high" />
@@ -22,6 +32,17 @@
   <script src="assets/js/site.js" defer="defer"></script>
   <script src="assets/js/look-picker.js" defer="defer"></script>
   <script src="assets/js/copy-code.js" defer="defer"></script>
+  <!-- What the page says, for search engines; the questions repeat the ones on the page. -->
+  <script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type": "WebSite", "@id": "https://mandara.sh/#website", "url": "https://mandara.sh/", "name": "Mandara", "alternateName": ["Mandara Shell", "المندرة"], "inLanguage": "en", "publisher": {"@id": "https://mandara.sh/#author"}},
+{"@type": "Person", "@id": "https://mandara.sh/#author", "name": "Ahmad Hamdi", "url": "https://github.com/theHamdiz"},
+{"@type": "SoftwareApplication", "@id": "https://mandara.sh/#app", "name": "Mandara Shell", "alternateName": "Mandara", "url": "https://mandara.sh/", "description": "Mandara is a free Wayland desktop shell for fifteen compositors, Hyprland, Niri, Sway and KWin among them: bar, dock, launcher, widgets and live settings.", "applicationCategory": "DesktopEnhancementApplication", "operatingSystem": "Linux, FreeBSD", "softwareRequirements": "A Wayland compositor: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl", "featureList": ["Status bar, dynamic island, dock and fuzzy launcher", "Notifications, sidebar and desktop widgets", "Wallpaper engine with video, depth and a generator", "Lock screen and login screen", "Mandara Studio, a settings app that changes everything live", "Colours from your wallpaper, spring motion, light and dark themes", "Sandboxed WebAssembly plugins", "Optional offline control in natural language", "Full right-to-left Arabic, Persian and Urdu"], "image": "https://mandara.sh/assets/cards/home.jpg", "screenshot": ["https://mandara.sh/docs/screenshots/hero.webp", "https://mandara.sh/docs/screenshots/studio-home.webp", "https://mandara.sh/docs/screenshots/launcher.webp", "https://mandara.sh/docs/screenshots/widgets-desk.webp"], "installUrl": "https://mandara.sh/docs/install.html", "downloadUrl": "https://github.com/theHamdiz/mandara/releases/latest", "releaseNotes": "https://mandara.sh/CHANGELOG.html", "softwareHelp": {"@type": "CreativeWork", "url": "https://mandara.sh/docs/"}, "license": "https://www.gnu.org/licenses/gpl-3.0.html", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@id": "https://mandara.sh/#author"}, "sameAs": ["https://github.com/theHamdiz/mandara"]},
+{"@type": "SoftwareSourceCode", "name": "Mandara Shell", "codeRepository": "https://github.com/theHamdiz/mandara", "programmingLanguage": "Rust", "license": "https://www.gnu.org/licenses/gpl-3.0.html", "author": {"@id": "https://mandara.sh/#author"}, "targetProduct": {"@id": "https://mandara.sh/#app"}},
+{"@type": "VideoObject", "name": "Mandara on film", "description": "Looks, wallpaper pickers, bars, panels, launchers, lock and login screens, plugins, Studio and Arabic in the Mandara desktop.", "thumbnailUrl": "https://mandara.sh/assets/video/mandara-promo-poster.webp", "contentUrl": "https://mandara.sh/assets/video/mandara-promo.mp4", "uploadDate": "2026-12-27T00:00:00Z", "duration": "PT2M13S"},
+{"@type": "FAQPage", "@id": "https://mandara.sh/#questions", "mainEntity": [{"@type": "Question", "name": "What is Mandara?", "acceptedAnswer": {"@type": "Answer", "text": "Mandara Shell is a free, open-source desktop shell for Wayland, written in Rust. It runs on Linux and FreeBSD with fifteen compositors, among them Hyprland, Niri, Sway, KWin and MangoWM. Read more answers."}}, {"@type": "Question", "name": "What does Mandara replace?", "acceptedAnswer": {"@type": "Answer", "text": "The parts around your windows: bar, dock, launcher, notifications, wallpaper, desktop widgets, lock screen, login screen and settings. Your Wayland compositor still manages the windows."}}, {"@type": "Question", "name": "Will it touch my compositor config?", "acceptedAnswer": {"@type": "Answer", "text": "At most one include line. Everything else goes to Mandara’s own drop-in files, checked by your compositor’s validator and rolled back if it objects. River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl need no include line. Read the compositor notes."}}, {"@type": "Question", "name": "How fast is it?", "acceptedAnswer": {"@type": "Answer", "text": "Spring motion and native GPU rendering keep everyday interactions responsive. Historical release samples built frames in about 0.1 ms. Studio runs separately, plugins load data when needed, and local AI inference stays off the UI thread. See the measurements, test setup and current limits."}}, {"@type": "Question", "name": "Can I keep my own setup?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. A first install offers configuration, startup and login choices, and updates keep your settings as you left them. Read about configuration."}}, {"@type": "Question", "name": "Can I control it in my own words?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with the optional AI Shell Agent. Type !switch to dark mode in the launcher, check the previewed action, and press Enter. It runs offline on your CPU. Meet the AI Shell Agent."}}, {"@type": "Question", "name": "How do updates work?", "acceptedAnswer": {"@type": "Answer", "text": "Open Studio → About → Update now. Supported installs download small binary patches when available. NixOS and package-managed installs update through their own tools."}}, {"@type": "Question", "name": "Can I build a plugin?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Write it in Rust, compile it to sandboxed WebAssembly and preview it as you work. Start with the plugin guide."}}]}
+]}
+  </script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -1025,6 +1046,7 @@
         <h2 id="faq-title" class="display-2"><span class="d-heavy">Good</span> <em>questions.</em></h2>
       </header>
       <dl class="questions">
+        <div class="question"><dt>What is Mandara?</dt><dd>Mandara Shell is a free, open-source desktop shell for Wayland, written in Rust. It runs on Linux and FreeBSD with fifteen compositors, among them Hyprland, Niri, Sway, KWin and MangoWM. <a href="docs/faq.html">Read more answers.</a></dd></div>
         <div class="question"><dt>What does Mandara replace?</dt><dd>The parts around your windows: bar, dock, launcher, notifications, wallpaper, desktop widgets, lock screen, login screen and settings. Your Wayland compositor still manages the windows.</dd></div>
         <div class="question"><dt>Will it touch my compositor config?</dt><dd>At most one include line. Everything else goes to Mandara’s own drop-in files, checked by your compositor’s validator and rolled back if it objects. River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl need no include line. <a href="docs/install.html#compositors">Read the compositor notes.</a></dd></div>
         <div class="question"><dt>How fast is it?</dt><dd>Spring motion and native GPU rendering keep everyday interactions responsive. Historical release samples built frames in about 0.1 ms. Studio runs separately, plugins load data when needed, and local AI inference stays off the UI thread. See the <a href="docs/performance.html">measurements, test setup and current limits</a>.</dd></div>

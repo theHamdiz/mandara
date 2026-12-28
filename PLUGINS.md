@@ -1127,6 +1127,7 @@ when it passes the warning disappears.
 
 ### Automating releases (GitHub Actions)
 
+<!-- {% raw %} -->
 ```yaml
 # .github/workflows/release.yml
 on: { push: { tags: ["v*"] } }
@@ -1164,6 +1165,7 @@ jobs:
             *.mandara.tar.gz
             delta/*
 ```
+<!-- {% endraw %} -->
 
 The delta step writes `update.json` (the archive's and `plugin.wasm`'s
 SHA-256s, plus the patch from the previous release), the patch

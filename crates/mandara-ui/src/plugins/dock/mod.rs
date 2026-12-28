@@ -1017,7 +1017,7 @@ impl DockView {
             Kind::Launcher => {
                 let s = shell(cx);
                 let open = !s.read(cx).launcher_open;
-                s.update(cx, |s, cx| s.set_launcher(open, cx));
+                crate::state::on_bar(&self.monitor, cx, |cx| s.update(cx, |s, cx| s.set_launcher(open, cx)));
             }
             Kind::Applications => {
                 if let Some(r) = self.rect(key) {

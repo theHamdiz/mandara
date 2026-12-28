@@ -2868,9 +2868,9 @@ pub(crate) fn is_output(vp: (f32, f32), o: &mandara_core::OutputGeometry) -> boo
     first_frame::same_size(vp, (o.width as f32, o.height as f32))
 }
 
-/// The output the launcher opens on ([`crate::outputs::overlay_output`]).
-pub(crate) fn focused_output(cx: &App) -> Option<mandara_core::OutputGeometry> {
-    crate::outputs::overlay_output(&cx.try_global::<Outputs>()?.0, cx).cloned()
+/// The output the launcher opens on ([`crate::outputs::clicked_output`]).
+pub(crate) fn launcher_output(cx: &App) -> Option<mandara_core::OutputGeometry> {
+    crate::outputs::clicked_output(&cx.try_global::<Outputs>()?.0, cx).cloned()
 }
 
 /// `launcher` with the GPUI Universe provider switched off, for while the
@@ -4912,7 +4912,7 @@ impl LauncherView {
             .map(|o| o.0.as_slice())
             .unwrap_or_default();
         let focused = if matched {
-            focused_output(cx).filter(|o| is_output(vp, o))
+            launcher_output(cx).filter(|o| is_output(vp, o))
         } else {
             None
         };
@@ -5498,9 +5498,27 @@ struct Overlays {
     launcher: Option<WindowHandle<LauncherView>>,
     session: Option<WindowHandle<SessionView>>,
     picker: Option<WindowHandle<crate::wallpaper::PickerView>>,
+    /// Which of them (launcher, session menu, picker) were open at the last
+    /// change, and the output each window was opened on.
+    were_open: [bool; 3],
+    outputs: [Option<String>; 3],
 }
 
 impl gpui::Global for Overlays {}
+
+/// Whether an overlay asked for on `wanted`, while the window it had on
+/// `shown` still closes, needs a new one there. On the same output the
+/// window comes back instead, from where its animation is.
+fn moves(shown: Option<&str>, wanted: Option<&str>) -> bool {
+    shown.zip(wanted).is_some_and(|(shown, wanted)| !shown.eq_ignore_ascii_case(wanted))
+}
+
+/// Closes `handle`'s window, which is on its way out, at once.
+fn drop_window<V: gpui::Render>(handle: &mut Option<WindowHandle<V>>, cx: &mut App) {
+    if handle.as_ref().is_some_and(|h| h.update(cx, |_, window, _| window.remove_window()).is_ok()) {
+        *handle = None;
+    }
+}
 
 /// The output (connector name, and its logical size when known) the next
 /// wallpaper picker opens on.
@@ -5536,18 +5554,35 @@ pub fn init_overlays(cx: &mut App) {
             shell.read(cx).wallpaper_open,
         );
         let mut overlays = std::mem::take(cx.global_mut::<Overlays>());
+        let were_open = std::mem::replace(&mut overlays.were_open, [launcher, session, picker]);
+        let opened = |i: usize| overlays.were_open[i] && !were_open[i];
         // Sized for, and placed on, the focused monitor: sized for the first
         // output while the compositor put it on another, an overlay covered
         // only part of a larger display (issue #8).
-        let (display, (w, h), output) = if (launcher && !is_open(&overlays.launcher, cx))
+        let (display, (w, h), output) = if (0..3).any(opened)
+            || (launcher && !is_open(&overlays.launcher, cx))
             || (session && !is_open(&overlays.session, cx))
             || (picker && !is_open(&overlays.picker, cx))
         {
-            crate::outputs::overlay_target_with_output(cx)
+            crate::outputs::clicked_target_with_output(cx)
         } else {
             (None, (1920.0, 1080.0), None)
         };
+        let picker_target = std::mem::take(&mut cx.default_global::<PickerOutput>().0);
+        let picker_output = picker_target.as_ref().map(|(m, _)| m.clone()).or_else(|| output.clone());
+        let move_to = |i: usize, wanted: &Option<String>| opened(i) && moves(overlays.outputs[i].as_deref(), wanted.as_deref());
+        let moved = [move_to(0, &output), move_to(1, &output), move_to(2, &picker_output)];
+        if moved[0] {
+            drop_window(&mut overlays.launcher, cx);
+        }
+        if moved[1] {
+            drop_window(&mut overlays.session, cx);
+        }
+        if moved[2] {
+            drop_window(&mut overlays.picker, cx);
+        }
         if launcher && !is_open(&overlays.launcher, cx) {
+            overlays.outputs[0].clone_from(&output);
             overlays.launcher = cx
                 .open_window(
                     overlay_spec(SurfaceRole::Launcher, w, h, display),
@@ -5557,6 +5592,7 @@ pub fn init_overlays(cx: &mut App) {
                 .ok();
         }
         if session && !is_open(&overlays.session, cx) {
+            overlays.outputs[1].clone_from(&output);
             overlays.session = cx
                 .open_window(
                     overlay_spec(SurfaceRole::Lock, w, h, display),
@@ -5565,8 +5601,8 @@ pub fn init_overlays(cx: &mut App) {
                 .map_err(|e| tracing::error!("session: {e:#}"))
                 .ok();
         }
-        let picker_target = std::mem::take(&mut cx.default_global::<PickerOutput>().0);
         if picker && !is_open(&overlays.picker, cx) {
+            overlays.outputs[2] = picker_output;
             // Sized for, and placed on, one output: the one asked for (the
             // desktop menu's), else the focused window's. Sized for the
             // first output while the compositor put it on another, the
@@ -5629,6 +5665,15 @@ fn complete_spilled_clipboard_lookup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reopened while it closes, an overlay follows you to another screen
+    /// and turns back on the same one.
+    #[test]
+    fn a_closing_overlay_moves_only_to_another_screen() {
+        assert!(moves(Some("DP-2"), Some("DP-1")));
+        assert!(!moves(Some("DP-1"), Some("dp-1")));
+        assert!(!moves(None, Some("DP-1")) && !moves(Some("DP-1"), None), "an unknown screen is no other one");
+    }
 
     /// A game's first command answers once its save is read: as text.
     #[test]

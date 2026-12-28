@@ -57,6 +57,23 @@ opened from disk), and it loads only `assets/css/site.css`,
 `assets/js/site.js` and `assets/js/copy-code.js`. Open `index.html` in a
 browser to preview it; no build step or server is needed.
 
+What search engines, chat apps and language models read is kept in a few
+places, and `cargo test -p xtask site` checks that they agree:
+
+- `_config.yml` has every guide's title, description and picture. They become
+  its search result and its sharing card in `assets/cards/`, which
+  `cargo xtask cards [NAME…]` draws from `assets/artwork/card.html` (it needs
+  Chromium, like `cargo xtask banners`).
+- `index.html` carries the homepage's own tags, and its structured data
+  repeats the page's description and questions word for word.
+- `sitemap.xml`, `robots.txt`, `llms.txt` (a summary for language models) and
+  `llms-full.txt` (every guide in one file) sit at the top of the site.
+
+A new guide needs an entry in `_config.yml`, a card, and a line in
+`sitemap.xml` and `llms-full.txt`. An example with double braces needs
+Liquid's `raw` tag in HTML comments around it, as in
+[App themes](app-themes.md), or the site drops those words. CI builds the site the way GitHub Pages does and checks every page.
+
 The page follows the shell's own Material You language: tonal surfaces,
 expressive shapes (the cookie, flower, clover and burst outlines in the page's
 SVG sprite) and Alexandria, the shell's bilingual typeface, set from hairline

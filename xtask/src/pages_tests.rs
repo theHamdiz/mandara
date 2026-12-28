@@ -11,6 +11,8 @@ use mandara_theme::{Color, MandaraPalette};
 
 #[path = "pages_picker_tests.rs"]
 mod picker;
+#[path = "site_tests.rs"]
+mod site;
 
 #[test]
 fn the_favicon_and_stylesheet_resolve_under_a_project_base_url() {
@@ -22,7 +24,7 @@ fn the_favicon_and_stylesheet_resolve_under_a_project_base_url() {
         .skip(1)
         .map(|s| s.split("' | relative_url }}").next().unwrap())
         .collect();
-    assert_eq!(paths.len(), 3);
+    assert_eq!(paths.len(), 4);
     for path in paths {
         assert!(
             crate::root().join(path.trim_start_matches('/')).is_file(),

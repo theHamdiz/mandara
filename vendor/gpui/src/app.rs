@@ -4,7 +4,7 @@ use std::{
     cell::{BorrowMutError, Cell, Ref, RefCell, RefMut},
     ffi::OsString,
     marker::PhantomData,
-    mem::{self, DropGuard},
+    mem,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -3711,9 +3711,12 @@ impl HttpClient for NullHttpClient {
     }
 }
 
+// Mandara patch: a plain `Option<Lease>` with a `Drop`, not upstream's newer
+// standard library call, so GPUI builds with every Rust from 1.97 on.
 /// A mutable reference to an entity owned by GPUI
 pub struct GpuiBorrow<'a, T> {
-    guard: DropGuard<(Lease<T>, &'a mut App), fn((Lease<T>, &'a mut App))>,
+    inner: Option<Lease<T>>,
+    app: &'a mut App,
 }
 
 impl<'a, T: 'static> GpuiBorrow<'a, T> {
@@ -3721,24 +3724,21 @@ impl<'a, T: 'static> GpuiBorrow<'a, T> {
         app.start_update();
         let lease = app.entities.lease(&inner);
         Self {
-            guard: DropGuard::new((lease, app), |(lease, app)| {
-                app.notify(lease.id);
-                app.entities.end_lease(lease);
-                app.finish_update();
-            }),
+            inner: Some(lease),
+            app,
         }
     }
 }
 
 impl<'a, T: 'static> std::borrow::Borrow<T> for GpuiBorrow<'a, T> {
     fn borrow(&self) -> &T {
-        &self.guard.0
+        self.inner.as_ref().unwrap().borrow()
     }
 }
 
 impl<'a, T: 'static> std::borrow::BorrowMut<T> for GpuiBorrow<'a, T> {
     fn borrow_mut(&mut self) -> &mut T {
-        &mut self.guard.0
+        self.inner.as_mut().unwrap().borrow_mut()
     }
 }
 
@@ -3746,13 +3746,22 @@ impl<'a, T: 'static> std::ops::Deref for GpuiBorrow<'a, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
-        &self.guard.0
+        self.inner.as_ref().unwrap()
     }
 }
 
 impl<'a, T: 'static> std::ops::DerefMut for GpuiBorrow<'a, T> {
     fn deref_mut(&mut self) -> &mut T {
-        &mut self.guard.0
+        self.inner.as_mut().unwrap()
+    }
+}
+
+impl<'a, T> Drop for GpuiBorrow<'a, T> {
+    fn drop(&mut self) {
+        let lease = self.inner.take().unwrap();
+        self.app.notify(lease.id);
+        self.app.entities.end_lease(lease);
+        self.app.finish_update();
     }
 }
 
