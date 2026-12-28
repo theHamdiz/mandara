@@ -658,7 +658,7 @@ fn spawn_argv(argv: &[String]) {
 /// installed) in the home folder.
 fn open_terminal(cx: &mut App) {
     let Some(cmd) = config(cx).read(cx).get().apps.terminal_command() else { return };
-    let argv: Vec<&str> = cmd.split_whitespace().collect();
+    let argv = crate::apps::parse_exec(&cmd);
     let Some((program, args)) = argv.split_first() else { return };
     use std::os::unix::process::CommandExt as _;
     let mut c = std::process::Command::new(program);

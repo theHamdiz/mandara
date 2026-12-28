@@ -657,6 +657,7 @@ Also checks the plugins you installed from the marketplace (Mandara's own plugin
 Also fire while a fullscreen app is shown (on MangoWM the bar must show over fullscreen windows too)
 Also here: {places}
 Also inside articles
+Also install con, a terminal (Studio → Applications can install it later).
 Also installed
 Also installs {count} packages
 Also list boot, EFI and other internal system partitions
@@ -1149,6 +1150,9 @@ Bluetooth needs the shell
 Bluetooth off
 Bluetooth on
 Blur
+Blur behind the bar and its panels
+Blur behind the sidebar
+Blur behind the window
 Blur passes
 Blur radius
 Blur size
@@ -4715,7 +4719,10 @@ Lower it to let the desktop show through the ring
 Lower it to let your wallpaper and windows show through the bar
 Lower lets windows show through
 Lower lets windows show through popups
+Lower the bar's or the panels' opacity to see the blur through them
 Lower the screen brightness (percent step, default 5)
+Lower the sidebar opacity to see the blur through it
+Lower the window opacity to see the blur through it
 Lower values soften bounce; zero makes transitions instant
 Lower volume
 Lowers the level by the largest boost, so boosts never clip
@@ -7951,6 +7958,7 @@ Side pill
 Sidebar
 Sidebar card community
 Sidebar inset
+Sidebar opacity
 Sidebar panel
 Sidebar tabs
 Sidebar width
@@ -8068,6 +8076,7 @@ Soft restart
 Soft touch
 Soft wash
 Softens the background
+Softens what shows through. Your compositor draws the blur.
 Softness
 Software
 Software cursor
@@ -8410,6 +8419,7 @@ Switch to the next power profile
 Switch to the next tiling layout
 Switch to this profile when running on battery
 Switch to this profile when the charger is plugged in
+Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)
 Switch workspace
 Switch workspaces
 Switched to generation {n}
@@ -8551,6 +8561,7 @@ Ten rounded steps
 Ten rounded steps that fill one after another
 Ten to {hour}
 Terminal
+Terminal app
 Terminal colors follow the theme
 Terminal green: a monospace status line of stat blocks, a pixel clock and a system monitor column.
 Terminals
@@ -9147,6 +9158,7 @@ The side bars' switches, pins and plugins
 The sidebar card lists the newest unread articles of this folder; empty lists every feed
 The sidebar keeps at least one tab
 The sidebar opens on hover here
+The sidebar's own, apart from the window's.
 The sidebar's tabs and their widgets
 The signed release has no unique checksum for this archive.
 The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain
@@ -9819,15 +9831,6 @@ Unknown city or time zone {name}
 Unknown code type {kind}
 Unknown command {command}; did you mean:
   {suggestions}
-Blur behind the bar and its panels
-Blur behind the sidebar
-Blur behind the window
-Lower the bar's or the panels' opacity to see the blur through them
-Lower the sidebar opacity to see the blur through it
-Lower the window opacity to see the blur through it
-Sidebar opacity
-Softens what shows through. Your compositor draws the blur.
-The sidebar's own, apart from the window's.
 Unknown command {command}; run `mandara commands` for the catalog
 Unknown effect "{effect}"
 Unknown equalizer action {action}; use on, off, toggle or status
@@ -9927,6 +9930,7 @@ Upcoming events listed under the calendar
 Update
 Update all
 Update cancelled
+Update con
 Update in Mandara (all sources with updates, or one); never opens a terminal
 Update installed
 Update it from Login & Lock Screens → Login.
@@ -9986,6 +9990,7 @@ Use an https:// address, or a local IP address, when sending an API key
 Use an inspect request to read snapshots.
 Use another adapter (auto = the first)
 Use another folder while the theme is light or dark (clear to remove)
+Use as my terminal
 Use as the splash
 Use for my theme
 Use hour, day, week, month, year or all
@@ -10760,6 +10765,7 @@ command, e.g. systemctl --user restart pipewire
 commands separated by ;  e.g. notifications dnd on; pomodoro start
 comment or remove (your files), regenerate (Mandara's drop-in)
 community name
+con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it
 connection name (default: the file name)
 connection name or UUID
 connection refused
@@ -11348,11 +11354,13 @@ your default
 {app} was uninstalled; {count} items moved to the Trash
 {app} wasn't installed
 {app} wasn't installed. Install it later from Studio → About, or with `{command}`.
+{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`.
 {app} {version} is already installed
 {app} {version} is installed, but it couldn't be added to your app menu ({error}). Run `{command}` to try again.
 {app} · minimized
 {app}, Mandara's Files app
 {app}, Mandara's Music app
+{app}, a terminal you can add
 {app}: daily limit reached
 {author}, {work}
 {binary} answered with more than expected

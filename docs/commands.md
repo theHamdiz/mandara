@@ -32,13 +32,16 @@ mandara update skwir remove      # remove Mandara's copy, its desktop entries, i
 mandara update playhead          # Playhead, Mandara's Music app: what's installed and the latest release (`mandara update playhead check --json`)
 mandara update playhead apply    # install or update it (checked against its SHA256SUMS; --dry-run); up to date, writes its app menu entry again
 mandara update playhead remove   # remove Mandara's copy, its desktop entry and icon (your library stays)
+mandara update con               # con, a terminal you can add: what's installed and the latest release (`mandara update con check --json`)
+mandara update con apply         # install or update it (checked against its SHA256SUMS-linux.txt; --dry-run); up to date, writes its app menu entry again
+mandara update con remove        # remove Mandara's copy, its desktop entry and icon (con's settings stay)
 ```
 
 Studio → About → Update now does the same with one button. Either way, only
 Mandara releases signed by Mandara's release key are installed: one whose
 `SHA256SUMS.sig` is missing or wrong is refused. The apps that come along are
-checked against their own project's `SHA256SUMS`: skwir's is signed,
-Playhead's isn't, so it's only taken over https. Installed
+checked against their own project's checksums: skwir's are signed,
+Playhead's and con's aren't, so they're only taken over https. Installed
 [companions](command-agent.md#companions) update with the shell.
 
 ```bash
@@ -553,6 +556,7 @@ mandara msg wallgen schedule on --every 6h --mode variation --keep 30   # off, s
 mandara msg apps default set browser firefox   # apps defaults, autostart list|enable|disable|add|remove (refused while Default apps & startup is off), preferred
 mandara msg apps skwir off           # on | off | toggle: Mandara installs and updates skwir, its Files app (off keeps an installed copy)
 mandara msg apps playhead off        # on | off | toggle: Mandara manages Playhead, its Music app: on lets you install it in Studio → About or with `mandara update playhead apply`, then keeps it up to date (off keeps an installed copy)
+mandara msg apps con off             # on | off | toggle: Mandara updates con, a terminal you can add with `mandara update con apply` (off keeps an installed copy)
 mandara msg apps installed           # every app with its source (pacman, apt, dnf, flatpak, snap, appimage, nix, mandara, local…)
 mandara msg apps installed --by-mandara  # what the app installer installed, with every file it wrote (registry.toml)
 mandara msg apps install ~/Downloads/Obsidian-1.6.7.AppImage  # [--yes] skip the on-screen card, [--no-path-shim], [--dry-run] print the plan

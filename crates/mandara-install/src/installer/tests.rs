@@ -410,11 +410,11 @@ fn interactive_setup_chooses_the_compositor_then_the_rest_is_not_asked() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Setup → Compositor row, compositor list → Niri, Setup → Install (last row).
-    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 6];
+    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 7];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let (prompt, rows) = &host.shown[0];
     assert_eq!(prompt, "Setup");
-    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Icons (Colloid)", "Install"]);
+    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Terminal app (con)", "Icons (Colloid)", "Install"]);
     assert_eq!(host.shown[1].0, "Compositor");
     let labels: Vec<&str> = compositors::SUPPORTED.iter().filter(|c| c.id != "kwin").map(|c| c.label).collect();
     assert_eq!(host.shown[1].1, labels);
@@ -434,8 +434,8 @@ fn an_untouched_compositor_row_leaves_detection_to_setup() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Straight to Install: Compositor, autostart, login screen, Files app,
-    // Music app, icons, Install.
-    host.menus = vec![6];
+    // Music app, Terminal app, icons, Install.
+    host.menus = vec![7];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let bin = f.home().join(".local/bin/mandara");
     let ran = host.ran();
@@ -462,11 +462,12 @@ fn choices_given_on_the_command_line_are_not_offered() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo", "systemctl"]);
     host.tty = true;
-    // Rows left: autostart, login screen, Files app, Music app, icons, Install.
-    host.menus = vec![5];
+    // Rows left: autostart, login screen, Files app, Music app, Terminal app,
+    // icons, Install.
+    host.menus = vec![6];
     let args = InstallArgs { compositor: Some("niri".into()), ..Default::default() };
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
-    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Icons (Colloid)", "Install"]);
+    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Terminal app (con)", "Icons (Colloid)", "Install"]);
     assert!(host.ran().iter().any(|c| c.ends_with("setup --compositor niri --autostart")), "{:?}", host.ran());
 }
 
@@ -2396,7 +2397,7 @@ fn playhead_is_installed_and_removed_like_skwir() {
     // The setup screen's Music app row, then Install.
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
-    host.menus = vec![4, 6];
+    host.menus = vec![4, 7];
     assert!(!ran(&mut host, f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }));
     // Uninstall asks about it, by name.
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
@@ -2423,6 +2424,41 @@ fn playhead_is_installed_and_removed_like_skwir() {
     let mut host = FakeHost { answers: Some(true), ..Default::default() };
     assert!(ran(&mut host, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }));
     assert!(host.text().contains("Also remove Playhead") && host.ran().contains(&format!("{} update playhead remove", bin.display())), "{:?}", host.ran());
+}
+
+#[test]
+fn con_is_installed_only_when_asked_for() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let apply = format!("{} update con apply", bin.display());
+    let ran = |host: &mut FakeHost, args: InstallArgs| {
+        run(host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
+        host.ran().contains(&apply)
+    };
+    let args = || InstallArgs { yes: true, no_deps: true, ..Default::default() };
+    // Not by itself, and nothing is said about it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    assert!(!ran(&mut host, args()) && !host.text().contains("Terminal app"), "{}", host.text());
+    assert!(ran(&mut FakeHost::with(&["pacman", "sudo"]), InstallArgs { con: true, ..args() }), "--con");
+    // Its row starts at no: Install leaves it out, one press adds it.
+    for (menus, wanted) in [(vec![7], false), (vec![5, 7], true)] {
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        host.tty = true;
+        host.menus = menus;
+        assert_eq!(ran(&mut host, InstallArgs { no_deps: true, ..Default::default() }), wanted, "{:?}", host.shown);
+    }
+    // A failed download says where Studio offers it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.failing.insert(apply.clone());
+    assert!(ran(&mut host, InstallArgs { con: true, ..args() }));
+    assert!(host.text().contains("con wasn't installed. Install it later from Studio → Applications, or with `mandara update con apply`."), "{}", host.text());
+    // Yours is used; the copy Mandara set up is kept up to date.
+    let mut host = FakeHost::with(&["pacman", "sudo", "con"]);
+    assert!(!ran(&mut host, InstallArgs { con: true, ..args() }) && host.text().contains("Using the con already installed"));
+    let copy = f.home().join(".local/share/mandara/apps/con");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join(files::CON_SOURCE_FILE), "nowledge-co/con-terminal\nv0.1.0-beta.248\n").unwrap();
+    assert!(ran(&mut FakeHost::with(&["pacman", "sudo"]), args()));
 }
 
 #[test]

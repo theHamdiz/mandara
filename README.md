@@ -252,6 +252,11 @@ with published checksums. Skip it with
 `--no-playhead`, or switch it off later.
 [Music app](docs/install.md#music-app-playhead).
 
+<img src="assets/apps/con.png" width="20" height="20" alt=""> [con](https://github.com/nowledge-co/con-terminal) is a terminal you can add: tick
+it on the setup screen, or install it later in Studio → Applications → Mandara
+apps. Your own terminal stays yours.
+[Terminal app](docs/install.md#terminal-app-con).
+
 Your apps are drawn with the [Colloid](https://github.com/vinceliuice/Colloid-icon-theme)
 icons, by Vince Liuice. Keep your own with `--no-icons`, or choose others in
 Studio → Themes → Icons. [Icons](docs/install.md#icons-colloid).

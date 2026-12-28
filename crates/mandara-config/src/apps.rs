@@ -46,11 +46,15 @@ pub struct AppsConfig {
     /// Playhead, Mandara's Music app: installed and kept up to date the
     /// same way, from Playhead's latest release that carries checksums.
     pub playhead: bool,
+    /// con, a terminal you can add: Mandara never installs it by itself,
+    /// and keeps the copy you had it install up to date. Off: no checks and
+    /// no updates.
+    pub con: bool,
 }
 
 impl Default for AppsConfig {
     fn default() -> Self {
-        Self { terminal: String::new(), file_manager: String::new(), browser: String::new(), id_map: Vec::new(), run_autostart: false, skwir: true, playhead: true }
+        Self { terminal: String::new(), file_manager: String::new(), browser: String::new(), id_map: Vec::new(), run_autostart: false, skwir: true, playhead: true, con: true }
     }
 }
 
@@ -90,6 +94,8 @@ pub fn alias_for<'a>(aliases: &'a [AppIdAlias], app_id: &str) -> Option<&'a str>
 
 /// Terminals tried in order when none is configured.
 pub const TERMINAL_CANDIDATES: &[&str] = &["ghostty", "kitty", "foot", "alacritty", "wezterm", "konsole", "gnome-terminal", "xfce4-terminal", "xterm"];
+/// con's desktop entry: its program isn't on `PATH` when Mandara set it up.
+const CON_ENTRY: &str = "co.nowledge.con.desktop";
 /// File managers tried in order when none is configured.
 pub const FILE_MANAGER_CANDIDATES: &[&str] = &["nautilus", "dolphin", "thunar", "nemo", "pcmanfm-qt", "pcmanfm", "yazi"];
 
@@ -104,9 +110,10 @@ pub(crate) fn find_program(bin: &str) -> Option<PathBuf> {
 
 impl AppsConfig {
     /// The terminal command: configured (desktop id → its `Exec` binary),
-    /// else the first installed candidate.
+    /// else the first installed candidate, else Mandara's copy of con.
+    /// [`command_words`] splits it.
     pub fn terminal_command(&self) -> Option<String> {
-        resolve_command(&self.terminal).or_else(|| TERMINAL_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string()))
+        resolve_command(&self.terminal).or_else(|| TERMINAL_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string())).or_else(|| find_desktop(CON_ENTRY).map(|entry| exec_program(&entry.exec)))
     }
 
     /// The file manager command: configured, else the `inode/directory`
@@ -125,7 +132,7 @@ impl AppsConfig {
 }
 
 /// A desktop id (`foo.desktop` or `foo`) → the program of its `Exec`; any
-/// other non-empty value is taken as a command.
+/// other non-empty value is taken as a command. [`command_words`] splits it.
 pub fn resolve_command(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
@@ -135,12 +142,82 @@ pub fn resolve_command(value: &str) -> Option<String> {
     if let Some(entry) = find_desktop(&format!("{id}.desktop")) {
         return Some(exec_program(&entry.exec));
     }
-    Some(value.to_string())
+    // The id of an app that is gone (`co.nowledge.con`) starts nothing.
+    let is_id = id.split('.').count() >= DESKTOP_ID_PARTS && !id.contains(['/', ' ']);
+    if is_id && !on_path(value) { None } else { Some(value.to_string()) }
 }
+
+/// A reverse-DNS desktop id has at least this many parts.
+const DESKTOP_ID_PARTS: usize = 3;
 
 /// The `Exec` line without field codes (`%u`, `%F`…).
 pub fn exec_program(exec: &str) -> String {
     exec.split_whitespace().filter(|w| !(w.len() == 2 && w.starts_with('%'))).collect::<Vec<_>>().join(" ")
+}
+
+/// Splits a command, or an `Exec` value, into argv per the Desktop Entry spec: double
+/// quotes group, and inside them `\"`, `\``, `\$` and `\\` escape; field
+/// codes (`%f`, `%U`, …) are dropped and `%%` becomes `%`.
+pub fn command_words(exec: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut has_token = false;
+    let mut chars = exec.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                in_quotes = !in_quotes;
+                has_token = true;
+            }
+            '\\' if in_quotes => {
+                if let Some(&n) = chars.peek()
+                    && matches!(n, '"' | '`' | '$' | '\\')
+                {
+                    cur.push(n);
+                    chars.next();
+                } else {
+                    cur.push(c);
+                }
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if has_token {
+                    args.push(std::mem::take(&mut cur));
+                    has_token = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                has_token = true;
+            }
+        }
+    }
+    if has_token {
+        args.push(cur);
+    }
+    args.into_iter()
+        .filter(|a| !(a.len() == 2 && a.starts_with('%') && a != "%%"))
+        .map(|a| a.replace("%%", "%"))
+        .filter(|a| !a.is_empty())
+        .collect()
+}
+
+/// `terminal` with the flag that makes it run the command after it, when it
+/// comes with options of its own and doesn't end in that flag already.
+pub(crate) fn running_a_command(terminal: String) -> String {
+    let words = command_words(&terminal);
+    let ends = words.last().is_some_and(|last| matches!(last.as_str(), "-e" | "--"));
+    if words.len() < 2 || ends {
+        return terminal;
+    }
+    let program = Path::new(&words[0]).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let flag = match program {
+        "gnome-terminal" => "--",
+        "wezterm" if words[1] == "start" => "--",
+        "wezterm" => "start --",
+        _ => "-e",
+    };
+    format!("{} {flag}", terminal.trim())
 }
 
 // ── Desktop entries ─────────────────────────────────────────────────────────
@@ -847,5 +924,7 @@ mod tests {
         assert_eq!(exec_program("env A=1 app --x %U"), "env A=1 app --x");
         assert_eq!(resolve_command("  "), None);
         assert_eq!(resolve_command("definitely-not-an-app-xyz").as_deref(), Some("definitely-not-an-app-xyz"));
+        assert_eq!(resolve_command("org.example.definitely-gone"), None, "an app that is no longer installed");
+        assert_eq!(resolve_command("/opt/a.b.c/term").as_deref(), Some("/opt/a.b.c/term"));
     }
 }

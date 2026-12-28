@@ -127,6 +127,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-greeter` | Keep your login screen |
 | `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
 | `--no-playhead` | Don't install [Playhead](#music-app-playhead), Mandara's Music app |
+| `--con` | Also install [con](#terminal-app-con), a terminal |
 | `--no-icons` | Don't install [Colloid](#icons-colloid), Mandara's icon set |
 | `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
@@ -139,7 +140,7 @@ With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
 (the cursor suggests one you already have; the row stays on *detect
 automatically* until you choose) and switches autostart and the login screen
-on or off, as well as the Files and Music apps, before anything is installed. Every choice there is also a
+on or off, as well as the Files, Music and Terminal apps (con starts at *no*), before anything is installed. Every choice there is also a
 flag: one you pass is left out of the menu, and `--yes`, `--dry-run` or a
 run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
@@ -147,7 +148,7 @@ or Ctrl-C leaves it without changing anything.
 
 `mandara uninstall` removes the binary, its companions and the desktop entry
 and empties the compositor drop-ins; your settings are kept. If Mandara
-installed skwir or Playhead, it asks about each whether to remove that too
+installed skwir, Playhead or con, it asks about each whether to remove that too
 (the answer is no unless you say yes).
 
 The on-device AI agent is an optional [companion](command-agent.md#companions),
@@ -295,6 +296,33 @@ updates itself, so you're told about each version only once.
   Playhead; get it from Playhead's own releases.
 - **In a terminal:** `mandara update playhead` shows what's installed and the
   latest release, `mandara update playhead apply` installs or updates it.
+
+### Terminal app (con)
+
+<img src="../assets/apps/con.png" width="20" height="20" alt=""> [con](https://github.com/nowledge-co/con-terminal) is a terminal built with the
+same toolkit as Mandara. It's yours to add; Mandara never installs it by
+itself, and your terminal stays the one you chose. For 64-bit Intel and AMD
+Linux with glibc, on a home-folder install:
+
+- **Add it:** the Terminal app row of the setup screen, `mandara install --con`,
+  **Install** in Studio → Applications → Mandara apps, or
+  `mandara update con apply`.
+- **Make it your terminal:** **Use as my terminal** in the same row, or choose
+  it in Studio → Applications → Defaults.
+- **What it installs:** con's latest release, checked against its
+  `SHA256SUMS-linux.txt`, in `~/.local/share/mandara/apps/con`, with its desktop
+  entry and icon in `~/.local/share`. con's releases are betas for now.
+- **How it starts:** as a plain terminal, with con's AI panel closed until you
+  open it, and in *CaskaydiaCove Nerd Font Mono*, Mandara's own monospace font,
+  if it's installed. A font you chose in con wins, and Mandara never writes con's
+  settings.
+- **Updates:** with Mandara's other checks, from Studio → About or
+  `mandara update con apply`. `mandara msg apps con off` (`[apps] con = false`)
+  stops them. This copy never updates itself.
+- **Remove it:** in the same row, or with `mandara update con remove`. con's
+  settings stay.
+- **Already have con?** Mandara leaves it to you and never installs a second
+  one.
 
 ### Icons: Colloid
 

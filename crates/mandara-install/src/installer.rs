@@ -95,15 +95,18 @@ enum Bundled {
     Skwir,
     /// Playhead, the Music app.
     Playhead,
+    /// con, a terminal: only when you ask for it.
+    Con,
 }
 
 impl Bundled {
-    const ALL: [Bundled; 2] = [Bundled::Skwir, Bundled::Playhead];
+    const ALL: [Bundled; 3] = [Bundled::Skwir, Bundled::Playhead, Bundled::Con];
 
     fn name(self) -> &'static str {
         match self {
             Bundled::Skwir => "skwir",
             Bundled::Playhead => "Playhead",
+            Bundled::Con => "con",
         }
     }
 
@@ -113,6 +116,7 @@ impl Bundled {
         match self {
             Bundled::Skwir => "skwir",
             Bundled::Playhead => "playhead",
+            Bundled::Con => "con",
         }
     }
 
@@ -121,19 +125,20 @@ impl Bundled {
         match self {
             Bundled::Skwir => t("Files app"),
             Bundled::Playhead => t("Music app"),
+            Bundled::Con => t("Terminal app"),
         }
     }
 
     /// The systems its releases carry a build for (all need glibc).
     fn arches(self) -> &'static [&'static str] {
         match self {
-            Bundled::Skwir => &["x86_64"],
+            Bundled::Skwir | Bundled::Con => &["x86_64"],
             Bundled::Playhead => &["x86_64", "aarch64"],
         }
     }
 }
 
-/// The C library both apps are built against.
+/// The C library the apps are built against.
 const BUNDLED_LIBC: &str = "gnu";
 /// The quiet log level for the setup commands the installer runs.
 const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
@@ -372,6 +377,7 @@ struct SetupChoices {
     skwir: bool,
     icons: bool,
     playhead: bool,
+    con: bool,
 }
 
 impl SetupChoices {
@@ -379,6 +385,7 @@ impl SetupChoices {
         match app {
             Bundled::Skwir => self.skwir,
             Bundled::Playhead => self.playhead,
+            Bundled::Con => self.con,
         }
     }
 }
@@ -1795,7 +1802,7 @@ impl<'a> Installer<'a> {
         let mut compositor: Option<String> = self.args.compositor.clone();
         let mut autostart = !self.args.no_autostart;
         let mut greeter = !self.args.no_greeter;
-        let mut bundled = Bundled::ALL.map(|app| self.bundled_offered(app));
+        let mut bundled = Bundled::ALL.map(|app| self.bundled_offered(app) && self.bundled_wanted(app));
         let mut icons = !self.args.no_icons;
         loop {
             let (mut rows, mut choices) = (Vec::new(), Vec::new());
@@ -1846,7 +1853,7 @@ impl<'a> Installer<'a> {
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
-        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize], icons });
+        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize], con: bundled[Bundled::Con as usize], icons });
         Ok(true)
     }
 
@@ -2242,7 +2249,7 @@ impl<'a> Installer<'a> {
         }
     }
 
-    // ── The Files and Music apps ────────────────────────────────────────
+    // ── The Files, Music and Terminal apps ────────────────────────────────────
 
     /// Offered where the app has a build, unless `--no-skwir` or
     /// `--no-playhead` leaves it out.
@@ -2254,7 +2261,15 @@ impl<'a> Installer<'a> {
         match app {
             Bundled::Skwir => self.args.no_skwir,
             Bundled::Playhead => self.args.no_playhead,
+            Bundled::Con => false,
         }
+    }
+
+    /// Whether `app` is installed unless you say otherwise. con is only
+    /// added when you ask (`--con`, or its row), and updated once it is
+    /// there.
+    fn bundled_wanted(&self, app: Bundled) -> bool {
+        app != Bundled::Con || self.args.con || self.bundled_place(app).1.is_file()
     }
 
     fn bundled_builds(&self, app: Bundled) -> bool {
@@ -2267,22 +2282,25 @@ impl<'a> Installer<'a> {
         let (dir, source) = match app {
             Bundled::Skwir => (self.paths.skwir(), files::SKWIR_SOURCE_FILE),
             Bundled::Playhead => (self.paths.playhead(), files::PLAYHEAD_SOURCE_FILE),
+            Bundled::Con => (self.paths.con(), files::CON_SOURCE_FILE),
         };
         let source = dir.join(source);
         (dir, source)
     }
 
-    /// skwir, Mandara's Files app, or Playhead, its Music app: the installed
-    /// binary downloads its latest release, checks it against its
+    /// skwir, Mandara's Files app, Playhead, its Music app, or con, a
+    /// terminal you asked for: the installed binary downloads its latest release, checks it against its
     /// SHA256SUMS and installs it in the data folder (`mandara update skwir
     /// apply`, the same code Studio's Update now runs). A copy your system
     /// installed is used as it is. Never fails the install.
     fn bundled(&mut self, app: Bundled, bin: &Path) {
-        if !self.bundled_builds(app) {
+        let wanted = self.setup.map_or_else(|| self.bundled_wanted(app), |s| s.bundled(app));
+        // Leaving con out is the usual thing, so it goes without a word.
+        if !self.bundled_builds(app) || (app == Bundled::Con && !wanted) {
             return;
         }
         let name = app.name();
-        if self.bundled_declined(app) || self.setup.is_some_and(|s| !s.bundled(app)) {
+        if self.bundled_declined(app) || !wanted {
             self.say(Level::Detail, tf("{role}: skipped. Install {app} later from Studio → About.", &[("role", &app.role()), ("app", &name)]));
             return;
         }
@@ -2309,7 +2327,9 @@ impl<'a> Installer<'a> {
             }
         } else {
             let command = format!("mandara update {} apply", app.program());
-            self.say(Level::Warn, tf("{app} wasn't installed. Install it later from Studio → About, or with `{command}`.", &[("app", &name), ("command", &command)]));
+            let args: [(&str, &dyn std::fmt::Display); 2] = [("app", &name), ("command", &command)];
+            // Studio offers con in Applications only.
+            self.say(Level::Warn, if app == Bundled::Con { tf("{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`.", &args) } else { tf("{app} wasn't installed. Install it later from Studio → About, or with `{command}`.", &args) });
         }
     }
 
@@ -2391,17 +2411,17 @@ impl<'a> Installer<'a> {
         }
         let bin = self.paths.binary();
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
-        // Mandara's copies of skwir and Playhead are removed only when you
+        // Mandara's copies of the apps are removed only when you
         // say so, asked before the lock is taken: a question never holds up
         // an update.
         let mut remove = Vec::new();
         for app in Bundled::ALL {
             let (dir, source) = self.bundled_place(app);
-            // A folder without Playhead's marker isn't Mandara's to remove
+            // A folder without the app's marker isn't Mandara's to remove
             // (the first skwir copies had to do without theirs).
             let there = match app {
                 Bundled::Skwir => dir.is_dir(),
-                Bundled::Playhead => source.is_file(),
+                Bundled::Playhead | Bundled::Con => source.is_file(),
             };
             if there && bin.is_file() && self.ask(&tf("Also remove {app}, the app Mandara installed in {path}?", &[("app", &app.name()), ("path", &dir.display())]), false) {
                 remove.push((app, dir));

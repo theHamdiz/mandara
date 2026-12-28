@@ -8,6 +8,15 @@ About → What's new shows it too.
 
 Mandara needs far less memory when idle, and Playhead and con show their own icons.
 
+### New
+
+- **A terminal you can add: con.** Mandara can now install
+  [con](https://github.com/nowledge-co/con-terminal), a fast terminal built with
+  the same toolkit as Mandara, and keep it up to date. You find it in Studio →
+  Applications → Mandara apps, with one button to make it your terminal.
+  Nothing changes unless you add it. For 64-bit Intel and AMD PCs; thanks to
+  con's makers for working on this with us.
+
 ### Improved
 
 - **Much less memory when idle.** A few seconds after it starts, Mandara now
@@ -18,6 +27,12 @@ Mandara needs far less memory when idle, and Playhead and con show their own ico
   and in the dock, the launcher and the panels.
 - **So does the terminal con.** Install [con](https://github.com/nowledge-co/con-terminal)
   and its own icon shows across Mandara, even when it came without one.
+
+### Fixed
+
+- **Terminals with options start apps again.** An app that needs a terminal now
+  also opens when your terminal's own entry starts it with options, or with a
+  name that has spaces in it.
 
 ## 0.68.0 — 2026-12-28
 

@@ -1,5 +1,6 @@
 //! The apps Mandara brings along on a home-folder install: skwir, its
-//! Files app (#398), and Playhead, its Music app, as rows of Studio →
+//! Files app (#398), Playhead, its Music app, and con, a terminal you can
+//! add, as rows of Studio →
 //! About → the updates card and as Studio → Applications → Mandara apps.
 //! Each says what Mandara's copy is and offers Install, Update and Remove;
 //! the Applications tab also opens it, and offers a version only after
@@ -17,7 +18,7 @@ use mandara_services::self_update::bundled::{Blocked, Bundled, Status, Update};
 use mandara_services::self_update::{self as su};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::partner_icon;
-use mandara_ui::launcher_art::{PARTNER_APPS, PLAYHEAD, SKWIR};
+use mandara_ui::launcher_art::{CON, PARTNER_APPS, PLAYHEAD, SKWIR};
 
 use super::StudioView;
 use super::compositor_page::{button, card};
@@ -277,8 +278,9 @@ impl StudioView {
             let j = lock(j);
             (if j.step.is_empty() { t("Working…").to_string() } else { j.step.clone() }, j.done, j.total)
         });
-        // Nothing to say about an app Mandara never installed and leaves alone.
-        if place == Place::About && installed.is_none() && running.is_none() && card.message.is_none() && matches!(status.blocked, Some(Blocked::Off | Blocked::Unsupported)) {
+        // Nothing to say about an app Mandara never installed and leaves
+        // alone, or one that is yours to add.
+        if place == Place::About && installed.is_none() && running.is_none() && card.message.is_none() && (which.optional() || matches!(status.blocked, Some(Blocked::Off | Blocked::Unsupported))) {
             return None;
         }
         let state = match (&status.blocked, &installed, &update) {
@@ -293,6 +295,7 @@ impl StudioView {
         let (title, [open_id, on_id, apply_id, remove_id]) = match which {
             Bundled::Skwir => (t("{app}, Mandara's Files app"), ["skwir-open", "skwir-on", "skwir-apply", "skwir-remove"]),
             Bundled::Playhead => (t("{app}, Mandara's Music app"), ["playhead-open", "playhead-on", "playhead-apply", "playhead-remove"]),
+            Bundled::Con => (t("{app}, a terminal you can add"), ["con-open", "con-on", "con-apply", "con-remove"]),
         };
         let mut actions = div().row().flex_wrap().items_center().gap(px(SPACE_8_PX));
         if running.is_none() {
@@ -300,11 +303,18 @@ impl StudioView {
                 if installed.is_some() {
                     actions = actions.child(button(open_id, "play", t("Open"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bundled_open(which, cx))));
                 }
+                if which == Bundled::Con && installed.is_some() && mandara_ui::state::config(cx).read(cx).get().apps.terminal != CON.id {
+                    actions = actions.child(button("con-terminal", "terminal", t("Use as my terminal"), false, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        mandara_ui::state::update_config(cx, |c| c.apps.terminal = CON.id.to_string());
+                        cx.notify();
+                    })));
+                }
                 if !enabled {
                     actions = actions.child(button(on_id, "check", t("Turn on"), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         mandara_ui::state::update_config(cx, move |c| match which {
                             Bundled::Skwir => c.apps.skwir = true,
                             Bundled::Playhead => c.apps.playhead = true,
+                            Bundled::Con => c.apps.con = true,
                         })
                     })));
                 }
@@ -323,6 +333,7 @@ impl StudioView {
             Bundled::Skwir => partner_icon(&SKWIR, super::apps_page::APP_ICON_PX),
             // The icon theme's, if it has one.
             Bundled::Playhead => super::apps_page::app_icon(PLAYHEAD.id, p),
+            Bundled::Con => super::apps_page::app_icon(CON.id, p),
         };
         Some(
             div()

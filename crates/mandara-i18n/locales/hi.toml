@@ -12663,3 +12663,13 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · पहले से अद्यतन"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "con नाम का टर्मिनल भी इंस्टॉल करें (Studio → ऐप्लिकेशन से बाद में भी इंस्टॉल हो सकता है)।"
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "con, जिसे आप जोड़ सकते हैं ऐसा टर्मिनल, के अपडेट चालू या बंद करें: चालू रहने पर Mandara अपनी इंस्टॉल की हुई कॉपी को अपडेट रखता है; बंद रहने पर जाँच रुक जाती है (इंस्टॉल की हुई कॉपी आपके हटाने तक रहती है)"
+"Terminal app" = "टर्मिनल ऐप"
+"Update con" = "con अपडेट करें"
+"Use as my terminal" = "मेरे टर्मिनल के रूप में उपयोग करें"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) एक टर्मिनल है जिसे आप ऐप्लिकेशन → मांडारा ऐप्स में जोड़ सकते हैं। फिर Mandara अपनी बाकी जाँचों के साथ अपनी कॉपी अपडेट करता है। बंद: Mandara इसकी जाँच और अपडेट रोक देता है, और इंस्टॉल की हुई कॉपी आपके हटाने तक रखता है"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} इंस्टॉल नहीं हुआ। इसे बाद में Studio → ऐप्लिकेशन से या `{command}` से इंस्टॉल करें।"
+"{app}, a terminal you can add" = "{app}, एक टर्मिनल जिसे आप जोड़ सकते हैं"

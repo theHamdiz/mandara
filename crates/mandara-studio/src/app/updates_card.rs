@@ -69,7 +69,7 @@ pub struct Updates {
     pub(super) plugin_message: Option<(bool, String)>,
     plugin_apply_revision: u64,
     failed_during_check: Vec<String>,
-    /// skwir and Playhead, in [`Bundled::ALL`]'s order ([`super::bundled_row`]).
+    /// The bundled apps, in [`Bundled::ALL`]'s order ([`super::bundled_row`]).
     pub(super) bundled: [super::bundled_row::BundledCard; Bundled::ALL.len()],
     /// Applications → Mandara apps: its own check is running, and one was
     /// asked for since Studio started.
