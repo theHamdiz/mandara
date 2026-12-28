@@ -20,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, ClickEvent, Context, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Task, div, prelude::FluentBuilder as _, px};
@@ -64,9 +65,65 @@ pub(crate) struct Yours {
     pending: Option<Task<()>>,
     check: u64,
     watching: bool,
+    saves: Saves,
 }
 
 impl Global for Yours {}
+
+/// Puts the saves of what you change in order: the watcher writes in the
+/// background and a switch writes at once, both the same file, so an older
+/// save must neither land over a newer one nor be remembered after it.
+#[derive(Clone, Default)]
+struct Saves(Arc<Mutex<Order>>);
+
+#[derive(Default)]
+struct Order {
+    /// The newest save asked for; an older one no longer writes.
+    newest: u64,
+    /// The save the file has.
+    written: u64,
+}
+
+impl Saves {
+    fn order(&self) -> MutexGuard<'_, Order> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks for a save; those asked for before no longer write.
+    fn ask(&self) -> u64 {
+        let mut order = self.order();
+        order.newest += 1;
+        order.newest
+    }
+
+    /// Runs `write` unless a newer save was asked for (`None`).
+    fn write<T, E>(&self, save: u64, write: impl FnOnce() -> Result<T, E>) -> Result<Option<T>, E> {
+        let mut order = self.order();
+        if order.newest != save {
+            return Ok(None);
+        }
+        let done = write()?;
+        order.written = save;
+        Ok(Some(done))
+    }
+
+    /// Saves at once in place of any save still waiting. `write` returns
+    /// `None` when there was nothing to save.
+    fn write_now<T, E>(&self, write: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {
+        let mut order = self.order();
+        order.newest += 1;
+        let done = write()?;
+        if done.is_some() {
+            order.written = order.newest;
+        }
+        Ok(done)
+    }
+
+    /// Whether the file still has what `save` wrote.
+    fn is_last(&self, save: u64) -> bool {
+        self.order().written == save
+    }
+}
 
 fn st(cx: &mut App) -> &mut Yours {
     cx.default_global::<Yours>()
@@ -231,15 +288,20 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
                     (look, false)
                 }
             };
+            let saves = st(cx).saves.clone();
+            let save = saves.ask();
             let write = cx.background_executor().spawn({
-                let look = look.clone();
-                async move { if reverted { ul::delete(&look.id) } else { ul::save(&look).map(|_| ()) } }
+                let (look, saves) = (look.clone(), saves.clone());
+                async move { saves.write(save, || if reverted { ul::delete(&look.id) } else { ul::save(&look).map(|_| ()) }) }
             });
             let parent_id = parent.id.to_string();
             cx.spawn(async move |cx| {
                 let saved = write.await;
                 cx.update(|cx| match saved {
-                    Ok(()) if reverted => {
+                    // A newer save has it.
+                    Ok(None) => {}
+                    Ok(Some(())) if !saves.is_last(save) => {}
+                    Ok(Some(())) if reverted => {
                         forget(&look.id, cx);
                         // Back to the Look itself.
                         update_config(cx, move |c| {
@@ -249,7 +311,7 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
                             }
                         });
                     }
-                    Ok(()) => {
+                    Ok(Some(())) => {
                         let id = look.id.clone();
                         remember(look, cx);
                         update_config(cx, move |c| {
@@ -277,7 +339,8 @@ pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
     let active = cfg.looks.active.clone();
     // A check still waiting would compare against the switched config.
     st(cx).check += 1;
-    match ul::keep_changes(cfg, &today()) {
+    let saves = st(cx).saves.clone();
+    match saves.write_now(|| ul::keep_changes(cfg, &today())) {
         Ok(Some(look)) => {
             let s = st(cx);
             if look.id != active {
@@ -308,7 +371,9 @@ pub(super) fn apply(look: &UserLook, cx: &mut App) {
         tracing::warn!("looks: saving your setup failed: {err:#}");
         return;
     }
-    match look.apply(&cfg, LookOptions { wallpaper_colors: cfg.looks.wallpaper_colors }) {
+    // What was just kept may be this very Look: the card's copy is older.
+    let now = ul::find(&look.id);
+    match now.as_ref().unwrap_or(look).apply(&cfg, LookOptions { wallpaper_colors: cfg.looks.wallpaper_colors }) {
         Ok(next) => update_config(cx, move |c| *c = next),
         Err(err) => st(cx).note = Some((format!("{err:#}"), true)),
     }
@@ -403,13 +468,7 @@ impl StudioView {
         form::job(cx, { let id = id.clone(); move || ul::delete(&id).map_err(|e| format!("{e:#}")) }, move |_, result, cx| match result {
             Ok(()) => {
                 forget(&id, cx);
-                // Deleting the Look you're on leaves your setup as it is.
-                update_config(cx, move |c| {
-                    if c.looks.active == id {
-                        c.looks.active.clear();
-                    }
-                    mandara_config::looks::LooksState::set_hidden(&mut c.looks.hidden, &id, false);
-                });
+                update_config(cx, move |c| c.looks.forget(&id));
             }
             Err(e) => st(cx).note = Some((e, true)),
         });
@@ -547,4 +606,48 @@ pub(super) fn origin(look: &UserLook, p: &MandaraPalette) -> AnyElement {
         .gap(px(SPACE_4_PX))
         .when(!parent.is_empty(), |el| el.child(div().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(tf("From {look}", &[("look", &parent)]))))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(file: &Mutex<&'static str>, text: &'static str) -> Result<(), String> {
+        *file.lock().unwrap() = text;
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_save_never_lands_over_a_newer_one() {
+        let (saves, file) = (Saves::default(), Mutex::new(""));
+        // The watcher's save waits while a switch keeps the newest change.
+        let older = saves.ask();
+        assert_eq!(saves.write_now(|| put(&file, "newer").map(Some)), Ok(Some(())));
+        assert_eq!(saves.write(older, || put(&file, "older")), Ok(None));
+        assert_eq!(*file.lock().unwrap(), "newer");
+        // It wrote first, but the page hears of it last.
+        let older = saves.ask();
+        assert_eq!(saves.write(older, || put(&file, "older")), Ok(Some(())));
+        assert!(saves.is_last(older));
+        assert_eq!(saves.write_now(|| put(&file, "newer").map(Some)), Ok(Some(())));
+        assert!(!saves.is_last(older), "the page keeps the newer one");
+        // Two of the watcher's.
+        let (first, second) = (saves.ask(), saves.ask());
+        assert_eq!(saves.write(second, || put(&file, "second")), Ok(Some(())));
+        assert_eq!(saves.write(first, || put(&file, "first")), Ok(None));
+        assert!(saves.is_last(second) && *file.lock().unwrap() == "second");
+    }
+
+    #[test]
+    fn a_switch_with_nothing_to_keep_leaves_the_last_save_known() {
+        let saves = Saves::default();
+        let save = saves.ask();
+        assert_eq!(saves.write(save, || Ok::<_, String>(())), Ok(Some(())));
+        assert_eq!(saves.write_now(|| Ok::<Option<()>, String>(None)), Ok(None));
+        assert!(saves.is_last(save));
+        // A save that failed is not what the file has.
+        let failed = saves.ask();
+        assert!(saves.write(failed, || Err::<(), _>("full")).is_err());
+        assert!(!saves.is_last(failed));
+    }
 }

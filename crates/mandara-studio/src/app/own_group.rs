@@ -87,8 +87,10 @@ impl Gallery {
         let hidden = self.hidden(cfg, id);
         let hover = p.on_surface.with_alpha(ALPHA_8);
         let own = id.to_string();
-        div()
-            .id(SharedString::from(format!("{}-hide-{id}", self.key())))
+        let label = if hidden { t("Show") } else { t("Hide") };
+        super::keyboard::key_target(div().id(SharedString::from(format!("{}-hide-{id}", self.key()))), p)
+            .role(gpui::Role::Button)
+            .aria_label(label)
             .size(px(DIM_26_PX))
             .flex_none()
             .rounded_full()
@@ -98,7 +100,7 @@ impl Gallery {
             .cursor_pointer()
             .hover(move |s| s.bg(hover.hsla()))
             .child(icon(if hidden { "eye" } else { "eye-off" }, ICON_12_PX, p.on_surface_variant))
-            .tooltip(tip(if hidden { t("Show") } else { t("Hide") }, p))
+            .tooltip(tip(label, p))
             .on_click(move |_: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 self.set_hidden(own.clone(), !hidden, cx);
@@ -154,7 +156,10 @@ impl StudioView {
                 cx.notify();
             }));
         let reveal = (open && count.hidden > 0).then(|| {
-            chip(SharedString::from(format!("{}-hidden", gallery.key())), tf("Show hidden ({count})", &[("count", &count.hidden)]), revealed, p)
+            let chip = chip(SharedString::from(format!("{}-hidden", gallery.key())), tf("Show hidden ({count})", &[("count", &count.hidden)]), revealed, p);
+            super::keyboard::key_target_in(chip, if revealed { p.on_primary } else { p.primary })
+                .role(gpui::Role::Button)
+                .aria_toggled(if revealed { gpui::Toggled::True } else { gpui::Toggled::False })
                 .child(icon(if revealed { "check" } else { "eye" }, ICON_12_PX, if revealed { p.on_primary } else { p.primary }))
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.default_global::<Revealed>();

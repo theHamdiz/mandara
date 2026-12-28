@@ -4388,6 +4388,7 @@
 "Dry run: nothing was changed." = "ドライラン：何も変更されていません。"
 "Switched to {name}." = "{name} に切り替えました。"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "次回のログインまたは再起動時に反映されます。現在のセッションには影響しません。"
+"Your system's own configuration chooses the login screen. Change it there." = "ログイン画面はシステム自体の設定で決まっています。そちらで変更してください。"
 "No login manager is enabled" = "有効なログインマネージャーがありません"
 "Recommended · default" = "推奨 · デフォルト"
 "Use" = "使用"

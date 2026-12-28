@@ -9,6 +9,8 @@
 //!   `pkexec mandara greeter use <id> --apply` (argv only, no shell).
 //!   With `MANDARA_GREETER_DRY_RUN=1` the switch runs `--dry-run` instead
 //!   (sandboxes, screenshots): nothing is ever changed.
+//! * Where the system's own configuration chooses the login screen (NixOS,
+//!   [`Detection::fixed`]) the card shows it, with no button to change it.
 //! * Nothing is started or stopped: the switch shows at the next boot.
 
 use std::ffi::OsString;
@@ -198,12 +200,17 @@ impl GreeterPage {
             rows.push(self.option_row(p, &d, o, cx));
         }
         out.push(Self::card(p, t("Available login screens").to_string(), rows));
+        let note = if d.fixed(Kind::GreetdGreeter) {
+            t("Your system's own configuration chooses the login screen. Change it there.")
+        } else {
+            t("Takes effect the next time you log in or restart. Your current session isn't touched.")
+        };
         out.push(
             div()
                 .px(px(SPACE_6_PX))
                 .text_size(px(TEXT_12_PX))
                 .text_color(p.on_surface_variant.hsla())
-                .child(mandara_ui::bidi::paragraph(t("Takes effect the next time you log in or restart. Your current session isn't touched.")))
+                .child(mandara_ui::bidi::paragraph(note))
                 .into_any_element(),
         );
         out
@@ -248,7 +255,8 @@ impl GreeterPage {
         let is_active = d.active == Some(id);
         let badge = m.is_mandara().then(|| t("Recommended · default").to_string());
         let mut sub = kind_label(m).to_string();
-        if !o.available() {
+        let fixed = d.fixed(m.kind);
+        if !o.available() && !fixed {
             sub = o.missing.iter().map(missing_label).collect::<Vec<_>>().join(" · ");
         }
         let busy = self.manager.busy == Some(id);
@@ -265,6 +273,8 @@ impl GreeterPage {
                 .child(icon("check", ICON_14_PX, p.success_emerald))
                 .child(t("Active"))
                 .into_any_element()
+        } else if fixed {
+            div().into_any_element()
         } else if o.available() {
             Self::button(p, id, if busy { t("Preparing the plan…").to_string() } else { t("Use").to_string() }, "arrow", m.is_mandara())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.plan_switch(id, false, cx)))

@@ -5209,6 +5209,7 @@
 "Take an entry out of a collection" = "컬렉션에서 항목 빼기"
 "Take screenshot" = "스크린샷 찍기"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "다음에 로그인하거나 다시 시작할 때 적용됩니다. 현재 세션은 변경되지 않습니다."
+"Your system's own configuration chooses the login screen. Change it there." = "로그인 화면은 시스템 자체 설정에서 정해집니다. 그곳에서 변경하세요."
 "Tall bars side by side" = "나란히 선 긴 막대"
 "Tallest it grows; fewer rows show when this is low" = "최대 높이입니다. 값이 낮으면 표시되는 행이 줄어듭니다"
 "Tallest panel, as a share of the screen height the bar leaves free" = "패널 최대 높이(바를 제외한 화면 높이 대비 비율)"

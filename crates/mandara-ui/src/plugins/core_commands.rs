@@ -1484,16 +1484,20 @@ pub fn register(r: &mut PluginRegistry) {
             "look delete",
             mandara_i18n::tk("Delete one of your looks (built-in looks can't be deleted)"),
             |a, cx| {
-                let id = a.str(0)?.to_string();
+                let mut id = a.str(0)?.to_string();
                 if mandara_config::looks::find(&id).is_some() {
                     return Err(format!("{id} is a built-in look"));
                 }
-                mandara_config::user_looks::delete(&id).map_err(|e| format!("{e:#}"))?;
-                // Deleting the active look leaves your setup as it is.
-                if config(cx).read(cx).get().looks.active == id {
-                    update_config(cx, |c| c.looks.active.clear());
+                // By an id it had before, too, as every look command.
+                if let Some(look) = mandara_config::user_looks::find(&id) {
+                    id = look.id;
                 }
-                Ok(json!({ "deleted": id }))
+                mandara_config::user_looks::delete(&id).map_err(|e| format!("{e:#}"))?;
+                let deleted = json!({ "deleted": id });
+                if config(cx).read(cx).get().looks.names(&id) {
+                    update_config(cx, move |c| c.looks.forget(&id));
+                }
+                Ok(deleted)
             },
         )
         .arg(ArgSpec::required(

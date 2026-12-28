@@ -203,6 +203,20 @@ impl LooksState {
             list.push(id.to_string());
         }
     }
+
+    /// Whether your Look `id` is on or put away.
+    pub fn names(&self, id: &str) -> bool {
+        self.active == id || self.hidden.iter().any(|x| x == id)
+    }
+
+    /// Your Look `id` is deleted: your setup stays as it is, and a new Look
+    /// with the same id starts in the gallery.
+    pub fn forget(&mut self, id: &str) {
+        if self.active == id {
+            self.active.clear();
+        }
+        Self::set_hidden(&mut self.hidden, id, false);
+    }
 }
 
 impl Default for LooksState {

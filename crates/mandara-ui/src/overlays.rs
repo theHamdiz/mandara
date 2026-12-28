@@ -488,30 +488,35 @@ pub(crate) fn plugin_line(id: &str) -> String {
     }
 }
 
-/// Which plugins are switched on, off or removed: everything the launcher's
-/// command and plugin index depends on in `[plugins]`.
+/// Which plugins are switched on, off or removed, and which of your themes
+/// you put away: everything the launcher's command, plugin and theme index
+/// depends on in the config.
 #[derive(Debug, Default, PartialEq)]
-struct PluginSwitches {
+struct IndexSwitches {
     enabled: Vec<String>,
     disabled: Vec<String>,
     removed: Vec<String>,
+    hidden_themes: Vec<String>,
 }
 
-impl PluginSwitches {
-    fn of(plugins: &mandara_config::PluginsConfig) -> Self {
+impl IndexSwitches {
+    fn of(cfg: &mandara_config::ShellConfig) -> Self {
+        let plugins = &cfg.plugins;
         Self {
             enabled: plugins.enabled.clone(),
             disabled: plugins.disabled.clone(),
             removed: plugins.removed.clone(),
+            hidden_themes: cfg.looks.hidden_themes.clone(),
         }
     }
 
     /// Compared borrowed, so a config change that leaves the switches
     /// alone allocates nothing.
-    fn matches(&self, plugins: &mandara_config::PluginsConfig) -> bool {
-        self.enabled == plugins.enabled
-            && self.disabled == plugins.disabled
-            && self.removed == plugins.removed
+    fn matches(&self, cfg: &mandara_config::ShellConfig) -> bool {
+        self.enabled == cfg.plugins.enabled
+            && self.disabled == cfg.plugins.disabled
+            && self.removed == cfg.plugins.removed
+            && self.hidden_themes == cfg.looks.hidden_themes
     }
 }
 
@@ -2760,7 +2765,7 @@ pub struct LauncherView {
     index: Vec<Item>,
     /// The plugin switches `index` was built for: switching a plugin on,
     /// off or removing it while the launcher is open rebuilds the index.
-    plugin_switches: PluginSwitches,
+    index_switches: IndexSwitches,
     /// Provider data (windows, clipboard, wallpapers, files, usage).
     ctx: SearchCtx,
     results: Vec<Item>,
@@ -3025,9 +3030,9 @@ impl LauncherView {
             let file_engine_enabled = config.read(cx).get().launcher.file_engine.enabled;
             let file_engine_changed = file_engine_enabled != this.file_engine_enabled;
             this.file_engine_enabled = file_engine_enabled;
-            let switches_changed = !this.plugin_switches.matches(&config.read(cx).get().plugins);
+            let switches_changed = !this.index_switches.matches(config.read(cx).get());
             if switches_changed {
-                this.plugin_switches = PluginSwitches::of(&config.read(cx).get().plugins);
+                this.index_switches = IndexSwitches::of(config.read(cx).get());
                 this.index = build_index(cx);
             }
             if look_changed
@@ -3140,7 +3145,7 @@ impl LauncherView {
             catalog_key,
             wallpapers_key: config(cx).read(cx).get().wallpaper.directory.clone(),
             index: build_index(cx),
-            plugin_switches: PluginSwitches::of(&config(cx).read(cx).get().plugins),
+            index_switches: IndexSwitches::of(config(cx).read(cx).get()),
             ctx: search,
             clipboard_spilled_seq: 0,
             clipboard_spilled_inflight: None,
@@ -6256,7 +6261,7 @@ mod tests {
         let (registry, mut cfg, _) = fixture();
         let universe = crate::plugins::gpui_universe::ID;
         cfg.plugins.disabled.push(universe.into());
-        let switches = PluginSwitches::of(&cfg.plugins);
+        let switches = IndexSwitches::of(&cfg);
         let has_universe = |index: &[Item]| {
             index
                 .iter()
@@ -6266,14 +6271,18 @@ mod tests {
         // Turned on while the launcher is open: the switches no longer
         // match, so the index is rebuilt and offers its commands again.
         cfg.plugins.disabled.clear();
-        assert!(!switches.matches(&cfg.plugins));
+        assert!(!switches.matches(&cfg));
         assert!(has_universe(&build_index_with(&registry, &cfg)));
         // Unrelated config edits leave the index alone.
-        let switches = PluginSwitches::of(&cfg.plugins);
+        let switches = IndexSwitches::of(&cfg);
         cfg.launcher.look.app_actions = !cfg.launcher.look.app_actions;
-        assert!(switches.matches(&cfg.plugins));
+        assert!(switches.matches(&cfg));
         cfg.plugins.removed.push(universe.into());
-        assert!(!switches.matches(&cfg.plugins));
+        assert!(!switches.matches(&cfg));
+        // A theme of yours put away leaves an open launcher too.
+        let switches = IndexSwitches::of(&cfg);
+        cfg.looks.hidden_themes.push("mine".into());
+        assert!(!switches.matches(&cfg));
     }
 
     #[test]
@@ -7148,7 +7157,7 @@ mod tests {
                 catalog_key: CatalogRequest::new(&cfg, &[]),
                 wallpapers_key: String::new(),
                 index: Vec::new(),
-                plugin_switches: PluginSwitches::of(&cfg.plugins),
+                index_switches: IndexSwitches::of(&cfg),
                 ctx: SearchCtx::default(),
                 results: Vec::new(),
                 clipboard_spilled_seq: 0,

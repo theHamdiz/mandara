@@ -4397,6 +4397,7 @@
 "Dry run: nothing was changed." = "Пробный запуск: ничего не изменено."
 "Switched to {name}." = "Переключено на {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Вступит в силу при следующем входе или перезагрузке. Текущий сеанс не затрагивается."
+"Your system's own configuration chooses the login screen. Change it there." = "Экран входа задаётся в конфигурации самой системы. Измените его там."
 "No login manager is enabled" = "Менеджер входа не включён"
 "Recommended · default" = "Рекомендуется · по умолчанию"
 "Use" = "Использовать"

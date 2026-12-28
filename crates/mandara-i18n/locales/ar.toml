@@ -4413,6 +4413,7 @@
 "Dry run: nothing was changed." = "تشغيل تجريبي: لم يتغير شيء."
 "Switched to {name}." = "تم التبديل إلى {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "يسري التغيير في المرة القادمة التي تسجّل فيها الدخول أو تعيد التشغيل. جلستك الحالية لن تتأثر."
+"Your system's own configuration chooses the login screen. Change it there." = "إعدادات نظامك نفسها هي التي تحدّد شاشة تسجيل الدخول. غيّرها من هناك."
 "No login manager is enabled" = "لا يوجد مدير تسجيل دخول مفعّل"
 "Recommended · default" = "موصى به · افتراضي"
 "Use" = "استخدام"

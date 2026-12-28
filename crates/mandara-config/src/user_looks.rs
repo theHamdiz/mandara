@@ -920,11 +920,13 @@ fn read_look(path: &Path) -> Option<String> {
 }
 
 /// The ids in use in `dir`: every Look file's name, also of one this version
-/// can't read, which a new Look must not replace.
+/// can't read, which a new Look must not replace, and the ids Looks had
+/// before ([`tidy_in`]), which a profile or a command may still name.
 fn taken_ids_in(dir: &Path) -> Vec<String> {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let paths = entries.map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "toml"));
-    paths.filter_map(|p| Some(p.file_stem()?.to_str()?.to_string())).collect()
+    let files = paths.filter_map(|p| Some(p.file_stem()?.to_str()?.to_string()));
+    files.chain(tidy::old_ids_in(dir)).collect()
 }
 
 /// [`taken_ids_in`] the folder of your Looks (for [`unique_id`]).
@@ -958,7 +960,12 @@ pub fn list_in(dir: &Path) -> Vec<UserLook> {
     out
 }
 
+/// The Look `id` in `dir`, also by an id it had before ([`tidy_in`]).
 pub fn find_in(dir: &Path, id: &str) -> Option<UserLook> {
+    read_in(dir, id).or_else(|| read_in(dir, &tidy::current_id_in(dir, id)?))
+}
+
+fn read_in(dir: &Path, id: &str) -> Option<UserLook> {
     let text = read_look(&file_in(dir, id).ok()?)?;
     parse_arranged(&text, || arranged_rtl(dir)).ok().filter(|l| l.id == id)
 }
@@ -983,8 +990,7 @@ pub fn list() -> Vec<UserLook> {
 
 /// The Look `id`, also by an id it had before ([`tidy_in`]).
 pub fn find(id: &str) -> Option<UserLook> {
-    let dir = looks_dir();
-    find_in(&dir, id).or_else(|| find_in(&dir, &tidy::current_id_in(&dir, id)?))
+    find_in(&looks_dir(), id)
 }
 
 /// The id `id` has now, when [`tidy_in`] gave that Look another one.

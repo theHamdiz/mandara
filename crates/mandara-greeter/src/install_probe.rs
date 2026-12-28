@@ -87,6 +87,10 @@ impl LoginProbe for InstallerProbe {
 /// root-owned binary run directly has no copy to fall behind.
 pub(crate) fn outdated_in(root: &SysRoot, exe: &Path, same_login: &dyn Fn(&Path, &Path) -> bool) -> bool {
     let Ok(plan) = InstallerProbe::plan_in(root, exe, &|_, _| true) else { return false };
+    // The system's own configuration keeps it up to date.
+    if plan.detection.fixed(plan.target.kind) {
+        return false;
+    }
     if plan.console.is_some() || plan.detection.greetd.command.as_deref().is_some_and(|c| plan.kiosk.outdated_command(&plan.greeter, c)) {
         return true;
     }

@@ -4370,6 +4370,7 @@
 "Dry run: nothing was changed." = "ड्राय रन: काही बदलले नाही."
 "Switched to {name}." = "{name} वर गेले."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "आपण पुढच्या वेळी लॉग इन किंवा रीस्टार्ट केल्यावर लागू. आपले सध्याचे सत्र हात लावले जात नाही."
+"Your system's own configuration chooses the login screen. Change it there." = "तुमच्या सिस्टमचे स्वतःचे कॉन्फिगरेशन लॉगिन स्क्रीन ठरवते. ती तिथेच बदला."
 "No login manager is enabled" = "कोणताही लॉगिन व्यवस्थापक सुरू नाही"
 "Recommended · default" = "शिफारस · डीफॉल्ट"
 "Use" = "वापरा"

@@ -4386,6 +4386,7 @@
 "Dry run: nothing was changed." = "Simulation : rien n’a été modifié."
 "Switched to {name}." = "Passé à {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Prend effet à votre prochaine connexion ou au prochain redémarrage. Votre session actuelle n’est pas touchée."
+"Your system's own configuration chooses the login screen. Change it there." = "La configuration de votre système choisit l’écran de connexion. Modifiez-le là-bas."
 "No login manager is enabled" = "Aucun gestionnaire de connexion n’est activé"
 "Recommended · default" = "Recommandé · par défaut"
 "Use" = "Utiliser"

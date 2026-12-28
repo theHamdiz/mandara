@@ -4370,6 +4370,7 @@
 "Dry run: nothing was changed." = "Jaribio kavu: hakuna kilichobadilishwa."
 "Switched to {name}." = "Imebadilishwa kuwa {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Inatumika wakati ujao unapoingia au kuanzisha upya. Kipindi chako cha sasa hakiguswi."
+"Your system's own configuration chooses the login screen. Change it there." = "Usanidi wa mfumo wako wenyewe ndio unaochagua skrini ya kuingia. Ibadilishe huko."
 "No login manager is enabled" = "Hakuna msimamizi wa kuingia aliyewezeshwa"
 "Recommended · default" = "Inapendekezwa · chaguo-msingi"
 "Use" = "Tumia"

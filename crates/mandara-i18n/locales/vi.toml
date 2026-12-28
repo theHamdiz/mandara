@@ -4370,6 +4370,7 @@
 "Dry run: nothing was changed." = "Chạy nháp: chưa đổi gì."
 "Switched to {name}." = "Đã chuyển sang {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Có hiệu lực ở lần đăng nhập hoặc khởi động lại tới. Phiên hiện tại không bị đụng."
+"Your system's own configuration chooses the login screen. Change it there." = "Cấu hình của chính hệ thống quyết định màn hình đăng nhập. Hãy đổi ở đó."
 "No login manager is enabled" = "Chưa bật trình quản lý đăng nhập nào"
 "Recommended · default" = "Được khuyên · mặc định"
 "Use" = "Dùng"

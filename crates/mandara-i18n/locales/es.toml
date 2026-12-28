@@ -4380,6 +4380,7 @@
 "Dry run: nothing was changed." = "Simulación: no se cambió nada."
 "Switched to {name}." = "Cambiado a {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Se aplica la próxima vez que inicies sesión o reinicies. Tu sesión actual no se toca."
+"Your system's own configuration chooses the login screen. Change it there." = "La configuración propia de tu sistema elige la pantalla de inicio de sesión. Cámbiala ahí."
 "No login manager is enabled" = "No hay ningún gestor de inicio de sesión activado"
 "Recommended · default" = "Recomendado · predeterminado"
 "Use" = "Usar"
