@@ -3,6 +3,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Global, Task};
@@ -14,6 +16,60 @@ struct AppThemeWorker(Worker, RefCell<Option<Shown>>);
 impl Global for AppThemeWorker {}
 
 type Report = std::sync::Arc<mandara_services::app_themes::apply::Report>;
+
+/// Tracks palette exports so a live light/dark switch tells GTK and other
+/// clients about the new scheme only once their stylesheets hold it.
+pub struct PaletteExports {
+    requested: AtomicU64,
+    finished: AtomicU64,
+    wake: async_channel::Sender<()>,
+    woken: async_channel::Receiver<()>,
+}
+
+impl Default for PaletteExports {
+    fn default() -> Self {
+        let (wake, woken) = async_channel::bounded(1);
+        Self { requested: AtomicU64::new(0), finished: AtomicU64::new(0), wake, woken }
+    }
+}
+
+impl PaletteExports {
+    fn request(&self) -> u64 {
+        self.requested.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Marks `generation` (and everything older) as written.
+    fn finish(&self, generation: u64) {
+        if self.finished.fetch_max(generation, Ordering::AcqRel) < generation {
+            let _ = self.wake.try_send(());
+        }
+    }
+
+    /// Resolves once every palette requested so far has reached the disk, or
+    /// has nothing to write (App templates off).
+    pub async fn settled(&self) {
+        loop {
+            let want = self.requested.load(Ordering::Acquire);
+            if self.finished.load(Ordering::Acquire) >= want {
+                return;
+            }
+            let _ = self.woken.recv().await;
+        }
+    }
+}
+
+#[derive(Default)]
+struct PaletteExportsGlobal(Arc<PaletteExports>);
+impl Global for PaletteExportsGlobal {}
+
+/// The shared export gate; the desktop theme writer waits on it before it
+/// announces a color-scheme change to running apps.
+pub fn palette_exports(cx: &mut App) -> Arc<PaletteExports> {
+    if cx.try_global::<PaletteExportsGlobal>().is_none() {
+        cx.set_global(PaletteExportsGlobal::default());
+    }
+    cx.global::<PaletteExportsGlobal>().0.clone()
+}
 
 /// A status as the worker left it, the language it was shown in, and what
 /// was shown: Studio redraws the App templates page often, and a held
@@ -265,6 +321,7 @@ pub fn export_app_themes(
 pub fn init_app_theme_sync(cx: &mut App) {
     let mut last: Option<Inputs> = None;
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
+    let gate = palette_exports(cx);
     let mut seen = Plugin::of(&super::config(cx).read(cx).get().plugins, cx);
     let mut startup = true;
     let mut hooks_then: Option<bool> = None;
@@ -290,6 +347,8 @@ pub fn init_app_theme_sync(cx: &mut App) {
             // the undos of templates switched off are still owed.
             last = None;
             *pending.borrow_mut() = None;
+            // Nothing will be written for the cancelled palette: release writers.
+            gate.finish(gate.request());
             let hooks = cfg.integrations.app_themes.run_hooks;
             if owes_undos(startup, hooks_then.replace(hooks), hooks) {
                 reconcile_app_themes(cx);
@@ -310,6 +369,8 @@ pub fn init_app_theme_sync(cx: &mut App) {
             return;
         }
         last = Some(inputs(engine.target().clone(), cx));
+        let generation = gate.request();
+        let gate = gate.clone();
         *pending.borrow_mut() = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(SETTLE).await;
             let task = cx.update(|cx| {
@@ -321,9 +382,11 @@ pub fn init_app_theme_sync(cx: &mut App) {
                 })
             });
             let Some(task) = task else {
+                gate.finish(generation);
                 return;
             };
             let files = task.await;
+            gate.finish(generation);
             cx.update(|cx| crate::powerctl::hooks::templates_rendered(&files, cx));
         }));
     }));
@@ -384,5 +447,36 @@ mod tests {
         let off = Plugin { on: false, offs: 1 };
         assert!(!off.switched_off(off));
         assert!(!off.switched_off(Plugin { on: true, offs: 1 }));
+    }
+
+    /// A desktop writer waits for the palette export of the mode it is about
+    /// to announce, and is released when that export finishes (or a newer
+    /// one already has).
+    #[test]
+    fn a_writer_waits_until_the_requested_palette_is_written() {
+        use super::PaletteExports;
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+
+        let gate = PaletteExports::default();
+        let mut context = Context::from_waker(Waker::noop());
+
+        let first = gate.request();
+        let mut settled = Box::pin(gate.settled());
+        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
+        gate.finish(first);
+        assert_eq!(settled.as_mut().poll(&mut context), Poll::Ready(()));
+
+        // A newer palette needs its own export; a newer generation also
+        // covers one that was skipped.
+        let older = gate.request();
+        let newer = gate.request();
+        let mut settled = Box::pin(gate.settled());
+        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
+        gate.finish(older);
+        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
+        gate.finish(newer);
+        assert_eq!(settled.as_mut().poll(&mut context), Poll::Ready(()));
+        assert_eq!(Box::pin(gate.settled()).as_mut().poll(&mut context), Poll::Ready(()), "stays settled");
     }
 }

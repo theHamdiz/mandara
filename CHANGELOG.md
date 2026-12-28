@@ -88,6 +88,10 @@ must.
 
 ### Fixed
 
+- **Light/dark switches reach GTK 4 apps with the right palette.** Mandara
+  told the desktop about the new color-scheme before the app templates for it
+  were written, so apps like Transmission repainted with the previous palette
+  and kept it until restarted. The announcement now waits for the templates.
 - **Icons that are already rounded tiles keep their size in the dock.** The
   dock shaped them a second time, so they came out smaller and lower than the
   folders beside them, with faint marks above them on a light dock. A white

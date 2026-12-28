@@ -675,6 +675,7 @@ pub fn init(cx: &mut App) {
     let (done, finished) = async_channel::bounded::<(u64, bool, bool, Instant)>(1);
     let slot = wanted.clone();
     let taken = claimed.clone();
+    let exports = crate::state::palette_exports(cx);
     cx.background_executor().spawn(async move {
         let env = system_theme::Env::current();
         while woken.recv().await.is_ok() {
@@ -682,6 +683,10 @@ pub fn init(cx: &mut App) {
             let Some(Request { generation, gtk_only, dark }) = Request::decode(encoded) else { continue };
             // Before writing, so the UI sees it with the first echo.
             *taken.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (encoded, Instant::now());
+            // GTK 4 apps repaint when the color-scheme changes: the app templates
+            // for this palette must already be on disk, or they repaint with the
+            // old palette and never reload the user stylesheet on their own.
+            exports.settled().await;
             let report = system_theme::apply(dark, !gtk_only, &env, &system_theme::GsettingsCommand);
             if !report.changed.is_empty() {
                 tracing::info!("desktop theme: {} ({})", if dark { "dark" } else { "light" }, report.changed.join(", "));
