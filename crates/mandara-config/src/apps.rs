@@ -138,14 +138,19 @@ impl AppsConfig {
     }
 }
 
+/// Whether `command` has a program to start: not empty, nor an empty word in quotes.
+fn names_a_program(command: &str) -> bool {
+    command_words(command).first().is_some_and(|program| !program.is_empty())
+}
+
 /// The command in `$TERMINAL`, if it holds one.
 fn named_terminal() -> Option<String> {
-    std::env::var("TERMINAL").ok().map(|terminal| terminal.trim().to_string()).filter(|terminal| !terminal.is_empty())
+    std::env::var("TERMINAL").ok().map(|terminal| terminal.trim().to_string()).filter(|terminal| names_a_program(terminal))
 }
 
 /// Starts con from its desktop entry, if there is one.
 fn con_command() -> Option<String> {
-    find_desktop(CON_ENTRY).map(|entry| exec_program(&entry.exec))
+    find_desktop(CON_ENTRY).map(|entry| exec_program(&entry.exec)).filter(|command| names_a_program(command))
 }
 
 /// A desktop id (`foo.desktop` or `foo`) → the program of its `Exec`; any
@@ -175,7 +180,7 @@ pub fn exec_program(exec: &str) -> String {
 
 /// `word` as [`command_words`] reads it back, in quotes only if it needs them.
 fn quoted(word: &str) -> String {
-    if !word.contains(|c: char| c == '"' || c.is_whitespace()) {
+    if !word.is_empty() && !word.contains(|c: char| c == '"' || c.is_whitespace()) {
         return word.to_string();
     }
     let mut out = String::from("\"");
@@ -197,7 +202,7 @@ fn is_field_code(word: &str) -> bool {
 /// [`command_words`] does, then field codes (`%f`, `%U`, …) are dropped and
 /// `%%` becomes `%`.
 pub fn exec_words(exec: &str) -> Vec<String> {
-    command_words(exec).into_iter().filter(|a| !is_field_code(a)).map(|a| a.replace("%%", "%")).filter(|a| !a.is_empty()).collect()
+    command_words(exec).into_iter().filter(|a| !is_field_code(a)).map(|a| a.replace("%%", "%")).collect()
 }
 
 /// Splits a command into argv: double quotes group, and inside them `\"`,
@@ -244,7 +249,7 @@ pub fn command_words(exec: &str) -> Vec<String> {
 
 /// `terminal` with the flag that makes it run the command after it, when it
 /// comes with options of its own and doesn't end in that flag already.
-pub(crate) fn running_a_command(terminal: String) -> String {
+pub fn running_a_command(terminal: String) -> String {
     let words = command_words(&terminal);
     let ends = words.last().is_some_and(|last| matches!(last.as_str(), "-e" | "--"));
     if words.len() < 2 || ends {
@@ -997,6 +1002,8 @@ mod tests {
         // Spaces inside quotes are the path's own, however many.
         assert_eq!(command_words(&exec_program(r#""/a  b/con" --terminal-only %U"#)), ["/a  b/con", "--terminal-only"]);
         assert_eq!(command_words(&exec_program(r#""/a \"b\" \$c/con""#)), [r#"/a "b" $c/con"#]);
+        // An argument that is empty on purpose stays one.
+        assert_eq!(command_words(&exec_program(r#"kitty --title "" %U"#)), ["kitty", "--title", ""]);
     }
 
     #[test]

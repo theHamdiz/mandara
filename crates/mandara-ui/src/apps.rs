@@ -472,12 +472,19 @@ pub fn terminal_prefix(configured: &str) -> Vec<String> {
         return if words.len() == 1 { with_run_flag(&words[0]) } else { words };
     }
     if let Ok(term) = std::env::var("TERMINAL")
-        && !term.trim().is_empty()
+        && command_words(&term).first().is_some_and(|program| !program.is_empty())
     {
-        return with_run_flag(term.trim());
+        return named_prefix(&term);
     }
     let (program, flag) = TERMINALS.iter().find(|(p, _)| on_path(p)).copied().unwrap_or(TERMINALS[0]);
     std::iter::once(program.to_string()).chain(flag.split_whitespace().map(str::to_string)).collect()
+}
+
+/// [`terminal_prefix`] for a `$TERMINAL`, which may hold options
+/// (`kitty --single-instance`) but no flag that runs a command.
+fn named_prefix(terminal: &str) -> Vec<String> {
+    let words = command_words(&mandara_config::apps::running_a_command(terminal.trim().to_string()));
+    if words.len() == 1 { with_run_flag(&words[0]) } else { words }
 }
 
 /// `program` plus the flag that makes it run a command, from
@@ -810,6 +817,12 @@ mod tests {
         assert_eq!(terminal_prefix("ghostty"), ["ghostty", "-e"]);
         assert_eq!(terminal_prefix("myterm"), ["myterm", "-e"], "unknown: -e");
         assert_eq!(terminal_prefix("kitty --single-instance -e"), ["kitty", "--single-instance", "-e"], "a full command is used as written");
+        // `$TERMINAL` may hold options too.
+        assert_eq!(named_prefix("foot --app-id 'x'"), ["foot", "--app-id", "'x'", "-e"]);
+        assert_eq!(named_prefix(r#""/a b/kitty" --single-instance"#), ["/a b/kitty", "--single-instance", "-e"]);
+        assert_eq!(named_prefix("wezterm --config-file /a.lua"), ["wezterm", "--config-file", "/a.lua", "start", "--"]);
+        assert_eq!(named_prefix("gnome-terminal"), ["gnome-terminal", "--"]);
+        assert_eq!(named_prefix("xterm -e"), ["xterm", "-e"]);
         let opts = mandara_config::workflow::LaunchOptions { terminal: "wezterm".into(), ..Default::default() };
         assert_eq!(launch_argv("htop", true, &opts), ["wezterm", "start", "--", "htop"]);
     }

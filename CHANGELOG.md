@@ -29,8 +29,10 @@ terminals.
 ### Fixed
 
 - **Terminals with options start apps again.** An app that needs a terminal now
-  also opens when your terminal's own entry starts it with options, or with a
-  name that has spaces in it.
+  also opens when your terminal's own entry or `$TERMINAL` starts it with
+  options, or with a name that has spaces in it.
+- **No lost clicks on Aqueous.** Switching workspaces now also works at the
+  very moment Aqueous closes an idle connection.
 - **No more "window not found" in the log** when a panel closes. It was
   harmless: the panel had already gone.
 - **Install and Update always fetch the newest version** of skwir, Playhead and
