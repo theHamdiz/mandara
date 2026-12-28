@@ -31,6 +31,8 @@ terminals.
 - **Terminals with options start apps again.** An app that needs a terminal now
   also opens when your terminal's own entry starts it with options, or with a
   name that has spaces in it.
+- **No more "window not found" in the log** when a panel closes. It was
+  harmless: the panel had already gone.
 - **Install and Update always fetch the newest version** of skwir, Playhead and
   con, even when one came out after the last check.
 
