@@ -307,6 +307,17 @@ debug-assertions = false
 opt-level = 3
 codegen-units = 1
 
+# `cargo quick`: release without any LTO, many codegen units and incremental,
+# for short rebuilds while iterating. Not a distribution build.
+[profile.quick]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+
+[profile.quick.package."*"]
+codegen-units = 16
+
 # `cargo native` (see .cargo/config.toml): release + tuned for this CPU
 # (AVX2/AVX-512, etc.). Not portable to older machines.
 [profile.release-native]

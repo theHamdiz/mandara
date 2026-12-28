@@ -749,6 +749,14 @@ pub fn theme_transition(cfg: &ShellConfig) -> Duration {
     if cfg.motion.reduced(mandara_core::spring::system_reduced_motion()) { Duration::ZERO } else { Duration::from_millis(cfg.theme.transition_ms) }
 }
 
+/// The process-wide drawing switches of `[theme.adjustments]`: flat style (the
+/// default) also fills gradients with one colour.
+pub fn apply_surface_style(cfg: &mandara_config::ShellConfig) {
+    let adjustments = &cfg.theme.adjustments;
+    mandara_core::material::set_liquid_glass(adjustments.liquid_glass);
+    mandara_core::material::set_flat_colors(adjustments.flat_colors || !adjustments.liquid_glass);
+}
+
 /// Pushes the config's theme section into the theme engine, crossfading in
 /// OKLCH. Wallpaper sources are decoded on the background executor.
 pub fn sync_theme_from_config(cx: &mut App) {
@@ -758,7 +766,7 @@ pub fn sync_theme_from_config(cx: &mut App) {
     let dark = cfg.theme.mode.is_dark();
 
     theme.update(cx, |engine, cx| {
-        mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
+        apply_surface_style(&cfg);
         engine.set_duration(theme_transition(&cfg));
         if *engine.adjustments() != cfg.theme.adjustments {
             // Live slider edits track the pointer without tween lag.
@@ -821,7 +829,7 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
     cx.set_global(GlobalConfig(config.clone()));
     let shell = cx.new(|_| ShellState::default());
     cx.set_global(GlobalShell(shell.clone()));
-    mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
+    apply_surface_style(&cfg);
     let theme = mandara_core::init_theme(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.theme.adjustments, cx);
     theme.update(cx, |engine, _| engine.set_duration(theme_transition(&cfg)));
     (config, shell)

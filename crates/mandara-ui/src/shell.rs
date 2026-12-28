@@ -2657,7 +2657,8 @@ impl Render for ShellView {
         // over your frosted wallpaper; until that is decoded (or without a
         // wallpaper Mandara can read) it stays solid, never see-through to
         // the desktop's widgets.
-        let menu_frost = if self.panel_slot == Some(MENU_SLOT) && cfg.panels.menu_translucent {
+        let glass = cfg.theme.adjustments.liquid_glass;
+        let menu_frost = if glass && self.panel_slot == Some(MENU_SLOT) && cfg.panels.menu_translucent {
             self.menu_frost(&cfg, window, cx)
         } else {
             None
@@ -2672,15 +2673,14 @@ impl Render for ShellView {
         let menu_behind = menu_frost.as_ref().and_then(|_| frost_behind(&self.frost));
         // Separate glass side bars show the same frosted wallpaper.
         let side_frost =
-            if cfg.side_bars.glass && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
+            if glass && cfg.side_bars.glass && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
                 self.menu_frost(&cfg, window, cx)
             } else {
                 None
             };
         let side_behind = side_frost.as_ref().and_then(|_| frost_behind(&self.frost));
         // No glass left to show it on.
-        if !cfg.panels.menu_translucent
-            && !cfg.side_bars.glass
+        if (!glass || (!cfg.panels.menu_translucent && !cfg.side_bars.glass))
             && let Some(old) = self.frost.take()
         {
             crate::image_cache::evict_path(&old.path, window, cx);
@@ -2756,7 +2756,7 @@ impl Render for ShellView {
         };
         // Drop-down panels / side panels carry their own opacity.
         let menu_glass = menu_frost.is_some();
-        mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
+        crate::state::apply_surface_style(&cfg);
         let panel_alpha = ranges::OPACITY.clamp(
             if menu_glass {
                 cfg.panels.menu_opacity.min(cfg.panels.opacity)

@@ -278,7 +278,10 @@ by tests.
 
 Mandara is design-first: it should never look like an unstyled toolkit.
 
-- **Chromatic glass.** Islands, pills and cards are glass surfaces with a
+- **Flat by default.** Surfaces are solid, with large rounded corners and
+  generous spacing. Liquid glass is opt-in
+  (`theme.adjustments.liquid_glass`): with it on, islands, pills and cards
+  are glass surfaces with a
   1 px directional specular rim (bright top-left fading into a soft
   bottom-right shadow) and smooth, generous radii. Draw visible edges with
   SDF quads (GPUI rounded rects and shadows), not tessellated paths. The

@@ -9615,6 +9615,7 @@ Translation
 Translations of your labels
 Translator
 Translucency
+Translucent surfaces with blur and bright edges instead of the flat style
 Trash
 Trash information is missing or invalid. Inspect the item before cleaning it.
 Trash item
@@ -9678,6 +9679,7 @@ Turn on Feeds
 Turn on Files first
 Turn on Files from skwird first
 Turn on Item capsules first
+Turn on Liquid glass in Themes first.
 Turn on Magnification first
 Turn on Only at certain times first
 Turn on Profiles & backups to undo edits and switch between saved setups.

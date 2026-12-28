@@ -120,6 +120,9 @@ pub struct PaletteAdjustments {
     pub high_contrast: bool,
     /// Render flat solid colors everywhere instead of accent/surface gradients.
     pub flat_colors: bool,
+    /// Glass surfaces with specular rims. Off (the default): flat, opaque
+    /// surfaces.
+    pub liquid_glass: bool,
 }
 
 impl Default for PaletteAdjustments {
@@ -132,13 +135,15 @@ impl Default for PaletteAdjustments {
             rim_intensity: 1.0,
             high_contrast: false,
             flat_colors: false,
+            liquid_glass: false,
         }
     }
 }
 
 impl PaletteAdjustments {
     pub fn is_identity(&self) -> bool {
-        *self == Self::default()
+        // Flat style changes the palette, so only glass can leave it as is.
+        *self == Self { liquid_glass: true, ..Self::default() }
     }
 }
 
@@ -262,6 +267,11 @@ impl MandaraPalette {
             .with_alpha((self.specular_rim_shadow.alpha() * adj.rim_intensity).clamp(0.0, 1.0));
         if adj.high_contrast {
             out.apply_high_contrast();
+        }
+        if !adj.liquid_glass {
+            out.surface_glass_tint = out.surface_glass_tint.with_alpha(1.0);
+            out.specular_rim_light = out.specular_rim_light.with_alpha(0.0);
+            out.specular_rim_shadow = out.specular_rim_shadow.with_alpha(0.0);
         }
         out
     }

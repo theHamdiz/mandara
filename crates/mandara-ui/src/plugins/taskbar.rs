@@ -632,16 +632,16 @@ pub fn register(r: &mut PluginRegistry) {
                     // A tray of the dock's glass (classic or liquid) under the buttons.
                     let d = &cfg.dock;
                     let material = crate::components::materials::Material {
-                        kind: if s.material == TaskbarMaterial::Liquid {
+                        kind: if s.material == TaskbarMaterial::Liquid && mandara_core::material::liquid_glass() {
                             mandara_config::dock::DockMaterial::Liquid
                         } else {
                             mandara_config::dock::DockMaterial::Classic
                         },
-                        opacity: d.opacity.clamp(0.0, 1.0),
+                        opacity: if mandara_core::material::liquid_glass() { d.opacity.clamp(0.0, 1.0) } else { 1.0 },
                         tint: d.tint,
                         gloss: d.gloss,
                         refraction: d.refraction,
-                        rim: true,
+                        rim: mandara_core::material::liquid_glass(),
                         // The bar casts its own shadow.
                         shadow: false,
                         grain: s.grain(),

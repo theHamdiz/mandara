@@ -13,6 +13,18 @@ use gpui::{
 use mandara_theme::{Color, MandaraPalette};
 
 static FLAT_COLORS: AtomicBool = AtomicBool::new(false);
+/// On until a surface process applies its config: the greeter has its own
+/// glass and rim settings and never does.
+static LIQUID_GLASS: AtomicBool = AtomicBool::new(true);
+
+/// `theme.adjustments.liquid_glass`: off draws no specular rims.
+pub fn set_liquid_glass(on: bool) {
+    LIQUID_GLASS.store(on, Ordering::Relaxed);
+}
+
+pub fn liquid_glass() -> bool {
+    LIQUID_GLASS.load(Ordering::Relaxed)
+}
 
 /// Whether [`oklab_gradient`] fills with one solid colour (`from`). Fades
 /// stay ([`is_fade`]).
@@ -79,7 +91,7 @@ pub fn glass_rim(light: Color, shadow: Color) -> Vec<BoxShadow> {
 
 /// [`glass_rim`] with a rim `width` px thick (0 draws none).
 pub fn glass_rim_width(light: Color, shadow: Color, width: f32) -> Vec<BoxShadow> {
-    if width <= 0.0 {
+    if width <= 0.0 || !liquid_glass() {
         return Vec::new();
     }
     vec![

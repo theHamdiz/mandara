@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara looks flat and solid now, and liquid glass is yours to switch on.
+
+### Improved
+
+- Mandara now looks flat: solid surfaces with no glass edges or blur. Liquid glass is still there, in Studio → Themes, off until you turn it on.
+- `cargo quick` builds an optimized shell without link-time optimization, for much shorter rebuilds.
+
 ## 0.68.0 — 2026-12-28
 
 Type Korean, Chinese, Japanese and more with your input method, install through

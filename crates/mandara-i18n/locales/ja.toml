@@ -12662,3 +12662,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · すでに最新です"
+"Translucent surfaces with blur and bright edges instead of the flat style" = "フラットな見た目の代わりに、ぼかしと明るい縁のある半透明の面にします"
+"Turn on Liquid glass in Themes first." = "先にテーマでリキッドガラスをオンにしてください。"

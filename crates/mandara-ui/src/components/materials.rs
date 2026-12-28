@@ -81,7 +81,7 @@ pub struct Material {
 impl Material {
     /// The dock's material (`cfg` already sanitized).
     pub fn dock(cfg: &DockConfig) -> Self {
-        Self {
+        let set = Self {
             kind: cfg.material,
             opacity: cfg.opacity,
             tint: cfg.tint,
@@ -90,6 +90,12 @@ impl Material {
             rim: cfg.rim,
             shadow: cfg.shadow,
             grain: cfg.grain,
+        };
+        if mandara_core::material::liquid_glass() {
+            set
+        } else {
+            // Flat style: an opaque body with no edges or inner light.
+            Self { kind: DockMaterial::Classic, opacity: 1.0, rim: false, ..set }
         }
     }
 

@@ -137,6 +137,9 @@ pub fn glass_fill(bg: Color, lift: f32) -> gpui::Background {
 /// soft gloss falling from it, and a soft shade along the inner bottom, on
 /// a `dark` theme or a light one.
 pub fn glass_rim(dark: bool) -> Vec<BoxShadow> {
+    if !mandara_core::material::liquid_glass() {
+        return Vec::new();
+    }
     let pick = |(d, l): (f32, f32)| if dark { d } else { l };
     let white = Color::oklch(1.0, 0.0, 0.0);
     let black = Color::oklch(0.0, 0.0, 0.0);

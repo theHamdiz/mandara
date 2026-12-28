@@ -12656,3 +12656,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 已是最新"
+"Translucent surfaces with blur and bright edges instead of the flat style" = "使用带模糊和亮边的半透明表面，代替扁平风格"
+"Turn on Liquid glass in Themes first." = "请先在主题中开启液态玻璃。"

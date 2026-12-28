@@ -1109,6 +1109,25 @@ pub fn drop_in_locked(
     compositor_locked("/compositor/window_rules", cfg, running)
 }
 
+/// Settings that change nothing in the flat style (`liquid_glass` off).
+const GLASS_ONLY: &[&str] = &[
+    "/theme/adjustments/rim_intensity",
+    "/bar/rim_width",
+    "/bar/rim_intensity",
+    "/side_bars/glass",
+    "/side_bars/rim",
+    "/side_bars/rim_intensity",
+    "/panels/menu_translucent",
+    "/panels/surface_blur",
+    "/panels/blur_intensity",
+    "/panels/menu_opacity",
+    "/dock/material",
+    "/dock/gloss",
+    "/dock/refraction",
+    "/dock/rim",
+    "/dock/opacity",
+];
+
 /// Why `setting` can't be changed under `cfg` right now (`tk` text shown in
 /// place of its control), e.g. the launcher's hover edge while the dock
 /// owns the bottom edge (`ShellConfig::launcher_hover_enabled`).
@@ -1136,6 +1155,9 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     }
     if let Some(reason) = bar_display_settings::locked(setting.path, cfg) {
         return Some(reason);
+    }
+    if !cfg.theme.adjustments.liquid_glass && GLASS_ONLY.contains(&setting.path) {
+        return Some(tk("Turn on Liquid glass in Themes first."));
     }
     if let Some(reason) = grain_settings::locked(setting.path, cfg) {
         return Some(reason);
@@ -1547,6 +1569,14 @@ fn build() -> Vec<Setting> {
             "/theme/sync_system",
             tk("Match the desktop"),
             tk("Apps and the desktop switch light or dark with the shell, and the other way round"),
+            Toggle,
+        ),
+        s(
+            Themes,
+            tk("Colors"),
+            "/theme/adjustments/liquid_glass",
+            tk("Liquid glass"),
+            tk("Translucent surfaces with blur and bright edges instead of the flat style"),
             Toggle,
         ),
         s(
