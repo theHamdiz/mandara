@@ -6,20 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Add con, a fast terminal that wears your colors, and keep your own Looks in
-order, with every change saved in place.
-
-### New
-
-- **A terminal you can add: con.** Mandara can now install
-  [con](https://github.com/nowledge-co/con-terminal), a fast terminal built with
-  the same toolkit as Mandara, and keep it up to date. You find it in Studio →
-  Applications → Mandara apps, with one button to make it your terminal.
-  Nothing changes unless you add it. For 64-bit Intel, AMD and Arm PCs; thanks
-  to con's makers for working on this with us.
-- **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
-  choose *mandara* once in con's settings, and its open windows follow every
-  theme change.
+Keep your own Looks in order, with every change saved in place, and see
+Mandara Login where it belongs on NixOS.
 
 ### Improved
 
@@ -34,7 +22,32 @@ order, with every change saved in place.
 - **Yours, apart from the rest.** Studio → Themes shows your own Looks and
   themes in a group of their own, before the ones that come with Mandara. Fold
   the group away, or hide single ones with the eye button and bring them back
-  with *Show hidden*.
+  with *Show hidden*. Hidden themes leave the launcher and the main menu at
+  once.
+
+### Fixed
+
+- **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as
+  active when the NixOS module set it up. Your system's own configuration
+  chooses the login screen there, so Studio says so in place of buttons that
+  can't work. Thanks to @pirate-boop for the report.
+
+## 0.71.0 — 2026-12-28
+
+Add con, a fast terminal that wears your colors, and open terminal apps in more
+terminals.
+
+### New
+
+- **A terminal you can add: con.** Mandara can now install
+  [con](https://github.com/nowledge-co/con-terminal), a fast terminal built with
+  the same toolkit as Mandara, and keep it up to date. You find it in Studio →
+  Applications → Mandara apps, with one button to make it your terminal.
+  Nothing changes unless you add it. For 64-bit Intel, AMD and Arm PCs; thanks
+  to con's makers for working on this with us.
+- **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
+  choose *mandara* once in con's settings, and its open windows follow every
+  theme change.
 
 ### Fixed
 
