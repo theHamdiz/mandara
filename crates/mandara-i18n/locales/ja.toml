@@ -12672,3 +12672,4 @@
 "con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con（nowledge-co/con-terminal）は、アプリケーション → Mandara アプリ で追加できるターミナルです。追加後は、Mandara がほかの確認と一緒に自分のコピーを更新します。オフ:Mandara は確認と更新をやめ、インストール済みのコピーは削除するまで残します"
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} はインストールされませんでした。後で Studio → アプリケーション、または `{command}` でインストールしてください。"
 "{app}, a terminal you can add" = "{app}、追加できるターミナル"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara（con の設定の Appearance で一度だけ選びます）"

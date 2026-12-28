@@ -12329,3 +12329,4 @@
 "con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) ni terminali unayoweza kuongeza katika Programu → Programu za Mandara. Kisha Mandara husasisha nakala yake pamoja na ukaguzi wake mwingine. Imezimwa: Mandara huacha kuikagua na kuisasisha, na huhifadhi nakala iliyosakinishwa hadi uiondoe"
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} haikusakinishwa. Isakinishe baadaye kutoka Studio → Programu, au kwa `{command}`."
 "{app}, a terminal you can add" = "{app}, terminali unayoweza kuongeza"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (ichague mara moja katika mipangilio ya con, chini ya Appearance)"

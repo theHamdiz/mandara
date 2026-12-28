@@ -1027,6 +1027,7 @@ mod tests {
             cava: false, tmux: false, zellij: false, spicetify: false,
             version: mandara_config::upgrade::INTEGRATIONS_VERSION,
             ghostty: false,
+            con: false,
             gtk4: false,
             qt6: false,
             zed: false,
@@ -1048,9 +1049,11 @@ mod tests {
         };
         let (t, a) = app_theme_targets(&all_off);
         assert_eq!(a, mandara_theme::templates::AppTargets::default());
-        assert!(!(t.ghostty || t.gtk || t.qt6 || t.zed || t.fuzzel || t.btop || t.kvantum || t.kvantum_apply));
+        assert!(!(t.ghostty || t.con || t.gtk || t.qt6 || t.zed || t.fuzzel || t.btop || t.kvantum || t.kvantum_apply));
         let gtk = app_theme_targets(&mandara_config::IntegrationsConfig { gtk4: true, ..all_off.clone() }).0;
         assert!(gtk.gtk && !gtk.qt6);
+        let con = app_theme_targets(&mandara_config::IntegrationsConfig { con: true, ..all_off.clone() }).0;
+        assert!(con.con && !con.ghostty);
         let kde = app_theme_targets(&mandara_config::IntegrationsConfig { kde: true, ..all_off }).1;
         assert!(kde.kde && !kde.kitty);
     }

@@ -16,6 +16,9 @@ Mandara needs far less memory when idle, and Playhead and con show their own ico
   Applications → Mandara apps, with one button to make it your terminal.
   Nothing changes unless you add it. For 64-bit Intel and AMD PCs; thanks to
   con's makers for working on this with us.
+- **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
+  choose *mandara* once in con's settings, and its open windows follow every
+  theme change.
 
 ### Improved
 

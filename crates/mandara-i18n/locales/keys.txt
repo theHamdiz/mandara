@@ -11852,6 +11852,7 @@ your default
 {zone} · default
 ~/.cache/mandara/themes/alacritty.toml (add it to general.import)
 ~/.cache/mandara/themes/foot.ini (include= it from foot.ini)
+~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)
 ~/.config/kitty/themes/mandara.conf (pick it with kitten themes or include it)
 ~/.icons/default/index.theme is yours, so X11 apps keep its cursor; change it there for {theme}.
 ~/.local/share/mandara/notes

@@ -127,7 +127,7 @@ restart the shell before you change settings.
 
 `ghostty`, `gtk4` (GTK 3 / 4 and libadwaita), `qt6` (qt5ct / qt6ct),
 `kvantum`, `kvantum_apply`, `zed`, `fuzzel`, `btop`, `kitty`, `foot`,
-`alacritty`, `wezterm`, `helix`, `neovim`, `firefox`, `vesktop`, `kde` and
+`alacritty`, `wezterm`, `con`, `helix`, `neovim`, `firefox`, `vesktop`, `kde` and
 `compositor_borders`, all `false` by default. While an app is off Mandara
 writes nothing for it outside `~/.config/mandara` and `~/.cache/mandara`.
 Switched on, Mandara writes its own theme file (backing up to

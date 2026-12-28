@@ -316,6 +316,9 @@ Linux with glibc, on a home-folder install:
   open it, and in *CaskaydiaCove Nerd Font Mono*, Mandara's own monospace font,
   if it's installed. A font you chose in con wins, and Mandara never writes con's
   settings.
+- **Your colors:** switch con on in Studio → Templates → Mandara apps, then
+  choose *mandara* once in con's settings, under Appearance. Open windows follow
+  your theme from con 0.1.0-beta.249; older versions after a restart.
 - **Updates:** with Mandara's other checks, from Studio → About or
   `mandara update con apply`. `mandara msg apps con off` (`[apps] con = false`)
   stops them. This copy never updates itself.

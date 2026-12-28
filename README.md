@@ -123,7 +123,7 @@ and tick off tasks where they sit.
    [motion presets](docs/motion.md).
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
-   kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
+   kitty, foot, Alacritty, con, btop, Cava, tmux, Zellij, Spicetify, Helium,
    Celluloid and Rufin, and with apps such as
    [skwir](https://github.com/skwir-org/skwir) that read
    [desktop colors](docs/app-themes.md#desktop-colors-for-every-app). Light

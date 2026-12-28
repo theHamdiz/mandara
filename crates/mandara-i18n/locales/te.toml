@@ -12330,3 +12330,4 @@
 "con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) అనేది అప్లికేషన్‌లు → మాండారా యాప్‍లులో మీరు జోడించగల టెర్మినల్. తర్వాత Mandara తన ఇతర తనిఖీలతో పాటు తన కాపీని అప్‌డేట్ చేస్తుంది. ఆఫ్: Mandara తనిఖీ, అప్‌డేట్ ఆపేస్తుంది, ఇన్‌స్టాల్ చేసిన కాపీని మీరు తీసేసే వరకు ఉంచుతుంది"
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} ఇన్‌స్టాల్ కాలేదు. తర్వాత Studio → అప్లికేషన్‌లు నుండి లేదా `{command}`తో ఇన్‌స్టాల్ చేయండి."
 "{app}, a terminal you can add" = "{app}, మీరు జోడించగల టెర్మినల్"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (con సెట్టింగ్‌లలో Appearance కింద ఒకసారి ఎంచుకోండి)"

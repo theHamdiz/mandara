@@ -12431,3 +12431,4 @@
 "con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) ایک ٹرمینل ہے جسے آپ ایپلیکیشنز ← منڈارا ایپس میں شامل کر سکتے ہیں۔ پھر Mandara اپنی دوسری جانچوں کے ساتھ اپنی کاپی اپ ڈیٹ کرتا ہے۔ بند: Mandara اس کی جانچ اور اپ ڈیٹ روک دیتا ہے، اور انسٹال شدہ کاپی آپ کے ہٹانے تک رکھتا ہے"
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} انسٹال نہیں ہوا۔ بعد میں Studio ← ایپلیکیشنز سے یا `{command}` سے انسٹال کریں۔"
 "{app}, a terminal you can add" = "{app}، ایک ٹرمینل جسے آپ شامل کر سکتے ہیں"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "‎~/.config/con/themes/mandara (con کی ترتیبات میں Appearance کے تحت ایک بار منتخب کریں)"
