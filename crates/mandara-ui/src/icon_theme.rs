@@ -14,6 +14,13 @@ pub struct ResolvedIcon {
     pub symbolic: bool,
 }
 
+impl ResolvedIcon {
+    /// Whether this is an icon Mandara carries, because nothing installed one.
+    pub(crate) fn carried(&self) -> bool {
+        crate::launcher_art::partner_asset(&self.path).is_some()
+    }
+}
+
 fn icon_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(home) = dirs::home_dir() {

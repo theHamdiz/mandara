@@ -467,14 +467,20 @@ fn file_icon(path: PathBuf, side: f32, tint: Color) -> AnyElement {
     }
 }
 
-fn named_icon(name: &str, theme_path: &str, side: f32, tint: Color, monochrome: bool) -> Option<AnyElement> {
+/// The icon theme's icon for `name`. An item that sends its own picture
+/// (`has_pixmap`) shows that rather than the one Mandara carries for its app.
+fn themed_icon(name: &str, monochrome: bool, has_pixmap: bool) -> Option<crate::icon_theme::ResolvedIcon> {
+    crate::icon_theme::resolve(name, None, monochrome).filter(|r| !(has_pixmap && r.carried()))
+}
+
+fn named_icon(name: &str, theme_path: &str, side: f32, tint: Color, monochrome: bool, has_pixmap: bool) -> Option<AnyElement> {
     if name.is_empty() {
         return None;
     }
     if let Some(path) = theme_path_icon(theme_path, name) {
         return Some(file_icon(path, side, tint));
     }
-    crate::icon_theme::resolve(name, None, monochrome).map(|r| {
+    themed_icon(name, monochrome, has_pixmap).map(|r| {
         if r.symbolic {
             gpui::svg().external_path(r.path.to_string_lossy().to_string()).size(px(side)).flex_none().text_color(tint.hsla()).into_any_element()
         } else {
@@ -492,7 +498,7 @@ fn pixmap_icon(p: &Pixmap, side: f32, tint: Option<Color>, cache: IconCache) -> 
 pub fn item_icon(item: &TrayItem, side: f32, tint: Color, monochrome: bool, palette: &MandaraPalette) -> AnyElement {
     let attention = item.status == ItemStatus::NeedsAttention && (!item.attention_icon_name.is_empty() || item.attention_icon.is_some());
     let (name, pixmap) = if attention { (&item.attention_icon_name, item.attention_icon.as_ref()) } else { (&item.icon_name, item.icon.as_ref()) };
-    if let Some(el) = named_icon(name, &item.icon_theme_path, side, tint, monochrome) {
+    if let Some(el) = named_icon(name, &item.icon_theme_path, side, tint, monochrome, pixmap.is_some()) {
         return el;
     }
     if let Some(p) = pixmap {
@@ -647,7 +653,7 @@ fn menu_row(node: &MenuNode, lead_slot: bool, monochrome: bool, palette: &Mandar
     } else if let Some(p) = &node.icon {
         Some(pixmap_icon(p, LEAD_PX, Some(palette.on_surface), IconCache::Menu))
     } else {
-        named_icon(&node.icon_name, "", LEAD_PX, palette.on_surface_variant, monochrome)
+        named_icon(&node.icon_name, "", LEAD_PX, palette.on_surface_variant, monochrome, false)
     };
     let (id, submenu) = (node.id, node.submenu);
     div()
@@ -1063,6 +1069,14 @@ mod tests {
         let color = Pixmap::from_rgba(2, 1, vec![255, 0, 0, 255, 0, 200, 40, 255]).unwrap();
         assert!(is_monochrome(&white));
         assert!(!is_monochrome(&color));
+    }
+
+    #[test]
+    fn an_items_own_picture_wins_over_a_carried_icon() {
+        for app in &crate::launcher_art::PARTNER_APPS {
+            assert!(themed_icon(app.id, false, false).is_some());
+            assert!(themed_icon(app.id, false, true).is_none_or(|icon| !icon.carried()));
+        }
     }
 
     #[test]

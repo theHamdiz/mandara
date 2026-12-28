@@ -319,11 +319,11 @@ impl StudioView {
         }
         let progress = running.map(|(step, done, total)| div().row().flex_col().gap(px(SPACE_4_PX)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(step)).child(progress_bar(done, total, p)));
         let notes: Vec<_> = card.message.iter().map(|(ok, text)| (text, !ok)).chain(check_error.map(|e| (e, true))).map(|(text, failed)| super::form::note(text, failed, p)).collect();
-        let app = match which {
-            Bundled::Skwir => &SKWIR,
-            Bundled::Playhead => &PLAYHEAD,
+        let picture = match which {
+            Bundled::Skwir => partner_icon(&SKWIR, super::apps_page::APP_ICON_PX),
+            // The icon theme's, if it has one.
+            Bundled::Playhead => super::apps_page::app_icon(PLAYHEAD.id, p),
         };
-        let picture = partner_icon(app, super::apps_page::APP_ICON_PX);
         Some(
             div()
                 .row()
