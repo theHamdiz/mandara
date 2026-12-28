@@ -6,9 +6,7 @@ About → What's new shows it too.
 
 ## Unreleased
 
-## 0.69.0 — 2026-12-28
-
-Mandara needs far less memory when idle, and Playhead and con show their own icons.
+Add con, a fast terminal that wears your colors, and open terminal apps in more terminals.
 
 ### New
 
@@ -22,6 +20,16 @@ Mandara needs far less memory when idle, and Playhead and con show their own ico
   choose *mandara* once in con's settings, and its open windows follow every
   theme change.
 
+### Fixed
+
+- **Terminals with options start apps again.** An app that needs a terminal now
+  also opens when your terminal's own entry starts it with options, or with a
+  name that has spaces in it.
+
+## 0.69.0 — 2026-12-28
+
+Mandara needs far less memory when idle, and Playhead and con show their own icons.
+
 ### Improved
 
 - **Much less memory when idle.** A few seconds after it starts, Mandara now
@@ -32,12 +40,6 @@ Mandara needs far less memory when idle, and Playhead and con show their own ico
   and in the dock, the launcher and the panels.
 - **So does the terminal con.** Install [con](https://github.com/nowledge-co/con-terminal)
   and its own icon shows across Mandara, even when it came without one.
-
-### Fixed
-
-- **Terminals with options start apps again.** An app that needs a terminal now
-  also opens when your terminal's own entry starts it with options, or with a
-  name that has spaces in it.
 
 ## 0.68.0 — 2026-12-28
 
