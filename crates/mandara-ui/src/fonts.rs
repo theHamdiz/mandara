@@ -164,6 +164,18 @@ pub fn language_chain(
     extra_fallbacks: &[String],
     installed: &[String],
 ) -> Vec<String> {
+    language_chain_parts(lang, arabic, extra_fallbacks, installed).0
+}
+
+/// Same as [`language_chain`], also returning how many leading entries belong
+/// to the Arabic fallback chain so renderers keep Arabic-chain membership
+/// separate from user `extra_fallbacks` and automatic script fallbacks.
+pub fn language_chain_parts(
+    lang: mandara_i18n::Lang,
+    arabic: &str,
+    extra_fallbacks: &[String],
+    installed: &[String],
+) -> (Vec<String>, usize) {
     let find = |name: &str| {
         let name = name.trim();
         (!name.is_empty())
@@ -171,6 +183,7 @@ pub fn language_chain(
             .flatten()
     };
     let mut chain = fallback_chain(arabic, installed);
+    let arabic_len = chain.len();
     for family in extra_fallbacks.iter().filter_map(|n| find(n)) {
         if !chain.contains(&family) {
             chain.push(family);
@@ -181,7 +194,7 @@ pub fn language_chain(
             chain.push(family);
         }
     }
-    chain
+    (chain, arabic_len)
 }
 
 /// Resolves user-configured `extra_fallbacks` to installed canonical family
@@ -206,12 +219,13 @@ pub fn resolved_fallbacks(extra_fallbacks: &[String], installed: &[String]) -> V
 /// Installs the fallback chain for the current interface language. Called
 /// when fonts are resolved and again when the language or fallback fonts change.
 pub fn sync_fallbacks(arabic: &str, extra_fallbacks: &[String], cx: &App) {
-    gpui_wgpu::set_default_font_fallbacks(language_chain(
+    let (chain, arabic_len) = language_chain_parts(
         mandara_i18n::language(),
         arabic,
         extra_fallbacks,
         &cx.text_system().all_font_names(),
-    ));
+    );
+    gpui_wgpu::set_default_font_fallbacks_with_arabic_len(chain, arabic_len);
 }
 
 /// Whether `text` has the Qur'an's pause signs (`ۖ` to `ۜ`): the fonts set
@@ -898,8 +912,8 @@ pub(crate) mod tests {
             return;
         }
         let extra = vec!["Pretendard".to_string()];
-        let chain = language_chain(Lang::Ko, "Alexandria", &extra, &installed);
-        gpui_wgpu::set_default_font_fallbacks(chain);
+        let (chain, arabic_len) = language_chain_parts(Lang::Ko, "Alexandria", &extra, &installed);
+        gpui_wgpu::set_default_font_fallbacks_with_arabic_len(chain, arabic_len);
         let id = system.font_id(&gpui::font(primary.to_string())).expect("primary font");
         let text = "Mandara 설정";
         let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
@@ -916,6 +930,212 @@ pub(crate) mod tests {
             }
         }
         assert!(saw_primary && saw_pretendard, "expected Latin in {primary} and Hangul in Pretendard");
+    }
+
+    /// Builds a minimal valid TrueType font covering `ranges` (sorted,
+    /// non-overlapping BMP inclusive ranges) so font-selection tests run
+    /// deterministically without depending on host system fonts.
+    pub(crate) fn test_ttf(family: &str, ranges: &[(u16, u16)]) -> Vec<u8> {
+        let mut tables: Vec<([u8; 4], Vec<u8>)> = Vec::new();
+
+        let mut os2 = vec![0u8; 78];
+        os2[0..2].copy_from_slice(&1u16.to_be_bytes());
+        os2[4..6].copy_from_slice(&400u16.to_be_bytes());
+        os2[6..8].copy_from_slice(&5u16.to_be_bytes());
+        os2[64..66].copy_from_slice(&0x0020u16.to_be_bytes());
+        os2[66..68].copy_from_slice(&0xFFFFu16.to_be_bytes());
+        tables.push((*b"OS/2", os2));
+
+        let seg_count = ranges.len() + 1;
+        let seg_bytes = seg_count * 2;
+        let search_range = (1usize << (seg_count.ilog2() as usize)) * 2;
+        let entry_selector = seg_count.ilog2() as u16;
+        let range_shift = ((seg_count * 2) - search_range) as u16;
+
+        let mut fmt4 = Vec::new();
+        fmt4.extend_from_slice(&4u16.to_be_bytes());
+        fmt4.extend_from_slice(&((16 + seg_bytes * 4) as u16).to_be_bytes());
+        fmt4.extend_from_slice(&0u16.to_be_bytes());
+        fmt4.extend_from_slice(&((seg_count * 2) as u16).to_be_bytes());
+        fmt4.extend_from_slice(&(search_range as u16).to_be_bytes());
+        fmt4.extend_from_slice(&entry_selector.to_be_bytes());
+        fmt4.extend_from_slice(&range_shift.to_be_bytes());
+        for &(_, end) in ranges {
+            fmt4.extend_from_slice(&end.to_be_bytes());
+        }
+        fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        fmt4.extend_from_slice(&0u16.to_be_bytes());
+        for &(start, _) in ranges {
+            fmt4.extend_from_slice(&start.to_be_bytes());
+        }
+        fmt4.extend_from_slice(&0xFFFFu16.to_be_bytes());
+        let mut next_gid = 1u32;
+        for &(start, end) in ranges {
+            let delta = (next_gid as i32 - i32::from(start)) as i16;
+            fmt4.extend_from_slice(&delta.to_be_bytes());
+            next_gid += (u32::from(end) - u32::from(start)) + 1;
+        }
+        fmt4.extend_from_slice(&1i16.to_be_bytes());
+        for _ in 0..seg_count {
+            fmt4.extend_from_slice(&0u16.to_be_bytes());
+        }
+        let num_glyphs = u16::try_from(next_gid).expect("minimal TTF glyph count fits u16");
+
+        let mut cmap = Vec::new();
+        cmap.extend_from_slice(&0u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&3u16.to_be_bytes());
+        cmap.extend_from_slice(&1u16.to_be_bytes());
+        cmap.extend_from_slice(&12u32.to_be_bytes());
+        cmap.extend_from_slice(&fmt4);
+        tables.push((*b"cmap", cmap));
+        tables.push((*b"glyf", vec![0u8; 4]));
+
+        let mut head = vec![0u8; 54];
+        head[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        head[12..16].copy_from_slice(&0x5F0F_3CF5u32.to_be_bytes());
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[40..42].copy_from_slice(&1000i16.to_be_bytes());
+        head[42..44].copy_from_slice(&1000i16.to_be_bytes());
+        tables.push((*b"head", head));
+
+        let mut hhea = vec![0u8; 36];
+        hhea[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[34..36].copy_from_slice(&num_glyphs.to_be_bytes());
+        tables.push((*b"hhea", hhea));
+
+        let mut hmtx = Vec::with_capacity(usize::from(num_glyphs) * 4);
+        for _ in 0..num_glyphs {
+            hmtx.extend_from_slice(&500u16.to_be_bytes());
+            hmtx.extend_from_slice(&0i16.to_be_bytes());
+        }
+        tables.push((*b"hmtx", hmtx));
+        tables.push((*b"loca", vec![0u8; (usize::from(num_glyphs) + 1) * 2]));
+
+        let mut maxp = vec![0u8; 32];
+        maxp[0..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+        maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
+        tables.push((*b"maxp", maxp));
+
+        let records = [(1u16, family), (2, "Regular"), (4, family), (6, family)];
+        let mut strings = Vec::new();
+        let mut recs = Vec::new();
+        for (id, val) in records {
+            let off = strings.len() as u16;
+            for code in val.encode_utf16() {
+                strings.extend_from_slice(&code.to_be_bytes());
+            }
+            let len = (strings.len() as u16) - off;
+            recs.push((id, len, off));
+        }
+        let mut name = Vec::new();
+        name.extend_from_slice(&0u16.to_be_bytes());
+        name.extend_from_slice(&(recs.len() as u16).to_be_bytes());
+        name.extend_from_slice(&((6 + recs.len() * 12) as u16).to_be_bytes());
+        for (id, len, off) in recs {
+            name.extend_from_slice(&3u16.to_be_bytes());
+            name.extend_from_slice(&1u16.to_be_bytes());
+            name.extend_from_slice(&0x0409u16.to_be_bytes());
+            name.extend_from_slice(&id.to_be_bytes());
+            name.extend_from_slice(&len.to_be_bytes());
+            name.extend_from_slice(&off.to_be_bytes());
+        }
+        name.extend_from_slice(&strings);
+        tables.push((*b"name", name));
+
+        let mut post = vec![0u8; 32];
+        post[0..4].copy_from_slice(&0x0003_0000u32.to_be_bytes());
+        tables.push((*b"post", post));
+
+        tables.sort_by_key(|(tag, _)| *tag);
+        let num_tables = tables.len() as u16;
+        let entry_sel = num_tables.ilog2() as u16;
+        let search_r = (1u16 << entry_sel) * 16;
+        let range_s = num_tables * 16 - search_r;
+
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+        sfnt.extend_from_slice(&num_tables.to_be_bytes());
+        sfnt.extend_from_slice(&search_r.to_be_bytes());
+        sfnt.extend_from_slice(&entry_sel.to_be_bytes());
+        sfnt.extend_from_slice(&range_s.to_be_bytes());
+
+        let mut offset = 12 + tables.len() * 16;
+        for (tag, data) in &tables {
+            sfnt.extend_from_slice(tag);
+            sfnt.extend_from_slice(&0u32.to_be_bytes());
+            sfnt.extend_from_slice(&(offset as u32).to_be_bytes());
+            sfnt.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            offset += (data.len() + 3) & !3;
+        }
+        for (_, data) in tables {
+            sfnt.extend_from_slice(&data);
+            while sfnt.len() % 4 != 0 {
+                sfnt.push(0);
+            }
+        }
+        sfnt
+    }
+
+    #[test]
+    fn arabic_stays_in_arabic_font_when_primary_is_also_in_fallback_fonts() {
+        use mandara_i18n::Lang;
+        let _chain_lock = lock_chain();
+        // Deterministic in-memory fonts: primary covers both Latin and Arabic,
+        // Alexandria is the configured Arabic fallback, and primary is also
+        // listed in `fallback_fonts`.
+        let system = CosmicTextSystem::new_without_system_fonts("DejaVu Sans");
+        system
+            .add_fonts(vec![
+                std::borrow::Cow::Owned(test_ttf("DejaVu Sans", &[(0x0020, 0x007E), (0x0600, 0x06FF)])),
+                std::borrow::Cow::Owned(test_ttf("Alexandria", &[(0x0020, 0x007E), (0x0600, 0x06FF)])),
+            ])
+            .expect("load synthetic fonts");
+        let installed = system.all_font_names();
+        let extra = vec!["DejaVu Sans".to_string()];
+        let (chain, arabic_len) = language_chain_parts(Lang::En, "Alexandria", &extra, &installed);
+        assert_eq!(chain, ["Alexandria", "DejaVu Sans"]);
+        assert_eq!(arabic_len, 1);
+        gpui_wgpu::set_default_font_fallbacks_with_arabic_len(chain, arabic_len);
+        let id = system.font_id(&gpui::font("DejaVu Sans")).expect("DejaVu Sans");
+        let text = "Hi العربية";
+        let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+        let arabic_faces: Vec<String> = layout
+            .runs
+            .iter()
+            .filter(|run| run.glyphs.iter().any(|g| text[g.index..].chars().next().is_some_and(|c| matches!(c, '\u{0600}'..='\u{06FF}'))))
+            .map(|run| system.face_summary(run.font_id).expect("face").0)
+            .collect();
+        assert!(!arabic_faces.is_empty() && arabic_faces.iter().all(|f| f == "Alexandria"), "Arabic drew in {arabic_faces:?}");
+    }
+
+    #[test]
+    fn user_fallback_priority_holds_across_adjacent_characters() {
+        let _chain_lock = lock_chain();
+        let system = CosmicTextSystem::new_without_system_fonts("TestPrimary");
+        system
+            .add_fonts(vec![
+                std::borrow::Cow::Owned(test_ttf("TestPrimary", &[(0x0020, 0x007E)])),
+                std::borrow::Cow::Owned(test_ttf("TestFallbackA", &[(0x5B57, 0x5B57)])),
+                std::borrow::Cow::Owned(test_ttf("TestFallbackB", &[(0x5B57, 0x5B57), (0xD55C, 0xD55C)])),
+            ])
+            .expect("load synthetic fonts");
+        let primary_id = system.font_id(&gpui::font("TestPrimary")).expect("TestPrimary");
+        gpui_wgpu::set_default_font_fallbacks_with_arabic_len(vec!["TestFallbackA".into(), "TestFallbackB".into()], 0);
+        let text = "한字";
+        let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: primary_id }]);
+        let face_at = |byte_offset: usize| -> String {
+            layout
+                .runs
+                .iter()
+                .find(|run| run.glyphs.iter().any(|g| g.index == byte_offset))
+                .and_then(|run| system.face_summary(run.font_id).map(|(f, _, _)| f))
+                .expect("glyph face")
+        };
+        assert_eq!(face_at(0), "TestFallbackB");
+        assert_eq!(face_at('한'.len_utf8()), "TestFallbackA");
     }
 
     /// Persian and Urdu letters beyond Arabic's (and Persian digits), Hangul

@@ -265,6 +265,9 @@ pub struct TextPainter {
     /// Families for characters the requested family lacks (Arabic in Inter),
     /// best first; see [`crate::fonts::fallback_chain`].
     fallbacks: Vec<String>,
+    /// How many leading entries of [`Self::fallbacks`] belong to the Arabic
+    /// fallback chain (kept distinct from extra/script fallbacks).
+    arabic_fallback_len: usize,
     /// Last `(language, arabic, extra_fallbacks)` applied to [`Self::fallbacks`]
     /// so repeat calls are O(1) without rescanning `fontdb`.
     fallback_key: Option<(mandara_i18n::Lang, String, Vec<String>)>,
@@ -301,8 +304,8 @@ impl TextPainter {
         installed.dedup();
         let lang = mandara_i18n::language();
         let arabic = mandara_config::TypographyConfig::default().arabic_font;
-        let fallbacks = crate::fonts::language_chain(lang, &arabic, &[], &installed);
-        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, fallback_key: Some((lang, arabic, Vec::new())), family_weights: HashMap::new(), short: None, families: Vec::new(), line: line::LinePainter::default() }
+        let (fallbacks, arabic_fallback_len) = crate::fonts::language_chain_parts(lang, &arabic, &[], &installed);
+        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_fallback_len, fallback_key: Some((lang, arabic, Vec::new())), family_weights: HashMap::new(), short: None, families: Vec::new(), line: line::LinePainter::default() }
     }
 
     /// Frees the cached glyph bitmaps and the line buffer (the shaped text stays). For painters
@@ -330,10 +333,11 @@ impl TextPainter {
             self.fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
         installed.sort_unstable();
         installed.dedup();
-        let fallbacks = crate::fonts::language_chain(lang, arabic, extra_fallbacks, &installed);
+        let (fallbacks, arabic_fallback_len) = crate::fonts::language_chain_parts(lang, arabic, extra_fallbacks, &installed);
         self.fallback_key = Some((lang, arabic.to_string(), extra_fallbacks.to_vec()));
-        if fallbacks != self.fallbacks {
+        if fallbacks != self.fallbacks || arabic_fallback_len != self.arabic_fallback_len {
             self.fallbacks = fallbacks;
+            self.arabic_fallback_len = arabic_fallback_len;
             self.shaped.clear();
             self.short = None;
         }
@@ -455,49 +459,49 @@ impl TextPainter {
     fn script_runs(&mut self, text: &str, primary: Option<cosmic_text::fontdb::ID>, primary_family: &str) -> Vec<ScriptRun> {
         let chain: Vec<Option<cosmic_text::fontdb::ID>> =
             self.fallbacks.clone().iter().map(|family| self.face(family, Weight::NORMAL.0)).collect();
-        let prefer_arabic_fallback = !is_arabic_family(primary_family) && !self.fallbacks.iter().any(|f| f.eq_ignore_ascii_case(primary_family));
+        let arabic_len = self.arabic_fallback_len.min(self.fallbacks.len());
+        let prefer_arabic_fallback = arabic_len > 0
+            && !is_arabic_family(primary_family)
+            && !self.fallbacks[..arabic_len].iter().any(|f| f.eq_ignore_ascii_case(primary_family));
         let neutral = |ch: char| (ch.is_ascii() && !ch.is_ascii_alphanumeric()) || crate::bidi::is_isolate(ch);
-        // Per char: `Err(())` for neutrals (resolved below), else its slot.
-        let mut slots: Vec<(usize, char, Result<Option<usize>, ()>)> = Vec::with_capacity(text.len());
-        let mut current: Option<usize> = None;
-        for (start, ch) in text.char_indices() {
+        // Per grapheme: `Err(())` for neutrals (resolved below), else its slot.
+        // Iterating grapheme clusters keeps combining marks and ZWJ sequences
+        // with their base character while preserving configured fallback priority.
+        let mut slots: Vec<(usize, usize, &str, Result<Option<usize>, ()>)> = Vec::new();
+        for (start, grapheme) in unicode_segmentation::UnicodeSegmentation::grapheme_indices(text, true) {
+            let Some(ch) = grapheme.chars().next() else { continue };
+            let end = start + grapheme.len();
             let arabic_fallback = if prefer_arabic_fallback && is_arabic_char(ch) {
-                (0..chain.len()).find(|i| chain[*i].is_some_and(|id| self.covers(id, ch)))
+                (0..arabic_len).find(|i| chain[*i].is_some_and(|id| self.covers(id, ch)))
             } else {
                 None
             };
-            let slot = if neutral(ch) {
+            let slot = if grapheme.chars().all(neutral) {
                 Err(())
             } else if arabic_fallback.is_some() {
                 Ok(arabic_fallback)
             } else if ch.is_ascii() || primary.is_some_and(|id| self.covers(id, ch)) {
                 Ok(None)
-            } else if current.and_then(|i| chain[i]).is_some_and(|id| self.covers(id, ch)) {
-                Ok(current)
             } else {
                 Ok((0..chain.len()).find(|i| chain[*i].is_some_and(|id| self.covers(id, ch))))
             };
-            if let Ok(slot) = slot {
-                current = slot;
-            }
-            slots.push((start, ch, slot));
+            slots.push((start, end, grapheme, slot));
         }
         let mut runs: Vec<ScriptRun> = Vec::new();
         for ix in 0..slots.len() {
-            let (start, ch, slot) = slots[ix];
+            let (start, end, grapheme, slot) = slots[ix];
             let slot = match slot {
                 Ok(slot) => slot,
                 Err(()) => {
-                    let before = slots[..ix].iter().rev().find_map(|(_, _, s)| s.ok());
-                    let after = slots[ix + 1..].iter().find_map(|(_, _, s)| s.ok());
+                    let before = slots[..ix].iter().rev().find_map(|(_, _, _, s)| s.ok());
+                    let after = slots[ix + 1..].iter().find_map(|(_, _, _, s)| s.ok());
                     [before, after]
                         .into_iter()
                         .flatten()
                         .flatten()
-                        .find(|i| chain[*i].is_some_and(|id| self.covers(id, ch)))
+                        .find(|i| chain[*i].is_some_and(|id| grapheme.chars().all(|c| self.covers(id, c))))
                 }
             };
-            let end = start + ch.len_utf8();
             match runs.last_mut() {
                 Some((range, last)) if *last == slot => range.end = end,
                 _ => runs.push((start..end, slot)),
@@ -1067,19 +1071,34 @@ mod tests {
     #[test]
     fn non_arabic_primary_routes_arabic_through_configured_arabic_fallback() {
         let mut painter = TextPainter::new();
-        let Some(first) = painter.fallbacks.first().cloned() else { return };
-        let arabic_face = painter.face(&first, Weight::NORMAL.0);
+        painter.fonts.db_mut().load_font_data(crate::fonts::tests::test_ttf("TestPrimaryAr", &[(0x0020, 0x007E), (0x0600, 0x06FF)]));
+        painter.fonts.db_mut().load_font_data(crate::fonts::tests::test_ttf("Alexandria", &[(0x0020, 0x007E), (0x0600, 0x06FF)]));
+        let primary_face = painter.face("TestPrimaryAr", Weight::NORMAL.0);
         let text = "Hi العربية";
-        // Even if `primary` happens to carry Arabic glyphs, a non-Arabic
-        // primary family still routes the Arabic span to the configured fallback.
-        let runs = painter.script_runs(text, arabic_face, "JetBrains Mono");
         let ar_start = text.find('ا').expect("alef");
+        // Even when the non-Arabic primary covers Arabic AND is listed in
+        // `extra_fallbacks`, Arabic still routes through the configured Arabic prefix.
+        painter.set_fallbacks("Alexandria", &["TestPrimaryAr".into()]);
+        assert_eq!(painter.fallbacks.first().map(String::as_str), Some("Alexandria"));
+        assert!(!painter.fallbacks[..painter.arabic_fallback_len].iter().any(|f| f == "TestPrimaryAr"));
+        let runs = painter.script_runs(text, primary_face, "TestPrimaryAr");
         assert!(runs.iter().any(|(range, slot)| range.contains(&ar_start) && *slot == Some(0)), "{runs:?}");
         if painter.fallbacks.len() >= 2 {
             let second = painter.fallbacks[1].clone();
             painter.set_arabic_font(&second);
             assert_eq!(painter.fallbacks.first().map(String::as_str), Some(second.as_str()));
         }
+    }
+
+    #[test]
+    fn fallback_priority_holds_across_adjacent_characters() {
+        let mut painter = TextPainter::new();
+        painter.fonts.db_mut().load_font_data(crate::fonts::tests::test_ttf("TestFallbackA", &[(0x5B57, 0x5B57)]));
+        painter.fonts.db_mut().load_font_data(crate::fonts::tests::test_ttf("TestFallbackB", &[(0x5B57, 0x5B57), (0xD55C, 0xD55C)]));
+        painter.fallbacks = vec!["TestFallbackA".into(), "TestFallbackB".into()];
+        painter.arabic_fallback_len = 0;
+        let runs = painter.script_runs("한字", None, "Inter");
+        assert_eq!(runs, vec![(0..'한'.len_utf8(), Some(1)), ('한'.len_utf8().."한字".len(), Some(0))]);
     }
 
     #[test]
