@@ -41,6 +41,9 @@ body,
 }
 
 .markdown-body a { color: var(--page-link); }
+/* The site's name above a guide, with the way back to all guides. */
+.markdown-body .site-name { margin: 0 0 16px; padding-bottom: .3em; border-bottom: 1px solid var(--page-border); font-size: 2em; font-weight: 600; line-height: 1.25; }
+.markdown-body .site-name span { color: var(--page-muted); font-weight: 400; }
 .markdown-body img { background-color: transparent; }
 .markdown-body blockquote { color: var(--page-muted); }
 .markdown-body pre,

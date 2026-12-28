@@ -1,0 +1,138 @@
+---
+layout: null
+---
+# Mandara Shell: all guides in one file
+
+> The complete guides from https://mandara.sh/docs/, joined for language models and search tools. A shorter index is at https://mandara.sh/llms.txt. Links such as `install.md` point to https://mandara.sh/docs/install.html.
+
+<!-- Source: https://mandara.sh/docs/install.html -->
+
+{% include_relative docs/install.md %}
+
+<!-- Source: https://mandara.sh/docs/usage.html -->
+
+{% include_relative docs/usage.md %}
+
+<!-- Source: https://mandara.sh/docs/studio.html -->
+
+{% include_relative docs/studio.md %}
+
+<!-- Source: https://mandara.sh/docs/faq.html -->
+
+{% include_relative docs/faq.md %}
+
+<!-- Source: https://mandara.sh/docs/desktop.html -->
+
+{% include_relative docs/desktop.md %}
+
+<!-- Source: https://mandara.sh/docs/dock-and-launcher.html -->
+
+{% include_relative docs/dock-and-launcher.md %}
+
+<!-- Source: https://mandara.sh/docs/sidebar-and-notifications.html -->
+
+{% include_relative docs/sidebar-and-notifications.md %}
+
+<!-- Source: https://mandara.sh/docs/motion.html -->
+
+{% include_relative docs/motion.md %}
+
+<!-- Source: https://mandara.sh/docs/panel-images.html -->
+
+{% include_relative docs/panel-images.md %}
+
+<!-- Source: https://mandara.sh/docs/backups.html -->
+
+{% include_relative docs/backups.md %}
+
+<!-- Source: https://mandara.sh/docs/app-permissions.html -->
+
+{% include_relative docs/app-permissions.md %}
+
+<!-- Source: https://mandara.sh/docs/app-themes.html -->
+
+{% include_relative docs/app-themes.md %}
+
+<!-- Source: https://mandara.sh/docs/boot-look.html -->
+
+{% include_relative docs/boot-look.md %}
+
+<!-- Source: https://mandara.sh/docs/wallpapers.html -->
+
+{% include_relative docs/wallpapers.md %}
+
+<!-- Source: https://mandara.sh/docs/apps-and-updates.html -->
+
+{% include_relative docs/apps-and-updates.md %}
+
+<!-- Source: https://mandara.sh/docs/lock-and-login.html -->
+
+{% include_relative docs/lock-and-login.md %}
+
+<!-- Source: https://mandara.sh/docs/login-manager.html -->
+
+{% include_relative docs/login-manager.md %}
+
+<!-- Source: https://mandara.sh/docs/more-features.html -->
+
+{% include_relative docs/more-features.md %}
+
+<!-- Source: https://mandara.sh/docs/integrations.html -->
+
+{% include_relative docs/integrations.md %}
+
+<!-- Source: https://mandara.sh/docs/languages.html -->
+
+{% include_relative docs/languages.md %}
+
+<!-- Source: https://mandara.sh/docs/color-science.html -->
+
+{% include_relative docs/color-science.md %}
+
+<!-- Source: https://mandara.sh/docs/plugins.html -->
+
+{% include_relative docs/plugins.md %}
+
+<!-- Source: https://mandara.sh/docs/command-agent.html -->
+
+{% include_relative docs/command-agent.md %}
+
+<!-- Source: https://mandara.sh/docs/local-ai.html -->
+
+{% include_relative docs/local-ai.md %}
+
+<!-- Source: https://mandara.sh/docs/agent-ready.html -->
+
+{% include_relative docs/agent-ready.md %}
+
+<!-- Source: https://mandara.sh/docs/commands.html -->
+
+{% include_relative docs/commands.md %}
+
+<!-- Source: https://mandara.sh/docs/configuration.html -->
+
+{% include_relative docs/configuration.md %}
+
+<!-- Source: https://mandara.sh/docs/performance.html -->
+
+{% include_relative docs/performance.md %}
+
+<!-- Source: https://mandara.sh/docs/why-mandara.html -->
+
+{% include_relative docs/why-mandara.md %}
+
+<!-- Source: https://mandara.sh/docs/building.html -->
+
+{% include_relative docs/building.md %}
+
+<!-- Source: https://mandara.sh/docs/development.html -->
+
+{% include_relative docs/development.md %}
+
+<!-- Source: https://mandara.sh/docs/releasing.html -->
+
+{% include_relative docs/releasing.md %}
+
+<!-- Source: https://mandara.sh/PLUGINS.html -->
+
+{% include_relative PLUGINS.md %}

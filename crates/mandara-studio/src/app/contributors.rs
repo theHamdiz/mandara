@@ -483,53 +483,71 @@ fn want_face(url: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
     if !fresh {
         return;
     }
-    let job = url.clone();
-    let edge = (AVATAR_PX * 2.0) as u32;
-    let task = cx.background_executor().spawn(async move {
-        let bytes = studio_feed::image_bytes(&job).ok()?;
-        mandara_ui::plugin_art::bytes_thumb(&bytes, edge, edge)
-    });
-    let view = ABOUT_VIEW.with(|view| view.borrow().clone());
     let visit = FACE_VISIT.with(|visit| *visit.borrow());
     cx.spawn(async move |cx| {
-        let image = task.await;
-        if !face_load_is_current(visit, &url) {
-            if let Some(image) = image {
-                cx.update(|cx| cx.drop_image(image, None));
-            }
+        let edge = (AVATAR_PX * 2.0) as u32;
+        let thumb = move |bytes: Vec<u8>| mandara_ui::plugin_art::bytes_thumb(&bytes, edge, edge);
+        // The saved picture shows at once, while GitHub is asked whether it
+        // is still theirs.
+        let job = url.clone();
+        let saved = cx.background_executor().spawn(async move { studio_feed::avatar_saved(&job).and_then(thumb) }).await;
+        let shown = saved.is_some();
+        if shown && !cx.update(|cx| show_face(visit, &url, saved, cx)) {
             return;
         }
-        let mut discard = None;
-        FACES.with(|faces| {
-            let mut faces = faces.borrow_mut();
-            if !faces.contains_key(&url) {
-                discard = image;
-                return;
-            }
-            let bytes = image.as_ref().map_or(0, |img| {
-                let size = img.size(0);
-                size.width.0.max(0) as usize * size.height.0.max(0) as usize * 4
-            });
-            let over = FACE_BYTES.with(|total| {
-                let mut total = total.borrow_mut();
-                *total = total.saturating_add(bytes);
-                *total > AVATAR_BUDGET_BYTES
-            });
-            if over {
-                discard = image;
-                faces.insert(url, Face::Missing);
-            } else {
-                faces.insert(url, image.map_or(Face::Missing, Face::Ready));
-            }
-        });
-        if let Some(image) = discard {
-            cx.update(|cx| cx.drop_image(image, None));
-        }
-        if let Some(view) = view {
-            let _ = view.update(cx, |_, cx| cx.notify());
+        let job = url.clone();
+        let new = cx.background_executor().spawn(async move {
+            let new = studio_feed::avatar_update(&job).ok().flatten();
+            // Nothing new and nothing shown: an earlier visit's request may
+            // have saved it since this one looked.
+            new.or_else(|| (!shown).then(|| studio_feed::avatar_saved(&job)).flatten()).and_then(thumb)
+        }).await;
+        if new.is_some() || !shown {
+            cx.update(|cx| show_face(visit, &url, new, cx));
         }
     })
     .detach();
+}
+
+/// Shows `image` (`None`: the letter) as the face of `url`, in place of the
+/// one shown so far. Returns whether About is still open on that visit.
+fn show_face(visit: u64, url: &str, image: Option<Arc<RenderImage>>, cx: &mut App) -> bool {
+    let current = face_load_is_current(visit, url);
+    let discard = if current { put_face(url, image) } else { image };
+    if let Some(image) = discard {
+        cx.drop_image(image, None);
+    }
+    if current && let Some(view) = ABOUT_VIEW.with(|view| view.borrow().clone()) {
+        let _ = view.update(cx, |_, cx| cx.notify());
+    }
+    current
+}
+
+/// Keeps `image` as the face of `url` within [`AVATAR_BUDGET_BYTES`].
+/// Returns the image that isn't shown (any longer).
+fn put_face(url: &str, image: Option<Arc<RenderImage>>) -> Option<Arc<RenderImage>> {
+    let bytes = |image: &Arc<RenderImage>| {
+        let size = image.size(0);
+        size.width.0.max(0) as usize * size.height.0.max(0) as usize * 4
+    };
+    FACES.with(|faces| {
+        let mut faces = faces.borrow_mut();
+        let before = match faces.get(url) {
+            Some(Face::Ready(image)) => Some(image.clone()),
+            _ => None,
+        };
+        let total = FACE_BYTES.with(|total| *total.borrow()) - before.as_ref().map_or(0, bytes) + image.as_ref().map_or(0, bytes);
+        if total > AVATAR_BUDGET_BYTES {
+            // The one shown stays.
+            if before.is_none() {
+                faces.insert(url.into(), Face::Missing);
+            }
+            return image;
+        }
+        FACE_BYTES.with(|bytes| *bytes.borrow_mut() = total);
+        faces.insert(url.into(), image.map_or(Face::Missing, Face::Ready));
+        before
+    })
 }
 
 /// Whether a finished avatar still belongs to the open About visit.

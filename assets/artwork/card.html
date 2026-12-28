@@ -1,0 +1,51 @@
+<!doctype html>
+<!-- The website's sharing cards, 1200×630. `cargo xtask cards` opens this page
+     once per card with ?title=…&description=…&picture=… from _config.yml. -->
+<html lang="en"><head><meta charset="utf-8"><title>Mandara sharing card</title>
+<style>
+  @font-face {
+    font-family: Alexandria;
+    src: url(../fonts/alexandria.woff2) format("woff2");
+    font-weight: 100 900;
+    font-display: block;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    width: 1200px; height: 630px; overflow: hidden; position: relative; color: #F5F3FF;
+    font-family: "Inter Variable", Inter, system-ui, sans-serif;
+    background:
+      radial-gradient(900px 520px at 92% 112%, rgba(34,211,238,.24), transparent 70%),
+      radial-gradient(860px 520px at 46% -26%, rgba(139,92,246,.36), transparent 70%),
+      linear-gradient(115deg, #141A3C, #0F1531 55%, #0E1A38);
+  }
+  .brand { position: absolute; left: 64px; top: 52px; display: flex; align-items: center; gap: 14px; font: 600 34px/1 Alexandria, sans-serif; letter-spacing: -.02em; }
+  .brand img { width: 64px; height: 64px; filter: brightness(1.16) saturate(1.06); }
+  .words { position: absolute; left: 64px; top: 148px; bottom: 112px; width: 476px; display: flex; flex-direction: column; justify-content: center; }
+  h1 { font: 600 54px/1.08 Alexandria, sans-serif; letter-spacing: -.03em; text-wrap: balance; }
+  .rule { flex: none; margin: 26px 0 24px; height: 3px; width: 200px; border-radius: 2px; background: linear-gradient(90deg, #8B5CF6, #22D3EE 70%, rgba(34,211,238,0)); }
+  p { font-size: 23px; line-height: 1.42; color: #C9CDE3; text-wrap: pretty; }
+  .site { position: absolute; left: 64px; bottom: 52px; font-size: 24px; font-weight: 600; color: #67E8F9; }
+  .view { position: absolute; left: 580px; right: 48px; top: 48px; bottom: 48px; display: grid; place-items: center; }
+  .view .shot { max-width: 572px; max-height: 534px; border-radius: 16px; box-shadow: 0 0 0 1px rgba(196,181,253,.28), 0 26px 64px rgba(3,6,20,.6); }
+  .view .phoenix { width: 470px; height: 470px; filter: brightness(1.16) saturate(1.06); }
+  .bloom { position: absolute; inset: 0; margin: auto; width: 580px; height: 580px; background: radial-gradient(closest-side, rgba(196,190,255,.30), rgba(125,150,240,.14) 52%, transparent); }
+</style></head>
+<body>
+  <div class="brand"><img src="../brand/mandara-512.png" alt=""><span>Mandara</span></div>
+  <div class="words"><h1></h1><div class="rule"></div><p></p></div>
+  <div class="site">mandara.sh</div>
+  <div class="view"></div>
+  <script>
+    const query = new URLSearchParams(location.search);
+    document.querySelector("h1").textContent = query.get("title");
+    document.querySelector("p").textContent = query.get("description");
+    const view = document.querySelector(".view");
+    const picture = query.get("picture");
+    const image = new Image();
+    image.className = picture ? "shot" : "phoenix";
+    image.src = picture ? `../../docs/screenshots/${picture}` : "../brand/mandara-1024.png";
+    if (!picture) view.append(Object.assign(document.createElement("div"), { className: "bloom" }));
+    view.append(image);
+    image.style.position = "relative";
+  </script>
+</body></html>

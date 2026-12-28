@@ -6,6 +6,40 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara installs through Nix again, the launcher opens on the screen you click,
+GTK 4 apps follow a light/dark switch with the right colors, Studio shows
+contributors' new pictures, and links to the website look their best wherever
+you share them.
+
+### Improved
+
+- **Keyboard shortcuts on KDE Plasma, step by step.** The install guide now
+  shows how to open Mandara's launcher with a key there.
+- **Guides are easier to find and share.** Every page of
+  [mandara.sh](https://mandara.sh/) now has its own title, description and
+  picture in search results and chats. Search engines get a map of the site, and
+  AI assistants can read
+  [all guides in one file](https://mandara.sh/llms-full.txt).
+
+### Fixed
+
+- **NixOS and Nix can install Mandara again.** 0.67.0 needed a newer Rust than
+  our Nix package came with, so it failed to build there. The package now has
+  the latest Rust, 1.101. Building 0.67.0 from source with Rust 1.97 to 1.99
+  failed the same way and works again too. Ready-made downloads were not
+  affected.
+- **Light/dark switches reach GTK 4 apps with the right colors.** Mandara told
+  apps about the switch before it had written their new colors, so some, like
+  Transmission, kept the old ones until restarted. The colors now come first.
+  Thanks to @mqrkin.
+- **The launcher opens on the screen you click.** With two or more screens, on
+  desktops like KDE Plasma, clicking the launcher button could open it on the
+  screen with the active window instead. The session menu and wallpaper picker
+  follow your click too, from the bar, the dock and the desktop.
+- **Studio shows contributors' new pictures.** Someone who changed their
+  picture on GitHub kept the old one in Studio → About. Studio now looks for a
+  new one once a day and shows the saved one until then.
+
 ## 0.67.0 — 2026-12-28
 
 New icons for your apps, a lifelike sky in the weather card, blur behind the bar

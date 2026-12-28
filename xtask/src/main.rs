@@ -37,6 +37,8 @@
 //!   re-composes the marketplace covers, outlines the main menu's Kufic
 //!   words (see [`calligraphy`]), or validates every artwork deliverable
 //!   (see [`art`]).
+//! - `cards [NAME…]`: the website's sharing cards, from
+//!   `assets/artwork/card.html` and `_config.yml` (see [`cards`]).
 //! - `delta`, `apply-delta`, `update-part`, `plugin-delta`: delta updates —
 //!   binary patches and the release's `update.json` (see [`delta`]).
 //! - `resource-check <BIN> [config.toml]`: the idle resource budget of a
@@ -63,6 +65,7 @@ mod banners;
 mod bootstrap;
 mod buildinfo;
 mod calligraphy;
+mod cards;
 mod delta;
 mod fair_share;
 mod fingerprint;
@@ -607,6 +610,7 @@ fn main() {
         Some("checksums") => checksums(rest),
         Some("art") => art::art(rest),
         Some("banners") => banners::banners(rest),
+        Some("cards") => cards::cards(rest),
         Some("bootstrap") => bootstrap::generate(rest),
         Some("build") => buildinfo::build(rest),
         Some("delta") => delta::delta(rest),
@@ -623,7 +627,7 @@ fn main() {
         Some("templates") => templates::templates(rest),
         Some("wiki") => wiki::wiki(rest),
         _ => {
-            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure] | wiki --out DIR>");
+            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | cards [NAME…] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure] | wiki --out DIR>");
             std::process::exit(EXIT_USAGE);
         }
     };

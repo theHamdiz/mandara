@@ -1906,7 +1906,7 @@ impl ShellView {
     /// A middle click on empty bar space: `bar.middle_click`.
     fn bar_middle_click(&mut self, bar: &mandara_config::BarConfig, cx: &mut Context<Self>) {
         let corner = bar.middle_click.clone();
-        crate::corners::run(corner.action, &corner.command, cx);
+        crate::state::on_bar(&self.monitor, cx, |cx| crate::corners::run(corner.action, &corner.command, cx));
     }
 
     /// Scrolling over empty bar space: `bar.scroll` (one workspace or
@@ -2282,12 +2282,14 @@ impl ShellView {
                 // The dock may have been switched on during the dwell.
                 let launcher_hover = config(cx).read(cx).get().launcher_hover_enabled();
                 let monitor = this.monitor.clone();
-                this.shell.update(cx, |s, cx| match which {
-                    EdgeAction::Launcher if !launcher_hover => {}
-                    EdgeAction::Launcher => s.set_launcher(true, cx),
-                    EdgeAction::Session => s.set_session(true, cx),
-                    EdgeAction::Sidebar => s.hover_sidebar(&monitor, cx),
-                    EdgeAction::Menu(_) => {}
+                crate::state::on_bar(&monitor, cx, |cx| {
+                    crate::state::shell(cx).update(cx, |s, cx| match which {
+                        EdgeAction::Launcher if !launcher_hover => {}
+                        EdgeAction::Launcher => s.set_launcher(true, cx),
+                        EdgeAction::Session => s.set_session(true, cx),
+                        EdgeAction::Sidebar => s.hover_sidebar(&monitor, cx),
+                        EdgeAction::Menu(_) => {}
+                    });
                 });
                 if let EdgeAction::Menu(which) = which {
                     crate::bar_menu::open_edge(&monitor, which, cx);

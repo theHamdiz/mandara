@@ -25,6 +25,11 @@ const EVALUATE_EVERY: Duration = Duration::from_secs(30);
 const PORTAL_WAIT: Duration = Duration::from_secs(2);
 /// The portal reports the shell's own writes back within this time.
 const ECHO_WINDOW: Duration = Duration::from_secs(3);
+/// The desktop is told about a new mode without the app themes when they
+/// take longer than this. Shorter than [`ECHO_WINDOW`]: a request that
+/// waits still expects its echo.
+const EXPORT_WAIT: Duration = Duration::from_secs(2);
+const _: () = assert!(EXPORT_WAIT.as_millis() < ECHO_WINDOW.as_millis());
 /// A write still running after this is taken as stuck.
 const RUNNING_LIMIT: Duration = Duration::from_secs(30);
 
@@ -64,6 +69,12 @@ impl Request {
     fn decode(value: u64) -> Option<Self> {
         (value != 0).then_some(Self { generation: value >> 2, gtk_only: value & 2 != 0, dark: value & 1 == 1 })
     }
+}
+
+/// Whether `request` waits for the app themes: it tells the desktop about a
+/// mode they aren't written in yet.
+fn waits(request: Option<Request>, ready: impl FnOnce(bool) -> bool) -> bool {
+    request.is_some_and(|request| !request.gtk_only && !ready(request.dark))
 }
 
 /// A desktop write whose echo may still come back from the portal.
@@ -675,11 +686,40 @@ pub fn init(cx: &mut App) {
     let (done, finished) = async_channel::bounded::<(u64, bool, bool, Instant)>(1);
     let slot = wanted.clone();
     let taken = claimed.clone();
+    let exports = crate::state::palette_exports(cx);
+    exports.wakes(wake.clone());
+    let late = wake.clone();
+    let executor = cx.background_executor().clone();
     cx.background_executor().spawn(async move {
         let env = system_theme::Env::current();
+        let mut waiting: Option<(Instant, Task<()>)> = None;
         while woken.recv().await.is_ok() {
-            let encoded = slot.swap(0, Ordering::AcqRel);
+            // GTK 4 apps repaint when the color-scheme changes, but don't read
+            // their stylesheet again when it is written after that. A request
+            // that waits stays in the slot, where a newer one replaces it.
+            let encoded = slot.load(Ordering::Acquire);
+            if waits(Request::decode(encoded), |dark| exports.ready(dark)) {
+                let (since, _) = waiting.get_or_insert_with(|| {
+                    // Before the timer starts: it is over once that ends.
+                    let since = Instant::now();
+                    let (timer, late) = (executor.timer(EXPORT_WAIT), late.clone());
+                    (since, executor.spawn(async move {
+                        timer.await;
+                        let _ = late.try_send(());
+                    }))
+                });
+                if since.elapsed() < EXPORT_WAIT {
+                    continue;
+                }
+                tracing::info!("desktop theme: the app themes are late, not waiting for them");
+            }
+            waiting = None;
             let Some(Request { generation, gtk_only, dark }) = Request::decode(encoded) else { continue };
+            // Only the request just checked: a newer one is checked itself.
+            if slot.compare_exchange(encoded, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                let _ = late.try_send(());
+                continue;
+            }
             // Before writing, so the UI sees it with the first echo.
             *taken.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (encoded, Instant::now());
             let report = system_theme::apply(dark, !gtk_only, &env, &system_theme::GsettingsCommand);
@@ -751,6 +791,16 @@ pub fn init(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_mode_waits_for_the_app_themes() {
+        let request = |gtk_only, dark| Some(Request { generation: 1, gtk_only, dark });
+        let light_on_disk = |dark: bool| !dark;
+        assert!(waits(request(false, true), light_on_disk));
+        assert!(!waits(request(false, false), light_on_disk), "back to the one they have");
+        assert!(!waits(request(true, true), light_on_disk), "the desktop has it already");
+        assert!(!waits(None, light_on_disk), "nothing to write");
+    }
 
     #[test]
     fn manual_never_decides() {

@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Global, Task};
@@ -14,6 +15,126 @@ struct AppThemeWorker(Worker, RefCell<Option<Shown>>);
 impl Global for AppThemeWorker {}
 
 type Report = std::sync::Arc<mandara_services::app_themes::apply::Report>;
+
+/// Whether the GTK 4 theme on disk is the light or the dark one, so a live
+/// light/dark switch is announced to GTK and other clients only once their
+/// stylesheets hold it. The mode is compared, not a count of exports: a
+/// wallpaper's palette, or one from an edited settings file, is only asked
+/// for after the switch.
+#[derive(Default)]
+pub struct PaletteExports {
+    gate: Mutex<Gate>,
+    /// Woken when something it may wait for is over.
+    writer: OnceLock<async_channel::Sender<()>>,
+}
+
+#[derive(Default)]
+struct Gate {
+    on_disk: OnDisk,
+    /// The newest export and whether it is dark, until it is over. It may
+    /// have written its files long before that.
+    writing: Option<(u64, bool)>,
+    /// Exports so far.
+    turns: u64,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum OnDisk {
+    /// Nothing is written: App templates or its GTK 4 theme is off.
+    #[default]
+    Nothing,
+    /// Not written yet since the shell started, or an export was dropped.
+    Unknown,
+    Mode {
+        dark: bool,
+    },
+}
+
+impl PaletteExports {
+    fn gate(&self) -> MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn wake(&self) {
+        if let Some(writer) = self.writer.get() {
+            // Full: it is already woken.
+            let _ = writer.try_send(());
+        }
+    }
+
+    /// Whether the GTK 4 theme is exported at all.
+    fn exporting(&self, on: bool) {
+        let mut gate = self.gate();
+        if on {
+            if gate.on_disk == OnDisk::Nothing {
+                gate.on_disk = OnDisk::Unknown;
+            }
+        } else if gate.on_disk != OnDisk::Nothing {
+            gate.on_disk = OnDisk::Nothing;
+            gate.writing = None;
+            drop(gate);
+            self.wake();
+        }
+    }
+
+    /// An export of the light or `dark` palette is asked for, in place of
+    /// any before it. Returns what [`Self::finished`] needs.
+    fn started(&self, dark: bool) -> u64 {
+        let mut gate = self.gate();
+        gate.turns += 1;
+        gate.writing = Some((gate.turns, dark));
+        gate.turns
+    }
+
+    /// Export `turn` is over. One with a newer export after it says nothing:
+    /// that one is still to come. One that `ran` and failed counts, as
+    /// waiting longer would bring nothing (a `gtk.css` the shell may not
+    /// write, say). After one that didn't run to its end, nobody knows.
+    fn finished(&self, turn: u64, ran: bool) {
+        let mut gate = self.gate();
+        let Some((_, dark)) = gate.writing.take_if(|(newest, _)| *newest == turn) else { return };
+        if gate.on_disk == OnDisk::Nothing {
+            return;
+        }
+        if !ran {
+            gate.on_disk = OnDisk::Unknown;
+        } else {
+            gate.on_disk = OnDisk::Mode { dark };
+            drop(gate);
+            self.wake();
+        }
+    }
+
+    /// Whether the other mode's palette is on disk, or on its way there.
+    fn behind(&self, dark: bool) -> bool {
+        let gate = self.gate();
+        gate.on_disk == OnDisk::Mode { dark: !dark } || (gate.on_disk != OnDisk::Nothing && gate.writing.is_some_and(|(_, writing)| writing != dark))
+    }
+
+    /// Whether the desktop can be told to turn light or `dark`.
+    pub fn ready(&self, dark: bool) -> bool {
+        let gate = self.gate();
+        gate.on_disk == OnDisk::Nothing || (gate.writing.is_none() && gate.on_disk == OnDisk::Mode { dark })
+    }
+
+    /// `writer` tells the desktop, and is woken to look again.
+    pub fn wakes(&self, writer: async_channel::Sender<()>) {
+        let _ = self.writer.set(writer);
+    }
+}
+
+#[derive(Default)]
+struct PaletteExportsGlobal(Arc<PaletteExports>);
+impl Global for PaletteExportsGlobal {}
+
+/// The shared export gate; the desktop theme writer waits on it before it
+/// announces a color-scheme change to running apps.
+pub fn palette_exports(cx: &mut App) -> Arc<PaletteExports> {
+    if cx.try_global::<PaletteExportsGlobal>().is_none() {
+        cx.set_global(PaletteExportsGlobal::default());
+    }
+    cx.global::<PaletteExportsGlobal>().0.clone()
+}
 
 /// A status as the worker left it, the language it was shown in, and what
 /// was shown: Studio redraws the App templates page often, and a held
@@ -41,6 +162,9 @@ fn shown(cache: &RefCell<Option<Shown>>, raw: Report, lang: mandara_i18n::Lang) 
 /// A theme crossfade or slider drag writes once after it settles.
 const SETTLE_MILLIS: u64 = 600;
 const SETTLE: Duration = Duration::from_millis(SETTLE_MILLIS);
+/// A switch between light and dark is one step, and the desktop is told
+/// about it once it is written: only what comes with it is waited for.
+const SWITCH_SETTLE: Duration = Duration::from_millis(100);
 
 pub fn app_theme_targets(
     i: &mandara_config::IntegrationsConfig,
@@ -237,21 +361,39 @@ fn submit_inputs(
     // An undo reads the settings as they are when it starts: these at
     // least, or newer ones the observer passes on.
     worker.settings(&super::config(cx).read(cx).get().integrations.app_themes);
+    // An undo alone, or an export without the GTK 4 theme, writes no palette.
+    let dark = (inputs.undo_only.is_none() && inputs.integrations.gtk4).then_some(inputs.palette.is_dark);
     let reply = worker.submit(inputs, force);
+    let exports = palette_exports(cx);
+    let turn = dark.map(|dark| exports.started(dark));
+    follow(reply, exports, turn, cx)
+}
+
+/// The report of an export under way. The export goes on when its caller no
+/// longer waits (a closed Studio page), so its `turn` ends without it.
+fn follow(
+    reply: async_channel::Receiver<Report>,
+    exports: Arc<PaletteExports>,
+    turn: Option<u64>,
+    cx: &mut App,
+) -> Task<Report> {
+    let replaced = || {
+        Arc::new(mandara_services::app_themes::apply::Report {
+            errors: [("export".into(), "a newer app-theme request replaced this one".into())].into(),
+            ..Default::default()
+        })
+    };
+    let (caller, answer) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
-        let report = reply.recv().await.unwrap_or_else(|_| {
-            std::sync::Arc::new(mandara_services::app_themes::apply::Report {
-                errors: [(
-                    "export".into(),
-                    "a newer app-theme request replaced this one".into(),
-                )]
-                .into(),
-                ..Default::default()
-            })
-        });
+        let report = reply.recv().await.unwrap_or_else(|_| replaced());
+        if let Some(turn) = turn {
+            exports.finished(turn, !mandara_services::app_themes::worker::dropped(&report));
+        }
         cx.update(|cx| cx.refresh_windows());
-        localized(report)
+        let _ = caller.try_send(report);
     })
+    .detach();
+    cx.spawn(async move |_| localized(answer.recv().await.unwrap_or_else(|_| replaced())))
 }
 
 pub fn export_app_themes(
@@ -265,6 +407,7 @@ pub fn export_app_themes(
 pub fn init_app_theme_sync(cx: &mut App) {
     let mut last: Option<Inputs> = None;
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
+    let exports = palette_exports(cx);
     let mut seen = Plugin::of(&super::config(cx).read(cx).get().plugins, cx);
     let mut startup = true;
     let mut hooks_then: Option<bool> = None;
@@ -284,6 +427,7 @@ pub fn init_app_theme_sync(cx: &mut App) {
             *pending.borrow_mut() = None;
             stop_app_theme_exports(cx);
         }
+        exports.exporting(now.on && cfg.integrations.gtk4);
         if !now.on {
             // App templates is off: write nothing more (the files already
             // written stay), and export afresh once it is back on. Only
@@ -310,14 +454,16 @@ pub fn init_app_theme_sync(cx: &mut App) {
             return;
         }
         last = Some(inputs(engine.target().clone(), cx));
+        let settle = if exports.behind(engine.target().is_dark) { SWITCH_SETTLE } else { SETTLE };
         *pending.borrow_mut() = Some(cx.spawn(async move |cx| {
-            cx.background_executor().timer(SETTLE).await;
+            cx.background_executor().timer(settle).await;
             let task = cx.update(|cx| {
                 // Never export for an App templates the observer hasn't
                 // seen go off yet.
                 let plugins = &super::config(cx).read(cx).get().plugins;
                 crate::plugins::app_templates::on_in(plugins, cx).then(|| {
-                    export_app_themes(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)
+                    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                    export_app_themes(palette, cx)
                 })
             });
             let Some(task) = task else {
@@ -342,6 +488,26 @@ pub fn init_app_theme_sync(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::Plugin;
+
+    /// A Studio page that closes stops waiting for its export, not the export.
+    #[test]
+    fn an_export_nobody_waits_for_still_counts() {
+        type Job = (async_channel::Sender<super::Report>, std::sync::Arc<super::PaletteExports>);
+        thread_local!(static JOB: std::cell::RefCell<Option<Job>> = const { std::cell::RefCell::new(None) });
+        crate::test_app::run(&[
+            |cx| {
+                let exports = std::sync::Arc::<super::PaletteExports>::default();
+                exports.exporting(true);
+                let (worker, reply) = async_channel::bounded(1);
+                let turn = exports.started(true);
+                drop(super::follow(reply, exports.clone(), Some(turn), cx));
+                assert!(!exports.ready(true));
+                JOB.with(|job| *job.borrow_mut() = Some((worker, exports)));
+            },
+            |_| JOB.with(|job| assert!(job.borrow().as_ref().unwrap().0.try_send(super::Report::default()).is_ok())),
+            |_| JOB.with(|job| assert!(job.borrow_mut().take().unwrap().1.ready(true))),
+        ]);
+    }
 
     /// A status holding a switch-off is translated once per status and
     /// language, not on every Studio frame.
@@ -384,5 +550,45 @@ mod tests {
         let off = Plugin { on: false, offs: 1 };
         assert!(!off.switched_off(off));
         assert!(!off.switched_off(Plugin { on: true, offs: 1 }));
+    }
+
+    /// The desktop is told about a mode once its palette is on disk, or
+    /// when none is written.
+    #[test]
+    fn a_mode_is_announced_once_its_palette_is_written() {
+        let exports = super::PaletteExports::default();
+        let (wake, woken) = async_channel::bounded(1);
+        exports.wakes(wake);
+        assert!(exports.ready(true) && exports.ready(false), "nothing is exported");
+        let export = |dark| exports.finished(exports.started(dark), true);
+        export(true);
+        assert!(exports.ready(false), "still not");
+
+        exports.exporting(true);
+        assert!(!exports.ready(true) && !exports.ready(false) && !exports.behind(true), "not written yet");
+        export(false);
+        assert!(exports.ready(false) && !exports.ready(true) && exports.behind(true));
+        assert!(woken.try_recv().is_ok());
+
+        // Its files may be there already, before it is over.
+        let dark = exports.started(true);
+        assert!(!exports.ready(false) && !exports.ready(true) && exports.behind(false));
+        assert!(exports.behind(true), "a change that follows the switch is as urgent, until dark is written");
+        // Back to light at once: the replaced export's end says nothing.
+        let light = exports.started(false);
+        exports.finished(dark, true);
+        assert!(!exports.ready(false) && !exports.ready(true) && woken.try_recv().is_err());
+        exports.finished(light, true);
+        assert!(exports.ready(false) && !exports.ready(true) && woken.try_recv().is_ok());
+
+        // Dropped halfway: neither palette is known to be there.
+        exports.finished(exports.started(true), false);
+        assert!(!exports.ready(true) && !exports.ready(false) && woken.try_recv().is_err());
+
+        export(true);
+        assert!(exports.ready(true) && !exports.ready(false) && woken.try_recv().is_ok());
+        exports.started(false);
+        exports.exporting(false);
+        assert!(exports.ready(false) && woken.try_recv().is_ok(), "switched off: nobody waits any longer");
     }
 }
