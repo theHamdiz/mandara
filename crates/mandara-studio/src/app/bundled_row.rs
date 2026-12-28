@@ -16,7 +16,8 @@ use mandara_i18n::{t, tf};
 use mandara_services::self_update::bundled::{Blocked, Bundled, Status, Update};
 use mandara_services::self_update::{self as su};
 use mandara_theme::MandaraPalette;
-use mandara_ui::icons::icon;
+use mandara_ui::icons::partner_icon;
+use mandara_ui::launcher_art::{PARTNER_APPS, PLAYHEAD, SKWIR};
 
 use super::StudioView;
 use super::compositor_page::{button, card};
@@ -69,24 +70,31 @@ impl BundledCard {
     }
 }
 
-/// Whether an English text (a setting's, a release note's) names skwir or
-/// its index, skwird: Studio shows skwir's icon beside it.
-pub(super) fn names_skwir(text: &str) -> bool {
-    text.contains("skwir")
+/// The icons of the apps an English text (a setting's, a release note's)
+/// names.
+pub(super) fn app_icons(text: &str) -> Vec<AnyElement> {
+    PARTNER_APPS.iter().filter(|app| app.named_in(text)).map(|app| partner_icon(app, ICON_17_PX)).collect()
 }
 
-/// A text of several lines, with skwir's icon before it when `named`.
-pub(super) fn skwir_text(named: bool, text: impl IntoElement) -> Div {
-    div().w_full().row().items_start().gap(px(SPACE_8_PX)).children(named.then(|| mandara_ui::icons::skwir_icon(ICON_17_PX))).child(div().flex_1().min_w(px(0.0)).child(text))
+/// [`app_icons`] in a row; `None` when the text names no app.
+pub(super) fn named_app_icons(text: &str) -> Option<Div> {
+    let icons = app_icons(text);
+    (!icons.is_empty()).then(|| div().row().flex_none().gap(px(SPACE_4_PX)).children(icons))
 }
 
-/// A label with skwir's icon after it when `named`.
-pub(super) fn with_skwir(named: bool, text: impl IntoElement) -> Div {
+/// A text of several lines, after the icons of the apps its `english`
+/// wording names.
+pub(super) fn text_with_apps(english: &str, text: impl IntoElement) -> Div {
+    div().w_full().row().items_start().gap(px(SPACE_8_PX)).children(named_app_icons(english)).child(div().flex_1().min_w(px(0.0)).child(text))
+}
+
+/// A label, with `icons` after it.
+pub(super) fn label_with_apps(icons: Option<Div>, text: impl IntoElement) -> Div {
     let line = div().w_full().row();
-    if !named {
-        return line.child(div().flex_1().min_w(px(0.0)).child(text));
+    match icons {
+        Some(icons) => line.items_center().gap(px(SPACE_8_PX)).child(div().min_w(px(0.0)).child(text)).child(icons),
+        None => line.child(div().flex_1().min_w(px(0.0)).child(text)),
     }
-    line.items_center().gap(px(SPACE_8_PX)).child(div().min_w(px(0.0)).child(text)).child(mandara_ui::icons::skwir_icon(ICON_17_PX))
 }
 
 impl StudioView {
@@ -311,12 +319,11 @@ impl StudioView {
         }
         let progress = running.map(|(step, done, total)| div().row().flex_col().gap(px(SPACE_4_PX)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(step)).child(progress_bar(done, total, p)));
         let notes: Vec<_> = card.message.iter().map(|(ok, text)| (text, !ok)).chain(check_error.map(|e| (e, true))).map(|(text, failed)| super::form::note(text, failed, p)).collect();
-        // Its own icon, in a box as wide for both, so the names line up.
-        let picture = match which {
-            Bundled::Skwir => mandara_ui::icons::skwir_icon(super::apps_page::APP_ICON_PX),
-            Bundled::Playhead if installed.is_some() => super::apps_page::app_icon("playhead", p),
-            Bundled::Playhead => div().w(px(super::apps_page::APP_ICON_PX)).flex_none().row().justify_center().child(icon("music", ICON_16_PX, p.primary)).into_any_element(),
+        let app = match which {
+            Bundled::Skwir => &SKWIR,
+            Bundled::Playhead => &PLAYHEAD,
         };
+        let picture = partner_icon(app, super::apps_page::APP_ICON_PX);
         Some(
             div()
                 .row()

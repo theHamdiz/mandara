@@ -120,7 +120,10 @@ pub fn cache_path(source: &Path, edge: u32, shape: Shape) -> PathBuf {
     let mut h = Sha256::new();
     h.update([BAKE_VERSION]);
     h.update(source.to_string_lossy().as_bytes());
-    if let Ok(meta) = fs::metadata(source) {
+    if let Some(bytes) = crate::launcher_art::partner_asset(source) {
+        // Carried in the program: its content stands in for a file's date.
+        h.update(bytes);
+    } else if let Ok(meta) = fs::metadata(source) {
         h.update(meta.len().to_le_bytes());
         if let Ok(modified) = meta.modified()
             && let Ok(d) = modified.duration_since(std::time::UNIX_EPOCH)
@@ -389,7 +392,10 @@ pub fn normalize_file(path: &Path, edge: u32, shape: Shape) -> Option<image::Rgb
     if let Some(hit) = load_cached(&cache, edge) {
         return Some(hit);
     }
-    let bytes = mandara_theme::file::read_regular(path, ICON_MAX_BYTES).ok()?;
+    let bytes = match crate::launcher_art::partner_asset(path) {
+        Some(bytes) => std::borrow::Cow::Borrowed(bytes),
+        None => std::borrow::Cow::Owned(mandara_theme::file::read_regular(path, ICON_MAX_BYTES).ok()?),
+    };
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
     let mut rgba = if is_svg { render_svg(&bytes, edge)? } else { decode_raster(&bytes, edge)? };
     let tile = match shape {

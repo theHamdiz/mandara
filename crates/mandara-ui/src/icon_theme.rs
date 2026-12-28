@@ -341,7 +341,9 @@ pub fn resolve(name: &str, theme: Option<&str>, prefer_symbolic: bool) -> Option
                     p.exists().then_some(ResolvedIcon { path: p, symbolic: false })
                 })
             })
-        });
+        })
+        // An app Mandara works with, installed without its icon.
+        .or_else(|| crate::launcher_art::partner_icon(name).map(|path| ResolvedIcon { path: path.into(), symbolic: false }));
     if let Ok(mut c) = cache.lock() {
         c.insert(key, found.clone());
     }
@@ -446,6 +448,16 @@ mod tests {
         assert_eq!(system_theme(dir.path(), true).as_deref(), Some("GtkTheme"));
         assert_eq!(ini_preference("[Icons]\nTheme=\n", "Icons", "Theme"), None);
     }
+    #[test]
+    fn partner_apps_never_lack_an_icon() {
+        for app in &crate::launcher_art::PARTNER_APPS {
+            for symbolic in [false, true] {
+                let found = resolve(app.id, Some("no-such-theme"), symbolic).unwrap();
+                assert!(found.path.is_file() || crate::launcher_art::asset(&found.path).is_some(), "{}", app.id);
+            }
+        }
+    }
+
     #[test]
     fn a_newly_installed_icon_replaces_a_cached_miss() {
         let dir = tempfile::tempdir().unwrap();

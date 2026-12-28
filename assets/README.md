@@ -169,8 +169,15 @@ when drawn.
 
 ## Apps
 
-[skwir's icon](apps/skwir.svg) is the skwir project's own, unchanged
-([Apache-2.0](apps/skwir.LICENSE)). Studio shows it wherever it names skwir.
+The icons of the apps Mandara works with are their projects' own. Studio shows
+them wherever it names the app, and the dock, launcher and panels use them when
+an app is installed without its icon.
+
+| App | Icon | License |
+| --- | --- | --- |
+| [skwir](https://github.com/skwir-org/skwir), files | [SVG](apps/skwir.svg), unchanged | [Apache-2.0](apps/skwir.LICENSE) |
+| [Playhead](https://github.com/edinabazi/playhead), music | [PNG](apps/playhead.png), scaled to 256 px | [MIT](apps/playhead.LICENSE) |
+| [con](https://github.com/nowledge-co/con-terminal), terminal | [PNG](apps/con.png), scaled to 256 px | [MIT](apps/con.LICENSE) |
 
 ## Palette and grid
 

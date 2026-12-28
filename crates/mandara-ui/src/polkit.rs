@@ -545,7 +545,7 @@ impl Render for PolkitDialog {
 
         // Header: action icon (theme icon when available) in a tinted disc.
         let icon_el = match crate::icon_theme::resolve(&self.request.icon_name, None, false).filter(|_| !self.request.icon_name.is_empty()) {
-            Some(resolved) => img(resolved.path).size(px(m::DISC_IMAGE)).object_fit(ObjectFit::Contain).into_any_element(),
+            Some(resolved) => img(crate::icon_raster::sized(&resolved.path, m::DISC_IMAGE)).size(px(m::DISC_IMAGE)).object_fit(ObjectFit::Contain).into_any_element(),
             None => icon("lock", m::DISC_GLYPH, p.primary).into_any_element(),
         };
         let header = div()
