@@ -25,8 +25,9 @@ pub struct ShellState {
     pub panel_close_at_once: bool,
     /// The output whose bar shows the open panel (`None`: every bar).
     panel_output: Option<String>,
-    /// The opener is known only while the command runs, before bars redraw.
-    panel_origin: crate::dismiss::Origin,
+    /// The open panel was asked for with the keyboard (a shortcut), so it is
+    /// typed into without a click ([`Self::panel_types_on`]).
+    panel_keys: bool,
     /// The output the sidebar was revealed on (`None`: every output).
     sidebar_output: Option<String>,
     /// The output whose click opened the launcher, session menu or
@@ -58,7 +59,8 @@ impl ShellState {
         let (out, effect) = f(&mut d);
         if d.open.is_some() && d.open != before.open {
             self.panel_output = self.opening_output(cx);
-            self.panel_origin = crate::dismiss::origin(cx);
+            // Known only while the command runs, before the bars redraw.
+            self.panel_keys = crate::dismiss::origin(cx) == crate::dismiss::Origin::External;
             self.panel_close_at_once = false;
         }
         if d != before {
@@ -159,13 +161,22 @@ impl ShellState {
     /// A shortcut has no pointer press to focus the bar. Only one bar may
     /// take the keyboard, even when an unknown output mirrors the panel.
     /// Pinned panels let the user keep working in another window.
-    pub(crate) fn clipboard_keyboard_on(&self, output: &str) -> bool {
-        self.panel_origin == crate::dismiss::Origin::External
+    pub(crate) fn panel_types_on(&self, output: &str) -> bool {
+        self.panel_keys
             && !self.panel_pinned
-            && self.panel.as_deref() == Some(crate::plugins::clipboard::ID)
+            && self.panel.is_some()
             && self.panel_output.as_ref()
                 .or_else(|| self.bars.first())
                 .is_some_and(|owner| owner.eq_ignore_ascii_case(output))
+    }
+
+    /// A command asked for the open panel, which may have been open already:
+    /// it is typed into from now on. (After a click the compositor gives the
+    /// bar the keyboard by itself.)
+    pub fn type_into_panel(&mut self, cx: &mut Context<Self>) {
+        if self.panel.is_some() && self.click_output.is_none() && !std::mem::replace(&mut self.panel_keys, true) {
+            cx.notify();
+        }
     }
 
     /// Whether the sidebar shows on `output` (a pinned one, which config
@@ -1140,7 +1151,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn clipboard_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
+    fn a_panel_opened_by_a_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
         use crate::dismiss::{Origin, with_origin};
         use crate::plugins::clipboard::ID;
 
@@ -1153,13 +1164,13 @@ mod tests {
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
             });
-            assert!(shell.read(cx).clipboard_keyboard_on("eDP-1"));
-            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            assert!(shell.read(cx).panel_types_on("eDP-1"));
+            assert!(!shell.read(cx).panel_types_on("DP-1"));
             shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
 
             shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"), "mouse opens stay on demand");
+            assert!(!shell.read(cx).panel_types_on("eDP-1"), "mouse opens stay on demand");
             shell.update(cx, |s, cx| s.set_panel(None, cx));
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| {
@@ -1168,15 +1179,20 @@ mod tests {
                     s.click_output = None;
                 });
             });
-            assert!(shell.read(cx).clipboard_keyboard_on("dp-1"));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(shell.read(cx).panel_types_on("dp-1"));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
             shell.update(cx, |s, cx| s.pin_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            assert!(!shell.read(cx).panel_types_on("DP-1"));
             shell.update(cx, |s, cx| s.set_panel(None, cx));
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| s.toggle_panel("media", cx));
             });
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(shell.read(cx).panel_types_on("eDP-1"), "every panel, not only the clipboard");
+            shell.update(cx, |s, cx| s.set_panel(None, cx));
+            shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
+            shell.update(cx, |s, cx| s.type_into_panel(cx));
+            assert!(shell.read(cx).panel_types_on("eDP-1"), "asked for again, now with the keyboard");
         });
     }
 

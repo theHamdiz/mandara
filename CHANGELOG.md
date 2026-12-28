@@ -27,8 +27,10 @@ Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
-- **Clipboard history is ready for typing.** On Niri, open it with a shortcut
-  and start searching or use the arrow keys without clicking first.
+- **Panels are ready for typing.** Open clipboard history or any other panel
+  with a shortcut and start searching or use the arrow keys without clicking
+  first, also on Niri and popped out of the bar. What you type first in the
+  clipboard starts a new search. Thanks to @Asanilo.
 - **A Look with only a new color stays in your list.** Looks you saved after
   changing nothing but their color are back among yours.
 - **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as

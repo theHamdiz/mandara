@@ -371,14 +371,25 @@ pub fn register(r: &mut PluginRegistry) {
                     ("close", None) => shell.update(cx, |s, cx| s.set_panel(None, cx)),
                     ("open", Some(id)) => {
                         has_panel(&id, cx)?;
-                        shell.update(cx, |s, cx| s.set_panel(Some(id), cx));
+                        shell.update(cx, |s, cx| {
+                            s.set_panel(Some(id.clone()), cx);
+                            if s.panel.as_deref() == Some(id.as_str()) {
+                                s.type_into_panel(cx);
+                            }
+                        });
+                        crate::floating::type_into(&id, cx);
                     }
                     ("toggle", Some(id)) => {
                         // An open one can always be closed.
                         if shell.read(cx).panel.as_deref() != Some(id.as_str()) {
                             has_panel(&id, cx)?;
                         }
-                        shell.update(cx, |s, cx| s.toggle_panel(&id, cx));
+                        shell.update(cx, |s, cx| {
+                            s.toggle_panel(&id, cx);
+                            if s.panel.as_deref() == Some(id.as_str()) {
+                                s.type_into_panel(cx);
+                            }
+                        });
                     }
                     _ => return Err("usage: panel <open|toggle> <plugin-id> | panel close [plugin-id]".into()),
                 }
@@ -459,7 +470,9 @@ pub fn register(r: &mut PluginRegistry) {
                     (None, None) => None,
                     _ => return Err("usage: panel float <plugin-id> [x y]".into()),
                 };
-                crate::floating::float(&id, None, at, cx)
+                let card = crate::floating::float(&id, None, at, cx)?;
+                crate::floating::type_into(&id, cx);
+                Ok(card)
             },
         )
         .arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id, e.g. clock, media, network")))

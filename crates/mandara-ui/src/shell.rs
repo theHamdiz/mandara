@@ -738,7 +738,7 @@ impl ShellView {
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             tracing::debug!(target: "mandara::dismiss", "surface active = {}", window.is_window_active());
             // The compositor returning the keyboard to the app must not
-            // dismiss a panel that just replaced clipboard history.
+            // dismiss a panel that just replaced the one typed into.
             let release = std::mem::take(&mut this.keyboard_release);
             if window.is_window_active() || release.remaining(Instant::now()).is_some() {
                 this.deactivate_task = None;
@@ -2646,8 +2646,9 @@ impl Render for ShellView {
         self.update_panel(&cfg, cx);
         // GPUI focus routes keys inside this window. A compositor shortcut
         // also needs Wayland to send the keys here in the first place.
-        let exclusive = self.shell.read(cx).clipboard_keyboard_on(&self.monitor)
-            && self.shown_rect(crate::plugins::clipboard::ID).is_some();
+        let shell = self.shell.read(cx);
+        let exclusive = shell.panel_types_on(&self.monitor)
+            && shell.panel.as_deref().is_some_and(|id| self.shown_rect(id).is_some());
         if self.keyboard_exclusive != exclusive {
             use gpui::layer_shell::KeyboardInteractivity;
             self.keyboard_exclusive = exclusive;
