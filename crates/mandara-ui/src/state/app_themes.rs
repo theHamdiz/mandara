@@ -3,8 +3,8 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Global, Task};
@@ -17,44 +17,67 @@ impl Global for AppThemeWorker {}
 
 type Report = std::sync::Arc<mandara_services::app_themes::apply::Report>;
 
-/// Tracks palette exports so a live light/dark switch tells GTK and other
-/// clients about the new scheme only once their stylesheets hold it.
+/// Whether the GTK 4 theme on disk is the light or the dark one, so a live
+/// light/dark switch is announced to GTK and other clients only once their
+/// stylesheets hold it. The mode is compared, not a count of exports: a
+/// wallpaper's palette, or one from an edited settings file, is only asked
+/// for after the switch.
+#[derive(Default)]
 pub struct PaletteExports {
-    requested: AtomicU64,
-    finished: AtomicU64,
-    wake: async_channel::Sender<()>,
-    woken: async_channel::Receiver<()>,
+    on_disk: AtomicU8,
+    /// Woken when `on_disk` changes.
+    writer: OnceLock<async_channel::Sender<()>>,
 }
 
-impl Default for PaletteExports {
-    fn default() -> Self {
-        let (wake, woken) = async_channel::bounded(1);
-        Self { requested: AtomicU64::new(0), finished: AtomicU64::new(0), wake, woken }
-    }
-}
+/// Nothing is written: App templates or its GTK 4 theme is off.
+const NOTHING: u8 = 0;
+/// To be written for the first time since the shell started.
+const UNKNOWN: u8 = 1;
+const LIGHT: u8 = 2;
+const DARK: u8 = 3;
 
 impl PaletteExports {
-    fn request(&self) -> u64 {
-        self.requested.fetch_add(1, Ordering::AcqRel) + 1
+    const fn mode(dark: bool) -> u8 {
+        if dark { DARK } else { LIGHT }
     }
 
-    /// Marks `generation` (and everything older) as written.
-    fn finish(&self, generation: u64) {
-        if self.finished.fetch_max(generation, Ordering::AcqRel) < generation {
-            let _ = self.wake.try_send(());
+    fn set(&self, on_disk: u8) {
+        if self.on_disk.swap(on_disk, Ordering::AcqRel) != on_disk && let Some(writer) = self.writer.get() {
+            // Full: it is already woken.
+            let _ = writer.try_send(());
         }
     }
 
-    /// Resolves once every palette requested so far has reached the disk, or
-    /// has nothing to write (App templates off).
-    pub async fn settled(&self) {
-        loop {
-            let want = self.requested.load(Ordering::Acquire);
-            if self.finished.load(Ordering::Acquire) >= want {
-                return;
-            }
-            let _ = self.woken.recv().await;
+    /// Whether the GTK 4 theme is exported at all.
+    fn exporting(&self, on: bool) {
+        if !on {
+            self.set(NOTHING);
+        } else if self.on_disk.load(Ordering::Acquire) == NOTHING {
+            self.set(UNKNOWN);
         }
+    }
+
+    /// An export of the light or `dark` palette is over.
+    fn finished(&self, dark: bool) {
+        if self.on_disk.load(Ordering::Acquire) != NOTHING {
+            self.set(Self::mode(dark));
+        }
+    }
+
+    /// Whether the other mode's palette is on disk.
+    fn behind(&self, dark: bool) -> bool {
+        self.on_disk.load(Ordering::Acquire) == Self::mode(!dark)
+    }
+
+    /// Whether the desktop can be told to turn light or `dark`.
+    pub fn ready(&self, dark: bool) -> bool {
+        let on_disk = self.on_disk.load(Ordering::Acquire);
+        on_disk == NOTHING || on_disk == Self::mode(dark)
+    }
+
+    /// `writer` tells the desktop, and is woken to look again.
+    pub fn wakes(&self, writer: async_channel::Sender<()>) {
+        let _ = self.writer.set(writer);
     }
 }
 
@@ -97,6 +120,9 @@ fn shown(cache: &RefCell<Option<Shown>>, raw: Report, lang: mandara_i18n::Lang) 
 /// A theme crossfade or slider drag writes once after it settles.
 const SETTLE_MILLIS: u64 = 600;
 const SETTLE: Duration = Duration::from_millis(SETTLE_MILLIS);
+/// A switch between light and dark is one step, and the desktop is told
+/// about it once it is written: only what comes with it is waited for.
+const SWITCH_SETTLE: Duration = Duration::from_millis(100);
 
 pub fn app_theme_targets(
     i: &mandara_config::IntegrationsConfig,
@@ -321,7 +347,7 @@ pub fn export_app_themes(
 pub fn init_app_theme_sync(cx: &mut App) {
     let mut last: Option<Inputs> = None;
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
-    let gate = palette_exports(cx);
+    let exports = palette_exports(cx);
     let mut seen = Plugin::of(&super::config(cx).read(cx).get().plugins, cx);
     let mut startup = true;
     let mut hooks_then: Option<bool> = None;
@@ -341,14 +367,13 @@ pub fn init_app_theme_sync(cx: &mut App) {
             *pending.borrow_mut() = None;
             stop_app_theme_exports(cx);
         }
+        exports.exporting(now.on && cfg.integrations.gtk4);
         if !now.on {
             // App templates is off: write nothing more (the files already
             // written stay), and export afresh once it is back on. Only
             // the undos of templates switched off are still owed.
             last = None;
             *pending.borrow_mut() = None;
-            // Nothing will be written for the cancelled palette: release writers.
-            gate.finish(gate.request());
             let hooks = cfg.integrations.app_themes.run_hooks;
             if owes_undos(startup, hooks_then.replace(hooks), hooks) {
                 reconcile_app_themes(cx);
@@ -369,24 +394,24 @@ pub fn init_app_theme_sync(cx: &mut App) {
             return;
         }
         last = Some(inputs(engine.target().clone(), cx));
-        let generation = gate.request();
-        let gate = gate.clone();
+        let settle = if exports.behind(engine.target().is_dark) { SWITCH_SETTLE } else { SETTLE };
+        let exports = exports.clone();
         *pending.borrow_mut() = Some(cx.spawn(async move |cx| {
-            cx.background_executor().timer(SETTLE).await;
+            cx.background_executor().timer(settle).await;
             let task = cx.update(|cx| {
                 // Never export for an App templates the observer hasn't
                 // seen go off yet.
                 let plugins = &super::config(cx).read(cx).get().plugins;
                 crate::plugins::app_templates::on_in(plugins, cx).then(|| {
-                    export_app_themes(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)
+                    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                    (palette.is_dark, export_app_themes(palette, cx))
                 })
             });
-            let Some(task) = task else {
-                gate.finish(generation);
+            let Some((dark, task)) = task else {
                 return;
             };
             let files = task.await;
-            gate.finish(generation);
+            exports.finished(dark);
             cx.update(|cx| crate::powerctl::hooks::templates_rendered(&files, cx));
         }));
     }));
@@ -449,34 +474,29 @@ mod tests {
         assert!(!off.switched_off(Plugin { on: true, offs: 1 }));
     }
 
-    /// A desktop writer waits for the palette export of the mode it is about
-    /// to announce, and is released when that export finishes (or a newer
-    /// one already has).
+    /// The desktop is told about a mode once its palette is on disk, or
+    /// when none is written.
     #[test]
-    fn a_writer_waits_until_the_requested_palette_is_written() {
-        use super::PaletteExports;
-        use std::future::Future;
-        use std::task::{Context, Poll, Waker};
+    fn a_mode_is_announced_once_its_palette_is_written() {
+        let exports = super::PaletteExports::default();
+        let (wake, woken) = async_channel::bounded(1);
+        exports.wakes(wake);
+        assert!(exports.ready(true) && exports.ready(false), "nothing is exported");
+        exports.finished(true);
+        assert!(exports.ready(false), "still not");
 
-        let gate = PaletteExports::default();
-        let mut context = Context::from_waker(Waker::noop());
+        exports.exporting(true);
+        assert!(!exports.ready(true) && !exports.ready(false) && !exports.behind(true), "not written yet");
+        exports.finished(false);
+        assert!(exports.ready(false) && !exports.ready(true) && exports.behind(true));
+        assert!(woken.try_recv().is_ok());
+        exports.exporting(true);
+        exports.finished(false);
+        assert!(exports.ready(false) && woken.try_recv().is_err(), "nothing changed");
 
-        let first = gate.request();
-        let mut settled = Box::pin(gate.settled());
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
-        gate.finish(first);
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Ready(()));
-
-        // A newer palette needs its own export; a newer generation also
-        // covers one that was skipped.
-        let older = gate.request();
-        let newer = gate.request();
-        let mut settled = Box::pin(gate.settled());
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
-        gate.finish(older);
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Pending);
-        gate.finish(newer);
-        assert_eq!(settled.as_mut().poll(&mut context), Poll::Ready(()));
-        assert_eq!(Box::pin(gate.settled()).as_mut().poll(&mut context), Poll::Ready(()), "stays settled");
+        exports.finished(true);
+        assert!(exports.ready(true) && !exports.ready(false) && woken.try_recv().is_ok());
+        exports.exporting(false);
+        assert!(exports.ready(false) && woken.try_recv().is_ok(), "switched off: nobody waits any longer");
     }
 }
