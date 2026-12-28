@@ -1,5 +1,9 @@
 assets/FILES.txt
 assets/README.md
+assets/apps/con.LICENSE
+assets/apps/con.png
+assets/apps/playhead.LICENSE
+assets/apps/playhead.png
 assets/apps/skwir.LICENSE
 assets/apps/skwir.svg
 assets/artwork/banner.html

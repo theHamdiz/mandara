@@ -443,9 +443,9 @@ pub fn any_icon(spec: &str, size: f32, tint: Color) -> gpui::AnyElement {
     any_icon_at(spec, size, size, tint)
 }
 
-/// skwir's own icon, in colour, whether or not skwir is installed.
-pub fn skwir_icon(size: f32) -> gpui::AnyElement {
-    embedded(crate::launcher_art::SKWIR_PATH, size, size)
+/// An app's own icon, in colour, whether or not the app is installed.
+pub fn partner_icon(app: &crate::launcher_art::PartnerApp, size: f32) -> gpui::AnyElement {
+    embedded(app.path, size, size)
 }
 
 /// Artwork embedded in Mandara ([`crate::launcher_art`]).

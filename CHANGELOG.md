@@ -6,7 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara settles back to far less memory after it starts and after each update.
+Mandara settles back to far less memory, and Playhead and con show their own icons.
+
+### Improved
+
+- **The Music app shows its own icon.** [Playhead](https://github.com/edinabazi/playhead)
+  now has its icon everywhere Mandara mentions it, also before you install it,
+  and in the dock, the launcher and the panels.
+- **So does the terminal con.** Install [con](https://github.com/nowledge-co/con-terminal)
+  and its own icon shows across Mandara, even when it came without one.
 
 ### Fixed
 

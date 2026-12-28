@@ -562,7 +562,7 @@ impl StudioView {
                 .or_else(|| candidates.iter().find_map(|k| mandara_ui::apps::icon_for_app_id(k, false)));
             let art = match found {
                 Some(found) if found.symbolic => gpui::svg().external_path(found.path.to_string_lossy().to_string()).size(px(DIM_30_PX)).flex_none().text_color(p.on_surface.hsla()).into_any_element(),
-                Some(found) => div().size(px(DIM_30_PX)).flex_none().child(gpui::img(found.path).size_full().object_fit(gpui::ObjectFit::Contain)).into_any_element(),
+                Some(found) => div().size(px(DIM_30_PX)).flex_none().child(gpui::img(mandara_ui::icon_raster::sized(&found.path, DIM_30_PX)).size_full().object_fit(gpui::ObjectFit::Contain)).into_any_element(),
                 None => mandara_ui::plugins::workspaces::app_icon(candidates.first().map(String::as_str).unwrap_or("audio"), APP_ICON_PX, p.on_surface, false, p),
             };
             let muted = s.muted;

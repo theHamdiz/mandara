@@ -44,9 +44,56 @@ pub const ICONS: &[LauncherIcon] = &[
 /// Sized resource key for the existing phoenix artwork.
 pub const PHOENIX_PATH: &str = "bundled-launcher/phoenix.png";
 
-/// Sized resource key for skwir's own icon (Apache-2.0, see COPYRIGHT.md),
-/// so Studio shows it where skwir isn't installed too.
-pub const SKWIR_PATH: &str = "bundled-app/skwir.svg";
+/// An app Mandara works with, and its project's own icon (see COPYRIGHT.md):
+/// it shows where the app isn't installed, or was installed without it.
+pub struct PartnerApp {
+    /// The icon name in its desktop entry, which is its windows' app id too.
+    pub id: &'static str,
+    /// Sized resource key for the icon.
+    pub path: &'static str,
+    bytes: &'static [u8],
+    /// Text that means this app in English settings and release notes.
+    mention: &'static str,
+}
+
+impl PartnerApp {
+    /// Whether an English text (a setting's, a release note's) names the app.
+    pub fn named_in(&self, text: &str) -> bool {
+        text.contains(self.mention)
+    }
+}
+
+macro_rules! partner {
+    ($id:literal, $file:literal, $mention:literal) => {
+        PartnerApp {
+            id: $id,
+            path: concat!("bundled-app/", $file),
+            bytes: include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/apps/", $file)),
+            mention: $mention,
+        }
+    };
+}
+
+/// The Files app; its index, skwird, counts as a mention of it.
+pub const SKWIR: PartnerApp = partner!("org.skwir.skwir", "skwir.svg", "skwir");
+/// The Music app.
+pub const PLAYHEAD: PartnerApp = partner!("playhead", "playhead.png", "Playhead");
+/// con, a terminal. Its name alone is an everyday word, so its project's
+/// address is the mention.
+pub const CON: PartnerApp = partner!("co.nowledge.con", "con.png", "nowledge-co/con-terminal");
+
+/// Every app whose icon Mandara carries.
+pub const PARTNER_APPS: [PartnerApp; 3] = [SKWIR, PLAYHEAD, CON];
+
+/// The carried icon for an icon name or app id.
+pub(crate) fn partner_icon(name: &str) -> Option<&'static str> {
+    PARTNER_APPS.iter().find(|app| app.id.eq_ignore_ascii_case(name)).map(|app| app.path)
+}
+
+/// Bytes of a carried app icon.
+pub(crate) fn partner_asset(path: &Path) -> Option<&'static [u8]> {
+    PARTNER_APPS.iter().find(|app| path == Path::new(app.path)).map(|app| app.bytes)
+}
 
 /// Resolves a configuration value without allocating or consulting the disk.
 pub fn find(spec: &str) -> Option<&'static LauncherIcon> {
@@ -59,8 +106,8 @@ pub(crate) fn asset(path: &Path) -> Option<&'static [u8]> {
     if path == PHOENIX_PATH {
         return Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/brand/mandara-256.png")));
     }
-    if path == SKWIR_PATH {
-        return Some(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/apps/skwir.svg")));
+    if let Some(bytes) = partner_asset(Path::new(path)) {
+        return Some(bytes);
     }
     ICONS.iter().find(|icon| icon.path == path).map(|icon| icon.bytes)
 }
@@ -68,6 +115,19 @@ pub(crate) fn asset(path: &Path) -> Option<&'static [u8]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partner_apps_are_found_by_id_and_by_mention() {
+        for app in &PARTNER_APPS {
+            assert_eq!(partner_icon(&app.id.to_uppercase()), Some(app.path));
+            assert_eq!(asset(Path::new(app.path)), Some(app.bytes));
+        }
+        assert!(partner_icon("con").is_none(), "too common a name to claim");
+        let named = |text: &str| PARTNER_APPS.iter().filter(|app| app.named_in(text)).map(|app| app.id).collect::<Vec<_>>();
+        assert_eq!(named("Files finds skwir and Music finds Playhead"), ["org.skwir.skwir", "playhead"]);
+        assert_eq!(named("[con](https://github.com/nowledge-co/con-terminal) follows your colors"), ["co.nowledge.con"]);
+        assert!(named("Icons, containers and connections").is_empty());
+    }
 
     #[test]
     fn alternatives_are_distinct_self_contained_drawings() {
