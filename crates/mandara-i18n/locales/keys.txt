@@ -1670,6 +1670,7 @@ Click the game on the desktop to play it with the keyboard; click anywhere else 
 Click through empty space
 Click to end and put everything back
 Click to pick · arrows nudge a pixel · scroll zooms · Esc cancels
+Click to pin
 Click to write one.
 Click windows to select or deselect · {enter}
 Clicking a number with all its flags set opens the cells around it
@@ -1687,6 +1688,7 @@ Clock
 Clock color
 Clock depth
 Clock formats, calendars, location and weather
+Clock overlay
 Clock size
 Clock style
 Clocks & time
@@ -1868,6 +1870,7 @@ Contour lines
 Contours
 Contrast
 Contributors
+Control centre
 Control desk
 Control external monitors
 Control the focus timer
@@ -2523,6 +2526,7 @@ Drag to select · A arrow · B box · C circle · Ctrl+C copy · Ctrl+S save · 
 Draw no drop shadow
 Draw the wallpaper
 Draw the wallpaper's foreground subject over the clock (with the Fill mode)
+Drawer
 Drawing order
 Drawing vs filling
 Draws the cursor in software: fixes an invisible or flickering cursor on some GPUs (Hyprland, Umbriel)
@@ -3666,6 +3670,7 @@ Hover
 Hover highlight
 Hover lift
 Hover menus
+Hover panels
 Hovering never moves the selection
 How Mandara starts apps from the launcher, dock and bar: a prefix such as uwsm app --, a systemd scope per app, and the terminal for terminal apps.
 How a community opens; change it any time in the panel
@@ -4236,6 +4241,7 @@ Keep it visible
 Keep low-urgency ones
 Keep my component designs when changing looks
 Keep old articles for
+Keep open
 Keep passive (idle) tray icons in the bar; they're always listed in the tray panel
 Keep playing
 Keep split direction
@@ -6048,6 +6054,7 @@ Open around a number
 Open articles in
 Open as a floating window
 Open at Login
+Open delay
 Open folder
 Open in Files
 Open in Jannah
@@ -6242,6 +6249,7 @@ Panel image copied
 Panel radius
 Panels
 Panels & plugins
+Panels that slide out when the pointer rests on a screen edge or corner.
 Panels wider or narrower than their natural width
 Panels you popped out of the bar come back where they were after a restart
 Panic inside a command (debug builds; tests fault isolation)
@@ -10126,6 +10134,7 @@ Volume and microphone
 Volume changes
 Volume control floats
 Volume down
+Volume drawer
 Volume in the bar
 Volume keys, the bar's scroll and `audio volume up / down`
 Volume per station
