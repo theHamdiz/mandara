@@ -216,16 +216,22 @@ pub fn resolved_fallbacks(extra_fallbacks: &[String], installed: &[String]) -> V
     out
 }
 
+/// Installs the fallback chain for `lang` with the Arabic-chain prefix kept
+/// distinct from user `extra_fallbacks` and automatic script fallbacks.
+fn install_fallbacks(lang: mandara_i18n::Lang, arabic: &str, extra_fallbacks: &[String], installed: &[String]) {
+    let (chain, arabic_len) = language_chain_parts(lang, arabic, extra_fallbacks, installed);
+    gpui_wgpu::set_default_font_fallbacks_with_arabic_len(chain, arabic_len);
+}
+
 /// Installs the fallback chain for the current interface language. Called
 /// when fonts are resolved and again when the language or fallback fonts change.
 pub fn sync_fallbacks(arabic: &str, extra_fallbacks: &[String], cx: &App) {
-    let (chain, arabic_len) = language_chain_parts(
+    install_fallbacks(
         mandara_i18n::language(),
         arabic,
         extra_fallbacks,
         &cx.text_system().all_font_names(),
     );
-    gpui_wgpu::set_default_font_fallbacks_with_arabic_len(chain, arabic_len);
 }
 
 /// Whether `text` has the Qur'an's pause signs (`ۖ` to `ۜ`): the fonts set
@@ -308,26 +314,29 @@ impl Fonts {
     /// fallback chain, so Arabic in any font (Inter, JetBrains Mono, …) and
     /// at any weight renders in an Arabic face.
     pub fn resolve(cfg: &TypographyConfig, cx: &App) -> Self {
-        let installed = cx.text_system().all_font_names();
-        gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), &cfg.arabic_font, &cfg.fallback_fonts, &installed));
-        let ui = ui_family(&installed, &cfg.ui_font);
-        let surface = |family: &str| if family.trim().is_empty() { ui.clone() } else { ui_family(&installed, family.trim()) };
-        let display = display_family(&installed, &cfg.display_font);
-        let arabic = arabic_family(&installed, &cfg.arabic_font);
-        let fallbacks = resolved_fallbacks(&cfg.fallback_fonts, &installed);
+        Self::resolve_from_installed(cfg, &cx.text_system().all_font_names())
+    }
+
+    fn resolve_from_installed(cfg: &TypographyConfig, installed: &[String]) -> Self {
+        install_fallbacks(mandara_i18n::language(), &cfg.arabic_font, &cfg.fallback_fonts, installed);
+        let ui = ui_family(installed, &cfg.ui_font);
+        let surface = |family: &str| if family.trim().is_empty() { ui.clone() } else { ui_family(installed, family.trim()) };
+        let display = display_family(installed, &cfg.display_font);
+        let arabic = arabic_family(installed, &cfg.arabic_font);
+        let fallbacks = resolved_fallbacks(&cfg.fallback_fonts, installed);
         Self {
             bar: surface(&cfg.bar_font),
             panels: surface(&cfg.panels_font),
             studio: surface(&cfg.studio_font),
             // Desktop widgets were designed in the display face: it is
             // theirs until a widgets font is chosen.
-            widgets: if cfg.widgets_font.trim().is_empty() { display.clone() } else { ui_family(&installed, cfg.widgets_font.trim()) },
+            widgets: if cfg.widgets_font.trim().is_empty() { display.clone() } else { ui_family(installed, cfg.widgets_font.trim()) },
             ui: ui.clone(),
             display,
-            scripture: pick_scripture(&installed, &arabic),
-            hadith: pick_hadith(&installed, &arabic),
+            scripture: pick_scripture(installed, &arabic),
+            hadith: pick_hadith(installed, &arabic),
             arabic,
-            mono: pick_mono(&installed, &cfg.mono_font, system_fixed_pitch_family),
+            mono: pick_mono(installed, &cfg.mono_font, system_fixed_pitch_family),
             fallbacks,
             emoji: EMOJI_FAMILIES.iter().find(|name| installed.iter().any(|f| f.eq_ignore_ascii_case(name))).map(|f| SharedString::from(*f)),
         }
@@ -1094,11 +1103,23 @@ pub(crate) mod tests {
             ])
             .expect("load synthetic fonts");
         let installed = system.all_font_names();
-        let extra = vec!["DejaVu Sans".to_string()];
-        let (chain, arabic_len) = language_chain_parts(Lang::En, "Alexandria", &extra, &installed);
+        let cfg = TypographyConfig {
+            ui_font: "DejaVu Sans".into(),
+            arabic_font: "Alexandria".into(),
+            fallback_fonts: vec!["DejaVu Sans".into()],
+            ..TypographyConfig::default()
+        };
+        let (chain, arabic_len) = language_chain_parts(Lang::En, &cfg.arabic_font, &cfg.fallback_fonts, &installed);
         assert_eq!(chain, ["Alexandria", "DejaVu Sans"]);
         assert_eq!(arabic_len, 1);
-        gpui_wgpu::set_default_font_fallbacks_with_arabic_len(chain, arabic_len);
+        // Exercise the exact `Fonts::resolve` installation path so typography
+        // reloads keep the Arabic prefix separate from `fallback_fonts`.
+        mandara_i18n::with_language(Some(Lang::En), || {
+            let resolved = Fonts::resolve_from_installed(&cfg, &installed);
+            assert_eq!(resolved.ui.as_ref(), "DejaVu Sans");
+            assert_eq!(resolved.arabic.as_ref(), "Alexandria");
+            assert_eq!(resolved.fallbacks, vec!["DejaVu Sans"]);
+        });
         let id = system.font_id(&gpui::font("DejaVu Sans")).expect("DejaVu Sans");
         let text = "Hi العربية";
         let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
