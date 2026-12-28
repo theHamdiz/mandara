@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.71.0 — 2026-12-28
+
 Add con, a fast terminal that wears your colors, and open terminal apps in more
 terminals.
 
