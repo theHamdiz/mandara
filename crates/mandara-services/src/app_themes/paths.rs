@@ -29,7 +29,7 @@ impl Locations {
     }
 
     /// Serialize ownership changes and catalog pruning across shell and Studio.
-    pub(super) fn lock(&self) -> Result<std::fs::File> {
+    pub(crate) fn lock(&self) -> Result<std::fs::File> {
         let generated = self.config.join("mandara/generated");
         std::fs::create_dir_all(&generated)?;
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(generated.join("app-themes.lock"))?;

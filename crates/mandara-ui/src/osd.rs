@@ -681,14 +681,34 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
     }
 }
 
+/// On Plasma, keeps its own pills off while `alone`, and gives them back.
+fn follow_plasma(alone: bool, cx: &App) {
+    /// What Plasma was asked for last: 0 nothing yet, else 1 + `alone`.
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    let ask = 1 + u32::from(alone);
+    if mandara_compositor::detected() != Some(mandara_compositor::CompositorKind::KWin) || ASKED.swap(ask, Ordering::Relaxed) == ask {
+        return;
+    }
+    cx.background_spawn(async move {
+        // One at a time, each for what was asked last.
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Err(err) = mandara_services::plasma_osd::sync(ASKED.load(Ordering::Relaxed) > 1) {
+            tracing::warn!("Plasma's own pills: {err:#}");
+        }
+    })
+    .detach();
+}
+
 /// Starts or stops the automatic triggers to match the plugin,
 /// `general.osd` and the keyboard-light switches.
 fn follow(hub: &Entity<Hub>, cx: &mut App) {
     let Some(entity) = osd(cx) else { return };
-    let (on, leds) = {
+    let (on, leds, alone) = {
         let c = config(cx).read(cx).get();
-        (active(c), wants_leds(c))
+        (active(c), wants_leds(c), active(c) && c.osd.hide_plasma)
     };
+    follow_plasma(alone, cx);
     if !on {
         stop(cx);
         return;

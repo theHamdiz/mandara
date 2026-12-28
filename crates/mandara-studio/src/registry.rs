@@ -1186,6 +1186,7 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("Turn on Sliders as visualizers first"))
         }
+        "/osd/hide_plasma" if running_compositor() != Some(mandara_config::compositor::Target::KWin) => Some(tk("Plasma only")),
         "/wallpaper/still_on_niri" if running_compositor() != Some(mandara_config::compositor::Target::Niri) => Some(tk("Niri only")),
         "/wallpaper/still_on_niri" if !mandara_ui::backdrop::software_enabled() => Some(tk("Not available here")),
         "/wallpaper/depth_effect" if cfg.wallpaper.still_on_niri && mandara_ui::backdrop::software_enabled() && running_compositor() == Some(mandara_config::compositor::Target::Niri) => Some(tk("Turn off Keep the wallpaper still first")),

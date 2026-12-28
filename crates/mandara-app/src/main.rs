@@ -381,6 +381,11 @@ fn run() -> Result<()> {
             mandara_install::install(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }
         Some(Cmd::Uninstall(args)) => {
+            if !args.dry_run
+                && let Err(err) = mandara_services::plasma_osd::sync(false)
+            {
+                eprintln!("Plasma's own pills: {err:#}");
+            }
             mandara_install::uninstall(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }
         // A shell that cannot be the instance tells its supervisor so.
