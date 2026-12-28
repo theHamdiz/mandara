@@ -2328,6 +2328,15 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    // Mandara patch 13: take or release the keyboard without remapping the bar.
+    fn set_layer_keyboard_interactivity(&self, mode: gpui::layer_shell::KeyboardInteractivity) {
+        let state = self.borrow();
+        if let Some(layer) = state.surface_state.layer_surface() {
+            layer.set_keyboard_interactivity(super::layer_shell::wayland_keyboard_interactivity(mode));
+            state.surface.commit();
+        }
+    }
+
     fn set_exclusive_zone(&self, zone: Pixels) {
         let state = self.borrow();
         if state

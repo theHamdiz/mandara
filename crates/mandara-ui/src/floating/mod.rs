@@ -26,9 +26,8 @@
 //!
 //! **Keyboard.** The floating surface never takes the keyboard
 //! (`KeyboardInteractivity::None`), so clicking a card never steals it from
-//! your window. Layer surfaces can't change that after creation, so while
-//! a text field inside a card is focused (by a click), a one-pixel bridge
-//! surface with exclusive keyboard exists and forwards each key to the
+//! your window. While a text field inside a card is focused by a click,
+//! a one-pixel bridge surface takes the keyboard and forwards keys to the
 //! card ([`bridge`]); it goes away on Esc, a click outside the cards, a
 //! click elsewhere in the card, the card closing, or another window taking
 //! focus.

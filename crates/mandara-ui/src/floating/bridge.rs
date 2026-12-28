@@ -3,9 +3,8 @@
 //!
 //! The `mandara-floating` surface is created with no keyboard
 //! interactivity, so clicking a card leaves your window's keyboard focus
-//! alone, and layer surfaces can't change that after creation. While a
-//! text field (or another keyboard-driven element) inside a card is
-//! focused by a click, this one-pixel, fully click-through surface exists
+//! alone. While a text field (or another keyboard-driven element) inside a
+//! card is focused by a click, this one-pixel, fully click-through surface exists
 //! on the Top layer with *exclusive* keyboard interactivity: the compositor
 //! sends it every key, and it forwards each to the floating surface's
 //! focused element ([`super::forward_key`]). It is closed as soon as

@@ -25,6 +25,8 @@ pub struct ShellState {
     pub panel_close_at_once: bool,
     /// The output whose bar shows the open panel (`None`: every bar).
     panel_output: Option<String>,
+    /// The opener is known only while the command runs, before bars redraw.
+    panel_origin: crate::dismiss::Origin,
     /// The output the sidebar was revealed on (`None`: every output).
     sidebar_output: Option<String>,
     /// The output whose click opened the launcher, session menu or
@@ -56,6 +58,7 @@ impl ShellState {
         let (out, effect) = f(&mut d);
         if d.open.is_some() && d.open != before.open {
             self.panel_output = self.opening_output(cx);
+            self.panel_origin = crate::dismiss::origin(cx);
             self.panel_close_at_once = false;
         }
         if d != before {
@@ -151,6 +154,18 @@ impl ShellState {
     /// output it was opened on only.
     pub fn panel_on(&self, output: &str) -> Option<&str> {
         self.panel.as_deref().filter(|_| Self::shows_on(self.panel_output.as_deref(), output))
+    }
+
+    /// A shortcut has no pointer press to focus the bar. Only one bar may
+    /// take the keyboard, even when an unknown output mirrors the panel.
+    /// Pinned panels let the user keep working in another window.
+    pub(crate) fn clipboard_keyboard_on(&self, output: &str) -> bool {
+        self.panel_origin == crate::dismiss::Origin::External
+            && !self.panel_pinned
+            && self.panel.as_deref() == Some(crate::plugins::clipboard::ID)
+            && self.panel_output.as_ref()
+                .or_else(|| self.bars.first())
+                .is_some_and(|owner| owner.eq_ignore_ascii_case(output))
     }
 
     /// Whether the sidebar shows on `output` (a pinned one, which config
@@ -1122,6 +1137,47 @@ mod tests {
         assert_eq!(theme_transition(&cfg), Duration::from_millis(700));
         cfg.motion.reduce_motion = true;
         assert_eq!(theme_transition(&cfg), Duration::ZERO);
+    }
+
+    #[gpui::test]
+    fn clipboard_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
+        use crate::dismiss::{Origin, with_origin};
+        use crate::plugins::clipboard::ID;
+
+        cx.update(|cx| {
+            let shell = cx.new(|_| ShellState::default());
+            shell.update(cx, |s, _| {
+                s.bar_added("eDP-1");
+                s.bar_added("DP-1");
+            });
+            with_origin(Origin::External, cx, |cx| {
+                shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
+            });
+            assert!(shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
+            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+
+            shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
+            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"), "mouse opens stay on demand");
+            shell.update(cx, |s, cx| s.set_panel(None, cx));
+            with_origin(Origin::External, cx, |cx| {
+                shell.update(cx, |s, cx| {
+                    s.click_output = Some("DP-1".into());
+                    s.set_panel(Some(ID.into()), cx);
+                    s.click_output = None;
+                });
+            });
+            assert!(shell.read(cx).clipboard_keyboard_on("dp-1"));
+            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            shell.update(cx, |s, cx| s.pin_panel(ID, cx));
+            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            shell.update(cx, |s, cx| s.set_panel(None, cx));
+            with_origin(Origin::External, cx, |cx| {
+                shell.update(cx, |s, cx| s.toggle_panel("media", cx));
+            });
+            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+        });
     }
 
     /// #22: a panel or the sidebar opened on one monitor shows on that
