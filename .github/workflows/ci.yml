@@ -258,7 +258,9 @@ jobs:
         run: |
           bad() { echo "::error::$1"; failed=1; }
           first() { grep -oPm1 "$1" "$2" || true; }
-          for url in $(sed -n 's#.*<loc>https://mandara.sh/\([^<]*\)</loc>.*#\1#p' _site/sitemap.xml | sed 's/^$/index.html/') 404.html; do
+          urls="$(sed -n 's#.*<loc>https://mandara.sh/\([^<]*\)</loc>.*#\1#p' _site/sitemap.xml | sed 's/^$/index.html/')"
+          [ -n "$urls" ] || bad "sitemap.xml is missing or lists no pages"
+          for url in $urls 404.html; do
             page="_site/${url/%\//\/index.html}"
             [ -f "$page" ] || { bad "$url is missing"; continue; }
             title="$(first '(?<=<title>)[^<]*' "$page")"

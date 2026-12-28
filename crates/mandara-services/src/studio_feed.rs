@@ -211,8 +211,10 @@ pub fn avatar_saved(url: &str) -> Option<Vec<u8>> {
 }
 
 /// The contributor's picture when it isn't saved yet or changed since.
-/// GitHub keeps the address when someone changes theirs, so it is asked
-/// about again, at most once a day ([`CACHE_TTL`]).
+/// `None` can also mean that another request saved it just now: read
+/// [`avatar_saved`] again if nothing is shown. GitHub keeps the address when
+/// someone changes theirs, so it is asked about again, at most once a day
+/// ([`CACHE_TTL`]).
 pub fn avatar_update(url: &str) -> Result<Option<Vec<u8>>, String> {
     if !safe_https(url) {
         return Err(mandara_i18n::t("Unsupported image address").into());
@@ -238,6 +240,10 @@ fn update_image(path: &Path, fetch: impl FnOnce(Option<&str>) -> Result<Picture,
     // was sent has its own, or none.
     let etag = picture.etag.or(etag.filter(|_| picture.bytes.is_none())).unwrap_or_default();
     let new = picture.bytes.filter(|bytes| saved.as_ref() != Some(bytes));
+    if new.is_some() {
+        // Never the old tag beside the new picture, wherever this stops.
+        let _ = std::fs::remove_file(&checked);
+    }
     // An unsaved picture keeps no tag, or the older one would stay for good.
     if new.as_ref().is_none_or(|bytes| save_image(path, bytes)) {
         let _ = std::fs::write(&checked, etag);

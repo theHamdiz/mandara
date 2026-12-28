@@ -496,7 +496,12 @@ fn want_face(url: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
             return;
         }
         let job = url.clone();
-        let new = cx.background_executor().spawn(async move { studio_feed::avatar_update(&job).ok().flatten().and_then(thumb) }).await;
+        let new = cx.background_executor().spawn(async move {
+            let new = studio_feed::avatar_update(&job).ok().flatten();
+            // Nothing new and nothing shown: an earlier visit's request may
+            // have saved it since this one looked.
+            new.or_else(|| (!shown).then(|| studio_feed::avatar_saved(&job)).flatten()).and_then(thumb)
+        }).await;
         if new.is_some() || !shown {
             cx.update(|cx| show_face(visit, &url, new, cx));
         }

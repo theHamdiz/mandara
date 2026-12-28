@@ -2,7 +2,7 @@
 //! which every chat and social app can show), drawn by headless Chromium
 //! from `assets/artwork/card.html` and the pages listed in `_config.yml`.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use image::codecs::jpeg::JpegEncoder;
 use serde_yaml_ng::Value;
@@ -34,10 +34,15 @@ pub fn pages(config: &Path) -> Result<Vec<Page>, String> {
     let text_of = |value: &Value, key: &str| value[key].as_str().map(str::to_string);
     let page = |source: Option<String>, card: String, value: &Value| {
         let missing = |key: &str| format!("_config.yml: {card} has no {key}");
+        let picture = text_of(value, "picture");
+        // Both become paths, in `assets/cards/` and `docs/screenshots/`.
+        if let Some(name) = [Some(&card), picture.as_ref()].into_iter().flatten().find(|name| !is_file_name(name)) {
+            return Err(format!("_config.yml: {name} is not a plain file name"));
+        }
         Ok::<_, String>(Page {
             title: text_of(value, "title").ok_or_else(|| missing("title"))?,
             description: text_of(value, "description").ok_or_else(|| missing("description"))?,
-            picture: text_of(value, "picture"),
+            picture,
             source,
             card,
         })
@@ -54,6 +59,11 @@ pub fn pages(config: &Path) -> Result<Vec<Page>, String> {
         pages.push(page(Some(source), card, &entry["values"])?);
     }
     Ok(pages)
+}
+
+fn is_file_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    matches!((parts.next(), parts.next()), (Some(Component::Normal(only)), None) if only == name)
 }
 
 pub fn cards(args: &[String]) -> Result<(), String> {
@@ -94,4 +104,15 @@ fn draw(page: &Page, browser: &Path, template: &str, work: &Path, out: &Path) ->
     std::fs::write(&path, &jpeg).map_err(|e| e.to_string())?;
     println!("{}: {} ({} KiB)", page.source.as_deref().unwrap_or("index.html"), path.display(), jpeg.len() / 1024);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_card_stays_in_its_folder() {
+        assert!(super::is_file_name("hero.webp"));
+        for name in ["", ".", "..", "../hero.webp", "/etc/hero.webp", "a/hero.webp", "hero.webp/"] {
+            assert!(!super::is_file_name(name), "{name}");
+        }
+    }
 }
