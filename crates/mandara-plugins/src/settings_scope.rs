@@ -74,6 +74,7 @@ pub const PRESENTATION: &[&str] = &[
     "/typography/display_font",
     "/typography/arabic_font",
     "/typography/mono_font",
+    "/typography/fallback_fonts",
     "/typography/bar_font",
     "/typography/panels_font",
     "/typography/studio_font",
@@ -802,7 +803,7 @@ fn merge(old: &mut Value, new: Value, at: &str) -> Result<(), String> {
 /// The families font sync hands your other apps ([`mandara_config::FontSyncConfig`]):
 /// with sync on, changing one changes your desktop's fonts, not only the
 /// shell's.
-const SYNCED_FONTS: &[&str] = &["/typography/ui_font", "/typography/display_font", "/typography/arabic_font", "/typography/mono_font"];
+const SYNCED_FONTS: &[&str] = &["/typography/ui_font", "/typography/display_font", "/typography/arabic_font", "/typography/mono_font", "/typography/fallback_fonts"];
 
 /// Text settings that hold a `#rrggbb` colour (anything else would be
 /// drawn black), as Studio checks them.

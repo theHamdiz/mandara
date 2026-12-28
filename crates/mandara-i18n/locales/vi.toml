@@ -12319,3 +12319,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · đã là bản mới nhất"
+"Fallback fonts" = "Phông dự phòng"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Thử theo thứ tự cho các chữ viết mà phông giao diện không có (vd. CJK)"

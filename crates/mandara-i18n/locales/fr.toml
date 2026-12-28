@@ -12661,3 +12661,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · déjà à jour"
+"Fallback fonts" = "Polices de secours"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Essayées dans l'ordre pour les écritures absentes de la police de l'interface (ex. CJK)"

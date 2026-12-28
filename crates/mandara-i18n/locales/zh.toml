@@ -12656,3 +12656,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 已是最新"
+"Fallback fonts" = "回退字体"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "按顺序用于界面字体未覆盖的文字（例如 CJK）"

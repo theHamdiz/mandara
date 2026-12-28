@@ -30,6 +30,11 @@ pictures, and links to the website look their best wherever you share them.
 
 ### New
 
+- **Custom fallback fonts for CJK and other scripts.** Under Typography →
+  Families (`typography.fallback_fonts`), you can list extra font families in
+  order for scripts your interface font does not cover (such as Korean,
+  Japanese or Chinese). Leave it empty to keep the automatic per-language
+  fallbacks.
 - **Your input method works in Mandara.** With fcitx5 or IBus, you can write
   Korean, Chinese, Japanese, Vietnamese and other languages in the launcher,
   Studio, clipboard search, notes and other text fields. What you are composing

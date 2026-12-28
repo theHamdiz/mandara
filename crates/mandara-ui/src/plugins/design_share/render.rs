@@ -30,7 +30,7 @@ fn render(
     let mut output = Output::new();
     doc.validate()?;
     let mut text = TextPainter::new();
-    text.set_arabic_font(&doc.fonts.arabic);
+    text.set_fallbacks(&doc.fonts.arabic, &doc.fonts.fallbacks);
     let layout = doc.layout(&mut text, &mut checkpoint)?;
     let clip = clip::Clip::new(doc, &layout)?;
     let mut decoration = Decoration::new(doc, &layout)?;

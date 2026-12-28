@@ -1594,6 +1594,7 @@ mod tests {
             display: "Display font".into(),
             arabic: "Arabic font".into(),
             mono: "Mono font".into(),
+            fallbacks: Vec::new(),
             bar: "Bar font".into(),
             panels: "Popup font".into(),
             studio: "Studio font".into(),
