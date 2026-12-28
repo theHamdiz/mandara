@@ -2844,9 +2844,9 @@ pub(crate) fn is_output(vp: (f32, f32), o: &mandara_core::OutputGeometry) -> boo
     first_frame::same_size(vp, (o.width as f32, o.height as f32))
 }
 
-/// The output the launcher opens on ([`crate::outputs::overlay_output`]).
-pub(crate) fn focused_output(cx: &App) -> Option<mandara_core::OutputGeometry> {
-    crate::outputs::overlay_output(&cx.try_global::<Outputs>()?.0, cx).cloned()
+/// The output the launcher opens on ([`crate::outputs::clicked_output`]).
+pub(crate) fn launcher_output(cx: &App) -> Option<mandara_core::OutputGeometry> {
+    crate::outputs::clicked_output(&cx.try_global::<Outputs>()?.0, cx).cloned()
 }
 
 /// `launcher` with the GPUI Universe provider switched off, for while the
@@ -4475,7 +4475,7 @@ impl LauncherView {
             .map(|o| o.0.as_slice())
             .unwrap_or_default();
         let focused = if matched {
-            focused_output(cx).filter(|o| is_output(vp, o))
+            launcher_output(cx).filter(|o| is_output(vp, o))
         } else {
             None
         };
@@ -5104,7 +5104,7 @@ pub fn init_overlays(cx: &mut App) {
             || (session && !is_open(&overlays.session, cx))
             || (picker && !is_open(&overlays.picker, cx))
         {
-            crate::outputs::overlay_target_with_output(cx)
+            crate::outputs::clicked_target_with_output(cx)
         } else {
             (None, (1920.0, 1080.0), None)
         };

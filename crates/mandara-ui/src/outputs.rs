@@ -107,10 +107,16 @@ pub fn focused_monitor(cx: &App) -> Option<String> {
 /// `kind` may show there, else the main display, else the first output it
 /// may show on. A choice that allows no connected output allows them all.
 pub fn pick_output<'a>(outputs: &'a [OutputGeometry], focused: Option<&str>, displays: &DisplaysConfig, kind: SurfaceKind) -> Option<&'a OutputGeometry> {
+    pick_first(outputs, [focused], displays, kind)
+}
+
+/// [`pick_output`] with several outputs wanted, the best first: one that
+/// `kind` may not show on gives way to the next.
+fn pick_first<'a, const N: usize>(outputs: &'a [OutputGeometry], wanted: [Option<&str>; N], displays: &DisplaysConfig, kind: SurfaceKind) -> Option<&'a OutputGeometry> {
     let allowed: Vec<&OutputGeometry> = outputs.iter().filter(|o| assignment(displays, kind, &o.name)).collect();
     let allowed = if allowed.is_empty() { outputs.iter().collect() } else { allowed };
     let named = |name: Option<&str>| name.and_then(|n| allowed.iter().copied().find(|o| o.name.eq_ignore_ascii_case(n.trim())));
-    named(focused).or_else(|| named(displays.primary.as_deref())).or_else(|| allowed.first().copied())
+    wanted.into_iter().find_map(named).or_else(|| named(displays.primary.as_deref())).or_else(|| allowed.first().copied())
 }
 
 /// Which display a transient surface (toasts, OSD) of `kind` opens on.
@@ -126,7 +132,7 @@ pub fn transient_display(kind: SurfaceKind, focused: impl FnOnce(&App) -> Option
     display_for(&name, cx)
 }
 
-/// Where a full-screen overlay (launcher, window switcher, prompts) opens:
+/// Where a full-screen overlay (window switcher, prompts) opens:
 /// [`pick_output`] for [`SurfaceKind::Overlays`] over the current
 /// measurement ([`geometries`]), with that output's display and logical size. The
 /// display is passed explicitly, so the size always matches the output the
@@ -140,8 +146,20 @@ pub fn overlay_target(cx: &App) -> (Option<DisplayId>, (f32, f32)) {
 pub fn overlay_target_with_output(cx: &App) -> (Option<DisplayId>, (f32, f32), Option<String>) {
     let outputs = geometries(cx);
     let geo = overlay_output(&outputs, cx);
+    target_on(geo, &outputs, cx)
+}
+
+/// [`overlay_target_with_output`] for what a click opens: the launcher, the
+/// session menu and the wallpaper picker.
+pub fn clicked_target_with_output(cx: &App) -> (Option<DisplayId>, (f32, f32), Option<String>) {
+    let outputs = geometries(cx);
+    let geo = clicked_output(&outputs, cx);
+    target_on(geo, &outputs, cx)
+}
+
+fn target_on(geo: Option<&OutputGeometry>, outputs: &[OutputGeometry], cx: &App) -> (Option<DisplayId>, (f32, f32), Option<String>) {
     let Some(geo) = geo else { return (None, FALLBACK_SIZE, None) };
-    let display = paired_with(&outputs, cx).into_iter().find(|(_, g)| g.as_ref().is_some_and(|g| g.name == geo.name)).map(|(id, _)| id);
+    let display = paired_with(outputs, cx).into_iter().find(|(_, g)| g.as_ref().is_some_and(|g| g.name == geo.name)).map(|(id, _)| id);
     (display, logical_size(geo), Some(geo.name.clone()))
 }
 
@@ -151,11 +169,20 @@ pub fn logical_size(geo: &OutputGeometry) -> (f32, f32) {
     (geo.width as f32, geo.height as f32)
 }
 
-/// The output among `outputs` that full-screen overlays open on: the one
-/// clicked to open them, else the monitor you're on.
+/// The output among `outputs` that full-screen overlays open on: the
+/// monitor you're on.
 pub fn overlay_output<'a>(outputs: &'a [OutputGeometry], cx: &App) -> Option<&'a OutputGeometry> {
+    pick_output(outputs, focused_monitor(cx).as_deref(), &crate::state::config(cx).read(cx).get().displays, SurfaceKind::Overlays)
+}
+
+/// The output among `outputs` that the launcher, the session menu and the
+/// wallpaper picker open on: the one clicked to open them, else the
+/// monitor you're on. Nothing else asks for this one: a prompt or the
+/// window switcher may come up while one of them is open.
+pub fn clicked_output<'a>(outputs: &'a [OutputGeometry], cx: &App) -> Option<&'a OutputGeometry> {
     let clicked = cx.try_global::<crate::state::GlobalShell>().and_then(|shell| shell.0.read(cx).overlay_clicked_on().map(str::to_owned));
-    pick_output(outputs, clicked.or_else(|| focused_monitor(cx)).as_deref(), &crate::state::config(cx).read(cx).get().displays, SurfaceKind::Overlays)
+    let focused = focused_monitor(cx);
+    pick_first(outputs, [clicked.as_deref(), focused.as_deref()], &crate::state::config(cx).read(cx).get().displays, SurfaceKind::Overlays)
 }
 
 #[cfg(test)]
@@ -169,6 +196,20 @@ mod tests {
 
     fn names(o: Option<&OutputGeometry>) -> Option<&str> {
         o.map(|o| o.name.as_str())
+    }
+
+    /// A click on a screen that may not show it falls back to the monitor
+    /// you're on, not to the main one.
+    #[test]
+    fn a_clicked_screen_comes_first_when_it_is_allowed() {
+        let outputs = [out("DP-1"), out("DP-2"), out("DP-3")];
+        let mut displays = DisplaysConfig { primary: Some("DP-1".into()), ..Default::default() };
+        let picked = |displays: &DisplaysConfig, clicked| names(pick_first(&outputs, [clicked, Some("DP-3")], displays, SurfaceKind::Overlays)).map(str::to_owned);
+        assert_eq!(picked(&displays, Some("DP-2")).as_deref(), Some("DP-2"));
+        assert_eq!(picked(&displays, None).as_deref(), Some("DP-3"));
+        displays.surfaces.overlays = Some(mandara_config::outputs::ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["DP-1".into(), "DP-3".into()] });
+        assert_eq!(picked(&displays, Some("DP-2")).as_deref(), Some("DP-3"));
+        assert_eq!(picked(&displays, Some("gone")).as_deref(), Some("DP-3"));
     }
 
     #[test]

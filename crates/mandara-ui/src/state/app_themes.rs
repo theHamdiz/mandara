@@ -3,8 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Global, Task};
@@ -24,25 +23,40 @@ type Report = std::sync::Arc<mandara_services::app_themes::apply::Report>;
 /// for after the switch.
 #[derive(Default)]
 pub struct PaletteExports {
-    on_disk: AtomicU8,
-    /// Woken when `on_disk` changes.
+    gate: Mutex<Gate>,
+    /// Woken when something it may wait for is over.
     writer: OnceLock<async_channel::Sender<()>>,
 }
 
-/// Nothing is written: App templates or its GTK 4 theme is off.
-const NOTHING: u8 = 0;
-/// To be written for the first time since the shell started.
-const UNKNOWN: u8 = 1;
-const LIGHT: u8 = 2;
-const DARK: u8 = 3;
+#[derive(Default)]
+struct Gate {
+    on_disk: OnDisk,
+    /// The newest export and whether it is dark, until it is over. It may
+    /// have written its files long before that.
+    writing: Option<(u64, bool)>,
+    /// Exports so far.
+    turns: u64,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum OnDisk {
+    /// Nothing is written: App templates or its GTK 4 theme is off.
+    #[default]
+    Nothing,
+    /// Not written yet since the shell started, or an export was dropped.
+    Unknown,
+    Mode {
+        dark: bool,
+    },
+}
 
 impl PaletteExports {
-    const fn mode(dark: bool) -> u8 {
-        if dark { DARK } else { LIGHT }
+    fn gate(&self) -> MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, on_disk: u8) {
-        if self.on_disk.swap(on_disk, Ordering::AcqRel) != on_disk && let Some(writer) = self.writer.get() {
+    fn wake(&self) {
+        if let Some(writer) = self.writer.get() {
             // Full: it is already woken.
             let _ = writer.try_send(());
         }
@@ -50,29 +64,57 @@ impl PaletteExports {
 
     /// Whether the GTK 4 theme is exported at all.
     fn exporting(&self, on: bool) {
-        if !on {
-            self.set(NOTHING);
-        } else if self.on_disk.load(Ordering::Acquire) == NOTHING {
-            self.set(UNKNOWN);
+        let mut gate = self.gate();
+        if on {
+            if gate.on_disk == OnDisk::Nothing {
+                gate.on_disk = OnDisk::Unknown;
+            }
+        } else if gate.on_disk != OnDisk::Nothing {
+            gate.on_disk = OnDisk::Nothing;
+            gate.writing = None;
+            drop(gate);
+            self.wake();
         }
     }
 
-    /// An export of the light or `dark` palette is over.
-    fn finished(&self, dark: bool) {
-        if self.on_disk.load(Ordering::Acquire) != NOTHING {
-            self.set(Self::mode(dark));
+    /// An export of the light or `dark` palette is asked for, in place of
+    /// any before it. Returns what [`Self::finished`] needs.
+    fn started(&self, dark: bool) -> u64 {
+        let mut gate = self.gate();
+        gate.turns += 1;
+        gate.writing = Some((gate.turns, dark));
+        gate.turns
+    }
+
+    /// Export `turn` is over. One with a newer export after it says nothing:
+    /// that one is still to come. One that `ran` and failed counts, as
+    /// waiting longer would bring nothing (a `gtk.css` the shell may not
+    /// write, say). After one that didn't run to its end, nobody knows.
+    fn finished(&self, turn: u64, ran: bool) {
+        let mut gate = self.gate();
+        let Some((_, dark)) = gate.writing.take_if(|(newest, _)| *newest == turn) else { return };
+        if gate.on_disk == OnDisk::Nothing {
+            return;
+        }
+        if !ran {
+            gate.on_disk = OnDisk::Unknown;
+        } else {
+            gate.on_disk = OnDisk::Mode { dark };
+            drop(gate);
+            self.wake();
         }
     }
 
-    /// Whether the other mode's palette is on disk.
+    /// Whether the other mode's palette is on disk, or on its way there.
     fn behind(&self, dark: bool) -> bool {
-        self.on_disk.load(Ordering::Acquire) == Self::mode(!dark)
+        let gate = self.gate();
+        gate.on_disk == OnDisk::Mode { dark: !dark } || (gate.on_disk != OnDisk::Nothing && gate.writing.is_some_and(|(_, writing)| writing != dark))
     }
 
     /// Whether the desktop can be told to turn light or `dark`.
     pub fn ready(&self, dark: bool) -> bool {
-        let on_disk = self.on_disk.load(Ordering::Acquire);
-        on_disk == NOTHING || on_disk == Self::mode(dark)
+        let gate = self.gate();
+        gate.on_disk == OnDisk::Nothing || (gate.writing.is_none() && gate.on_disk == OnDisk::Mode { dark })
     }
 
     /// `writer` tells the desktop, and is woken to look again.
@@ -319,7 +361,11 @@ fn submit_inputs(
     // An undo reads the settings as they are when it starts: these at
     // least, or newer ones the observer passes on.
     worker.settings(&super::config(cx).read(cx).get().integrations.app_themes);
+    // An undo alone writes no palette.
+    let dark = inputs.undo_only.is_none().then_some(inputs.palette.is_dark);
     let reply = worker.submit(inputs, force);
+    let exports = palette_exports(cx);
+    let turn = dark.map(|dark| exports.started(dark));
     cx.spawn(async move |cx| {
         let report = reply.recv().await.unwrap_or_else(|_| {
             std::sync::Arc::new(mandara_services::app_themes::apply::Report {
@@ -331,6 +377,9 @@ fn submit_inputs(
                 ..Default::default()
             })
         });
+        if let Some(turn) = turn {
+            exports.finished(turn, !mandara_services::app_themes::worker::dropped(&report));
+        }
         cx.update(|cx| cx.refresh_windows());
         localized(report)
     })
@@ -395,7 +444,6 @@ pub fn init_app_theme_sync(cx: &mut App) {
         }
         last = Some(inputs(engine.target().clone(), cx));
         let settle = if exports.behind(engine.target().is_dark) { SWITCH_SETTLE } else { SETTLE };
-        let exports = exports.clone();
         *pending.borrow_mut() = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(settle).await;
             let task = cx.update(|cx| {
@@ -404,14 +452,13 @@ pub fn init_app_theme_sync(cx: &mut App) {
                 let plugins = &super::config(cx).read(cx).get().plugins;
                 crate::plugins::app_templates::on_in(plugins, cx).then(|| {
                     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-                    (palette.is_dark, export_app_themes(palette, cx))
+                    export_app_themes(palette, cx)
                 })
             });
-            let Some((dark, task)) = task else {
+            let Some(task) = task else {
                 return;
             };
             let files = task.await;
-            exports.finished(dark);
             cx.update(|cx| crate::powerctl::hooks::templates_rendered(&files, cx));
         }));
     }));
@@ -482,20 +529,34 @@ mod tests {
         let (wake, woken) = async_channel::bounded(1);
         exports.wakes(wake);
         assert!(exports.ready(true) && exports.ready(false), "nothing is exported");
-        exports.finished(true);
+        let export = |dark| exports.finished(exports.started(dark), true);
+        export(true);
         assert!(exports.ready(false), "still not");
 
         exports.exporting(true);
         assert!(!exports.ready(true) && !exports.ready(false) && !exports.behind(true), "not written yet");
-        exports.finished(false);
+        export(false);
         assert!(exports.ready(false) && !exports.ready(true) && exports.behind(true));
         assert!(woken.try_recv().is_ok());
-        exports.exporting(true);
-        exports.finished(false);
-        assert!(exports.ready(false) && woken.try_recv().is_err(), "nothing changed");
 
-        exports.finished(true);
+        // Its files may be there already, before it is over.
+        let dark = exports.started(true);
+        assert!(!exports.ready(false) && !exports.ready(true) && exports.behind(false));
+        assert!(exports.behind(true), "a change that follows the switch is as urgent, until dark is written");
+        // Back to light at once: the replaced export's end says nothing.
+        let light = exports.started(false);
+        exports.finished(dark, true);
+        assert!(!exports.ready(false) && !exports.ready(true) && woken.try_recv().is_err());
+        exports.finished(light, true);
+        assert!(exports.ready(false) && !exports.ready(true) && woken.try_recv().is_ok());
+
+        // Dropped halfway: neither palette is known to be there.
+        exports.finished(exports.started(true), false);
+        assert!(!exports.ready(true) && !exports.ready(false) && woken.try_recv().is_err());
+
+        export(true);
         assert!(exports.ready(true) && !exports.ready(false) && woken.try_recv().is_ok());
+        exports.started(false);
         exports.exporting(false);
         assert!(exports.ready(false) && woken.try_recv().is_ok(), "switched off: nobody waits any longer");
     }

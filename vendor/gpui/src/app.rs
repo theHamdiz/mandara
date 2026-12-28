@@ -3711,6 +3711,8 @@ impl HttpClient for NullHttpClient {
     }
 }
 
+// Mandara patch: a plain `Option<Lease>` with a `Drop`, not upstream's newer
+// standard library call, so GPUI builds with every Rust from 1.97 on.
 /// A mutable reference to an entity owned by GPUI
 pub struct GpuiBorrow<'a, T> {
     inner: Option<Lease<T>>,

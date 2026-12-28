@@ -191,8 +191,14 @@ fn save_image(path: &Path, bytes: &[u8]) -> bool {
     static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let Some(parent) = path.parent() else { return false };
     let _ = std::fs::create_dir_all(parent);
-    let written = std::fs::write(path, bytes).is_ok();
-    if written && prune_due(WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+    let write = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Beside it first: a full disk must not cost the picture that is there.
+    let part = path.with_extension(format!("{}-{write}.part", std::process::id()));
+    let written = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path)).is_ok();
+    if !written {
+        let _ = std::fs::remove_file(&part);
+    }
+    if written && prune_due(write) {
         prune_art_cache(parent, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES);
     }
     written
@@ -228,10 +234,13 @@ fn update_image(path: &Path, fetch: impl FnOnce(Option<&str>) -> Result<Picture,
     }
     let etag = saved.as_ref().and_then(|_| std::fs::read_to_string(&checked).ok()).filter(|etag| !etag.is_empty());
     let picture = fetch(etag.as_deref())?;
+    // The old tag still holds for a picture that wasn't sent again. One that
+    // was sent has its own, or none.
+    let etag = picture.etag.or(etag.filter(|_| picture.bytes.is_none())).unwrap_or_default();
     let new = picture.bytes.filter(|bytes| saved.as_ref() != Some(bytes));
     // An unsaved picture keeps no tag, or the older one would stay for good.
     if new.as_ref().is_none_or(|bytes| save_image(path, bytes)) {
-        let _ = std::fs::write(&checked, picture.etag.or(etag).unwrap_or_default());
+        let _ = std::fs::write(&checked, etag);
     }
     Ok(new)
 }
@@ -1107,6 +1116,18 @@ mod tests {
         };
         assert_eq!(update_image(&path, ask), Ok(None), "unchanged");
         assert_eq!(update_image(&path, |_| unreachable!("asked today")), Ok(None));
+
+        // Sent again without a tag: the old one isn't its tag.
+        old();
+        assert_eq!(update_image(&path, |_| answer(Some(b"third"), None)), Ok(Some(b"third".to_vec())));
+        assert_eq!(std::fs::read(path.with_extension("checked")).unwrap(), b"");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "nothing half-written stays");
+
+        // It can't be replaced: nothing is left beside it.
+        let folder = dir.path().join("folder");
+        std::fs::create_dir_all(folder.join("full")).unwrap();
+        assert!(!save_image(&folder, b"face"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
 
         // Pruned: the tag left behind must not keep it away.
         std::fs::remove_file(&path).unwrap();

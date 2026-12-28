@@ -134,6 +134,12 @@ const REPLACED: &str = "a newer app-theme request replaced this one";
 /// shown, see `mandara_i18n::t`).
 pub const STOPPED: &str = mandara_i18n::tk("App templates was switched off");
 
+/// Whether `report` answers an export that never got to its end: refused,
+/// replaced or stopped. One that failed did.
+pub fn dropped(report: &Report) -> bool {
+    report.errors.get("export").is_some_and(|error| [BUSY, REPLACED, STOPPED].contains(&error.as_str()))
+}
+
 struct Request {
     inputs: Arc<Inputs>,
     generation: u64,
@@ -1224,7 +1230,9 @@ mod tests {
         let undo = b.worker.submit(undo(&["user:own"]), true);
         b.release.send(()).unwrap();
         let _ = running.recv_blocking();
-        assert!(plain.recv_blocking().unwrap().errors.values().any(|e| e == REPLACED));
+        let replaced = plain.recv_blocking().unwrap();
+        assert!(replaced.errors.values().any(|e| e == REPLACED) && dropped(&replaced));
+        assert!(dropped(&failed(BUSY)) && dropped(&failed(STOPPED)) && !dropped(&failed("disk full")) && !dropped(&Report::default()));
         assert!(undo.recv_blocking().unwrap().errors.is_empty());
     }
 

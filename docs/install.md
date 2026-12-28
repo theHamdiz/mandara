@@ -1034,7 +1034,7 @@ can't add its own. To open the launcher with a key:
 
 Nothing happens when you press it? Plasma may not find `mandara`: use the full
 path that `command -v mandara` prints in a terminal. Other commands work the
-same way, for example `mandara msg session menu toggle`; `mandara msg` lists
+same way, for example `mandara msg session menu toggle`; `mandara commands` lists
 them all ([Commands](commands.md)).
 
 Keep resolution, scaling, arrangement, input, window rules, effects and

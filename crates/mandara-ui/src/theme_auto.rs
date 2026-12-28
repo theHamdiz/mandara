@@ -697,7 +697,8 @@ pub fn init(cx: &mut App) {
             // GTK 4 apps repaint when the color-scheme changes, but don't read
             // their stylesheet again when it is written after that. A request
             // that waits stays in the slot, where a newer one replaces it.
-            if waits(Request::decode(slot.load(Ordering::Acquire)), |dark| exports.ready(dark)) {
+            let encoded = slot.load(Ordering::Acquire);
+            if waits(Request::decode(encoded), |dark| exports.ready(dark)) {
                 let (since, _) = waiting.get_or_insert_with(|| {
                     // Before the timer starts: it is over once that ends.
                     let since = Instant::now();
@@ -713,8 +714,12 @@ pub fn init(cx: &mut App) {
                 tracing::info!("desktop theme: the app themes are late, not waiting for them");
             }
             waiting = None;
-            let encoded = slot.swap(0, Ordering::AcqRel);
             let Some(Request { generation, gtk_only, dark }) = Request::decode(encoded) else { continue };
+            // Only the request just checked: a newer one is checked itself.
+            if slot.compare_exchange(encoded, 0, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                let _ = late.try_send(());
+                continue;
+            }
             // Before writing, so the UI sees it with the first echo.
             *taken.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = (encoded, Instant::now());
             let report = system_theme::apply(dark, !gtk_only, &env, &system_theme::GsettingsCommand);
