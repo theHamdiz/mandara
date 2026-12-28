@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.68.0 — 2026-12-28
+
 Type Korean, Chinese, Japanese and more with your input method, install through
 Nix again, and open the launcher on the screen you click. GTK 4 apps follow a
 light/dark switch with the right colors, Studio shows contributors' new
