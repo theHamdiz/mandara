@@ -1334,6 +1334,8 @@ struct Trans {
     /// The incoming wallpaper alone, for the [`Backdrop`] to show from the
     /// end of the transition on ([`Want::still`]).
     behind: Option<Frame>,
+    /// Over, but the backdrop can't show that yet: this plane does.
+    held: bool,
     /// The baked desktop includes the incoming depth subject (one cut out
     /// later fades in once the transition is over).
     baked_cut: bool,
@@ -2013,10 +2015,11 @@ impl Renderer {
             WallpaperTransition::Wipe | WallpaperTransition::Grow | WallpaperTransition::Ripple | WallpaperTransition::Tide | WallpaperTransition::Tear => host.set_view(id, WALLPAPER[to], Some(reveal(t.kind, e, geom, t.rtl))),
             _ => {}
         }
-        // No free buffer for the wallpaper's own pixels: the baked desktop
+        // No free buffer for the wallpaper's own pixels, or no backdrop yet
+        // for one that stays still: the baked desktop
         // stays at full strength and the next frame tries again.
         if p >= 1.0 && !finish_transition(host, out, alpha, &mut self.backdrop)? {
-            tracing::debug!("wallpaper transition: no buffer to restore the wallpaper yet");
+            tracing::debug!("wallpaper transition: the wallpaper can't take over yet");
         }
         Ok(())
     }
@@ -2255,7 +2258,9 @@ impl Renderer {
         }
         for out in &self.outs {
             let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
-            if animating {
+            if out.trans.as_ref().is_some_and(|t| t.held) {
+                at(BACKDROP_CONFIGURE_POLL);
+            } else if animating {
                 // Woken by the frame callback; the timeout covers a hidden desktop.
                 at(if host.frame_ready(out.id) { Duration::ZERO } else { FRAME_TIMEOUT });
             }
@@ -2495,12 +2500,7 @@ impl Backdrop {
     /// Shows `frame` on `id`. A copy waits only when that canvas is not
     /// configured yet.
     fn paint(&mut self, id: u32, frame: &Frame) {
-        let Some(bd) = self.host.as_mut() else { return };
-        self.pending.remove(&id);
-        let _ = bd.pump();
-        bd.ensure_canvas(id, None);
-        let _ = bd.pump();
-        if backdrop_ready(bd, id) && show_on_backdrop(bd, id, frame) {
+        if self.host.is_none() || self.show(id, frame) {
             return;
         }
         match frame.duplicate() {
@@ -2509,6 +2509,16 @@ impl Backdrop {
             }
             Err(err) => tracing::warn!("niri wallpaper backdrop: {err:#}"),
         }
+    }
+
+    /// Shows `frame` on `id` if that canvas takes it right now.
+    fn show(&mut self, id: u32, frame: &Frame) -> bool {
+        self.pending.remove(&id);
+        let Some(bd) = self.host.as_mut() else { return false };
+        let _ = bd.pump();
+        bd.ensure_canvas(id, None);
+        let _ = bd.pump();
+        backdrop_ready(bd, id) && show_on_backdrop(bd, id, frame)
     }
 
     fn clear(&mut self, id: u32) {
@@ -2661,7 +2671,7 @@ fn show(
             WallpaperTransition::Fade => host.set_alpha(id, WALLPAPER[incoming], 0.0),
             _ => host.set_view(id, WALLPAPER[incoming], Some(reveal(kind, 0.0, geom, scene.rtl))),
         }
-        out.trans = Some(Trans { from, kind, start: Instant::now(), dur, rtl: scene.rtl, under, behind, baked_cut: baked == Some(true) });
+        out.trans = Some(Trans { from, kind, start: Instant::now(), dur, rtl: scene.rtl, under, behind, held: false, baked_cut: baked == Some(true) });
     }
     Ok(())
 }
@@ -2752,7 +2762,7 @@ fn bring(out: &mut Out, want: Want, loaded: Loaded, kind: WallpaperTransition, s
 /// Ends the running transition: the incoming wallpaper stays alone, with
 /// its own pixels painted back over the baked desktop (the live planes
 /// switch to it in the same commit). `false` while no buffer is free for
-/// that: the transition stays, at its end, for the next frame to finish.
+/// that, or the backdrop can't show it yet: the transition stays, at its end, for the next frame to finish.
 fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool, backdrop: &mut Backdrop) -> anyhow::Result<bool> {
     let id = out.id;
     let Some(t) = out.trans.as_ref() else { return Ok(true) };
@@ -2762,10 +2772,16 @@ fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool, backdrop: &mut
     if fits && !t.under.is_empty() && !host.repair(id, WALLPAPER[out.cur], &t.under)? {
         return Ok(false);
     }
+    // Behind first: this plane still covers it with the same picture.
+    if let Some(t) = out.trans.as_mut()
+        && let Some(frame) = &t.behind
+        && !backdrop.show(id, frame)
+    {
+        t.held = true;
+        return Ok(false);
+    }
     let Some(mut t) = out.trans.take() else { return Ok(true) };
-    if let Some(frame) = t.behind.take() {
-        // Behind first: this plane still covers it with the same picture.
-        backdrop.paint(id, &frame);
+    if t.behind.is_some() {
         backdrop.pump();
         host.hide(id, WALLPAPER[out.cur]);
     }

@@ -66,7 +66,7 @@ while it plays); reduced motion makes it a fade.
 
 By default each Niri workspace carries its own copy of the wallpaper, and the
 Overview shows them all over one more. Turn on **Keep the wallpaper still**
-(Studio → Wallpaper → Desktop, `wallpaper.still_on_niri`) and there is one
+(Studio → Wallpaper → Fit & effects → Desktop, `wallpaper.still_on_niri`) and there is one
 wallpaper per monitor, in place behind see-through workspaces: the desktop
 clock, widgets and windows move and scale with their workspace, the picture
 doesn't. The right-click menu, transitions and video wallpapers work as before.

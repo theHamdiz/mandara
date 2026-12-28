@@ -613,3 +613,32 @@ fn a_new_look_never_replaces_one_that_cannot_be_read() {
     assert_ne!(second.id, first.id);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "format = 99\n");
 }
+
+#[test]
+fn two_looks_saved_at_once_get_a_file_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let look = builtin_file(&looks::LOOKS[0], "2026-12-01");
+    let saved: Vec<String> = std::thread::scope(|scope| {
+        let saves: Vec<_> = (0..8)
+            .map(|_| {
+                let (mut look, dir) = (look.clone(), dir.path());
+                scope.spawn(move || save_new_in(dir, &mut look).map(|_| look.id).unwrap())
+            })
+            .collect();
+        saves.into_iter().map(|save| save.join().unwrap()).collect()
+    });
+    let ids: std::collections::BTreeSet<&String> = saved.iter().collect();
+    assert_eq!((ids.len(), list_in(dir.path()).len()), (8, 8), "{saved:?}");
+}
+
+/// A corner that runs a command stays on your desktop: the file, which may
+/// be shared, leaves it out and can be read again.
+#[test]
+fn a_saved_look_leaves_command_corners_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = ShellConfig::default();
+    cfg.hot_corners.top_left.action = toml::Value::from("command").try_into().unwrap();
+    let mut look = whole_setup(corniche(), &cfg, &[], "2026-12-01");
+    save_new_in(dir.path(), &mut look).unwrap();
+    assert_eq!(list_in(dir.path()).len(), 1);
+}

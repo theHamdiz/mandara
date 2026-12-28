@@ -620,8 +620,9 @@ pub fn sanitize(look: &mut UserLook) {
     drop_forbidden(&mut look.settings);
     let mut leaves = Vec::new();
     looks::leaves(&look.settings, "", &mut leaves);
-    for (path, _) in leaves {
-        if !owned(&path) {
+    for (path, value) in leaves {
+        // (Reading the file refuses a corner that runs a command.)
+        if !owned(&path) || runs_command(&path, &value) {
             crate::profiles::set_path(&mut look.settings, &path, None);
         }
     }
@@ -1069,6 +1070,32 @@ pub fn tidy() -> Result<Vec<(String, String)>> {
 
 pub fn save(look: &UserLook) -> Result<PathBuf> {
     save_in(&looks_dir(), look)
+}
+
+/// Saves `look`, a new one, under an id of its own, made of its name.
+pub fn save_new(look: &mut UserLook) -> Result<PathBuf> {
+    save_new_in(&looks_dir(), look)
+}
+
+/// [`save_new`] into `dir`. The file is made before it is written: of two
+/// saves at once, each gets its own.
+fn save_new_in(dir: &Path, look: &mut UserLook) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    loop {
+        look.id = unique_id(&look.name, &taken_ids_in(dir));
+        let path = file_in(dir, &look.id)?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {}
+            // Taken since the list was read (which failing would never end).
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && taken_ids_in(dir).contains(&look.id) => continue,
+            Err(err) => return Err(err).with_context(|| format!("creating {}", path.display())),
+        }
+        let saved = save_in(dir, look);
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return saved;
+    }
 }
 
 pub fn delete(id: &str) -> Result<()> {

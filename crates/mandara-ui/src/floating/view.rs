@@ -111,8 +111,9 @@ struct Card {
     /// Focused by presses on the card itself (not on a text field), so the
     /// keyboard bridge knows nothing wants keys.
     focus: FocusHandle,
-    /// What was typed into last.
+    /// What was typed into last, and what it focuses by itself as it opens.
     typed: Option<gpui::WeakFocusHandle>,
+    first_typed: Option<gpui::WeakFocusHandle>,
     /// The card's rect, animated.
     bounds: SpringValue<Bounds<Pixels>>,
     /// Its resting top-left.
@@ -299,6 +300,7 @@ impl FloatingView {
             panel_cx,
             focus: cx.focus_handle(),
             typed: None,
+            first_typed: None,
             bounds,
             origin,
             content,
@@ -467,6 +469,7 @@ impl FloatingView {
             && let Some(card) = self.cards.iter_mut().find(|c| c.focus.contains_focused(window, cx))
         {
             card.typed = Some(focused.downgrade());
+            card.first_typed.get_or_insert_with(|| focused.downgrade());
         }
         if wants != self.keyboard {
             self.keyboard = wants;
@@ -476,10 +479,11 @@ impl FloatingView {
         }
     }
 
-    /// Types into `id`'s card: into what was typed into last, else into
-    /// what it focuses by itself as it opens.
+    /// Types into `id`'s card: into what was typed into last if it is still
+    /// there (a name field goes once it is named), else into what the card
+    /// focuses by itself as it opens.
     pub fn type_into(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let last = self.card(id).and_then(|c| c.typed.as_ref()).and_then(|f| f.upgrade());
+        let last = self.card(id).and_then(|c| [&c.typed, &c.first_typed].into_iter().flatten().filter_map(|f| f.upgrade()).find(|f| c.focus.contains(f, window)));
         if let Some(focus) = last {
             focus.focus(window, cx);
         }

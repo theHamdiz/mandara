@@ -2146,8 +2146,7 @@ pub fn save_current_look(
         let roll = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         look.name = mandara_config::look_maker::free_two_words(roll, palette.primary, palette.is_dark, &names);
     }
-    look.id = ul::unique_id(&look.name, &ul::taken_ids());
-    ul::save(&look)?;
+    ul::save_new(&mut look)?;
     Ok(look)
 }
 

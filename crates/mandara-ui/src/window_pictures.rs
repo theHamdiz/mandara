@@ -64,12 +64,12 @@ impl Batch {
     }
 }
 
-/// The picture of window `id` for the element `key`, drawn `width` logical
-/// px wide: `None` until it is captured, and where the compositor can't.
+/// The picture of window `id` for the element `key` (one of its own, since
+/// each asks for its own size), drawn `width` logical px wide: `None` until it is captured, and where the compositor can't.
 /// Dropped with the element.
-pub fn picture(key: &str, id: u64, width: f32, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub fn picture(key: impl Into<ElementId>, id: u64, width: f32, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
     let physical = (width * window.scale_factor()).clamp(1.0, MAX_WIDTH).round() as u32;
-    let key = ElementId::Name(SharedString::from(format!("{key}/window-{id}")));
+    let key = ElementId::NamedChild(Arc::new(key.into()), SharedString::from(format!("window-{id}")));
     let hold = window.use_keyed_state(key, cx, |_, cx| Hold::new(id, physical, cx));
     if hold.read(cx).width != physical {
         hold.update(cx, |hold, cx| hold.resized(physical, cx));

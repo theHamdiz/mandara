@@ -221,6 +221,8 @@ pub struct ShellView {
     last_press: Option<Instant>,
     /// The surface holds the keyboard for a panel opened by shortcut.
     holds_keyboard: bool,
+    /// The panel and sidebar shown here when the keys last went to them.
+    keys_for: (Option<String>, bool),
     /// Pending confirmation that keyboard focus really left the surface.
     deactivate_task: Option<Task<()>>,
     /// Progress handle shared with the sidebar cards' staggered reveal.
@@ -737,10 +739,14 @@ impl ShellView {
             if std::mem::replace(&mut this.holds_keyboard, holds) != holds {
                 window.set_keyboard_interactivity(if holds { gpui::layer_shell::KeyboardInteractivity::Exclusive } else { gpui::layer_shell::KeyboardInteractivity::OnDemand });
             }
-            if s.panel_on(&this.monitor).is_some()
-                || (s.sidebar_open && s.sidebar_visible_on(&this.monitor))
-            {
+            let shows = (s.panel_on(&this.monitor).map(str::to_string), s.sidebar_open && s.sidebar_visible_on(&this.monitor));
+            let same = this.keys_for == shows;
+            // What is typed into in there keeps the focus.
+            if (shows.0.is_some() || shows.1) && !(same && this.focus.contains_focused(window, cx)) {
                 this.focus.focus(window, cx);
+            }
+            if !same {
+                this.keys_for = shows;
             }
             cx.notify();
         })
@@ -873,6 +879,7 @@ impl ShellView {
             last_press: None,
             deactivate_task: None,
             holds_keyboard: false,
+            keys_for: (None, false),
             menu_anchor: 0.0,
             sidebar_cx: PanelCx::new(),
             autohide: crate::bar::autohide::AutoHide::new(

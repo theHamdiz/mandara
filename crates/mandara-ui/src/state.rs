@@ -152,8 +152,12 @@ impl ShellState {
     /// once. (After a click the compositor gives the bar the keyboard; a
     /// pinned panel leaves it to your windows.)
     pub fn type_into_panel(&mut self, cx: &mut Context<Self>) {
-        if self.panel.is_some() && !self.panel_pinned && self.click_output.is_none() && !std::mem::replace(&mut self.panel_keys, true) {
-            cx.notify();
+        if self.panel.is_some() && !self.panel_pinned && self.click_output.is_none() {
+            // One that was a peek stays: the pointer may be anywhere.
+            let peeked = std::mem::take(&mut self.panel_peek);
+            if !std::mem::replace(&mut self.panel_keys, true) || peeked {
+                cx.notify();
+            }
         }
     }
 
@@ -1062,6 +1066,12 @@ mod tests {
             assert!(!s.panel_peeks());
             s.open_panel_at("taskbar", part(10.0), true, cx);
             assert!(!s.panel_peeks(), "resting on another part does not make it leave again");
+            s.set_panel(None, cx);
+            s.click_output = None;
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(s.panel_peeks());
+            s.type_into_panel(cx);
+            assert!(!s.panel_peeks(), "typed into, it stays");
         });
     }
 

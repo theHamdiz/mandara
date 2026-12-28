@@ -60,6 +60,8 @@ const WELL_ALPHA: f32 = 0.06;
 const HOVER_ALPHA: f32 = 0.08;
 const PRESS_ALPHA: f32 = 0.13;
 const FOCUSED_ALPHA: f32 = 0.14;
+/// The card or row the keyboard is on.
+const KEYS_ALPHA: f32 = 0.26;
 
 /// What the panel shows: an app of the taskbar, or one of its windows when
 /// each has a button of its own.
@@ -291,7 +293,7 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
 /// The picture of `w` in a well `width` px wide, or its app's icon where
 /// there is none (yet).
 fn picture(w: &Toplevel, width: f32, icon: f32, radius: f32, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let shot = crate::window_pictures::picture("taskbar", w.id, width, window, cx);
+    let shot = crate::window_pictures::picture("taskbar-preview", w.id, width, window, cx);
     let well = div()
         .flex_none()
         .w(px(width))
@@ -321,14 +323,17 @@ fn close_button(w: &Toplevel, palette: &MandaraPalette) -> impl IntoElement + us
     })
 }
 
-/// The clickable ground of a card or row: a click switches to the window, a
-/// middle click closes it.
+/// The clickable ground of a card or row: a click (Enter, Space) switches to
+/// the window, a middle click (Delete) closes it.
 fn ground(w: &Toplevel, radius: f32, strip: Option<&HStrip>, palette: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     let accent = readable(palette.primary, palette);
     let (hover, press) = (palette.on_surface.with_alpha(HOVER_ALPHA), palette.on_surface.with_alpha(PRESS_ALPHA));
-    let (target, id, strip) = (w.clone(), w.id, strip.cloned());
+    let (target, id, strip, focus) = (w.clone(), w.id, strip.cloned(), accent.with_alpha(KEYS_ALPHA));
     div()
         .id(("taskbar-preview", w.id))
+        .focusable()
+        .tab_index(0)
+        .focus_visible(move |s| s.bg(focus.hsla()))
         .flex_none()
         .rounded(px(crate::style::radius(radius)))
         .cursor_pointer()
@@ -341,6 +346,12 @@ fn ground(w: &Toplevel, radius: f32, strip: Option<&HStrip>, palette: &MandaraPa
             }
         })
         .on_mouse_down(MouseButton::Middle, move |_, _, cx| crate::windows::close(id, cx))
+        .on_key_down(move |e, _, cx| {
+            if e.keystroke.key == "delete" {
+                cx.stop_propagation();
+                crate::windows::close(id, cx);
+            }
+        })
 }
 
 fn title(w: &Toplevel, palette: &MandaraPalette) -> impl IntoElement + use<> {

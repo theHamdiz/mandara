@@ -483,8 +483,7 @@ impl StudioView {
         form::job(
             cx,
             move || {
-                look.id = ul::unique_id(&look.name, &ul::taken_ids());
-                ul::save(&look).map(|_| look).map_err(|e| format!("{e:#}"))
+                ul::save_new(&mut look).map(|_| look).map_err(|e| format!("{e:#}"))
             },
             move |this, result, cx| match result {
                 Ok(look) => {

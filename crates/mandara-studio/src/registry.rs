@@ -1187,7 +1187,8 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
             Some(tk("Turn on Sliders as visualizers first"))
         }
         "/wallpaper/still_on_niri" if running_compositor() != Some(mandara_config::compositor::Target::Niri) => Some(tk("Niri only")),
-        "/wallpaper/depth_effect" if cfg.wallpaper.still_on_niri && running_compositor() == Some(mandara_config::compositor::Target::Niri) => Some(tk("Turn off Keep the wallpaper still first")),
+        "/wallpaper/still_on_niri" if !mandara_ui::backdrop::software_enabled() => Some(tk("Not available here")),
+        "/wallpaper/depth_effect" if cfg.wallpaper.still_on_niri && mandara_ui::backdrop::software_enabled() && running_compositor() == Some(mandara_config::compositor::Target::Niri) => Some(tk("Turn off Keep the wallpaper still first")),
         "/launcher/look/type_in_overview" => overview_typing_locked(running_compositor(), cfg.launcher.enabled),
         "/edges/launcher_bottom" if cfg.dock_enabled() => {
             Some(tk("Click only while the dock is on"))

@@ -600,7 +600,10 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
     if let Some(of) = n.text.strip_prefix(WINDOW_PICTURE).filter(|_| n.image == 0) {
         // A live picture of a window, drawn by the host: the plugin only
         // names it. Without the grant, or once it closed, a soft placeholder.
-        let shot = of.parse().ok().filter(|_| frame.previews).and_then(|id| crate::window_pictures::picture(&frame.key, id, w, window, cx));
+        let shot = of.parse().ok().filter(|_| frame.previews).and_then(|window_id| {
+            let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), frame.key.to_string().into());
+            crate::window_pictures::picture(key, window_id, w, window, cx)
+        });
         let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().rounded(px(radius)).overflow_hidden().bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla());
         // (A flex child keeps both sizes; a block one follows its own shape.)
         let shell = shell.children(shot.map(|image| gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(gpui::ObjectFit::Contain)));

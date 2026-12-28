@@ -95,8 +95,9 @@ const MONITOR_GRID: CardGrid = CardGrid {
 const MONITOR_CARD_H_PX: f32 = DIM_60_PX;
 /// Profile cards: equal width and height whatever their names.
 const PROFILE_GRID: CardGrid = CardGrid {
-    min_w: 220.0,
-    max_w: 360.0,
+    // The longest *Apply* of any language beside the round buttons.
+    min_w: 332.0,
+    max_w: 512.0,
     gap: SPACE_12_PX,
 };
 const PROFILE_PAD_PX: f32 = SPACE_14_PX;
@@ -204,6 +205,7 @@ impl DisplaysStudio {
             generation: self.generation.wrapping_add(1),
             busy: self.busy,
             testing: self.testing,
+            trying: self.trying,
             support: self.support,
             night: self.night,
             night_at: self.night_at,
@@ -691,7 +693,8 @@ fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView
                         let _ = this.update(cx, |_, cx| {
                             let kept = matches!(result, Ok(true));
                             st(cx).kept(result);
-                            if let Some(id) = st(cx).trying.take().filter(|_| kept) {
+                            // A failed one can be kept again.
+                            if kept && let Some(id) = st(cx).trying.take() {
                                 update_config(cx, |c| c.displays.last_profile = id);
                             }
                             cx.notify();
