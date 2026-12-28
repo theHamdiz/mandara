@@ -369,7 +369,7 @@ const LOOK: &[Action] = &[
             let cfg = config(cx).read(cx).snapshot();
             let next = match &cfg.theme.source {
                 ThemeSource::Preset { preset } => catalog::next_id(preset, &cfg.looks.hidden_themes),
-                _ => catalog::DEFAULT_THEME.to_string(),
+                _ => catalog::first_id(&cfg.looks.hidden_themes),
             };
             apply_theme(next, cx);
         },

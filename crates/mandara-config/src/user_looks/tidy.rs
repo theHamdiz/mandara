@@ -168,14 +168,21 @@ pub fn tidy_in(dir: &Path) -> Result<Vec<(String, String)>> {
     Ok(moved)
 }
 
+/// Whether the file of `look` was named after a copy: "sea-custom", also
+/// when the Look was renamed since, or the name's beginning when it was too
+/// long to hold its ending.
+fn named_as_copy(look: &UserLook) -> bool {
+    let number = |rest: &str| rest.is_empty() || rest.strip_prefix('-').is_some_and(|n| n.parse::<u32>().is_ok());
+    look.id.contains("-custom") || (!endings(&look.name).1.is_empty() && look.id.strip_prefix(&unique_id(&look.name, &[])).is_some_and(number))
+}
+
 /// The ids that changed, and whether every copy was seen to.
 fn name_plainly(dir: &Path) -> Result<(Vec<(String, String)>, bool)> {
     let mut texts = BTreeMap::new();
     let all: Vec<UserLook> = read_all(dir)?
         .into_iter()
         .map(|(look, text)| {
-            // Every copy's file was named after it.
-            if look.id.contains("-custom") {
+            if named_as_copy(&look) {
                 texts.insert(look.id.clone(), text);
             }
             look
@@ -191,10 +198,16 @@ fn name_plainly(dir: &Path) -> Result<(Vec<(String, String)>, bool)> {
             (look, base, numbers)
         })
         .collect();
-    let yours = |base: &str| named.iter().any(|(look, _, numbers)| numbers.is_empty() && same_name(&look.name, base));
+    // Written down by a cleanup that was stopped halfway: it had chosen the
+    // copies, and the plain Looks they lead to are its own, not yours.
+    let mut renamed = renamed_in(dir);
+    let yours = |base: &str| {
+        let own = |id: &String| renamed.values().any(|now| now == id);
+        named.iter().any(|(look, _, numbers)| numbers.is_empty() && same_name(&look.name, base) && !own(&look.id))
+    };
     let builtin = |base: &str| looks::LOOKS.iter().any(|l| same_name(l.name, base));
     let nested = |(look, base, numbers): &(UserLook, String, Vec<u32>)| {
-        numbers.len() > 1 || (numbers.len() == 1 && !builtin(base) && yours(base)) || look.id.contains("-custom-custom")
+        texts.contains_key(&look.id) && (renamed.contains_key(&look.id) || numbers.len() > 1 || (numbers.len() == 1 && !builtin(base) && yours(base)) || look.id.contains("-custom-custom"))
     };
     let (mut todo, settled): (Vec<_>, Vec<_>) = named.iter().cloned().partition(|entry| nested(entry));
     if todo.is_empty() {
@@ -204,8 +217,6 @@ fn name_plainly(dir: &Path) -> Result<(Vec<(String, String)>, bool)> {
     let mut settled: Vec<(UserLook, String)> = settled.into_iter().map(|(look, base, _)| (look, base)).collect();
     // The names you gave are taken before any copy gets one.
     let kept_names: Vec<String> = todo.iter().filter(|(_, _, numbers)| numbers.is_empty()).map(|(look, ..)| look.name.clone()).collect();
-    // Written down by a cleanup that was stopped halfway.
-    let mut renamed = renamed_in(dir);
     let mut ids = taken_ids_in(dir);
     let (mut moved, mut plain_looks) = (Vec::new(), Vec::new());
     for (old, base, numbers) in todo {
@@ -365,6 +376,56 @@ mod tests {
                 assert_eq!(names(), finished);
             }
         }
+    }
+
+    /// The plain copy it wrote isn't taken for a Look you named, which would
+    /// make a copy of the one it left alone.
+    #[test]
+    fn a_stopped_cleanup_ends_as_one_that_was_not() {
+        let olds = [look("Mine · Custom", "mine-custom", "zen", 0.6), look("Mine · Custom · Custom", "mine-custom-custom", "zen", 0.7)];
+        // One that holds the same as the Look you named joins it.
+        let same = [look("Mine", "mine", "zen", 0.6), olds[0].clone(), olds[1].clone()];
+        for (files, expected) in [(&olds[..], &["mine", "mine-custom"][..]), (&same[..], &["mine", "mine-2"])] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path();
+            files.iter().for_each(|l| drop(save_in(dir, l).unwrap()));
+            tidy_in(dir).unwrap();
+            let ids = || list_in(dir).into_iter().map(|l| (l.id, l.name)).collect::<Vec<_>>();
+            let finished = ids();
+            assert_eq!(finished.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), expected);
+            std::fs::remove_file(dir.join(DONE_FILE)).unwrap();
+            for old in &olds {
+                if !dir.join(format!("{}.toml", old.id)).exists() {
+                    save_in(dir, old).unwrap();
+                }
+            }
+            tidy_in(dir).unwrap();
+            assert_eq!(ids(), finished);
+        }
+    }
+
+    /// A long name leaves no room for "-custom" in the file's name.
+    #[test]
+    fn copies_with_a_long_name_are_found() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let base = "Evening".repeat(6) + "ab";
+        let mut ids: Vec<String> = Vec::new();
+        for (n, ending) in ["", " · Custom", " · Custom · Custom"].into_iter().enumerate() {
+            let name = format!("{base}{ending}");
+            let id = unique_id(&name, &ids);
+            assert!(!id.contains("-custom"), "{id}");
+            save_in(dir, &look(&name, &id, "zen", 0.5 + n as f32 / 10.0)).unwrap();
+            ids.push(id);
+        }
+        tidy_in(dir).unwrap();
+        let names: Vec<String> = list_in(dir).into_iter().map(|l| l.name).collect();
+        assert_eq!(names, [base.clone(), format!("{base} 2"), format!("{base} 3")]);
+        // One you called so yourself keeps its name.
+        let other = tempfile::tempdir().unwrap();
+        save_in(other.path(), &look("Sea", "sea", "zen", 0.5)).unwrap();
+        save_in(other.path(), &look("Sea · Custom", "my-evening", "zen", 0.6)).unwrap();
+        assert_eq!(tidy_in(other.path()).unwrap(), Vec::new());
     }
 
     /// The same for a copy you had named yourself.

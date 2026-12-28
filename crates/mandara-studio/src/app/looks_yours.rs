@@ -220,23 +220,27 @@ fn run_check(check: u64, cx: &mut App) {
     if active.is_empty() {
         return;
     }
-    let cached = st(cx).looks.as_deref().and_then(|l| l.iter().find(|x| x.id == active).cloned());
-    let builtin = looks::find(&active).is_some();
+    // The Look of yours the change goes into: the one you are on, or the one
+    // this session made of the built-in one.
+    let own = if looks::find(&active).is_some() { st(cx).session.get(&active).cloned() } else { Some(active) };
     let work = cx.background_executor().spawn({
         let cfg = cfg.clone();
         async move {
-            let user = if builtin { None } else { cached.or_else(|| ul::find(&cfg.looks.active)) };
-            let outcome = customized_of(&cfg, user.as_ref());
-            (user, outcome, ul::owned_print(&cfg))
+            // Its file, not the list read earlier: it may have been renamed
+            // or deleted from the command line since.
+            let own = own.and_then(|id| ul::find(&id));
+            let on = own.as_ref().filter(|look| look.id == cfg.looks.active);
+            let outcome = customized_of(&cfg, on);
+            (own, outcome, ul::owned_print(&cfg))
         }
     });
     cx.spawn(async move |cx| {
-        let (user, outcome, print) = work.await;
+        let (own, outcome, print) = work.await;
         cx.update(|cx| {
             if st(cx).check != check {
                 return; // a newer check is on its way
             }
-            settle(&cfg, user, outcome, print, cx);
+            settle(&cfg, own, outcome, print, cx);
         });
     })
     .detach();
@@ -250,7 +254,7 @@ fn customized_of(cfg: &ShellConfig, user: Option<&UserLook>) -> Customized {
     ul::customized(cfg, user)
 }
 
-fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print: String, cx: &mut App) {
+fn settle(cfg: &ShellConfig, own: Option<UserLook>, outcome: Customized, print: String, cx: &mut App) {
     let active = cfg.looks.active.clone();
     match outcome {
         Customized::No => {}
@@ -261,16 +265,9 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
         }),
         Customized::Changed { parent, delta } => {
             let s = st(cx);
-            // The Look of yours you are on, else the one this session made
-            // of the built-in one.
-            let find = |id: &String| s.looks.as_deref().and_then(|l| l.iter().find(|x| x.id == *id).cloned());
-            let existing = match user {
-                Some(user) => Some(find(&user.id).unwrap_or(user)),
-                None => s.session.get(&active).and_then(find),
-            };
             let names: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
             let mut ids: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
-            let (look, reverted) = match existing {
+            let (look, reverted) = match own {
                 Some(mut look) => {
                     let reverted = delta.is_empty() && st(cx).auto_names.get(&look.id) == Some(&look.name);
                     look.take(delta, cfg);

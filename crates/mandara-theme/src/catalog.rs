@@ -188,10 +188,25 @@ pub fn find(id: &str) -> Option<ThemeDef> {
 /// The id after `id` in catalog order (wrapping), without the themes of
 /// your own you put away (`hidden`).
 pub fn next_id(id: &str, hidden: &[String]) -> String {
-    let themes = catalog();
+    next_in(&catalog(), id, hidden)
+}
+
+/// The theme "Next theme" starts from when the colours come from no theme:
+/// the default one, or the next when one of your own took its place and you
+/// put that away.
+pub fn first_id(hidden: &[String]) -> String {
+    first_in(&catalog(), hidden)
+}
+
+fn next_in(themes: &[ThemeDef], id: &str, hidden: &[String]) -> String {
     let i = themes.iter().position(|t| t.id == id).map(|i| i + 1).unwrap_or(0);
     let next = (0..themes.len()).map(|n| &themes[(i + n) % themes.len()]).find(|t| !t.put_away(hidden));
     next.map_or_else(|| id.to_string(), |t| t.id.clone())
+}
+
+fn first_in(themes: &[ThemeDef], hidden: &[String]) -> String {
+    let away = themes.iter().any(|t| t.id == DEFAULT_THEME && t.put_away(hidden));
+    if away { next_in(themes, DEFAULT_THEME, hidden) } else { DEFAULT_THEME.to_string() }
 }
 
 /// Pushes `fg` away from `bg` in lightness until it reaches `min` contrast.
@@ -392,14 +407,20 @@ mod tests {
 
     #[test]
     fn next_theme_passes_over_the_ones_of_yours_you_put_away() {
-        let ids: Vec<String> = builtin().iter().map(|t| t.id.clone()).collect();
+        let mut themes = builtin().to_vec();
+        let ids: Vec<String> = themes.iter().map(|t| t.id.clone()).collect();
         // One that comes with Mandara can't be put away.
-        let next = next_id(&ids[0], std::slice::from_ref(&ids[1]));
-        assert_eq!(next, ids[1]);
-        let mut own = builtin()[1].clone();
-        assert!(!own.put_away(std::slice::from_ref(&own.id)));
-        own.origin = ThemeOrigin::User { path: "own.toml".into() };
-        assert!(own.put_away(std::slice::from_ref(&own.id)) && !own.put_away(&[]));
+        assert_eq!(next_in(&themes, &ids[0], &ids[1..2]), ids[1]);
+        themes[1].origin = ThemeOrigin::User { path: "own.toml".into() };
+        assert_eq!(next_in(&themes, &ids[0], &ids[1..2]), ids[2]);
+        assert_eq!(next_in(&themes, &ids[0], &[]), ids[1]);
+        // Neither can the theme a cycle starts from, unless it is yours.
+        let at = ids.iter().position(|id| id == DEFAULT_THEME).unwrap();
+        let away = &ids[at..=at];
+        assert_eq!(first_in(&themes, away), DEFAULT_THEME);
+        themes[at].origin = ThemeOrigin::User { path: "own.toml".into() };
+        assert_ne!(first_in(&themes, away), DEFAULT_THEME);
+        assert_eq!(first_in(&themes, &[]), DEFAULT_THEME);
     }
 
     #[test]

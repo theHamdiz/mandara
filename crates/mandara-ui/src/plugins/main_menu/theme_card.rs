@@ -162,7 +162,10 @@ impl Catalog {
         self.hidden = hidden.to_vec();
         if !same {
             self.dark = Some(dark);
-            self.entries = Rc::new(catalog::builtin().iter().map(|def| Choice::from_def(def, dark)).collect());
+            // A theme of yours may have taken the place of a built-in one: put
+            // away, it is not listed under that name before the load either.
+            let listed = catalog::builtin().iter().filter(|def| !hidden.contains(&def.id));
+            self.entries = Rc::new(listed.map(|def| Choice::from_def(def, dark)).collect());
         }
         Some(self.revision)
     }
@@ -474,5 +477,9 @@ mod tests {
         assert!(cache.complete(second, true, one()));
         assert_eq!((cache.ask(true, &hidden), cache.entries.len()), (None, 1));
         assert!(cache.ask(true, &[]).is_some(), "and comes back");
+        // The menu opens without a built-in one yours took the place of.
+        let mut cache = Catalog::default();
+        cache.ask(true, &[catalog::DEFAULT_THEME.to_string()]);
+        assert_eq!(cache.entries.len(), catalog::builtin().len() - 1);
     }
 }
