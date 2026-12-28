@@ -60,6 +60,9 @@ const CORE: &str = "core";
 
 /// Volume changes smaller than this (fraction of 100 %) don't pop the OSD.
 const VOLUME_EPSILON: f32 = 0.004;
+/// The kernel can still be switching a screen when the shell hears of it:
+/// the brightness is read once more after this.
+const SCREENS_SETTLE: Duration = Duration::from_secs(1);
 /// The surface counts as configured once within this many px of its size.
 const SIZE_TOLERANCE_PX: f32 = 2.0;
 /// Presence below which a hidden OSD closes its surface.
@@ -644,12 +647,25 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
     let hub = hub.clone();
     cx.observe(&config(cx), move |_, cx| follow(&hub, cx)).detach();
 
-    if let Some(b) = backlight::primary() {
-        remember_backlight(b.level());
-    }
+    read_backlight();
+    // The laptop's own screen went off or came back: the slider and the keys
+    // change to the screens that are on.
+    let settle = std::rc::Rc::new(std::cell::RefCell::new(None));
+    cx.observe_displays(move |_, cx| {
+        follow_screens(cx);
+        *settle.borrow_mut() = Some(cx.spawn(async move |cx| {
+            cx.background_executor().timer(SCREENS_SETTLE).await;
+            cx.update(follow_screens);
+        }));
+    })
+    .detach();
     if let Some(rx) = backlight::watch_backlight() {
         cx.spawn(async move |cx| {
             while let Ok(b) = rx.recv().await {
+                // Its screen is off: nothing anyone sees changed.
+                if backlight::primary().is_none() {
+                    continue;
+                }
                 remember_backlight(b.level());
                 cx.update(|cx| {
                     crate::soft_brightness::external_change(b.level(), cx);
@@ -1178,6 +1194,27 @@ fn remember_backlight(level: f32) {
     BACKLIGHT_LEVEL.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
 }
 
+/// Reads the backlight's level; whether there is one to change now.
+fn read_backlight() -> bool {
+    match backlight::primary() {
+        Some(b) => remember_backlight(b.level()),
+        None => BACKLIGHT_LEVEL.store(u32::MAX, Ordering::Relaxed),
+    }
+    BACKLIGHT_LEVEL.load(Ordering::Relaxed) != u32::MAX
+}
+
+/// The screens changed: reads the level of the ones brightness changes now.
+fn follow_screens(cx: &mut App) {
+    let had = BACKLIGHT_LEVEL.load(Ordering::Relaxed) != u32::MAX;
+    let has = read_backlight();
+    if !has {
+        crate::plugins::displays::prime_ddc_level(cx);
+    }
+    if had != has {
+        cx.refresh_windows();
+    }
+}
+
 /// The screen brightness (`0..=1`) for sliders: the laptop backlight, else
 /// the external monitors' DDC/CI level. `None` when neither can be changed.
 pub fn brightness_level(cx: &App) -> Option<f32> {
@@ -1222,6 +1259,7 @@ fn set_level(level: f32, cx: &mut App) -> Result<Output, String> {
     cx.refresh_windows();
     let shown = if soft { requested } else { hardware };
     let Some(b) = primary else {
+        BACKLIGHT_LEVEL.store(u32::MAX, Ordering::Relaxed);
         show(brightness_event(shown, cx), cx);
         return match external {
             // Monitors driven over DDC/CI alone: the write finishes when the

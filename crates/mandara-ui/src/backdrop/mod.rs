@@ -1554,7 +1554,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         // A closed secondary canvas is retried after backoff; that deadline
         // is in `next_wake`, but only `sync_backdrop_canvases` calls
         // `ensure_canvas` again.
-        if r.backdrop.host.as_ref().is_some_and(|bd| bd.next_canvas_retry(Instant::now()).is_some_and(|d| d.is_zero())) {
+        if r.backdrop.host.as_ref().is_some_and(|bd| bd.canvas_due(Instant::now())) {
             r.sync_backdrop_canvases(&host);
         }
         while let Ok(job) = jobs_rx.try_recv() {

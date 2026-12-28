@@ -67,7 +67,8 @@ The rest of what's built in.
   scroll over the chip to change the brightness).
   The laptop brightness keys work out of the box (`mandara msg brightness up|down`
   through logind, no root needed; a key your compositor config already
-  binds is left alone). External monitors follow over DDC/CI. With software
+  binds is left alone). External monitors follow over DDC/CI, and take
+  over from the laptop's own screen while that is switched off. With software
   dimming on, the slider tints the software range and marks where it ends;
   the label beside it says how much of the dimming is overlay-based, and a
   line under the track gives the software range. That range is three times
