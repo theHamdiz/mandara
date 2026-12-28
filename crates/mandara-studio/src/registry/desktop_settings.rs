@@ -341,6 +341,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Templates, tk("App themes"), "/integrations/foot", "foot", tk("~/.cache/mandara/themes/foot.ini (include= it from foot.ini)"), Toggle),
         s(Templates, tk("App themes"), "/integrations/alacritty", "Alacritty", tk("~/.cache/mandara/themes/alacritty.toml (add it to general.import)"), Toggle),
         s(Templates, tk("App themes"), "/integrations/wezterm", "WezTerm", tk("A “Mandara” color scheme in ~/.config/wezterm/colors"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/con", "con", tk("~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)"), Toggle),
         s(Templates, tk("App themes"), "/integrations/helix", "Helix", tk("theme = \"mandara\""), Toggle),
         s(Templates, tk("App themes"), "/integrations/neovim", "Neovim", tk(":colorscheme mandara"), Toggle),
         s(Templates, tk("App themes"), "/integrations/vesktop", tk("Vesktop / Vencord"), tk("Enable “mandara” under Themes"), Toggle),

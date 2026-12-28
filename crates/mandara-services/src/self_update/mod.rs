@@ -38,8 +38,8 @@
 //!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
 //! Marketplace plugins use the same machinery ([`plugins`]). The apps
-//! Mandara brings along, skwir ([`skwir`]) and Playhead ([`playhead`]),
-//! share a folder swap of their own ([`bundled`]).
+//! Mandara brings along, skwir ([`skwir`]), Playhead ([`playhead`])
+//! and con ([`con`]), share a folder swap of their own ([`bundled`]).
 
 pub mod companions;
 pub mod fetch;
@@ -47,8 +47,10 @@ pub mod install;
 pub mod langpacks;
 pub mod plugins;
 pub mod bundled;
+pub mod con;
 pub mod playhead;
 pub mod skwir;
+pub mod tarball;
 mod processes;
 
 use std::path::{Path, PathBuf};

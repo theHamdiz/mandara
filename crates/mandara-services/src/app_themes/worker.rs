@@ -93,6 +93,7 @@ pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
     (
         Targets {
             ghostty: i.ghostty,
+            con: i.con,
             gtk: i.gtk4,
             qt6: i.qt6,
             zed: i.zed,

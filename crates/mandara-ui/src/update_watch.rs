@@ -1,5 +1,5 @@
 //! Background update checks (`updates.self_check`): Mandara itself, with
-//! `updates.plugins` marketplace plugins and, with `apps.skwir` and `apps.playhead`, the copies
+//! `updates.plugins` marketplace plugins and, with `apps.skwir`, `apps.playhead` and `apps.con`, the copies
 //! of skwir (Mandara's Files app) Mandara installed. The checks reuse their
 //! cached answer for `updates.check_interval_hours`, so this ticks often
 //! but asks GitHub rarely; each new version is announced once with a

@@ -12320,5 +12320,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · आधीच अद्ययावत"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "con हे टर्मिनलही इंस्टॉल करा (Studio → अॅप्लिकेशन मधून नंतरही इंस्टॉल करता येते)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "con, तुम्ही जोडू शकता असे टर्मिनल, याचे अपडेट चालू किंवा बंद करा: चालू असताना Mandara स्वतः इंस्टॉल केलेली प्रत अद्ययावत ठेवते; बंद असताना तपासणी थांबते (इंस्टॉल केलेली प्रत तुम्ही काढेपर्यंत राहते)"
+"Terminal app" = "टर्मिनल अ‍ॅप"
+"Update con" = "con अपडेट करा"
+"Use as my terminal" = "माझे टर्मिनल म्हणून वापरा"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) हे टर्मिनल तुम्ही अॅप्लिकेशन → मांडारा अ‍ॅप्स मध्ये जोडू शकता. त्यानंतर Mandara इतर तपासण्यांसोबत स्वतःची प्रत अपडेट करते. बंद: Mandara तपासणी आणि अपडेट थांबवते, आणि इंस्टॉल केलेली प्रत तुम्ही काढेपर्यंत ठेवते"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} इंस्टॉल झाले नाही. नंतर Studio → अॅप्लिकेशन मधून किंवा `{command}` ने इंस्टॉल करा."
+"{app}, a terminal you can add" = "{app}, तुम्ही जोडू शकता असे टर्मिनल"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (con च्या सेटिंग्जमध्ये Appearance खाली एकदा निवडा)"
 "Fallback fonts" = "पर्यायी फॉन्ट"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "इंटरफेस फॉन्टमध्ये नसलेल्या लिपींसाठी (उदा. CJK) क्रमाने वापरले जातात"

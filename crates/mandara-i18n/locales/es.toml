@@ -12655,5 +12655,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · ya está al día"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Instala también con, una terminal (Studio → Aplicaciones puede instalarla más tarde)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Activa o desactiva las actualizaciones de con, una terminal que puedes añadir: activadas, Mandara mantiene al día la copia que instaló; desactivadas, deja de comprobar (una copia instalada se queda hasta que la quites)"
+"Terminal app" = "App de terminal"
+"Update con" = "Actualizar con"
+"Use as my terminal" = "Usar como mi terminal"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) es una terminal que puedes añadir en Aplicaciones → Aplicaciones de Mandara. Después, Mandara actualiza su copia con sus demás comprobaciones. Desactivado: Mandara deja de comprobarla y actualizarla, y conserva una copia instalada hasta que la quites"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} no se instaló. Instálalo más tarde desde Studio → Aplicaciones o con `{command}`."
+"{app}, a terminal you can add" = "{app}, una terminal que puedes añadir"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (elígelo una vez en los ajustes de con, en Appearance)"
 "Fallback fonts" = "Fuentes de respaldo"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Se prueban en orden para escrituras que faltan en la fuente de la interfaz (p. ej. CJK)"

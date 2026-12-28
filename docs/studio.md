@@ -760,8 +760,9 @@ and verifies models, and provides a dry-run test bench. See
     rootless installs, Flatpak for you or everyone, allow native packages,
     offer to trash, keep or trash the original file, notify when done — are under
     **Plugins → App installer**.
-  - **Mandara apps**: skwir (files) and Playhead (music), Mandara's own copies,
-    with Open, Install, Update and Remove. **Check for updates** asks for these
+  - **Mandara apps**: skwir (files), Playhead (music) and con (a terminal you
+    can add), Mandara's own copies, with Open, Install, Update and Remove, and
+    **Use as my terminal** for con. **Check for updates** asks for these
     apps only; until you press it, no newer version is offered here. An app
     that is switched off has **Turn on**.
   - **Defaults**: default apps per kind of file or link (edits only those

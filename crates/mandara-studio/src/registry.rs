@@ -2346,6 +2346,16 @@ fn build() -> Vec<Setting> {
         s(
             About,
             tk("Updates"),
+            "/apps/con",
+            tk("Update con"),
+            tk(
+                "con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it",
+            ),
+            Toggle,
+        ),
+        s(
+            About,
+            tk("Updates"),
             "/updates/check_interval_hours",
             tk("Check every"),
             tk("Hours between automatic checks"),

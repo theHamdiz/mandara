@@ -2201,9 +2201,14 @@ impl Window {
                 let force_render =
                     mem::take(&mut deferred_force_render) || request_frame_options.force_render;
 
-                let thermal_state = handle
-                    .update(&mut cx, |_, _, cx| cx.thermal_state())
-                    .log_err();
+                // Mandara patch 6: a window may close at any step of its frame
+                // (in a next-frame callback, an observer or while it draws),
+                // and a request may be on its way when it does. That ends the
+                // frame here and below: there is nothing left to draw or arm.
+                let Ok(thermal_state) = handle.update(&mut cx, |_, _, cx| cx.thermal_state())
+                else {
+                    return;
+                };
 
                 // Whether only the sprites the scene keeps moving want this frame.
                 let only_animation = scene_animation_interval.get().is_some()
@@ -2225,7 +2230,7 @@ impl Window {
                     None
                 } else if !active.get() && !input_rate_tracker.borrow_mut().is_high_rate() {
                     inactive_frame_interval.map(|interval| (interval, FrameRateLimit::Inactive))
-                } else if let Some(ThermalState::Critical | ThermalState::Serious) = thermal_state {
+                } else if let ThermalState::Critical | ThermalState::Serious = thermal_state {
                     Some((Duration::from_micros(16667), FrameRateLimit::Thermal))
                 } else {
                     None
@@ -2251,11 +2256,12 @@ impl Window {
                         // Don't lose a pending forced render to throttling.
                         deferred_force_render |= force_render;
                         // Deferred by throttling: ask demand-driven platforms to retry.
-                        handle
-                            .update(&mut cx, |_, window, _| {
-                                window.platform_window.schedule_frame();
-                            })
-                            .log_err();
+                        let open = handle.update(&mut cx, |_, window, _| {
+                            window.platform_window.schedule_frame();
+                        });
+                        if open.is_err() {
+                            return;
+                        }
                         // The demand that entered this branch (a deferred forced
                         // render or pending next-frame callbacks) is still
                         // unserved; platforms that stop requesting frames for
@@ -2284,13 +2290,14 @@ impl Window {
 
                 let pending_next_frame_callbacks = next_frame_callbacks.take();
                 if !pending_next_frame_callbacks.is_empty() {
-                    handle
-                        .update(&mut cx, |_, window, cx| {
-                            for callback in pending_next_frame_callbacks {
-                                callback(window, cx);
-                            }
-                        })
-                        .log_err();
+                    let open = handle.update(&mut cx, |_, window, cx| {
+                        for callback in pending_next_frame_callbacks {
+                            callback(window, cx);
+                        }
+                    });
+                    if open.is_err() {
+                        return;
+                    }
                 }
 
                 // Keep presenting if input was recently arriving at a high rate (>= 60fps).
@@ -2321,33 +2328,32 @@ impl Window {
                                 arena_clear_needed.clear(cx);
                                 window.removed
                             })
-                            .log_err()
                             .unwrap_or(true)
                     });
-                    // Mandara patch 6: a view may close its window during the
-                    // final fade frame. It no longer has a frame source to arm.
                     if removed {
                         return;
                     }
                 } else if needs_present {
-                    handle
-                        .update(&mut cx, |_, window, cx| {
-                            window.advance_scene_animations(cx);
-                            window.present();
-                        })
-                        .log_err();
+                    let open = handle.update(&mut cx, |_, window, cx| {
+                        window.advance_scene_animations(cx);
+                        window.present();
+                    });
+                    if open.is_err() {
+                        return;
+                    }
                 }
 
-                handle
-                    .update(&mut cx, |_, window, _| {
-                        if window.invalidator.is_dirty()
-                            || !window.next_frame_callbacks.borrow().is_empty()
-                            || window.scene_animation_interval.get().is_some()
-                        {
-                            window.platform_window.schedule_frame();
-                        }
-                    })
-                    .log_err();
+                let open = handle.update(&mut cx, |_, window, _| {
+                    if window.invalidator.is_dirty()
+                        || !window.next_frame_callbacks.borrow().is_empty()
+                        || window.scene_animation_interval.get().is_some()
+                    {
+                        window.platform_window.schedule_frame();
+                    }
+                });
+                if open.is_err() {
+                    return;
+                }
 
                 // Platforms that stop requesting frames for idle windows only
                 // deliver another request after a wakeup. If demand remains
@@ -10048,6 +10054,83 @@ mod tests {
         assert!(cx.windows().is_empty());
         assert!(wakes_at_close.get() > 0);
         assert_eq!(test_window.frame_wake_count(), wakes_at_close.get());
+    }
+
+    thread_local! {
+        /// What this thread logged as an error.
+        static ERRORS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct KeepErrors;
+
+    impl log::Log for KeepErrors {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() == log::Level::Error
+        }
+
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                ERRORS.with_borrow_mut(|errors| errors.push(record.args().to_string()));
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    // Mandara patch 6: a panel may close its window from a next-frame
+    // callback (its fade ended), directly or through an observer, with
+    // nothing left to draw. That ends the frame: it isn't an error, and the
+    // window isn't asked for again.
+    #[gpui::test]
+    fn closing_in_a_next_frame_callback_ends_the_frame(cx: &mut TestAppContext) {
+        static LOGGER: KeepErrors = KeepErrors;
+        static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        assert!(*INSTALLED.get_or_init(|| {
+            log::set_max_level(log::LevelFilter::Error);
+            log::set_logger(&LOGGER).is_ok()
+        }));
+
+        for through_an_observer in [false, true] {
+            for require_presentation in [false, true] {
+                let window = cx.add_window(|_, _| EmptyView);
+                let test_window = cx.test_window(window.into());
+                test_window.simulate_frame_request(RequestFrameOptions::default());
+                let closing = cx.new(|_| ());
+                cx.update(|cx| {
+                    cx.observe(&closing, move |_, cx| {
+                        window.update(cx, |_, window, _| window.remove_window()).unwrap();
+                    })
+                    .detach();
+                });
+                let notifier = closing.clone();
+                window
+                    .update(cx, |_, window, _| {
+                        window.on_next_frame(move |window, cx| {
+                            if through_an_observer {
+                                notifier.update(cx, |_, cx| cx.notify());
+                            } else {
+                                window.remove_window();
+                            }
+                        });
+                    })
+                    .unwrap();
+                ERRORS.take();
+                // The first request may be put off (an inactive window's
+                // rate); one that must present is not.
+                std::thread::sleep(Duration::from_millis(40));
+                test_window.simulate_frame_request(RequestFrameOptions {
+                    require_presentation,
+                    ..Default::default()
+                });
+                assert!(cx.windows().is_empty());
+                let wakes = test_window.frame_wake_count();
+                // One that was on its way when the window closed.
+                test_window.simulate_frame_request(RequestFrameOptions::default());
+                assert_eq!(ERRORS.take(), Vec::<String>::new());
+                assert_eq!(test_window.frame_wake_count(), wakes);
+                drop(closing);
+            }
+        }
     }
 
     #[gpui::test]

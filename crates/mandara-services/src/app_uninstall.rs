@@ -1228,7 +1228,7 @@ pub fn default_app_ids(apps: &mandara_config::apps::AppsConfig, entries: &[manda
     use mandara_config::apps::{default_for, exec_program, mimeapps_file};
     let file = mimeapps_file();
     let mut ids: Vec<String> = DEFAULT_MIMES.iter().filter_map(|m| default_for(&file, m)).collect();
-    let base = |cmd: &str| cmd.split_whitespace().next().map(|w| Path::new(w).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()).unwrap_or_default();
+    let base = |cmd: &str| mandara_config::apps::command_words(cmd).into_iter().next().map(|w| Path::new(&w).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()).unwrap_or_default();
     for cmd in [apps.terminal_command(), apps.file_manager_command(), apps.browser_command()].into_iter().flatten() {
         let program = base(&cmd);
         if !program.is_empty() {
@@ -1612,6 +1612,19 @@ mod tests {
         assert!(trash(&env.home, &env).is_err());
         assert!(trash(Path::new("relative"), &env).is_err());
         assert!(trash(&env.home.join(".config/../.config"), &env).is_err());
+    }
+
+    #[test]
+    fn a_default_app_is_found_however_its_command_is_quoted() {
+        let entry = |id: &str, exec: &str| mandara_config::apps::DesktopEntry { id: id.into(), exec: exec.into(), ..Default::default() };
+        let entries = [entry("a.desktop", r#""/opt/my app/term" %U"#), entry("b.desktop", "/usr/bin/my"), entry("c.desktop", r#""/opt/plain/other""#)];
+        let ids = |terminal: &str| {
+            let apps = mandara_config::apps::AppsConfig { terminal: terminal.into(), ..Default::default() };
+            default_app_ids(&apps, &entries).into_iter().filter(|id| entries.iter().any(|e| &e.id == id)).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(r#""/opt/my app/term" --one"#), ["a.desktop"], "not the unrelated `my`");
+        assert_eq!(ids(r#""/opt/plain/other""#), ["c.desktop"]);
+        assert_eq!(ids("/opt/plain/other"), ["c.desktop"]);
     }
 
     #[test]

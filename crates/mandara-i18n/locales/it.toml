@@ -12320,5 +12320,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · già aggiornato"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Installa anche con, un terminale (Studio → Applicazioni può installarlo più tardi)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Attiva o disattiva gli aggiornamenti di con, un terminale che puoi aggiungere: attivi, Mandara tiene aggiornata la copia che ha installato; disattivati, smette di controllare (una copia installata resta finché non la rimuovi)"
+"Terminal app" = "App terminale"
+"Update con" = "Aggiorna con"
+"Use as my terminal" = "Usa come mio terminale"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) è un terminale che puoi aggiungere in Applicazioni → App di Mandara. Mandara aggiorna poi la sua copia con gli altri controlli. Disattivato: Mandara smette di controllarlo e aggiornarlo, e conserva una copia installata finché non la rimuovi"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} non è stato installato. Installalo più tardi da Studio → Applicazioni o con `{command}`."
+"{app}, a terminal you can add" = "{app}, un terminale che puoi aggiungere"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (sceglilo una volta nelle impostazioni di con, in Appearance)"
 "Fallback fonts" = "Font di riserva"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Provati in ordine per gli alfabeti assenti dal font dell'interfaccia (es. CJK)"

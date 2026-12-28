@@ -12319,5 +12319,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · đã là bản mới nhất"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Cài cả con, một terminal (có thể cài sau trong Studio → Ứng dụng)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Bật hoặc tắt cập nhật của con, một terminal bạn có thể thêm: bật, Mandara giữ bản nó đã cài luôn mới; tắt, nó ngừng kiểm tra (bản đã cài vẫn còn cho đến khi bạn gỡ)"
+"Terminal app" = "Ứng dụng terminal"
+"Update con" = "Cập nhật con"
+"Use as my terminal" = "Dùng làm terminal của tôi"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) là một terminal bạn có thể thêm trong Ứng dụng → Ứng dụng Mandara. Sau đó Mandara cập nhật bản của mình cùng các lần kiểm tra khác. Tắt: Mandara ngừng kiểm tra và cập nhật nó, và giữ bản đã cài cho đến khi bạn gỡ"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "Chưa cài {app}. Hãy cài sau trong Studio → Ứng dụng, hoặc bằng `{command}`."
+"{app}, a terminal you can add" = "{app}, một terminal bạn có thể thêm"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (chọn một lần trong cài đặt của con, mục Appearance)"
 "Fallback fonts" = "Phông dự phòng"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Thử theo thứ tự cho các chữ viết mà phông giao diện không có (vd. CJK)"

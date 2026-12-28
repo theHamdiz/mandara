@@ -12661,5 +12661,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · déjà à jour"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Installer aussi con, un terminal (Studio → Applications peut l'installer plus tard)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Active ou désactive les mises à jour de con, un terminal que vous pouvez ajouter : activées, Mandara garde à jour la copie qu'il a installée ; désactivées, il ne vérifie plus (une copie installée reste jusqu'à ce que vous la retiriez)"
+"Terminal app" = "App de terminal"
+"Update con" = "Mettre à jour con"
+"Use as my terminal" = "Utiliser comme terminal"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) est un terminal que vous pouvez ajouter dans Applications → Applications Mandara. Mandara met ensuite sa copie à jour avec ses autres vérifications. Désactivé : Mandara cesse de le vérifier et de le mettre à jour, et garde une copie installée jusqu'à ce que vous la retiriez"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} n'a pas été installé. Installez-le plus tard depuis Studio → Applications ou avec `{command}`."
+"{app}, a terminal you can add" = "{app}, un terminal à ajouter si vous voulez"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (à choisir une fois dans les réglages de con, sous Appearance)"
 "Fallback fonts" = "Polices de secours"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Essayées dans l'ordre pour les écritures absentes de la police de l'interface (ex. CJK)"

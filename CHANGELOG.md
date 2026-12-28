@@ -6,15 +6,44 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Add con, a fast terminal that wears your colors, and open terminal apps in more
+terminals.
+
+### New
+
+- **A terminal you can add: con.** Mandara can now install
+  [con](https://github.com/nowledge-co/con-terminal), a fast terminal built with
+  the same toolkit as Mandara, and keep it up to date. You find it in Studio →
+  Applications → Mandara apps, with one button to make it your terminal.
+  Nothing changes unless you add it. For 64-bit Intel, AMD and Arm PCs; thanks
+  to con's makers for working on this with us.
+- **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
+  choose *mandara* once in con's settings, and its open windows follow every
+  theme change.
+
+### Fixed
+
+- **Terminals with options start apps again.** An app that needs a terminal now
+  also opens when your terminal's own entry or `$TERMINAL` starts it with
+  options, or with a name that has spaces in it.
+- **Apps in folders with a `$` in their name** now open from the launcher.
+- **No lost clicks on Aqueous.** Switching workspaces now also works at the
+  very moment Aqueous closes an idle connection.
+- **No more "window not found" in the log** when a panel closes. It was
+  harmless: the panel had already gone.
+- **Install and Update always fetch the newest version** of skwir, Playhead and
+  con, even when one came out after the last check.
+
 ## 0.70.0 — 2026-12-28
 
-The changes in this release, taken from its commit history.
+Choose your own fonts for Korean, Japanese, Chinese and other scripts.
 
-### Changes
+### New
 
-- Pass Arabic prefix length from Fonts::resolve.
-- Address review findings for fallback priority and Fontconfig sync.
-- Add configurable fallback_fonts list.
+- **Fallback fonts of your choice.** List the fonts you want for scripts your
+  interface font doesn't cover, such as Korean, Japanese or Chinese, in Studio →
+  Typography → Families. Leave the list empty and Mandara keeps choosing for
+  you. Thanks to @BerniceHole.
 
 ## 0.69.0 — 2026-12-28
 
@@ -40,11 +69,6 @@ pictures, and links to the website look their best wherever you share them.
 
 ### New
 
-- **Custom fallback fonts for CJK and other scripts.** Under Typography →
-  Families (`typography.fallback_fonts`), you can list extra font families in
-  order for scripts your interface font does not cover (such as Korean,
-  Japanese or Chinese). Leave it empty to keep the automatic per-language
-  fallbacks.
 - **Your input method works in Mandara.** With fcitx5 or IBus, you can write
   Korean, Chinese, Japanese, Vietnamese and other languages in the launcher,
   Studio, clipboard search, notes and other text fields. What you are composing

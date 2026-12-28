@@ -13,7 +13,7 @@
   **daily schedule**.
 - **Cross-app theming** (opt-in, per app): Ghostty, GTK 3/4, Qt5/Qt6
   (qt5ct/qt6ct), Kvantum, Zed, Fuzzel, btop, kitty, foot, Alacritty,
-  WezTerm, Helix, Neovim, Vesktop / Vencord, KDE, Cava, tmux, Zellij and
+  WezTerm, con, Helix, Neovim, Vesktop / Vencord, KDE, Cava, tmux, Zellij and
   Spicetify colour schemes receive Mandara's current palette. Apps that watch
   their theme files follow it live; Cava, tmux and Spicetify need the reload
   steps in the [App themes guide](app-themes.md). **Every app is off until you switch it on** in

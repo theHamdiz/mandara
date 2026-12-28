@@ -16,7 +16,7 @@ mod common;
 
 use common::{Routes, start_mock};
 use mandara_services::self_update::bundled::{Blocked, Status, Update};
-use mandara_services::self_update::{Progress, playhead};
+use mandara_services::self_update::{Progress, playhead, tarball};
 
 /// A tarball shaped like Playhead's: one top folder, the program, the icon.
 fn tarball(version: &str) -> Vec<u8> {
@@ -64,11 +64,11 @@ fn playhead_is_installed_updated_and_removed() {
         }
         std::env::set_var("MANDARA_UPDATE_API", &base);
     }
-    let layout = playhead::Layout::current();
+    let layout = tarball::Layout::current(&playhead::PLAYHEAD);
     assert!(layout.dir.starts_with(dir.path()), "{}", layout.dir.display());
     let quiet = |_: Progress| {};
     let home = || Status { installed: layout.installed(), blocked: None };
-    let check = || playhead::APP.check(&home(), true, Duration::ZERO);
+    let check = || playhead::PLAYHEAD.app.check(&home(), true, Duration::ZERO);
 
     // Without checksums there is nothing to install.
     publish(&routes, &base, &[("1.0.6", None)]);
@@ -77,7 +77,7 @@ fn playhead_is_installed_updated_and_removed() {
     publish(&routes, &base, &[("1.0.6", None), ("1.0.7", Some(&tarball("1.0.7")))]);
     let update = check().unwrap().unwrap();
     assert!(update.available && update.release.version == "1.0.7");
-    let report = playhead::apply(&update, &layout, &quiet).unwrap();
+    let report = tarball::apply(&update, &layout, &quiet).unwrap();
     assert_eq!((report.version.as_str(), report.incomplete), ("1.0.7", None));
     assert_eq!(layout.installed().as_deref(), Some("1.0.7"));
     let program = || std::fs::read_to_string(layout.binary()).unwrap();
@@ -91,29 +91,29 @@ fn playhead_is_installed_updated_and_removed() {
     // Not what its SHA256SUMS says: refused, and the copy stays.
     publish(&routes, &base, &[("1.0.7", Some(&tarball("1.0.7"))), ("1.0.8", Some(b"something else"))]);
     let update = check().unwrap().unwrap();
-    assert!(playhead::apply(&update, &layout, &quiet).unwrap_err().contains("Playhead's SHA256SUMS"));
+    assert!(tarball::apply(&update, &layout, &quiet).unwrap_err().contains("Playhead's SHA256SUMS"));
     assert_eq!((layout.installed().as_deref(), program().as_str()), (Some("1.0.7"), "\x7fELF Playhead 1.0.7"));
 
     publish(&routes, &base, &[("1.0.8", Some(&tarball("1.0.8")))]);
-    playhead::apply(&check().unwrap().unwrap(), &layout, &quiet).unwrap();
+    tarball::apply(&check().unwrap().unwrap(), &layout, &quiet).unwrap();
     assert_eq!((layout.installed().as_deref(), program().as_str()), (Some("1.0.8"), "\x7fELF Playhead 1.0.8"));
 
     // Switched off, or yours: not one request.
     let asked = hits.load(Ordering::SeqCst);
     assert_eq!(playhead::status(false).blocked, Some(Blocked::Off));
     for blocked in [Blocked::Off, Blocked::System("/usr/bin/playhead".into())] {
-        assert_eq!(playhead::APP.check(&Status { installed: layout.installed(), blocked: Some(blocked) }, true, Duration::ZERO), Ok(None));
+        assert_eq!(playhead::PLAYHEAD.app.check(&Status { installed: layout.installed(), blocked: Some(blocked) }, true, Duration::ZERO), Ok(None));
     }
     assert_eq!(hits.load(Ordering::SeqCst), asked);
 
-    playhead::remove(&layout).unwrap();
+    tarball::remove(&layout).unwrap();
     assert!(!layout.dir.exists() && !entry.exists() && !icon.exists());
     let left: Vec<_> = std::fs::read_dir(layout.dir.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
-    assert_eq!(left, [playhead::APP.lock_file], "no work folder stays");
+    assert_eq!(left, [playhead::PLAYHEAD.app.lock_file], "no work folder stays");
 
     // An answer from before the removal doesn't bring it back.
     let stale = Update { installed: Some("1.0.8".into()), available: true, ..update };
     let asked = hits.load(Ordering::SeqCst);
-    assert!(playhead::apply(&stale, &layout, &quiet).is_err() && !layout.dir.exists());
+    assert!(tarball::apply(&stale, &layout, &quiet).is_err() && !layout.dir.exists());
     assert_eq!(hits.load(Ordering::SeqCst), asked);
 }

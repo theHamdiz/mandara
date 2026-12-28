@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::bundled::{PREVIOUS, Update, secure};
+use super::super::tarball::*;
 use super::*;
 
 fn layout(dir: &Path) -> Layout {
-    Layout::under(&dir.join("data"))
+    Layout::under(&PLAYHEAD, &dir.join("data"))
 }
 
 /// A folder as an installed release leaves it.
@@ -15,7 +17,7 @@ fn installed(l: &Layout) {
     std::fs::create_dir_all(&l.dir).unwrap();
     std::fs::write(l.binary(), b"\x7fELF Playhead").unwrap();
     std::fs::write(l.dir.join(TARBALL_ICON), b"png").unwrap();
-    std::fs::write(l.dir.join(APP.source_file), format!("{REPO}\nv1.0.7\n")).unwrap();
+    std::fs::write(l.dir.join(PLAYHEAD.app.source_file), format!("{REPO}\nv1.0.7\n")).unwrap();
 }
 
 #[test]
@@ -143,7 +145,7 @@ fn only_mandaras_own_copy_is_replaced_or_removed() {
     std::fs::write(l.dir.join("notes.txt"), b"mine").unwrap();
     for marker in [None, Some("someone/else\nv1.0.7\n")] {
         if let Some(text) = marker {
-            std::fs::write(l.dir.join(APP.source_file), text).unwrap();
+            std::fs::write(l.dir.join(PLAYHEAD.app.source_file), text).unwrap();
         }
         assert!(apply(&offered("1.0.8", None), &l, &|_| {}).unwrap_err().contains("didn't put there"));
         assert!(remove(&l).unwrap_err().contains("hasn't installed"));
@@ -176,12 +178,12 @@ fn a_swap_cut_short_gives_the_copy_back() {
         work
     };
     // Killed between the two renames: back when the next run starts.
-    let work = aside(APP.work_prefixes[0]);
+    let work = aside(PLAYHEAD.app.work_prefixes[0]);
     repair(&l).unwrap();
     assert_eq!(l.installed().as_deref(), Some("1.0.7"));
     assert!(l.binary().is_file() && !work.exists());
     // One you removed stays removed.
-    let work = aside(APP.work_prefixes[2]);
+    let work = aside(PLAYHEAD.app.work_prefixes[2]);
     repair(&l).unwrap();
     assert!(!l.dir.exists() && !work.exists());
 }

@@ -31,6 +31,12 @@ pub const PLAYHEAD_DIR: &str = "mandara/apps/playhead";
 /// In [`PLAYHEAD_DIR`]: which release Mandara installed there, written
 /// last, so a copy without it isn't one.
 pub const PLAYHEAD_SOURCE_FILE: &str = ".mandara-source";
+/// con, a terminal you can add, below the data folder: Mandara's own copy
+/// on a home-folder install (`mandara update con`).
+pub const CON_DIR: &str = "mandara/apps/con";
+/// In [`CON_DIR`]: which release Mandara installed there, written last, so
+/// a copy without it isn't one.
+pub const CON_SOURCE_FILE: &str = ".mandara-source";
 /// Plasma's XDG autostart entry, distinct from Studio's launcher.
 pub const KWIN_AUTOSTART_FILE: &str = "org.mandara.shell.desktop";
 /// Ownership contract shared with the KWin setup writer.
@@ -100,6 +106,11 @@ impl Paths {
     /// Mandara's own copy of Playhead.
     pub fn playhead(&self) -> PathBuf {
         self.data_dir.join(PLAYHEAD_DIR)
+    }
+
+    /// Mandara's own copy of con.
+    pub fn con(&self) -> PathBuf {
+        self.data_dir.join(CON_DIR)
     }
 }
 

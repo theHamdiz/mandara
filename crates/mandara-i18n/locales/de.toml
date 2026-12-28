@@ -12659,5 +12659,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · bereits aktuell"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Auch con installieren, ein Terminal (geht später auch unter Studio → Anwendungen)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Updates von con, einem Terminal zum Dazunehmen, ein- oder ausschalten: an hält Mandara die von ihm installierte Kopie aktuell; aus prüft es nicht mehr (eine installierte Kopie bleibt, bis du sie entfernst)"
+"Terminal app" = "Terminal-App"
+"Update con" = "con aktualisieren"
+"Use as my terminal" = "Als mein Terminal nutzen"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) ist ein Terminal, das du unter Anwendungen → Mandara-Apps dazunehmen kannst. Mandara aktualisiert seine Kopie dann mit seinen anderen Prüfungen. Aus: Mandara prüft und aktualisiert es nicht mehr und behält eine installierte Kopie, bis du sie entfernst"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} wurde nicht installiert. Installiere es später unter Studio → Anwendungen oder mit `{command}`."
+"{app}, a terminal you can add" = "{app}, ein Terminal zum Dazunehmen"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (einmal in den Einstellungen von con unter Appearance wählen)"
 "Fallback fonts" = "Ersatzschriften"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Werden der Reihe nach für Schriftsysteme verwendet, die der Oberflächenschrift fehlen (z. B. CJK)"

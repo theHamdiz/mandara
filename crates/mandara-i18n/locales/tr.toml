@@ -12660,5 +12660,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · zaten güncel"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Bir terminal olan con'u da kur (Studio → Uygulamalar daha sonra da kurabilir)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Ekleyebileceğin bir terminal olan con'un güncellemelerini aç veya kapat: açıkken Mandara kurduğu kopyayı güncel tutar; kapalıyken denetlemeyi bırakır (kurulu kopya sen kaldırana kadar kalır)"
+"Terminal app" = "Terminal uygulaması"
+"Update con" = "con'u güncelle"
+"Use as my terminal" = "Terminalim olarak kullan"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal), Uygulamalar → Mandara uygulamaları bölümünden ekleyebileceğin bir terminaldir. Mandara daha sonra kendi kopyasını diğer denetimleriyle birlikte günceller. Kapalı: Mandara onu denetlemeyi ve güncellemeyi bırakır, kurulu kopyayı sen kaldırana kadar tutar"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} kurulmadı. Daha sonra Studio → Uygulamalar'dan veya `{command}` ile kur."
+"{app}, a terminal you can add" = "{app}, ekleyebileceğin bir terminal"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (con ayarlarında, Appearance altında bir kez seç)"
 "Fallback fonts" = "Yedek yazı tipleri"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Arayüz yazı tipinde bulunmayan alfabeler için (örn. CJK) sırayla denenir"

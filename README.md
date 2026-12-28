@@ -123,7 +123,7 @@ and tick off tasks where they sit.
    [motion presets](docs/motion.md).
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
-   kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
+   kitty, foot, Alacritty, con, btop, Cava, tmux, Zellij, Spicetify, Helium,
    Celluloid and Rufin, and with apps such as
    [skwir](https://github.com/skwir-org/skwir) that read
    [desktop colors](docs/app-themes.md#desktop-colors-for-every-app). Light
@@ -251,6 +251,11 @@ computer, comes along the same way as your Music app, from its first release
 with published checksums. Skip it with
 `--no-playhead`, or switch it off later.
 [Music app](docs/install.md#music-app-playhead).
+
+<img src="assets/apps/con.png" width="20" height="20" alt=""> [con](https://github.com/nowledge-co/con-terminal) is a terminal you can add: tick
+it on the setup screen, or install it later in Studio → Applications → Mandara
+apps. Your own terminal stays yours.
+[Terminal app](docs/install.md#terminal-app-con).
 
 Your apps are drawn with the [Colloid](https://github.com/vinceliuice/Colloid-icon-theme)
 icons, by Vince Liuice. Keep your own with `--no-icons`, or choose others in

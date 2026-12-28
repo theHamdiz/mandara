@@ -12318,5 +12318,16 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · já atualizado"
+
+# ── con, a terminal you can add ────────────────────────────────
+"Also install con, a terminal (Studio → Applications can install it later)." = "Instala também o con, um terminal (Studio → Aplicativos pode instalá-lo depois)."
+"Switch updates of con, a terminal you can add, on or off: on, Mandara keeps the copy it installed up to date; off, it stops checking (an installed copy stays until you remove it)" = "Liga ou desliga as atualizações do con, um terminal que você pode adicionar: ligadas, o Mandara mantém atualizada a cópia que instalou; desligadas, para de verificar (uma cópia instalada fica até você removê-la)"
+"Terminal app" = "App de terminal"
+"Update con" = "Atualizar o con"
+"Use as my terminal" = "Usar como meu terminal"
+"con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it" = "con (nowledge-co/con-terminal) é um terminal que você pode adicionar em Aplicativos → Aplicativos do Mandara. Depois, o Mandara atualiza a cópia dele com as outras verificações. Desligado: o Mandara para de verificá-lo e atualizá-lo, e mantém uma cópia instalada até você removê-la"
+"{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} não foi instalado. Instale-o depois em Studio → Aplicativos ou com `{command}`."
+"{app}, a terminal you can add" = "{app}, um terminal que você pode adicionar"
+"~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (escolha-o uma vez nas configurações do con, em Appearance)"
 "Fallback fonts" = "Fontes alternativas"
 "Tried in order for scripts the interface font lacks (e.g. CJK)" = "Usadas em ordem para escritas ausentes na fonte da interface (ex.: CJK)"

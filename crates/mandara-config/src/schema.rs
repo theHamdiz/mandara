@@ -539,13 +539,13 @@ impl ShellConfig {
 
     /// The launch options in effect: the launcher's own terminal, else the
     /// preferred terminal from `[apps]` (a desktop id resolves to its
-    /// program).
+    /// program and options, and then to the flag that runs a command).
     pub fn launch_options(&self) -> crate::workflow::LaunchOptions {
         let mut options = self.launcher.launch.clone();
         if options.terminal.trim().is_empty()
-            && let Some(term) = crate::apps::resolve_command(&self.apps.terminal)
+            && let Some(term) = self.apps.launching_terminal()
         {
-            options.terminal = term;
+            options.terminal = crate::apps::running_a_command(term);
         }
         options
     }
@@ -2359,6 +2359,8 @@ pub struct IntegrationsConfig {
     pub zellij: bool,
     pub spicetify: bool,
     pub ghostty: bool,
+    /// A Ghostty-format theme in con's own themes folder.
+    pub con: bool,
     pub gtk4: bool,
     pub qt6: bool,
     pub zed: bool,
@@ -2404,6 +2406,7 @@ impl IntegrationsConfig {
             zellij: on,
             spicetify: on,
             ghostty: on,
+            con: on,
             gtk4: on,
             qt6: on,
             zed: on,
@@ -2436,6 +2439,7 @@ impl IntegrationsConfig {
             zellij,
             spicetify,
             ghostty,
+            con,
             gtk4,
             qt6,
             zed,
@@ -2460,6 +2464,7 @@ impl IntegrationsConfig {
                 zellij,
                 spicetify,
                 ghostty,
+                con,
                 gtk4,
                 qt6,
                 zed,
@@ -2599,6 +2604,17 @@ mod units_tests {
         let mut cfg = ShellConfig::default();
         cfg.apps.terminal = "mandara-test-term".into();
         assert_eq!(cfg.launch_options().terminal, "mandara-test-term");
+        // A command of several words is used as written from here on, so its
+        // run flag has to be there; a lone program gets its own later.
+        for (terminal, expected) in [
+            ("term --one \"a b\"", "term --one \"a b\" -e"),
+            ("kitty --single-instance -e", "kitty --single-instance -e"),
+            ("wezterm start --cwd .", "wezterm start --cwd . --"),
+            ("/usr/bin/gnome-terminal --wait", "/usr/bin/gnome-terminal --wait --"),
+        ] {
+            cfg.apps.terminal = terminal.into();
+            assert_eq!(cfg.launch_options().terminal, expected);
+        }
         cfg.launcher.launch.terminal = "foot".into();
         assert_eq!(cfg.launch_options().terminal, "foot");
         cfg.launcher.launch.terminal.clear();
