@@ -1910,6 +1910,44 @@ Esc reaches a panel once it has keyboard focus, which a click inside gives it.
 Panels do not open over fullscreen windows, follow **reduce motion**, and take
 over the launcher, sidebar and edge-menu hover triggers on their edge.
 
+## Custom bar widgets (`[bar_widgets.<id>]`, `[menus.<id>]`)
+
+A widget appears once its id is in a bar zone, next to plugin ids. A plugin
+with the same id wins.
+
+```toml
+[bar_widgets.apps]
+kind = "button"             # action, button or drawer
+icon = "grid"
+label = "Apps"
+menu = "apps"
+open_on_hover = true
+
+[[menus.apps.items]]
+label = "Files"
+icon = "folder"
+command = ["nautilus"]
+
+[bar_widgets.sound]
+kind = "drawer"
+icon = "volume-high"
+panel = "volume"            # an id in [hover_panels]
+```
+
+Then add `"apps"` and `"sound"` to a zone of your bar.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | |
+| `kind` | `"action"` | `action` runs `command`; `button` opens `menu`, or runs `command`; `drawer` opens and closes `panel` |
+| `icon` | `"sparkles"` | A Mandara icon name or a theme icon |
+| `label` | | Shown for buttons and drawers on horizontal bars |
+| `command` | | Program and arguments, run without a shell |
+| `open_on_hover` | `false` | Open the menu or panel when the pointer rests on it, after `[edges] dwell_ms` |
+
+Menu rows take `label`, `icon`, `command`, `enabled`, or an `id` of a
+built-in shortcut.
+
 ## To-do lists and notes storage
 
 To-dos live in `~/.local/share/mandara/productivity.json`: `lists`

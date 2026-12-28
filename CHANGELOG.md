@@ -14,6 +14,7 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 - `cargo quick` builds an optimized shell without link-time optimization, for much shorter rebuilds.
 - Hover panels: rest the pointer on a screen edge or corner to slide out a volume drawer, a control centre or a clock. Add one with `mandara msg hoverpanels add volume`, or set them up in Studio → Bars → Edges.
 - Simpler icons: the speaker, microphone, lock, bell, moon, person and other common glyphs are now solid, rounded shapes.
+- Your own bar widgets: add a button that runs a command, opens a menu of your own or shows a hover panel (`[bar_widgets]` and `[menus]` in the config).
 
 ## 0.68.0 — 2026-12-28
 

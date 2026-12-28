@@ -10,6 +10,7 @@ pub mod bar_display;
 pub mod bar_items;
 pub mod bar_menu;
 pub mod bar_styles;
+pub mod bar_widgets;
 pub mod bars;
 pub mod components;
 pub mod compositor;

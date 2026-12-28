@@ -917,7 +917,10 @@ impl ShellView {
                 .map(|m| (m.id.clone(), registry.is_enabled(&m.id, &cfg.plugins)))
                 .collect()
         };
-        let enabled = |id: &str| registry_ids.iter().any(|(i, e)| i == id && *e);
+        let enabled = |id: &str| match registry_ids.iter().find(|(i, _)| i == id) {
+            Some((_, on)) => *on,
+            None => cfg.bar_widgets.get(id).is_some_and(|w| w.enabled),
+        };
         let base_cx = PanelCx::for_monitor(&self.monitor);
         // Live instances are reused when a plugin stays placed.
         let mut pool: Vec<Slot> = self.zones.iter_mut().flat_map(std::mem::take).collect();
@@ -1052,7 +1055,8 @@ impl ShellView {
         let (build, generation) = cx
             .global::<PluginRegistry>()
             .get(id)
-            .map(|f| (f.build.clone(), f.generation))?;
+            .map(|f| (f.build.clone(), f.generation))
+            .or_else(|| crate::bar_widgets::factory(id, cx))?;
         // Reuse the live instance unless the plugin was hot-reloaded.
         if let Some(pos) = pool
             .iter()

@@ -27,6 +27,6 @@ pub use guard::{guard, install_panic_hook};
 pub use asker::Asker;
 pub use command::{ArgKind, ArgSpec, Args, CommandGate, CommandRegistry, CommandSpec, Output, reply_value};
 pub use plugin::{
-    CardRelease, ClickHandler, DesktopWidgetStyle, DesktopWidgetType, MakeWidgets, ManifestSetting, ManifestText, ManifestWidget, SettingChoice, SettingKind, PanelCx, PanelSpec, PluginFactory, PluginInstance, PluginManifest, PluginOrigin, PluginRegistry,
+    BuildFn, CardRelease, ClickHandler, DesktopWidgetStyle, DesktopWidgetType, MakeWidgets, ManifestSetting, ManifestText, ManifestWidget, SettingChoice, SettingKind, PanelCx, PanelSpec, PluginFactory, PluginInstance, PluginManifest, PluginOrigin, PluginRegistry,
     Reveal, WeakPanelCx, Zone, discover_third_party, split_settings, split_widgets, valid_settings,
 };

@@ -259,7 +259,7 @@ fn run_item(item: &BarMenuItem, output: &str, at: (f32, f32), vertical: bool, cx
     }
 }
 
-fn spawn(item: &BarMenuItem) {
+pub(crate) fn spawn(item: &BarMenuItem) {
     let Some((program, args)) = item.argv() else {
         return;
     };

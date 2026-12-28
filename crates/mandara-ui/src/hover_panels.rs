@@ -89,6 +89,20 @@ impl PanelState {
 struct OpenPanels(HashMap<String, usize>);
 impl Global for OpenPanels {}
 
+/// Asks a display's shell surface to show a panel (a bar widget did).
+#[derive(Default)]
+struct Requests(Vec<(String, String, bool)>);
+impl Global for Requests {}
+
+/// A click (`by_hover` false) toggles panel `id` and holds it open; a
+/// resting pointer only opens it.
+pub fn request(monitor: &str, id: &str, by_hover: bool, cx: &mut App) {
+    cx.default_global::<Requests>()
+        .0
+        .push((monitor.to_string(), id.to_string(), by_hover));
+    crate::state::shell(cx).update(cx, |_, cx| cx.notify());
+}
+
 pub fn any_open(cx: &App) -> bool {
     cx.try_global::<OpenPanels>()
         .is_some_and(|open| open.0.values().any(|n| *n > 0))
@@ -274,6 +288,16 @@ impl HoverPanels {
         // Forget panels removed or switched off in the config.
         self.panels
             .retain(|id, _| cfg.hover_panels.get(id).is_some_and(|p| p.enabled));
+        let mut asked = HashMap::new();
+        cx.default_global::<Requests>()
+            .0
+            .retain(|(monitor, id, by_hover)| {
+                let mine = *monitor == self.monitor;
+                if mine {
+                    asked.insert(id.clone(), *by_hover);
+                }
+                !mine
+            });
         let mut triggers = Vec::new();
         let mut bodies = Vec::new();
         let enabled = cfg.hover_panels.iter().filter(|(_, p)| p.enabled);
@@ -290,6 +314,18 @@ impl HoverPanels {
             let Some(state) = self.panels.get_mut(id) else {
                 continue;
             };
+            if let Some(by_hover) = asked.remove(id) {
+                state.timer = None;
+                if by_hover {
+                    state.set_open(true);
+                } else if state.open {
+                    state.set_open(false);
+                } else {
+                    state.set_open(true);
+                    state.pinned = true;
+                }
+                window.request_animation_frame();
+            }
             if state.progress.step(dt) {
                 window.request_animation_frame();
             }

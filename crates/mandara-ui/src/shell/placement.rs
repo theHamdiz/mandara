@@ -14,8 +14,14 @@ pub(super) struct Placement {
     disabled: Vec<String>,
     enabled: Vec<String>,
     removed: Vec<String>,
+    widgets: Vec<String>,
     generation: u64,
     vertical: bool,
+}
+
+/// The custom bar widgets switched on, in id order.
+fn widget_ids(cfg: &ShellConfig) -> impl Iterator<Item = &String> {
+    cfg.bar_widgets.iter().filter(|(_, w)| w.enabled).map(|(id, _)| id)
 }
 
 /// Disabled side bars instantiate no plugins, regardless of their saved lists.
@@ -46,6 +52,7 @@ impl Placement {
             disabled: cfg.plugins.disabled.clone(),
             enabled: cfg.plugins.enabled.clone(),
             removed: cfg.plugins.removed.clone(),
+            widgets: widget_ids(cfg).cloned().collect(),
             generation,
             vertical: cfg.bar().position.is_vertical(),
         }
@@ -71,6 +78,7 @@ impl Placement {
             && self.disabled == cfg.plugins.disabled
             && self.enabled == cfg.plugins.enabled
             && self.removed == cfg.plugins.removed
+            && widget_ids(cfg).eq(self.widgets.iter())
     }
 }
 

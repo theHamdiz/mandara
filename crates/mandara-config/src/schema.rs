@@ -135,6 +135,12 @@ pub struct ShellConfig {
     /// Panels opened from a screen edge or corner.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hover_panels: crate::hover_panels::HoverPanels,
+    /// The user's own bar widgets.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bar_widgets: crate::bar_widgets::BarWidgets,
+    /// Menus a bar widget opens.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub menus: crate::bar_widgets::NamedMenus,
     /// Interface style: radii, shadows, borders.
     pub style: crate::desktop::StyleConfig,
     /// A selected Studio Look; absent means the existing shell-following style.
