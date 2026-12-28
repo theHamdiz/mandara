@@ -16,6 +16,8 @@
 //! list's scroll, focus) is keyed by the plugin's node ids and lives only
 //! while the node is drawn.
 
+mod pointer;
+
 use std::cell::Cell;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -116,6 +118,11 @@ pub type Sink = Rc<dyn Fn(PluginEvent, &mut Window, &mut App)>;
 /// drawn, by the shared bounded thumbnail worker.
 pub type Images = Rc<dyn Fn(u64, &App) -> Option<PathBuf>>;
 
+/// What an icon's or image's text starts with when it names an app's icon or
+/// a window's live picture.
+const APP_ICON: &str = "app:";
+const WINDOW_PICTURE: &str = "window:";
+
 /// What the renderer needs from its host.
 #[derive(Clone)]
 pub struct Frame {
@@ -124,6 +131,13 @@ pub struct Frame {
     pub context: RenderContext,
     pub sink: Sink,
     pub images: Images,
+    /// The plugin, whose panel its bar item's parts may open.
+    pub plugin: Rc<str>,
+    /// Where events go that are no gesture of the person's: the pointer
+    /// resting on a part.
+    pub passive: Sink,
+    /// It may show live pictures of windows (`windows.preview`).
+    pub previews: bool,
     /// The colour emoji family, for text that is only emoji.
     pub emoji: Option<SharedString>,
 }
@@ -289,8 +303,8 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
     let id = frame.element_id(n, at);
     let mut children = |window: &mut Window, cx: &mut App| -> Vec<AnyElement> { n.children.iter().map(|c| node(view, *c, depth + 1, p, frame, drawn, window, cx)).collect() };
     let el: AnyElement = match n.kind {
-        Kind::Row => aligned(styled(reading_row(div().id(id), frame.context.surface).items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
-        Kind::Column => aligned_column(styled(div().id(id).flex().flex_col().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
+        Kind::Row => aligned(styled(reading_row(pointer::listen(div().id(id), n, frame), frame.context.surface).items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
+        Kind::Column => aligned_column(styled(pointer::listen(div().id(id), n, frame).flex().flex_col().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
         Kind::Card => {
             let body = styled(card(p).id(id).flex().flex_col().gap(px(gap(n, tokens::SM))), &n.style).children(children(window, cx));
             clickable(body, n, p, frame, window, cx)
@@ -316,6 +330,11 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             clickable(el, n, p, frame, window, cx)
         }
         Kind::Icon => {
+            // An app's own icon, by its app id (feature `ui.app-icon`).
+            if let Some(app) = n.text.strip_prefix(APP_ICON) {
+                let icon = crate::plugins::workspaces::app_icon(app, text_px(n, ICON_PX), color, false, p);
+                return clickable(styled(div().id(id), &n.style).child(icon), n, p, frame, window, cx);
+            }
             let name = crate::icons::ICON_NAMES.iter().find(|x| **x == n.text).copied().unwrap_or("circle");
             clickable(styled(div().id(id), &n.style).child(icon(name, text_px(n, ICON_PX), color)), n, p, frame, window, cx)
         }
@@ -403,7 +422,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
                 .gap(px(tokens::SM))
                 .when(!n.text.is_empty(), |el| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text_px(n, text::BODY))).text_color(p.on_surface.hsla()).child(n.text.clone())))
                 .child(crate::components::toggles::switch(on, crate::style::toggle_design(), p));
-            control(el, n, EventValue::Checked(!on), p, frame, window, cx)
+            control(pointer::listen(el, n, frame), n, EventValue::Checked(!on), p, frame, window, cx)
         }
         Kind::Slider => slider(n, id, frame.element_id(n, at + MAX_DRAWN), p, frame),
         Kind::Choice => choice(n, id, p, frame, window, cx),
@@ -443,6 +462,7 @@ fn uses_generic_hover(kind: Kind) -> bool {
 /// A clickable node: hover tint, focus ring, Enter / Space to activate and
 /// other keys sent to the plugin.
 fn clickable(el: gpui::Stateful<gpui::Div>, n: &Node, p: &MandaraPalette, frame: &Frame, window: &mut Window, cx: &mut App) -> AnyElement {
+    let el = pointer::listen(el, n, frame);
     if !interactive(n) {
         return el.when(n.disabled, |el| el.opacity(DISABLED_ALPHA)).into_any_element();
     }
@@ -577,6 +597,15 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
     let w = if n.style.width > 0.0 { clamp(n.style.width, MAX_DIM_PX) } else { IMAGE_PX };
     let h = if n.style.height > 0.0 { clamp(n.style.height, MAX_DIM_PX) } else { w };
     let radius = clamp(n.style.radius, MAX_SPACE_PX);
+    if let Some(of) = n.text.strip_prefix(WINDOW_PICTURE).filter(|_| n.image == 0) {
+        // A live picture of a window, drawn by the host: the plugin only
+        // names it. Without the grant, or once it closed, a soft placeholder.
+        let shot = of.parse().ok().filter(|_| frame.previews).and_then(|id| crate::window_pictures::picture(&frame.key, id, w, window, cx));
+        let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().rounded(px(radius)).overflow_hidden().bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla());
+        // (A flex child keeps both sizes; a block one follows its own shape.)
+        let shell = shell.children(shot.map(|image| gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(gpui::ObjectFit::Contain)));
+        return clickable(shell, n, p, frame, window, cx);
+    }
     let source = (n.image != 0).then(|| (frame.images)(n.image, cx)).flatten();
     let drawn = source.and_then(|path| {
         // Decoded once at the physical size it is drawn at, by the shared

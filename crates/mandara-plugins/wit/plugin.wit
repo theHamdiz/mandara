@@ -192,6 +192,8 @@ interface ui {
         /// that keep no state.
         id: string,
         kind: kind,
+        /// Its text; an icon's name or `app:<app id>`; on an image with no
+        /// handle, `window:<window id>` (needs `windows.preview`).
         text: string,
         /// Placeholder, tooltip or image description.
         hint: string,
@@ -206,6 +208,10 @@ interface ui {
         /// Indices into the view's node list.
         children: list<u32>,
         style: style,
+        /// A choice's options. On other nodes, pointer gestures: `hover`,
+        /// `secondary` or `middle` with the action to send, or `panel` with
+        /// the gesture that opens your panel there (features `ui.pointer`
+        /// and `ui.item-panel`).
         options: list<option-item>,
         /// An image handle from the broker (0 = none).
         image: u64,

@@ -197,6 +197,16 @@ fn window_id(a: &mandara_plugins::Args) -> Result<u64, String> {
     a.str(0)?.parse().map_err(|_| mandara_i18n::t("id must be a number (see `window list`)").to_string())
 }
 
+/// A window as `window list` answers it: with its app's name, as people
+/// know it, beside the app id.
+fn listed(w: &Toplevel) -> serde_json::Value {
+    let mut json = serde_json::to_value(w).unwrap_or_default();
+    if let Some(json) = json.as_object_mut() {
+        json.insert("app_name".into(), crate::plugins::window::app_name(&w.app_id).into());
+    }
+    json
+}
+
 /// Sends `command` and hands its result to the caller.
 fn request(command: ToplevelCommand, cx: &mut App) -> Result<mandara_plugins::Output, String> {
     let w = windows(cx).ok_or_else(|| mandara_i18n::t("The window list is not available").to_string())?;
@@ -210,8 +220,8 @@ pub fn register(r: &mut mandara_plugins::PluginRegistry) {
     r.command(
         OWNER,
         CommandSpec::new("window list", tk("Open windows, most recently used first"), |_, cx| {
-            let list = windows(cx).map(|w| w.read(cx).state.toplevels.iter().filter(|t| !is_shell(&t.app_id)).cloned().collect::<Vec<_>>()).unwrap_or_default();
-            Ok(serde_json::to_value(list).unwrap_or_default())
+            let list = windows(cx).map(|w| w.read(cx).state.toplevels.iter().filter(|t| !is_shell(&t.app_id)).map(listed).collect::<Vec<_>>()).unwrap_or_default();
+            Ok(serde_json::Value::Array(list))
         }),
     );
     r.command(OWNER, CommandSpec::new_output("window focus", tk("Focus a window (by id from `window list`)"), |a, cx| request(ToplevelCommand::Activate(window_id(a)?), cx)).arg(ArgSpec::required("id", ArgKind::Integer, tk("window id"))));

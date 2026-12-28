@@ -1,0 +1,278 @@
+//! Live pictures of windows for whoever draws them: the taskbar's previews
+//! and plugins allowed to show one (`windows.preview`).
+//!
+//! A picture belongs to the element that draws it. [`picture`] keeps a
+//! [`Hold`] in the element's own state, so the window is captured when the
+//! element first appears and its pixels are freed when it is no longer
+//! drawn: a closed panel keeps nothing. While it is on screen the picture
+//! follows the window's title and focus (a page that finished loading, the
+//! window you just left), at most once per [`REFRESH`]; nothing polls.
+//!
+//! Windows asked for together are captured in one batch on one thread, and
+//! a batch stops before its next window once nobody shows what is left.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use gpui::{App, Context, ElementId, Global, RenderImage, SharedString, Subscription, Task, WeakEntity, Window};
+use mandara_services::toplevels::Toplevel;
+use mandara_services::window_capture::Target;
+
+/// A window whose title or focus keeps changing is captured again at most
+/// this often.
+const REFRESH: Duration = Duration::from_secs(2);
+/// Widest picture kept, physical px, and its tallest shape.
+const MAX_WIDTH: f32 = 640.0;
+const MAX_ASPECT: f32 = 1.0;
+
+/// One element's picture.
+struct Hold {
+    window: u64,
+    /// Physical px it is drawn at.
+    width: u32,
+    image: Option<Arc<RenderImage>>,
+    /// The window's title and focus when it was last captured.
+    seen: Option<(String, bool)>,
+    asked: Option<Instant>,
+    /// A change inside [`REFRESH`], captured once it has passed.
+    later: Option<Task<()>>,
+    _windows: Option<Subscription>,
+}
+
+/// What is shown now, and the capture under way.
+#[derive(Default)]
+struct Pictures {
+    /// Each with its window.
+    holds: Vec<(u64, WeakEntity<Hold>)>,
+    queue: Vec<u64>,
+    running: Option<Batch>,
+}
+impl Global for Pictures {}
+
+struct Batch {
+    windows: Vec<u64>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Batch {
+    /// Stops capturing once none of `shown` is in the batch.
+    fn keep_for(&self, shown: &[u64]) {
+        if !self.windows.iter().any(|w| shown.contains(w)) {
+            self.stop.store(true, Ordering::Release);
+        }
+    }
+}
+
+/// The picture of window `id` for the element `key`, drawn `width` logical
+/// px wide: `None` until it is captured, and where the compositor can't.
+/// Dropped with the element.
+pub fn picture(key: &str, id: u64, width: f32, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let physical = (width * window.scale_factor()).clamp(1.0, MAX_WIDTH).round() as u32;
+    let key = ElementId::Name(SharedString::from(format!("{key}/window-{id}")));
+    let hold = window.use_keyed_state(key, cx, |_, cx| Hold::new(id, physical, cx));
+    hold.read(cx).image.clone()
+}
+
+impl Hold {
+    fn new(window: u64, width: u32, cx: &mut Context<Self>) -> Self {
+        let windows = crate::windows::windows(cx);
+        let follow = windows.map(|w| cx.observe(&w, |hold: &mut Self, _, cx| hold.window_changed(cx)));
+        cx.on_release(|hold, cx| {
+            if let Some(image) = hold.image.take() {
+                cx.drop_image(image, None);
+            }
+            cx.default_global::<Pictures>().shown_changed();
+        })
+        .detach();
+        let weak = cx.weak_entity();
+        cx.default_global::<Pictures>().holds.push((window, weak));
+        let mut hold = Self { window, width, image: None, seen: None, asked: None, later: None, _windows: follow };
+        hold.ask(cx);
+        hold
+    }
+
+    fn now(&self, cx: &App) -> Option<(String, bool)> {
+        let windows = crate::windows::windows(cx)?;
+        windows.read(cx).list().iter().find(|w| w.id == self.window).map(|w| (w.title.clone(), w.activated))
+    }
+
+    fn ask(&mut self, cx: &mut Context<Self>) {
+        self.later = None;
+        self.asked = Some(Instant::now());
+        self.seen = self.now(cx);
+        let queue = &mut cx.default_global::<Pictures>().queue;
+        if !queue.contains(&self.window) {
+            queue.push(self.window);
+        }
+        // Everything drawn in this frame goes into one batch.
+        cx.defer(capture);
+    }
+
+    fn window_changed(&mut self, cx: &mut Context<Self>) {
+        let now = self.now(cx);
+        if now.is_none() || now == self.seen || self.later.is_some() {
+            return;
+        }
+        let wait = self.asked.map_or(Duration::ZERO, |at| REFRESH.saturating_sub(at.elapsed()));
+        if wait.is_zero() {
+            return self.ask(cx);
+        }
+        self.later = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |hold, cx| hold.ask(cx));
+        }));
+    }
+}
+
+impl Pictures {
+    fn shown(&self) -> impl Iterator<Item = gpui::Entity<Hold>> + '_ {
+        self.holds.iter().filter_map(|(_, h)| h.upgrade())
+    }
+
+    /// An element is gone: a batch capturing only for it stops, and with
+    /// the last one the freed pixels go back to the system.
+    fn shown_changed(&mut self) {
+        self.holds.retain(|(_, h)| h.upgrade().is_some());
+        if let Some(batch) = &self.running {
+            batch.keep_for(&self.holds.iter().map(|(w, _)| *w).collect::<Vec<_>>());
+        }
+        if self.holds.is_empty() {
+            *self = Self { running: self.running.take(), ..Self::default() };
+            mandara_services::memory::request_trim();
+        }
+    }
+}
+
+/// Captures what is waiting, unless a batch is under way (it asks again
+/// when it ends).
+fn capture(cx: &mut App) {
+    let pictures = cx.default_global::<Pictures>();
+    if pictures.running.is_some() || pictures.queue.is_empty() {
+        return;
+    }
+    let wanted = std::mem::take(&mut pictures.queue);
+    let holds: Vec<_> = pictures.shown().collect();
+    let width = holds.iter().map(|h| h.read(cx)).filter(|h| wanted.contains(&h.window)).map(|h| h.width).max();
+    let (Some(width), Some(windows)) = (width, crate::windows::windows(cx)) else { return };
+    let (ids, targets) = targets(&wanted, windows.read(cx).list());
+    if ids.is_empty() {
+        return;
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    cx.global_mut::<Pictures>().running = Some(Batch { windows: ids.clone(), stop: stop.clone() });
+    let max = (width, (width as f32 * MAX_ASPECT).round() as u32);
+    let (tx, rx) = async_channel::unbounded::<(u64, Arc<RenderImage>)>();
+    let started = std::thread::Builder::new().name("mandara-window-pictures".into()).spawn(move || {
+        let result = mandara_services::window_capture::capture_windows(&targets, max, false, &stop, |i, img| {
+            !tx.is_closed() && tx.send_blocking((ids[i], crate::switcher::render_image(img))).is_ok()
+        });
+        if let Err(err) = result {
+            tracing::debug!("window pictures: {err:#}");
+        }
+    });
+    if let Err(err) = started {
+        tracing::warn!("window pictures: {err}");
+        cx.global_mut::<Pictures>().running = None;
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while let Ok((id, image)) = rx.recv().await {
+            cx.update(|cx| land(id, image, cx));
+        }
+        cx.update(|cx| {
+            cx.global_mut::<Pictures>().running = None;
+            capture(cx);
+        });
+    })
+    .detach();
+}
+
+/// The windows of `wanted` still open, as capture targets.
+fn targets(wanted: &[u64], list: &[Toplevel]) -> (Vec<u64>, Vec<Target>) {
+    list.iter().filter(|w| wanted.contains(&w.id)).map(|w| (w.id, Target { app_id: w.app_id.clone(), title: w.title.clone() })).unzip()
+}
+
+/// Hands a fresh picture to the elements showing window `id`; with none
+/// left its pixels go at once.
+fn land(id: u64, image: Arc<RenderImage>, cx: &mut App) {
+    let holds: Vec<_> = cx.default_global::<Pictures>().shown().collect();
+    for hold in holds {
+        if hold.read(cx).window != id {
+            continue;
+        }
+        let old = hold.update(cx, |h, cx| {
+            cx.notify();
+            h.image.replace(image.clone())
+        });
+        if let Some(old) = old {
+            cx.drop_image(old, None);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+
+    fn pixels() -> Arc<RenderImage> {
+        crate::switcher::render_image(image::RgbaImage::new(2, 2))
+    }
+
+    fn window(id: u64) -> Toplevel {
+        Toplevel { id, app_id: "app".into(), title: format!("window {id}"), ..Default::default() }
+    }
+
+    #[test]
+    fn a_batch_stops_once_nobody_shows_its_windows() {
+        let batch = Batch { windows: vec![1, 2], stop: Arc::default() };
+        batch.keep_for(&[2, 9]);
+        assert!(!batch.stop.load(Ordering::Acquire), "window 2 is still shown");
+        batch.keep_for(&[9]);
+        assert!(batch.stop.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn closed_windows_are_not_captured() {
+        let (ids, targets) = targets(&[3, 1, 7], &[window(1), window(2), window(3)]);
+        assert_eq!(ids, [1, 3], "each id beside its own target");
+        assert_eq!(targets.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["window 1", "window 3"]);
+    }
+
+    /// The whole life of a picture: it lands on the elements showing its
+    /// window only, a newer one replaces it, and it is freed with the last
+    /// element; one landing after that keeps nothing.
+    #[gpui::test]
+    fn a_picture_lives_as_long_as_it_is_shown(cx: &mut TestAppContext) {
+        let (mine, other) = cx.update(|cx| (cx.new(|cx| Hold::new(1, 200, cx)), cx.new(|cx| Hold::new(2, 200, cx))));
+        let first = pixels();
+        let freed = Arc::downgrade(&first);
+        cx.update(|cx| land(1, first, cx));
+        cx.read(|cx| assert!(mine.read(cx).image.is_some() && other.read(cx).image.is_none()));
+        let second = pixels();
+        let kept = Arc::downgrade(&second);
+        cx.update(|cx| land(1, second, cx));
+        cx.run_until_parked();
+        assert!(freed.upgrade().is_none(), "replaced, so freed");
+        assert!(kept.upgrade().is_some());
+        let stop = Arc::new(AtomicBool::new(false));
+        cx.update(|cx| cx.global_mut::<Pictures>().running = Some(Batch { windows: vec![1, 2], stop: stop.clone() }));
+        cx.update(|_| drop(mine));
+        cx.run_until_parked();
+        assert!(kept.upgrade().is_none(), "freed with its element");
+        assert!(!stop.load(Ordering::Acquire), "the other window is still shown");
+        cx.update(|_| drop(other));
+        cx.run_until_parked();
+        assert!(stop.load(Ordering::Acquire), "nobody left to capture for");
+        cx.read(|cx| {
+            let p = cx.global::<Pictures>();
+            assert!(p.holds.capacity() == 0 && p.queue.capacity() == 0);
+        });
+        let late = pixels();
+        let gone = Arc::downgrade(&late);
+        cx.update(|cx| land(1, late, cx));
+        cx.run_until_parked();
+        assert!(gone.upgrade().is_none());
+    }
+}

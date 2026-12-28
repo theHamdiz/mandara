@@ -158,7 +158,7 @@ mod tests {
             kind: WidgetKind::Clock(ClockWidget::default()),
             ..Default::default()
         };
-        let palette = mandara_theme::MandaraPalette::default();
+        let palette = mandara_theme::engine::default_palette(true);
         let fonts = FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono");
         let mut text = TextPainter::new();
         let mut at = |anchor, safe| {

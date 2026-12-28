@@ -350,6 +350,10 @@ pub(crate) fn send_event(id: &str, plugin: &Shared, event: &PluginEvent, activat
 /// render, and copying the plugin's whole manifest into each one cost a
 /// dozen allocations per frame.
 pub(crate) fn sink_for(id: Rc<str>) -> plugin_view::Sink {
+    sink(id, Activation::User)
+}
+
+fn sink(id: Rc<str>, activation: Activation) -> plugin_view::Sink {
     Rc::new(move |event, _window, cx| {
         let plugin = match loaded(&id) {
             Some(plugin) => plugin,
@@ -358,7 +362,7 @@ pub(crate) fn sink_for(id: Rc<str>) -> plugin_view::Sink {
                 None => return,
             },
         };
-        send_event(&id, &plugin, &event, Activation::User, cx);
+        send_event(&id, &plugin, &event, activation, cx);
     })
 }
 
@@ -666,7 +670,8 @@ fn refresh_on(surface: SurfaceKind, every: Duration) -> Duration {
 /// The frame an extension view of `d` draws in.
 fn frame_for(d: &Discovered, context: RenderContext, key: String, cx: &App) -> Frame {
     let id: Rc<str> = Rc::from(d.id.as_str());
-    Frame { key: key.into(), context, sink: sink_for(id.clone()), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
+    let previews = loaded(&d.id).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.access().allows(&mandara_plugins::extension::Capability::WindowsPreview)));
+    Frame { key: key.into(), context, sink: sink_for(id.clone()), passive: sink(id.clone(), Activation::Automatic), previews, plugin: id.clone(), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
 }
 
 /// Plugin `d`'s view for `context`, drawn; `None` when it has none there.

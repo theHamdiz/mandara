@@ -151,11 +151,10 @@ names stay as you wrote them.
     <img src="screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
-  <sub>Six of the 20 Looks, one click each in Studio → Themes.</sub>
+  <sub>Six of the 20 Looks, one click each in Studio → Themes → Looks.</sub>
 </p>
 
-- **Looks:** 20 one-click desktop looks in Studio → Themes → Looks, and as
-  many new ones as you like, made for you from a few answers:
+- **Looks:** 20 one-click desktop looks in Studio → Themes → Looks:
   *Corniche Dusk*, *Pharos Ink*, *Montaza Crimson*, *Qaitbay Forest*,
   *Anfushi Wave*, *Night Frame*, *Redmond*, *Cupertino*, *Corniche Frame*,
   *Raml Line*, *Lighthouse Rail*, *Phosphor*, *Pharos Lantern*,
@@ -167,6 +166,10 @@ names stay as you wrote them.
   look turned on (never ones you had on). Looks never change your wallpaper;
   *Use my wallpaper's colors* keeps its palette.
   `mandara msg look list|apply|restore` scripts them.
+- **New Looks, made for you:** *Make a new look* on the same tab draws as
+  many as you like, from a few friendly questions or from the style you set
+  yourself. Try one on, put your desktop back with one click, and press
+  *Save* to keep it; nothing is saved before that.
 - **Cursor themes** (opt-in plugin, `cursors`): switched off, Mandara
   leaves your cursor configuration alone entirely and Studio → Themes →
   Cursors shows what it does with one button to turn it on. Switched on,

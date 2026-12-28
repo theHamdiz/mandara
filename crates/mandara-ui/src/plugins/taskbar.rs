@@ -16,6 +16,11 @@
 //! names beside the icons, one button per app or per window, window counts
 //! and coral for apps asking for attention. Without the table it looks as
 //! it always did.
+//!
+//! With `previews` on, resting on an app (or right-clicking it) shows
+//! pictures of its windows in the item's panel ([`previews`]).
+
+mod previews;
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
@@ -26,7 +31,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_config::taskbar::{
-    FocusStyle, TaskbarIndicator, TaskbarLabels, TaskbarMaterial, TaskbarSettings,
+    FocusStyle, TaskbarIndicator, TaskbarLabels, TaskbarMaterial, TaskbarPreviews, TaskbarSettings,
 };
 use mandara_core::ToGpui;
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry, Zone};
@@ -95,6 +100,13 @@ pub struct Slot {
     pub focused: bool,
     /// The window's title, when the button is one window of an app.
     pub title: Option<String>,
+}
+
+impl Slot {
+    /// The one window this button stands for, when each has its own.
+    fn only_window(&self) -> Option<u64> {
+        self.title.as_ref().and(self.windows.first().copied())
+    }
 }
 
 /// The buttons for `pinned` apps and running `windows` (`clients` from the
@@ -408,6 +420,9 @@ pub fn register(r: &mut PluginRegistry) {
             let catalog = crate::apps::changes::init(cx);
             let follow = windows.clone();
             let settings = Settings::default();
+            let panel = previews::panel(window, cx);
+            // Where each button is drawn, for its panel to come out of.
+            let places: RefCell<Vec<crate::peek::Place>> = RefCell::default();
             let bar = domain_view_observing(
                 Domains::CLIENTS
                     .union(Domains::FOCUS)
@@ -477,7 +492,18 @@ pub fn register(r: &mut PluginRegistry) {
                         spread_radius: px(0.0),
                         inset: false,
                     });
+                    let places = {
+                        let mut places = places.borrow_mut();
+                        places.resize_with(slots.len(), Default::default);
+                        places.clone()
+                    };
+                    let shown = previews::shown(cx_ref);
                     let buttons = slots.into_iter().enumerate().map(|(i, slot)| {
+                        let place = places[i].clone();
+                        let about = previews::About::of(&slot);
+                        let open = shown.as_ref() == Some(&about);
+                        let previews_on = s.previews != TaskbarPreviews::Off && !slot.windows.is_empty();
+                        let hover = previews_on && s.previews == TaskbarPreviews::Hover;
                         let urgent = !slot.focused
                             && urgent_ids.iter().any(|u| {
                                 crate::windows::same_app(&slot.key, u)
@@ -577,6 +603,29 @@ pub fn register(r: &mut PluginRegistry) {
                                 )
                             })
                             .children(mark)
+                            .when(previews_on, |el| {
+                                let (about, place2) = (about.clone(), place.clone());
+                                el.child(crate::peek::track(&place)).on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    let same = previews::shown(cx).as_ref() == Some(&about);
+                                    previews::show(about.clone(), cx);
+                                    crate::peek::toggle(ID, &place2, same, window, cx);
+                                })
+                            })
+                            .when(hover, |el| {
+                                el.on_hover(move |hovered, window, cx| {
+                                    if !*hovered {
+                                        return crate::peek::left(cx);
+                                    }
+                                    let about = about.clone();
+                                    crate::peek::entered(ID, &place, window, move |cx| {
+                                        previews::show(about, cx);
+                                        true
+                                    }, cx);
+                                })
+                            })
+                            // The app whose windows the panel shows.
+                            .when(open && !slot.focused, |el| el.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))
                             .when_some(count, |el, n| {
                                 // Beside a name it follows the name; on an icon it sits in the corner.
                                 let badge = if labelled {
@@ -606,6 +655,7 @@ pub fn register(r: &mut PluginRegistry) {
                             })
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
+                                crate::peek::end(ID, cx);
                                 let w = windows_click.read(cx);
                                 match click(&slot, w.list()) {
                                     Click::Launch => launch(&key, cx),
@@ -661,8 +711,13 @@ pub fn register(r: &mut PluginRegistry) {
                 window,
                 cx,
             );
+            previews::follow(&bar, cx);
             PluginInstance {
                 bar: Some(bar),
+                panel: Some(panel),
+                // The buttons take the clicks; between them the item opens
+                // the focused app's windows, with previews on.
+                on_click: Some(std::rc::Rc::new(|_, cx| previews::toggle(cx))),
                 ..PluginInstance::empty()
             }
         },

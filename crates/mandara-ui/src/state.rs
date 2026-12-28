@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, Task};
 use mandara_config::{ConfigStore, ReloadOutcome, ShellConfig};
 use mandara_i18n::{t, tf};
 use mandara_theme::{ThemeEngine, ThemeSource};
@@ -17,6 +17,13 @@ pub struct ShellState {
     /// Horizontal anchor (surface x) for panels opened at the pointer, like
     /// the main menu.
     pub panel_anchor: Option<f32>,
+    /// The part of its bar item the open panel belongs to (one app's button
+    /// in the taskbar), in the bar surface's coordinates: the panel comes
+    /// out of it instead of the whole item.
+    panel_item: Option<Bounds<Pixels>>,
+    /// The panel was opened by resting the pointer on that part (see
+    /// [`crate::peek`]).
+    panel_peek: bool,
     /// The open panel is pinned: dismissals leave it open (see
     /// [`crate::floating::dock`]).
     pub panel_pinned: bool,
@@ -57,6 +64,11 @@ impl ShellState {
         if d.open.is_some() && d.open != before.open {
             self.panel_output = self.opening_output(cx);
             self.panel_close_at_once = false;
+            self.panel_item = None;
+            self.panel_peek = false;
+        }
+        if d.pinned {
+            self.panel_peek = false;
         }
         if d != before {
             self.snap_open = None;
@@ -91,6 +103,38 @@ impl ShellState {
                 self.dock(cx, |d| ((), d.open(&id, floating)))
             }
         }
+    }
+
+    /// Opens `id`'s panel at `item`, one part of its bar item, or moves the
+    /// open one there. `peek`: the pointer resting on the part opened it, so
+    /// it closes once the pointer has left both (one already open stays as
+    /// it is).
+    pub fn open_panel_at(&mut self, id: &str, item: Bounds<Pixels>, peek: bool, cx: &mut Context<Self>) {
+        let was_open = self.panel.as_deref() == Some(id);
+        self.set_panel(Some(id.to_string()), cx);
+        if self.panel.as_deref() != Some(id) {
+            return;
+        }
+        if !was_open {
+            self.panel_peek = peek;
+        } else if !peek {
+            self.panel_peek = false;
+        }
+        if self.panel_item != Some(item) {
+            self.panel_item = Some(item);
+            cx.notify();
+        }
+    }
+
+    /// The part of its bar item the open panel comes out of.
+    pub fn panel_item(&self) -> Option<Bounds<Pixels>> {
+        self.panel.as_ref().and(self.panel_item)
+    }
+
+    /// The open panel is a peek: it leaves with the pointer and never keeps
+    /// a click from the window under it.
+    pub fn panel_peeks(&self) -> bool {
+        self.panel.is_some() && self.panel_peek && !self.panel_pinned
     }
 
     /// Closes the bar's panel with no closing animation (a screenshot is

@@ -1408,12 +1408,13 @@ pub fn register(r: &mut PluginRegistry) {
         core,
         CommandSpec::new(
             "look save",
-            mandara_i18n::tk("Save what you changed on the active look as a new look of your own"),
+            mandara_i18n::tk("Save your desktop as a new look of your own"),
             |a, cx| {
                 let cfg = config(cx).read(cx).snapshot();
                 let name = a.rest(0);
+                let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
                 let saved =
-                    save_current_look(&cfg, Some(name.as_str()).filter(|n| !n.trim().is_empty()))
+                    save_current_look(&cfg, Some(name.as_str()).filter(|n| !n.trim().is_empty()), &palette)
                         .map_err(|e| format!("{e:#}"))?;
                 let print = mandara_config::user_looks::owned_print(&cfg);
                 let id = saved.id.clone();
@@ -1424,7 +1425,7 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::optional(
             "name",
             ArgKind::String,
-            mandara_i18n::tk("its name (default: the parent's name · Custom)"),
+            mandara_i18n::tk("its name (default: two words that suit its colors)"),
         ))
         .example("look save My evening"),
     );
@@ -2090,12 +2091,15 @@ pub fn read_look_file(path: &std::path::Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Saves what `cfg` changes on its active look as a new look of yours
-/// (named `name`, or after the parent), or the made look being tried on.
+/// Saves what `cfg` changes on its active look as a new look of yours, or
+/// the made look being tried on. With no look on, all of your setup becomes
+/// one, over the first built-in look. `name`: what to call it (`None`: the
+/// name it was tried on with, or two words that suit its colors).
 /// [`wear_look`] then puts `cfg` on it.
 pub fn save_current_look(
     cfg: &mandara_config::ShellConfig,
     name: Option<&str>,
+    palette: &mandara_theme::MandaraPalette,
 ) -> anyhow::Result<mandara_config::user_looks::UserLook> {
     use mandara_config::user_looks::{self as ul, UserLook};
     let trial = mandara_config::look_maker::trying(cfg);
@@ -2105,7 +2109,7 @@ pub fn save_current_look(
         (None, Some(trial)) => mandara_config::looks::find(&trial.parent),
         (None, None) => mandara_config::looks::find(&cfg.looks.active),
     }
-    .ok_or_else(|| anyhow::anyhow!("apply a look first: a look of yours starts from one"))?;
+    .unwrap_or(&mandara_config::looks::LOOKS[0]);
     let existing = ul::list();
     let names: Vec<String> = existing.iter().map(|l| l.name.clone()).collect();
     let mut look = UserLook::child(
@@ -2119,6 +2123,9 @@ pub fn save_current_look(
         look.name = name.trim().chars().take(ul::MAX_NAME_CHARS).collect();
     } else if let Some(trial) = trial.filter(|t| !t.name.is_empty()) {
         look.name = ul::free_name(&trial.name, &names);
+    } else {
+        let roll = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+        look.name = mandara_config::look_maker::free_two_words(roll, palette.primary, palette.is_dark, &names);
     }
     look.id = ul::unique_id(&look.name, &ul::taken_ids());
     ul::save(&look)?;
