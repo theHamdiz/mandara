@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Make as many new Looks as you like, keep your own in order with every change
-saved in place, and see Mandara Login where it belongs on NixOS.
+Make as many new Looks as you like, see your windows from the taskbar, and
+start typing in any panel you open with a shortcut.
 
 ### New
 
@@ -46,6 +46,25 @@ saved in place, and see Mandara Login where it belongs on NixOS.
 
 ### Improved
 
+- **The plugin store asks GitHub once.** Every community plugin now arrives
+  in a single request, kept for six hours, and searching it is instant.
+
+### Fixed
+
+- **Panels are ready for typing.** Open clipboard history or any other panel
+  with a shortcut and start searching or use the arrow keys without clicking
+  first, also on Niri and popped out of the bar. What you type first in the
+  clipboard starts a new search. Thanks to @Asanilo.
+- **Your motion comes back too.** Leaving one of your own Looks also gives back
+  the motion, launcher look and hot corners you had before it.
+
+## 0.72.0 — 2026-12-28
+
+Keep your own Looks in order, with every change saved in place, and see
+Mandara Login where it belongs on NixOS.
+
+### Improved
+
 - **Your Look stays your Look.** Change anything while one of your own Looks is
   on and the change is saved in that Look, right where it is. Changing a Look
   that comes with Mandara still makes a copy of your own, once.
@@ -60,17 +79,8 @@ saved in place, and see Mandara Login where it belongs on NixOS.
   with *Show hidden*. Hidden themes leave the launcher and the main menu at
   once.
 
-- **The plugin store asks GitHub once.** Every community plugin now arrives
-  in a single request, kept for six hours, and searching it is instant.
-
 ### Fixed
 
-- **Panels are ready for typing.** Open clipboard history or any other panel
-  with a shortcut and start searching or use the arrow keys without clicking
-  first, also on Niri and popped out of the bar. What you type first in the
-  clipboard starts a new search. Thanks to @Asanilo.
-- **Your motion comes back too.** Leaving one of your own Looks also gives back
-  the motion, launcher look and hot corners you had before it.
 - **A Look with only a new color stays in your list.** Looks you saved after
   changing nothing but their color are back among yours.
 - **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as

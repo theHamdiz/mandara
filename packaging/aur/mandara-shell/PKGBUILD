@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell
-pkgver=0.70.0
+pkgver=0.71.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -30,7 +30,7 @@ backup=('etc/pam.d/mandara-lock')
 # Cargo does its own (fat) LTO; makepkg's -flto would also reach the C parts.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('9342d9799076841b77d48dc94f889eb367deae8be42accf1122064c61aeb872f')
+sha256sums=('293b0e1b8c48fd0c148651fb7e2d4e8007fa6c572b00439123e1e0829ce0042f')
 
 prepare() {
   cd "mandara-$pkgver"
