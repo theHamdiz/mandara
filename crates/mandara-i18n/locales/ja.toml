@@ -12662,3 +12662,7 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · すでに最新です"
+"Your looks" = "自分のルック"
+"Your themes" = "自分のテーマ"
+"Show hidden ({count})" = "非表示のものを表示（{count}）"
+"Included with Mandara" = "Mandara に同梱"

@@ -308,9 +308,10 @@ fn bundled_icon(name: &str) -> &'static str {
         .unwrap_or("grid")
 }
 
-fn actions() -> Vec<Item> {
+fn actions(hidden_themes: &[String]) -> Vec<Item> {
     let mut out: Vec<Item> = catalog::all()
         .iter()
+        .filter(|theme| !theme.put_away(hidden_themes))
         .map(|theme| {
             entry(
                 tf("Theme: {name}", &[("name", &theme.name)]),
@@ -931,7 +932,7 @@ fn build_index_with(
     registry: &mandara_plugins::PluginRegistry,
     cfg: &mandara_config::ShellConfig,
 ) -> Vec<Item> {
-    let mut out = actions();
+    let mut out = actions(&cfg.looks.hidden_themes);
     // Actions of opt-in plugins, while they are on.
     // Feeds: its actions while on; turning it on (and its settings) while off.
     let feeds = crate::plugins::feeds::ID;

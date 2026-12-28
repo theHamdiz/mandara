@@ -303,7 +303,11 @@ pub fn apply(cfg: &ShellConfig, profile: &Profile) -> Result<ShellConfig> {
     };
     next.migrate_legacy();
     crate::upgrade::upgrade_look_font(&mut next, crate::user_looks::find);
+    crate::upgrade::upgrade_look_id(&mut next, crate::user_looks::renamed);
     crate::widget_text::upgrade(&mut next);
+    // What you put away in the galleries is your choice, not the profile's.
+    next.looks.hidden.clone_from(&cfg.looks.hidden);
+    next.looks.hidden_themes.clone_from(&cfg.looks.hidden_themes);
     keep_plugin_authority(&mut next, cfg);
     Ok(next)
 }

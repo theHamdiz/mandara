@@ -1,15 +1,17 @@
 //! Studio → Themes → Looks: your own Looks ([`mandara_config::user_looks`]).
 //!
-//! * Their cards sit after the built-in ones with the same mock, a
-//!   **Yours** badge and the Look they come from; each can be applied,
-//!   renamed, duplicated, exported and deleted. Built-in cards export too.
+//! * Their cards sit in a group of their own before the built-in ones
+//!   ([`super::own_group`]) with the same mock and the Look they come from;
+//!   each can be applied, renamed, duplicated, exported, hidden and deleted.
+//!   Built-in cards export too.
 //! * **Save as new Look** keeps what you changed on the active Look under a
 //!   name; **Import a Look…** picks a file through the desktop portal.
-//! * Customizing an applied Look makes its child: Studio notices the change
+//! * What you change stays in the Look you are on: Studio notices it
 //!   ([`watch`]: one check, [`CHECK_DEBOUNCE`] after the last edit, off the
-//!   UI thread, the stale result of an older check dropped), saves
-//!   "‹Look› · Custom" once per Look per Studio session and keeps updating
-//!   that one file as you go on. A built-in Look is never written. Studio
+//!   UI thread, the stale result of an older check dropped) and updates that
+//!   Look's file. A built-in Look is never written: the first change to one
+//!   makes your own, "‹Look› · Custom", once per Look per Studio session,
+//!   and the rest goes into it. Studio
 //!   does this while it runs, and on start for changes made meanwhile (the
 //!   desktop edit mode, `mandara msg`).
 //!
@@ -31,7 +33,8 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
-use super::compositor_page::{badge, chip, tip};
+use super::compositor_page::{chip, tip};
+use super::own_group::Gallery;
 use super::{StudioView, form};
 use crate::tokens::*;
 
@@ -52,8 +55,8 @@ pub(crate) struct Yours {
     pub(super) note: Option<(String, bool)>,
     armed: Option<(String, Instant)>,
     pub(super) renaming: Option<String>,
-    /// This session's child of each Look you applied (applied id → child
-    /// id), and the names they were given (an untouched name may go again
+    /// This session's child of each built-in Look you applied (applied id →
+    /// child id), and the names they were given (an untouched name may go again
     /// when the child turns back into its parent).
     session: HashMap<String, String>,
     auto_names: HashMap<String, String>,
@@ -201,33 +204,25 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
         }),
         Customized::Changed { parent, delta } => {
             let s = st(cx);
-            // This session's child of what you applied: the active Look
-            // itself, or the one made from it earlier.
-            let child_id = if s.session.values().any(|c| *c == active) { Some(active.clone()) } else { s.session.get(&active).cloned() };
-            let existing = child_id.as_ref().and_then(|id| s.looks.as_deref().and_then(|l| l.iter().find(|x| x.id == *id).cloned()).or_else(|| (Some(id) == Some(&active)).then(|| user.clone()).flatten()));
+            // The Look of yours you are on, else the one this session made
+            // of the built-in one.
+            let find = |id: &String| s.looks.as_deref().and_then(|l| l.iter().find(|x| x.id == *id).cloned());
+            let existing = match user {
+                Some(user) => Some(find(&user.id).unwrap_or(user)),
+                None => s.session.get(&active).and_then(find),
+            };
             let names: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
             let mut ids: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
-            let wallpaper_colors = cfg.looks.wallpaper_colors;
             let (look, reverted) = match existing {
                 Some(mut look) => {
                     let reverted = delta.is_empty() && st(cx).auto_names.get(&look.id) == Some(&look.name);
-                    look.set_delta(delta);
+                    look.take(delta, cfg);
                     (look, reverted)
                 }
                 None if delta.is_empty() => return,
                 None => {
-                    let mut look = UserLook::child(parent, delta, &names, &today());
-                    if let Some(base) = &user {
-                        // A child of one of yours is named after it.
-                        let mut name = format!("{} · Custom", base.name);
-                        let mut n = 2;
-                        while names.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
-                            name = format!("{} · Custom {n}", base.name);
-                            n += 1;
-                        }
-                        look.name = name.chars().take(ul::MAX_NAME_CHARS).collect();
-                    }
-                    look.wallpaper_colors = wallpaper_colors;
+                    let mut look = UserLook::child(parent, ul::Delta::default(), &names, &today());
+                    look.take(delta, cfg);
                     ids.extend(ul::taken_ids());
                     look.id = ul::unique_id(&look.name, &ids);
                     let s = st(cx);
@@ -280,14 +275,12 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
 /// then leaves your desktop as it is.
 pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
     let active = cfg.looks.active.clone();
-    let s = st(cx);
-    let in_place = s.session.values().any(|c| *c == active);
     // A check still waiting would compare against the switched config.
-    s.check += 1;
-    match ul::keep_changes(cfg, in_place, &today()) {
+    st(cx).check += 1;
+    match ul::keep_changes(cfg, &today()) {
         Ok(Some(look)) => {
             let s = st(cx);
-            if !in_place {
+            if look.id != active {
                 s.session.insert(active, look.id.clone());
                 s.auto_names.insert(look.id.clone(), look.name.clone());
             }
@@ -340,7 +333,6 @@ impl StudioView {
     /// Saves what you changed on the active Look as a new Look of yours.
     pub(super) fn looks_save_new(cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-        let applied = cfg.looks.active.clone();
         form::job(
             cx,
             move || mandara_ui::plugins::core_commands::save_current_look(&cfg, None).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
@@ -348,8 +340,6 @@ impl StudioView {
                 Ok((look, print)) => {
                     let id = look.id.clone();
                     let s = st(cx);
-                    // You go on editing it: your next changes update it.
-                    s.session.insert(applied, id.clone());
                     s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
                     update_config(cx, move |c| {
@@ -418,6 +408,7 @@ impl StudioView {
                     if c.looks.active == id {
                         c.looks.active.clear();
                     }
+                    mandara_config::looks::LooksState::set_hidden(&mut c.looks.hidden, &id, false);
                 });
             }
             Err(e) => st(cx).note = Some((e, true)),
@@ -457,7 +448,7 @@ impl StudioView {
     }
 
     /// A card's small action buttons: export (every Look); rename,
-    /// duplicate and delete (yours).
+    /// duplicate, hide and delete (yours).
     pub(super) fn look_actions(id: &str, yours: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().row().items_center().gap(px(SPACE_3_PX));
         let button = |key: String, glyph: &'static str, hint: &'static str, danger: bool| {
@@ -491,6 +482,10 @@ impl StudioView {
                 cx.stop_propagation();
                 Self::looks_duplicate(did.clone(), cx);
             })));
+        }
+        if yours {
+            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+            row = row.child(Gallery::Looks.hide_button(&cfg, id, p));
         }
         let eid = id.to_string();
         row = row.child(button(format!("look-export-{id}"), "download", t("Export"), false).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -542,15 +537,14 @@ impl StudioView {
     }
 }
 
-/// "Yours" and the Look it comes from, for a card's title line.
-pub(super) fn yours_badges(look: &UserLook, p: &MandaraPalette) -> AnyElement {
+/// The Look one of yours comes from.
+pub(super) fn origin(look: &UserLook, p: &MandaraPalette) -> AnyElement {
     let parent = look.parent().map_or("", |l| l.name);
     div()
         .row()
         .flex_wrap()
         .items_center()
         .gap(px(SPACE_4_PX))
-        .child(badge(t("Yours"), p.tertiary))
         .when(!parent.is_empty(), |el| el.child(div().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(tf("From {look}", &[("look", &parent)]))))
         .into_any_element()
 }

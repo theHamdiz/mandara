@@ -551,6 +551,12 @@ fn run_shell() -> Result<()> {
     // (including third-party discovery) is built here too, before the GPUI
     // app starts, so the UI thread's first callback isn't held up by it.
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
+    // Before the config is read, which then follows the ids that changed.
+    match mandara_config::user_looks::tidy() {
+        Ok(moved) if moved.is_empty() => {}
+        Ok(moved) => tracing::info!("looks: {} of your looks have plain names now; the files as they were are in looks/before-cleanup", moved.len()),
+        Err(err) => tracing::warn!("looks: giving your looks plain names failed: {err:#}"),
+    }
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
     // Announced once: a value kept in the file is met on every start, and a

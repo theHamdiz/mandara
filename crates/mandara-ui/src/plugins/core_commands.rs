@@ -566,8 +566,9 @@ pub fn register(r: &mut PluginRegistry) {
             "theme next",
             mandara_i18n::tk("Cycle to the next preset"),
             |_, cx| {
-                let next = match &config(cx).read(cx).get().theme.source {
-                    ThemeSource::Preset { preset } => catalog::next_id(preset),
+                let cfg = config(cx).read(cx).snapshot();
+                let next = match &cfg.theme.source {
+                    ThemeSource::Preset { preset } => catalog::next_id(preset, &cfg.looks.hidden_themes),
                     _ => catalog::DEFAULT_THEME.to_string(),
                 };
                 update_config(cx, |c| {
@@ -1374,9 +1375,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.command(
         core,
         CommandSpec::new("look list", mandara_i18n::tk("List the one-click looks: the built-in ones and yours"), |_, cx| {
-            let active = config(cx).read(cx).get().looks.active.clone();
+            let state = &config(cx).read(cx).get().looks;
+            let (active, hidden) = (state.active.clone(), state.hidden.clone());
             let mut looks: Vec<_> = mandara_config::looks::LOOKS.iter().map(|l| json!({ "id": l.id, "name": l.name, "builtin": true, "active": l.id == active })).collect();
-            looks.extend(mandara_config::user_looks::list().iter().map(|l| json!({ "id": l.id, "name": l.name, "builtin": false, "parent": l.parent, "author": l.author, "active": l.id == active })));
+            looks.extend(mandara_config::user_looks::list().iter().map(|l| json!({ "id": l.id, "name": l.name, "builtin": false, "parent": l.parent, "author": l.author, "active": l.id == active, "hidden": hidden.contains(&l.id) })));
             Ok(json!({ "looks": looks, "active": active }))
         }),
     );
@@ -2308,7 +2310,7 @@ mod model_job_tests {
 /// own before a switch or a restore replaces it (its id), as Studio does.
 fn keep_look_changes(cfg: &mandara_config::ShellConfig) -> Result<Option<String>, String> {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    mandara_config::user_looks::keep_changes(cfg, false, &today)
+    mandara_config::user_looks::keep_changes(cfg, &today)
         .map(|look| look.map(|l| l.id))
         .map_err(|e| format!("keeping your changes as a look of your own: {e:#}"))
 }

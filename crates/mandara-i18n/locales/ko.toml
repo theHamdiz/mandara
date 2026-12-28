@@ -12420,3 +12420,7 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 이미 최신 상태"
+"Your looks" = "내 룩"
+"Your themes" = "내 테마"
+"Show hidden ({count})" = "숨긴 항목 보기 ({count})"
+"Included with Mandara" = "Mandara 기본 제공"

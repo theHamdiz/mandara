@@ -6,6 +6,23 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Your own Looks keep your changes, have clear names again and a place of their own in Studio.
+
+### Improved
+
+- **Your Look stays your Look.** Change anything while one of your own Looks is
+  on and the change is saved in that Look, right where it is. Changing a Look
+  that comes with Mandara still makes a copy of your own, once.
+- **Clear names again.** This update gives plain names to the copies that
+  piled up as "Custom · Custom · Custom": "Mine · Custom · Custom" becomes
+  "Mine 2". Copies that are exactly the same become one, the Look you use
+  stays on, and the files as they were are kept in
+  `~/.config/mandara/looks/before-cleanup`.
+- **Yours, apart from the rest.** Studio → Themes shows your own Looks and
+  themes in a group of their own, before the ones that come with Mandara. Fold
+  the group away, or hide single ones with the eye button and bring them back
+  with *Show hidden*.
+
 ## 0.69.0 — 2026-12-28
 
 Mandara needs far less memory when idle, and Playhead and con show their own icons.

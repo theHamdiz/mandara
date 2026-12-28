@@ -164,21 +164,36 @@ fn any_widget_change_is_a_customization_that_records_the_desktop() {
 fn changes_are_kept_before_a_switch() {
     let dir = tmp("keep");
     let look = corniche().apply(&ShellConfig::default(), LookOptions::default());
-    assert_eq!(keep_changes_in(&dir, &look, false, "2026-12-19").unwrap(), None, "untouched");
+    assert_eq!(keep_changes_in(&dir, &look, "2026-12-19").unwrap(), None, "untouched");
     let mut c = look.clone();
     c.desktop.widgets.add(DesktopWidget {
         kind: WidgetKind::Clock(ClockWidget { face: ClockFace::Analog, ..Default::default() }),
         ..Default::default()
     });
-    let kept = keep_changes_in(&dir, &c, false, "2026-12-19").unwrap().expect("kept");
+    let kept = keep_changes_in(&dir, &c, "2026-12-19").unwrap().expect("kept");
     assert_eq!(kept.delta().widgets.map(|w| w.len()), Some(corniche().widgets().len() + 1));
     assert_eq!(list_in(&dir), vec![kept.clone()]);
-    // On a look of yours made this session, the change goes into it.
+    // On a look of yours, every later change goes into it, however long ago
+    // it was made: no copy of it, whatever its name.
     let mut on_it = c.clone();
     on_it.looks.active = kept.id.clone();
     on_it.desktop.widgets.items[0].place.x = 0.4;
-    let again = keep_changes_in(&dir, &on_it, true, "2026-12-19").unwrap().expect("kept");
+    let again = keep_changes_in(&dir, &on_it, "2026-12-19").unwrap().expect("kept");
     assert_eq!(again.id, kept.id);
+    rename_in(&dir, &kept.id, "Evening").unwrap();
+    on_it.style.radius_scale = 0.3;
+    // The palette from the wallpaper is a change like any other.
+    on_it.theme.source = mandara_theme::ThemeSource::Wallpaper { variant: Default::default(), seed: 0, path: PathBuf::from("/tmp/wall.png") };
+    let named = keep_changes_in(&dir, &on_it, "2026-12-28").unwrap().expect("kept");
+    assert_eq!((named.id.as_str(), named.name.as_str(), named.created.as_str()), (kept.id.as_str(), "Evening", "2026-12-19"));
+    assert!(named.wallpaper_colors);
+    assert_eq!(list_in(&dir), vec![named.clone()]);
+    // Only the palette changes back: that is kept too.
+    on_it.looks.print = owned_print(&on_it);
+    assert_eq!(keep_changes_in(&dir, &on_it, "2026-12-28").unwrap(), None);
+    on_it.theme.source = look.theme.source.clone();
+    let back = keep_changes_in(&dir, &on_it, "2026-12-28").unwrap().expect("kept");
+    assert_eq!((back.wallpaper_colors, &back.settings), (false, &named.settings));
     assert_eq!(list_in(&dir).len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -195,6 +195,22 @@ fn restoring_keeps_the_keep_components_choice() {
     );
 }
 
+/// What you put away in the galleries stays put away when you pick a look,
+/// restore your setup or apply a saved profile.
+#[test]
+fn hidden_looks_and_themes_stay_hidden() {
+    let mine = ShellConfig::default();
+    let before = before_snapshot(&mine, "2026-12-28 12:00").expect("own setup is snapshotted");
+    let mut look = find("night-frame").unwrap().apply(&mine, LookOptions::default());
+    look.looks.hidden = vec!["evening".into()];
+    look.looks.hidden_themes = vec!["my-theme".into()];
+    let kept = |c: &ShellConfig| assert_eq!((c.looks.hidden.as_slice(), c.looks.hidden_themes.as_slice()), (["evening".to_string()].as_slice(), ["my-theme".to_string()].as_slice()));
+    kept(&find("zen").unwrap().apply(&look, LookOptions::default()));
+    kept(&restore(&look, &before).unwrap());
+    kept(&crate::profiles::apply(&look, &before).unwrap());
+    assert_eq!(crate::user_looks::owned_print(&look), crate::user_looks::owned_print(&{ let mut c = look.clone(); c.looks.hidden.clear(); c }), "hiding is no change to the look");
+}
+
 /// Which sliders are visualizers is yours: picking a look, restoring your
 /// setup and a look of your own all leave it as it is now.
 #[test]

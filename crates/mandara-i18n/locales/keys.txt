@@ -1149,6 +1149,9 @@ Bluetooth needs the shell
 Bluetooth off
 Bluetooth on
 Blur
+Blur behind the bar and its panels
+Blur behind the sidebar
+Blur behind the window
 Blur passes
 Blur radius
 Blur size
@@ -3909,6 +3912,7 @@ Include marketplace plugins
 Include nearby devices that can be paired; pairing always needs your confirmation
 Include the pointer
 Included
+Included with Mandara
 Included with Mandara, no download needed
 Index (see calendar sources) or name
 Index lines
@@ -4715,7 +4719,10 @@ Lower it to let the desktop show through the ring
 Lower it to let your wallpaper and windows show through the bar
 Lower lets windows show through
 Lower lets windows show through popups
+Lower the bar's or the panels' opacity to see the blur through them
 Lower the screen brightness (percent step, default 5)
+Lower the sidebar opacity to see the blur through it
+Lower the window opacity to see the blur through it
 Lower values soften bounce; zero makes transitions instant
 Lower volume
 Lowers the level by the largest boost, so boosts never clip
@@ -7847,6 +7854,7 @@ Show folder
 Show for
 Show formats, ramp and contrast for the new color
 Show hidden & helper entries
+Show hidden ({count})
 Show idle items
 Show idle light in the bar
 Show in Applications
@@ -7951,6 +7959,7 @@ Side pill
 Sidebar
 Sidebar card community
 Sidebar inset
+Sidebar opacity
 Sidebar panel
 Sidebar tabs
 Sidebar width
@@ -8068,6 +8077,7 @@ Soft restart
 Soft touch
 Soft wash
 Softens the background
+Softens what shows through. Your compositor draws the blur.
 Softness
 Software
 Software cursor
@@ -9147,6 +9157,7 @@ The side bars' switches, pins and plugins
 The sidebar card lists the newest unread articles of this folder; empty lists every feed
 The sidebar keeps at least one tab
 The sidebar opens on hover here
+The sidebar's own, apart from the window's.
 The sidebar's tabs and their widgets
 The signed release has no unique checksum for this archive.
 The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain
@@ -9819,15 +9830,6 @@ Unknown city or time zone {name}
 Unknown code type {kind}
 Unknown command {command}; did you mean:
   {suggestions}
-Blur behind the bar and its panels
-Blur behind the sidebar
-Blur behind the window
-Lower the bar's or the panels' opacity to see the blur through them
-Lower the sidebar opacity to see the blur through it
-Lower the window opacity to see the blur through it
-Sidebar opacity
-Softens what shows through. Your compositor draws the blur.
-The sidebar's own, apart from the window's.
 Unknown command {command}; run `mandara commands` for the catalog
 Unknown effect "{effect}"
 Unknown equalizer action {action}; use on, off, toggle or status
@@ -10603,6 +10605,7 @@ Your latest changes are not saved yet ({error}).
 Your local repositories at a glance: branch, uncommitted changes, unpushed commits
 Your location
 Your logo or picture at boot
+Your looks
 Your machine at a glance, screen time, the next prayer, a search field, your GitHub year, exchange rates, AI usage and your games
 Your marketplace plugins are current
 Your name for this device (empty: its own name)
@@ -10641,6 +10644,7 @@ Your tasks; click one to tick it
 Your templates
 Your text (“ / ” starts a new line or column)
 Your theme's colours; a click copies one
+Your themes
 Your time in each app shows up here as you use them
 Your to-dos, a sticky note, the focus timer, a quote and notebook tabs on the desktop; tick tasks and run the timer right there
 Your translation appears here

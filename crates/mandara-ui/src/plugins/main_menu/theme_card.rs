@@ -167,12 +167,14 @@ impl Catalog {
                 state.revision
             };
             let weak = Rc::downgrade(cache);
+            let hidden = crate::state::config(cx).read(cx).get().looks.hidden_themes.clone();
             cx.spawn(async move |cx| {
                 let choices = cx
                     .background_executor()
                     .spawn(async move {
                         catalog::all()
                             .iter()
+                            .filter(|def| !def.put_away(&hidden))
                             .map(|def| Choice::from_def(def, dark))
                             .collect()
                     })

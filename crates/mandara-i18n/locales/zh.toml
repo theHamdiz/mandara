@@ -12656,3 +12656,7 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 已是最新"
+"Your looks" = "你的外观"
+"Your themes" = "你的主题"
+"Show hidden ({count})" = "显示已隐藏的（{count}）"
+"Included with Mandara" = "Mandara 自带"

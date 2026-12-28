@@ -185,11 +185,13 @@ pub fn find(id: &str) -> Option<ThemeDef> {
     catalog().iter().find(|t| t.answers_to(id)).cloned()
 }
 
-/// The id after `id` in catalog order (wrapping).
-pub fn next_id(id: &str) -> String {
+/// The id after `id` in catalog order (wrapping), without the themes of
+/// your own you put away (`hidden`).
+pub fn next_id(id: &str, hidden: &[String]) -> String {
     let themes = catalog();
     let i = themes.iter().position(|t| t.id == id).map(|i| i + 1).unwrap_or(0);
-    themes[i % themes.len()].id.clone()
+    let next = (0..themes.len()).map(|n| &themes[(i + n) % themes.len()]).find(|t| !t.put_away(hidden));
+    next.map_or_else(|| id.to_string(), |t| t.id.clone())
 }
 
 /// Pushes `fg` away from `bg` in lightness until it reaches `min` contrast.
@@ -270,6 +272,11 @@ impl ThemeDef {
     pub fn answers_to(&self, id: &str) -> bool {
         let id = id.trim();
         folded(id).eq(self.id.chars()) || folded(id).eq(folded(&self.name))
+    }
+
+    /// Whether this is a theme of your own that you put away (`hidden`).
+    pub fn put_away(&self, hidden: &[String]) -> bool {
+        matches!(self.origin, ThemeOrigin::User { .. }) && hidden.contains(&self.id)
     }
 
     /// Whether the theme provides (rather than derives) this appearance.
@@ -384,6 +391,18 @@ mod tests {
     const LIGHT_ONLY: &str = "id = \"day\"\nname = \"Day */\\nINJECTED\"\noled = true\n[light]\nsurface = \"#fafafa\"\non_surface = \"#101010\"\nprimary = \"#2060c0\"\n";
 
     #[test]
+    fn next_theme_passes_over_the_ones_of_yours_you_put_away() {
+        let ids: Vec<String> = builtin().iter().map(|t| t.id.clone()).collect();
+        // One that comes with Mandara can't be put away.
+        let next = next_id(&ids[0], std::slice::from_ref(&ids[1]));
+        assert_eq!(next, ids[1]);
+        let mut own = builtin()[1].clone();
+        assert!(!own.put_away(std::slice::from_ref(&own.id)));
+        own.origin = ThemeOrigin::User { path: "own.toml".into() };
+        assert!(own.put_away(std::slice::from_ref(&own.id)) && !own.put_away(&[]));
+    }
+
+    #[test]
     fn a_light_only_theme_asked_for_dark_is_light_and_not_oled() {
         let theme: ThemeDef = toml::from_str(LIGHT_ONLY).unwrap();
         for dark in [true, false] {
@@ -447,7 +466,7 @@ mod tests {
         let rose = builtin().iter().find(|t| t.id == "rose-pine").unwrap();
         assert!(rose.answers_to("Rosé Pine") && rose.answers_to("rose_pine") && rose.answers_to("rose-pine"));
         assert!(!rose.answers_to("rose") && !rose.answers_to("rose-pine-dawn") && !rose.answers_to(""));
-        assert_ne!(next_id(DEFAULT_THEME), DEFAULT_THEME);
+        assert_ne!(next_id(DEFAULT_THEME, &[]), DEFAULT_THEME);
     }
 
     #[test]

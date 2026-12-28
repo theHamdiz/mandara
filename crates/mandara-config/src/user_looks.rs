@@ -59,6 +59,9 @@ use crate::ShellConfig;
 use crate::desktop_widgets::{DesktopWidget, WidgetKind};
 use crate::looks::{self, LookDef, LookOptions};
 
+mod tidy;
+pub use tidy::tidy_in;
+
 /// The newest file format this build writes and reads (newer files are
 /// refused). Since format 2 a Look's desktop widgets leave their digits and
 /// calendar to the language; older ones hold what the defaults set then.
@@ -978,8 +981,24 @@ pub fn list() -> Vec<UserLook> {
     list_in(&looks_dir())
 }
 
+/// The Look `id`, also by an id it had before ([`tidy_in`]).
 pub fn find(id: &str) -> Option<UserLook> {
-    find_in(&looks_dir(), id)
+    let dir = looks_dir();
+    find_in(&dir, id).or_else(|| find_in(&dir, &tidy::current_id_in(&dir, id)?))
+}
+
+/// The id `id` has now, when [`tidy_in`] gave that Look another one.
+pub(crate) fn renamed(id: &str) -> Option<String> {
+    let dir = looks_dir();
+    if looks::find(id).is_some() || !valid_id(id) || file_in(&dir, id).ok()?.exists() {
+        return None;
+    }
+    tidy::current_id_in(&dir, id)
+}
+
+/// [`tidy_in`] the folder of your Looks.
+pub fn tidy() -> Result<Vec<(String, String)>> {
+    tidy_in(&looks_dir())
 }
 
 pub fn save(look: &UserLook) -> Result<PathBuf> {
@@ -1067,49 +1086,53 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
     };
     let delta = delta_over(parent, cfg);
     let current = active.map(UserLook::delta).unwrap_or_default();
-    if same_delta(&delta, &current) {
+    let palette = active.is_none_or(|look| look.wallpaper_colors == wallpaper_palette(cfg));
+    if palette && same_delta(&delta, &current) {
         Customized::Restamp(print)
     } else {
         Customized::Changed { parent, delta }
     }
 }
 
-/// Before another Look (or *Restore my look*) replaces the desktop, keeps
-/// what you changed while this one was on as a Look of your own, as
-/// Studio's watcher does after a pause, so a quick switch, or one from the
-/// command line, never drops it. `in_place`: the active Look of yours may
-/// take the change itself (Studio: one it made this session); otherwise a
-/// new one is made from it. Returns the Look saved, if any.
-pub fn keep_changes(cfg: &ShellConfig, in_place: bool, created: &str) -> Result<Option<UserLook>> {
-    keep_changes_in(&looks_dir(), cfg, in_place, created)
+/// Whether `cfg`'s palette comes from the wallpaper: a Look keeps that as a
+/// flag ([`UserLook::wallpaper_colors`]), its delta doesn't hold it.
+fn wallpaper_palette(cfg: &ShellConfig) -> bool {
+    matches!(cfg.theme.source, mandara_theme::ThemeSource::Wallpaper { .. })
 }
 
-pub fn keep_changes_in(dir: &Path, cfg: &ShellConfig, in_place: bool, created: &str) -> Result<Option<UserLook>> {
+impl UserLook {
+    /// Takes what you changed (`delta`, as `cfg` has it) into this Look.
+    pub fn take(&mut self, delta: Delta, cfg: &ShellConfig) {
+        self.set_delta(delta);
+        self.wallpaper_colors = wallpaper_palette(cfg);
+    }
+}
+
+/// Before another Look (or *Restore my look*) replaces the desktop, keeps
+/// what you changed while this one was on, as Studio's watcher does after a
+/// pause, so a quick switch, or one from the command line, never drops it.
+/// A Look of yours takes the change itself; a built-in one is never
+/// written, so a new Look of yours is made from it. Returns the Look saved,
+/// if any.
+pub fn keep_changes(cfg: &ShellConfig, created: &str) -> Result<Option<UserLook>> {
+    keep_changes_in(&looks_dir(), cfg, created)
+}
+
+pub fn keep_changes_in(dir: &Path, cfg: &ShellConfig, created: &str) -> Result<Option<UserLook>> {
     let active = if looks::find(&cfg.looks.active).is_some() { None } else { find_in(dir, &cfg.looks.active) };
     let Customized::Changed { parent, delta } = customized(cfg, active.as_ref()) else {
         return Ok(None);
     };
     let look = match active {
-        Some(mut look) if in_place => {
-            look.set_delta(delta);
+        Some(mut look) => {
+            look.take(delta, cfg);
             look
         }
-        _ if delta.is_empty() => return Ok(None),
-        base => {
-            let taken = list_in(dir);
-            let names: Vec<String> = taken.iter().map(|l| l.name.clone()).collect();
-            let mut look = UserLook::child(parent, delta, &names, created);
-            if let Some(base) = base {
-                // A child of one of yours is named after it.
-                let mut name = format!("{} · Custom", base.name);
-                let mut n = 2;
-                while names.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
-                    name = format!("{} · Custom {n}", base.name);
-                    n += 1;
-                }
-                look.name = name.chars().take(MAX_NAME_CHARS).collect();
-            }
-            look.wallpaper_colors = cfg.looks.wallpaper_colors;
+        None if delta.is_empty() => return Ok(None),
+        None => {
+            let names: Vec<String> = list_in(dir).into_iter().map(|l| l.name).collect();
+            let mut look = UserLook::child(parent, Delta::default(), &names, created);
+            look.take(delta, cfg);
             look.id = unique_id(&look.name, &taken_ids_in(dir));
             look
         }
