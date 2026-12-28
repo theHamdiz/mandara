@@ -166,7 +166,7 @@ pub fn parse_desktop_actions(text: &str) -> Vec<DesktopAction> {
         let slot = found.entry(id.clone()).or_default();
         match k.trim() {
             "Name" if slot.0.is_none() => slot.0 = Some(v.trim().to_string()),
-            "Exec" if slot.1.is_none() => slot.1 = Some(v.trim().to_string()),
+            "Exec" if slot.1.is_none() => slot.1 = Some(mandara_config::apps::unescaped(v.trim())),
             _ => {}
         }
     }
@@ -290,19 +290,20 @@ pub(crate) fn discover_in_for(roots: &[PathBuf], language: mandara_i18n::Lang, t
             }
             let lang = language.code();
             let (Some(name), Some(exec)) = (localized(&map, "Name", lang), map.get("Exec")) else { continue };
+            let exec = mandara_config::apps::unescaped(exec);
             // English keywords stay searchable next to the translated ones.
             let keywords = [map.get("Keywords"), map.get(&format!("Keywords[{lang}]"))].into_iter().flatten().cloned().collect::<Vec<_>>().join(";");
             apps.push(App {
                 id,
                 name: name.clone(),
                 comment: localized(&map, "Comment", lang).or_else(|| localized(&map, "GenericName", lang)).cloned().unwrap_or_default(),
-                exec: exec.clone(),
+                origin: AppOrigin::of(&path, &exec),
+                exec,
                 icon: map.get("Icon").and_then(|icon| crate::icon_theme::resolve(icon, theme, false).map(|icon| icon.path)),
                 keywords: keywords.replace(';', " "),
                 terminal: flag("Terminal"),
                 wm_class: map.get("StartupWMClass").filter(|c| !c.is_empty()).cloned(),
                 actions: parse_desktop_actions(&text),
-                origin: AppOrigin::of(&path, exec),
                 categories: map.get("Categories").cloned().unwrap_or_default(),
                 synonyms: Box::default(),
             });
@@ -872,6 +873,19 @@ mod tests {
         assert_eq!(map["Name"], "Zed");
         assert_eq!(strip_field_codes(&map["Exec"]), "zed");
         assert_eq!(strip_field_codes("echo 100%% %f"), "echo 100%");
+    }
+
+    /// A path with `$` is escaped twice in an entry: as a desktop entry's
+    /// value, then inside the quotes of its `Exec`.
+    #[test]
+    fn an_apps_command_is_decoded_as_its_entry_wrote_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("applications")).unwrap();
+        let text = "[Desktop Entry]\nType=Application\nName=Con\nExec=\"/a \\\\$b/con\" -x %U\nActions=new;\n[Desktop Action new]\nName=New\nExec=\"/a \\\\$b/con\" --new\n";
+        std::fs::write(root.path().join("applications/con.desktop"), text).unwrap();
+        let apps = discover_in(&[root.path().into()]);
+        assert_eq!(parse_exec(&apps[0].exec), ["/a $b/con", "-x"]);
+        assert_eq!(parse_exec(&apps[0].actions[0].exec), ["/a $b/con", "--new"]);
     }
 
     #[test]

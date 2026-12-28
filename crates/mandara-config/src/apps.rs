@@ -248,11 +248,11 @@ pub fn command_words(exec: &str) -> Vec<String> {
 }
 
 /// `terminal` with the flag that makes it run the command after it, when it
-/// comes with options of its own and doesn't end in that flag already.
+/// comes with options of its own and doesn't hold that flag already (alone
+/// at its end, or before a command such as `env TERM=xterm`).
 pub fn running_a_command(terminal: String) -> String {
     let words = command_words(&terminal);
-    let ends = words.last().is_some_and(|last| matches!(last.as_str(), "-e" | "--"));
-    if words.len() < 2 || ends {
+    if words.len() < 2 || words[1..].iter().any(|word| matches!(word.as_str(), "-e" | "--")) {
         return terminal;
     }
     let program = Path::new(&words[0]).file_name().and_then(|name| name.to_str()).unwrap_or_default();
@@ -288,7 +288,7 @@ pub struct DesktopEntry {
 
 /// A desktop entry's string value with its escapes decoded (`\\` is one
 /// backslash, `\s` a space); any other `\x` stays as written.
-fn unescaped(value: &str) -> String {
+pub fn unescaped(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -1023,5 +1023,8 @@ mod tests {
         assert_eq!(run("wezterm --config-file /a.lua"), "wezterm --config-file /a.lua start --");
         assert_eq!(run("wezterm --config-file /a.lua start"), "wezterm --config-file /a.lua start --");
         assert_eq!(run("gnome-terminal --wait --"), "gnome-terminal --wait --");
+        // One that runs a command already runs the app through it.
+        assert_eq!(run("kitty -e env TERM=xterm-256color"), "kitty -e env TERM=xterm-256color");
+        assert_eq!(run("wezterm start -- env A=1"), "wezterm start -- env A=1");
     }
 }
