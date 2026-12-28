@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.72.0 — 2026-12-28
+
 Keep your own Looks in order, with every change saved in place, and see
 Mandara Login where it belongs on NixOS.
 
