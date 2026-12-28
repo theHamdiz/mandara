@@ -1095,6 +1095,23 @@ fn a_test_still_ends_when_the_monitors_cannot_be_followed() {
     assert_eq!(rig.on(), is_on("DP-1", 1.5));
 }
 
+/// Whoever keeps the test of a saved profile is told which one it was; the
+/// next test is about something else.
+#[test]
+fn a_kept_test_says_which_profile_it_was() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    let kept = || rig.trials.confirm_and_snapshot().unwrap().and_then(|kept| kept.profile);
+    rig.trials.try_profile(&[scaled("DP-1", 2.0)], "desk".into(), WAIT).unwrap();
+    rig.quiet();
+    assert_eq!(kept().as_deref(), Some("desk"));
+    rig.test(&[scaled("DP-1", 1.5)]);
+    assert_eq!(kept(), None, "edited by hand");
+    rig.trials.try_profile(&[scaled("DP-1", 2.0)], "desk".into(), WAIT).unwrap();
+    rig.quiet();
+    rig.test(&[scaled("DP-1", 1.5)]);
+    assert_eq!(kept(), None, "another test took its place");
+}
+
 /// Keeping it and its time running out race for the same change: one of
 /// them wins, and the screens are as the winner says.
 #[test]

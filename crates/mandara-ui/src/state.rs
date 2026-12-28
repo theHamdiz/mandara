@@ -130,7 +130,7 @@ impl ShellState {
         if !was_open {
             self.panel_peek = peek;
         } else if !peek {
-            self.panel_peek = false;
+            self.keep_peek(cx);
         }
         if self.panel_item != Some(item) {
             self.panel_item = Some(item);
@@ -1082,6 +1082,24 @@ mod tests {
             s.type_into_panel(cx);
             assert!(!s.panel_peeks(), "typed into, it stays");
         });
+    }
+
+    /// Pressing the part a peek came out of makes it stay, and everyone
+    /// drawing it hears of it: a click outside closes it from then on.
+    #[gpui::test]
+    fn pressing_the_part_of_a_peek_tells_the_bar(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| s.open_panel_at("taskbar", part(10.0), true, cx));
+        cx.run_until_parked();
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = told.clone();
+        let _watch = cx.update(|cx| cx.observe(&shell, move |_, _| count.set(count.get() + 1)));
+        shell.update(cx, |s, cx| {
+            s.open_panel_at("taskbar", part(10.0), false, cx);
+            assert!(!s.panel_peeks());
+        });
+        cx.run_until_parked();
+        assert_eq!(told.get(), 1);
     }
 
     /// The notice forgets a setting once the shell applies it (a restarted,

@@ -163,8 +163,6 @@ struct DisplaysStudio {
     ddc_shown: HashMap<String, u32>,
     clients: Option<Vec<String>>,
     user_rules: Option<BTreeSet<String>>,
-    /// The `id` of the profile being tested; kept, it is the one used last.
-    trying: Option<String>,
     /// The `id` of the profile whose name is being edited.
     naming: Option<String>,
     /// Its name field just opened: it takes the keyboard.
@@ -205,7 +203,6 @@ impl DisplaysStudio {
             generation: self.generation.wrapping_add(1),
             busy: self.busy,
             testing: self.testing,
-            trying: self.trying,
             support: self.support,
             night: self.night,
             night_at: self.night_at,
@@ -249,10 +246,6 @@ impl DisplaysStudio {
             TestState::Failed => Some(Testing::Failed),
             TestState::Idle | TestState::Reverted => None,
         };
-        // It ended without being kept here: another test isn't about it.
-        if self.testing.is_none() {
-            self.trying = None;
-        }
         if was.is_some() && state == TestState::Reverted {
             self.message = Some((t("Reverted to the previous arrangement").into(), false));
         }
@@ -276,7 +269,7 @@ impl DisplaysStudio {
         self.finish_change();
         self.heads_at = None;
         match result {
-            Ok(()) => (self.testing, self.trying, self.message) = (None, None, None),
+            Ok(()) => (self.testing, self.message) = (None, None),
             Err(error) => self.message = Some((error, true)),
         }
     }
@@ -286,7 +279,7 @@ impl DisplaysStudio {
         self.heads_at = None;
         match result {
             Ok(true) => {
-                (self.testing, self.trying) = (None, None);
+                self.testing = None;
                 self.message = Some((t("Reverted").into(), false));
             }
             // It ended meanwhile: how is what the next answer tells.
@@ -695,12 +688,7 @@ fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView
                     cx.spawn(async move |this, cx| {
                         let result = keep.await;
                         let _ = this.update(cx, |_, cx| {
-                            let kept = matches!(result, Ok(true));
                             st(cx).kept(result);
-                            // A failed one can be kept again.
-                            if kept && let Some(id) = st(cx).trying.take() {
-                                update_config(cx, |c| c.displays.last_profile = id);
-                            }
                             cx.notify();
                         });
                     })
@@ -1324,7 +1312,7 @@ impl StudioView {
                         let draft = s.draft.clone();
                         let before = s.baseline.clone();
                         let task =
-                            super::display_control::test(Some(before), draft.clone(), secs, cx);
+                            super::display_control::test(Some(before), draft.clone(), None, secs, cx);
                         cx.spawn(async move |this, cx| {
                             let r = task.await;
                             let _ = this.update(cx, |_, cx| {
@@ -1332,7 +1320,6 @@ impl StudioView {
                                 s.finish_change();
                                 match r {
                                     Ok(secs) => {
-                                        s.trying = None;
                                         s.applied(draft, secs);
                                     }
                                     Err(e) => s.message = Some((e, true)),
@@ -1868,6 +1855,7 @@ impl StudioView {
                             let task = super::display_control::test(
                                 None,
                                 profile.outputs.clone(),
+                                Some(id),
                                 secs,
                                 cx,
                             );
@@ -1877,10 +1865,7 @@ impl StudioView {
                                     let s = st(cx);
                                     s.finish_change();
                                     match r {
-                                        Ok(secs) => {
-                                            s.applied(draft, secs);
-                                            s.trying = Some(id);
-                                        }
+                                        Ok(secs) => s.applied(draft, secs),
                                         Err(e) => s.message = Some((e, true)),
                                     }
                                     s.heads_at = None;
@@ -2659,27 +2644,6 @@ mod persistence_tests {
         state.left();
         assert!(state.message.is_none() && !state.alive);
         assert_eq!(state.testing, Some(Testing::Until(at)), "a change still being tested can be kept on the next visit");
-    }
-    /// A profile whose test was undone isn't the one a later test keeps.
-    #[test]
-    fn a_profile_is_forgotten_when_its_test_ends_without_keeping_it() {
-        let testing = || DisplaysStudio { testing: Some(Testing::Reverting), trying: Some("desk".into()), ..Default::default() };
-        for state in [TestState::Reverted, TestState::Idle] {
-            let mut s = testing();
-            s.heard(state, None);
-            assert_eq!(s.trying, None);
-        }
-        let mut s = testing();
-        s.reverted(Ok(true), None);
-        assert_eq!(s.trying, None);
-        let mut s = testing();
-        s.dismissed(Ok(()));
-        assert_eq!(s.trying, None);
-        // Still counting after a Keep that failed: it can be kept again.
-        let mut s = testing();
-        s.kept(Err("busy".into()));
-        s.heard(TestState::Counting, Some(std::time::Duration::from_secs(5)));
-        assert_eq!(s.trying.as_deref(), Some("desk"));
     }
     #[test]
     fn live_refresh_retains_the_original_baseline_for_only_the_users_edits() {

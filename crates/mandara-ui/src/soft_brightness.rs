@@ -219,6 +219,24 @@ pub fn external_change(level: f32, cx: &App) {
     }
 }
 
+/// Brightness is now about another screen, which is at `level`: a request
+/// made for the one before gives way to it. One that already comes out at
+/// `level` stays. Returns whether the request changed.
+pub fn follow_screen(level: f32, cx: &App) -> bool {
+    let Some(request) = stored() else { return false };
+    let floor = effective_floor(cx);
+    let followed = request_on_screen(request, level, floor, ceiling_for(floor, has_hardware(cx)));
+    if let Some(request) = followed {
+        set_requested(request);
+    }
+    followed.is_some()
+}
+
+/// The request for a screen at `level`, unless `request` asks for that.
+fn request_on_screen(request: f32, level: f32, floor: f32, ceiling: f32) -> Option<f32> {
+    ((hardware_for(request, floor, ceiling) - level).abs() > OWN_WRITE_TOLERANCE).then(|| request_for_hardware(level, floor, ceiling))
+}
+
 /// Reply for `brightness status`.
 pub fn status(cx: &App) -> serde_json::Value {
     let requested = stored().or_else(|| hardware_level(cx)).unwrap_or(1.0);
@@ -301,6 +319,19 @@ mod tests {
         note_own_write(0.2);
         assert!(is_own_write(0.2));
         assert!(!is_own_write(0.2));
+    }
+
+    #[test]
+    fn a_request_gives_way_to_the_level_of_another_screen() {
+        // Asked for 80% on the laptop; the monitor is at 20%.
+        assert_eq!(request_on_screen(0.8, 0.2, 0.01, 0.03), Some(0.2));
+        // Already what the screen shows, rounded to its steps.
+        assert_eq!(request_on_screen(0.8, 0.8, 0.01, 0.03), None);
+        assert_eq!(request_on_screen(0.805, 0.8, 0.01, 0.03), None);
+        // Dimmed below what the screen itself can do: it stays that dark.
+        assert_eq!(request_on_screen(0.0, 0.01, 0.01, 0.03), None);
+        // Never past the floor.
+        assert_eq!(request_on_screen(0.8, 0.1, 0.1, 0.3), Some(0.0));
     }
 
     #[test]

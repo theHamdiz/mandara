@@ -1207,10 +1207,12 @@ fn read_backlight() -> bool {
 fn follow_screens(cx: &mut App) {
     let had = BACKLIGHT_LEVEL.load(Ordering::Relaxed) != u32::MAX;
     let has = read_backlight();
-    if !has {
-        crate::plugins::displays::prime_ddc_level(cx);
-    }
+    // (With a backlight this only drops a read under way.)
+    crate::plugins::displays::prime_ddc_level(cx);
     if had != has {
+        if has {
+            crate::soft_brightness::follow_screen(f32::from_bits(BACKLIGHT_LEVEL.load(Ordering::Relaxed)), cx);
+        }
         cx.refresh_windows();
     }
 }
