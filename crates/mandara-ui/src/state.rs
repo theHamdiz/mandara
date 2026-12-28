@@ -167,7 +167,8 @@ impl ShellState {
             && self.panel.is_some()
             && self.panel_output.as_ref()
                 .or_else(|| self.bars.first())
-                .is_some_and(|owner| owner.eq_ignore_ascii_case(output))
+                // (Two displays may both have no name yet.)
+                .is_some_and(|owner| !owner.is_empty() && owner.eq_ignore_ascii_case(output))
     }
 
     /// A command asked for the open panel, which may have been open already:
@@ -1193,6 +1194,8 @@ mod tests {
             assert!(!shell.read(cx).panel_types_on("eDP-1"));
             shell.update(cx, |s, cx| s.type_into_panel(cx));
             assert!(shell.read(cx).panel_types_on("eDP-1"), "asked for again, now with the keyboard");
+            shell.update(cx, |s, _| s.bars = vec![String::new()]);
+            assert!(!shell.read(cx).panel_types_on(""), "displays without a name can't be told apart");
         });
     }
 
