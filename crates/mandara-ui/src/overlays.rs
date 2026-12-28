@@ -3779,6 +3779,9 @@ impl LauncherView {
     }
 
     fn on_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         let k = &e.keystroke;
         let count = self.count();
         self.blink_from = Instant::now();
@@ -7048,5 +7051,157 @@ mod tests {
             cache.as_ref().map(|(k, s)| (k.as_str(), s.contains(&3))),
             Some(("key-3", true))
         );
+    }
+
+    #[gpui::test]
+    fn launcher_ignores_key_and_ime_events_while_closing_and_tracks_preedit_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        struct EmptyView;
+        impl Render for EmptyView {
+            fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        let cfg_path = std::env::temp_dir().join(format!(
+            "mandara-test-launcher-ime-{}.toml",
+            std::process::id()
+        ));
+        let store = mandara_config::ConfigStore::open(&cfg_path).unwrap();
+        let _ = std::fs::remove_file(&cfg_path);
+        cx.update(|cx| {
+            let store = cx.new(|_| store);
+            cx.set_global(crate::state::GlobalConfig(store));
+            cx.set_global(PluginRegistry::default());
+        });
+
+        let window = cx.add_window(|_, _| EmptyView);
+        let launcher = cx.new(|cx| {
+            let shell = cx.new(|_| ShellState::default());
+            let language = cx.observe(&shell, |_, _, _| {});
+            let cfg = mandara_config::ShellConfig::default();
+            LauncherView {
+                agent: None,
+                agent_enabled: false,
+                hint: Default::default(),
+                shell,
+                focus: cx.focus_handle(),
+                query: "hello".into(),
+                caret: 5,
+                select_all: false,
+                marked_range: None,
+                preedit_anchor: None,
+                text_bounds: Default::default(),
+                ime_bounds_dirty: std::rc::Rc::new(std::cell::Cell::new(false)),
+                query_layout: Default::default(),
+                blink_from: Instant::now(),
+                blink_task: None,
+                catalog_key: CatalogRequest::new(&cfg, &[]),
+                wallpapers_key: String::new(),
+                index: Vec::new(),
+                plugin_switches: PluginSwitches::of(&cfg.plugins),
+                ctx: SearchCtx::default(),
+                results: Vec::new(),
+                clipboard_spilled_seq: 0,
+                clipboard_spilled_inflight: None,
+                clipboard_spilled_task: None,
+                file_search: None,
+                file_engine_start: None,
+                file_engine_retried: false,
+                file_engine_started: false,
+                file_engine_enabled: false,
+                rect: (0.0, 0.0, 0.0, 0.0),
+                selected: 0,
+                wheel: 0.0,
+                wheel_hold: false,
+                rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
+                open: SpringValue::new(1.0, DRAWER_SPRING),
+                placed: true,
+                highlight: SpringValue::new(0.0, HIGHLIGHT_SPRING),
+                look: cfg.launcher.look,
+                sections: Vec::new(),
+                list_scroll: SpringValue::new(0.0, HIGHLIGHT_SPRING),
+                grid_scroll: gpui::UniformListScrollHandle::new(),
+                grid_cols: 0,
+                category: None,
+                categories: Vec::new(),
+                reflow: SpringValue::new(1.0, launcher_looks::REFLOW_SPRING),
+                reflow_from: Default::default(),
+                cascade: (1.0, (0.0, -1.0)),
+                mode: None,
+                card_h: SpringValue::new(0.0, launcher_looks::CARD_SPRING),
+                field_px: text::BODY + 1.0,
+                icons: IconLedger::default(),
+                scale: 1.0,
+                released: false,
+                _language: language,
+                universe_retained: false,
+                thumbs: Default::default(),
+                pictures_observed: false,
+                clock: FrameClock::new(),
+                closing: true,
+                index_stale: false,
+                entered: false,
+                leave_task: None,
+                first: FirstFrame::new((1920.0, 1080.0)),
+                output: None,
+                created: Instant::now(),
+            }
+        });
+        let window = gpui::AnyWindowHandle::from(window);
+        cx.update_window(window, |_, window, cx| {
+            launcher.update(cx, |v, cx| {
+                // While closing, keyboard input (including 1-byte ASCII IME commits)
+                // and IME callbacks must not mutate `query` or `marked_range`.
+                let char_key = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Default::default(),
+                        key: "a".into(),
+                        key_char: Some("a".into()),
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                let bs_key = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Default::default(),
+                        key: "backspace".into(),
+                        key_char: None,
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                v.on_key(&char_key, window, cx);
+                v.on_key(&bs_key, window, cx);
+                v.replace_and_mark_text_in_range(None, "한", Some(0..1), window, cx);
+                v.replace_text_in_range(None, "글", window, cx);
+                assert_eq!(v.query, "hello");
+                assert_eq!(v.caret, 5);
+                assert_eq!(v.marked_range, None);
+
+                // Once open, non-collapsed and collapsed preedit selections are retained.
+                v.closing = false;
+                v.query.clear();
+                v.caret = 0;
+                v.replace_and_mark_text_in_range(None, "한글", Some(0..1), window, cx);
+                assert_eq!(v.query, "한글");
+                assert_eq!(
+                    v.selected_text_range(true, window, cx).map(|s| s.range),
+                    Some(0..1)
+                );
+                v.replace_and_mark_text_in_range(None, "한글", Some(1..1), window, cx);
+                assert_eq!(
+                    v.selected_text_range(true, window, cx).map(|s| s.range),
+                    Some(1..1)
+                );
+                v.unmark_text(window, cx);
+                assert_eq!(v.marked_range, None);
+                assert_eq!(v.preedit_anchor, None);
+            });
+        })
+        .unwrap();
     }
 }
