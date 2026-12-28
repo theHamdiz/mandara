@@ -27,6 +27,8 @@ mod companion_cli;
 mod icons_cli;
 mod config_mirror;
 mod ipc;
+#[cfg(target_os = "linux")]
+mod residency;
 mod plugin_relay;
 mod journal;
 mod logging;

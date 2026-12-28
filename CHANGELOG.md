@@ -6,10 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Playhead and con show their own icons across Mandara.
+Mandara needs far less memory when idle, and Playhead and con show their own icons.
 
 ### Improved
 
+- **Much less memory when idle.** A few seconds after it starts, Mandara now
+  settles at about half the memory it used to hold, and goes back there after
+  you have used a lot of it. Panels open as fast as before.
 - **The Music app shows its own icon.** [Playhead](https://github.com/edinabazi/playhead)
   now has its icon everywhere Mandara mentions it, also before you install it,
   and in the dock, the launcher and the panels.

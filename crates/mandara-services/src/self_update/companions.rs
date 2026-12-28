@@ -619,7 +619,6 @@ fn repair_mode(path: &Path) -> std::io::Result<()> {
 /// (an update holds it through the shell's download), so a sweep of files
 /// left behind ([`sweep_staging`]) never takes it.
 fn stage(dest: &Path, bin: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
-    use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
     let dir = dest.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -627,7 +626,7 @@ fn stage(dest: &Path, bin: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
     // Where files can't be locked, a sweep can't tell it is free either,
     // and leaves it.
     let _ = staged.as_file().try_lock();
-    staged.write_all(bin)?;
+    mandara_install::files::write_program(staged.as_file_mut(), bin)?;
     staged.as_file().set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
     staged.as_file().sync_all()?;
     Ok(staged)
