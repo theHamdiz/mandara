@@ -49,6 +49,9 @@ start typing in any panel you open with a shortcut.
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
 
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
+
 ### Fixed
 
 - **Panels are ready for typing.** Open clipboard history or any other panel
