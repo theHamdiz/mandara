@@ -2,7 +2,7 @@
 //! Sample data belongs to this preview path; live desktop scenes never use it.
 
 use chrono::Local;
-use mandara_config::desktop_widgets::{Anchor, DesktopWidget, WidgetKind};
+use mandara_config::desktop_widgets::{Anchor, DesktopWidget, Insets, WidgetKind};
 use mandara_theme::MandaraPalette;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
@@ -125,9 +125,53 @@ pub fn thumbnail(widget: &DesktopWidget, size: (u32, u32), fonts: &FontNames, pa
     super::straight(canvas)
 }
 
+/// `widget` where it sits on a desktop `size` pixels large in `palette`,
+/// clear of `safe` along its edges, cut to what it paints: the picture and
+/// its top left corner.
+pub fn placed(widget: &DesktopWidget, size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    let scene = sample_scene(widget, palette, size.0.max(size.1));
+    let [r, g, b, _] = palette.surface_dim.to_rgba8();
+    let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
+    let names: [&str; 0] = [];
+    let output = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: Some(&tone), primary: palette.primary, fonts, depth: false, subject: None, safe };
+    let laid = super::lay_out(widget, &output, &scene, None, &Local::now(), text)?;
+    let mut canvas = Pixmap::new(size.0, size.1)?;
+    super::compose_laid(&mut canvas.as_mut(), widget, &output, &scene, &laid, text, &super::preview_bands());
+    let picture = super::straight(canvas)?;
+    let (mut min, mut max) = ((u32::MAX, u32::MAX), (0, 0));
+    for (x, y, _) in picture.enumerate_pixels().filter(|(.., px)| px.0[3] > 0) {
+        min = (min.0.min(x), min.1.min(y));
+        max = (max.0.max(x + 1), max.1.max(y + 1));
+    }
+    (min.0 < max.0).then(|| (image::imageops::crop_imm(&picture, min.0, min.1, max.0 - min.0, max.1 - min.1).to_image(), min))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_placed_widget_is_cut_to_what_it_paints() {
+        use mandara_config::desktop_widgets::ClockWidget;
+        let clock = |anchor| DesktopWidget {
+            place: mandara_config::desktop_widgets::Placement { anchor, ..Default::default() },
+            kind: WidgetKind::Clock(ClockWidget::default()),
+            ..Default::default()
+        };
+        let palette = mandara_theme::MandaraPalette::default();
+        let fonts = FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono");
+        let mut text = TextPainter::new();
+        let mut at = |anchor, safe| {
+            let (picture, (x, y)) = placed(&clock(anchor), (960, 600), safe, &fonts, &palette, &mut text).unwrap();
+            assert!(picture.width() < 960 && picture.height() < 600);
+            assert!(x + picture.width() <= 960 && y + picture.height() <= 600);
+            (x, y)
+        };
+        let (start, end) = (at(Anchor::TopLeft, Insets::default()), at(Anchor::BottomRight, Insets::default()));
+        assert!(start.0 < end.0 && start.1 < end.1);
+        let bar = at(Anchor::BottomRight, Insets { right: 60.0, ..Insets::default() });
+        assert!(bar.0 < end.0 && bar.1 == end.1, "clear of a bar along the right");
+    }
 
     #[test]
     fn visualizer_gallery_pictures_include_the_shared_frame() {

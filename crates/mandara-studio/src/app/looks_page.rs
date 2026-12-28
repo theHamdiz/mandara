@@ -1,5 +1,5 @@
-//! Studio → Themes: the live preview, the looks gallery, the theme gallery
-//! (`themes_page.rs`), the Cursors and Icons tabs (`cursor_page.rs`, `icons_page.rs`)
+//! Studio → Themes: the live preview, the theme gallery (`themes_page.rs`),
+//! the Looks tab (new ones are made in `look_maker_page.rs`), the Cursors and Icons tabs (`cursor_page.rs`, `icons_page.rs`)
 //! and the color / style settings, plus the desktop cards / GPU
 //! visualizers.
 //!
@@ -30,7 +30,7 @@ use gpui::{
 use mandara_config::desktop_cards::{
     self as dc, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE,
 };
-use mandara_config::desktop_widgets::{Anchor, ClockFace, Placement, WidgetKind, ranges};
+use mandara_config::desktop_widgets::{Anchor, ClockFace, Depth, DesktopWidget, Insets, Placement, WidgetKind, ranges};
 use mandara_config::looks::{self, LOOKS, LookDef, LookOptions, LookVisualizer};
 use mandara_config::user_looks::UserLook;
 use mandara_config::{BarLayout, BarPosition, ShellConfig};
@@ -359,7 +359,40 @@ fn user_view(mine: &UserLook, parent: &'static LookDef) -> LookDef {
     if let Some(mode) = get("theme.mode").and_then(|v| v.as_str().map(str::to_owned)) {
         view.dark = mode != "light";
     }
+    if let Some(widgets) = &mine.widgets {
+        own_widgets(&mut view, widgets);
+    }
     view
+}
+
+/// Gives `view` the clock, cards and visualizer among `widgets` in place of
+/// its own.
+fn own_widgets(view: &mut LookDef, widgets: &[DesktopWidget]) {
+    (view.clock, view.monitor, view.now_playing, view.calendar) = (None, None, None, None);
+    (view.visualizer, view.depth) = (LookVisualizer::None, false);
+    let mut decorated = false;
+    for w in widgets.iter().filter(|w| w.enabled) {
+        let anchor = w.place.anchor;
+        match &w.kind {
+            WidgetKind::Clock(clock) if view.clock.is_none() => {
+                view.clock = Some((clock.face, anchor));
+                view.depth = w.place.depth == Depth::Behind;
+            }
+            WidgetKind::Monitor(_) => view.monitor = Some(anchor),
+            WidgetKind::Decoration(_) => decorated = true,
+            _ => match dc::as_card(w).map(|c| c.card.as_str()) {
+                Some(NOW_PLAYING) => view.now_playing = Some(anchor),
+                Some(CALENDAR) => view.calendar = Some(anchor),
+                Some(WAVE) => view.visualizer = LookVisualizer::Wave,
+                Some(MIRRORED_BARS) => view.visualizer = LookVisualizer::Mirrored,
+                Some(FRAMED_BARS) => view.visualizer = LookVisualizer::Framed,
+                _ => {}
+            },
+        }
+    }
+    if !decorated {
+        view.decoration = None;
+    }
 }
 
 thread_local! {
@@ -430,13 +463,42 @@ fn look_palette(i: usize) -> MandaraPalette {
 
 /// A cheap live mock of a look, drawn with its own palette (its text
 /// decoration painted like the desktop's).
-fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyElement {
+pub(super) fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyElement {
+    mock(look, lp, cfg, 1.0, None)
+}
+
+/// The room a look's bar takes along each edge of a thumbnail.
+pub(super) fn keeps(look: &LookDef) -> Insets {
+    let bar = match look.layout() {
+        BarLayout::Hairline => THUMB_HAIRLINE_PX,
+        BarLayout::MinimalEdge if !look.floating_bar() => THUMB_BAR_PX,
+        BarLayout::Notch => THUMB_BAR_PX,
+        _ => THUMB_BAR_PX + THUMB_FRAME_PX * 2.0,
+    };
+    let mut room = Insets::default();
+    match look.position() {
+        BarPosition::Top => room.top = bar,
+        BarPosition::Bottom => room.bottom = bar,
+        BarPosition::Left => room.left = THUMB_SIDE_PX,
+        BarPosition::Right => room.right = THUMB_SIDE_PX,
+    }
+    room
+}
+
+/// [`thumbnail`] `k` times as large. A large one also shows the bar's items,
+/// the look's roundness and `clock`, its clock as the desktop paints it.
+pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f32, clock: Option<AnyElement>) -> AnyElement {
+    let detail = k > 1.0;
+    let s = |v: f32| px(v * k);
+    // Corners follow the look where there is room to see them.
+    let corner = |r: f32| px(r * k * if detail { look.radius_scale } else { 1.0 });
+    let height = THUMB_H_PX * k;
     let bar_fill = lp.surface_container_high.hsla();
     let accent = lp.primary.hsla();
     let side = look.position().is_vertical();
     let mut root = div()
         .relative()
-        .h(px(THUMB_H_PX))
+        .h(px(height))
         .w_full()
         .rounded(px(RADIUS_14_PX))
         .overflow_hidden()
@@ -449,50 +511,42 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
     let pills = |el: gpui::Div| {
         el.children(THUMB_PILL_W_PX.iter().map(|w| {
             div()
-                .w(px(*w))
-                .h(px(THUMB_BAR_PX))
+                .w(s(*w))
+                .h(s(THUMB_BAR_PX))
                 .rounded_full()
                 .bg(bar_fill)
         }))
     };
-    // A bottom bar sits on the mock's bottom edge.
+    // A bottom bar sits on the mock's bottom edge, a right one on its right.
     let bottom = look.position() == BarPosition::Bottom;
+    let right = look.position() == BarPosition::Right;
     let edge = |el: gpui::Div, off: f32| {
         if bottom {
-            el.bottom(px(off))
+            el.bottom(s(off))
         } else {
-            el.top(px(off))
+            el.top(s(off))
         }
     };
+    let dot = |c: gpui::Hsla| div().size(s(THUMB_FRAME_PX * 2.0)).flex_none().rounded_full().bg(c);
     root = root.child(match (side, look.layout()) {
         (true, _) => div()
             .absolute()
-            .left_0()
+            .map(|el| if right { el.right_0() } else { el.left_0() })
             .top_0()
             .bottom_0()
-            .w(px(THUMB_SIDE_PX))
+            .w(s(THUMB_SIDE_PX))
             .bg(bar_fill)
             .row()
             .flex_col()
             .items_center()
             .justify_between()
-            .py(px(THUMB_INSET_PX))
-            .child(
-                div()
-                    .size(px(THUMB_FRAME_PX * 2.0))
-                    .rounded_full()
-                    .bg(accent),
-            )
-            .child(
-                div()
-                    .size(px(THUMB_FRAME_PX * 2.0))
-                    .rounded_full()
-                    .bg(accent),
-            ),
+            .py(s(THUMB_INSET_PX))
+            .child(dot(accent))
+            .child(dot(accent)),
         (_, BarLayout::Hairline) => edge(div().absolute(), 0.0)
             .left_0()
             .right_0()
-            .h(px(THUMB_HAIRLINE_PX))
+            .h(s(THUMB_HAIRLINE_PX))
             .bg(bar_fill)
             .border_b_1()
             .border_color(accent),
@@ -503,15 +557,15 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
             .justify_center()
             .child(
                 div()
-                    .w(px(THUMB_MICRO_W_PX))
-                    .h(px(THUMB_BAR_PX))
+                    .w(s(THUMB_MICRO_W_PX))
+                    .h(s(THUMB_BAR_PX))
                     .rounded_full()
                     .bg(bar_fill),
             ),
         (_, BarLayout::FloatingPills) => pills(
             edge(div().absolute(), THUMB_FRAME_PX * 2.0)
-                .left(px(THUMB_INSET_PX))
-                .right(px(THUMB_INSET_PX))
+                .left(s(THUMB_INSET_PX))
+                .right(s(THUMB_INSET_PX))
                 .ltr_row()
                 .justify_between(),
         ),
@@ -522,67 +576,110 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
             .justify_center()
             .child(
                 div()
-                    .w(px(THUMB_PILL_W_PX[2] * 2.5))
-                    .h(px(THUMB_BAR_PX))
+                    .w(s(THUMB_PILL_W_PX[2] * 2.5))
+                    .h(s(THUMB_BAR_PX))
                     .rounded_full()
                     .bg(bar_fill),
             ),
         // A pier: the edge bar floating clear of the edge and both ends.
         (_, BarLayout::MinimalEdge) if look.floating_bar() => edge(div().absolute(), THUMB_FRAME_PX * 2.0)
-            .left(px(THUMB_INSET_PX))
-            .right(px(THUMB_INSET_PX))
-            .h(px(THUMB_BAR_PX))
-            .rounded(px(THUMB_BAR_PX / 2.0))
+            .left(s(THUMB_INSET_PX))
+            .right(s(THUMB_INSET_PX))
+            .h(s(THUMB_BAR_PX))
+            .rounded(s(THUMB_BAR_PX / 2.0))
             .bg(bar_fill)
-            .border(px(THUMB_PIER_EDGE_PX))
+            .border(s(THUMB_PIER_EDGE_PX))
             .border_color(lp.on_surface.with_alpha(ALPHA_30).hsla()),
         (_, BarLayout::MinimalEdge) => edge(div().absolute(), 0.0)
             .left_0()
             .right_0()
-            .h(px(THUMB_BAR_PX))
+            .h(s(THUMB_BAR_PX))
             .bg(bar_fill),
         (_, BarLayout::Notch) => edge(div().absolute(), 0.0)
-            .left(px(THUMB_INSET_PX * 2.0))
-            .right(px(THUMB_INSET_PX * 2.0))
-            .h(px(THUMB_BAR_PX))
-            .rounded_b(px(THUMB_BAR_PX / 2.0))
+            .left(s(THUMB_INSET_PX * 2.0))
+            .right(s(THUMB_INSET_PX * 2.0))
+            .h(s(THUMB_BAR_PX))
+            .map(|el| {
+                let r = s(THUMB_BAR_PX / 2.0);
+                if bottom { el.rounded_t(r) } else { el.rounded_b(r) }
+            })
             .bg(bar_fill),
     });
+    // The items of a bar along the whole edge: workspaces, time, status.
+    if detail && !side && matches!(look.layout(), BarLayout::MinimalEdge | BarLayout::Notch | BarLayout::FloatingPills) {
+        let quiet = lp.on_surface.with_alpha(ALPHA_50).hsla();
+        let group = || div().ltr_row().items_center().gap(s(THUMB_FRAME_PX));
+        let inset = THUMB_INSET_PX * if look.layout() == BarLayout::Notch { 3.0 } else { 1.75 };
+        let off = if look.layout() == BarLayout::FloatingPills || look.floating_bar() { THUMB_FRAME_PX * 2.0 } else { 0.0 };
+        root = root.child(
+            edge(div().absolute(), off)
+                .left(s(inset))
+                .right(s(inset))
+                .h(s(THUMB_BAR_PX))
+                .ltr_row()
+                .items_center()
+                .justify_between()
+                .child(group().child(div().w(s(THUMB_FRAME_PX * 5.0)).h(s(THUMB_FRAME_PX * 1.5)).rounded_full().bg(accent)).children((0..2).map(|_| div().size(s(THUMB_FRAME_PX * 1.5)).rounded_full().bg(quiet))))
+                .child(group().children((0..3).map(|_| div().size(s(THUMB_FRAME_PX * 1.5)).rounded_full().bg(quiet)))),
+        );
+    }
     if look.screen_frame() && side {
         root = root.child(
             div()
                 .absolute()
                 .inset_0()
-                .border_t(px(THUMB_FRAME_PX))
-                .border_r(px(THUMB_FRAME_PX))
-                .border_b(px(THUMB_FRAME_PX))
+                .border_t(s(THUMB_FRAME_PX))
+                .border_b(s(THUMB_FRAME_PX))
+                .map(|el| if right { el.border_l(s(THUMB_FRAME_PX)) } else { el.border_r(s(THUMB_FRAME_PX)) })
                 .border_color(bar_fill)
                 .rounded(px(RADIUS_14_PX)),
         );
     }
-    let left0 = if side {
-        THUMB_SIDE_PX + THUMB_INSET_PX
-    } else {
-        THUMB_INSET_PX
-    };
+    // Clear of a rail on either side.
+    let clear = |rail: bool| if rail { THUMB_SIDE_PX + THUMB_INSET_PX } else { THUMB_INSET_PX };
+    let (left0, right0) = (clear(side && !right), clear(side && right));
+    // And of a bar along the bottom.
+    let bottom0 = THUMB_INSET_PX + keeps(look).bottom;
     // The desktop's widgets and cards change sides where the language reads
     // from right to left; bars and rails don't.
     let rtl = cfg.general.locale.is_rtl();
-    let start = |el: gpui::Div| if rtl { el.right(px(THUMB_INSET_PX)) } else { el.left(px(left0)) };
-    let end_inset = if rtl { left0 } else { THUMB_INSET_PX };
+    let turned = |a: Anchor| if rtl { a.mirrored() } else { a };
+    let across = |el: gpui::Div, a: Anchor| {
+        let x = turned(a).fraction().0;
+        if x < 0.25 {
+            el.left(s(left0))
+        } else if x > 0.75 {
+            el.right(s(right0))
+        } else {
+            el.left_0().right_0().row().justify_center()
+        }
+    };
+    // `top`: how far a part at the top edge keeps from it.
+    let put = |a: Anchor, h: f32, top: f32, part: gpui::Div| {
+        let y = a.fraction().1;
+        let el = across(div().absolute(), a);
+        let el = if y < 0.25 {
+            el.top(s(top))
+        } else if y > 0.75 {
+            el.bottom(s(bottom0))
+        } else {
+            el.top(s((THUMB_H_PX - h) / 2.0))
+        };
+        el.child(part)
+    };
     // The clock.
-    if let Some((face, anchor)) = look.clock {
-        let anchor = if rtl { anchor.mirrored() } else { anchor };
+    if let Some(clock) = clock {
+        root = root.child(clock);
+    } else if let Some((face, anchor)) = look.clock {
         let text: SharedString = match face {
             ClockFace::Stacked => "12\n45".into(),
             ClockFace::Arabic if mandara_i18n::language().is_rtl() => "١٢:٤٥".into(),
             ClockFace::Greeting => "Hello".into(),
             _ => "12:45".into(),
         };
-        let (fx, fy) = anchor.fraction();
-        let el = div()
-            .absolute()
-            .text_size(px(THUMB_CLOCK_PX))
+        let fy = anchor.fraction().1;
+        let el = across(div().absolute(), anchor)
+            .text_size(s(THUMB_CLOCK_PX))
             .font_weight(FontWeight::BOLD)
             .text_color(
                 lp.on_surface
@@ -590,33 +687,26 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
                     .hsla(),
             )
             .child(text);
-        let el = if fx < 0.25 {
-            el.left(px(left0))
-        } else if fx > 0.75 {
-            el.right(px(THUMB_INSET_PX))
-        } else {
-            el.left_0().right_0().row().justify_center()
-        };
         let el = if fy < 0.25 {
-            el.top(px(THUMB_INSET_PX * 2.0))
+            el.top(s(THUMB_INSET_PX * 2.0))
         } else if fy > 0.75 {
-            el.bottom(px(THUMB_INSET_PX))
+            el.bottom(s(bottom0))
         } else {
-            el.top(px(THUMB_H_PX / 2.0 - THUMB_CLOCK_PX))
+            el.top(s(THUMB_H_PX / 2.0 - THUMB_CLOCK_PX))
         };
         root = root.child(el);
     }
-    if look.monitor.is_some() {
+    if let Some(anchor) = look.monitor {
         root = root.child(
-            start(div().absolute())
-                .top(px(THUMB_H_PX / 2.0))
+            across(div().absolute(), anchor)
+                .top(s(THUMB_H_PX / 2.0))
                 .row()
                 .flex_col()
-                .gap(px(THUMB_MONITOR.1))
+                .gap(s(THUMB_MONITOR.1))
                 .children((0..4).map(|i| {
                     div()
-                        .w(px(THUMB_MONITOR.0 - i as f32 * 4.0))
-                        .h(px(THUMB_MONITOR.1))
+                        .w(s(THUMB_MONITOR.0 - i as f32 * 4.0))
+                        .h(s(THUMB_MONITOR.1))
                         .rounded_full()
                         .bg(lp.on_surface.with_alpha(ALPHA_50).hsla())
                 })),
@@ -627,43 +717,52 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
             img(image)
                 .absolute()
                 .top_0()
-                .map(|el| if rtl { el.left(px(end_inset)) } else { el.right(px(end_inset)) })
-                .w(px(THUMB_DECOR_STRIP_W_PX))
-                .h(px(THUMB_H_PX))
+                .map(|el| if rtl { el.left(s(left0)) } else { el.right(s(right0)) })
+                .w(s(THUMB_DECOR_STRIP_W_PX))
+                .h(px(height))
                 .object_fit(gpui::ObjectFit::Fill),
         );
     }
-    if look.now_playing.is_some() {
-        root = root.child(
-            start(div().absolute())
-                .bottom(px(THUMB_INSET_PX))
-                .w(px(THUMB_CARD.0))
-                .h(px(THUMB_CARD.1))
-                .rounded(px(RADIUS_6_PX))
-                .bg(lp.surface_container.hsla())
-                .p(px(SPACE_3_PX))
-                .row()
-                .gap(px(SPACE_3_PX))
-                .child(
-                    div()
-                        .size(px(THUMB_CARD.1 - SPACE_3_PX * 2.0))
-                        .rounded(px(RADIUS_3_PX))
-                        .bg(accent),
-                ),
-        );
-    }
-    if look.calendar.is_some() {
-        root = root.child(
+    if let Some(anchor) = look.now_playing {
+        let art = THUMB_CARD.1 - SPACE_3_PX * 2.0;
+        let line = |w: f32, alpha: f32| div().w(s(w)).h(s(THUMB_MONITOR.1 * 0.8)).rounded_full().bg(lp.on_surface.with_alpha(alpha).hsla());
+        root = root.child(put(
+            anchor,
+            THUMB_CARD.1,
+            THUMB_INSET_PX * 2.0,
             div()
-                .absolute()
-                .map(|el| if rtl { el.left(px(end_inset)) } else { el.right(px(end_inset)) })
-                .top(px(THUMB_INSET_PX * 2.0))
-                .size(px(THUMB_CALENDAR_PX))
-                .rounded(px(RADIUS_6_PX))
+                .w(s(THUMB_CARD.0))
+                .h(s(THUMB_CARD.1))
+                .rounded(corner(RADIUS_6_PX))
                 .bg(lp.surface_container.hsla())
-                .p(px(SPACE_4_PX))
-                .child(div().size(px(SPACE_6_PX)).rounded_full().bg(accent)),
-        );
+                .p(s(SPACE_3_PX))
+                .row()
+                .gap(s(SPACE_3_PX))
+                .child(div().size(s(art)).flex_none().rounded(corner(RADIUS_3_PX)).bg(accent))
+                .when(detail, |el| {
+                    let words = div().row().flex_col().justify_center().gap(s(THUMB_MONITOR.1));
+                    el.child(words.child(line(THUMB_CARD.0 * 0.45, ALPHA_75)).child(line(THUMB_CARD.0 * 0.3, ALPHA_35)))
+                }),
+        ));
+    }
+    if let Some(anchor) = look.calendar {
+        let day = |on: bool| div().size(s(THUMB_FRAME_PX)).rounded_full().bg(if on { accent } else { lp.on_surface.with_alpha(ALPHA_30).hsla() });
+        root = root.child(put(
+            anchor,
+            THUMB_CALENDAR_PX,
+            THUMB_INSET_PX * 2.0,
+            div()
+                .size(s(THUMB_CALENDAR_PX))
+                .rounded(corner(RADIUS_6_PX))
+                .bg(lp.surface_container.hsla())
+                .p(s(SPACE_4_PX))
+                .when(!detail, |el| el.child(div().size(px(SPACE_6_PX)).rounded_full().bg(accent)))
+                .when(detail, |el| {
+                    el.row().flex_col().justify_between().children((0..5).map(|week| {
+                        div().row().justify_between().children((0..7).map(move |d| day(week == 2 && d == 3)))
+                    }))
+                }),
+        ));
     }
     let bars = |n: usize, h: f32| (0..n).map(move |i| WAVE_SHAPE[i % WAVE_SHAPE.len()] * h);
     root = match look.visualizer {
@@ -673,64 +772,74 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom_0()
-                .h(px(THUMB_WAVE_H_PX))
+                .bottom(s(keeps(look).bottom))
+                .h(s(THUMB_WAVE_H_PX))
                 .ltr_row()
                 .items_end()
                 .children(bars(THUMB_WAVE_BARS, THUMB_WAVE_H_PX).map(|h| {
                     div()
                         .flex_1()
-                        .h(px(h))
+                        .h(s(h))
                         .bg(lp.primary.with_alpha(ALPHA_75).hsla())
                 })),
         ),
         LookVisualizer::Mirrored => root.child(
             div()
                 .absolute()
-                .left(px(left0))
-                .right(px(THUMB_FRAME_PX * 2.0))
-                .bottom(px(THUMB_FRAME_PX * 2.0))
-                .h(px(THUMB_WAVE_H_PX))
+                .left(s(if right { THUMB_FRAME_PX * 2.0 } else { left0 }))
+                .right(s(if right { right0 } else { THUMB_FRAME_PX * 2.0 }))
+                .bottom(s(THUMB_FRAME_PX * 2.0 + keeps(look).bottom))
+                .h(s(THUMB_WAVE_H_PX))
                 .ltr_row()
                 .items_center()
                 .gap(px(1.0))
                 .children(
                     bars(THUMB_WAVE_BARS, THUMB_WAVE_H_PX)
-                        .map(|h| div().flex_1().h(px(h)).rounded_full().bg(accent)),
+                        .map(|h| div().flex_1().h(s(h)).rounded_full().bg(accent)),
                 ),
         ),
         LookVisualizer::Framed => root.child(
-            start(div().absolute())
-                .bottom(px(THUMB_INSET_PX))
-                .w(px(THUMB_BOX.0))
-                .h(px(THUMB_BOX.1))
-                .rounded(px(RADIUS_4_PX))
+            across(div().absolute(), Anchor::BottomLeft)
+                .bottom(s(bottom0))
+                .w(s(THUMB_BOX.0))
+                .h(s(THUMB_BOX.1))
+                .rounded(s(RADIUS_4_PX))
                 .border_1()
                 .border_color(lp.on_surface.with_alpha(ALPHA_30).hsla())
-                .p(px(SPACE_3_PX))
+                .p(s(SPACE_3_PX))
                 .ltr_row()
                 .items_end()
                 .gap(px(1.0))
                 .children(
                     bars(8, THUMB_BOX.1 - SPACE_3_PX * 2.0)
-                        .map(|h| div().flex_1().h(px(h)).bg(accent)),
+                        .map(|h| div().flex_1().h(s(h)).bg(accent)),
                 ),
         ),
     };
     root.into_any_element()
 }
 
-fn apply_look(look: &'static LookDef, cx: &mut gpui::App) {
-    let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-    if !super::looks_yours::keep_changes(&cfg, cx) {
-        return;
+/// Keeps what a switch to another look would replace: the changes to a Look
+/// of yours, and your setup from before the first one. `false` when that
+/// failed: the desktop then stays as it is.
+pub(super) fn keep_setup(cfg: &ShellConfig, cx: &mut gpui::App) -> bool {
+    if !super::looks_yours::keep_changes(cfg, cx) {
+        return false;
     }
     if let Some(before) = looks::before_snapshot(
-        &cfg,
+        cfg,
         &chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
     ) && let Err(err) = mandara_config::profiles::save(&before)
     {
         tracing::warn!("looks: saving your setup failed: {err:#}");
+        return false;
+    }
+    true
+}
+
+fn apply_look(look: &'static LookDef, cx: &mut gpui::App) {
+    let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+    if !keep_setup(&cfg, cx) {
         return;
     }
     let next = look.apply(
@@ -756,7 +865,7 @@ fn restore_look(cx: &mut gpui::App) {
     }
 }
 
-/// The Themes page's tabs: its colours and style, the components'
+/// The Themes page's tabs: its colours and style, the Looks, the components'
 /// designs, the cursor, icon and sound theme galleries, and the boot menu
 /// and splash (one page, its tabs; Studio keeps its pages).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -768,13 +877,16 @@ pub enum ThemesTab {
     Cursors,
     Icons,
     Boot,
+    /// The ready-made Looks, yours, and new ones to make (`look_maker_page.rs`).
+    Looks,
     /// The sound themes plugin (`sounds_page.rs`).
     Sounds,
 }
 
 impl ThemesTab {
-    pub const ALL: [ThemesTab; 7] = [
+    pub const ALL: [ThemesTab; 8] = [
         ThemesTab::Colors,
+        ThemesTab::Looks,
         ThemesTab::Studio,
         ThemesTab::Components,
         ThemesTab::Cursors,
@@ -787,6 +899,7 @@ impl ThemesTab {
     pub fn slug(self) -> &'static str {
         match self {
             ThemesTab::Colors => "colors",
+            ThemesTab::Looks => "looks",
             ThemesTab::Components => "components",
             ThemesTab::Studio => "studio",
             ThemesTab::Cursors => "cursors",
@@ -803,7 +916,8 @@ impl ThemesTab {
             .into_iter()
             .find(|t| t.slug() == s)
             .or(match s.as_str() {
-                "colours" | "looks" | "style" | "themes" => Some(ThemesTab::Colors),
+                "colours" | "style" | "themes" => Some(ThemesTab::Colors),
+                "look" | "new-look" | "look-maker" => Some(ThemesTab::Looks),
                 "component" | "designs" | "presets" | "controls" | "sliders" | "buttons" => {
                     Some(ThemesTab::Components)
                 }
@@ -819,6 +933,7 @@ impl ThemesTab {
     pub fn title(self) -> &'static str {
         match self {
             ThemesTab::Colors => tk("Colors & style"),
+            ThemesTab::Looks => tk("Looks"),
             ThemesTab::Components => tk("Components"),
             ThemesTab::Studio => tk("Studio"),
             ThemesTab::Cursors => tk("Cursors"),
@@ -839,6 +954,7 @@ impl super::page_tabs::PageTab for ThemesTab {
     fn icon(self) -> &'static str {
         match self {
             ThemesTab::Colors => "palette",
+            ThemesTab::Looks => "monitor",
             ThemesTab::Components => "grid",
             ThemesTab::Studio => "window",
             ThemesTab::Cursors => "pointer",
@@ -862,6 +978,7 @@ impl StudioView {
                 cx.defer(super::sounds_page::release);
             }
             self.studio_looks.release();
+            self.look_maker.release(cx);
             self.themes_tab = tab;
             self.app_templates = Default::default();
             // The other tab's previews go: nothing of them stays alive.
@@ -912,6 +1029,7 @@ impl StudioView {
         }
         let body = match tab {
             ThemesTab::Colors => self.themes_colors(cfg, p, cx),
+            ThemesTab::Looks => self.looks_tab(cfg, p, window, cx),
             ThemesTab::Components => self.components_section(cfg, p, cx),
             ThemesTab::Studio => self.studio_looks_page(cfg, p, window.is_visible(), cx),
             ThemesTab::Cursors => self.cursor_section(cfg, p, window, cx),
@@ -928,8 +1046,8 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// Themes → Colors & style: the live preview (with light / dark), looks,
-    /// the designed themes, the wallpaper's colors and schemes, then
+    /// Themes → Colors & style: the live preview (with light / dark), the
+    /// designed themes, the wallpaper's colors and schemes, then
     /// tuning, style, icons and
     /// app themes. Rows the galleries already show (light / dark, the
     /// wallpaper scheme) stay out of the list but remain searchable.
@@ -941,7 +1059,6 @@ impl StudioView {
     ) -> AnyElement {
         let display = mandara_ui::fonts::fonts(cx).display.clone();
         let preview = self.theme_preview(cfg, p, cx);
-        let looks = self.looks_gallery(cfg, p, display.clone(), cx);
         let head = super::fold::FoldHead {
             title: t("Designed themes").into(),
             preview: t("Hand-made palettes, Mandara's own and community favourites").to_string(),
@@ -990,7 +1107,6 @@ impl StudioView {
             .flex_col()
             .gap(px(PAGE_SECTION_GAP_PX))
             .child(preview)
-            .child(looks)
             .child(themes)
             .child(wallpaper)
             .child(tune)
@@ -1069,7 +1185,7 @@ impl StudioView {
         self.own_groups(Gallery::Looks, count, own, rows, fit, p, cx)
     }
 
-    fn looks_gallery(
+    pub(super) fn looks_gallery(
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
@@ -1301,8 +1417,10 @@ impl StudioView {
     ) -> AnyElement {
         let active = cfg.looks.active.as_str();
         let wallpaper_colors = cfg.looks.wallpaper_colors;
+        // While you try a new one on, going back is above, beside saving it.
+        let trying = mandara_config::look_maker::trying(cfg).is_some();
         let has_before =
-            !active.is_empty() && mandara_config::profiles::find(looks::BEFORE_PROFILE).is_some();
+            !trying && !active.is_empty() && mandara_config::profiles::find(looks::BEFORE_PROFILE).is_some();
         let mut options = vec![
             chip(
                 "looks-wallpaper-colors",
@@ -1333,7 +1451,7 @@ impl StudioView {
                     .into_any_element(),
             );
         }
-        options.extend(Self::looks_yours_options(cfg, p, cx));
+        options.extend(Self::looks_yours_options(cfg, !trying, p, cx));
         options.push(toggle);
         let head = section_head(
             t("Looks"),

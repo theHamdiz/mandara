@@ -157,6 +157,27 @@ fn reload(cx: &mut App) {
     .detach();
 }
 
+/// `name`, or with a number when one of your Looks has it.
+pub(super) fn free_name(name: &str, cx: &mut App) -> String {
+    let names: Vec<String> = looks(cx).map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
+    ul::free_name(name, &names)
+}
+
+/// Says `text` over the Looks (an error, or how it went).
+pub(super) fn say(text: String, error: bool, cx: &mut App) {
+    st(cx).note = Some((text, error));
+}
+
+/// Takes back what was last said there.
+pub(super) fn hush(cx: &mut App) {
+    st(cx).note = None;
+}
+
+/// What was last said over the Looks, and whether it was an error.
+pub(super) fn said(cx: &mut App) -> Option<(String, bool)> {
+    st(cx).note.clone()
+}
+
 /// Puts `look` into the cached list (replacing the one with its id).
 fn remember(look: UserLook, cx: &mut App) {
     let s = st(cx);
@@ -179,7 +200,7 @@ fn forget(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn today() -> String {
+pub(super) fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
@@ -393,21 +414,37 @@ fn armed(key: &str, cx: &mut App) -> bool {
 
 impl StudioView {
     /// Saves what you changed on the active Look as a new Look of yours.
-    pub(super) fn looks_save_new(cx: &mut Context<Self>) {
+    /// `name`: what to call it (`None`: after the one it comes from).
+    pub(super) fn looks_save_new(name: Option<String>, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
         form::job(
             cx,
-            move || mandara_ui::plugins::core_commands::save_current_look(&cfg, None).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
+            move || mandara_ui::plugins::core_commands::save_current_look(&cfg, name.as_deref()).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
             move |_, result, cx| match result {
                 Ok((look, print)) => {
                     let id = look.id.clone();
                     let s = st(cx);
                     s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
-                    update_config(cx, move |c| {
-                        c.looks.active = id;
-                        c.looks.print = print;
-                    });
+                    update_config(cx, move |c| mandara_ui::plugins::core_commands::wear_look(c, id, print));
+                }
+                Err(e) => st(cx).note = Some((e, true)),
+            },
+        );
+    }
+
+    /// Saves `look`, which isn't on, among yours; it gets an id of its own.
+    pub(super) fn looks_save_made(mut look: UserLook, cx: &mut Context<Self>) {
+        form::job(
+            cx,
+            move || {
+                look.id = ul::unique_id(&look.name, &ul::taken_ids());
+                ul::save(&look).map(|_| look).map_err(|e| format!("{e:#}"))
+            },
+            |_, result, cx| match result {
+                Ok(look) => {
+                    st(cx).note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
+                    remember(look, cx);
                 }
                 Err(e) => st(cx).note = Some((e, true)),
             },
@@ -487,12 +524,12 @@ impl StudioView {
         });
     }
 
-    /// The Looks heading's buttons of your own: Save as new Look (while a
-    /// Look is applied) and Import.
-    pub(super) fn looks_yours_options(cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The Looks heading's buttons of your own: Save as new Look (`save`, and
+    /// while a Look is applied) and Import.
+    pub(super) fn looks_yours_options(cfg: &ShellConfig, save: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::with_capacity(2);
-        if !cfg.looks.active.is_empty() {
-            out.push(chip("looks-save-new", t("Save as new Look"), false, p).child(icon("plus", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_save_new(cx))).into_any_element());
+        if save && !cfg.looks.active.is_empty() {
+            out.push(chip("looks-save-new", t("Save as new Look"), false, p).child(icon("plus", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_save_new(None, cx))).into_any_element());
         }
         out.push(chip("looks-import", t("Import a Look…"), false, p).child(icon("arrow-up", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_import(cx))).into_any_element());
         out

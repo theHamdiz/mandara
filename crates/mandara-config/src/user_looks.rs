@@ -515,6 +515,17 @@ impl UserLook {
     }
 }
 
+/// `name`, or with the next number when a Look among `taken` has it.
+pub fn free_name(name: &str, taken: &[String]) -> String {
+    let used = |name: &str| taken.iter().any(|t| t.to_lowercase() == name.to_lowercase()) || looks::LOOKS.iter().any(|l| l.name.eq_ignore_ascii_case(name));
+    let numbered = |n: u32| {
+        let ending = format!(" {n}");
+        let kept: String = name.chars().take(MAX_NAME_CHARS - ending.len()).collect();
+        format!("{}{ending}", kept.trim_end())
+    };
+    std::iter::once(name.to_string()).chain((2..).map(numbered)).find(|n| !used(n)).unwrap_or_default()
+}
+
 /// A file-name-safe id from `name`, unlike the built-in ids and `taken`.
 pub fn unique_id(name: &str, taken: &[String]) -> String {
     let base: String = crate::profiles::slug(name)

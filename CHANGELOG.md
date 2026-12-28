@@ -6,8 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Keep your own Looks in order, with every change saved in place, and see
-Mandara Login where it belongs on NixOS.
+Make as many new Looks as you like, keep your own in order with every change
+saved in place, and see Mandara Login where it belongs on NixOS.
+
+### New
+
+- **A new Look whenever you want one.** Studio → Themes → Looks makes them for
+  you, without end: answer a few friendly questions, or set the colors, bar,
+  clock, motion and more yourself, and leave the rest to surprise you. Try one
+  on, put your desktop back with one click, and press *Save* only for the ones
+  you want to keep. Nothing is saved before that.
+- **Looks have a tab of their own** in Studio → Themes, right after Colors &
+  style.
 
 ### Improved
 
@@ -27,6 +37,8 @@ Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
+- **Your motion comes back too.** Leaving one of your own Looks also gives back
+  the motion, launcher look and hot corners you had before it.
 - **A Look with only a new color stays in your list.** Looks you saved after
   changing nothing but their color are back among yours.
 - **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as

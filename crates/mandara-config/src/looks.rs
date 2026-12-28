@@ -173,6 +173,9 @@ pub struct LooksState {
     /// Themes of yours (`~/.config/mandara/themes`) put away the same way,
     /// also from the launcher, the main menu and "Next theme" (their ids).
     pub hidden_themes: Vec<String>,
+    /// A made Look you are trying on, saved nowhere ([`crate::look_maker`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial: Option<crate::look_maker::Trial>,
     /// The desktop widgets the look added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub widgets: Vec<OwnedWidget>,
@@ -231,6 +234,7 @@ impl Default for LooksState {
             keep_components: false,
             hidden: Vec::new(),
             hidden_themes: Vec::new(),
+            trial: None,
             widgets: Vec::new(),
             widgets_tracked: false,
             mirrored: None,
@@ -380,6 +384,15 @@ const ZONES_DESK: [&[&str]; 3] = [
     &["pomodoro", "active-window"],
     &["resources", "clock", "audio", "notifications", "session"],
 ];
+
+/// The items of a plain bar along the top or bottom in `layout`.
+pub(crate) fn plain_zones(layout: BarLayout) -> [&'static [&'static str]; 3] {
+    match layout {
+        BarLayout::Hairline => ZONES_HAIRLINE,
+        BarLayout::Micro => ZONES_MICRO,
+        _ => ZONES_FULL,
+    }
+}
 
 /// The fields every look leaves as you have them, for brevity below.
 const KEEP: LookDef = LookDef {
@@ -864,6 +877,30 @@ fn revert_settings(cfg: &mut ShellConfig, undo: &[SettingUndo]) {
     });
 }
 
+/// What the settings on top ([`EXTRA_PATHS`]) were in `before`, for those a
+/// look changed in `c`.
+fn extras_undo(before: &Table, c: &ShellConfig) -> Vec<SettingUndo> {
+    let after = crate::profiles::to_table(c).unwrap_or_default();
+    let mut undo = Vec::new();
+    for path in EXTRA_PATHS {
+        // `bar...` names the primary bar, wherever it sits in the order.
+        let target = crate::profiles::bar_path(c, path);
+        let mut now = Vec::new();
+        match crate::profiles::get_path(&after, &target) {
+            Some(Value::Table(t)) => leaves(t, &target, &mut now),
+            Some(v) => now.push((target.clone(), v.clone())),
+            None => {}
+        }
+        for (p, set) in now {
+            let was = crate::profiles::get_path(before, &p).cloned();
+            if was.as_ref() != Some(&set) {
+                undo.push(SettingUndo { path: p, was, set });
+            }
+        }
+    }
+    undo
+}
+
 impl LookBar {
     pub fn layout(self) -> BarLayout {
         match self {
@@ -936,10 +973,8 @@ impl LookDef {
     }
 
     /// Writes the settings the look names on top (dock, motion, launcher,
-    /// notification corner, auto-hide, hot corners) and returns what each
-    /// was before.
-    fn set_extras(&self, c: &mut ShellConfig) -> Vec<SettingUndo> {
-        let before = crate::profiles::to_table(c).unwrap_or_default();
+    /// notification corner, auto-hide, hot corners).
+    fn set_extras(&self, c: &mut ShellConfig) {
         if let LookDock::On { magnification } = self.dock {
             c.dock.magnification = magnification;
             c.dock.position = crate::workflow::DockPosition::Bottom;
@@ -975,25 +1010,6 @@ impl LookDef {
                 corner.action = action;
             }
         }
-        let after = crate::profiles::to_table(c).unwrap_or_default();
-        let mut undo = Vec::new();
-        for path in EXTRA_PATHS {
-            // `bar...` names the primary bar, wherever it sits in the order.
-            let target = crate::profiles::bar_path(c, path);
-            let mut now = Vec::new();
-            match crate::profiles::get_path(&after, &target) {
-                Some(Value::Table(t)) => leaves(t, &target, &mut now),
-                Some(v) => now.push((target.clone(), v.clone())),
-                None => {}
-            }
-            for (p, set) in now {
-                let was = crate::profiles::get_path(&before, &p).cloned();
-                if was.as_ref() != Some(&set) {
-                    undo.push(SettingUndo { path: p, was, set });
-                }
-            }
-        }
-        undo
     }
 
     /// [`Self::apply`] with `layer` (one of your looks, a child of this
@@ -1049,7 +1065,8 @@ impl LookDef {
             self.components.apply(&mut c.style);
         }
         c.dock.media_chip = self.dock_media_chip;
-        let settings = self.set_extras(&mut c);
+        let before = crate::profiles::to_table(&c).unwrap_or_default();
+        self.set_extras(&mut c);
         // The look's items (its zones, a style's rail), with your own
         // changes to them on top.
         let own = |z: &[&str]| z.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -1068,6 +1085,9 @@ impl LookDef {
             // author's.
             crate::bar_styles::adopt_side_gap(&mut c, style, gap);
         }
+        // With what your own look sets of these: the next look, and going
+        // back to your setup, give them all back.
+        let settings = extras_undo(&before, &c);
         let rail = c.bar().style.and_then(BarStyle::rail).is_some().then(|| {
             let l = &c.side_bars.left;
             [l.top.clone(), l.middle.clone(), l.bottom.clone()]
@@ -1293,7 +1313,8 @@ impl LookDef {
             } else {
                 0.0
             };
-            let mut p = place(anchor, LOOK_MARGIN.0, y);
+            let x = if anchor.fraction().0 > 0.75 { -LOOK_MARGIN.0 } else { LOOK_MARGIN.0 };
+            let mut p = place(anchor, x, y);
             p.depth = Depth::Front;
             let mut monitor = MonitorWidget::default();
             if self.inked_widgets {

@@ -170,6 +170,7 @@ A clear night. Look up, the stars are out.
 A clear sky. A good day to be outside.
 A click opens the launcher
 A click was taken back, so this time isn't a record
+A clock
 A clock on the desktop
 A collection needs a name
 A compositor shortcut change failed
@@ -202,6 +203,7 @@ A faceted, lit triangle mesh
 A faint wash, the raised tone of cards, or a tint of the accent
 A fan shows this many of the newest files; its top row opens the folder in your file manager
 A few extra rak'ahs each day quietly build you a home.
+A few things
 A filesystem this full turns amber
 A filesystem this full turns coral
 A filtered Btrfs balance releases empty block groups
@@ -644,6 +646,7 @@ Allow reading Claude Code's local logs to see your tokens
 Allow this connection?
 Allow this device?
 Allow your user once:
+Along a side
 Already bound in your compositor config: {chords}
 Already gone
 Already in your rules below
@@ -758,6 +761,7 @@ Another photo
 Another program is using the package manager. Wait for it to finish (or close it), then try again.
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
 Another wallpaper was chosen first
+Answer a few questions or set the style yourself; the rest is a surprise. There is always another one, and nothing is saved until you press Save.
 Answer a notification that offers an inline reply
 Answered in {ms} ms
 Answers the motion preset commands
@@ -947,6 +951,8 @@ At least one display must stay on
 At most {count} outputs can have their own preset
 At most {count} presets can be saved; delete one first
 At most {n} per call
+At the bottom
+At the top
 Atmospheric haze
 Attach a release asset
 Attached at the bar's edge, in the zone holding the bar's launcher button: grow out of the button
@@ -1319,6 +1325,7 @@ Calendar
 Calendar card
 Call, visit and forgive your relatives; never let the bond break.
 Calls (headset)
+Calm
 Camera
 Camera check interval
 Camera in use
@@ -1725,7 +1732,9 @@ Color
 Color picker
 Color picker preview
 Color points
+Color scheme
 Color spread
+Color strength
 Color variation
 Colorful
 Colorful icons in a Windows 10 style
@@ -2631,6 +2640,7 @@ Eight
 Eject
 Eldritch
 Electronic
+Elegant
 Elevated
 Elevation tint
 Eleven
@@ -2749,6 +2759,7 @@ Even when closing the lid doesn't suspend (docked, external monitor)
 Evening
 Evening greeting
 Evening over Stanley Bridge: coral, apricot and lavender over a plum sea.
+Evening purples
 Event dots
 Event hooks: every event with its rules (JSON)
 Event reminders
@@ -3113,6 +3124,7 @@ Focus the running window, or always start another instance. Shift+Enter or Ctrl+
 Focus timer
 Focus timer with breaks and session tracking
 Focus {direction}
+Focused
 Focused app
 Focused display
 Focused opacity
@@ -3344,6 +3356,7 @@ Gaps between windows
 Gaps follow the bar
 Gaps to screen edges
 Gaps, corner radius and border width in one click; fine-tune them under Window look.
+Garden greens
 Gateway
 Gateway, e.g. 192.168.1.1
 Gauges
@@ -3368,6 +3381,7 @@ Generations to keep
 Generator
 Gentle
 Gentle 20-20-20 reminders to rest your eyes
+Gently
 Geometric set
 George Eliot
 Georgian
@@ -3745,6 +3759,8 @@ How often to re-render, in milliseconds (0 = only after events).
 How often transfer rates are measured
 How panels appear
 How see-through the main menu's glass is
+How should things move?
+How should your desktop feel?
 How slideshow changes look: the desktop's transition or their own, with a length in ms
 How snappy magnification, press and bounce feel (Crisp is the default)
 How strong the shadow under Home cards and action tiles is (0 for none)
@@ -3773,6 +3789,7 @@ How wide each side bar is
 How windows open, close, move and switch workspaces; written only to Mandara's drop-in, never to your own config
 How {compositor} reads Mandara's settings
 However hard it is, do not be the one who breaks the bond.
+Hue
 Hue shift
 Humidity
 Humidity rose
@@ -4480,6 +4497,7 @@ Light from
 Light gathered inside the liquid glass and its lens highlight
 Light intensity
 Light or dark surfaces for every theme
+Light or dark?
 Light panel
 Light theme folder
 Light theme wallpaper
@@ -4488,6 +4506,7 @@ Light, natural and pleasant: a few physical sounds over freedesktop
 Lighten a burden, cover a fault, help a brother or sister through.
 Lighthouse sweep
 Lightness
+Like my wallpaper
 Limestone
 Limine has no theme folders: it takes colours, a branding line and a wallpaper. Pick a Mandara theme to dress it in.
 Limine in {theme}
@@ -4568,6 +4587,7 @@ Live wallpaper request as JSON
 Live wallpapers need the running shell.
 Live window previews or app icons
 Live — what's playing now
+Lively
 Living to Tell the Tale
 Lo-fi & chill
 Load
@@ -4769,6 +4789,7 @@ Make a bar the primary one global features and `/bar` settings use
 Make a device the default input
 Make a device the default output
 Make a list (--color tone|hue:<deg>, --icon name)
+Make a new look
 Make a topic (a folder; --color tone|hue:<deg>, --icon name)
 Make a window fullscreen or restore it
 Make an accepted Hajj
@@ -5122,6 +5143,7 @@ Moon
 Moon calendar
 Moon phase
 More
+More ideas
 More like this
 More than fit between the first and the last: one comes every minute
 More than one API key matches this server; save the key again
@@ -5342,6 +5364,7 @@ New hadith
 New icons grow in, removed ones shrink out and the others slide over, also when you reorder them
 New keyring
 New layout (shuffle the seed)
+New look
 New moon
 New name
 New note
@@ -5751,6 +5774,7 @@ Not reachable
 Not released yet
 Not reported
 Not running
+Not saved
 Not scanned yet
 Not set
 Not supported by this compositor
@@ -5947,10 +5971,12 @@ On mains power · {profile}
 On mains power — the mains timeouts apply
 On the Shortness of Life
 On the Statue of Liberty
+On the desktop
 On the desktop (later ones on top)
 On this system
 On this tab
 On your desktop
+On your desktop now, not saved. Changes here follow on the desktop.
 On your lap — performance is limited
 On · nothing connected
 On, and in sync with internet time servers
@@ -5995,6 +6021,7 @@ Online photo
 Only HOTP accounts have a counter
 Only Mandara's own plugins are removed this way; uninstall third-party plugins from their page in Studio → Plugins
 Only Reddit's own images are loaded
+Only a preview: your desktop stays as it is.
 Only a top or bottom bar joins the side bars
 Only a wide rail of flower buttons in a coral screen frame, giant numerals and a calendar.
 Only at certain times
@@ -6007,6 +6034,7 @@ Only https:// links are accepted
 Only https:// links are fetched
 Only https:// links can be installed
 Only in {desktops}
+Only my wallpaper
 Only next, prev, open and demo take --grouped
 Only on this display
 Only sounds you cause (volume, screenshots) and battery alerts play
@@ -6166,6 +6194,7 @@ Other workspaces dim
 Other xkb options
 Our Mutual Friend
 Our doubts are traitors, and make us lose the good we oft might win, by fearing to attempt.
+Out of sight
 Out-of-focus lights at different depths
 Outer corners of the sidebar and the power dock
 Outer space
@@ -6702,6 +6731,7 @@ Pushes text and surfaces apart to WCAG AAA (7:1)
 Put a device in pairing mode, then search
 Put a jigsaw of your own picture together right on the desktop
 Put a plugin's card on a tab (turns the plugin on)
+Put back
 Put back what a Boot look apply changed (default: the latest), with your approval; --dry-run lists the files
 Put before every app's command, e.g. uwsm app -- or app2unit --
 Put one bar on a screen edge
@@ -6725,6 +6755,7 @@ Quarter to {hour}
 Qudsi
 Queried once when the panel opens; must answer with the address as plain text
 Question marks
+Questions
 Queued
 Queues a Mandara command, the same ones as mandara msg.
 Quick and firm, settling almost at once
@@ -6733,7 +6764,9 @@ Quick looks
 Quick settings
 Quick start
 Quick toggles
+Quickly
 Quiet during games, videos and presentations
+Quiet grays
 Quiet hours
 Quiet hours end
 Quiet hours start
@@ -7185,6 +7218,7 @@ Retire
 Retired 1 line — backup in {dir} (undo: mandara setup --restore latest)
 Retired {n} lines — backup in {dir} (undo: mandara setup --restore latest)
 Retrieved in {time} ms
+Retro
 Retro groove, dark and light.
 Retry
 Return to your setup from before the first look
@@ -7381,6 +7415,7 @@ Sample anything while it's off, or keep you from restarting or quitting the shel
 Sample levels — play something to see it live
 Samuel Johnson
 Sand and Foam
+Sand and gold
 Sand dunes lit by a low sun
 Sandbox data
 Sandboxed
@@ -7528,6 +7563,7 @@ Scrolling between and around the bar's items switches workspace or changes the v
 Scrolling strip direction for scroll_all / scroll_occupied (MangoWM 0.19+)
 Scrolling title
 Scrub checks data and metadata. Redundant good copies can repair damaged copies; it does not free disk space.
+Sea blues
 Sea glass
 Seamless AV1 loop at {size}
 Search
@@ -7796,6 +7832,7 @@ Shared resources
 Shared {n}
 Sharing as {name}
 Sharing stopped
+Sharp
 Shatter: the old image breaks into shards that fall away
 Shawwal
 Sheet
@@ -8198,6 +8235,7 @@ Start it with `mandara`; its CPU and memory appear here live.
 Start it with: sudo systemctl enable --now tailscaled
 Start it:        mandara            (or log in again if autostart is on)
 Start or stop discovery
+Start over
 Start ranking from scratch
 Start recording
 Start skwird when the launcher opens
@@ -9665,11 +9703,13 @@ Try another word, or fewer filters.
 Try another word, or look in the community marketplace.
 Try fewer or other words
 Try it
+Try it on
 Try other words or another theme
 Try other words, another collection or any grade
 Try part of a unit name or its description
 Trying again at {time}
 Trying again without the optional packages: {packages}
+Trying it on
 Tue
 Turbulence
 Turn
@@ -10189,6 +10229,7 @@ Warm from
 Warm now
 Warm now · {kelvin} K
 Warm peach and mint on near-black (light variant derived).
+Warm reds
 Warm the screens in the evening (wlr-gamma-control: MangoWM, Hyprland, Sway; Niri can't)
 Warmer colours in the evening, on a schedule
 Warms at {time}
@@ -10285,6 +10326,7 @@ What plays: station, title, format, buffer, volume
 What pressing Esc during snipping does
 What scripts can show
 What should it show?
+What should your desktop show?
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
 What the Sketch transition draws its lines in
 What the bar item shows
@@ -10340,6 +10382,7 @@ Where popups stack; they always stay clear of the bar
 Where screen recordings go (empty: Videos/Recordings)
 Where screenshots are saved (empty: Pictures/Screenshots)
 Where settings come from
+Where should the bar be?
 Where the Beacon bar sits, as a share of the screen height from the top
 Where the dock opens: on a screen side, or at the top or bottom center hanging from the bar there (one piece with it in the edge-frame styles), or from the screen edge where the bar isn't
 Where the font library's fonts are listed, and when each list was fetched
@@ -10354,10 +10397,12 @@ Whether the hotspot runs, and its network name
 Which AUR helper updates AUR packages, as you; its sudo asks through Mandara's password dialog. Automatic prefers paru, then yay
 Which app has focus, per day; needs the Screen time plugin. Stays on this computer
 Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept
+Which colors do you like?
 Which container engine the panel talks to
 Which edge it lives on; the power dock takes the other. Auto follows the locale (right for Arabic)
 Which lines are drawn first
 Which servers listen on which ports, who can reach them, and a quick way to end them
+Which shapes do you like?
 Which units the panel shows when it opens
 Which windows
 While a fullscreen app is focused
@@ -10441,6 +10486,7 @@ Wired
 Wired and Wi-Fi adapters appear here.
 Wired connection
 With Apply to apps: GTK's sound theme (gsettings and existing settings.ini files) and KDE's kdeglobals. Turning the plugin off puts them back.
+With a bounce
 With a picture
 With my image as the wallpaper
 With the anchor
@@ -10646,6 +10692,7 @@ Your sound theme
 Your status (empty: Online / Do not disturb)
 Your subscriptions with their folders and unread counts
 Your system's location service (GeoClue) couldn't find you. Many Linux systems ship it without a lookup service. Choose IP lookup, or type your city and press Find.
+Your system's own configuration chooses the login screen. Change it there.
 Your tailnet: this device, exit node and peers with their paths
 Your tasks; click one to tick it
 Your templates

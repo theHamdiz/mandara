@@ -1417,10 +1417,7 @@ pub fn register(r: &mut PluginRegistry) {
                         .map_err(|e| format!("{e:#}"))?;
                 let print = mandara_config::user_looks::owned_print(&cfg);
                 let id = saved.id.clone();
-                update_config(cx, move |c| {
-                    c.looks.active = id;
-                    c.looks.print = print;
-                });
+                update_config(cx, move |c| wear_look(c, id, print));
                 Ok(json!({ "saved": saved.id, "name": saved.name, "parent": saved.parent }))
             },
         )
@@ -2094,16 +2091,19 @@ pub fn read_look_file(path: &std::path::Path) -> Result<String, String> {
 }
 
 /// Saves what `cfg` changes on its active look as a new look of yours
-/// (named `name`, or after the parent).
+/// (named `name`, or after the parent), or the made look being tried on.
+/// [`wear_look`] then puts `cfg` on it.
 pub fn save_current_look(
     cfg: &mandara_config::ShellConfig,
     name: Option<&str>,
 ) -> anyhow::Result<mandara_config::user_looks::UserLook> {
     use mandara_config::user_looks::{self as ul, UserLook};
+    let trial = mandara_config::look_maker::trying(cfg);
     let active = ul::find(&cfg.looks.active);
-    let parent = match &active {
-        Some(l) => l.parent(),
-        None => mandara_config::looks::find(&cfg.looks.active),
+    let parent = match (&active, trial) {
+        (Some(l), _) => l.parent(),
+        (None, Some(trial)) => mandara_config::looks::find(&trial.parent),
+        (None, None) => mandara_config::looks::find(&cfg.looks.active),
     }
     .ok_or_else(|| anyhow::anyhow!("apply a look first: a look of yours starts from one"))?;
     let existing = ul::list();
@@ -2117,10 +2117,21 @@ pub fn save_current_look(
     look.wallpaper_colors = cfg.looks.wallpaper_colors;
     if let Some(name) = name {
         look.name = name.trim().chars().take(ul::MAX_NAME_CHARS).collect();
+    } else if let Some(trial) = trial.filter(|t| !t.name.is_empty()) {
+        look.name = ul::free_name(&trial.name, &names);
     }
     look.id = ul::unique_id(&look.name, &ul::taken_ids());
     ul::save(&look)?;
     Ok(look)
+}
+
+/// Records that `cfg` now wears the look `id`, as [`save_current_look`]
+/// wrote it (`print`: [`mandara_config::user_looks::owned_print`] of what it
+/// saved).
+pub fn wear_look(cfg: &mut mandara_config::ShellConfig, id: String, print: String) {
+    cfg.looks.active = id;
+    cfg.looks.print = print;
+    cfg.looks.trial = None;
 }
 
 pub(crate) fn format_fonts_sync_error(

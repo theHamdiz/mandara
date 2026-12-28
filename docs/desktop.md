@@ -154,8 +154,8 @@ names stay as you wrote them.
   <sub>Six of the 20 Looks, one click each in Studio → Themes.</sub>
 </p>
 
-- **Looks:** 20 one-click desktop looks in Studio → Themes, right under
-  the live preview of your current theme:
+- **Looks:** 20 one-click desktop looks in Studio → Themes → Looks, and as
+  many new ones as you like, made for you from a few answers:
   *Corniche Dusk*, *Pharos Ink*, *Montaza Crimson*, *Qaitbay Forest*,
   *Anfushi Wave*, *Night Frame*, *Redmond*, *Cupertino*, *Corniche Frame*,
   *Raml Line*, *Lighthouse Rail*, *Phosphor*, *Pharos Lantern*,
