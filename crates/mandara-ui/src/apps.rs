@@ -351,7 +351,9 @@ pub(crate) fn icon_from_index(index: &EntryIndex, app_id: &str, theme: Option<&s
         .into_iter()
         .flatten()
         .collect();
-    names.iter().find_map(|n| crate::icon_theme::resolve(n, theme, prefer_symbolic)).or_else(|| own_icon(&key))
+    // An icon installed under any of the names wins over one Mandara carries.
+    let found = |carried: bool| names.iter().find_map(|n| crate::icon_theme::resolve(n, theme, prefer_symbolic).filter(|icon| icon.carried() == carried));
+    found(false).or_else(|| found(true)).or_else(|| own_icon(&key))
 }
 
 /// Mandara's own windows show its logo, also where its icon file isn't
@@ -804,6 +806,18 @@ mod tests {
             assert!(icon.path.is_file() || crate::launcher_art::asset(&icon.path).is_some(), "{id}: {}", icon.path.display());
         }
         assert!(own_icon("com.example.Studio").is_none());
+    }
+
+    #[test]
+    fn an_installed_icon_wins_over_a_carried_one_named_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("installed.png");
+        std::fs::write(&file, b"png").unwrap();
+        // The entry's icon name comes first, and only Mandara has that one.
+        let id = file.to_string_lossy().to_lowercase();
+        let index = EntryIndex { icons: HashMap::from([(id, crate::launcher_art::CON.id.to_string())]), names: HashMap::new() };
+        let icon = icon_from_index(&index, &file.to_string_lossy(), Some("no-such-theme"), false).unwrap();
+        assert!(!icon.carried(), "{}", icon.path.display());
     }
 
     #[test]
