@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.66.5
+pkgver=0.67.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -28,16 +28,16 @@ backup=('etc/pam.d/mandara-lock')
 options=('!strip' '!debug')
 # The shell, then its companions (mandara-agent: the on-device AI agent;
 # mandara-wallgen: the wallpaper generator; mandara-boot-look: Boot look).
-source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz"
-               "$url/releases/download/v$pkgver/mandara-agent-$pkgver-x86_64-linux-gnu.tar.gz"
-               "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-x86_64-linux-gnu.tar.gz"
-               "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-x86_64-linux-gnu.tar.gz")
-source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz"
-                "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.gz"
-                "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.gz"
-                "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.gz")
-sha256sums_x86_64=('7bd6e92c53693e28be1006c869aa9fa3efa35e9b30a47a9926a91bf140d3ab5c' 'b3a1aee6b7386cd65d917a92fb89a59a03f9922d48b768cf7576a3dac2b242b1' '11df7463881944c069629af6d9dd7f8521a42ba4d65167fc2cd397d817e61006' '3a868fa323a95e49b36867d7e344a03116b07d71619159f8c8eb9371ed2c6471')
-sha256sums_aarch64=('965d69ad495365c7eee42cbfb61e2f0b7ee3a3b34f1eb1123cb6755fe40d14be' 'f12dff4dbf24549daa1ed12813a2351301df32400aecb94d739beac5788a4890' '80149c35621891165fa711b391b194cc9cde727645564a7b95345c89ac1fe09b' 'aab56d8cc2b323693090b8ad78712ca8446f2b772312bfb97cd702cb484f914a')
+source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.zst"
+               "$url/releases/download/v$pkgver/mandara-agent-$pkgver-x86_64-linux-gnu.tar.zst"
+               "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-x86_64-linux-gnu.tar.zst"
+               "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-x86_64-linux-gnu.tar.zst")
+source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.zst"
+                "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.zst"
+                "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.zst"
+                "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.zst")
+sha256sums_x86_64=('17d4da70da7689afd4ad5b9d06172cc35fe088fb788178b322d94d775ecae6f5' '901c70ba72ab87923a00733711964cf5cb91e3d38ceda71a07f75d7cd4748d98' 'e07d2fa4c5c6961961e5533ada02eb66220ef565ff62230d288a74f992c59c79' '66dccd816cc87cc108efabbc7f303aa5ca04e4261d4c4cae044d01a0035de990')
+sha256sums_aarch64=('985558b736473962566bd033e3bbb7b11efdc487a3560c4b0ea8a67c15d31052' '2ea97d2d01c125e4f5c80febd274a3f8dc1310f830c86105edff721b9383aecb' 'f3b4c9f500f2ab78d83eabcdb107af1d79f0fbfd7e3801af351bc9a7d769f7d3' 'bf423ee87b75971101d6aac8d5303dd3ead4d9442ddab4503357e94d50a8745f')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"
