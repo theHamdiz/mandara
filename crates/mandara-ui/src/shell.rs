@@ -2258,8 +2258,15 @@ impl ShellView {
     /// Runs only while one is open. Nothing covers the screen for it, so a
     /// click on a window under it reaches that window.
     fn watch_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.shell.read(cx).panel_peeks() || self.shell.read(cx).panel_on(&self.monitor).is_none() {
-            self.peek_task = None;
+        let shell = self.shell.read(cx);
+        let open = shell.panel_on(&self.monitor).is_some();
+        if !shell.panel_peeks() || !open {
+            // A shortcut made the peek a panel to type into: the pointer
+            // leaving it no longer closes it.
+            if self.peek_task.take().is_some() && open && shell.panel_types_on(&self.monitor) {
+                self.panel_committed = true;
+                self.cancel_leave();
+            }
             return;
         }
         if self.peek_task.is_some() {

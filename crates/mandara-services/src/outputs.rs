@@ -568,6 +568,9 @@ static TRIALS: LazyLock<trial::Trials<SessionScreens>> = LazyLock::new(|| trial:
 pub struct TestRequest {
     pub before: Option<Vec<OutputConfig>>,
     pub outputs: Vec<OutputConfig>,
+    /// The `id` of the saved profile `outputs` is.
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 pub struct Applied {
@@ -737,10 +740,18 @@ pub fn apply_with_revert(configs: &[OutputConfig], secs: u32) -> Result<u32, Str
     Ok(secs)
 }
 
+/// [`apply_with_revert`] for the saved profile `id`: whoever keeps it, it is
+/// the profile used last.
+pub fn apply_profile_with_revert(configs: &[OutputConfig], id: String, secs: u32) -> Result<u32, String> {
+    let secs = revert_after(secs);
+    TRIALS.try_profile(configs, id, std::time::Duration::from_secs(secs.into()))?;
+    Ok(secs)
+}
+
 /// Keeps a tested change. Captures exactly the tested arrangement before
 /// another test can start; a failed read leaves the countdown active rather
 /// than saving a draft. `None` when nothing was being tested.
-pub fn confirm_and_snapshot() -> Result<Option<Vec<Head>>, String> {
+pub fn confirm_and_snapshot() -> Result<Option<trial::Kept>, String> {
     TRIALS.confirm_and_snapshot()
 }
 

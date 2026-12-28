@@ -631,6 +631,25 @@ fn two_looks_saved_at_once_get_a_file_each() {
     assert_eq!((ids.len(), list_in(dir.path()).len()), (8, 8), "{saved:?}");
 }
 
+#[test]
+fn a_look_brought_in_never_replaces_one_saved_at_the_same_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let look = builtin_file(&looks::LOOKS[0], "2026-12-01");
+    let text = look.to_text().unwrap();
+    let source = import_in(dir.path(), &text).unwrap().id;
+    std::thread::scope(|scope| {
+        for n in 0..9 {
+            let (mut look, dir, text, source) = (look.clone(), dir.path(), &text, &source);
+            scope.spawn(move || match n % 3 {
+                0 => drop(save_new_in(dir, &mut look).unwrap()),
+                1 => drop(import_in(dir, text).unwrap()),
+                _ => drop(duplicate_in(dir, source).unwrap()),
+            });
+        }
+    });
+    assert_eq!(list_in(dir.path()).len(), 10);
+}
+
 /// A Look made of your whole setup holds the motion its parent leaves alone;
 /// another copy saved while it is on holds it too, as it is now.
 #[test]
