@@ -555,11 +555,7 @@ impl StudioView {
             // The stream's own icon name, else its app id / binary / name as
             // a window app id would be resolved; a monogram otherwise.
             let candidates: Vec<String> = [s.app_id.clone(), s.binary.clone(), Some(s.app.clone()), Some(s.app.to_lowercase())].into_iter().flatten().filter(|k| !k.is_empty()).collect();
-            let found = s
-                .icon
-                .as_deref()
-                .and_then(|name| mandara_ui::icon_theme::resolve(name, None, false))
-                .or_else(|| candidates.iter().find_map(|k| mandara_ui::apps::icon_for_app_id(k, false)));
+            let found = mandara_ui::apps::icon_for_name_or_app(s.icon.as_deref().unwrap_or_default(), candidates.iter().map(String::as_str));
             let art = match found {
                 Some(found) if found.symbolic => gpui::svg().external_path(found.path.to_string_lossy().to_string()).size(px(DIM_30_PX)).flex_none().text_color(p.on_surface.hsla()).into_any_element(),
                 Some(found) => div().size(px(DIM_30_PX)).flex_none().child(gpui::img(mandara_ui::icon_raster::sized(&found.path, DIM_30_PX)).size_full().object_fit(gpui::ObjectFit::Contain)).into_any_element(),

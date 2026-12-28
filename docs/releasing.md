@@ -680,7 +680,8 @@ build, so re-check those two on a quiet machine before quoting them.
   segments out and holds its lock meanwhile, so none can be unmapped under the
   call, and a segment with a page private to the process is left alone. Fonts
   and other files are never touched, and nothing leaves the page cache: code
-  still in use maps back with a minor fault, without a read from disk.
+  still in use maps back with a minor fault, without a read from disk
+  unless the kernel reclaimed those pages in between.
 * **Updates write the program in 64 KiB pieces** (`files::write_program`).
   The kernel caches a file in blocks as large as the writes that made it.
   Written at once, one touch mapped 256 KiB instead of 64, and the shell

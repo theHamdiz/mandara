@@ -252,7 +252,7 @@ fn resolve_icon(spec: &str, app: &str) -> Option<Arc<Path>> {
     let found = if spec.starts_with('/') {
         Path::new(spec).exists().then(|| Arc::from(Path::new(spec)))
     } else {
-        crate::icon_theme::resolve(spec, None, false).or_else(|| crate::apps::icon_for_app_id(app, false)).map(|r| Arc::from(r.path.as_path()))
+        crate::apps::icon_for_name_or_app(spec, [app]).map(|r| Arc::from(r.path.as_path()))
     };
     // A file that is not there yet (a screenshot tool posts `image-path`
     // before writing it) is looked up again next time: a stat is cheap, and

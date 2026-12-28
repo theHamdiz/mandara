@@ -5,7 +5,7 @@
 //! stayed resident for good. Once the shell has settled, and now and then
 //! afterwards (a panel's code, used once), [`release`] unmaps it. The pages
 //! stay in the page cache: code still in use maps back with a minor fault,
-//! and nothing is read from disk again.
+//! without a read from disk unless the kernel needed their room meanwhile.
 //!
 //! Two things keep that safe, where a scan of `/proc/self/maps` was not (a
 //! font or driver file may be unmapped, and its address reused, between the

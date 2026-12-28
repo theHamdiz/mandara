@@ -341,6 +341,21 @@ pub fn icon_for_app_id(app_id: &str, prefer_symbolic: bool) -> Option<crate::ico
     icon_from_index(&entry_index(), &aliased(app_id), None, prefer_symbolic)
 }
 
+/// The icon `name` stands for, else that of the first of `app_ids` with one.
+/// One installed under any of them wins over one Mandara carries.
+pub fn icon_for_name_or_app<'a>(name: &str, app_ids: impl IntoIterator<Item = &'a str>) -> Option<crate::icon_theme::ResolvedIcon> {
+    let mut carried = None;
+    let named = std::iter::once_with(|| crate::icon_theme::resolve(name, None, false));
+    named.chain(app_ids.into_iter().map(|id| icon_for_app_id(id, false))).flatten().find_map(|icon| {
+        if icon.carried() {
+            carried.get_or_insert(icon);
+            return None;
+        }
+        Some(icon)
+    })
+    .or(carried)
+}
+
 pub(crate) fn icon_from_index(index: &EntryIndex, app_id: &str, theme: Option<&str>, prefer_symbolic: bool) -> Option<crate::icon_theme::ResolvedIcon> {
     let key = app_id.to_lowercase();
     // Reverse-DNS ids (`org.mandara.studio`) only match exactly: their last
@@ -818,6 +833,19 @@ mod tests {
         let index = EntryIndex { icons: HashMap::from([(id, crate::launcher_art::CON.id.to_string())]), names: HashMap::new() };
         let icon = icon_from_index(&index, &file.to_string_lossy(), Some("no-such-theme"), false).unwrap();
         assert!(!icon.carried(), "{}", icon.path.display());
+    }
+
+    #[test]
+    fn a_name_only_mandara_has_an_icon_for_leaves_room_for_the_apps_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("installed.png");
+        std::fs::write(&file, b"png").unwrap();
+        let (con, file) = (crate::launcher_art::CON.id, file.to_string_lossy().into_owned());
+        // An absolute path resolves as itself, like an entry's `Icon=/…`.
+        assert_eq!(icon_for_name_or_app(con, [file.as_str()]).unwrap().path, PathBuf::from(&file));
+        assert_eq!(icon_for_name_or_app(&file, [con]).unwrap().path, PathBuf::from(&file));
+        assert!(icon_for_name_or_app(con, []).is_some());
+        assert!(icon_for_name_or_app("", []).is_none());
     }
 
     #[test]

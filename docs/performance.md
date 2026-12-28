@@ -59,8 +59,9 @@ allocates itself was the same as in the table.
 About 70 MiB of the settled figures above is code and read-only data, most of
 it needed only to start or to open one panel. Since 2026-12-28 Mandara lets go
 of it eight seconds after the start, a minute after that and then every ten
-minutes. It stays in the system's cache, which any program may use, and comes
-back without a read from disk when it is needed. Three starts each, old and new
+minutes. It stays in the system's cache, and comes back without a read from
+disk for as long as it is there; when other programs need that room, the
+system may take it, as with any program's code. Three starts each, old and new
 taking turns, at 1920 × 1200 with the demo configuration, 65 seconds in, MiB:
 
 | | Before | Now |
