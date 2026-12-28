@@ -772,8 +772,8 @@ Taken as they are unless noted:
 
 Left out, with why:
 
-* `std::mem::DropGuard` in `GpuiBorrow` (`app.rs`): stable only in Rust newer
-  than the one `flake.lock` pins for Nix. The `Drop` implementation it replaced
+* `std::mem::DropGuard` in `GpuiBorrow` (`app.rs`): stable only since Rust
+  1.100, and source builds start at 1.97. The `Drop` implementation it replaced
   does the same.
 * **#66810** (batching): changes the draw order patches 16, 25 and 29 build on,
   for 2.5 to 4.5% of the GPU's time.

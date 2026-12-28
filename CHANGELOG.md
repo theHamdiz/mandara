@@ -6,13 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara builds on Nix again.
+Mandara installs through Nix again.
 
 ### Fixed
 
-- **NixOS and Nix can install Mandara again.** 0.67.0 used something the Rust
-  version that comes with our Nix package doesn't have yet, so it failed to
-  build there. Other ways to install were not affected.
+- **NixOS and Nix can install Mandara again.** 0.67.0 needed a newer Rust than
+  our Nix package came with, so it failed to build there. The package now has
+  the latest Rust, 1.101. Building 0.67.0 from source with Rust 1.97 to 1.99
+  failed the same way and works again too. Ready-made downloads were not
+  affected.
 
 ## 0.67.0 — 2026-12-28
 
