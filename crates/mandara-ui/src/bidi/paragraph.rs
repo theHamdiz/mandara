@@ -603,21 +603,32 @@ impl Rows {
     fn row_of(&self, index: usize) -> usize {
         let count = self.lines.len().min(self.starts.len()).min(self.ends.len());
         let last = count.saturating_sub(1);
-        (0..count).find(|&r| index <= self.ends[r] && (r == last || index < self.starts[r + 1].0)).unwrap_or(last)
+        // The spaces a row breaks at follow it, up to the next row's word.
+        let text = self.inputs.text.as_ref();
+        let follows = |r: usize| index <= self.ends[r] || text.get(self.ends[r]..index).is_some_and(|gap| gap.chars().all(|c| c != '\n' && c.is_whitespace()));
+        (0..count).find(|&r| (r == last || index < self.starts[r + 1].0) && follows(r)).unwrap_or(last)
     }
 
-    /// Whether the character at byte `index` reads right to left. A space
-    /// reads like the letters on both its sides, else like the paragraph.
-    fn reads_rtl(&self, index: usize) -> bool {
-        let text = self.inputs.text.as_ref();
-        let Some(c) = text.get(index..).and_then(|s| s.chars().next()) else { return false };
-        if !c.is_whitespace() {
+    /// Whether the character at byte `index` reads right to left. A space or
+    /// a sign reads the way it is drawn: `glyphs` (its row, left to right)
+    /// has the character before or after it on one of its sides. One that
+    /// touches neither reads like the paragraph.
+    fn reads_rtl(&self, glyphs: &[GlyphSpan], index: usize) -> bool {
+        let Some(c) = self.inputs.text.get(index..).and_then(|s| s.chars().next()) else { return false };
+        if c.is_alphanumeric() || super::is_rtl_char(c) {
             return super::is_rtl_char(c);
         }
-        let side = |c: Option<char>| c.map_or(self.inputs.rtl, super::is_rtl_char);
-        let before = side(text[..index].chars().rev().take_while(|&c| c != '\n').find(|c| c.is_alphabetic()));
-        let after = side(text[index..].chars().take_while(|&c| c != '\n').find(|c| c.is_alphabetic()));
-        if before == after { before } else { self.inputs.rtl }
+        let (Some(first), Some(last)) = (glyphs.iter().position(|g| g.index == index), glyphs.iter().rposition(|g| g.index == index)) else { return self.inputs.rtl };
+        let left = first.checked_sub(1).map(|i| glyphs[i].index);
+        let right = glyphs.get(last + 1).map(|g| g.index);
+        let before = glyphs.iter().map(|g| g.index).filter(|&i| i < index).max();
+        let after = glyphs.iter().map(|g| g.index).filter(|&i| i > index).min();
+        let touches = |a: Option<usize>, b: Option<usize>| a.is_some() && a == b;
+        if touches(left, before) || touches(right, after) {
+            false
+        } else {
+            touches(right, before) || touches(left, after) || self.inputs.rtl
+        }
     }
 
     /// The window x of a caret before byte `index` on `row`.
@@ -629,16 +640,17 @@ impl Rows {
         let index = crate::text_field::floor_boundary(text, index);
         let glyphs = self.glyphs(row);
         let at = |i: usize| glyphs.iter().filter(|g| g.index == i).copied().reduce(|a, b| GlyphSpan { index: a.index, x0: a.x0.min(b.x0), x1: a.x1.max(b.x1) });
-        let rtl_at = |i: usize| self.reads_rtl(i);
+        let rtl_at = |i: usize| self.reads_rtl(&glyphs, i);
         // The leading edge of the character after the caret…
         if let Some(g) = at(index) {
             return left + px(if rtl_at(index) { g.x1 } else { g.x0 });
         }
-        // …else the trailing edge of the one before it.
-        let start = self.starts.get(row).map_or(0, |s| s.0);
-        let prev = text[..index].char_indices().next_back().map(|(i, _)| i).filter(|&i| i >= start);
-        if let Some(g) = prev.and_then(|p| at(p).map(|g| (p, g))) {
-            return left + px(if rtl_at(g.0) { g.1.x0 } else { g.1.x1 });
+        // …else the trailing edge of the last one drawn before it: letters
+        // drawn as one, and the spaces a row breaks at, have no place of
+        // their own.
+        let prev = glyphs.iter().map(|g| g.index).filter(|&i| i < index).max();
+        if let Some((p, g)) = prev.and_then(|p| at(p).map(|g| (p, g))) {
+            return left + px(if rtl_at(p) { g.x0 } else { g.x1 });
         }
         // An empty row: its start edge.
         let w = self.lines.get(row).map_or(Pixels::ZERO, |l| l.width);
@@ -656,16 +668,18 @@ impl Rows {
         let (Some(first), Some(last_g)) = (glyphs.first(), glyphs.last()) else { return start };
         // Past the row's left / right edge: its start or end by direction.
         let (left_end, right_end) = if self.inputs.rtl { (end, start) } else { (start, end) };
-        if x < first.x0 {
+        // Beside the box as well, where spaces may hang out of sight.
+        let wrap = self.inputs.wrap;
+        if x < first.x0 || (wrap && pos.x < bounds.left()) {
             return left_end;
         }
-        if x >= last_g.x1 {
+        if x >= last_g.x1 || (wrap && pos.x >= bounds.right()) {
             return right_end;
         }
         let Some(g) = glyphs.iter().find(|g| x >= g.x0 && x < g.x1) else { return right_end };
         let c = text.get(g.index..).and_then(|s| s.chars().next()).unwrap_or(' ');
         let after = x > (g.x0 + g.x1) / 2.0;
-        if after != self.reads_rtl(g.index) { g.index + c.len_utf8() } else { g.index }
+        if after != self.reads_rtl(&glyphs, g.index) { g.index + c.len_utf8() } else { g.index }
     }
 
     /// Selection rectangles for `range` (window space).
@@ -860,8 +874,12 @@ fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, 
 /// Where the spaces after a row's last word (it ends at `end`) stop, when
 /// nothing else follows on that line; `end` itself when a word does.
 fn line_spaces_end(text: &str, end: usize) -> usize {
-    let rest = text[end..].split('\n').next().unwrap_or_default();
-    if rest.trim_start().is_empty() { end + rest.len() } else { end }
+    let rest = &text[end..];
+    match rest.char_indices().find(|&(_, c)| c == '\n' || !c.is_whitespace()) {
+        Some((spaces, '\n')) => end + spaces,
+        Some(_) => end,
+        None => text.len(),
+    }
 }
 
 /// Whether byte `at` of `text` is one of its ends or has a space beside it.
@@ -1289,7 +1307,7 @@ mod tests {
     fn the_caret_moves_on_after_every_space() {
         let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
         let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
-        for text in ["amen", "amen ", "two words  ", "مرحبا ", "مرحبا بك  ", "\u{200F}مرحبا بك "] {
+        for text in ["amen", "amen ", "two words  ", "مرحبا ", "مرحبا بك  ", "مرحبا، بك. ", "\u{200F}مرحبا بك "] {
             for width in [None, Some(300.0)] {
                 let (layout, bounds) = edited(&ts, text, width);
                 let rtl = super::super::text_is_rtl(text);
@@ -1330,6 +1348,70 @@ mod tests {
             }
             assert_ne!(at(&layout, text.len()).x, at(&layout, 0).x, "{word}");
         }
+    }
+
+    /// The caret between a word and a space stands where the two touch,
+    /// whichever way numbers and words beside them read.
+    #[test]
+    fn a_space_reads_as_it_is_drawn() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for (text, word) in [("hello مرحبا 57", "مرحبا"), ("مرحبا hello 57", "hello"), ("hello world", "hello"), ("مرحبا بك", "مرحبا")] {
+            let (layout, _) = edited(&ts, text, None);
+            let start = text.find(word).unwrap();
+            let end = start + word.len();
+            let (word_box, space) = (layout.selection_rects(start..end)[0], layout.selection_rects(end..end + 1)[0]);
+            let touch = if (word_box.left() - space.right()).abs() < px(0.5) { word_box.left() } else { word_box.right() };
+            let caret = layout.caret_bounds(end, px(2.0)).unwrap().center().x;
+            assert!((caret - touch).abs() < px(0.5), "{text:?}: {caret:?}, not {touch:?}");
+        }
+        // Two letters drawn as one leave the last without a place of its own.
+        let (layout, bounds) = edited(&ts, "أهلا", None);
+        let caret = layout.caret_bounds("أهلا".len(), px(2.0)).unwrap().center().x;
+        assert!((caret - layout.selection_rects(0.."أهلا".len())[0].left()).abs() < px(0.5) && caret < bounds.right());
+    }
+
+    /// Spaces a row breaks at: the caret waits at the end of that row until
+    /// the next word, and a line without text keeps its own row.
+    #[test]
+    fn the_caret_stays_on_the_row_its_spaces_follow() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for (word, next) in [("aaaaa", "bbbbb"), ("مرحبا", "وسهلا")] {
+            let (layout, bounds) = edited(&ts, &format!("{word}   {next}"), Some(50.0));
+            let at = |i: usize| layout.caret_bounds(i, px(2.0)).unwrap().center();
+            for i in 0..3 {
+                assert_eq!(at(word.len() + i), at(word.len()), "{word} {i}");
+            }
+            assert_eq!(at(word.len()).y, bounds.top() + px(10.0));
+            assert_eq!(at(word.len() + 3).y, bounds.top() + px(30.0), "{next} has a row of its own");
+        }
+        let (layout, bounds) = edited(&ts, "one\n\ntwo", Some(300.0));
+        let row = |i: usize| f32::from(layout.caret_bounds(i, px(2.0)).unwrap().top() - bounds.top()) / 20.0;
+        assert_eq!([row(3), row(4), row(5)], [0.0, 1.0, 2.0]);
+    }
+
+    /// A pointer beside the box means the row's own end, not a space hidden
+    /// past the edge.
+    #[test]
+    fn a_drag_out_of_the_box_ends_at_the_end_of_the_row() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for word in ["word", "مرحبا"] {
+            let text = format!("{word}{}", " ".repeat(60));
+            let (layout, bounds) = edited(&ts, &text, Some(80.0));
+            let hit = |x: Pixels| layout.caret_index_at(point(x, bounds.top() + px(4.0))).unwrap();
+            let sides = [hit(bounds.left() - px(10.0)), hit(bounds.right() + px(10.0))];
+            assert_eq!(sides, if word == "word" { [0, text.len()] } else { [text.len(), 0] }, "{word}");
+        }
+    }
+
+    #[test]
+    fn spaces_after_a_row_are_counted_up_to_the_next_word_only() {
+        assert_eq!(line_spaces_end("one  \ntwo", 3), 5);
+        assert_eq!(line_spaces_end("one  ", 3), 5);
+        assert_eq!(line_spaces_end("one  two", 3), 3);
+        assert_eq!(line_spaces_end("one", 3), 3);
     }
 
     /// Text that is only read still ends at its last word.
