@@ -543,7 +543,7 @@ impl ShellConfig {
     pub fn launch_options(&self) -> crate::workflow::LaunchOptions {
         let mut options = self.launcher.launch.clone();
         if options.terminal.trim().is_empty()
-            && let Some(term) = crate::apps::resolve_command(&self.apps.terminal)
+            && let Some(term) = self.apps.launching_terminal()
         {
             options.terminal = crate::apps::running_a_command(term);
         }

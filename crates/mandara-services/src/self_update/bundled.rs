@@ -800,6 +800,17 @@ impl Bundled {
         }
     }
 
+    /// The command that opens Mandara's copy, as the app menu does: with
+    /// the options its entry gives it.
+    pub fn open_argv(self) -> Vec<String> {
+        let program = self.place().1.to_string_lossy().into_owned();
+        self.tarball()
+            .and_then(|layout| std::fs::read_to_string(layout.data_home.join("applications").join(layout.spec.desktop_entry)).ok())
+            .map(|text| mandara_config::apps::exec_words(&mandara_config::apps::parse_desktop("", &text).exec))
+            .filter(|words| words.first() == Some(&program))
+            .unwrap_or_else(|| vec![program])
+    }
+
     /// The version Mandara installed, if any.
     pub fn installed(self) -> Option<String> {
         self.app().installed(&self.place().0)

@@ -130,8 +130,8 @@ impl StudioView {
         let snapshot = mandara_ui::state::config(cx).read(cx).snapshot();
         let (enabled, interval) = (which.enabled(&snapshot.apps), snapshot.updates.interval());
         let card = &mut self.updates.bundled[which as usize];
-        let update = card.offered(enabled).filter(|u| u.available).cloned();
-        if card.job.is_some() || !enabled || (update.is_none() && !card.installable(enabled)) {
+        let offered = card.offered(enabled).filter(|u| u.available).cloned();
+        if card.job.is_some() || !enabled || (offered.is_none() && !card.installable(enabled)) {
             return;
         }
         let job: JobHandle = Arc::default();
@@ -140,13 +140,13 @@ impl StudioView {
         card.message = None;
         let worker = job.clone();
         std::thread::spawn(move || {
-            // A first install looks up the newest release itself.
-            let update = match update {
-                Some(update) => Ok(update),
-                None => {
-                    let status = which.status(enabled);
-                    which.app().check(&status, true, interval).and_then(|found| found.ok_or_else(|| status.blocked.as_ref().map_or_else(String::new, |blocked| blocked.note(which.app()))))
-                }
+            // The newest release, looked up now: there may be one since the
+            // last check. The one offered counts when nobody answers.
+            let status = which.status(enabled);
+            let newest = which.app().check(&status, true, interval).and_then(|found| found.ok_or_else(|| status.blocked.as_ref().map_or_else(String::new, |blocked| blocked.note(which.app()))));
+            let update = match (newest, offered) {
+                (Err(_), Some(offered)) if status.managed() => Ok(offered),
+                (newest, _) => newest,
             };
             let result = update.and_then(|update| which.apply(&update, &reporter(worker.clone())));
             lock(&worker).result = Some(result);
@@ -226,7 +226,7 @@ impl StudioView {
 
     /// Starts Mandara's copy.
     fn bundled_open(&mut self, which: Bundled, cx: &mut Context<Self>) {
-        let started = Self::apps_start(&[which.place().1.to_string_lossy().into_owned()]);
+        let started = Self::apps_start(&which.open_argv());
         self.updates.bundled[which as usize].message = started.err().map(|e| (false, e));
         cx.notify();
     }
@@ -331,9 +331,9 @@ impl StudioView {
         let notes: Vec<_> = card.message.iter().map(|(ok, text)| (text, !ok)).chain(check_error.map(|e| (e, true))).map(|(text, failed)| super::form::note(text, failed, p)).collect();
         let picture = match which {
             Bundled::Skwir => partner_icon(&SKWIR, super::apps_page::APP_ICON_PX),
+            Bundled::Con => partner_icon(&CON, super::apps_page::APP_ICON_PX),
             // The icon theme's, if it has one.
             Bundled::Playhead => super::apps_page::app_icon(PLAYHEAD.id, p),
-            Bundled::Con => super::apps_page::app_icon(CON.id, p),
         };
         Some(
             div()
@@ -350,10 +350,11 @@ impl StudioView {
                         .child(
                             div()
                                 .row()
+                                .min_w_0()
                                 .items_center()
                                 .gap(px(SPACE_8_PX))
                                 .child(picture)
-                                .child(div().row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(mandara_i18n::fill(title, &[("app", &which.app().name)]))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(state))),
+                                .child(div().row().flex_1().min_w_0().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(mandara_i18n::fill(title, &[("app", &which.app().name)]))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(state))),
                         )
                         .child(actions),
                 )

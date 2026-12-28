@@ -113,7 +113,15 @@ impl AppsConfig {
     /// else the first installed candidate, else Mandara's copy of con.
     /// [`command_words`] splits it.
     pub fn terminal_command(&self) -> Option<String> {
-        resolve_command(&self.terminal).or_else(|| TERMINAL_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string())).or_else(|| find_desktop(CON_ENTRY).map(|entry| exec_program(&entry.exec)))
+        resolve_command(&self.terminal).or_else(|| TERMINAL_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string())).or_else(con_command)
+    }
+
+    /// The terminal that runs apps made for one, when its settings name
+    /// it: the preferred one, else con where it is the only terminal.
+    /// `None`: `$TERMINAL`, then the installed ones, are tried at launch.
+    pub(crate) fn launching_terminal(&self) -> Option<String> {
+        let named = std::env::var("TERMINAL").is_ok_and(|terminal| !terminal.trim().is_empty());
+        resolve_command(&self.terminal).or_else(|| if named || TERMINAL_CANDIDATES.iter().any(|c| on_path(c)) { None } else { con_command() })
     }
 
     /// The file manager command: configured, else the `inode/directory`
@@ -131,6 +139,11 @@ impl AppsConfig {
     }
 }
 
+/// Starts con from its desktop entry, if there is one.
+fn con_command() -> Option<String> {
+    find_desktop(CON_ENTRY).map(|entry| exec_program(&entry.exec))
+}
+
 /// A desktop id (`foo.desktop` or `foo`) → the program of its `Exec`; any
 /// other non-empty value is taken as a command. [`command_words`] splits it.
 pub fn resolve_command(value: &str) -> Option<String> {
@@ -144,20 +157,32 @@ pub fn resolve_command(value: &str) -> Option<String> {
     }
     // The id of an app that is gone (`co.nowledge.con`) starts nothing.
     let is_id = id.split('.').count() >= DESKTOP_ID_PARTS && !id.contains(['/', ' ']);
-    if is_id && !on_path(value) { None } else { Some(value.to_string()) }
+    if is_id && !command_words(value).first().is_some_and(|program| on_path(program)) { None } else { Some(value.to_string()) }
 }
 
 /// A reverse-DNS desktop id has at least this many parts.
 const DESKTOP_ID_PARTS: usize = 3;
 
-/// The `Exec` line without field codes (`%u`, `%F`…).
+/// The `Exec` line as a command: without field codes (`%u`, `%F`…), and
+/// `%%` as the `%` it stands for. [`command_words`] splits it.
 pub fn exec_program(exec: &str) -> String {
-    exec.split_whitespace().filter(|w| !(w.len() == 2 && w.starts_with('%'))).collect::<Vec<_>>().join(" ")
+    exec.split_whitespace().filter(|w| !is_field_code(w)).map(|w| w.replace("%%", "%")).collect::<Vec<_>>().join(" ")
 }
 
-/// Splits a command, or an `Exec` value, into argv per the Desktop Entry spec: double
-/// quotes group, and inside them `\"`, `\``, `\$` and `\\` escape; field
-/// codes (`%f`, `%U`, …) are dropped and `%%` becomes `%`.
+/// `%f`, `%U`, …, but not `%%`.
+fn is_field_code(word: &str) -> bool {
+    word.len() == 2 && word.starts_with('%') && word != "%%"
+}
+
+/// Splits an `Exec` value into argv per the Desktop Entry spec: as
+/// [`command_words`] does, then field codes (`%f`, `%U`, …) are dropped and
+/// `%%` becomes `%`.
+pub fn exec_words(exec: &str) -> Vec<String> {
+    command_words(exec).into_iter().filter(|a| !is_field_code(a)).map(|a| a.replace("%%", "%")).filter(|a| !a.is_empty()).collect()
+}
+
+/// Splits a command into argv: double quotes group, and inside them `\"`,
+/// `\``, `\$` and `\\` escape. A `%` is an ordinary character.
 pub fn command_words(exec: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut cur = String::new();
@@ -195,11 +220,7 @@ pub fn command_words(exec: &str) -> Vec<String> {
     if has_token {
         args.push(cur);
     }
-    args.into_iter()
-        .filter(|a| !(a.len() == 2 && a.starts_with('%') && a != "%%"))
-        .map(|a| a.replace("%%", "%"))
-        .filter(|a| !a.is_empty())
-        .collect()
+    args
 }
 
 /// `terminal` with the flag that makes it run the command after it, when it
@@ -213,7 +234,8 @@ pub(crate) fn running_a_command(terminal: String) -> String {
     let program = Path::new(&words[0]).file_name().and_then(|name| name.to_str()).unwrap_or_default();
     let flag = match program {
         "gnome-terminal" => "--",
-        "wezterm" if words[1] == "start" => "--",
+        // Its own options may come before `start`.
+        "wezterm" if words[1..].iter().any(|word| word == "start") => "--",
         "wezterm" => "start --",
         _ => "-e",
     };
@@ -240,6 +262,27 @@ pub struct DesktopEntry {
     pub path: PathBuf,
 }
 
+/// A desktop entry's string value with its escapes decoded (`\\` is one
+/// backslash, `\s` a space); any other `\x` stays as written.
+fn unescaped(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('s') => out.push(' '),
+            Some('t') => out.push('\t'),
+            Some(other) => out.extend(['\\', other]),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 /// Parses the `[Desktop Entry]` group (unlocalized keys).
 pub fn parse_desktop(id: &str, text: &str) -> DesktopEntry {
     let mut e = DesktopEntry { id: id.into(), ..Default::default() };
@@ -258,7 +301,7 @@ pub fn parse_desktop(id: &str, text: &str) -> DesktopEntry {
         let list = || v.split(';').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect::<Vec<_>>();
         match k {
             "Name" => e.name = v.into(),
-            "Exec" => e.exec = v.into(),
+            "Exec" => e.exec = unescaped(v),
             "Icon" => e.icon = v.into(),
             "Comment" => e.comment = v.into(),
             "MimeType" => e.mime_types = list(),
@@ -926,5 +969,30 @@ mod tests {
         assert_eq!(resolve_command("definitely-not-an-app-xyz").as_deref(), Some("definitely-not-an-app-xyz"));
         assert_eq!(resolve_command("org.example.definitely-gone"), None, "an app that is no longer installed");
         assert_eq!(resolve_command("/opt/a.b.c/term").as_deref(), Some("/opt/a.b.c/term"));
+    }
+    #[test]
+    fn a_command_keeps_its_percents_and_an_entry_loses_its_field_codes() {
+        assert_eq!(command_words("xterm -T %s 100%%"), ["xterm", "-T", "%s", "100%%"]);
+        assert_eq!(exec_words("app --rate 100%% %f"), ["app", "--rate", "100%"]);
+        assert_eq!(command_words(&exec_program(r#""/a 100%%/con" -x %U"#)), ["/a 100%/con", "-x"]);
+    }
+
+    #[test]
+    fn an_entrys_exec_is_decoded_before_it_is_split() {
+        let exec = |line: &str| parse_desktop("x.desktop", &format!("[Desktop Entry]\nExec={line}\n")).exec;
+        assert_eq!(command_words(&exec(r#""/cash \\$5/con" --terminal-only"#)), ["/cash $5/con", "--terminal-only"]);
+        assert_eq!(command_words(&exec(r#""/back\\\\slash/con""#)), [r"/back\slash/con"]);
+        // Escaped once only, as many entries are.
+        assert_eq!(command_words(&exec(r#"sh -c "echo \"hi\"""#)), ["sh", "-c", r#"echo "hi""#]);
+    }
+
+    #[test]
+    fn a_terminal_with_options_gets_the_flag_that_runs_a_command() {
+        let run = |terminal: &str| running_a_command(terminal.into());
+        assert_eq!(run("xterm"), "xterm", "a bare name gets its flag at launch");
+        assert_eq!(run("xterm -fa Mono"), "xterm -fa Mono -e");
+        assert_eq!(run("wezterm --config-file /a.lua"), "wezterm --config-file /a.lua start --");
+        assert_eq!(run("wezterm --config-file /a.lua start"), "wezterm --config-file /a.lua start --");
+        assert_eq!(run("gnome-terminal --wait --"), "gnome-terminal --wait --");
     }
 }

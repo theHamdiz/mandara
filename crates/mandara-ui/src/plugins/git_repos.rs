@@ -344,7 +344,7 @@ fn keep_alive(m: &Shared, window: &Window, cx: &mut App) {
 /// The user's terminal (Studio → Applications), started in `dir`.
 fn open_terminal(dir: &Path, cx: &App) -> Result<(), String> {
     let cmd = crate::state::config(cx).read(cx).get().apps.terminal_command().ok_or_else(|| t("No terminal found — choose one in Studio → Applications").to_string())?;
-    let argv = crate::apps::parse_exec(&cmd);
+    let argv = crate::apps::command_words(&cmd);
     let (program, args) = argv.split_first().ok_or_else(|| t("No terminal found — choose one in Studio → Applications").to_string())?;
     use std::os::unix::process::CommandExt as _;
     let mut c = std::process::Command::new(program);

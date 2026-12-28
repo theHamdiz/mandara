@@ -445,7 +445,7 @@ pub(crate) fn build_entry_index() -> EntryIndex {
     EntryIndex { icons, names }
 }
 
-pub use mandara_config::apps::command_words as parse_exec;
+pub use mandara_config::apps::{command_words, exec_words as parse_exec};
 
 /// Terminals tried, in order, for `Terminal=true` apps when neither the
 /// launcher setting nor `$TERMINAL` names one: `(program, flag that runs
@@ -466,7 +466,7 @@ pub fn on_path(program: &str) -> bool {
 pub fn terminal_prefix(configured: &str) -> Vec<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
-        let words = parse_exec(configured);
+        let words = command_words(configured);
         // A bare program name gets its own "run this" flag (`wezterm start
         // --`, `gnome-terminal --`), else the usual `-e`.
         return if words.len() == 1 { with_run_flag(&words[0]) } else { words };

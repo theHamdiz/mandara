@@ -25,6 +25,8 @@ Add con, a fast terminal that wears your colors, and open terminal apps in more 
 - **Terminals with options start apps again.** An app that needs a terminal now
   also opens when your terminal's own entry starts it with options, or with a
   name that has spaces in it.
+- **Install and Update always fetch the newest version** of skwir, Playhead and
+  con, even when one came out after the last check.
 
 ## 0.69.0 — 2026-12-28
 
