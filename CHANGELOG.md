@@ -26,6 +26,7 @@ terminals.
 - **Terminals with options start apps again.** An app that needs a terminal now
   also opens when your terminal's own entry or `$TERMINAL` starts it with
   options, or with a name that has spaces in it.
+- **Apps in folders with a `$` in their name** now open from the launcher.
 - **No lost clicks on Aqueous.** Switching workspaces now also works at the
   very moment Aqueous closes an idle connection.
 - **No more "window not found" in the log** when a panel closes. It was
