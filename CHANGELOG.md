@@ -31,6 +31,9 @@ pictures, and links to the website look their best wherever you share them.
 
 ### Fixed
 
+- **The text cursor stays where you type.** After a space at the end of a
+  text field, the cursor jumped back to the start until the next letter. In
+  Arabic it also stood on the wrong side of a space.
 - **NixOS and Nix can install Mandara again.** 0.67.0 needed a newer Rust than
   our Nix package came with, so it failed to build there. The package now has
   the latest Rust, 1.101. Building 0.67.0 from source with Rust 1.97 to 1.99

@@ -57,7 +57,7 @@ pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<us
         return Latin { text, highlights }.into_any_element();
     }
     let (text, highlights) = mark_latin(text, highlights);
-    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
+    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// The name every command a sentence can tell you to run starts with.
@@ -192,14 +192,14 @@ fn forget_other_fonts(kept: &mut Vec<Rc<Rows>>, now: usize) {
 /// (a translation reads like the Arabic beside it), its rows kept in `kept`
 /// between frames.
 pub fn reading_paragraph(text: &str, kept: &Kept) -> AnyElement {
-    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true, full_width: false }.into_any_element()
+    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// [`paragraph`] with this module's own layout whatever the direction, for
 /// a few clamped lines: they end on a whole word with an ellipsis, never
 /// inside a word. Only the rows shown are measured.
 pub fn clamped_paragraph(text: impl Into<SharedString>) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// The laid-out rows of an editable paragraph, shared with its editor:
@@ -214,7 +214,7 @@ pub struct ParagraphLayout {
 /// An editor's text: always this module's own layout (whatever the
 /// direction), reporting its rows through `layout`.
 pub fn editable_paragraph(text: impl Into<SharedString>, layout: &ParagraphLayout) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false, keep_spaces: true }.into_any_element()
 }
 
 impl ParagraphLayout {
@@ -229,7 +229,11 @@ impl ParagraphLayout {
         }
         let index = crate::text_field::floor_boundary(rows.inputs.text.as_ref(), index);
         let r = rows.row_of(index);
-        let x = rows.caret_x(r, index, bounds);
+        let mut x = rows.caret_x(r, index, bounds);
+        if rows.inputs.wrap {
+            // Spaces typed past the end of a full row.
+            x = x.max(bounds.left()).min(bounds.right());
+        }
         Some(Bounds::new(point(x - width / 2.0, bounds.origin.y + rows.line_height * r as f32), gpui::size(width, rows.line_height)))
     }
 
@@ -267,7 +271,7 @@ pub fn linked_paragraph_with_layout(
     layout: &ParagraphLayout,
 ) -> AnyElement {
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false }.into_any_element()
+    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// [`styled_paragraph`] with font families for byte ranges (`families`,
@@ -293,7 +297,7 @@ pub fn linked_paragraph(
         return InteractiveText::new(id, styled).on_click(links, move |ix, window, cx| on_click(ix, window, cx)).into_any_element();
     }
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
+    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// The element behind [`paragraph`] for text with right-to-left characters.
@@ -314,6 +318,8 @@ pub struct Paragraph {
     /// Asked for the least room it needs, it names the width of its longest
     /// line, as GPUI's text does ([`Latin`]).
     full_width: bool,
+    /// See [`Inputs::keep_spaces`].
+    keep_spaces: bool,
 }
 
 /// [`styled_paragraph`]'s text without right-to-left characters: GPUI's own
@@ -356,7 +362,7 @@ impl Element for Latin {
         let (text, highlights) = (self.text.clone(), std::mem::take(&mut self.highlights));
         let style = window.text_style();
         let mut drawn = if needs_own_rows(&text, style.text_align, style.white_space) {
-            Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: true }.into_any_element()
+            Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: true, keep_spaces: false }.into_any_element()
         } else {
             StyledText::new(text).with_highlights(highlights).into_any_element()
         };
@@ -385,6 +391,9 @@ struct Inputs {
     /// Left-to-right text on one line ([`Latin`]): shaped once as a whole,
     /// its rows cut where its words stand in it.
     whole: bool,
+    /// An editor's text: the spaces at the end of a line belong to its row,
+    /// so a caret can stand after them.
+    keep_spaces: bool,
 }
 
 /// The paragraph wrapped at one width.
@@ -439,6 +448,7 @@ impl Element for Paragraph {
             max_lines: style.line_clamp,
             ellipsize: style.line_clamp.is_some() || style.text_overflow.is_some(),
             whole: self.full_width && !self.text.contains('\n'),
+            keep_spaces: self.keep_spaces,
         });
         let align = paragraph_align(style.text_align, super::rtl(), rtl, self.own_side);
         let state = self.layout.clone();
@@ -593,7 +603,32 @@ impl Rows {
     fn row_of(&self, index: usize) -> usize {
         let count = self.lines.len().min(self.starts.len()).min(self.ends.len());
         let last = count.saturating_sub(1);
-        (0..count).find(|&r| index <= self.ends[r] && (r == last || index < self.starts[r + 1].0)).unwrap_or(last)
+        // The spaces a row breaks at follow it, up to the next row's word.
+        let text = self.inputs.text.as_ref();
+        let follows = |r: usize| index <= self.ends[r] || text.get(self.ends[r]..index).is_some_and(|gap| gap.chars().all(|c| c != '\n' && c.is_whitespace()));
+        (0..count).find(|&r| (r == last || index < self.starts[r + 1].0) && follows(r)).unwrap_or(last)
+    }
+
+    /// Whether the character at byte `index` reads right to left. A space or
+    /// a sign reads the way it is drawn: `glyphs` (its row, left to right)
+    /// has the character before or after it on one of its sides. One that
+    /// touches neither reads like the paragraph.
+    fn reads_rtl(&self, glyphs: &[GlyphSpan], index: usize) -> bool {
+        let Some(c) = self.inputs.text.get(index..).and_then(|s| s.chars().next()) else { return false };
+        if c.is_alphanumeric() || super::is_rtl_char(c) {
+            return super::is_rtl_char(c);
+        }
+        let (Some(first), Some(last)) = (glyphs.iter().position(|g| g.index == index), glyphs.iter().rposition(|g| g.index == index)) else { return self.inputs.rtl };
+        let left = first.checked_sub(1).map(|i| glyphs[i].index);
+        let right = glyphs.get(last + 1).map(|g| g.index);
+        let before = glyphs.iter().map(|g| g.index).filter(|&i| i < index).max();
+        let after = glyphs.iter().map(|g| g.index).filter(|&i| i > index).min();
+        let touches = |a: Option<usize>, b: Option<usize>| a.is_some() && a == b;
+        if touches(left, before) || touches(right, after) {
+            false
+        } else {
+            touches(right, before) || touches(left, after) || self.inputs.rtl
+        }
     }
 
     /// The window x of a caret before byte `index` on `row`.
@@ -605,16 +640,17 @@ impl Rows {
         let index = crate::text_field::floor_boundary(text, index);
         let glyphs = self.glyphs(row);
         let at = |i: usize| glyphs.iter().filter(|g| g.index == i).copied().reduce(|a, b| GlyphSpan { index: a.index, x0: a.x0.min(b.x0), x1: a.x1.max(b.x1) });
-        let rtl_at = |i: usize| text.get(i..).and_then(|s| s.chars().next()).is_some_and(super::is_rtl_char);
+        let rtl_at = |i: usize| self.reads_rtl(&glyphs, i);
         // The leading edge of the character after the caret…
         if let Some(g) = at(index) {
             return left + px(if rtl_at(index) { g.x1 } else { g.x0 });
         }
-        // …else the trailing edge of the one before it.
-        let start = self.starts.get(row).map_or(0, |s| s.0);
-        let prev = text[..index].char_indices().next_back().map(|(i, _)| i).filter(|&i| i >= start);
-        if let Some(g) = prev.and_then(|p| at(p).map(|g| (p, g))) {
-            return left + px(if rtl_at(g.0) { g.1.x0 } else { g.1.x1 });
+        // …else the trailing edge of the last one drawn before it: letters
+        // drawn as one, and the spaces a row breaks at, have no place of
+        // their own.
+        let prev = glyphs.iter().map(|g| g.index).filter(|&i| i < index).max();
+        if let Some((p, g)) = prev.and_then(|p| at(p).map(|g| (p, g))) {
+            return left + px(if rtl_at(p) { g.x0 } else { g.x1 });
         }
         // An empty row: its start edge.
         let w = self.lines.get(row).map_or(Pixels::ZERO, |l| l.width);
@@ -632,16 +668,18 @@ impl Rows {
         let (Some(first), Some(last_g)) = (glyphs.first(), glyphs.last()) else { return start };
         // Past the row's left / right edge: its start or end by direction.
         let (left_end, right_end) = if self.inputs.rtl { (end, start) } else { (start, end) };
-        if x < first.x0 {
+        // Beside the box as well, where spaces may hang out of sight.
+        let wrap = self.inputs.wrap;
+        if x < first.x0 || (wrap && pos.x < bounds.left()) {
             return left_end;
         }
-        if x >= last_g.x1 {
+        if x >= last_g.x1 || (wrap && pos.x >= bounds.right()) {
             return right_end;
         }
         let Some(g) = glyphs.iter().find(|g| x >= g.x0 && x < g.x1) else { return right_end };
         let c = text.get(g.index..).and_then(|s| s.chars().next()).unwrap_or(' ');
         let after = x > (g.x0 + g.x1) / 2.0;
-        if after != super::is_rtl_char(c) { g.index + c.len_utf8() } else { g.index }
+        if after != self.reads_rtl(&glyphs, g.index) { g.index + c.len_utf8() } else { g.index }
     }
 
     /// Selection rectangles for `range` (window space).
@@ -817,18 +855,31 @@ fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, 
         let ellipsis = inputs.ellipsize && i == last && (clipped_last || overflows);
         let (body, suffix) = if ellipsis {
             let room = limit.map_or(f32::INFINITY, |l| l - measure_str(ts, ELLIPSIS, &inputs.runs, range.end, font_size));
-            (fit_prefix(text, range, room, &mut measure), ELLIPSIS)
+            (fit_prefix(text, range.clone(), room, &mut measure), ELLIPSIS)
         } else {
-            (range, "")
+            (if inputs.keep_spaces { range.start..line_spaces_end(text, range.end) } else { range.clone() }, "")
         };
+        let hung = body.end > range.end && wrap_width.is_some();
         starts.push((body.start, row_mark(&text[body.clone()], inputs.rtl).map_or(0, char::len_utf8)));
         ends.push(body.end);
         let line = shape_row(ts, inputs, body, suffix);
-        widest = widest.max(line.width);
+        // Spaces that hang past the last word of a wrapped row ask for no room.
+        widest = widest.max(if hung { line.width.min(px(measure(range))) } else { line.width });
         lines.push(line);
     }
     let size = Size { width: widest.ceil(), height: line_height * lines.len().max(1) as f32 };
     Rows { inputs: inputs.clone(), wrap_width, lines, starts, ends, line_height, align, size, fonts: ts.fonts_generation() }
+}
+
+/// Where the spaces after a row's last word (it ends at `end`) stop, when
+/// nothing else follows on that line; `end` itself when a word does.
+fn line_spaces_end(text: &str, end: usize) -> usize {
+    let rest = &text[end..];
+    match rest.char_indices().find(|&(_, c)| c == '\n' || !c.is_whitespace()) {
+        Some((spaces, '\n')) => end + spaces,
+        Some(_) => end,
+        None => text.len(),
+    }
 }
 
 /// Whether byte `at` of `text` is one of its ends or has a space beside it.
@@ -1236,7 +1287,140 @@ mod tests {
 
     fn inputs(text: &str, size: f32) -> Rc<Inputs> {
         let style = TextStyle::default();
-        Rc::new(Inputs { runs: vec![style.to_run(text.len())], text: SharedString::from(text.to_string()), font_size: px(size), rtl: super::super::text_is_rtl(text), wrap: true, max_lines: None, ellipsize: false, whole: false })
+        Rc::new(Inputs { runs: vec![style.to_run(text.len())], text: SharedString::from(text.to_string()), font_size: px(size), rtl: super::super::text_is_rtl(text), wrap: true, max_lines: None, ellipsize: false, whole: false, keep_spaces: false })
+    }
+
+    /// The rows of `text` in an editor `width` wide (`None`: on one line that
+    /// scrolls), at the side its paragraph starts from.
+    fn edited(ts: &gpui::WindowTextSystem, text: &str, width: Option<f32>) -> (ParagraphLayout, Bounds<Pixels>) {
+        let plain = inputs(text, 14.0);
+        let inputs = Rc::new(Inputs { runs: plain.runs.clone(), text: plain.text.clone(), wrap: width.is_some(), keep_spaces: true, ..*plain });
+        let align = if inputs.rtl { TextAlign::Right } else { TextAlign::Left };
+        let rows = layout_rows(&inputs, width.map(px), px(20.0), align, ts);
+        let bounds = Bounds::new(point(px(10.0), px(20.0)), gpui::size(px(width.unwrap_or(400.0)), rows.size.height));
+        (ParagraphLayout { rows: Rc::new(RefCell::new(Some(Rc::new(rows)))), bounds: Rc::new(Cell::new(Some(bounds))) }, bounds)
+    }
+
+    /// Every character moves the caret on in reading order, a space at the
+    /// end of a line or between two words as much as a letter.
+    #[test]
+    fn the_caret_moves_on_after_every_space() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for text in ["amen", "amen ", "two words  ", "مرحبا ", "مرحبا بك  ", "مرحبا، بك. ", "\u{200F}مرحبا بك "] {
+            for width in [None, Some(300.0)] {
+                let (layout, bounds) = edited(&ts, text, width);
+                let rtl = super::super::text_is_rtl(text);
+                let stops: Vec<f32> = text.char_indices().map(|(i, _)| i).chain([text.len()]).filter(|&i| i == 0 || !text[..i].ends_with('\u{200F}')).map(|i| f32::from(layout.caret_bounds(i, px(2.0)).unwrap().center().x)).collect();
+                let on = |a: f32, b: f32| if rtl { b < a - 1.0 } else { b > a + 1.0 };
+                assert!(stops.windows(2).all(|w| on(w[0], w[1])), "{text:?} in {width:?}: {stops:?}");
+                let start = f32::from(if rtl { bounds.right() } else { bounds.left() });
+                assert!((stops[0] - start).abs() < 1.0, "{text:?} starts at {start}: {stops:?}");
+                // A click past the end stands after the spaces too, and a
+                // selection covers them.
+                let past = point(if rtl { bounds.left() } else { bounds.right() - px(1.0) }, bounds.top() + px(4.0));
+                assert_eq!(layout.caret_index_at(past), Some(text.len()), "{text:?}");
+                let selected = layout.selection_rects(0..text.len());
+                assert!((f32::from(selected[0].size.width) - (stops[0] - stops[stops.len() - 1]).abs()).abs() < 1.0, "{text:?}: {selected:?}");
+            }
+        }
+    }
+
+    /// Spaces alone on a line, before a line break, and more of them than
+    /// the box has room for: the caret stays on its row, in the box.
+    #[test]
+    fn spaces_move_the_caret_on_every_line_and_never_out_of_the_box() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        let at = |layout: &ParagraphLayout, i: usize| layout.caret_bounds(i, px(2.0)).unwrap().center();
+        let (layout, bounds) = edited(&ts, "one \n   \ntwo", Some(300.0));
+        assert!(at(&layout, 4).x > at(&layout, 3).x && at(&layout, 4).y == at(&layout, 3).y);
+        assert!(at(&layout, 8).x > at(&layout, 5).x && at(&layout, 8).y == at(&layout, 5).y);
+        assert_eq!(at(&layout, 9).x, bounds.left(), "the next line starts at the edge");
+        for word in ["word", "مرحبا"] {
+            let text = format!("{word}{}", " ".repeat(60));
+            let (layout, bounds) = edited(&ts, &text, Some(80.0));
+            assert_eq!(layout.rows.borrow().as_ref().unwrap().lines.len(), 1);
+            assert!(layout.rows.borrow().as_ref().unwrap().size.width <= px(81.0), "the spaces ask for no room");
+            for i in word.len()..=text.len() {
+                let x = at(&layout, i).x;
+                assert!(x >= bounds.left() && x <= bounds.right(), "{word} {i}: {x:?}");
+            }
+            assert_ne!(at(&layout, text.len()).x, at(&layout, 0).x, "{word}");
+        }
+    }
+
+    /// The caret between a word and a space stands where the two touch,
+    /// whichever way numbers and words beside them read.
+    #[test]
+    fn a_space_reads_as_it_is_drawn() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for (text, word) in [("hello مرحبا 57", "مرحبا"), ("مرحبا hello 57", "hello"), ("hello world", "hello"), ("مرحبا بك", "مرحبا")] {
+            let (layout, _) = edited(&ts, text, None);
+            let start = text.find(word).unwrap();
+            let end = start + word.len();
+            let (word_box, space) = (layout.selection_rects(start..end)[0], layout.selection_rects(end..end + 1)[0]);
+            let touch = if (word_box.left() - space.right()).abs() < px(0.5) { word_box.left() } else { word_box.right() };
+            let caret = layout.caret_bounds(end, px(2.0)).unwrap().center().x;
+            assert!((caret - touch).abs() < px(0.5), "{text:?}: {caret:?}, not {touch:?}");
+        }
+        // Two letters drawn as one leave the last without a place of its own.
+        let (layout, bounds) = edited(&ts, "أهلا", None);
+        let caret = layout.caret_bounds("أهلا".len(), px(2.0)).unwrap().center().x;
+        assert!((caret - layout.selection_rects(0.."أهلا".len())[0].left()).abs() < px(0.5) && caret < bounds.right());
+    }
+
+    /// Spaces a row breaks at: the caret waits at the end of that row until
+    /// the next word, and a line without text keeps its own row.
+    #[test]
+    fn the_caret_stays_on_the_row_its_spaces_follow() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for (word, next) in [("aaaaa", "bbbbb"), ("مرحبا", "وسهلا")] {
+            let (layout, bounds) = edited(&ts, &format!("{word}   {next}"), Some(50.0));
+            let at = |i: usize| layout.caret_bounds(i, px(2.0)).unwrap().center();
+            for i in 0..3 {
+                assert_eq!(at(word.len() + i), at(word.len()), "{word} {i}");
+            }
+            assert_eq!(at(word.len()).y, bounds.top() + px(10.0));
+            assert_eq!(at(word.len() + 3).y, bounds.top() + px(30.0), "{next} has a row of its own");
+        }
+        let (layout, bounds) = edited(&ts, "one\n\ntwo", Some(300.0));
+        let row = |i: usize| f32::from(layout.caret_bounds(i, px(2.0)).unwrap().top() - bounds.top()) / 20.0;
+        assert_eq!([row(3), row(4), row(5)], [0.0, 1.0, 2.0]);
+    }
+
+    /// A pointer beside the box means the row's own end, not a space hidden
+    /// past the edge.
+    #[test]
+    fn a_drag_out_of_the_box_ends_at_the_end_of_the_row() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for word in ["word", "مرحبا"] {
+            let text = format!("{word}{}", " ".repeat(60));
+            let (layout, bounds) = edited(&ts, &text, Some(80.0));
+            let hit = |x: Pixels| layout.caret_index_at(point(x, bounds.top() + px(4.0))).unwrap();
+            let sides = [hit(bounds.left() - px(10.0)), hit(bounds.right() + px(10.0))];
+            assert_eq!(sides, if word == "word" { [0, text.len()] } else { [text.len(), 0] }, "{word}");
+        }
+    }
+
+    #[test]
+    fn spaces_after_a_row_are_counted_up_to_the_next_word_only() {
+        assert_eq!(line_spaces_end("one  \ntwo", 3), 5);
+        assert_eq!(line_spaces_end("one  ", 3), 5);
+        assert_eq!(line_spaces_end("one  two", 3), 3);
+        assert_eq!(line_spaces_end("one", 3), 3);
+    }
+
+    /// Text that is only read still ends at its last word.
+    #[test]
+    fn only_an_editor_keeps_the_spaces_at_the_end() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        let width = |text: &str| layout_rows(&inputs(text, 14.0), Some(px(300.0)), px(20.0), TextAlign::Right, &ts).size.width;
+        assert_eq!(width("Up to date   "), width("Up to date"));
     }
 
     /// Cut from one shaped line, the rows are those of words measured one by
