@@ -110,18 +110,17 @@ pub(crate) fn find_program(bin: &str) -> Option<PathBuf> {
 
 impl AppsConfig {
     /// The terminal command: configured (desktop id → its `Exec` binary),
-    /// else the first installed candidate, else Mandara's copy of con.
+    /// else the first installed candidate, else `$TERMINAL`, else con.
     /// [`command_words`] splits it.
     pub fn terminal_command(&self) -> Option<String> {
-        resolve_command(&self.terminal).or_else(|| TERMINAL_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string())).or_else(con_command)
+        resolve_command(&self.terminal).or_else(|| TERMINAL_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string())).or_else(named_terminal).or_else(con_command)
     }
 
     /// The terminal that runs apps made for one, when its settings name
     /// it: the preferred one, else con where it is the only terminal.
     /// `None`: `$TERMINAL`, then the installed ones, are tried at launch.
     pub(crate) fn launching_terminal(&self) -> Option<String> {
-        let named = std::env::var("TERMINAL").is_ok_and(|terminal| !terminal.trim().is_empty());
-        resolve_command(&self.terminal).or_else(|| if named || TERMINAL_CANDIDATES.iter().any(|c| on_path(c)) { None } else { con_command() })
+        resolve_command(&self.terminal).or_else(|| if named_terminal().is_some() || TERMINAL_CANDIDATES.iter().any(|c| on_path(c)) { None } else { con_command() })
     }
 
     /// The file manager command: configured, else the `inode/directory`
@@ -137,6 +136,11 @@ impl AppsConfig {
     pub fn browser_command(&self) -> Option<String> {
         resolve_command(&self.browser)
     }
+}
+
+/// The command in `$TERMINAL`, if it holds one.
+fn named_terminal() -> Option<String> {
+    std::env::var("TERMINAL").ok().map(|terminal| terminal.trim().to_string()).filter(|terminal| !terminal.is_empty())
 }
 
 /// Starts con from its desktop entry, if there is one.
@@ -166,7 +170,22 @@ const DESKTOP_ID_PARTS: usize = 3;
 /// The `Exec` line as a command: without field codes (`%u`, `%F`…), and
 /// `%%` as the `%` it stands for. [`command_words`] splits it.
 pub fn exec_program(exec: &str) -> String {
-    exec.split_whitespace().filter(|w| !is_field_code(w)).map(|w| w.replace("%%", "%")).collect::<Vec<_>>().join(" ")
+    exec_words(exec).iter().map(|word| quoted(word)).collect::<Vec<_>>().join(" ")
+}
+
+/// `word` as [`command_words`] reads it back, in quotes only if it needs them.
+fn quoted(word: &str) -> String {
+    if !word.contains(|c: char| c == '"' || c.is_whitespace()) {
+        return word.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in word.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out + "\""
 }
 
 /// `%f`, `%U`, …, but not `%%`.
@@ -975,6 +994,9 @@ mod tests {
         assert_eq!(command_words("xterm -T %s 100%%"), ["xterm", "-T", "%s", "100%%"]);
         assert_eq!(exec_words("app --rate 100%% %f"), ["app", "--rate", "100%"]);
         assert_eq!(command_words(&exec_program(r#""/a 100%%/con" -x %U"#)), ["/a 100%/con", "-x"]);
+        // Spaces inside quotes are the path's own, however many.
+        assert_eq!(command_words(&exec_program(r#""/a  b/con" --terminal-only %U"#)), ["/a  b/con", "--terminal-only"]);
+        assert_eq!(command_words(&exec_program(r#""/a \"b\" \$c/con""#)), [r#"/a "b" $c/con"#]);
     }
 
     #[test]
