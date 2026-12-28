@@ -27,16 +27,18 @@ use gpui::{
     RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, div, img,
     prelude::FluentBuilder as _, px,
 };
+use mandara_config::bar_styles::BarStyle;
 use mandara_config::desktop_cards::{
     self as dc, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE,
 };
 use mandara_config::desktop_widgets::{Anchor, ClockFace, Depth, DesktopWidget, Insets, Placement, WidgetKind, ranges};
+use mandara_config::look_maker::Zones;
 use mandara_config::looks::{self, LOOKS, LookDef, LookOptions, LookVisualizer};
 use mandara_config::user_looks::UserLook;
 use mandara_config::{BarLayout, BarPosition, ShellConfig};
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
-use mandara_theme::MandaraPalette;
+use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::backdrop::paint::FontNames;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
@@ -71,6 +73,15 @@ const THUMB_H_PX: f32 = 150.0;
 const THUMB_BAR_PX: f32 = 7.0;
 const THUMB_HAIRLINE_PX: f32 = 4.0;
 const THUMB_SIDE_PX: f32 = 8.0;
+/// An item on a thumbnail's bar, the space between two, and the line standing
+/// for a title.
+const THUMB_ITEM_PX: f32 = 4.0;
+const THUMB_ITEM_GAP_PX: f32 = 3.0;
+const THUMB_ITEM_LINE_PX: f32 = 14.0;
+/// How much smaller they are on a hairline bar, and how far a bar's items keep
+/// from the thumbnail's rounded corners.
+const THUMB_HAIRLINE_ITEM: f32 = 0.75;
+const THUMB_CORNER_PX: f32 = 5.0;
 const THUMB_FRAME_PX: f32 = 2.0;
 /// The fine outline of a floating pier bar.
 const THUMB_PIER_EDGE_PX: f32 = 0.5;
@@ -464,7 +475,12 @@ fn look_palette(i: usize) -> MandaraPalette {
 /// A cheap live mock of a look, drawn with its own palette (its text
 /// decoration painted like the desktop's).
 pub(super) fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyElement {
-    mock(look, lp, cfg, 1.0, None)
+    mock(look, lp, cfg, 1.0, None, None)
+}
+
+/// The items of the side bar a look's bar style joins to the bar, if it does.
+fn rail(look: &LookDef) -> Option<[&'static [&'static str]; 3]> {
+    look.bar.style().and_then(BarStyle::rail)
 }
 
 /// The room a look's bar takes along each edge of a thumbnail.
@@ -482,12 +498,110 @@ pub(super) fn keeps(look: &LookDef) -> Insets {
         BarPosition::Left => room.left = THUMB_SIDE_PX,
         BarPosition::Right => room.right = THUMB_SIDE_PX,
     }
+    if rail(look).is_some() {
+        room.left = THUMB_SIDE_PX;
+    }
     room
 }
 
-/// [`thumbnail`] `k` times as large. A large one also shows the bar's items,
-/// the look's roundness and `clock`, its clock as the desktop paints it.
-pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f32, clock: Option<AnyElement>) -> AnyElement {
+/// One item of a bar as [`mock`] draws it, `k` times as large as on a
+/// thumbnail: the clock, the workspaces and the windows as what they show, the
+/// rest as a glyph.
+fn mock_item(id: &str, side: bool, lp: &MandaraPalette, k: f32) -> AnyElement {
+    let s = |v: f32| px(v * k);
+    let (quiet, accent) = (lp.on_surface_variant, lp.primary);
+    let run = || div().flex_none().map(|el| if side { el.row().flex_col() } else { el.ltr_row() }).items_center().gap(s(THUMB_ITEM_GAP_PX / 2.0));
+    let glyph = |name: &'static str, tone: Color| icon(name, THUMB_ITEM_PX * k, tone).into_any_element();
+    let line = || div().w(s(THUMB_ITEM_LINE_PX)).h(s(THUMB_FRAME_PX)).rounded_full().bg(quiet.hsla());
+    let name = match id {
+        "clock" => {
+            let text = |t: &'static str| div().text_size(s(THUMB_ITEM_PX)).line_height(s(THUMB_ITEM_PX * 1.1)).text_color(lp.on_surface.hsla()).child(t);
+            return if side { run().gap_0().child(text("12")).child(text("45")) } else { run().child(text("12:45")) }.into_any_element();
+        }
+        "workspaces" => {
+            let (long, short) = (s(THUMB_FRAME_PX * 4.0), s(THUMB_FRAME_PX * 1.5));
+            let here = div().rounded_full().bg(accent.hsla()).map(|el| if side { el.w(short).h(long) } else { el.w(long).h(short) });
+            return run().child(here).children((0..2).map(|_| div().size(short).rounded_full().bg(quiet.with_alpha(ALPHA_50).hsla()))).into_any_element();
+        }
+        "active-window" => return line().into_any_element(),
+        "media" => return run().child(glyph("music", accent)).child(line()).into_any_element(),
+        mandara_config::bar_styles::TASKBAR => return run().children([lp.primary, lp.secondary, lp.tertiary].map(|c| div().size(s(THUMB_ITEM_PX)).rounded(s(THUMB_FRAME_PX * 0.75)).bg(c.hsla()))).into_any_element(),
+        "launcher" => return glyph("grid", accent),
+        "tray" => "chevron-up",
+        "network" => "wifi-4",
+        "bluetooth" => "bluetooth",
+        "audio" => "volume-high",
+        "power" => "battery",
+        "notifications" => "bell",
+        "session" => "power",
+        "weather" => "cloud-sun",
+        "clipboard" => "clipboard",
+        "screenshot" => "camera",
+        "color-picker" => "eyedropper",
+        "wallpaper" => "image",
+        "keybinds" => "keyboard",
+        "todo" => "list-check",
+        "notes" => "note",
+        "pomodoro" => "timer",
+        "resources" => "gauge",
+        "mini-stats" => "cpu",
+        "net-speed" => "arrow-down",
+        "drives" => "disk",
+        "processes" => "list",
+        _ => "circle",
+    };
+    glyph(name, quiet)
+}
+
+/// `zones` down a side bar's `strip`: at its top, middle and bottom.
+fn mock_column(strip: gpui::Div, zones: [&[&'static str]; 3], lp: &MandaraPalette, k: f32) -> gpui::Div {
+    let zone = |ids: &[&'static str]| div().flex_none().row().flex_col().items_center().gap(px(THUMB_ITEM_GAP_PX * k)).children(ids.iter().map(|id| mock_item(id, true, lp, k)));
+    // Equal ends keep the middle in the middle.
+    let part = |el: gpui::Div| div().flex_1().row().flex_col().items_center().child(el);
+    let [top, middle, bottom] = zones;
+    strip.py(px(THUMB_CORNER_PX * k)).row().flex_col().items_center().child(part(zone(top)).justify_start()).child(zone(middle)).child(part(zone(bottom)).justify_end())
+}
+
+/// The bar's items on [`mock`]: in the bar it drew, or in the pills they make
+/// up themselves.
+fn mock_items(look: &LookDef, items: &Zones, lp: &MandaraPalette, k: f32) -> gpui::Div {
+    let s = |v: f32| px(v * k);
+    let side = look.position().is_vertical();
+    let item_k = if look.layout() == BarLayout::Hairline { k * THUMB_HAIRLINE_ITEM } else { k };
+    let zone = |ids: &[&'static str]| {
+        let el = div().flex_none().ltr_row().items_center().gap(s(THUMB_ITEM_GAP_PX));
+        el.children(ids.iter().map(|id| mock_item(id, false, lp, item_k)))
+    };
+    let [start, middle, end] = items;
+    if side {
+        let strip = div().absolute().top_0().bottom_0().map(|el| if look.position() == BarPosition::Right { el.right_0() } else { el.left_0() }).w(s(THUMB_SIDE_PX));
+        return mock_column(strip, [start, middle, end], lp, k);
+    }
+    let pill = |el: gpui::Div| el.h(s(THUMB_BAR_PX)).px(s(THUMB_ITEM_GAP_PX * 1.5)).rounded_full().bg(lp.surface_container_high.hsla());
+    let layout = look.layout();
+    let row = |off: f32, inset: f32, h: f32| {
+        let el = div().absolute().left(s(inset)).right(s(inset)).h(s(h)).ltr_row().items_center();
+        if look.position() == BarPosition::Bottom { el.bottom(s(off)) } else { el.top(s(off)) }
+    };
+    let off = if matches!(layout, BarLayout::FloatingPills | BarLayout::Micro | BarLayout::ContiguousIsland) || look.floating_bar() { THUMB_FRAME_PX * 2.0 } else { 0.0 };
+    let thirds = |el: gpui::Div, dress: &dyn Fn(gpui::Div) -> gpui::Div| {
+        let part = |ids: &Vec<&'static str>| div().ltr_row().items_center().children((!ids.is_empty()).then(|| dress(zone(ids))));
+        el.child(part(start).flex_1().justify_start()).child(part(middle).flex_none()).child(part(end).flex_1().justify_end())
+    };
+    match layout {
+        BarLayout::Micro => row(off, 0.0, THUMB_BAR_PX).justify_center().child(pill(zone(middle))),
+        BarLayout::ContiguousIsland => row(off, 0.0, THUMB_BAR_PX).justify_center().child(pill(div().flex_none().ltr_row().items_center().gap(s(THUMB_ITEM_GAP_PX * 3.0)).children(items.iter().filter(|z| !z.is_empty()).map(|z| zone(z))))),
+        BarLayout::FloatingPills => thirds(row(off, THUMB_INSET_PX, THUMB_BAR_PX), &pill),
+        BarLayout::Notch => thirds(row(off, THUMB_INSET_PX * 3.0, THUMB_BAR_PX), &|el| el),
+        BarLayout::Hairline => thirds(row(off, THUMB_CORNER_PX, THUMB_HAIRLINE_PX), &|el| el),
+        BarLayout::MinimalEdge => thirds(row(off, if look.floating_bar() { THUMB_INSET_PX * 1.5 } else { THUMB_CORNER_PX }, THUMB_BAR_PX), &|el| el),
+    }
+}
+
+/// [`thumbnail`] `k` times as large. A large one also shows the look's
+/// roundness, the bar's `items` and `clock`, its clock as the desktop paints
+/// it.
+pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f32, clock: Option<AnyElement>, items: Option<&Zones>) -> AnyElement {
     let detail = k > 1.0;
     let s = |v: f32| px(v * k);
     // Corners follow the look where there is room to see them.
@@ -529,6 +643,8 @@ pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f3
     };
     let dot = |c: gpui::Hsla| div().size(s(THUMB_FRAME_PX * 2.0)).flex_none().rounded_full().bg(c);
     root = root.child(match (side, look.layout()) {
+        // These wrap their items ([`mock_items`]).
+        (false, BarLayout::Micro | BarLayout::FloatingPills | BarLayout::ContiguousIsland) if items.is_some() => div(),
         (true, _) => div()
             .absolute()
             .map(|el| if right { el.right_0() } else { el.left_0() })
@@ -541,8 +657,7 @@ pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f3
             .items_center()
             .justify_between()
             .py(s(THUMB_INSET_PX))
-            .child(dot(accent))
-            .child(dot(accent)),
+            .when(items.is_none(), |el| el.child(dot(accent)).child(dot(accent))),
         (_, BarLayout::Hairline) => edge(div().absolute(), 0.0)
             .left_0()
             .right_0()
@@ -605,24 +720,13 @@ pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f3
             })
             .bg(bar_fill),
     });
-    // The items of a bar along the whole edge: workspaces, time, status.
-    if detail && !side && matches!(look.layout(), BarLayout::MinimalEdge | BarLayout::Notch | BarLayout::FloatingPills) {
-        let quiet = lp.on_surface.with_alpha(ALPHA_50).hsla();
-        let group = || div().ltr_row().items_center().gap(s(THUMB_FRAME_PX));
-        let inset = THUMB_INSET_PX * if look.layout() == BarLayout::Notch { 3.0 } else { 1.75 };
-        let off = if look.layout() == BarLayout::FloatingPills || look.floating_bar() { THUMB_FRAME_PX * 2.0 } else { 0.0 };
-        root = root.child(
-            edge(div().absolute(), off)
-                .left(s(inset))
-                .right(s(inset))
-                .h(s(THUMB_BAR_PX))
-                .ltr_row()
-                .items_center()
-                .justify_between()
-                .child(group().child(div().w(s(THUMB_FRAME_PX * 5.0)).h(s(THUMB_FRAME_PX * 1.5)).rounded_full().bg(accent)).children((0..2).map(|_| div().size(s(THUMB_FRAME_PX * 1.5)).rounded_full().bg(quiet))))
-                .child(group().children((0..3).map(|_| div().size(s(THUMB_FRAME_PX * 1.5)).rounded_full().bg(quiet)))),
-        );
+    // A rail along the left, from the bar to the far edge.
+    if let Some(rail) = rail(look) {
+        let room = keeps(look);
+        let strip = div().absolute().left_0().top(s(room.top)).bottom(s(room.bottom)).w(s(THUMB_SIDE_PX)).bg(bar_fill);
+        root = root.child(if items.is_some() { mock_column(strip, rail, lp, k) } else { strip });
     }
+    root = root.children(items.map(|items| mock_items(look, items, lp, k)));
     if look.screen_frame() && side {
         root = root.child(
             div()
@@ -637,7 +741,7 @@ pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f3
     }
     // Clear of a rail on either side.
     let clear = |rail: bool| if rail { THUMB_SIDE_PX + THUMB_INSET_PX } else { THUMB_INSET_PX };
-    let (left0, right0) = (clear(side && !right), clear(side && right));
+    let (left0, right0) = (clear(side && !right || rail(look).is_some()), clear(side && right));
     // And of a bar along the bottom.
     let bottom0 = THUMB_INSET_PX + keeps(look).bottom;
     // The desktop's widgets and cards change sides where the language reads
@@ -1451,14 +1555,14 @@ impl StudioView {
                     .into_any_element(),
             );
         }
-        options.extend(Self::looks_yours_options(cfg, !trying, p, cx));
+        options.extend(Self::looks_yours_options(!trying, p, cx));
         options.push(toggle);
         let head = section_head(
             t("Looks"),
             t(
                 "One click swaps the desktop's clocks, monitors and cards for its own and sets the bar, colors, fonts and roundness together; your bar items and other widgets stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.",
             ),
-            options,
+            Vec::new(),
             display,
             p,
         );
@@ -1468,6 +1572,8 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_14_PX))
             .child(head)
+            // Under the text: beside it, five of them leave it no room.
+            .child(div().row().flex_wrap().gap(px(SPACE_8_PX)).px(px(SPACE_4_PX)).children(options))
             .children(note)
             .child(body)
             .into_any_element()

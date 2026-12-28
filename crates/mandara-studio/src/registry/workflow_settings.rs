@@ -76,6 +76,9 @@ const TASKBAR_INDICATORS: &[(&str, &str)] = &[("line", tk("Line")), ("dot", tk("
 const TASKBAR_FOCUS: &[(&str, &str)] = &[("tint", tk("Tint")), ("raised", tk("Raised")), ("accent", tk("Accent")), ("none", tk("None"))];
 const TASKBAR_LABELS: &[(&str, &str)] = &[("none", tk("Icons only")), ("focused", tk("Focused app")), ("running", tk("Running apps"))];
 
+const TASKBAR_PREVIEWS: &[(&str, &str)] = &[("off", tk("Off")), ("click", tk("On right click")), ("hover", tk("On hover and right click"))];
+const PREVIEW_SCROLLS: &[(&str, &str)] = &[("vertical", tk("A list, up and down")), ("horizontal", tk("A row, sideways"))];
+
 /// Why a launcher, dock or taskbar setting doesn't apply under `cfg` right now.
 pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'static str> {
     let d = &cfg.dock;
@@ -90,12 +93,13 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         "/dock/tooltip_style" | "/dock/tooltip_delay_ms" if !d.tooltips => Some(tk("Turn on Show names on hover first")),
         "/dock/magnify" | "/dock/magnify_spread" if !d.magnification => Some(tk("Turn on Magnification first")),
         path if path.starts_with("/plugins/settings/taskbar/") => {
-            use mandara_config::taskbar::{TaskbarLabels, TaskbarMaterial, TaskbarSettings};
+            use mandara_config::taskbar::{TaskbarLabels, TaskbarMaterial, TaskbarPreviews, TaskbarSettings};
             let t = TaskbarSettings::from_plugins(&cfg.plugins);
             match path.rsplit('/').next().unwrap_or_default() {
                 "grain" | "grain_amount" if t.material == TaskbarMaterial::None => Some(tk("Needs a tray material")),
                 "grain_amount" if t.grain == mandara_config::grain::GrainStyle::None => Some(tk("Pick a grain style first")),
                 "label_width" if t.labels == TaskbarLabels::None => Some(tk("Turn on names first")),
+                "preview_count" | "preview_scroll" | "preview_width" if t.previews == TaskbarPreviews::Off => Some(tk("Turn on window previews first")),
                 _ => None,
             }
         }
@@ -335,6 +339,10 @@ pub fn entries() -> Vec<Setting> {
         bar("/plugins/settings/taskbar/urgent", tk("Show apps asking for attention"), tk("Their button and mark turn coral"), Toggle, Value::from(true)),
         bar("/plugins/settings/taskbar/icon_size", tk("Icon size"), tk("App icons, before the bar's own icon scale"), span(taskbar_ranges::ICON_SIZE, " px"), super::integral(Value::from(mandara_config::taskbar::defaults::ICON_PX))),
         bar("/plugins/settings/taskbar/spacing", tk("Spacing"), tk("Gap between the buttons"), span(taskbar_ranges::SPACING, " px"), super::integral(Value::from(mandara_config::taskbar::defaults::SPACING_PX))),
+        bar("/plugins/settings/taskbar/previews", tk("Window previews"), tk("Pictures of an app's windows, to switch to one or close it. They are made on this computer and dropped when the panel closes"), Choice(TASKBAR_PREVIEWS), Value::from("off")),
+        bar("/plugins/settings/taskbar/preview_count", tk("Previews side by side"), tk("An app with more windows than this scrolls"), span(taskbar_ranges::PREVIEW_COUNT, ""), super::integral(Value::from(mandara_config::taskbar::defaults::PREVIEW_COUNT))),
+        bar("/plugins/settings/taskbar/preview_scroll", tk("More windows"), tk("How an app's windows lay out when there are more"), Choice(PREVIEW_SCROLLS), Value::from("vertical")),
+        bar("/plugins/settings/taskbar/preview_width", tk("Preview size"), tk("How wide each picture is"), span(taskbar_ranges::PREVIEW_WIDTH, " px"), super::integral(Value::from(mandara_config::taskbar::defaults::PREVIEW_WIDTH_PX))),
     ]
 }
 
@@ -364,7 +372,7 @@ mod tests {
         assert_eq!(ids(&GrainTint::ALL), shown(super::super::GRAIN_TINTS));
         assert_eq!(ids(&mandara_config::workflow::ScreenshotEscape::ALL), shown(super::SCREENSHOT_ESCAPE));
         // The taskbar's choices parse into its settings.
-        for (key, choices) in [("material", super::TASKBAR_MATERIALS), ("indicator", super::TASKBAR_INDICATORS), ("focus_style", super::TASKBAR_FOCUS), ("labels", super::TASKBAR_LABELS), ("grain", super::super::GRAIN_STYLES)] {
+        for (key, choices) in [("material", super::TASKBAR_MATERIALS), ("indicator", super::TASKBAR_INDICATORS), ("focus_style", super::TASKBAR_FOCUS), ("labels", super::TASKBAR_LABELS), ("previews", super::TASKBAR_PREVIEWS), ("preview_scroll", super::PREVIEW_SCROLLS), ("grain", super::super::GRAIN_STYLES)] {
             for (id, _) in choices {
                 let mut plugins = mandara_config::PluginsConfig::default();
                 plugins.settings.insert("taskbar".into(), toml::from_str(&format!("{key} = \"{id}\"")).unwrap());

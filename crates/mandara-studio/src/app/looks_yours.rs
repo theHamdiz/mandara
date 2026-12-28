@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, ClickEvent, Context, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Task, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, ClickEvent, Context, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px};
 use mandara_config::looks::{self, LookOptions};
 use mandara_config::user_looks::{self as ul, Customized, UserLook};
 use mandara_config::ShellConfig;
@@ -56,6 +56,8 @@ pub(crate) struct Yours {
     pub(super) note: Option<(String, bool)>,
     armed: Option<(String, Instant)>,
     pub(super) renaming: Option<String>,
+    /// The name field just opened: the next frame gives it the keyboard.
+    type_name: bool,
     /// This session's child of each built-in Look you applied (applied id →
     /// child id), and the names they were given (an untouched name may go again
     /// when the child turns back into its parent).
@@ -159,8 +161,17 @@ fn reload(cx: &mut App) {
 
 /// `name`, or with a number when one of your Looks has it.
 pub(super) fn free_name(name: &str, cx: &mut App) -> String {
-    let names: Vec<String> = looks(cx).map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
-    ul::free_name(name, &names)
+    ul::free_name(name, &names(cx))
+}
+
+/// What your Looks are called.
+pub(super) fn names(cx: &mut App) -> Vec<String> {
+    looks(cx).map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default()
+}
+
+/// What your Look `id` is called now; `None` when it is gone.
+pub(super) fn name_of(id: &str, cx: &mut App) -> Option<String> {
+    looks(cx)?.iter().find(|l| l.id == id).map(|l| l.name.clone())
 }
 
 /// Says `text` over the Looks (an error, or how it went).
@@ -414,17 +425,24 @@ fn armed(key: &str, cx: &mut App) -> bool {
 
 impl StudioView {
     /// Saves what you changed on the active Look as a new Look of yours.
-    /// `name`: what to call it (`None`: after the one it comes from).
+    /// `name`: what to call it. Without one it gets two words, and its card
+    /// opens the name field to change them.
     pub(super) fn looks_save_new(name: Option<String>, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        let suggested = name.is_none();
         form::job(
             cx,
-            move || mandara_ui::plugins::core_commands::save_current_look(&cfg, name.as_deref()).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
-            move |_, result, cx| match result {
+            move || mandara_ui::plugins::core_commands::save_current_look(&cfg, name.as_deref(), &palette).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
+            move |this, result, cx| match result {
                 Ok((look, print)) => {
                     let id = look.id.clone();
+                    this.look_maker.kept_as(&id);
                     let s = st(cx);
                     s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
+                    if suggested {
+                        Self::looks_start_rename(&look, cx);
+                    }
                     remember(look, cx);
                     update_config(cx, move |c| mandara_ui::plugins::core_commands::wear_look(c, id, print));
                 }
@@ -441,8 +459,9 @@ impl StudioView {
                 look.id = ul::unique_id(&look.name, &ul::taken_ids());
                 ul::save(&look).map(|_| look).map_err(|e| format!("{e:#}"))
             },
-            |_, result, cx| match result {
+            |this, result, cx| match result {
                 Ok(look) => {
+                    this.look_maker.kept_as(&look.id);
                     st(cx).note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
                 }
@@ -508,15 +527,38 @@ impl StudioView {
         });
     }
 
+    /// Opens the name field on `look`'s card.
+    fn looks_start_rename(look: &UserLook, cx: &mut Context<Self>) {
+        st(cx).renaming = Some(look.id.clone());
+        st(cx).type_name = true;
+        // The field exists before it is filled.
+        form::input(RENAME_FIELD, tk("Name"), false, cx);
+        form::fill(RENAME_FIELD, &look.name, cx);
+        cx.notify();
+    }
+
+    /// Gives a name field that just opened the keyboard, its text selected.
+    pub(super) fn looks_type_name(window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut st(cx).type_name) {
+            form::type_over(RENAME_FIELD, window, cx);
+        }
+    }
+
     fn looks_rename(id: String, cx: &mut Context<Self>) {
         let name = form::value(RENAME_FIELD, cx);
-        if name.is_empty() {
-            return;
+        if !name.is_empty() {
+            Self::looks_rename_to(id, name, cx);
         }
+    }
+
+    /// Calls your Look `id` `name`.
+    pub(super) fn looks_rename_to(id: String, name: String, cx: &mut Context<Self>) {
         form::job(cx, move || ul::rename_in(&ul::looks_dir(), &id, &name).map_err(|e| format!("{e:#}")), |_, result, cx| {
             match result {
                 Ok(look) => {
-                    st(cx).renaming = None;
+                    let s = st(cx);
+                    s.renaming = None;
+                    s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
                 }
                 Err(e) => st(cx).note = Some((e, true)),
@@ -524,11 +566,11 @@ impl StudioView {
         });
     }
 
-    /// The Looks heading's buttons of your own: Save as new Look (`save`, and
-    /// while a Look is applied) and Import.
-    pub(super) fn looks_yours_options(cfg: &ShellConfig, save: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The Looks heading's buttons of your own: Save as new Look (`save`) and
+    /// Import.
+    pub(super) fn looks_yours_options(save: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::with_capacity(2);
-        if save && !cfg.looks.active.is_empty() {
+        if save {
             out.push(chip("looks-save-new", t("Save as new Look"), false, p).child(icon("plus", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_save_new(None, cx))).into_any_element());
         }
         out.push(chip("looks-import", t("Import a Look…"), false, p).child(icon("arrow-up", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_import(cx))).into_any_element());
@@ -563,12 +605,9 @@ impl StudioView {
             let rid = id.to_string();
             row = row.child(button(format!("look-rename-{id}"), "pencil", t("Rename"), false).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                let name = st(cx).looks.as_deref().and_then(|l| l.iter().find(|x| x.id == rid).map(|x| x.name.clone())).unwrap_or_default();
-                st(cx).renaming = Some(rid.clone());
-                // The field exists before it is filled.
-                form::input(RENAME_FIELD, tk("Name"), false, cx);
-                form::fill(RENAME_FIELD, &name, cx);
-                cx.notify();
+                if let Some(look) = st(cx).looks.as_deref().and_then(|l| l.iter().find(|x| x.id == rid)).cloned() {
+                    Self::looks_start_rename(&look, cx);
+                }
             })));
             let did = id.to_string();
             row = row.child(button(format!("look-duplicate-{id}"), "copy", t("Duplicate"), false).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -607,7 +646,7 @@ impl StudioView {
             return None;
         }
         let field = form::input(RENAME_FIELD, tk("Name"), false, cx);
-        let (save_id, _) = (id.to_string(), ());
+        let (save_id, enter_id) = (id.to_string(), id.to_string());
         Some(
             div()
                 .id(SharedString::from(format!("look-rename-row-{id}")))
@@ -615,6 +654,18 @@ impl StudioView {
                 .flex_col()
                 .gap(px(SPACE_6_PX))
                 .on_click(|_, _, cx| cx.stop_propagation())
+                .capture_key_down(cx.listener(move |_, e: &gpui::KeyDownEvent, window, cx| {
+                    match e.keystroke.key.as_str() {
+                        "enter" => Self::looks_rename(enter_id.clone(), cx),
+                        "escape" => {
+                            st(cx).renaming = None;
+                            window.blur(cx);
+                            cx.notify();
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
                 .child(div().w_full().child(field))
                 .child(div().row().justify_end().gap(px(SPACE_6_PX)).child(chip(SharedString::from(format!("look-rename-save-{id}")), t("Save"), true, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();

@@ -167,7 +167,33 @@ fn a_made_look_passes_every_check_and_shows_what_was_made() {
             want.iter_mut().for_each(looks::mirror);
         }
         assert_eq!(kinds(&placed), kinds(&want), "{made:?}");
+        // The items made for it are on the bar, their plugins on.
+        assert_eq!([&c.bar().left, &c.bar().center, &c.bar().right].map(|z| z.iter().map(String::as_str).collect::<Vec<_>>()), made.items, "{made:?}");
+        for id in made.items.iter().flatten().filter(|id| looks::OPT_IN_ITEMS.contains(id)) {
+            assert!(c.plugins.enabled.iter().any(|e| e == id) && !c.plugins.disabled.iter().any(|d| d == id), "{id}: {made:?}");
+        }
     }
+}
+
+/// Other items leave the rest of the Look alone, and the ones you placed on
+/// the bar yourself stay with whatever a made Look brings.
+#[test]
+fn the_bars_items_change_alone_and_yours_stay() {
+    let mut mine = ShellConfig::default();
+    mine.bar_mut().right.insert(0, "my-own-plugin".into());
+    let mut changed = 0;
+    for seed in seeds(60) {
+        let made = make(seed, &Wishes::default());
+        let other = make(seed, &Wishes { own: Own { items: 7, ..Own::default() }, ..Wishes::default() });
+        assert_eq!((&made.def, made.bar, &made.name), (&other.def, other.bar, &other.name));
+        changed += usize::from(made.items != other.items);
+        let mut look = made.look("Mine", false, "2026-12-28");
+        look.id = "mine".into();
+        let c = look.apply(&mine, LookOptions::default()).unwrap();
+        let zones = [&c.bar().left, &c.bar().center, &c.bar().right];
+        assert_eq!(zones.iter().flat_map(|z| z.iter()).filter(|id| *id == "my-own-plugin").count(), 1, "{made:?}");
+    }
+    assert!(changed > 50, "only {changed} of 60");
 }
 
 #[test]
@@ -247,9 +273,37 @@ fn a_look_of_yours_gives_your_motion_and_dock_back() {
 fn a_look_is_named_after_the_color_it_shows() {
     let green = Wishes { own: Own { hue: Some(145.0), chroma: Some(0.16), variant: Some(SchemeVariant::Expressive), ..Own::default() }, ..Wishes::default() };
     let gray = Wishes { own: Own { hue: Some(250.0), variant: Some(SchemeVariant::Monochrome), ..Own::default() }, ..Wishes::default() };
-    for seed in seeds(20) {
-        let first = |w: &Wishes| make(seed, w).name.split(' ').next().unwrap().to_string();
-        assert!(!["Fern", "Mint", "Emerald"].contains(&first(&green).as_str()), "Expressive turns green away");
-        assert!(["Slate", "Charcoal", "Basalt", "Chalk", "Pearl", "Limestone"].contains(&first(&gray).as_str()));
+    // About three names in five start with the color.
+    let named = |w: &Wishes, words: &[&str]| seeds(60).filter(|&seed| words.contains(&make(seed, w).name.split(' ').next().unwrap())).count();
+    assert_eq!(named(&green, &["Fern", "Mint", "Emerald", "Basil", "Clover"]), 0, "Expressive turns green away");
+    assert!(named(&gray, &["Slate", "Charcoal", "Basalt", "Graphite", "Pewter", "Chalk", "Pearl", "Limestone", "Ivory", "Silver"]) > 20);
+}
+
+#[test]
+fn names_are_two_different_words_and_rarely_the_same() {
+    let accent = |hue: f32| Color::oklch(0.7, 0.14, hue);
+    let mut seen = std::collections::HashSet::new();
+    for roll in 1..=600 {
+        let name = two_words(roll, accent(roll as f32 % 360.0), roll % 2 == 0);
+        let words: Vec<&str> = name.split(' ').collect();
+        assert!(words.len() == 2 && words[0] != words[1], "{name}");
+        assert!(name.chars().count() <= ul::MAX_NAME_CHARS);
+        seen.insert(name);
+    }
+    assert!(seen.len() > 540, "{} of 600", seen.len());
+    // Every word once: a color or a tone is never also a thing.
+    let all: Vec<&str> = THINGS.iter().chain(&DARK_TONES).chain(&LIGHT_TONES).copied().chain((0..36).flat_map(|h| color_words(accent(h as f32 * 10.0), true)).copied().collect::<std::collections::BTreeSet<_>>()).collect();
+    assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+}
+
+#[test]
+fn a_taken_name_gives_way_to_another() {
+    let made = make(5, &Wishes::default());
+    let mut taken = vec![made.name.to_uppercase()];
+    for _ in 0..20 {
+        let name = made.another_name(5, &taken);
+        assert!(!taken.iter().any(|t| t.eq_ignore_ascii_case(&name)), "{name}");
+        assert_eq!(name.split(' ').count(), 2);
+        taken.push(name);
     }
 }

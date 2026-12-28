@@ -18,6 +18,10 @@
 //! name a file, so nothing you change meanwhile is kept as a Look until you
 //! save it yourself.
 
+mod items;
+
+pub use items::{Fill, Zones};
+
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use toml::Value;
@@ -29,7 +33,7 @@ use crate::looks::{self, LookBar, LookDef, LookOptions, LookVisualizer};
 use crate::motion::Preset as Motion;
 use crate::user_looks::{self, UserLook};
 use crate::{BarLayout, BarPosition, ShellConfig};
-use mandara_theme::SchemeVariant;
+use mandara_theme::{Color, SchemeVariant};
 
 /// `looks.active` while a made Look is tried on. Not a valid Look id
 /// ([`user_looks::valid_id`]): no file can have it.
@@ -133,6 +137,11 @@ pub struct Own {
     pub bar: Option<Bar>,
     /// The edge of a plain bar (a bar style brings its own).
     pub position: Option<BarPosition>,
+    /// How full the bar gets.
+    pub fill: Option<Fill>,
+    /// Another draw of the bar's items with every new number; what else the
+    /// Look has stays.
+    pub items: u64,
     pub radius: Option<f32>,
     pub components: Option<ComponentPreset>,
     pub motion: Option<Motion>,
@@ -649,34 +658,85 @@ fn draw_fonts(seed: u64, w: &Wishes) -> (&'static str, &'static str) {
 
 // ── The name ────────────────────────────────────────────────────────────
 
-const PLACES: [&str; 24] = [
-    "Quay", "Harbor", "Lantern", "Tide", "Pier", "Garden", "Shore", "Lagoon", "Balcony", "Promenade", "Courtyard", "Bay",
-    "Breeze", "Terrace", "Arcade", "Dune", "Sail", "Cove", "Mosaic", "Orchard", "Harvest", "Tower", "Bazaar", "Horizon",
+/// The second word: something you can picture.
+const THINGS: [&str; 96] = [
+    // By the water.
+    "Harbor", "Lagoon", "Lighthouse", "Regatta", "Promenade", "Driftwood", "Seashell", "Current", "Tide", "Cove", "Reef", "Delta",
+    "Ferry", "Anchor", "Sail", "Shoreline",
+    // In the sky.
+    "Horizon", "Aurora", "Comet", "Eclipse", "Meridian", "Equinox", "Solstice", "Daybreak", "Twilight", "Monsoon", "Drizzle",
+    "Cloudburst", "Breeze", "Constellation", "Afterglow", "Moonrise",
+    // Outdoors.
+    "Orchard", "Meadow", "Canyon", "Summit", "Glacier", "Oasis", "Dune", "Grove", "Jasmine", "Lotus", "Cypress", "Bamboo",
+    "Heron", "Kingfisher", "Swallow", "Gazelle",
+    // In town.
+    "Balcony", "Courtyard", "Terrace", "Veranda", "Rooftop", "Skylight", "Arcade", "Bazaar", "Teahouse", "Bookshop", "Carousel",
+    "Tramline", "Lantern", "Archway", "Fountain", "Boulevard",
+    // Made by hand.
+    "Mosaic", "Porcelain", "Filigree", "Marquetry", "Tapestry", "Papyrus", "Almanac", "Atlas", "Compass", "Gramophone", "Kite",
+    "Loom", "Kiln", "Origami", "Hourglass", "Postcard",
+    // Heard and felt.
+    "Nocturne", "Serenade", "Cadence", "Prelude", "Sonata", "Ballad", "Echo", "Whisper", "Reverie", "Daydream", "Mirage", "Ember",
+    "Hearth", "Voyage", "Caravan", "Encore",
 ];
+/// First words for a dark Look and for a light one that isn't named after
+/// its color.
+const DARK_TONES: [&str; 16] = [
+    "Midnight", "Velvet", "Starlit", "Moonlit", "Hushed", "Smoky", "Inky", "Nightfall", "Shadowed", "Late", "Deep", "Lamplit", "Slumbering",
+    "Hidden", "Silent", "Wandering",
+];
+const LIGHT_TONES: [&str; 16] = [
+    "Sunlit", "Morning", "Airy", "Silken", "Linen", "Paper", "Breezy", "Early", "Gentle", "Quiet", "Drifting", "Dewy", "Sunday", "Clear",
+    "Floating", "Feathered",
+];
+/// How often the first word is the color.
+const COLOR_WORD_CHANCE: f32 = 0.6;
 
-/// What to call a Look, by its accent's hue: a scheme may turn it away from
-/// the colour it starts from.
-fn color_word(seed: u64, accent: mandara_theme::Color, dark: bool) -> &'static str {
-    let words: &[&str] = if accent.chroma() < GRAY_CHROMA {
-        if dark { &["Slate", "Charcoal", "Basalt"] } else { &["Chalk", "Pearl", "Limestone"] }
-    } else {
-        match accent.hue().rem_euclid(HUE_MAX) {
-            h if h < 12.0 => &["Rose", "Hibiscus"],
-            h if h < 40.0 => &["Coral", "Brick", "Pomegranate"],
-            h if h < 64.0 => &["Copper", "Apricot", "Terracotta"],
-            h if h < 100.0 => &["Amber", "Honey", "Saffron"],
-            h if h < 128.0 => &["Olive", "Citron"],
-            h if h < 160.0 => &["Fern", "Mint", "Emerald"],
-            h if h < 195.0 => &["Jade", "Turquoise"],
-            h if h < 230.0 => &["Teal", "Lapis", "Azure"],
-            h if h < 270.0 => &["Cobalt", "Indigo"],
-            h if h < 310.0 => &["Violet", "Iris", "Lavender"],
-            h if h < 340.0 => &["Orchid", "Mulberry", "Plum"],
-            _ => &["Fuchsia", "Rose", "Peony"],
-        }
-    };
-    Dice::new(seed, "word").pick(words)
+/// What a color is called, by its hue.
+fn color_words(accent: Color, dark: bool) -> &'static [&'static str] {
+    if accent.chroma() < GRAY_CHROMA {
+        return if dark { &["Slate", "Charcoal", "Basalt", "Graphite", "Pewter"] } else { &["Chalk", "Pearl", "Limestone", "Ivory", "Silver"] };
+    }
+    match accent.hue().rem_euclid(HUE_MAX) {
+        h if h < 12.0 => &["Rose", "Hibiscus", "Raspberry", "Blush"],
+        h if h < 40.0 => &["Coral", "Brick", "Pomegranate", "Poppy", "Scarlet"],
+        h if h < 64.0 => &["Copper", "Apricot", "Terracotta", "Cinnamon", "Tangerine"],
+        h if h < 100.0 => &["Amber", "Honey", "Saffron", "Marigold", "Golden"],
+        h if h < 128.0 => &["Olive", "Citron", "Pistachio", "Moss"],
+        h if h < 160.0 => &["Fern", "Mint", "Emerald", "Basil", "Clover"],
+        h if h < 195.0 => &["Jade", "Turquoise", "Seafoam", "Malachite"],
+        h if h < 230.0 => &["Teal", "Lapis", "Azure", "Cerulean"],
+        h if h < 270.0 => &["Cobalt", "Indigo", "Sapphire", "Denim"],
+        h if h < 310.0 => &["Violet", "Iris", "Lavender", "Amethyst", "Lilac"],
+        h if h < 340.0 => &["Orchid", "Mulberry", "Plum", "Heather"],
+        _ => &["Fuchsia", "Peony", "Magenta", "Bougainvillea"],
+    }
 }
+
+/// Two words for a Look whose accent is `accent`; another `roll`, another
+/// name.
+pub fn two_words(roll: u64, accent: Color, dark: bool) -> String {
+    let mut dice = Dice::new(roll, "name");
+    let first = if dice.chance(COLOR_WORD_CHANCE) {
+        dice.pick(color_words(accent, dark))
+    } else {
+        dice.pick(if dark { &DARK_TONES } else { &LIGHT_TONES })
+    };
+    format!("{first} {}", dice.pick(&THINGS))
+}
+
+/// [`two_words`] that none of `taken` nor a built-in Look is called,
+/// starting from `roll`.
+pub fn free_two_words(roll: u64, accent: Color, dark: bool, taken: &[String]) -> String {
+    let used = |name: &str| taken.iter().any(|t| t.trim().eq_ignore_ascii_case(name)) || looks::LOOKS.iter().any(|l| l.name.eq_ignore_ascii_case(name));
+    (0..NAME_TRIES)
+        .map(|n| two_words(if n == 0 { roll } else { variation(roll, n) }, accent, dark))
+        .find(|name| !used(name))
+        .unwrap_or_else(|| user_looks::free_name(&two_words(roll, accent, dark), taken))
+}
+
+/// How many names are tried before one gets a number.
+const NAME_TRIES: u64 = 64;
 
 // ── The Look ────────────────────────────────────────────────────────────
 
@@ -689,6 +749,9 @@ pub struct Made {
     pub parent: &'static LookDef,
     /// The bar it got ([`Own::bar`] shows it as chosen).
     pub bar: Bar,
+    /// The items on it. (`def.zones` is the parent's: a built-in Look's are
+    /// fixed.)
+    pub items: Zones,
     /// A suggested name.
     pub name: String,
 }
@@ -751,12 +814,22 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
         motion: Some(draw_motion(seed, wishes)),
         ..*parent
     };
-    let place = Dice::new(seed, "place").pick(&PLACES);
-    let accent = mandara_theme::material::palette_from_seed(def.seed_color(), variant, dark).primary;
-    Made { name: format!("{} {place}", color_word(seed, accent, dark)), def, parent, bar: placed.bar }
+    let accent = accent_of(&def);
+    Made { name: two_words(seed, accent, dark), def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill) }
+}
+
+/// The color a Look shows: a scheme may turn it away from the one it starts
+/// from.
+fn accent_of(def: &LookDef) -> Color {
+    mandara_theme::material::palette_from_seed(def.seed_color(), def.variant, def.dark).primary
 }
 
 impl Made {
+    /// Another name for it that nothing in `taken` has.
+    pub fn another_name(&self, roll: u64, taken: &[String]) -> String {
+        free_two_words(roll, accent_of(&self.def), self.def.dark, taken)
+    }
+
     /// This Look as one of yours called `name` (its id is [`TRIAL_ID`] until
     /// it is saved). `keep_components`: you keep your own component designs
     /// whatever Look is on, so it brings none.
@@ -766,7 +839,8 @@ impl Made {
         let mut plain = ShellConfig::default();
         plain.general.locale = crate::schema::Locale::English;
         plain.looks.keep_components = keep_components;
-        let applied = self.def.apply(&plain, LookOptions::default());
+        let mut applied = self.def.apply(&plain, LookOptions::default());
+        crate::bar_items::replace_bar(&mut applied, &self.items);
         let mut delta = user_looks::delta_over(self.parent, &applied);
         // A parent that leaves the motion as you have it doesn't make the
         // difference to the default a whole spring: hold all of it.

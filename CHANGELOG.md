@@ -16,8 +16,24 @@ saved in place, and see Mandara Login where it belongs on NixOS.
   clock, motion and more yourself, and leave the rest to surprise you. Try one
   on, put your desktop back with one click, and press *Save* only for the ones
   you want to keep. Nothing is saved before that.
+- **Every new Look brings its own bar.** The launcher, workspaces, clock, sound,
+  notifications and power button are always on it; everything else turns up by
+  chance, the most useful items most often. Studio's Style tab sets how many
+  there are or draws them again, and items you placed yourself stay.
+- **Save your desktop as a Look at any time,** with or without a Look on. It gets
+  a two-word name that suits its colors, ready to type over, and you can rename
+  a saved Look whenever you like.
 - **Looks have a tab of their own** in Studio → Themes, right after Colors &
   style.
+- **Window previews in the taskbar.** Rest the pointer on an app, or
+  right-click it, to see its windows: click one to switch to it, or close it
+  right there. Apps with many windows get a list that scrolls. Pin the panel
+  or pop it out to keep it. Turn it on in Studio → Plugins → Taskbar →
+  Window previews. Thanks to @pirate-boop for the idea.
+- **Plugins can build a taskbar of their own:** app icons, hover and right
+  clicks on any part of a bar item, a panel that opens right at that part,
+  and, with your permission, live window pictures they show but never get.
+  PLUGINS.md has the details.
 
 ### Improved
 
@@ -34,6 +50,9 @@ saved in place, and see Mandara Login where it belongs on NixOS.
   the group away, or hide single ones with the eye button and bring them back
   with *Show hidden*. Hidden themes leave the launcher and the main menu at
   once.
+
+- **The plugin store asks GitHub once.** Every community plugin now arrives
+  in a single request, kept for six hours, and searching it is instant.
 
 ### Fixed
 

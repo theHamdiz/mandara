@@ -203,6 +203,7 @@ A faceted, lit triangle mesh
 A faint wash, the raised tone of cards, or a tint of the accent
 A fan shows this many of the newest files; its top row opens the folder in your file manager
 A few extra rak'ahs each day quietly build you a home.
+A few items
 A few things
 A filesystem this full turns amber
 A filesystem this full turns coral
@@ -251,6 +252,7 @@ A light drizzle. A hood will do.
 A line under the greeting (optional)
 A list needs a name
 A list's name (empty: every list)
+A list, up and down
 A little cat, soap bubbles, a photo frame and stickers on the desktop
 A little closer to home
 A little player with an LCD and buttons
@@ -325,6 +327,7 @@ A rounded surface around its children
 A rounded track with the fill over it
 A rounded-rectangle track and knob, crisp square check boxes
 A row of dots that light up one after another
+A row, sideways
 A saved game can't be opened
 A saved profile
 A saying that changes every day, or your own
@@ -702,6 +705,7 @@ An app needs administrator rights
 An app starts or stops using the microphone, camera or screen
 An app wants access to the keyring “Login”, but it is locked (preview: nothing is unlocked)
 An app wants to create a new keyring called “Mandara”. Choose the password you want to use for it (preview: nothing is created)
+An app with more windows than this scrolls
 An argument is too long
 An existing Btrfs subvolume. A snapshot does not include nested subvolumes.
 An existing folder on the same mounted Btrfs filesystem. New snapshots are read-only.
@@ -756,6 +760,7 @@ Announce new drives
 Anonymous: public repositories, 60 requests an hour
 Another application already uses this shortcut. Choose a different key.
 Another compositor shortcut already uses this key. Edit that shortcut or choose a different key.
+Another name
 Another notification daemon (e.g. mako) is running. Mandara takes over app notifications as soon as it exits.
 Another photo
 Another program is using the package manager. Wait for it to finish (or close it), then try again.
@@ -1065,6 +1070,7 @@ Bar date format
 Bar essentials
 Bar grain
 Bar icons relative to their designed size
+Bar items
 Bar items light up softly under the pointer
 Bar label
 Bar position
@@ -3688,6 +3694,7 @@ How a new wallpaper replaces the old one
 How a new wallpaper replaces the old one (also on the Wallpaper page)
 How a plugin goes from source code to the bar, and what it may do there.
 How a slideshow change replaces the wallpaper
+How an app's windows lay out when there are more
 How an icon calls you when its app has an urgent window or a critical notification
 How app icons are drawn
 How apps, files and commands are found
@@ -3785,6 +3792,7 @@ How to publish a plugin
 How visible the grain is; it always stays subtle
 How well said the aged farmer to his son, O light of my eyes, thou wilt not reap save that which thou hast sown.
 How wide each item is across the side bar
+How wide each picture is
 How wide each side bar is
 How windows open, close, move and switch workspaces; written only to Mandara's drop-in, never to your own config
 How {compositor} reads Mandara's settings
@@ -4927,6 +4935,7 @@ MangoWM, Niri, Umbriel, Sway, River, scroll
 Manifest: id, name, zone, permissions, settings
 Manual
 Manual downloads:
+Many items
 Marcus Aurelius
 Margin
 Marie Curie
@@ -5151,6 +5160,7 @@ More than one managed shortcut file is included. Run Config doctor before editin
 More wait their turn; all of them are in the history
 More wallpapers
 More widgets
+More windows
 More windows wrap onto further rows
 Morning
 Morning greeting
@@ -5596,6 +5606,7 @@ No notes yet. Press + to jot something down.
 No one is useless in this world who lightens the burden of it for any one else.
 No online photo right now, so here is the built-in picture
 No online photo right now, so your puzzle stays
+No open windows
 No other device to switch to
 No other devices yet
 No output devices
@@ -5966,12 +5977,13 @@ On battery
 On battery — the battery timeouts apply
 On for {time}
 On for {time} · started by screen sharing
+On hover and right click
 On mains power
 On mains power · {profile}
 On mains power — the mains timeouts apply
+On right click
 On the Shortness of Life
 On the Statue of Liberty
-On the desktop
 On the desktop (later ones on top)
 On this system
 On this tab
@@ -6189,6 +6201,7 @@ Order of results without a search
 Organic warp
 Other
 Other Wi-Fi networks listed in the panel
+Other items
 Other settings
 Other workspaces dim
 Other xkb options
@@ -6429,6 +6442,8 @@ Picture: {alt}
 Pictures
 Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Pictures from a folder, a new one every so often
+Pictures of an app's windows show here
+Pictures of an app's windows, to switch to one or close it. They are made on this computer and dropped when the panel closes
 Pictures, text and data kept by closed shelves are removed oldest first beyond this; what open shelves hold is never removed without asking
 Pieces
 Pill
@@ -6650,6 +6665,7 @@ Preview with sample movement, not your music
 Preview — any password unlocks · Esc closes
 Previewing {preset}: {feel}
 Previews per row
+Previews side by side
 Previews use sample data.
 Previous
 Previous day
@@ -7447,7 +7463,7 @@ Save the curve you hear as a new preset of yours
 Save the key in the keyring below. AnythingLLM always requires one.
 Save the screen recording
 Save to disk
-Save what you changed on the active look as a new look of your own
+Save your desktop as a new look of your own
 Save your subscriptions as an OPML file
 Saved
 Saved VPNs and which are connected
@@ -7921,6 +7937,7 @@ Show or regenerate the depth mask of the current wallpaper (the depth plugin's `
 Show or switch what a plugin's bar item shows: its icon or a live chip
 Show over fullscreen apps
 Show over fullscreen windows
+Show pictures of your open windows (it never gets the pictures itself)
 Show previews
 Show running apps
 Show seconds
@@ -8130,6 +8147,7 @@ Solved!
 Some clouds, some sun. Easy weather.
 Some compositor shortcuts cannot be resolved safely. Edit them in their source configuration first.
 Some folders
+Some items
 Some of your settings were reset
 Something went wrong while installing. The details say what.
 Something went wrong with this font
@@ -9751,6 +9769,7 @@ Turn on the depth effect first
 Turn on the launcher first
 Turn on this side bar first
 Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running
+Turn on window previews first
 Turn on {name}
 Turn on {plugin}
 Turn on “Control external monitors” below.
@@ -10463,6 +10482,7 @@ Window icons
 Window inset
 Window look
 Window opacity
+Window previews
 Window rules
 Window rules, layouts and looks for your compositor, written to Mandara's own drop-in, and a doctor for its config
 Window rules, layouts and your compositor's settings
@@ -10992,7 +11012,7 @@ its answer has no id, version and protocol: {got}
 its answer is too long
 its answer isn't JSON ({error})
 its command, then any words for it
-its name (default: the parent's name · Custom)
+its name (default: two words that suit its colors)
 job id from apps jobs
 journalctl failed
 just now

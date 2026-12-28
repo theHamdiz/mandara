@@ -1216,6 +1216,15 @@ tray's [grain](#surface-grain)), `indicator` (`line`, `dot`, `dots`,
 `group_windows` (on: one button per app; off: one per window, named after
 its title), `window_count`, `urgent` (apps asking for attention turn coral,
 on by default), `icon_size` (14–24 px) and `spacing` (0–12 px).
+`previews` shows pictures of an app's windows in the item's panel, to switch
+to one or close it: `off` (the default), `click` (on a right click) or
+`hover` (when the pointer rests on the app, and on a right click). Up to
+`preview_count` (1–8, 4 by default) stand side by side, each
+`preview_width` wide (160–320 px); an app with more windows gets a compact
+list, or with `preview_scroll = "horizontal"` a row that scrolls sideways.
+The panel pins and pops out like any other, and the pictures are dropped as
+soon as it closes. On a compositor that can't capture windows, each window
+shows its app's icon and title instead.
 A style sets the layout, edge and height, the item and icon shapes and
 colours, insets and spacing, the screen frame, the notch's width
 (*Pharos Beam*), a floating frame with outlined items and wider side gaps
@@ -1546,13 +1555,6 @@ are exactly the same, and follows the new names in the config and in saved
 profiles. The files as they were stay in
 `~/.config/mandara/looks/before-cleanup/`.
 
-Studio → Themes → Looks also **makes new Looks** for you, as many as you like:
-answer a few questions (the mood, the colors, light or dark, where the bar is,
-what the desktop shows) or set the style yourself, and *New look* draws the
-rest. *Try it on* puts one on your desktop without saving it (`looks.trial` in
-`config.toml`; no file in `looks/`), *Put back* returns to what you had, and
-only *Save* makes it a look of your own.
-
 ```toml
 # ~/.config/mandara/looks/corniche-dusk-custom.toml
 format = 1
@@ -1572,6 +1574,13 @@ ui_font = "Rubik"
 
 # [[widgets]] …            # only when the desktop's widgets differ from the parent's
 ```
+
+Studio → Themes → Looks also **makes new Looks** for you, as many as you like:
+answer a few questions (the mood, the colors, light or dark, where the bar is,
+what the desktop shows) or set the style yourself, and *New look* draws the
+rest. *Try it on* puts one on your desktop without saving it (`looks.trial` in
+`config.toml`; no file in `looks/`), *Put back* returns to what you had, and
+only *Save* makes it a look of your own.
 
 **Export and import** (`mandara msg look export <id> [file]`, by default
 `~/Downloads/<id>.mandara-look.toml`; `look import <file>`; Studio's
