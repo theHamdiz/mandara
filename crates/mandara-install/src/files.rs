@@ -37,8 +37,18 @@ pub const KWIN_AUTOSTART_FILE: &str = "org.mandara.shell.desktop";
 pub const KWIN_AUTOSTART_MARKER: &str = "X-Mandara-KWin=true";
 /// Mode of the installed binary.
 const MODE_EXECUTABLE: u32 = 0o755;
+/// How much of a program is written at once ([`write_program`]).
+const PROGRAM_PIECE: usize = 64 * 1024;
 /// The `Exec=` value the packaged desktop entry starts with.
 const EXEC_PREFIX: &str = "Exec=mandara";
+
+/// Writes a program that is about to run, in small pieces. The kernel keeps
+/// a file in memory in blocks as large as the writes that made it, and maps
+/// a whole block for each bit of code that runs: written at once, the shell
+/// started right after an update held nearly twice the code it ran.
+pub fn write_program(out: &mut impl std::io::Write, program: &[u8]) -> std::io::Result<()> {
+    program.chunks(PROGRAM_PIECE).try_for_each(|piece| out.write_all(piece))
+}
 
 /// Where an installation lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -814,6 +824,27 @@ pub fn refresh_installed_icon(icon: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_written_whole_in_small_pieces() {
+        #[derive(Default)]
+        struct Pieces(Vec<Vec<u8>>);
+        impl std::io::Write for Pieces {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.push(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let program: Vec<u8> = (0..PROGRAM_PIECE * 2 + 7).map(|n| (n % 251) as u8).collect();
+        let mut out = Pieces::default();
+        write_program(&mut out, &program).unwrap();
+        assert_eq!(out.0.iter().map(Vec::len).collect::<Vec<_>>(), [PROGRAM_PIECE, PROGRAM_PIECE, 7]);
+        assert_eq!(out.0.concat(), program);
+        write_program(&mut Pieces::default(), &[]).unwrap();
+    }
 
     #[test]
     fn paths_follow_prefix_and_xdg() {

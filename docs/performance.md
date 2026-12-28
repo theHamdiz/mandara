@@ -56,15 +56,27 @@ to 158 for a wallpaper change, 125 to 129 for the Qur'an, Hadith and Jannah
 panels, 345 for a 4K video wallpaper and 150 with Studio open. What Mandara
 allocates itself was the same as in the table.
 
+About 70 MiB of the settled figures above is code and read-only data, most of
+it needed only to start or to open one panel. Since 2026-12-28 Mandara lets go
+of it eight seconds after the start, a minute after that and then every ten
+minutes. It stays in the system's cache, which any program may use, and comes
+back without a read from disk when it is needed. Three starts each, old and new
+taking turns, at 1920 × 1200 with the demo configuration, 65 seconds in, MiB:
+
+| | Before | Now |
+|---|---|---|
+| Fair share | 94, 95, 94 | 54, 55, 55 |
+| Resident memory (RSS), shared parts counted whole | 126, 127, 126 | 67, 68, 68 |
+
+The first launcher, sidebar and media panel opened right afterwards at 4K were
+as quick as before, over six rounds each: 95 % of frames within 16.6 ms on the
+60 Hz display (16.8 before) and built within 0.24 ms (0.26 before).
+
 What still goes past 100 MiB, and why:
 
-- **The program itself.** About 70 MiB of an idle shell is code and
-  read-only data: Mandara's own, the graphics driver's and the fonts'. More
-  of it is read in as more of Mandara is used, up to 85 MiB after one panel
-  with a lot of Arabic text. In a session that went through everything on
-  this list in one go, the shell settled at 104 to 128 MiB, before and after
-  this work alike. The system can drop that part at any time and read it
-  again from the disk.
+- **Using a lot of Mandara at once.** Every panel brings in its own code, up
+  to 85 MiB with one that shows a lot of Arabic text. That part goes again
+  within ten minutes.
 - **A start.** The first full-screen picture is 32 MiB at 4K. It counts for
   Mandara until the compositor holds it too.
 - **Changing the wallpaper.** The new picture is on screen beside the old one
@@ -111,8 +123,9 @@ To repeat the idle and start figures, run `cargo xtask resource-check`
 
 These measurements include the removed process-wide page advice and
 executable-cache discard. They do not establish a ceiling for current builds;
-current RSS can differ. Both cleanup paths are now removed because mappings
-can change during a procfs scan and forced cache discard caused disk faults.
+current RSS can differ. Both were removed because mappings can change during a
+procfs scan and forced cache discard caused disk faults; what replaced them
+releases program code only, and leaves it in the system's cache.
 The tuned glibc allocator and post-eviction trim hook remain active.
 
 Measured on 2026-11-06 with source `4b60bd5e4541` (the code merged for

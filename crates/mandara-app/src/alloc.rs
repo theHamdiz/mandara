@@ -121,8 +121,11 @@ fn trim() {
     unsafe { libc::malloc_trim(0); }
 }
 
-/// Starts background upkeep (the tuned glibc variant's periodic trim).
+/// Starts background upkeep: the release of the start's program code, and
+/// the tuned glibc variant's periodic trim.
 pub fn start_upkeep() {
+    #[cfg(target_os = "linux")]
+    crate::residency::start();
     #[cfg(all(feature = "alloc-system-tuned", target_env = "gnu"))]
     mandara_services::runtime::spawn("malloc-trim", async {
         let mut seen = free_heap_bytes();

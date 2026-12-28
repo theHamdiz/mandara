@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara settles back to far less memory after it starts and after each update.
+
+### Fixed
+
+- **Memory settles again.** After an update, Mandara kept much of the program
+  code that only starting needs, and stayed well above what it really uses. It
+  now lets go of that code a few seconds after the start, and again from time
+  to time. Nothing is read from disk again, and panels open as fast as before.
+
 ## 0.68.0 — 2026-12-28
 
 Type Korean, Chinese, Japanese and more with your input method, install through

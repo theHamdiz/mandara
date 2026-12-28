@@ -590,10 +590,11 @@ What made the difference, each measured by switching it off alone:
 * **Vulkan-first wgpu instance** (`vendor/gpui_wgpu`, patch 7): the GL half
   of the instance initialized EGL and radeonsi on every start. −7 threads,
   −3.2 MiB anonymous, −13.8 MiB VRAM, no libgallium / libLLVM pages from GL.
-* **Historical file-page cleanup.** The measurements below included process-wide
-  page advice after startup. That cleanup has been removed: a procfs snapshot
-  cannot keep mappings alive while advice runs. The kernel now controls file
-  reclaim, and the existing glibc hook reclaims freed heap pages.
+* **Start-up code released once the shell has settled**
+  (`mandara-app/src/residency.rs`). The measurements below used an earlier,
+  process-wide form of it that went by a procfs snapshot, which cannot keep
+  mappings alive while advice runs. It covers less now, and safely: see
+  *Resident code* below.
 * **App icons decoded at the size they are drawn** (`icon_raster.rs`):
   `img(path)` rendered SVG app icons at twice their canvas (a 512 px canvas
   is a 4 MiB bitmap). Opening the dock's Applications grid (~100 apps)
@@ -672,11 +673,19 @@ of the `opt-level` list below, on a quiet machine: 321 ms and 1.73 % (before: 30
 1.98 %); the final binary was only re-timed under an unrelated 27-core
 build, so re-check those two on a quiet machine before quoting them.
 
-* **File mappings stay under kernel control.** The shell no longer scans and
-  advises arbitrary process mappings or discards the executable's file cache.
-  This avoids a mapping-lifetime race and forced disk faults during cleanup.
-  Earlier settled RSS figures include the removed cleanup and are historical,
-  not a ceiling for current builds. Measure current behavior before quoting it.
+* **The start's code goes, once and safely** (`mandara-app/src/residency.rs`).
+  Eight seconds after the start, a minute after it, and every ten minutes, the
+  shell and Studio unmap the read-only segments of their own program and of
+  the large libraries they run on (libLLVM). The dynamic loader hands the
+  segments out and holds its lock meanwhile, so none can be unmapped under the
+  call, and a segment with a page private to the process is left alone. Fonts
+  and other files are never touched, and nothing leaves the page cache: code
+  still in use maps back with a minor fault, without a read from disk.
+* **Updates write the program in 64 KiB pieces** (`files::write_program`).
+  The kernel caches a file in blocks as large as the writes that made it.
+  Written at once, one touch mapped 256 KiB instead of 64, and the shell
+  started after an update held nearly twice the code it ran, until the file
+  happened to be read from disk again.
 * **Cold functions grouped** (`mandara-app/build.rs`,
   `-z keep-text-section-prefix`): what LLVM marks cold (`#[cold]`, panic and
   error paths) goes to its own 2.2 MB `.text.unlikely` instead of sitting
@@ -721,8 +730,8 @@ Measured and not shipped, speed first:
 ### Start-up memory
 
 These are historical measurements, including the removed executable-cache
-discard and process-wide mapping advice. Neither the 8-second pass nor later
-mapping drops run in current builds; settled RSS can therefore differ. The
+discard and process-wide mapping advice. The passes that replaced them
+(*Resident code* above) leave fonts alone, so settled RSS can differ. The
 font and wallpaper changes remain active. In those older builds, the first
 45 seconds it held far more: the start-up code of the binary, the pages
 RADV's libLLVM touches when it loads, and the fonts it scanned stayed
@@ -746,7 +755,8 @@ MiB default, 19.8–20.3 MiB demo) and video memory (163.5 MiB default and
 opening and closing the sidebar, the launcher and a panel.
 
 * **Historical early cold-page drop.** The former 8-second, 45-second and
-  10-minute mapping drops contributed to these results and are now removed.
+  10-minute drops of every file mapping contributed to these results. Only
+  program code is released now.
 * **One face per fallback-chain family** (`vendor/gpui_wgpu` patch 11, and
   `lock::paint::TextPainter` asking a fallback family for its weight only
   when the text reaches it): an English desktop mapped and parsed every
@@ -772,7 +782,8 @@ media panel (demo config at 4K, three runs each), view build p50 0.096–0.123
 
 Guards: `crates/mandara-ui/tests/startup_budget.rs` (registering every
 built-in plugin keeps ≤ 4 MiB, allocates ≤ 16 MiB and starts no thread;
-today 0.2 / 9.2 MiB), `mandara-app/tests/page_advice.rs` (listed raw advice calls in app sources),
+today 0.2 / 9.2 MiB), `mandara-app/tests/page_advice.rs` (listed raw advice calls in app sources,
+allowed only in `residency.rs`, which may not go by a procfs snapshot),
 `vulkan_is_tried_alone_before_gl`,
 `cut_source_crops_to_the_subject` (released cut keeps geometry), the
 `icon_raster` decode-size tests, and `cargo xtask resource-check` before a
