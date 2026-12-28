@@ -3140,6 +3140,15 @@ impl Window {
         self.platform_window.set_exclusive_edge(edge);
     }
 
+    /// Mandara patch 36: how a layer-shell surface takes the keyboard from now on, applied at
+    /// once. A compositor may give an `OnDemand` surface the keyboard only after a click on it;
+    /// one that is `Exclusive` has it for as long as it stays so.
+    /// (Wayland layer-shell windows only)
+    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
+    pub fn set_keyboard_interactivity(&self, keyboard: crate::layer_shell::KeyboardInteractivity) {
+        self.platform_window.set_keyboard_interactivity(keyboard);
+    }
+
     /// Start an interactive window resize operation if this window is resizable.
     pub fn start_window_resize(&self, edge: ResizeEdge) {
         if self.is_resizable {

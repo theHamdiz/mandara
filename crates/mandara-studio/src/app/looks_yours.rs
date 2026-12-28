@@ -360,11 +360,22 @@ fn settle(cfg: &ShellConfig, own: Option<UserLook>, outcome: Customized, print: 
 
 // ── Actions ─────────────────────────────────────────────────────────────
 
+/// What became of the changes you made while a Look was on.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Kept {
+    /// There were none.
+    Nothing,
+    /// They are in this Look of yours.
+    As(String),
+    /// They couldn't be saved (the note says why): the desktop stays as it
+    /// is.
+    Failed,
+}
+
 /// Keeps what you changed while the active Look was on as a Look of your
 /// own now, not after the watcher's pause, before a switch or a restore
-/// replaces it. `false` when that failed (the note says why): the caller
-/// then leaves your desktop as it is.
-pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
+/// replaces it.
+pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> Kept {
     let active = cfg.looks.active.clone();
     // A check still waiting would compare against the switched config.
     st(cx).check += 1;
@@ -376,14 +387,15 @@ pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
                 s.session.insert(active, look.id.clone());
                 s.auto_names.insert(look.id.clone(), look.name.clone());
             }
+            let id = look.id.clone();
             remember(look, cx);
-            true
+            Kept::As(id)
         }
-        Ok(None) => true,
+        Ok(None) => Kept::Nothing,
         Err(err) => {
             tracing::warn!("looks: keeping your changes failed: {err:#}");
             st(cx).note = Some((format!("{err:#}"), true));
-            false
+            Kept::Failed
         }
     }
 }
@@ -391,7 +403,7 @@ pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
 /// Applies one of your Looks (your setup saved first, as for a built-in).
 pub(super) fn apply(look: &UserLook, cx: &mut App) {
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-    if !keep_changes(&cfg, cx) {
+    if keep_changes(&cfg, cx) == Kept::Failed {
         return;
     }
     if let Some(before) = looks::before_snapshot(&cfg, &chrono::Local::now().format("%Y-%m-%d %H:%M").to_string())
@@ -406,6 +418,13 @@ pub(super) fn apply(look: &UserLook, cx: &mut App) {
         Ok(next) => update_config(cx, move |c| *c = next),
         Err(err) => st(cx).note = Some((format!("{err:#}"), true)),
     }
+}
+
+/// Whether the desktop still wears what was saved while `then` was its
+/// `[looks]`: another Look may have been put on, or the one tried on taken
+/// off, before its file was written. `print`: of what was saved.
+fn still_on(now: &ShellConfig, then: &looks::LooksState, print: &str) -> bool {
+    now.looks.active == then.active && now.looks.trial == then.trial && (then.trial.is_none() || ul::owned_print(now) == print)
 }
 
 fn arm(key: &str, cx: &mut App) -> bool {
@@ -425,26 +444,33 @@ fn armed(key: &str, cx: &mut App) -> bool {
 
 impl StudioView {
     /// Saves what you changed on the active Look as a new Look of yours.
-    /// `name`: what to call it. Without one it gets two words, and its card
-    /// opens the name field to change them.
-    pub(super) fn looks_save_new(name: Option<String>, cx: &mut Context<Self>) {
+    /// `made`: the name to give it and the maker's number of this save.
+    /// Without them it gets two words, and its card opens the name field to
+    /// change them.
+    pub(super) fn looks_save_new(made: Option<(String, u64)>, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
         let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        let (name, save) = made.unzip();
         let suggested = name.is_none();
+        let saved_of = cfg.looks.clone();
         form::job(
             cx,
             move || mandara_ui::plugins::core_commands::save_current_look(&cfg, name.as_deref(), &palette).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
             move |this, result, cx| match result {
                 Ok((look, print)) => {
                     let id = look.id.clone();
-                    this.look_maker.kept_as(&id);
+                    if let Some(save) = save {
+                        this.look_maker.kept_as(save, &id);
+                    }
                     let s = st(cx);
                     s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     if suggested {
                         Self::looks_start_rename(&look, cx);
                     }
                     remember(look, cx);
-                    update_config(cx, move |c| mandara_ui::plugins::core_commands::wear_look(c, id, print));
+                    if still_on(mandara_ui::state::config(cx).read(cx).get(), &saved_of, &print) {
+                        update_config(cx, move |c| mandara_ui::plugins::core_commands::wear_look(c, id, print));
+                    }
                 }
                 Err(e) => st(cx).note = Some((e, true)),
             },
@@ -452,16 +478,17 @@ impl StudioView {
     }
 
     /// Saves `look`, which isn't on, among yours; it gets an id of its own.
-    pub(super) fn looks_save_made(mut look: UserLook, cx: &mut Context<Self>) {
+    /// `save`: the maker's number of this save.
+    pub(super) fn looks_save_made(mut look: UserLook, save: u64, cx: &mut Context<Self>) {
         form::job(
             cx,
             move || {
                 look.id = ul::unique_id(&look.name, &ul::taken_ids());
                 ul::save(&look).map(|_| look).map_err(|e| format!("{e:#}"))
             },
-            |this, result, cx| match result {
+            move |this, result, cx| match result {
                 Ok(look) => {
-                    this.look_maker.kept_as(&look.id);
+                    this.look_maker.kept_as(save, &look.id);
                     st(cx).note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
                 }

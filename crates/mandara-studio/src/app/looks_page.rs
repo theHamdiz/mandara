@@ -46,6 +46,7 @@ use mandara_ui::lock::paint::TextPainter;
 use mandara_ui::state::update_config;
 
 use super::compositor_page::{badge, card, chip, heading};
+use super::looks_yours::Kept;
 use super::own_group::{Count, Gallery};
 use super::themes_page::section_head;
 use super::{StudioView, swatch_list};
@@ -924,11 +925,11 @@ pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f3
 }
 
 /// Keeps what a switch to another look would replace: the changes to a Look
-/// of yours, and your setup from before the first one. `false` when that
-/// failed: the desktop then stays as it is.
-pub(super) fn keep_setup(cfg: &ShellConfig, cx: &mut gpui::App) -> bool {
-    if !super::looks_yours::keep_changes(cfg, cx) {
-        return false;
+/// of yours, and your setup from before the first one.
+pub(super) fn keep_setup(cfg: &ShellConfig, cx: &mut gpui::App) -> Kept {
+    let kept = super::looks_yours::keep_changes(cfg, cx);
+    if kept == Kept::Failed {
+        return kept;
     }
     if let Some(before) = looks::before_snapshot(
         cfg,
@@ -936,14 +937,14 @@ pub(super) fn keep_setup(cfg: &ShellConfig, cx: &mut gpui::App) -> bool {
     ) && let Err(err) = mandara_config::profiles::save(&before)
     {
         tracing::warn!("looks: saving your setup failed: {err:#}");
-        return false;
+        return Kept::Failed;
     }
-    true
+    kept
 }
 
 fn apply_look(look: &'static LookDef, cx: &mut gpui::App) {
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-    if !keep_setup(&cfg, cx) {
+    if keep_setup(&cfg, cx) == Kept::Failed {
         return;
     }
     let next = look.apply(
@@ -960,7 +961,7 @@ fn restore_look(cx: &mut gpui::App) {
         return;
     };
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-    if !super::looks_yours::keep_changes(&cfg, cx) {
+    if super::looks_yours::keep_changes(&cfg, cx) == Kept::Failed {
         return;
     }
     match looks::restore(&cfg, &before) {

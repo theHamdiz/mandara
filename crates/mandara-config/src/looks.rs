@@ -1012,6 +1012,22 @@ impl LookDef {
         }
     }
 
+    /// The sections of a setup this look leaves as it finds them
+    /// ([`Self::set_extras`]).
+    pub(crate) fn leaves_alone(&self) -> Vec<&'static str> {
+        [
+            (matches!(self.dock, LookDock::On { .. }), &["dock.magnification", "dock.position", "dock.alignment"][..]),
+            (self.motion.is_some(), &["motion"]),
+            (self.launcher.is_some(), &["launcher.look"]),
+            (self.toasts.is_some(), &["notifications.position"]),
+            (self.corners.is_some(), &["hot_corners"]),
+        ]
+        .into_iter()
+        .filter(|(sets, _)| !sets)
+        .flat_map(|(_, paths)| paths.iter().copied())
+        .collect()
+    }
+
     /// [`Self::apply`] with `layer` (one of your looks, a child of this
     /// one) on top, recorded as look `active`.
     pub fn apply_layered(

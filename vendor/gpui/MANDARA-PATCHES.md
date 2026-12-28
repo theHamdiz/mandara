@@ -827,6 +827,13 @@ guard: a cached view is painted again when the opacity changes. Tests:
 `Window::with_element_opacity` is public, so an element that paints several
 pictures (the weather's sky) can fade each.
 
+## 36. The keyboard of a layer surface (`window.rs`, `platform.rs`)
+
+`Window::set_keyboard_interactivity` changes how a layer surface takes the
+keyboard after it was made (a no-op for other windows). Compositors such as
+Niri give an on-demand surface the keyboard only after a click, so a panel
+opened with a shortcut asks for it while it is open.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

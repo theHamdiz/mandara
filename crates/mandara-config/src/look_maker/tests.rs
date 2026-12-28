@@ -239,8 +239,52 @@ fn trying_one_on_saves_nothing_and_goes_back() {
     assert_eq!(night.apply(&second, LookOptions::default()).looks.trial, None);
     let text = toml::to_string(&second).unwrap();
     let read: ShellConfig = toml::from_str(&text).unwrap();
-    assert_eq!(read.looks.trial, second.looks.trial);
+    // (A color is written as the hex it shows.)
+    let said = |t: &Option<Trial>| toml::to_string(t.as_ref().unwrap()).unwrap();
+    assert_eq!(said(&read.looks.trial), said(&second.looks.trial));
     assert!(put_back(&before).is_err());
+}
+
+/// Whatever the Look you had held, or you changed on it, is back, though
+/// its file is gone; the trial says all of it, so a restart in between
+/// changes nothing.
+#[test]
+fn putting_it_back_brings_back_the_very_setup() {
+    let mut before = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    before.style.radius_scale = 1.9;
+    before.motion.speed = 1.3;
+    before.motion.choreography.stagger = 0.4;
+    before.hot_corners.enabled = true;
+    before.wallpaper.path = Some("/tmp/a.png".into());
+    before.theme.source = ThemeSource::Wallpaper { path: "/tmp/a.png".into(), variant: SchemeVariant::Monochrome, seed: 2 };
+    for active in ["night-frame", "a-look-deleted-meanwhile"] {
+        before.looks.active = active.into();
+        let made = make(5, &Wishes { own: Own { motion: Some(Motion::Bouncy), ..Own::default() }, ..Wishes::default() });
+        let on = try_on(&made.look("Tried", false, ""), &before).unwrap();
+        assert_ne!(ul::projection(&on), ul::projection(&before));
+        let on: ShellConfig = toml::from_str(&toml::to_string(&on).unwrap()).unwrap();
+        let back = put_back(&on).unwrap();
+        assert_eq!(ul::projection(&back), ul::projection(&before));
+        assert_eq!(back.theme.source, before.theme.source);
+        assert_eq!(back.looks.active, if active == "night-frame" { active } else { "" });
+        assert_eq!(ul::customized(&back, None), ul::Customized::No);
+    }
+}
+
+/// A preset is its spring and how things enter: a made Look brings both.
+#[test]
+fn a_look_brings_all_of_its_motion() {
+    for motion in Motion::ALL {
+        let made = make(3, &Wishes { own: Own { motion: Some(motion), ..Own::default() }, ..Wishes::default() });
+        let look = made.look("Moves", false, "");
+        let c = ul::parse(&look_text(&look)).unwrap().apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+        assert_eq!(c.motion.preset(), Some(motion));
+        assert_eq!(c.motion.choreography, motion.values().choreography);
+    }
+}
+
+fn look_text(look: &UserLook) -> String {
+    UserLook { id: "moves".into(), ..look.clone() }.to_text().unwrap()
 }
 
 #[test]

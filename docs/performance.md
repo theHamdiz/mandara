@@ -68,6 +68,15 @@ taking turns, at 1920 × 1200 with the demo configuration, 65 seconds in, MiB:
 | Fair share | 94, 95, 94 | 54, 55, 55 |
 | Resident memory (RSS), shared parts counted whole | 126, 127, 126 | 67, 68, 68 |
 
+How much of it comes back depends on the file system the program is installed
+on, not on Mandara alone. Linux maps the code around the piece a program runs
+as well: 64 KiB at a time on tmpfs, 256 KiB on a compressed Btrfs drive with
+Linux 7.4. A shell in daily use there went from 109 to 41 MiB of shared memory
+when its code was let go, and was at 107 MiB again 15 seconds later after 330
+small page faults, none of them a read from disk. That code is the system's
+file cache: it is counted for Mandara, and the system can take it back whenever
+another program needs the room.
+
 The first launcher, sidebar and media panel opened right afterwards at 4K were
 as quick as before, over six rounds each: 95 % of frames within 16.6 ms on the
 60 Hz display (16.8 before) and built within 0.24 ms (0.26 before).
@@ -195,7 +204,8 @@ resources through these controls:
   painted in software on a separate thread into shared-memory buffers.
   Crossfades run inside the compositor (`wp_alpha_modifier_v1`). A still
   wallpaper's buffer is dropped once the compositor releases it. Only two
-  surfaces keep a full-size copy: Niri's Overview backdrop, and on Umbriel,
+  surfaces keep a full-size copy: Niri's Overview backdrop (the only one with
+  *Keep the wallpaper still*), and on Umbriel,
   whose overview mirrors only the root surface, that root. That removed a GPU
   window per display, about 130 MiB of swapchain at 4K.
 - **A lean start.** Fallback fonts

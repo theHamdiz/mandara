@@ -43,6 +43,7 @@ use super::compositor_page::{button, chip, tip};
 use super::grouped;
 use super::keyboard::{self, key_target, key_target_in};
 use super::looks_page::{keep_setup, keeps, mock};
+use super::looks_yours::Kept;
 use super::popover::{self, Anchor, Appear, TriggerBounds};
 use super::themes_page::{HERO_SPLIT_MIN_W_PX, palette_strip, section_head, strip_colors};
 use super::{StudioView, form, looks_yours};
@@ -126,7 +127,9 @@ pub(super) struct Maker {
     /// something went wrong).
     told: bool,
     /// This one is being saved: pressing Save again makes no second copy.
-    saving: bool,
+    saving: Option<u64>,
+    /// How many were asked for: each its number.
+    saves: u64,
     /// The Look of yours this one was saved as: Save renames it now.
     saved: Option<String>,
     /// The name last suggested in the field, which another one may replace,
@@ -199,16 +202,24 @@ impl Maker {
     /// it is saved nowhere.
     fn changed(&mut self) {
         self.told = false;
-        self.saving = false;
+        self.saving = None;
         if self.saved.take().is_some() {
             self.kept += 1;
         }
     }
 
-    /// It was saved as the Look `id` of yours. Nothing to note when another
-    /// one is on show by now.
-    pub(super) fn kept_as(&mut self, id: &str) {
-        if std::mem::take(&mut self.saving) {
+    /// The Look on show is being saved: the number of this save.
+    fn save_begins(&mut self) -> u64 {
+        self.saves += 1;
+        self.saving = Some(self.saves);
+        self.saves
+    }
+
+    /// The save numbered `save` wrote the Look `id` of yours. Nothing to
+    /// note when another one is on show by now.
+    pub(super) fn kept_as(&mut self, save: u64, id: &str) {
+        if self.saving == Some(save) {
+            self.saving = None;
             self.saved = Some(id.to_owned());
         }
     }
@@ -352,9 +363,15 @@ impl StudioView {
 
     /// Puts the Look on your desktop, saved nowhere.
     fn look_try_on(&mut self, cx: &mut Context<Self>) {
-        let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-        if lm::trying(&cfg).is_none() && !keep_setup(&cfg, cx) {
-            return;
+        let mut cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+        if lm::trying(&cfg).is_none() {
+            match keep_setup(&cfg, cx) {
+                Kept::Failed => return,
+                // What you changed on a built-in Look is one of yours now:
+                // that is the one you go back to.
+                Kept::As(id) => Arc::make_mut(&mut cfg).looks.active = id,
+                Kept::Nothing => {}
+            }
         }
         let drawn = self.look_maker.drawn();
         let look = drawn.made.look(&form::value(NAME_FIELD, cx), cfg.looks.keep_components, &looks_yours::today());
@@ -395,14 +412,14 @@ impl StudioView {
             return;
         }
         let failed = looks_yours::said(cx).is_some_and(|(_, error)| error);
-        if self.look_maker.saving && !failed {
+        if self.look_maker.saving.is_some() && !failed {
             return;
         }
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
         let drawn = self.look_maker.drawn();
         looks_yours::hush(cx);
         self.look_maker.told = true;
-        self.look_maker.saving = true;
+        let save = self.look_maker.save_begins();
         let name = looks_yours::free_name(if typed.is_empty() { &drawn.made.name } else { &typed }, cx);
         // The next Look brings a name of its own again.
         self.look_maker.suggested.clone_from(&name);
@@ -412,9 +429,9 @@ impl StudioView {
             if self.look_maker.follow.take().is_some_and(|task| !task.is_ready()) {
                 self.look_try_on(cx);
             }
-            Self::looks_save_new(Some(name), cx);
+            Self::looks_save_new(Some((name, save)), cx);
         } else {
-            Self::looks_save_made(drawn.made.look(&name, cfg.looks.keep_components, &looks_yours::today()), cx);
+            Self::looks_save_made(drawn.made.look(&name, cfg.looks.keep_components, &looks_yours::today()), save, cx);
         }
         cx.notify();
     }
@@ -833,7 +850,6 @@ impl StudioView {
         // Against the end of its button, where the values are.
         let x = if rtl { x + MENU_W_PX - w } else { x + w - MENU_W_PX };
         let anchor = Anchor::place((x, f32::from(bounds.origin.y), w, f32::from(bounds.size.height)), height + pad, f32::from(window.viewport_size().height), rtl);
-        let anchor = Anchor { x: if rtl { x } else { anchor.x }, ..anchor };
         let height = height.min((anchor.max_h - pad).max(MENU_ITEM_H_PX));
         let palette = p.clone();
         let items = cx.processor(move |_: &mut Self, range: std::ops::Range<usize>, _, cx| {
@@ -1227,19 +1243,25 @@ mod tests {
     fn a_save_belongs_to_the_look_it_was_asked_for() {
         let mut m = Maker::default();
         let seed = m.drawn().seed;
-        m.kept_as("nobody-asked");
+        m.kept_as(0, "nobody-asked");
         assert_eq!(m.saved, None);
-        m.saving = true;
-        m.kept_as("opal-tide");
-        assert_eq!((m.saved.as_deref(), m.saving, m.kept), (Some("opal-tide"), false, 0));
+        let save = m.save_begins();
+        m.kept_as(save, "opal-tide");
+        assert_eq!((m.saved.as_deref(), m.saving, m.kept), (Some("opal-tide"), None, 0));
         // Another Look: saved nowhere, and the old name is taken.
         m.go(seed.wrapping_add(1).max(1));
         assert_eq!((m.saved.as_deref(), m.kept), (None, 1));
         // A save that ends once another Look is on show isn't about it.
-        m.saving = true;
+        let first = m.save_begins();
         m.go(seed.max(2));
-        m.kept_as("late");
+        m.kept_as(first, "late");
         assert_eq!(m.saved, None);
+        // Nor about one saved after it, whichever file is written first.
+        let second = m.save_begins();
+        m.kept_as(first, "late");
+        assert_eq!(m.saved, None);
+        m.kept_as(second, "its-own");
+        assert_eq!(m.saved.as_deref(), Some("its-own"));
     }
 
     #[test]

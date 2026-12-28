@@ -248,8 +248,10 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
                 let slots = super::slots(&cfg.dock.pinned, list, &[], &catalog.read(cx).apps);
                 windows_of(about.as_ref(), &slots, list)
             };
-            // The last window closed: nothing to show, so the panel goes
-            // (one kept open says so instead).
+            // Previews were switched off: no picture is taken any more.
+            let shown = if s.previews == TaskbarPreviews::Off { Vec::new() } else { shown };
+            // The last window closed, or that: nothing to show, so the panel
+            // goes (one kept open says so instead).
             if shown.is_empty() {
                 let shell = crate::state::shell(cx);
                 if shell.read(cx).panel.as_deref() == Some(ID) && about.is_some() {
@@ -429,7 +431,8 @@ mod tests {
     /// one.
     #[test]
     fn a_button_is_about_its_app_or_its_window() {
-        let list = [win(1, "foot", true), win(2, "foot", false)];
+        // Also one that has no title (yet).
+        let list = [win(1, "foot", true), Toplevel { title: String::new(), ..win(2, "foot", false) }];
         let grouped = super::super::slots(&[], &list, &[], &[]);
         assert_eq!(About::of(&grouped[0]), About { key: "foot".into(), window: None });
         let split = super::super::ungroup(grouped, &list);

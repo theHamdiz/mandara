@@ -4279,6 +4279,7 @@ Keep the outline
 Keep the pointer inside the window (games)
 Keep the screen awake
 Keep the unread count current while the panel is closed, at a low interval; off, nothing downloads until you open Feeds
+Keep the wallpaper still
 Keep the wallpaper while a fullscreen app is open
 Keep the wallpaper while running on battery
 Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen
@@ -5435,6 +5436,7 @@ Night temperature
 Nine
 Niri
 Niri and Umbriel only: other compositors don't report when their overview opens
+Niri only
 Niri, Umbriel
 NixOS
 NixOS system generations (and home-manager's), newest first
@@ -5967,6 +5969,7 @@ On (Stash is off)
 On Arch-based systems it may also be in the AUR.
 On Benefits, Book II
 On Medicine
+On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile.
 On NixOS, install Mandara through your flake.
 On NixOS, use `updates nixos update`
 On Oscar Wilde
@@ -7457,6 +7460,7 @@ Save or cancel this edit before using Undo.
 Save photo
 Save profile
 Save the current arrangement as a profile (applied automatically when the same monitors connect)
+Save the current arrangement here
 Save the current arrangement; when the same monitors connect again the shell switches to it on its own.
 Save the current settings as a profile (look = appearance only)
 Save the curve you hear as a new preset of yours
@@ -9744,6 +9748,7 @@ Turn it on to connect your devices
 Turn it on to fade, lock, turn the screens off and sleep after the times below. Leave it off if hypridle or swayidle handles this.
 Turn it on to see nearby networks
 Turn off
+Turn off Keep the wallpaper still first
 Turn off for now
 Turn on
 Turn on Apply Mandara fonts to the desktop first

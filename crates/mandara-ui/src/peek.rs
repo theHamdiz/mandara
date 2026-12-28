@@ -123,13 +123,13 @@ pub fn toggle(plugin: &str, place: &Place, same: bool, window: &Window, cx: &mut
         }
         return;
     }
-    let shown = { let s = shell.read(cx); s.panel.as_deref() == Some(plugin) && !s.panel_peeks() };
+    let Some(output) = output_of(window, cx) else { return };
+    // On this display: the same part of another display's bar opens it here.
+    let shown = { let s = shell.read(cx); s.panel_on(&output) == Some(plugin) && !s.panel_peeks() };
     if shown && same {
         return shell.update(cx, |s, cx| s.set_panel(None, cx));
     }
-    if let Some(output) = output_of(window, cx) {
-        open(plugin, &output, place.get(), false, cx);
-    }
+    open(plugin, &output, place.get(), false, cx);
 }
 
 /// Closes a peek of `plugin` (its part was clicked: the click did what it

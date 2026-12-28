@@ -30,6 +30,15 @@ saved in place, and see Mandara Login where it belongs on NixOS.
   right there. Apps with many windows get a list that scrolls. Pin the panel
   or pop it out to keep it. Turn it on in Studio → Plugins → Taskbar →
   Window previews. Thanks to @pirate-boop for the idea.
+- **Name your display profiles.** Studio → Displays lets you type a name as you
+  save a profile, or change it later with the pencil. Keep several for the same
+  monitors: the one you used last comes back on its own. The round arrow on a
+  profile saves the current arrangement in it. Thanks to @TheDifferentOne for
+  the idea.
+- **A wallpaper that stays put on Niri.** Turn on *Keep the wallpaper still*
+  in Studio → Wallpaper and one wallpaper stays in place behind your
+  workspaces, in the Overview too, while windows and widgets move. Transitions
+  and video wallpapers play as before. Thanks to @Asanilo for the idea.
 - **Plugins can build a taskbar of their own:** app icons, hover and right
   clicks on any part of a bar item, a panel that opens right at that part,
   and, with your permission, live window pictures they show but never get.
@@ -56,6 +65,11 @@ saved in place, and see Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
+- **Shortcuts open panels ready to type.** Open the clipboard history, or any
+  other panel, with a shortcut and it takes the keyboard at once: type to
+  search, arrows and Enter to pick, Esc to close, no click needed. This now
+  works on Niri too, and for panels you popped out of the bar. Thanks to
+  @Asanilo for the report.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
 - **A Look with only a new color stays in your list.** Looks you saved after

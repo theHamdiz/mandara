@@ -138,6 +138,7 @@ fn head_json(h: &outputs::Head) -> serde_json::Value {
 pub fn save_profile(name: &str, heads: &[outputs::Head], cx: &mut App) {
     let profile = DisplayProfile::new(name.to_string(), heads.iter().map(outputs::Head::to_config).collect());
     update_config(cx, move |c| {
+        c.displays.last_profile = profile.id.clone();
         c.displays.profiles.retain(|p| p.name != profile.name);
         c.displays.profiles.push(profile);
     });
@@ -650,6 +651,7 @@ pub fn register(r: &mut PluginRegistry) {
                                             applied.heads.iter().map(outputs::Head::to_config),
                                         );
                                         update_config(cx, |config| {
+                                            config.displays.last_profile = profile.id.clone();
                                             mandara_config::outputs::remember(
                                                 &mut config.compositor.outputs,
                                                 saved,

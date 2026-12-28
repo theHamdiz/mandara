@@ -150,6 +150,7 @@ const OWNED: &[&str] = &[
     "motion.damping",
     "motion.mass",
     "motion.speed",
+    "motion.choreography",
     "launcher.look",
     "notifications.position",
     "hot_corners.enabled",
@@ -839,6 +840,28 @@ fn whole_source(settings: &mut Table, full: &Table) {
     }
 }
 
+/// Writes what `cfg` has in the Look-owned `sections` into `delta`, whether
+/// the parent has it too or not. A parent that leaves a section as you have
+/// it never makes a difference there, so nothing else would hold it.
+pub(crate) fn hold(delta: &mut Delta, cfg: &ShellConfig, sections: &[&str]) {
+    let full = projection(cfg);
+    for section in sections {
+        if let Some(value) = crate::profiles::get_path(&full, section) {
+            crate::profiles::set_path(&mut delta.settings, section, Some(value.clone()));
+        }
+    }
+}
+
+/// All of `cfg` as a Look over `parent`, with what the parent would leave as
+/// it finds it.
+pub fn whole_setup(parent: &'static LookDef, cfg: &ShellConfig, taken: &[String], created: &str) -> UserLook {
+    let mut delta = delta_over(parent, cfg);
+    hold(&mut delta, cfg, &parent.leaves_alone());
+    let mut look = UserLook::child(parent, Delta::default(), taken, created);
+    look.take(delta, cfg);
+    look
+}
+
 /// The spring fields of `[motion]` a Look owns.
 const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
 
@@ -1127,7 +1150,11 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
     let Some(parent) = parent else {
         return Customized::No;
     };
-    let delta = delta_over(parent, cfg);
+    let mut delta = delta_over(parent, cfg);
+    // A section only this Look holds (the parent leaves it as it is) stays
+    // in it, as it is now.
+    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s))).collect();
+    hold(&mut delta, cfg, &held);
     let current = active.map(UserLook::delta).unwrap_or_default();
     let palette = active.is_none_or(|look| look.wallpaper_colors == wallpaper_palette(cfg));
     if palette && same_delta(&delta, &current) {

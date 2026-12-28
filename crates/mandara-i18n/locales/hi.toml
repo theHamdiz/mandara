@@ -12747,3 +12747,8 @@
 "A few items" = "थोड़े आइटम"
 "Some items" = "कुछ आइटम"
 "Many items" = "बहुत सारे आइटम"
+"Save the current arrangement here" = "मौजूदा व्यवस्था यहाँ सहेजें"
+"Keep the wallpaper still" = "वॉलपेपर स्थिर रखें"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri में विंडो और विजेट हिलते समय एक ही वॉलपेपर वर्कस्पेस के पीछे अपनी जगह रहता है, ओवरव्यू में भी। इस दौरान गहराई का असर बंद रहता है।"
+"Niri only" = "केवल Niri के लिए"
+"Turn off Keep the wallpaper still first" = "पहले «वॉलपेपर स्थिर रखें» बंद करें"

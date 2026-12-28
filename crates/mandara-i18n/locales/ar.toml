@@ -12825,3 +12825,8 @@
 "A few items" = "عناصر قليلة"
 "Some items" = "بعض العناصر"
 "Many items" = "عناصر كثيرة"
+"Save the current arrangement here" = "حفظ الترتيب الحالي هنا"
+"Keep the wallpaper still" = "إبقاء الخلفية ثابتة"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "في Niri، تبقى خلفية واحدة ثابتة وراء مساحات العمل، وفي النظرة العامة أيضًا، بينما تتحرك النوافذ والأدوات. يتوقف تأثير العمق أثناء ذلك."
+"Niri only" = "لـ Niri فقط"
+"Turn off Keep the wallpaper still first" = "أوقف «إبقاء الخلفية ثابتة» أولًا"

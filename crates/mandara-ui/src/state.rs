@@ -24,6 +24,9 @@ pub struct ShellState {
     /// The panel was opened by resting the pointer on that part (see
     /// [`crate::peek`]).
     panel_peek: bool,
+    /// The panel was opened with the keyboard (a shortcut, a command), so
+    /// it takes the keyboard without a click.
+    panel_keys: bool,
     /// The open panel is pinned: dismissals leave it open (see
     /// [`crate::floating::dock`]).
     pub panel_pinned: bool,
@@ -66,9 +69,11 @@ impl ShellState {
             self.panel_close_at_once = false;
             self.panel_item = None;
             self.panel_peek = false;
+            self.panel_keys = false;
         }
         if d.pinned {
             self.panel_peek = false;
+            self.panel_keys = false;
         }
         if d != before {
             self.snap_open = None;
@@ -115,6 +120,12 @@ impl ShellState {
         if self.panel.as_deref() != Some(id) {
             return;
         }
+        // Open on another display: it moves to the part's own.
+        let output = self.opening_output(cx);
+        if was_open && self.panel_output != output {
+            self.panel_output = output;
+            cx.notify();
+        }
         if !was_open {
             self.panel_peek = peek;
         } else if !peek {
@@ -135,6 +146,28 @@ impl ShellState {
     /// a click from the window under it.
     pub fn panel_peeks(&self) -> bool {
         self.panel.is_some() && self.panel_peek && !self.panel_pinned
+    }
+
+    /// The open panel was asked for with the keyboard: it is typed into at
+    /// once. (After a click the compositor gives the bar the keyboard; a
+    /// pinned panel leaves it to your windows.)
+    pub fn type_into_panel(&mut self, cx: &mut Context<Self>) {
+        if self.panel.is_some() && !self.panel_pinned && self.click_output.is_none() && !std::mem::replace(&mut self.panel_keys, true) {
+            cx.notify();
+        }
+    }
+
+    /// Whether `output`'s bar holds the keyboard for its open panel.
+    pub fn panel_types_on(&self, output: &str) -> bool {
+        self.panel_keys && self.panel_on(output).is_some()
+    }
+
+    /// Something in a peek was pressed: it stays now, like a panel opened by
+    /// a click.
+    pub fn keep_peek(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.panel_peek) {
+            cx.notify();
+        }
     }
 
     /// Closes the bar's panel with no closing animation (a screenshot is
@@ -978,6 +1011,59 @@ fn init_language_with_font(cx: &mut App, typography: fn(&ShellConfig) -> &mandar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part of the bar at `x`.
+    fn part(x: f32) -> Bounds<Pixels> {
+        Bounds { origin: gpui::point(gpui::px(x), gpui::px(0.0)), size: gpui::size(gpui::px(30.0), gpui::px(30.0)) }
+    }
+
+    /// A panel opened by a command holds the keyboard on its own display
+    /// until it closes or is pinned; one the pointer opened never does.
+    #[gpui::test]
+    fn a_panel_opened_by_shortcut_is_typed_into(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into(), "DP-2".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            s.type_into_panel(cx);
+            assert!(!s.panel_types_on("DP-1"), "nothing is open");
+            s.click_output = Some("DP-1".into());
+            s.set_panel(Some("clipboard".into()), cx);
+            s.type_into_panel(cx);
+            assert!(!s.panel_types_on("DP-1"), "the click gives it the keyboard");
+            s.click_output = None;
+            s.type_into_panel(cx);
+            assert!(s.panel_types_on("DP-1") && !s.panel_types_on("DP-2"));
+            s.set_panel(None, cx);
+            assert!(!s.panel_types_on("DP-1"));
+            s.click_output = Some("DP-2".into());
+            s.set_panel(Some("clipboard".into()), cx);
+            s.click_output = None;
+            assert!(!s.panel_types_on("DP-2"), "each opening asks again");
+            s.type_into_panel(cx);
+            s.pin_panel("clipboard", cx);
+            assert!(!s.panel_types_on("DP-2"), "pinned, your windows have it");
+        });
+    }
+
+    /// A panel at a part of the bar goes where the pointer rests, on that
+    /// part's display; pressed, a peek stays.
+    #[gpui::test]
+    fn a_peek_follows_the_pointer_between_displays(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into(), "DP-2".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            s.click_output = Some("DP-1".into());
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(s.panel_peeks() && s.panel_on("DP-1").is_some());
+            s.click_output = Some("DP-2".into());
+            s.open_panel_at("taskbar", part(40.0), true, cx);
+            assert_eq!((s.panel_on("DP-1"), s.panel_on("DP-2")), (None, Some("taskbar")));
+            assert_eq!(s.panel_item(), Some(part(40.0)));
+            assert!(s.panel_peeks());
+            s.keep_peek(cx);
+            assert!(!s.panel_peeks());
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(!s.panel_peeks(), "resting on another part does not make it leave again");
+        });
+    }
 
     /// The notice forgets a setting once the shell applies it (a restarted,
     /// newer shell, or a value the old one knows), or applies the whole list

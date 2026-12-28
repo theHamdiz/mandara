@@ -1376,6 +1376,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     // Mandara patch 10: and on FreeBSD.
     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
     fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}
+    // Mandara patch 36: the keyboard of a layer surface.
+    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
+    fn set_keyboard_interactivity(&self, _keyboard: layer_shell::KeyboardInteractivity) {}
     fn set_input_region(&self, _region: Option<&[Bounds<Pixels>]>) {}
     // Mandara patch 33: blur behind the app's own shapes.
     fn set_blur_region(&self, _region: Option<&[Bounds<Pixels>]>) {}

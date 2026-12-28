@@ -110,10 +110,10 @@ impl Listing {
     }
 
     /// Whether every word of `query` is in its name, author, description or
-    /// topics.
+    /// topics, read the way GitHub is asked for them ([`words`]).
     fn matches(&self, query: &str) -> bool {
-        let text = [&self.full_name, self.description.as_deref().unwrap_or_default()].into_iter().chain(self.topics.iter().map(String::as_str)).collect::<Vec<_>>().join("\n").to_lowercase();
-        query.to_lowercase().split_whitespace().all(|word| text.contains(word))
+        let text = [&self.full_name, self.description.as_deref().unwrap_or_default()].into_iter().chain(self.topics.iter().map(String::as_str)).flat_map(words).collect::<Vec<_>>().join("\n").to_lowercase();
+        words(&query.to_lowercase()).all(|word| text.contains(&word))
     }
 }
 
@@ -414,9 +414,14 @@ fn response(url: &str) -> Result<ureq::http::Response<ureq::Body>, Fetch> {
     Ok(r)
 }
 
+/// The words of `text`, reduced to letters, digits, `-` and `_`.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect::<String>()).filter(|w| !w.is_empty())
+}
+
 /// The search terms, reduced to safe words joined by `+`.
 fn search_terms(query: &str) -> String {
-    query.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect::<String>()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("+")
+    words(query).collect::<Vec<_>>().join("+")
 }
 
 /// Search URL for one page: the topic (forks included), an optional query,
@@ -455,16 +460,24 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
         return Err(t("Search cancelled.").into());
     }
     let policy = source.policy(false)?;
-    let whole = query.trim().is_empty();
-    if !whole {
-        // The whole list is known: look through it here, asking nothing.
-        let all = list(&mut keep_going)?;
-        if !all.truncated() {
-            let items: Vec<Listing> = all.items.into_iter().filter(|l| l.matches(query)).collect();
-            return moderated(Results { total: items.len() as u64, items }, &policy);
-        }
-    }
-    moderated(if whole { list(&mut keep_going)? } else { asked(query, &mut keep_going)? }, &policy)
+    let all = list(&mut keep_going);
+    let results = if query.trim().is_empty() {
+        all?
+    } else if let Some(found) = found_in(all, query) {
+        found
+    } else {
+        // Too long to have all of it, or GitHub didn't give it.
+        asked(query, &mut keep_going)?
+    };
+    moderated(results, &policy)
+}
+
+/// What `query` finds in the whole list, asking nothing. `None` when the
+/// list isn't here, or isn't whole.
+fn found_in(all: Result<Results, String>, query: &str) -> Option<Results> {
+    let all = all.ok().filter(|all| !all.truncated())?;
+    let items: Vec<Listing> = all.items.into_iter().filter(|l| l.matches(query)).collect();
+    Some(Results { total: items.len() as u64, items })
 }
 
 /// Every plugin there is, before moderation: the list read last while it is
@@ -1186,10 +1199,16 @@ mod tests {
             assert_eq!(listing(name).title(), title);
         }
         let moon = listing("mandara-moon-phase");
-        for found in ["moon", "PHASE ana", "sky", "tonight's moon", ""] {
+        for found in ["moon", "PHASE ana", "sky", "tonight's moon", "tonights", "moon!", "ana/mandara", ""] {
             assert!(moon.matches(found), "{found}");
         }
         assert!(!moon.matches("moon tide"));
+        // Searched here only when all of it is known; else GitHub is asked.
+        let tides = listing("tides-mandara");
+        let all = Results { items: vec![moon.clone(), tides], total: 2 };
+        assert_eq!(found_in(Ok(all.clone()), "phase"), Some(Results { items: vec![moon], total: 1 }));
+        assert_eq!(found_in(Ok(Results { total: 900, ..all }), "phase"), None);
+        assert_eq!(found_in(Err("offline".into()), "phase"), None);
     }
 
     /// Issue #10: a renamed or transferred repository (GitHub redirects

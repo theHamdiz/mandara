@@ -1642,6 +1642,19 @@ impl Host {
     /// app draws changed, so it can wait again without a redraw (presses
     /// are queued for [`Host::take_presses`] either way).
     pub fn wait(&mut self, timeout: Option<Duration>, waker: &Waker) -> Result<bool> {
+        self.wait_with(timeout, waker, None)
+    }
+
+    /// [`Host::wait`] that also wakes when `other`'s connection has
+    /// something to read (its owner reads it with [`Host::pump`]), after
+    /// sending what `other` still had to say.
+    pub fn wait_with(&mut self, timeout: Option<Duration>, waker: &Waker, other: Option<&Host>) -> Result<bool> {
+        // A lost second connection is its owner's to notice.
+        if let Some(o) = other
+            && let Err(err) = o.conn.flush()
+        {
+            tracing::debug!("second canvas connection: {err}");
+        }
         self.state.input_events = 0;
         let mut dispatched = self.queue.dispatch_pending(&mut self.state).context("Wayland dispatch")?;
         self.conn.flush().context("Wayland flush")?;
@@ -1650,10 +1663,15 @@ impl Host {
             return Ok(!self.input_only(dispatched, false));
         };
         let wl_ready;
-        let woken;
+        let mut woken;
         {
             let fd = guard.connection_fd();
-            let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN), rustix::event::PollFd::new(&waker.0, rustix::event::PollFlags::IN)];
+            let other = other.map(|o| o.conn.backend());
+            let other = other.as_ref().map(|b| b.poll_fd());
+            let mut fds: smallvec::SmallVec<[rustix::event::PollFd<'_>; 3]> = smallvec::smallvec![rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN), rustix::event::PollFd::new(&waker.0, rustix::event::PollFlags::IN)];
+            if let Some(other) = &other {
+                fds.push(rustix::event::PollFd::new(other, rustix::event::PollFlags::IN));
+            }
             let ts = timeout.map(|t| rustix::event::Timespec { tv_sec: i64::try_from(t.as_secs()).unwrap_or(i64::MAX), tv_nsec: t.subsec_nanos() as i64 });
             match rustix::event::poll(&mut fds, ts.as_ref()) {
                 Ok(_) => {}
@@ -1665,6 +1683,7 @@ impl Host {
             if woken {
                 waker.drain();
             }
+            woken |= fds.get(2).is_some_and(|f| !f.revents().is_empty());
         }
         if wl_ready {
             if let Err(err) = guard.read()

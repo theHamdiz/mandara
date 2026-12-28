@@ -98,14 +98,16 @@ pub struct Slot {
     pub windows: Vec<u64>,
     pub running: bool,
     pub focused: bool,
-    /// The window's title, when the button is one window of an app.
+    /// The button is one window of an app that has a button for each.
+    pub alone: bool,
+    /// That window's title.
     pub title: Option<String>,
 }
 
 impl Slot {
     /// The one window this button stands for, when each has its own.
     fn only_window(&self) -> Option<u64> {
-        self.title.as_ref().and(self.windows.first().copied())
+        self.windows.first().copied().filter(|_| self.alone)
     }
 }
 
@@ -143,6 +145,7 @@ pub fn slots(
             windows: mine.iter().map(|w| w.id).collect(),
             running: !mine.is_empty(),
             focused: mine.iter().any(|w| w.activated),
+            alone: false,
             title: None,
         });
     }
@@ -180,6 +183,7 @@ pub fn slots(
             windows: vec![w.id],
             running: true,
             focused: w.activated,
+            alone: false,
             title: None,
         });
     }
@@ -206,6 +210,7 @@ pub fn slots(
                     windows: Vec::new(),
                     running: true,
                     focused: *focused,
+                    alone: false,
                     title: None,
                 });
             }
@@ -238,6 +243,7 @@ pub fn ungroup(slots: Vec<Slot>, windows: &[Toplevel]) -> Vec<Slot> {
             out.push(Slot {
                 windows: vec![id],
                 focused: w.is_some_and(|w| w.activated),
+                alone: true,
                 title: w.map(|w| w.title.clone()).filter(|t| !t.is_empty()),
                 pinned: slot.pinned && i == 0,
                 ..slot.clone()
@@ -849,6 +855,7 @@ mod tests {
             windows: many.iter().map(|w| w.id).collect(),
             running: true,
             focused: false,
+            alone: false,
             title: None,
         }];
         for i in 0..MAX_SLOTS as u64 - 1 {
@@ -859,6 +866,7 @@ mod tests {
                 windows: vec![1000 + i],
                 running: true,
                 focused: false,
+                alone: false,
                 title: None,
             });
         }

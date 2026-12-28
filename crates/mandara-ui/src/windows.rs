@@ -102,6 +102,14 @@ impl Windows {
 struct GlobalWindows(Entity<Windows>);
 impl Global for GlobalWindows {}
 
+/// A window list that follows no compositor.
+#[cfg(test)]
+pub(crate) fn init_for_test(toplevels: Vec<Toplevel>, cx: &mut App) -> Entity<Windows> {
+    let entity = cx.new(|_| Windows { state: ToplevelsState { toplevels, ..Default::default() }, ..Default::default() });
+    cx.set_global(GlobalWindows(entity.clone()));
+    entity
+}
+
 /// Starts the window list once (idempotent) and returns it.
 pub fn init(cx: &mut App) -> Entity<Windows> {
     if let Some(g) = cx.try_global::<GlobalWindows>() {
