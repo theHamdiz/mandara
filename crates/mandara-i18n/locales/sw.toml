@@ -12330,3 +12330,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} haikusakinishwa. Isakinishe baadaye kutoka Studio → Programu, au kwa `{command}`."
 "{app}, a terminal you can add" = "{app}, terminali unayoweza kuongeza"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (ichague mara moja katika mipangilio ya con, chini ya Appearance)"
+"Fallback fonts" = "Fonti mbadala"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Hujaribiwa kwa mpangilio kwa maandishi yasiyopatikana kwenye fonti ya kiolesura (k.m. CJK)"

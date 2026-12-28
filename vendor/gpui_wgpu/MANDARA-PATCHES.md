@@ -163,8 +163,14 @@ Arabic. Which face that is depends on the machine.
   layouts when the configured fallback chain changes at runtime.
 * Non-Arabic primary faces that bundle fallback Arabic glyphs (such as
   monospace Nerd Fonts) route Arabic script spans to the configured Arabic
-  fallback chain (`prefer_arabic_fallback`) unless the requested family is an
-  Arabic face or already part of the fallback chain.
+  fallback prefix (`prefer_arabic_fallback`) unless the requested family is an
+  Arabic face or already part of the Arabic fallback prefix
+  (`set_default_font_fallbacks_with_arabic_len` keeps that prefix distinct from
+  user or script fallbacks).
+* `pick_covering_slot` consults the fallback chain in configured priority order
+  rather than staying on a later fallback across adjacent characters, while
+  `compute_run_spans` keeps grapheme clusters together and
+  `unify_arabic_words` keeps joined Arabic words in one span.
 
 ## 7. Vulkan first, OpenGL only as a fallback (`wgpu_context.rs`, `wgpu_renderer.rs`)
 

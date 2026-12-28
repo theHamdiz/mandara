@@ -12432,3 +12432,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} tidak terpasang. Pasang nanti dari Studio → Aplikasi, atau dengan `{command}`."
 "{app}, a terminal you can add" = "{app}, terminal yang bisa kamu tambahkan"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (pilih sekali di pengaturan con, di bawah Appearance)"
+"Fallback fonts" = "Font cadangan"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Dicoba berurutan untuk aksara yang tidak ada di font antarmuka (mis. CJK)"

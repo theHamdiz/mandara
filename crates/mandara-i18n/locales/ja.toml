@@ -12673,3 +12673,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} はインストールされませんでした。後で Studio → アプリケーション、または `{command}` でインストールしてください。"
 "{app}, a terminal you can add" = "{app}、追加できるターミナル"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara（con の設定の Appearance で一度だけ選びます）"
+"Fallback fonts" = "フォールバックフォント"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "インターフェイスフォントに含まれない文字体系（CJK など）で順に適用されます"

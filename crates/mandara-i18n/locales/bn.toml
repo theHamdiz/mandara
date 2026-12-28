@@ -12433,3 +12433,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} ইনস্টল হয়নি। পরে স্টুডিও → অ্যাপ্লিকেশন থেকে বা `{command}` দিয়ে ইনস্টল করুন।"
 "{app}, a terminal you can add" = "{app}, একটি টার্মিনাল যা যোগ করা যায়"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (con-এর সেটিংসে Appearance থেকে একবার বেছে নিন)"
+"Fallback fonts" = "ফলব্যাক ফন্ট"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "ইন্টারফেসের ফন্টে না থাকা লিপির জন্য (যেমন CJK) ক্রমানুসারে ব্যবহৃত হয়"

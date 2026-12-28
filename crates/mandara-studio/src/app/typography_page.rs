@@ -107,6 +107,7 @@ pub(super) struct FontconfigDiagKey {
     display: String,
     arabic: String,
     mono: String,
+    fallback: Vec<String>,
     epoch: u64,
 }
 
@@ -119,6 +120,7 @@ impl FontconfigDiagKey {
             display: t.display_font.clone(),
             arabic: t.arabic_font.clone(),
             mono: t.mono_font.clone(),
+            fallback: t.fallback_fonts.clone(),
             epoch,
         }
     }
@@ -533,22 +535,27 @@ impl StudioView {
         let families = Families::from_typography(&cfg.typography);
         let submitted_families = families.clone();
         let args: Vec<OsString> = match need {
-            FontconfigNeed::Apply => [
-                "fonts-admin".into(),
-                "apply".into(),
-                "--ui".into(),
-                families.ui.into(),
-                "--display".into(),
-                families.display.into(),
-                "--arabic".into(),
-                families.arabic.into(),
-                "--mono".into(),
-                families.mono.into(),
-                "--config-dir".into(),
-                config_dir,
-            ]
-            .into_iter()
-            .collect(),
+            FontconfigNeed::Apply => {
+                let mut v: Vec<OsString> = vec![
+                    "fonts-admin".into(),
+                    "apply".into(),
+                    "--ui".into(),
+                    families.ui.into(),
+                    "--display".into(),
+                    families.display.into(),
+                    "--arabic".into(),
+                    families.arabic.into(),
+                    "--mono".into(),
+                    families.mono.into(),
+                ];
+                for fallback in families.fallback {
+                    v.push("--fallback".into());
+                    v.push(fallback.into());
+                }
+                v.push("--config-dir".into());
+                v.push(config_dir);
+                v
+            }
             FontconfigNeed::Restore => ["fonts-admin".into(), "restore".into(), "--config-dir".into(), config_dir].into_iter().collect(),
         };
         let ipc = cx.try_global::<crate::perf::ShellIpc>().cloned();

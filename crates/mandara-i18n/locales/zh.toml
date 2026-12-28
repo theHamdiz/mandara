@@ -12667,3 +12667,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} 未安装。以后可在 Studio → 应用程序 中安装，或使用 `{command}`。"
 "{app}, a terminal you can add" = "{app}，可添加的终端"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara（在 con 的设置中，于 Appearance 下选择一次）"
+"Fallback fonts" = "回退字体"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "按顺序用于界面字体未覆盖的文字（例如 CJK）"

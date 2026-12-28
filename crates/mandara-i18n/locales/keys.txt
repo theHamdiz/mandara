@@ -2885,6 +2885,7 @@ Fair
 Faith
 Fajr
 Fall down seven times, get up eight.
+Fallback fonts
 Families
 Family
 Family and kin
@@ -9633,6 +9634,7 @@ Trash item
 Tray
 Tray items (role, status, icons, menus)
 Treble boost
+Tried in order for scripts the interface font lacks (e.g. CJK)
 Tries before giving up on a station that dropped
 Trigger size
 Trim is unavailable for this filesystem or mount.

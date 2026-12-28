@@ -12671,3 +12671,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} kurulmadı. Daha sonra Studio → Uygulamalar'dan veya `{command}` ile kur."
 "{app}, a terminal you can add" = "{app}, ekleyebileceğin bir terminal"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (con ayarlarında, Appearance altında bir kez seç)"
+"Fallback fonts" = "Yedek yazı tipleri"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Arayüz yazı tipinde bulunmayan alfabeler için (örn. CJK) sırayla denenir"

@@ -12702,3 +12702,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} не установлен. Установите его позже в Studio → Приложения или командой `{command}`."
 "{app}, a terminal you can add" = "{app}, терминал, который можно добавить"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (выберите её один раз в настройках con, раздел Appearance)"
+"Fallback fonts" = "Резервные шрифты"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Применяются по порядку для письменностей, которых нет в шрифте интерфейса (напр., CJK)"

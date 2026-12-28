@@ -109,6 +109,7 @@ const MIRRORS: &[(&str, &str)] = &[
     ),
     ("/typography/arabic_font", "/studio/typography/arabic_font"),
     ("/typography/mono_font", "/studio/typography/mono_font"),
+    ("/typography/fallback_fonts", "/studio/typography/fallback_fonts"),
     ("/typography/studio_font", "/studio/typography/studio_font"),
     ("/typography/weight", "/studio/typography/weight"),
     ("/motion/stiffness", "/studio/motion/stiffness"),

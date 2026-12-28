@@ -12666,3 +12666,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "{app} no se instaló. Instálalo más tarde desde Studio → Aplicaciones o con `{command}`."
 "{app}, a terminal you can add" = "{app}, una terminal que puedes añadir"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (elígelo una vez en los ajustes de con, en Appearance)"
+"Fallback fonts" = "Fuentes de respaldo"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Se prueban en orden para escrituras que faltan en la fuente de la interfaz (p. ej. CJK)"

@@ -12330,3 +12330,5 @@
 "{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`." = "Chưa cài {app}. Hãy cài sau trong Studio → Ứng dụng, hoặc bằng `{command}`."
 "{app}, a terminal you can add" = "{app}, một terminal bạn có thể thêm"
 "~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)" = "~/.config/con/themes/mandara (chọn một lần trong cài đặt của con, mục Appearance)"
+"Fallback fonts" = "Phông dự phòng"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Thử theo thứ tự cho các chữ viết mà phông giao diện không có (vd. CJK)"

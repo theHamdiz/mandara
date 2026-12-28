@@ -1920,6 +1920,10 @@ pub struct TypographyConfig {
     pub display_font: String,
     pub arabic_font: String,
     pub mono_font: String,
+    /// Extra fallback families for scripts missing from the primary font
+    /// (e.g. CJK), tried in order after `arabic_font` and before automatic
+    /// per-language fallbacks. Empty = automatic.
+    pub fallback_fonts: Vec<String>,
     /// Per-surface families (empty = the interface font; the clocks follow
     /// the display font). Any name works: one that isn't installed falls
     /// back like the families above.
@@ -1959,6 +1963,7 @@ impl Default for TypographyConfig {
             display_font: "Alexandria".into(),
             arabic_font: "Alexandria".into(),
             mono_font: "CaskaydiaCove Nerd Font Mono".into(),
+            fallback_fonts: Vec::new(),
             bar_font: String::new(),
             panels_font: String::new(),
             studio_font: String::new(),

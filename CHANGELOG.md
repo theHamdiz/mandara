@@ -6,7 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Add con, a fast terminal that wears your colors, and open terminal apps in more terminals.
+Add con, a fast terminal that wears your colors, choose your own fonts for
+Korean, Japanese, Chinese and other scripts, and open terminal apps in more
+terminals.
 
 ### New
 
@@ -19,6 +21,10 @@ Add con, a fast terminal that wears your colors, and open terminal apps in more 
 - **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
   choose *mandara* once in con's settings, and its open windows follow every
   theme change.
+- **Fallback fonts of your choice.** List the fonts you want for scripts your
+  interface font doesn't cover, such as Korean, Japanese or Chinese, in Studio →
+  Typography → Families. Leave the list empty and Mandara keeps choosing for
+  you. Thanks to @BerniceHole.
 
 ### Fixed
 

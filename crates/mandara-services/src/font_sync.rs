@@ -117,6 +117,18 @@ fn default_arabic() -> String {
     mandara_config::TypographyConfig::default().arabic_font
 }
 
+fn normalize_fallbacks(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || out.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
 /// Families Mandara pushes to the desktop.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Families {
@@ -125,6 +137,8 @@ pub struct Families {
     #[serde(default = "default_arabic")]
     pub arabic: String,
     pub mono: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<String>,
 }
 
 impl Families {
@@ -134,6 +148,7 @@ impl Families {
             display: t.display_font.trim().to_string(),
             arabic: t.arabic_font.trim().to_string(),
             mono: t.mono_font.trim().to_string(),
+            fallback: normalize_fallbacks(&t.fallback_fonts),
         }
     }
 
@@ -145,6 +160,7 @@ impl Families {
             display: self.display.trim().to_string(),
             arabic: self.arabic.trim().to_string(),
             mono: self.mono.trim().to_string(),
+            fallback: normalize_fallbacks(&self.fallback),
         }
     }
 
@@ -622,12 +638,25 @@ const ARABIC_SCRIPT_RANGES: &[std::ops::RangeInclusive<u32>] = &[
 fn fontconfig_body(f: &Families) -> String {
     use std::fmt::Write as _;
 
-    let ui = xml_escape(f.ui.trim());
+    let ui_trimmed = f.ui.trim();
+    let ui = xml_escape(ui_trimmed);
     let display = xml_escape(f.display.trim());
-    let mono = xml_escape(f.mono.trim());
+    let mono_trimmed = f.mono.trim();
+    let mono = xml_escape(mono_trimmed);
     let arabic_trimmed = f.arabic.trim();
     let arabic = xml_escape(arabic_trimmed);
     let arabic_slot = if arabic.is_empty() { String::new() } else { format!("<family>{arabic}</family>") };
+    let fallback_list: Vec<String> = normalize_fallbacks(&f.fallback)
+        .into_iter()
+        .filter(|fam| {
+            !fam.eq_ignore_ascii_case(ui_trimmed)
+                && (arabic_trimmed.is_empty() || !fam.eq_ignore_ascii_case(arabic_trimmed))
+        })
+        .collect();
+    let fallback_slots: String = fallback_list
+        .iter()
+        .map(|fam| format!("<family>{}</family>", xml_escape(fam)))
+        .collect();
 
     let mut out = format!(
         concat!(
@@ -637,7 +666,7 @@ fn fontconfig_body(f: &Families) -> String {
             "<fontconfig>\n",
             "  <alias binding=\"strong\">\n",
             "    <family>sans-serif</family>\n",
-            "    <prefer><family>{ui}</family>{arabic_slot}</prefer>\n",
+            "    <prefer><family>{ui}</family>{arabic_slot}{fallback_slots}</prefer>\n",
             "  </alias>\n",
             "  <alias binding=\"strong\">\n",
             "    <family>serif</family>\n",
@@ -649,13 +678,14 @@ fn fontconfig_body(f: &Families) -> String {
             "  </alias>\n",
             "  <alias binding=\"strong\">\n",
             "    <family>system-ui</family>\n",
-            "    <prefer><family>{ui}</family>{arabic_slot}</prefer>\n",
+            "    <prefer><family>{ui}</family>{arabic_slot}{fallback_slots}</prefer>\n",
             "  </alias>\n",
         ),
         ui = ui,
         display = display,
         mono = mono,
         arabic_slot = arabic_slot,
+        fallback_slots = fallback_slots,
     );
 
     if !arabic_trimmed.is_empty() {
@@ -691,12 +721,50 @@ fn fontconfig_body(f: &Families) -> String {
             ),
             arabic = arabic,
         );
+    }
 
-        // Append the Arabic fallback strongly to UI/display/common desktop faces
+    // Append Arabic and user fallback families strongly to the UI face in one
+    // `<edit>` so Fontconfig's `mode="append"` preserves `arabic` ahead of
+    // `fallback_list` (separate append blocks reverse order right after `ui`).
+    let mut ui_appends = String::new();
+    if !arabic_trimmed.is_empty() && !ui_trimmed.eq_ignore_ascii_case(arabic_trimmed) {
+        let _ = write!(ui_appends, "<string>{arabic}</string>");
+    }
+    for fam in &fallback_list {
+        let _ = write!(ui_appends, "<string>{}</string>", xml_escape(fam));
+    }
+    if !ui_trimmed.is_empty() && !ui_appends.is_empty() {
+        if fallback_list.is_empty() {
+            let _ = writeln!(
+                out,
+                "  <match target=\"pattern\">\n    <test name=\"family\" compare=\"eq\"><string>{ui}</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\">{ui_appends}</edit>\n  </match>",
+            );
+        } else {
+            // Keep proportional user fallbacks out of `serif` and `monospace`
+            // queries (including when `ui` shares a family with `arabic`,
+            // `display`, or `mono`, or when `mandara_ar` prepends `arabic`).
+            let mut guards = String::from(
+                "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>serif</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>monospace</string></test>\n",
+            );
+            if !mono_trimmed.is_empty() && !mono_trimmed.eq_ignore_ascii_case(ui_trimmed) {
+                let _ = writeln!(
+                    guards,
+                    "    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>{mono}</string></test>",
+                );
+            }
+            let _ = writeln!(
+                out,
+                "  <match target=\"pattern\">\n{guards}    <test name=\"family\" compare=\"eq\"><string>{ui}</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\">{ui_appends}</edit>\n  </match>",
+            );
+        }
+    }
+
+    if !arabic_trimmed.is_empty() {
+        // Append the Arabic fallback strongly to display/mono/common desktop faces
         // so queries without an explicit Arabic `charset` still fall back to it
         // when the primary face lacks Arabic glyphs.
-        let mut seen: Vec<&str> = Vec::new();
-        for fam in [f.ui.as_str(), f.display.as_str(), f.mono.as_str(), "Adwaita Sans", "Cantarell", "DejaVu Sans", "Noto Sans"] {
+        let mut seen: Vec<&str> = if ui_trimmed.is_empty() { Vec::new() } else { vec![ui_trimmed] };
+        for fam in [f.display.as_str(), f.mono.as_str(), "Adwaita Sans", "Cantarell", "DejaVu Sans", "Noto Sans"] {
             let trimmed = fam.trim();
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(arabic_trimmed) || seen.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
                 continue;
@@ -1190,6 +1258,15 @@ fn apply_fontconfig_at(
     let created = current.is_none() || adopted_mandara;
     let previous = if adopted_mandara { None } else { current.clone() };
     remember(record, target, "fontconfig", previous, created);
+    // Stage the incoming body digest on the very first write too so an
+    // interruption after `write` leaves version-independent SHA-256 ownership
+    // evidence even for older releases that do not know about `fallback`.
+    if !already_recorded
+        && needs_write
+        && let Some(before) = record.before.iter_mut().find(|b| b.target == target)
+    {
+        before.pending_written = Some(body_digest.into());
+    }
 
     let mut journal_remembered = false;
     if !already_recorded
@@ -1358,7 +1435,7 @@ fn is_definitely_missing(path: &Path) -> bool {
 fn cleanup_phantom_entries(env: &ApplyEnv, record: &mut Record) -> bool {
     let before_len = record.before.len();
     record.before.retain(|entry| {
-        if !(entry.created && entry.written.is_none() && entry.pending_written.is_none()) {
+        if !(entry.created && entry.written.is_none()) {
             return true;
         }
         if let Some(path) = fontconfig_target_path(env, &entry.target) {
@@ -2168,7 +2245,7 @@ pub mod admin {
     }
 
     impl Action {
-        pub const USAGE: &str = "usage: mandara fonts-admin apply --ui <UI> --display <DISPLAY> --arabic <ARABIC> --mono <MONO> [--config-dir <DIR>] | restore [--config-dir <DIR>]";
+        pub const USAGE: &str = "usage: mandara fonts-admin apply --ui <UI> --display <DISPLAY> --arabic <ARABIC> --mono <MONO> [--fallback <FAMILY>]... [--config-dir <DIR>] | restore [--config-dir <DIR>]";
 
         pub fn parse(args: &[String]) -> Result<Self, String> {
             let Some((sub, rest)) = args.split_first() else {
@@ -2177,6 +2254,7 @@ pub mod admin {
             match sub.as_str() {
                 "apply" => {
                     let (mut ui, mut display, mut arabic, mut mono, mut config_dir) = (None, None, Some(String::new()), None, None);
+                    let mut fallback: Vec<String> = Vec::new();
                     let mut i = 0;
                     while i < rest.len() {
                         let flag = rest[i].as_str();
@@ -2186,6 +2264,7 @@ pub mod admin {
                             "--display" => display = Some(validate_family(val, false)?),
                             "--arabic" => arabic = Some(validate_family(val, true)?),
                             "--mono" => mono = Some(validate_family(val, false)?),
+                            "--fallback" => fallback.push(validate_family(val, false)?),
                             "--config-dir" => config_dir = Some(validate_config_arg(val)?),
                             _ => return Err(Self::USAGE.into()),
                         }
@@ -2197,6 +2276,7 @@ pub mod admin {
                             display: display.ok_or_else(|| Self::USAGE.to_string())?,
                             arabic: arabic.unwrap_or_default(),
                             mono: mono.ok_or_else(|| Self::USAGE.to_string())?,
+                            fallback: normalize_fallbacks(&fallback),
                         },
                         config_dir,
                     })
@@ -2787,7 +2867,7 @@ mod tests {
     }
 
     fn families() -> Families {
-        Families { ui: "Inter".into(), display: "Alexandria".into(), arabic: "Alexandria".into(), mono: "CaskaydiaCove Nerd Font Mono".into() }
+        Families { ui: "Inter".into(), display: "Alexandria".into(), arabic: "Alexandria".into(), mono: "CaskaydiaCove Nerd Font Mono".into(), fallback: Vec::new() }
     }
 
     #[test]
@@ -2880,7 +2960,7 @@ mod tests {
         let env = ApplyEnv::under(root.path());
         let cfg = &env.config;
         let old = families();
-        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into() };
+        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into(), fallback: Vec::new() };
         std::fs::create_dir_all(cfg.join("gtk-3.0")).unwrap();
         std::fs::write(cfg.join("gtk-3.0/settings.ini"), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui())).unwrap();
         let fc = cfg.join(FONTCONFIG_REL);
@@ -2928,7 +3008,7 @@ mod tests {
         let env = ApplyEnv::under(root.path());
         let cfg = &env.config;
         let old = families();
-        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into() };
+        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into(), fallback: Vec::new() };
         let gtk = cfg.join("gtk-3.0");
         std::fs::create_dir_all(&gtk).unwrap();
         std::fs::write(gtk.join("settings.ini"), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui())).unwrap();
@@ -3665,6 +3745,7 @@ mod tests {
             display: "DejaVu Sans".into(),
             mono: "TestMono".into(),
             arabic: "TestArabic".into(),
+            fallback: Vec::new(),
         };
         let rules_path = root.path().join("mandara.conf");
         std::fs::write(&rules_path, fontconfig_body(&f)).unwrap();
@@ -4447,6 +4528,7 @@ mod tests {
             display: cfg.typography.display_font.clone(),
             arabic: cfg.typography.arabic_font.clone(),
             mono: cfg.typography.mono_font.clone(),
+            fallback: cfg.typography.fallback_fonts.clone(),
         };
         assert_eq!(fontconfig_body(&untrimmed), fontconfig_body(&derived));
         assert_eq!(fontconfig_body(&admin_families), fontconfig_body(&derived));
@@ -4465,5 +4547,205 @@ mod tests {
             assert_eq!(fontconfig_action_needed(&cfg, &env), None);
             std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    #[test]
+    fn fontconfig_includes_user_fallback_fonts_for_sans_only() {
+        let f = Families {
+            ui: "Geist".into(),
+            display: "Alexandria".into(),
+            arabic: "Noto Sans Arabic".into(),
+            mono: "GeistMono Nerd Font Mono".into(),
+            fallback: vec![
+                "  IBM Plex Sans JP ".into(),
+                "".into(),
+                "Pretendard".into(),
+                "pretendard".into(),
+                "Geist".into(),
+            ],
+        };
+        let xml = fontconfig_body(&f);
+        assert!(
+            xml.contains("<family>sans-serif</family>\n    <prefer><family>Geist</family><family>Noto Sans Arabic</family><family>IBM Plex Sans JP</family><family>Pretendard</family></prefer>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<family>system-ui</family>\n    <prefer><family>Geist</family><family>Noto Sans Arabic</family><family>IBM Plex Sans JP</family><family>Pretendard</family></prefer>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<family>monospace</family>\n    <prefer><family>GeistMono Nerd Font Mono</family><family>Noto Sans Arabic</family></prefer>"),
+            "monospace should not include proportional sans fallbacks:\n{xml}"
+        );
+        assert!(
+            xml.contains("<test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>serif</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>monospace</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>GeistMono Nerd Font Mono</string></test>\n    <test name=\"family\" compare=\"eq\"><string>Geist</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>Noto Sans Arabic</string><string>IBM Plex Sans JP</string><string>Pretendard</string></edit>"),
+            "{xml}"
+        );
+        assert_eq!(
+            xml.matches("<test name=\"family\" compare=\"eq\"><string>Geist</string></test>").count(),
+            1,
+            "UI family should have a single combined match block:\n{xml}"
+        );
+
+        // Empty arabic still emits user fallback match for UI, and ui == arabic avoids duplicating arabic
+        // while keeping user fallbacks off serif/monospace queries.
+        let no_arabic = Families { arabic: String::new(), ..f.clone() };
+        let no_arabic_xml = fontconfig_body(&no_arabic);
+        assert!(
+            no_arabic_xml.contains("<test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>serif</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>monospace</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>GeistMono Nerd Font Mono</string></test>\n    <test name=\"family\" compare=\"eq\"><string>Geist</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>IBM Plex Sans JP</string><string>Pretendard</string></edit>"),
+            "{no_arabic_xml}"
+        );
+        let same_ui_ar = Families { ui: "Alexandria".into(), arabic: "Alexandria".into(), fallback: vec!["Pretendard".into()], ..f.clone() };
+        let same_xml = fontconfig_body(&same_ui_ar);
+        assert!(
+            same_xml.contains("<test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>serif</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>monospace</string></test>\n    <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>GeistMono Nerd Font Mono</string></test>\n    <test name=\"family\" compare=\"eq\"><string>Alexandria</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>Pretendard</string></edit>"),
+            "{same_xml}"
+        );
+        assert_eq!(
+            same_xml.matches("<test name=\"family\" compare=\"eq\"><string>Alexandria</string></test>").count(),
+            1,
+            "{same_xml}"
+        );
+
+        // Runtime Fontconfig check when `ui == arabic`: sans-serif and UI queries
+        // resolve Hangul via the user fallback, while monospace stays untouched.
+        if let Ok(fc) = std::process::Command::new("fc-match").arg("--version").output()
+            && fc.status.success()
+        {
+            let root = tempfile::tempdir().unwrap();
+            let fonts_dir = root.path().join("fonts");
+            let cache_dir = root.path().join("cache");
+            let home_dir = root.path().join("home");
+            std::fs::create_dir_all(&fonts_dir).unwrap();
+            std::fs::create_dir_all(&cache_dir).unwrap();
+            std::fs::create_dir_all(&home_dir).unwrap();
+
+            std::fs::write(fonts_dir.join("TestShared.ttf"), build_minimal_ttf("TestShared", &[(0x0020, 0x007E), (0x0600, 0x06FF)], false)).unwrap();
+            std::fs::write(fonts_dir.join("TestMono.ttf"), build_minimal_ttf("TestMono", &[(0x0020, 0x007E)], true)).unwrap();
+            std::fs::write(fonts_dir.join("TestFallback.ttf"), build_minimal_ttf("TestFallback", &[(0xAC00, 0xAC10)], false)).unwrap();
+            std::fs::write(fonts_dir.join("TestOtherCJK.ttf"), build_minimal_ttf("TestOtherCJK", &[(0xAC00, 0xAC10)], false)).unwrap();
+
+            let shared = Families {
+                ui: "TestShared".into(),
+                display: "TestShared".into(),
+                arabic: "TestShared".into(),
+                mono: "TestMono".into(),
+                fallback: vec!["TestFallback".into()],
+            };
+            let rules_path = root.path().join("mandara.conf");
+            std::fs::write(&rules_path, fontconfig_body(&shared)).unwrap();
+            let fc_conf = root.path().join("fonts.conf");
+            std::fs::write(
+                &fc_conf,
+                format!(
+                    "<?xml version=\"1.0\"?>\n\
+                     <!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n\
+                     <fontconfig>\n\
+                       <dir>{}</dir>\n\
+                       <cachedir>{}</cachedir>\n\
+                       <include>{}</include>\n\
+                       <alias><family>monospace</family><prefer><family>TestOtherCJK</family></prefer></alias>\n\
+                     </fontconfig>\n",
+                    fonts_dir.display(),
+                    cache_dir.display(),
+                    rules_path.display(),
+                ),
+            )
+            .unwrap();
+            let fc_match = |pat: &str| -> String {
+                let out = std::process::Command::new("fc-match")
+                    .env("FONTCONFIG_FILE", &fc_conf)
+                    .env("HOME", &home_dir)
+                    .args(["-f", "%{family}", pat])
+                    .output()
+                    .expect("fc-match runs");
+                assert!(out.status.success(), "fc-match failed for {pat}: {}", String::from_utf8_lossy(&out.stderr));
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            };
+            assert_eq!(fc_match("sans-serif:charset=ac00"), "TestFallback");
+            assert_eq!(fc_match("TestShared:charset=ac00"), "TestFallback");
+            assert_eq!(fc_match("monospace:charset=ac00"), "TestOtherCJK");
+        }
+
+        // First automatic write stages `pending_written` digest before touching disk
+        // so even a downgrade/older release that ignores `fallback` can still restore.
+        {
+            let root = tempfile::tempdir().unwrap();
+            let env = ApplyEnv::under(root.path());
+            let mut rec = Record::default();
+            let mut report = Report::default();
+            let body = fontconfig_body(&f);
+            let digest = digest_tag(&body);
+            // Simulate a Flatpak journal remember written right before `write` lands.
+            let mut journal = RecordJournal::open(&env.record, 1, &rec).unwrap();
+            let fp_path = root.path().join("fp.conf");
+            apply_fontconfig_at(&env, &mut rec, &mut report, Some(&mut journal), "flatpak:org.test.Stage", &fp_path, &body, &digest).unwrap();
+            drop(journal);
+            let journal_text = std::fs::read_to_string(RecordJournal::path_for(&env.record)).unwrap();
+            let first_line = journal_text.lines().next().expect("remember journal line");
+            let first_entry: JournalLine = serde_json::from_str(first_line).unwrap();
+            match first_entry.op {
+                JournalOp::Remember { before } => {
+                    assert_eq!(before.pending_written.as_deref(), Some(digest.as_str()));
+                }
+                _ => panic!("expected Remember as first journal op: {first_line}"),
+            }
+
+            // Simulate an interrupted first host write where the drop-in landed with
+            // custom fallbacks while `written` stayed `None` and an older release
+            // dropped `fallback` from `record.families`.
+            let interrupted_env = ApplyEnv::under(&root.path().join("interrupted"));
+            let dropin = interrupted_env.config.join(FONTCONFIG_REL);
+            std::fs::create_dir_all(dropin.parent().unwrap()).unwrap();
+            std::fs::write(&dropin, &body).unwrap();
+            let mut legacy_families = f.clone();
+            legacy_families.fallback.clear();
+            save_record(
+                &interrupted_env,
+                &Record {
+                    tx_id: 1,
+                    families: Some(legacy_families),
+                    before: vec![Before {
+                        target: FONTCONFIG_REL.into(),
+                        group: "fontconfig".into(),
+                        value: None,
+                        created: true,
+                        written: None,
+                        pending_written: Some(digest),
+                    }],
+                },
+            )
+            .unwrap();
+            let gs = FakeGs::default();
+            let res = restore(&interrupted_env, &gs).unwrap();
+            assert!(res.kept.is_empty(), "interrupted first write must restore cleanly: {res:?}");
+            assert!(!dropin.exists());
+        }
+
+        let parsed = admin::Action::parse(&[
+            "apply".into(),
+            "--ui".into(),
+            "Geist".into(),
+            "--display".into(),
+            "Alexandria".into(),
+            "--arabic".into(),
+            "Noto Sans Arabic".into(),
+            "--mono".into(),
+            "GeistMono Nerd Font Mono".into(),
+            "--fallback".into(),
+            "IBM Plex Sans JP".into(),
+            "--fallback".into(),
+            "Pretendard".into(),
+        ])
+        .unwrap();
+        let admin::Action::Apply { families: parsed_f, .. } = parsed else { unreachable!() };
+        assert_eq!(parsed_f.fallback, vec!["IBM Plex Sans JP", "Pretendard"]);
+
+        // Existing font-sync.json records without a `fallback` key still deserialize.
+        let legacy: Families = serde_json::from_str(
+            r#"{"ui":"Inter","display":"Alexandria","arabic":"Alexandria","mono":"JetBrains Mono"}"#,
+        )
+        .unwrap();
+        assert!(legacy.fallback.is_empty());
     }
 }

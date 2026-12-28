@@ -2703,6 +2703,16 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Typography,
+            tk("Families"),
+            "/typography/fallback_fonts",
+            tk("Fallback fonts"),
+            tk("Tried in order for scripts the interface font lacks (e.g. CJK)"),
+            List {
+                placeholder: "Pretendard, IBM Plex Sans JP",
+            },
+        ),
+        s(
+            Typography,
             tk("Each surface"),
             "/typography/bar_font",
             tk("Bar"),
