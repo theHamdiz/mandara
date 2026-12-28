@@ -167,6 +167,12 @@ pub struct LooksState {
     /// Picking a look keeps your component designs instead of applying the
     /// look's own (Studio → Themes → Components). Off: a look changes them.
     pub keep_components: bool,
+    /// Looks of yours that Studio's gallery puts away (their ids). They stay
+    /// saved, and a hidden one can still be applied.
+    pub hidden: Vec<String>,
+    /// Themes of yours (`~/.config/mandara/themes`) put away the same way,
+    /// also from the launcher, the main menu and "Next theme" (their ids).
+    pub hidden_themes: Vec<String>,
     /// The desktop widgets the look added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub widgets: Vec<OwnedWidget>,
@@ -189,6 +195,30 @@ pub struct LooksState {
     pub print: String,
 }
 
+impl LooksState {
+    /// Puts away (or brings back) one of your Looks, or one of your themes.
+    pub fn set_hidden(list: &mut Vec<String>, id: &str, hidden: bool) {
+        list.retain(|x| x != id);
+        if hidden {
+            list.push(id.to_string());
+        }
+    }
+
+    /// Whether your Look `id` is on or put away.
+    pub fn names(&self, id: &str) -> bool {
+        self.active == id || self.hidden.iter().any(|x| x == id)
+    }
+
+    /// Your Look `id` is deleted: your setup stays as it is, and a new Look
+    /// with the same id starts in the gallery.
+    pub fn forget(&mut self, id: &str) {
+        if self.active == id {
+            self.active.clear();
+        }
+        Self::set_hidden(&mut self.hidden, id, false);
+    }
+}
+
 impl Default for LooksState {
     fn default() -> Self {
         Self {
@@ -199,6 +229,8 @@ impl Default for LooksState {
             plugins_undisabled: Vec::new(),
             plugins_disabled: Vec::new(),
             keep_components: false,
+            hidden: Vec::new(),
+            hidden_themes: Vec::new(),
             widgets: Vec::new(),
             widgets_tracked: false,
             mirrored: None,
@@ -1069,6 +1101,8 @@ impl LookDef {
             active: active.to_string(),
             wallpaper_colors: matches!(c.theme.source, ThemeSource::Wallpaper { .. }),
             keep_components: prev.keep_components,
+            hidden: prev.hidden,
+            hidden_themes: prev.hidden_themes,
             widgets,
             widgets_tracked: true,
             mirrored: Some(c.general.locale.is_rtl()),
@@ -1499,6 +1533,8 @@ pub fn restore(
     c.style.keep_slider_visualizers(&cfg.style);
     c.looks = LooksState {
         keep_components: cfg.looks.keep_components,
+        hidden: cfg.looks.hidden.clone(),
+        hidden_themes: cfg.looks.hidden_themes.clone(),
         ..LooksState::default()
     };
     Ok(c)

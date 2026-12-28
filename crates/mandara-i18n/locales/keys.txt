@@ -3914,6 +3914,7 @@ Include marketplace plugins
 Include nearby devices that can be paired; pairing always needs your confirmation
 Include the pointer
 Included
+Included with Mandara
 Included with Mandara, no download needed
 Index (see calendar sources) or name
 Index lines
@@ -7855,6 +7856,7 @@ Show folder
 Show for
 Show formats, ramp and contrast for the new color
 Show hidden & helper entries
+Show hidden ({count})
 Show idle items
 Show idle light in the bar
 Show in Applications
@@ -10610,6 +10612,7 @@ Your latest changes are not saved yet ({error}).
 Your local repositories at a glance: branch, uncommitted changes, unpushed commits
 Your location
 Your logo or picture at boot
+Your looks
 Your machine at a glance, screen time, the next prayer, a search field, your GitHub year, exchange rates, AI usage and your games
 Your marketplace plugins are current
 Your name for this device (empty: its own name)
@@ -10648,6 +10651,7 @@ Your tasks; click one to tick it
 Your templates
 Your text (“ / ” starts a new line or column)
 Your theme's colours; a click copies one
+Your themes
 Your time in each app shows up here as you use them
 Your to-dos, a sticky note, the focus timer, a quote and notebook tabs on the desktop; tick tasks and run the timer right there
 Your translation appears here

@@ -4387,6 +4387,7 @@
 "Dry run: nothing was changed." = "Deneme çalıştırması: hiçbir şey değişmedi."
 "Switched to {name}." = "{name} olarak değiştirildi."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Bir sonraki oturum açışınızda veya yeniden başlatmada geçerli olur. Mevcut oturumunuza dokunulmaz."
+"Your system's own configuration chooses the login screen. Change it there." = "Giriş ekranını sisteminin kendi yapılandırması belirler. Oradan değiştir."
 "No login manager is enabled" = "Etkin bir oturum açma yöneticisi yok"
 "Recommended · default" = "Önerilen · varsayılan"
 "Use" = "Kullan"
@@ -12660,6 +12661,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · zaten güncel"
+"Your looks" = "Görünümlerin"
+"Your themes" = "Temaların"
+"Show hidden ({count})" = "Gizlenenleri göster ({count})"
+"Included with Mandara" = "Mandara ile gelenler"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "Bir terminal olan con'u da kur (Studio → Uygulamalar daha sonra da kurabilir)."

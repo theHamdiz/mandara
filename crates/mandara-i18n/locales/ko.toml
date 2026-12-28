@@ -5209,6 +5209,7 @@
 "Take an entry out of a collection" = "컬렉션에서 항목 빼기"
 "Take screenshot" = "스크린샷 찍기"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "다음에 로그인하거나 다시 시작할 때 적용됩니다. 현재 세션은 변경되지 않습니다."
+"Your system's own configuration chooses the login screen. Change it there." = "로그인 화면은 시스템 자체 설정에서 정해집니다. 그곳에서 변경하세요."
 "Tall bars side by side" = "나란히 선 긴 막대"
 "Tallest it grows; fewer rows show when this is low" = "최대 높이입니다. 값이 낮으면 표시되는 행이 줄어듭니다"
 "Tallest panel, as a share of the screen height the bar leaves free" = "패널 최대 높이(바를 제외한 화면 높이 대비 비율)"
@@ -12420,6 +12421,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 이미 최신 상태"
+"Your looks" = "내 룩"
+"Your themes" = "내 테마"
+"Show hidden ({count})" = "숨긴 항목 보기 ({count})"
+"Included with Mandara" = "Mandara 기본 제공"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "터미널인 con도 설치합니다(나중에 Studio → 애플리케이션에서 설치할 수 있습니다)."

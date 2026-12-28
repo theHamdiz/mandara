@@ -44,6 +44,7 @@ use mandara_ui::lock::paint::TextPainter;
 use mandara_ui::state::update_config;
 
 use super::compositor_page::{badge, card, chip, heading};
+use super::own_group::{Count, Gallery};
 use super::themes_page::section_head;
 use super::{StudioView, swatch_list};
 use crate::registry::desktop_settings::COMPONENTS;
@@ -400,8 +401,10 @@ fn visibility_probe(key: String) -> AnyElement {
                     s.remove(&key)
                 }
             });
+            // While a frame is being drawn a refresh does nothing: ask for it
+            // after this one, or a card that a click put on screen stays empty.
             if changed {
-                window.refresh();
+                window.on_next_frame(|window, _| window.refresh());
             }
         },
         |_, _, _, _| {},
@@ -997,21 +1000,22 @@ impl StudioView {
     /// Looks as a compact list (swatch, name in the look's face, its line,
     /// a hover preview of its mock), or with "Show previews" the large
     /// cards.
-    fn looks_list(&self, cfg: &ShellConfig, p: &MandaraPalette, yours: &[UserLook]) -> AnyElement {
+    fn looks_list(&self, cfg: &ShellConfig, p: &MandaraPalette, yours: &[UserLook], cx: &mut Context<Self>) -> AnyElement {
         let active = cfg.looks.active.as_str();
         let keep = cfg.looks.keep_components;
         let snapshot = std::sync::Arc::new(cfg.clone());
-        let own = yours.iter().enumerate().filter_map(|(i, mine)| {
-            let parent = mine.parent()?;
+        let count = Count::of(Gallery::Looks, cfg, yours.iter().map(|l| l.id.as_str()));
+        let mut own: Vec<AnyElement> = Vec::with_capacity(count.all);
+        for (i, mine) in yours.iter().enumerate() {
+            let Some(parent) = mine.parent().filter(|_| Gallery::Looks.listed(cfg, &mine.id, cx)) else {
+                continue;
+            };
+            let hide = Gallery::Looks.hide_button(cfg, &mine.id, p);
             let view = user_view(mine, parent);
             let lp = user_palette(mine);
             let (cfg, tip_palette, apply) = (snapshot.clone(), lp.clone(), mine.clone());
-            let line = format!(
-                "{} · {}",
-                t("Yours"),
-                tf("From {look}", &[("look", &parent.name)])
-            );
-            Some(
+            let line = tf("From {look}", &[("look", &parent.name)]);
+            own.push(
                 swatch_list::row(
                     ("look-row-yours", i),
                     &lp,
@@ -1028,9 +1032,10 @@ impl StudioView {
                         .into_any_element()
                 }))
                 .on_click(move |_: &ClickEvent, _, cx| super::looks_yours::apply(&apply, cx))
+                .child(hide)
                 .into_any_element(),
-            )
-        });
+            );
+        }
         let rows = LOOKS.iter().enumerate().map(|(i, look)| {
             let lp = look_palette(i);
             let cfg = snapshot.clone();
@@ -1059,10 +1064,9 @@ impl StudioView {
             .on_click(move |_: &ClickEvent, _, cx| apply_look(look, cx))
             .into_any_element()
         });
-        let rows: Vec<AnyElement> = rows.chain(own).collect();
-        super::grid::fit(self.page.column_w, swatch_list::SWATCH_GRID)
-            .balanced(rows.len())
-            .render(rows)
+        let rows: Vec<AnyElement> = rows.collect();
+        let fit = super::grid::fit(self.page.column_w, swatch_list::SWATCH_GRID).balanced(rows.len());
+        self.own_groups(Gallery::Looks, count, own, rows, fit, p, cx)
     }
 
     fn looks_gallery(
@@ -1082,11 +1086,11 @@ impl StudioView {
             .into_any_element();
         let yours = super::looks_yours::looks(cx).unwrap_or_else(|| Rc::from(Vec::new()));
         if !previews {
-            let list = self.looks_list(cfg, p, &yours);
+            let list = self.looks_list(cfg, p, &yours, cx);
             return self.looks_section(cfg, p, display, list, toggle, cx);
         }
         let active = cfg.looks.active.as_str();
-        let mut tiles = Vec::with_capacity(LOOKS.len() + yours.len());
+        let mut tiles = Vec::with_capacity(LOOKS.len());
         for (i, look) in LOOKS.iter().enumerate() {
             let on = look.id == active;
             // Off screen, a card is its frame and words only: its palette,
@@ -1182,8 +1186,10 @@ impl StudioView {
                     .into_any_element(),
             );
         }
+        let count = Count::of(Gallery::Looks, cfg, yours.iter().map(|l| l.id.as_str()));
+        let mut own = Vec::with_capacity(count.all);
         for (i, mine) in yours.iter().enumerate() {
-            let Some(parent) = mine.parent() else {
+            let Some(parent) = mine.parent().filter(|_| Gallery::Looks.listed(cfg, &mine.id, cx)) else {
                 continue;
             };
             let view = user_view(mine, parent);
@@ -1208,6 +1214,7 @@ impl StudioView {
                         .text_size(px(TEXT_15_PX))
                         .child(mine.name.clone()),
                 )
+                .when(Gallery::Looks.hidden(cfg, &mine.id), |el| el.child(badge(t("Hidden"), p.tertiary)))
                 .when(on, |el| el.child(badge(t("Active"), p.primary)))
                 .when_some(lp.as_ref(), |el, lp| {
                     el.child(
@@ -1229,12 +1236,12 @@ impl StudioView {
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .child(super::looks_yours::yours_badges(mine, p)),
+                        .child(super::looks_yours::origin(mine, p)),
                 )
                 .child(Self::look_actions(&mine.id, true, p, cx));
             let rename = self.look_rename_row(&mine.id, p, cx);
             let apply = mine.clone();
-            tiles.push(
+            own.push(
                 div()
                     .id(("look-yours", i))
                     .flex_1()
@@ -1277,9 +1284,8 @@ impl StudioView {
                     .into_any_element(),
             );
         }
-        let grid = super::grid::fit(self.page.column_w, LOOK_GRID)
-            .balanced(tiles.len())
-            .render(tiles);
+        let fit = super::grid::fit(self.page.column_w, LOOK_GRID).balanced(tiles.len());
+        let grid = self.own_groups(Gallery::Looks, count, own, tiles, fit, p, cx);
         self.looks_section(cfg, p, display, grid, toggle, cx)
     }
 

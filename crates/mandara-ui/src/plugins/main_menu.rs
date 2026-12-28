@@ -366,9 +366,10 @@ const LOOK: &[Action] = &[
         ornament: Ornament::motif(Motif::Zellige, 40.0),
         hint: "theme next",
         run: |cx| {
-            let next = match &config(cx).read(cx).get().theme.source {
-                ThemeSource::Preset { preset } => catalog::next_id(preset),
-                _ => catalog::DEFAULT_THEME.to_string(),
+            let cfg = config(cx).read(cx).snapshot();
+            let next = match &cfg.theme.source {
+                ThemeSource::Preset { preset } => catalog::next_id(preset, &cfg.looks.hidden_themes),
+                _ => catalog::first_id(&cfg.looks.hidden_themes),
             };
             apply_theme(next, cx);
         },

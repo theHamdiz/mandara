@@ -4388,6 +4388,7 @@
 "Dry run: nothing was changed." = "ड्राई रन: कुछ भी नहीं बदला गया।"
 "Switched to {name}." = "{name} पर बदल दिया गया।"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "अगली बार लॉग इन या रीस्टार्ट करने पर लागू होगा। आपका मौजूदा सत्र प्रभावित नहीं होगा।"
+"Your system's own configuration chooses the login screen. Change it there." = "आपके सिस्टम का अपना कॉन्फ़िगरेशन लॉगिन स्क्रीन तय करता है। इसे वहीं बदलें।"
 "No login manager is enabled" = "कोई लॉगिन मैनेजर सक्षम नहीं है"
 "Recommended · default" = "अनुशंसित · डिफ़ॉल्ट"
 "Use" = "उपयोग करें"
@@ -12663,6 +12664,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · पहले से अद्यतन"
+"Your looks" = "आपके लुक"
+"Your themes" = "आपकी थीम"
+"Show hidden ({count})" = "छिपाए हुए दिखाएँ ({count})"
+"Included with Mandara" = "Mandara के साथ शामिल"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "con नाम का टर्मिनल भी इंस्टॉल करें (Studio → ऐप्लिकेशन से बाद में भी इंस्टॉल हो सकता है)।"

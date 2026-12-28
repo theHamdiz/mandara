@@ -1,15 +1,17 @@
 //! Studio → Themes → Looks: your own Looks ([`mandara_config::user_looks`]).
 //!
-//! * Their cards sit after the built-in ones with the same mock, a
-//!   **Yours** badge and the Look they come from; each can be applied,
-//!   renamed, duplicated, exported and deleted. Built-in cards export too.
+//! * Their cards sit in a group of their own before the built-in ones
+//!   ([`super::own_group`]) with the same mock and the Look they come from;
+//!   each can be applied, renamed, duplicated, exported, hidden and deleted.
+//!   Built-in cards export too.
 //! * **Save as new Look** keeps what you changed on the active Look under a
 //!   name; **Import a Look…** picks a file through the desktop portal.
-//! * Customizing an applied Look makes its child: Studio notices the change
+//! * What you change stays in the Look you are on: Studio notices it
 //!   ([`watch`]: one check, [`CHECK_DEBOUNCE`] after the last edit, off the
-//!   UI thread, the stale result of an older check dropped), saves
-//!   "‹Look› · Custom" once per Look per Studio session and keeps updating
-//!   that one file as you go on. A built-in Look is never written. Studio
+//!   UI thread, the stale result of an older check dropped) and updates that
+//!   Look's file. A built-in Look is never written: the first change to one
+//!   makes your own, "‹Look› · Custom", once per Look per Studio session,
+//!   and the rest goes into it. Studio
 //!   does this while it runs, and on start for changes made meanwhile (the
 //!   desktop edit mode, `mandara msg`).
 //!
@@ -18,6 +20,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, ClickEvent, Context, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Task, div, prelude::FluentBuilder as _, px};
@@ -31,7 +34,8 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
-use super::compositor_page::{badge, chip, tip};
+use super::compositor_page::{chip, tip};
+use super::own_group::Gallery;
 use super::{StudioView, form};
 use crate::tokens::*;
 
@@ -52,8 +56,8 @@ pub(crate) struct Yours {
     pub(super) note: Option<(String, bool)>,
     armed: Option<(String, Instant)>,
     pub(super) renaming: Option<String>,
-    /// This session's child of each Look you applied (applied id → child
-    /// id), and the names they were given (an untouched name may go again
+    /// This session's child of each built-in Look you applied (applied id →
+    /// child id), and the names they were given (an untouched name may go again
     /// when the child turns back into its parent).
     session: HashMap<String, String>,
     auto_names: HashMap<String, String>,
@@ -61,9 +65,65 @@ pub(crate) struct Yours {
     pending: Option<Task<()>>,
     check: u64,
     watching: bool,
+    saves: Saves,
 }
 
 impl Global for Yours {}
+
+/// Puts the saves of what you change in order: the watcher writes in the
+/// background and a switch writes at once, both the same file, so an older
+/// save must neither land over a newer one nor be remembered after it.
+#[derive(Clone, Default)]
+struct Saves(Arc<Mutex<Order>>);
+
+#[derive(Default)]
+struct Order {
+    /// The newest save asked for; an older one no longer writes.
+    newest: u64,
+    /// The save the file has.
+    written: u64,
+}
+
+impl Saves {
+    fn order(&self) -> MutexGuard<'_, Order> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks for a save; those asked for before no longer write.
+    fn ask(&self) -> u64 {
+        let mut order = self.order();
+        order.newest += 1;
+        order.newest
+    }
+
+    /// Runs `write` unless a newer save was asked for (`None`).
+    fn write<T, E>(&self, save: u64, write: impl FnOnce() -> Result<T, E>) -> Result<Option<T>, E> {
+        let mut order = self.order();
+        if order.newest != save {
+            return Ok(None);
+        }
+        let done = write()?;
+        order.written = save;
+        Ok(Some(done))
+    }
+
+    /// Saves at once in place of any save still waiting. `write` returns
+    /// `None` when there was nothing to save.
+    fn write_now<T, E>(&self, write: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {
+        let mut order = self.order();
+        order.newest += 1;
+        let done = write()?;
+        if done.is_some() {
+            order.written = order.newest;
+        }
+        Ok(done)
+    }
+
+    /// Whether the file still has what `save` wrote.
+    fn is_last(&self, save: u64) -> bool {
+        self.order().written == save
+    }
+}
 
 fn st(cx: &mut App) -> &mut Yours {
     cx.default_global::<Yours>()
@@ -160,23 +220,27 @@ fn run_check(check: u64, cx: &mut App) {
     if active.is_empty() {
         return;
     }
-    let cached = st(cx).looks.as_deref().and_then(|l| l.iter().find(|x| x.id == active).cloned());
-    let builtin = looks::find(&active).is_some();
+    // The Look of yours the change goes into: the one you are on, or the one
+    // this session made of the built-in one.
+    let own = if looks::find(&active).is_some() { st(cx).session.get(&active).cloned() } else { Some(active) };
     let work = cx.background_executor().spawn({
         let cfg = cfg.clone();
         async move {
-            let user = if builtin { None } else { cached.or_else(|| ul::find(&cfg.looks.active)) };
-            let outcome = customized_of(&cfg, user.as_ref());
-            (user, outcome, ul::owned_print(&cfg))
+            // Its file, not the list read earlier: it may have been renamed
+            // or deleted from the command line since.
+            let own = own.and_then(|id| ul::find(&id));
+            let on = own.as_ref().filter(|look| look.id == cfg.looks.active);
+            let outcome = customized_of(&cfg, on);
+            (own, outcome, ul::owned_print(&cfg))
         }
     });
     cx.spawn(async move |cx| {
-        let (user, outcome, print) = work.await;
+        let (own, outcome, print) = work.await;
         cx.update(|cx| {
             if st(cx).check != check {
                 return; // a newer check is on its way
             }
-            settle(&cfg, user, outcome, print, cx);
+            settle(&cfg, own, outcome, print, cx);
         });
     })
     .detach();
@@ -190,7 +254,7 @@ fn customized_of(cfg: &ShellConfig, user: Option<&UserLook>) -> Customized {
     ul::customized(cfg, user)
 }
 
-fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print: String, cx: &mut App) {
+fn settle(cfg: &ShellConfig, own: Option<UserLook>, outcome: Customized, print: String, cx: &mut App) {
     let active = cfg.looks.active.clone();
     match outcome {
         Customized::No => {}
@@ -201,33 +265,18 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
         }),
         Customized::Changed { parent, delta } => {
             let s = st(cx);
-            // This session's child of what you applied: the active Look
-            // itself, or the one made from it earlier.
-            let child_id = if s.session.values().any(|c| *c == active) { Some(active.clone()) } else { s.session.get(&active).cloned() };
-            let existing = child_id.as_ref().and_then(|id| s.looks.as_deref().and_then(|l| l.iter().find(|x| x.id == *id).cloned()).or_else(|| (Some(id) == Some(&active)).then(|| user.clone()).flatten()));
             let names: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default();
             let mut ids: Vec<String> = s.looks.as_deref().map(|l| l.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
-            let wallpaper_colors = cfg.looks.wallpaper_colors;
-            let (look, reverted) = match existing {
+            let (look, reverted) = match own {
                 Some(mut look) => {
                     let reverted = delta.is_empty() && st(cx).auto_names.get(&look.id) == Some(&look.name);
-                    look.set_delta(delta);
+                    look.take(delta, cfg);
                     (look, reverted)
                 }
                 None if delta.is_empty() => return,
                 None => {
-                    let mut look = UserLook::child(parent, delta, &names, &today());
-                    if let Some(base) = &user {
-                        // A child of one of yours is named after it.
-                        let mut name = format!("{} · Custom", base.name);
-                        let mut n = 2;
-                        while names.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
-                            name = format!("{} · Custom {n}", base.name);
-                            n += 1;
-                        }
-                        look.name = name.chars().take(ul::MAX_NAME_CHARS).collect();
-                    }
-                    look.wallpaper_colors = wallpaper_colors;
+                    let mut look = UserLook::child(parent, ul::Delta::default(), &names, &today());
+                    look.take(delta, cfg);
                     ids.extend(ul::taken_ids());
                     look.id = ul::unique_id(&look.name, &ids);
                     let s = st(cx);
@@ -236,15 +285,20 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
                     (look, false)
                 }
             };
+            let saves = st(cx).saves.clone();
+            let save = saves.ask();
             let write = cx.background_executor().spawn({
-                let look = look.clone();
-                async move { if reverted { ul::delete(&look.id) } else { ul::save(&look).map(|_| ()) } }
+                let (look, saves) = (look.clone(), saves.clone());
+                async move { saves.write(save, || if reverted { ul::delete(&look.id) } else { ul::save(&look).map(|_| ()) }) }
             });
             let parent_id = parent.id.to_string();
             cx.spawn(async move |cx| {
                 let saved = write.await;
                 cx.update(|cx| match saved {
-                    Ok(()) if reverted => {
+                    // A newer save has it.
+                    Ok(None) => {}
+                    Ok(Some(())) if !saves.is_last(save) => {}
+                    Ok(Some(())) if reverted => {
                         forget(&look.id, cx);
                         // Back to the Look itself.
                         update_config(cx, move |c| {
@@ -254,7 +308,7 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
                             }
                         });
                     }
-                    Ok(()) => {
+                    Ok(Some(())) => {
                         let id = look.id.clone();
                         remember(look, cx);
                         update_config(cx, move |c| {
@@ -280,14 +334,13 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
 /// then leaves your desktop as it is.
 pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
     let active = cfg.looks.active.clone();
-    let s = st(cx);
-    let in_place = s.session.values().any(|c| *c == active);
     // A check still waiting would compare against the switched config.
-    s.check += 1;
-    match ul::keep_changes(cfg, in_place, &today()) {
+    st(cx).check += 1;
+    let saves = st(cx).saves.clone();
+    match saves.write_now(|| ul::keep_changes(cfg, &today())) {
         Ok(Some(look)) => {
             let s = st(cx);
-            if !in_place {
+            if look.id != active {
                 s.session.insert(active, look.id.clone());
                 s.auto_names.insert(look.id.clone(), look.name.clone());
             }
@@ -315,7 +368,9 @@ pub(super) fn apply(look: &UserLook, cx: &mut App) {
         tracing::warn!("looks: saving your setup failed: {err:#}");
         return;
     }
-    match look.apply(&cfg, LookOptions { wallpaper_colors: cfg.looks.wallpaper_colors }) {
+    // What was just kept may be this very Look: the card's copy is older.
+    let now = ul::find(&look.id);
+    match now.as_ref().unwrap_or(look).apply(&cfg, LookOptions { wallpaper_colors: cfg.looks.wallpaper_colors }) {
         Ok(next) => update_config(cx, move |c| *c = next),
         Err(err) => st(cx).note = Some((format!("{err:#}"), true)),
     }
@@ -340,7 +395,6 @@ impl StudioView {
     /// Saves what you changed on the active Look as a new Look of yours.
     pub(super) fn looks_save_new(cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-        let applied = cfg.looks.active.clone();
         form::job(
             cx,
             move || mandara_ui::plugins::core_commands::save_current_look(&cfg, None).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
@@ -348,8 +402,6 @@ impl StudioView {
                 Ok((look, print)) => {
                     let id = look.id.clone();
                     let s = st(cx);
-                    // You go on editing it: your next changes update it.
-                    s.session.insert(applied, id.clone());
                     s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
                     update_config(cx, move |c| {
@@ -413,12 +465,7 @@ impl StudioView {
         form::job(cx, { let id = id.clone(); move || ul::delete(&id).map_err(|e| format!("{e:#}")) }, move |_, result, cx| match result {
             Ok(()) => {
                 forget(&id, cx);
-                // Deleting the Look you're on leaves your setup as it is.
-                update_config(cx, move |c| {
-                    if c.looks.active == id {
-                        c.looks.active.clear();
-                    }
-                });
+                update_config(cx, move |c| c.looks.forget(&id));
             }
             Err(e) => st(cx).note = Some((e, true)),
         });
@@ -457,7 +504,7 @@ impl StudioView {
     }
 
     /// A card's small action buttons: export (every Look); rename,
-    /// duplicate and delete (yours).
+    /// duplicate, hide and delete (yours).
     pub(super) fn look_actions(id: &str, yours: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let mut row = div().row().items_center().gap(px(SPACE_3_PX));
         let button = |key: String, glyph: &'static str, hint: &'static str, danger: bool| {
@@ -491,6 +538,10 @@ impl StudioView {
                 cx.stop_propagation();
                 Self::looks_duplicate(did.clone(), cx);
             })));
+        }
+        if yours {
+            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+            row = row.child(Gallery::Looks.hide_button(&cfg, id, p));
         }
         let eid = id.to_string();
         row = row.child(button(format!("look-export-{id}"), "download", t("Export"), false).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -542,15 +593,58 @@ impl StudioView {
     }
 }
 
-/// "Yours" and the Look it comes from, for a card's title line.
-pub(super) fn yours_badges(look: &UserLook, p: &MandaraPalette) -> AnyElement {
+/// The Look one of yours comes from.
+pub(super) fn origin(look: &UserLook, p: &MandaraPalette) -> AnyElement {
     let parent = look.parent().map_or("", |l| l.name);
     div()
         .row()
         .flex_wrap()
         .items_center()
         .gap(px(SPACE_4_PX))
-        .child(badge(t("Yours"), p.tertiary))
         .when(!parent.is_empty(), |el| el.child(div().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(tf("From {look}", &[("look", &parent)]))))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put(file: &Mutex<&'static str>, text: &'static str) -> Result<(), String> {
+        *file.lock().unwrap() = text;
+        Ok(())
+    }
+
+    #[test]
+    fn an_older_save_never_lands_over_a_newer_one() {
+        let (saves, file) = (Saves::default(), Mutex::new(""));
+        // The watcher's save waits while a switch keeps the newest change.
+        let older = saves.ask();
+        assert_eq!(saves.write_now(|| put(&file, "newer").map(Some)), Ok(Some(())));
+        assert_eq!(saves.write(older, || put(&file, "older")), Ok(None));
+        assert_eq!(*file.lock().unwrap(), "newer");
+        // It wrote first, but the page hears of it last.
+        let older = saves.ask();
+        assert_eq!(saves.write(older, || put(&file, "older")), Ok(Some(())));
+        assert!(saves.is_last(older));
+        assert_eq!(saves.write_now(|| put(&file, "newer").map(Some)), Ok(Some(())));
+        assert!(!saves.is_last(older), "the page keeps the newer one");
+        // Two of the watcher's.
+        let (first, second) = (saves.ask(), saves.ask());
+        assert_eq!(saves.write(second, || put(&file, "second")), Ok(Some(())));
+        assert_eq!(saves.write(first, || put(&file, "first")), Ok(None));
+        assert!(saves.is_last(second) && *file.lock().unwrap() == "second");
+    }
+
+    #[test]
+    fn a_switch_with_nothing_to_keep_leaves_the_last_save_known() {
+        let saves = Saves::default();
+        let save = saves.ask();
+        assert_eq!(saves.write(save, || Ok::<_, String>(())), Ok(Some(())));
+        assert_eq!(saves.write_now(|| Ok::<Option<()>, String>(None)), Ok(None));
+        assert!(saves.is_last(save));
+        // A save that failed is not what the file has.
+        let failed = saves.ask();
+        assert!(saves.write(failed, || Err::<(), _>("full")).is_err());
+        assert!(!saves.is_last(failed));
+    }
 }

@@ -6,6 +6,34 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Keep your own Looks in order, with every change saved in place, and see
+Mandara Login where it belongs on NixOS.
+
+### Improved
+
+- **Your Look stays your Look.** Change anything while one of your own Looks is
+  on and the change is saved in that Look, right where it is. Changing a Look
+  that comes with Mandara still makes a copy of your own, once.
+- **Clear names again.** This update gives plain names to the copies that
+  piled up as "Custom · Custom · Custom": "Mine · Custom · Custom" becomes
+  "Mine 2". Copies that are exactly the same become one, the Look you use
+  stays on, and the files as they were are kept in
+  `~/.config/mandara/looks/before-cleanup`.
+- **Yours, apart from the rest.** Studio → Themes shows your own Looks and
+  themes in a group of their own, before the ones that come with Mandara. Fold
+  the group away, or hide single ones with the eye button and bring them back
+  with *Show hidden*. Hidden themes leave the launcher and the main menu at
+  once.
+
+### Fixed
+
+- **A Look with only a new color stays in your list.** Looks you saved after
+  changing nothing but their color are back among yours.
+- **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as
+  active when the NixOS module set it up. Your system's own configuration
+  chooses the login screen there, so Studio says so in place of buttons that
+  can't work. Thanks to @pirate-boop for the report.
+
 ## 0.71.0 — 2026-12-28
 
 Add con, a fast terminal that wears your colors, and open terminal apps in more

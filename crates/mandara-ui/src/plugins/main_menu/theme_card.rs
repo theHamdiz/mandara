@@ -125,6 +125,8 @@ fn card_layout() -> gpui::Div {
 #[derive(Default)]
 pub(super) struct Catalog {
     dark: Option<bool>,
+    /// The themes of yours left out: those you put away.
+    hidden: Vec<String>,
     revision: u64,
     entries: Rc<Vec<Choice>>,
 }
@@ -148,31 +150,42 @@ impl Catalog {
         }
     }
 
+    /// Asks for the themes in this appearance without the `hidden` ones: the
+    /// load's revision, or `None` when nothing changed. What is listed stays
+    /// until the load is in, unless the appearance changed.
+    fn ask(&mut self, dark: bool, hidden: &[String]) -> Option<u64> {
+        let same = self.dark == Some(dark);
+        if same && self.hidden == hidden {
+            return None;
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.hidden = hidden.to_vec();
+        if !same {
+            self.dark = Some(dark);
+            // A theme of yours may have taken the place of a built-in one: put
+            // away, it is not listed under that name before the load either.
+            let listed = catalog::builtin().iter().filter(|def| !hidden.contains(&def.id));
+            self.entries = Rc::new(listed.map(|def| Choice::from_def(def, dark)).collect());
+        }
+        Some(self.revision)
+    }
+
     /// Built-ins appear immediately; user TOML and palette expansion run off-thread.
     pub fn choices(cache: &Rc<RefCell<Self>>, dark: bool, cx: &mut App) -> Rc<Vec<Choice>> {
         if crate::state::shell(cx).read(cx).panel.as_deref() != Some(super::ID) {
             return cache.borrow().entries.clone();
         }
-        if cache.borrow().dark != Some(dark) {
-            let revision = {
-                let mut state = cache.borrow_mut();
-                state.revision = state.revision.wrapping_add(1);
-                state.dark = Some(dark);
-                state.entries = Rc::new(
-                    catalog::builtin()
-                        .iter()
-                        .map(|def| Choice::from_def(def, dark))
-                        .collect(),
-                );
-                state.revision
-            };
+        let asked = cache.borrow_mut().ask(dark, &crate::state::config(cx).read(cx).get().looks.hidden_themes);
+        if let Some(revision) = asked {
             let weak = Rc::downgrade(cache);
+            let hidden = cache.borrow().hidden.clone();
             cx.spawn(async move |cx| {
                 let choices = cx
                     .background_executor()
                     .spawn(async move {
                         catalog::all()
                             .iter()
+                            .filter(|def| !def.put_away(&hidden))
                             .map(|def| Choice::from_def(def, dark))
                             .collect()
                     })
@@ -448,5 +461,25 @@ mod tests {
             vec![Choice::from_def(&catalog::builtin()[0], false)],
         );
         assert_eq!(cache.entries.len(), 1);
+    }
+
+    /// Putting a theme away in Studio reaches a menu that is open.
+    #[test]
+    fn a_theme_put_away_while_the_menu_is_open_leaves_it() {
+        let one = || vec![Choice::from_def(&catalog::builtin()[0], true)];
+        let mut cache = Catalog::default();
+        let first = cache.ask(true, &[]).unwrap();
+        assert_eq!(cache.ask(true, &[]), None);
+        let hidden = ["mine".to_string()];
+        let second = cache.ask(true, &hidden).unwrap();
+        assert_eq!(cache.entries.len(), catalog::builtin().len(), "the list stays until the load is in");
+        assert!(!cache.complete(first, true, one()), "the load with it is stale");
+        assert!(cache.complete(second, true, one()));
+        assert_eq!((cache.ask(true, &hidden), cache.entries.len()), (None, 1));
+        assert!(cache.ask(true, &[]).is_some(), "and comes back");
+        // The menu opens without a built-in one yours took the place of.
+        let mut cache = Catalog::default();
+        cache.ask(true, &[catalog::DEFAULT_THEME.to_string()]);
+        assert_eq!(cache.entries.len(), catalog::builtin().len() - 1);
     }
 }

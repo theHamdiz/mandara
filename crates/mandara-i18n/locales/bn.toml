@@ -5209,6 +5209,7 @@
 "Take an entry out of a collection" = "সংগ্রহ থেকে একটি এন্ট্রি সরান"
 "Take screenshot" = "স্ক্রিনশট নিন"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "পরের বার লগ ইন বা রিস্টার্ট করলে কার্যকর হবে। আপনার বর্তমান সেশনে কোনো পরিবর্তন হয় না।"
+"Your system's own configuration chooses the login screen. Change it there." = "আপনার সিস্টেমের নিজস্ব কনফিগারেশনই লগইন স্ক্রিন ঠিক করে। সেখানেই বদলান।"
 "Tall bars side by side" = "পাশাপাশি লম্বা দণ্ড"
 "Tallest it grows; fewer rows show when this is low" = "সর্বোচ্চ যত লম্বা হবে; এটি কম হলে কম সারি দেখায়"
 "Tallest panel, as a share of the screen height the bar leaves free" = "প্যানেলের সর্বোচ্চ উচ্চতা, বার বাদে স্ক্রিনের বাকি উচ্চতার অংশ হিসেবে"
@@ -12422,6 +12423,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · আগে থেকেই হালনাগাদ"
+"Your looks" = "আপনার লুক"
+"Your themes" = "আপনার থিম"
+"Show hidden ({count})" = "লুকানোগুলো দেখান ({count})"
+"Included with Mandara" = "Mandara-র সঙ্গে থাকা"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "con নামের একটি টার্মিনালও ইনস্টল করুন (স্টুডিও → অ্যাপ্লিকেশন থেকে পরেও ইনস্টল করা যায়)।"

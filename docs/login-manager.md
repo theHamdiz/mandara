@@ -99,6 +99,12 @@ installed: greetd (unit or binary) plus the greeter binary and `cage` for the
 greetd greeters that run in it; the systemd unit for display managers.
 Missing pieces are named with their package for your distribution.
 
+When greetd's service starts it with another file (`greetd --config …`),
+Mandara reads that one and leaves it alone: change the login screen there. So
+it is on NixOS, where the system's configuration chooses the login screen
+(`programs.mandara.greeter.enable`, see [NixOS](install.md#nixos-module)) and
+Studio only shows which one is active.
+
 `use` always prints its plan first, e.g.:
 
 ```

@@ -5208,6 +5208,7 @@
 "Take an entry out of a collection" = "Keluarkan entri dari koleksi"
 "Take screenshot" = "Ambil tangkapan layar"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Berlaku saat Anda masuk atau memulai ulang berikutnya. Sesi Anda saat ini tidak disentuh."
+"Your system's own configuration chooses the login screen. Change it there." = "Konfigurasi sistemmu sendiri yang menentukan layar masuk. Ubah di sana."
 "Tall bars side by side" = "Batang tinggi berdampingan"
 "Tallest it grows; fewer rows show when this is low" = "Tinggi maksimum; lebih sedikit baris tampil jika nilainya rendah"
 "Tallest panel, as a share of the screen height the bar leaves free" = "Panel tertinggi, sebagai porsi tinggi layar yang tersisa dari bilah"
@@ -12421,6 +12422,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · sudah terbaru"
+"Your looks" = "Gaya Anda"
+"Your themes" = "Tema Anda"
+"Show hidden ({count})" = "Tampilkan yang disembunyikan ({count})"
+"Included with Mandara" = "Bawaan Mandara"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "Pasang juga con, sebuah terminal (Studio → Aplikasi dapat memasangnya nanti)."

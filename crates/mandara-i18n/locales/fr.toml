@@ -4386,6 +4386,7 @@
 "Dry run: nothing was changed." = "Simulation : rien n’a été modifié."
 "Switched to {name}." = "Passé à {name}."
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "Prend effet à votre prochaine connexion ou au prochain redémarrage. Votre session actuelle n’est pas touchée."
+"Your system's own configuration chooses the login screen. Change it there." = "La configuration de votre système choisit l’écran de connexion. Modifiez-le là-bas."
 "No login manager is enabled" = "Aucun gestionnaire de connexion n’est activé"
 "Recommended · default" = "Recommandé · par défaut"
 "Use" = "Utiliser"
@@ -12661,6 +12662,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · déjà à jour"
+"Your looks" = "Vos styles"
+"Your themes" = "Vos thèmes"
+"Show hidden ({count})" = "Afficher les masqués ({count})"
+"Included with Mandara" = "Fournis avec Mandara"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "Installer aussi con, un terminal (Studio → Applications peut l'installer plus tard)."

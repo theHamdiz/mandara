@@ -185,11 +185,28 @@ pub fn find(id: &str) -> Option<ThemeDef> {
     catalog().iter().find(|t| t.answers_to(id)).cloned()
 }
 
-/// The id after `id` in catalog order (wrapping).
-pub fn next_id(id: &str) -> String {
-    let themes = catalog();
+/// The id after `id` in catalog order (wrapping), without the themes of
+/// your own you put away (`hidden`).
+pub fn next_id(id: &str, hidden: &[String]) -> String {
+    next_in(&catalog(), id, hidden)
+}
+
+/// The theme "Next theme" starts from when the colours come from no theme:
+/// the default one, or the next when one of your own took its place and you
+/// put that away.
+pub fn first_id(hidden: &[String]) -> String {
+    first_in(&catalog(), hidden)
+}
+
+fn next_in(themes: &[ThemeDef], id: &str, hidden: &[String]) -> String {
     let i = themes.iter().position(|t| t.id == id).map(|i| i + 1).unwrap_or(0);
-    themes[i % themes.len()].id.clone()
+    let next = (0..themes.len()).map(|n| &themes[(i + n) % themes.len()]).find(|t| !t.put_away(hidden));
+    next.map_or_else(|| id.to_string(), |t| t.id.clone())
+}
+
+fn first_in(themes: &[ThemeDef], hidden: &[String]) -> String {
+    let away = themes.iter().any(|t| t.id == DEFAULT_THEME && t.put_away(hidden));
+    if away { next_in(themes, DEFAULT_THEME, hidden) } else { DEFAULT_THEME.to_string() }
 }
 
 /// Pushes `fg` away from `bg` in lightness until it reaches `min` contrast.
@@ -270,6 +287,11 @@ impl ThemeDef {
     pub fn answers_to(&self, id: &str) -> bool {
         let id = id.trim();
         folded(id).eq(self.id.chars()) || folded(id).eq(folded(&self.name))
+    }
+
+    /// Whether this is a theme of your own that you put away (`hidden`).
+    pub fn put_away(&self, hidden: &[String]) -> bool {
+        matches!(self.origin, ThemeOrigin::User { .. }) && hidden.contains(&self.id)
     }
 
     /// Whether the theme provides (rather than derives) this appearance.
@@ -384,6 +406,24 @@ mod tests {
     const LIGHT_ONLY: &str = "id = \"day\"\nname = \"Day */\\nINJECTED\"\noled = true\n[light]\nsurface = \"#fafafa\"\non_surface = \"#101010\"\nprimary = \"#2060c0\"\n";
 
     #[test]
+    fn next_theme_passes_over_the_ones_of_yours_you_put_away() {
+        let mut themes = builtin().to_vec();
+        let ids: Vec<String> = themes.iter().map(|t| t.id.clone()).collect();
+        // One that comes with Mandara can't be put away.
+        assert_eq!(next_in(&themes, &ids[0], &ids[1..2]), ids[1]);
+        themes[1].origin = ThemeOrigin::User { path: "own.toml".into() };
+        assert_eq!(next_in(&themes, &ids[0], &ids[1..2]), ids[2]);
+        assert_eq!(next_in(&themes, &ids[0], &[]), ids[1]);
+        // Neither can the theme a cycle starts from, unless it is yours.
+        let at = ids.iter().position(|id| id == DEFAULT_THEME).unwrap();
+        let away = &ids[at..=at];
+        assert_eq!(first_in(&themes, away), DEFAULT_THEME);
+        themes[at].origin = ThemeOrigin::User { path: "own.toml".into() };
+        assert_ne!(first_in(&themes, away), DEFAULT_THEME);
+        assert_eq!(first_in(&themes, &[]), DEFAULT_THEME);
+    }
+
+    #[test]
     fn a_light_only_theme_asked_for_dark_is_light_and_not_oled() {
         let theme: ThemeDef = toml::from_str(LIGHT_ONLY).unwrap();
         for dark in [true, false] {
@@ -447,7 +487,7 @@ mod tests {
         let rose = builtin().iter().find(|t| t.id == "rose-pine").unwrap();
         assert!(rose.answers_to("Rosé Pine") && rose.answers_to("rose_pine") && rose.answers_to("rose-pine"));
         assert!(!rose.answers_to("rose") && !rose.answers_to("rose-pine-dawn") && !rose.answers_to(""));
-        assert_ne!(next_id(DEFAULT_THEME), DEFAULT_THEME);
+        assert_ne!(next_id(DEFAULT_THEME, &[]), DEFAULT_THEME);
     }
 
     #[test]

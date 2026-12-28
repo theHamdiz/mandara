@@ -5209,6 +5209,7 @@
 "Take an entry out of a collection" = "کسی اندراج کو مجموعے سے نکالیں"
 "Take screenshot" = "اسکرین شاٹ لیں"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "اگلی بار لاگ اِن یا ری اسٹارٹ پر لاگو ہوگا۔ آپ کے موجودہ سیشن کو نہیں چھیڑا جاتا۔"
+"Your system's own configuration chooses the login screen. Change it there." = "آپ کے سسٹم کی اپنی کنفیگریشن لاگ اِن اسکرین طے کرتی ہے۔ اسے وہیں بدلیں۔"
 "Tall bars side by side" = "ساتھ ساتھ لمبی بارز"
 "Tallest it grows; fewer rows show when this is low" = "زیادہ سے زیادہ اونچائی؛ کم ہو تو کم قطاریں دکھتی ہیں"
 "Tallest panel, as a share of the screen height the bar leaves free" = "سب سے لمبا پینل، اسکرین کی اس اونچائی کے حصے کے طور پر جو بار خالی چھوڑتا ہے"
@@ -12421,6 +12422,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · پہلے سے تازہ ترین"
+"Your looks" = "آپ کے لُکس"
+"Your themes" = "آپ کی تھیمز"
+"Show hidden ({count})" = "چھپے ہوئے دکھائیں ({count})"
+"Included with Mandara" = "Mandara کے ساتھ شامل"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "con نامی ٹرمینل بھی انسٹال کریں (Studio ← ایپلیکیشنز سے بعد میں بھی انسٹال ہو سکتا ہے)۔"

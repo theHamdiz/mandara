@@ -1520,19 +1520,31 @@ icons, fonts and settings.
 
 ### Your own Looks
 
-Change anything a look owns after applying it and Studio keeps the result
-as a **child look**: *‹Look› · Custom* (renamable) in
-`~/.config/mandara/looks/<id>.toml`, made once per look per Studio session
-and updated as you go on (a check runs 1.5 s after your last change, off
+Change anything a built-in look owns after applying it and Studio keeps the
+result as a **child look**: *‹Look› · Custom* (renamable) in
+`~/.config/mandara/looks/<id>.toml`, made once per look per Studio session.
+While a look of your own is on, every change goes into that look's file, also
+after a restart: no copy is made (a check runs 1.5 s after your last change, off
 the UI thread; Studio does it while it runs, and when it starts for
 changes made meanwhile, from the desktop edit mode or `mandara msg`).
-*Save as new Look* keeps it under a name right away. A built-in look is
+*Save as new Look* or *Duplicate* makes another one when you want it. A
+built-in look is
 never written. A child records its built-in **parent** and only what you
 changed (a delta): applying it applies the parent and then your changes,
 so a parent improved in a later release passes on everything you didn't
-change. Your looks sit in the gallery beside the built-in ones (badge
-*Yours*, the look they come from) and are applied, renamed, duplicated,
-exported and deleted like them; built-in looks export too.
+change. Your looks have their own group in the gallery, before the built-in
+ones, and are applied, renamed, duplicated, exported, hidden and deleted
+there; built-in looks export too. The eye button puts one away (its id goes to
+`looks.hidden`; themes of your own use `looks.hidden_themes`, which also takes
+them out of the launcher, the main menu and *Next theme*); *Show hidden*
+lists them again.
+
+Versions up to 0.69 made a copy of a copy for each change after a restart
+(*Mine · Custom · Custom*). The first start of a newer version gives those
+plain names (*Mine 2*, *Mine 3*, the oldest first), makes one of copies that
+are exactly the same, and follows the new names in the config and in saved
+profiles. The files as they were stay in
+`~/.config/mandara/looks/before-cleanup/`.
 
 ```toml
 # ~/.config/mandara/looks/corniche-dusk-custom.toml

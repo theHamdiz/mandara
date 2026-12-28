@@ -93,6 +93,7 @@ mod launcher_page;
 mod launcher_placement;
 pub mod looks_page;
 mod looks_yours;
+mod own_group;
 mod native_shortcuts;
 mod network_page;
 pub use native_shortcuts::ShortcutsTab;

@@ -4382,6 +4382,7 @@
 "Dry run: nothing was changed." = "试运行：未做任何更改。"
 "Switched to {name}." = "已切换到 {name}。"
 "Takes effect the next time you log in or restart. Your current session isn't touched." = "将在下次登录或重启时生效。当前会话不受影响。"
+"Your system's own configuration chooses the login screen. Change it there." = "登录界面由系统自身的配置决定。请在那里更改。"
 "No login manager is enabled" = "未启用任何登录管理器"
 "Recommended · default" = "推荐 · 默认"
 "Use" = "使用"
@@ -12656,6 +12657,10 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 已是最新"
+"Your looks" = "你的外观"
+"Your themes" = "你的主题"
+"Show hidden ({count})" = "显示已隐藏的（{count}）"
+"Included with Mandara" = "Mandara 自带"
 
 # ── con, a terminal you can add ────────────────────────────────
 "Also install con, a terminal (Studio → Applications can install it later)." = "同时安装终端 con（以后也可在 Studio → 应用程序 中安装）。"
