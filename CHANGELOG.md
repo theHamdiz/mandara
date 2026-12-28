@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.67.0 — 2026-12-28
+
 New icons for your apps, a lifelike sky in the weather card, blur behind the bar
 and Studio, text you can read at any opacity, faster drawing that gives its
 memory back, and lighter updates that ask for your password only when they
