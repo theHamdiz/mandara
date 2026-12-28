@@ -135,6 +135,15 @@ pub enum TestState {
     Failed,
 }
 
+/// A tested change that stays.
+#[derive(Debug)]
+pub struct Kept {
+    /// The arrangement as it is on the screens.
+    pub heads: Vec<Head>,
+    /// The saved profile that was tested, if it was one.
+    pub profile: Option<String>,
+}
+
 struct Trial {
     /// What to restore.
     before: Vec<OutputConfig>,
@@ -147,6 +156,8 @@ struct Trial {
     needs: BTreeSet<Link>,
     /// How the screens were before it, if nobody said that it is on them.
     in_doubt: Option<Vec<Head>>,
+    /// The saved profile it tests: kept, that is the one used last.
+    profile: Option<String>,
     /// Dropping it wakes the countdown.
     wake: Sender<()>,
 }
@@ -806,6 +817,17 @@ impl<S: Screens> Trials<S> {
         self.begin(configs, wait)
     }
 
+    /// [`Self::try_change`] to the saved profile `id`.
+    pub fn try_profile(&'static self, configs: &[OutputConfig], id: String, wait: Duration) -> Result<(), String> {
+        self.asked();
+        let _operation = self.operation.lock();
+        self.begin(configs, wait)?;
+        if let Slot::Trial(trial) = &mut *self.slot.lock() {
+            trial.profile = Some(id);
+        }
+        Ok(())
+    }
+
     /// Applies `configs` and starts the countdown. The state from before
     /// the first of several chained trials is the one restored, with the
     /// monitors that came since as they were found.
@@ -829,6 +851,7 @@ impl<S: Screens> Trials<S> {
                 monitors: monitors(heads),
                 needs: heads.iter().filter(|h| stays_on(h, heads, configs)).map(link).collect(),
                 in_doubt: None,
+                profile: None,
                 wake: wake.take().ok_or("asked twice")?,
             });
             self.screens.note(self.left(&trial).as_ref()).map_err(|unnoted| match unnoted {
@@ -876,7 +899,7 @@ impl<S: Screens> Trials<S> {
         before
     }
 
-    pub fn confirm_and_snapshot(&'static self) -> Result<Option<Vec<Head>>, String> {
+    pub fn confirm_and_snapshot(&'static self) -> Result<Option<Kept>, String> {
         let _operation = self.operation.lock();
         if !self.testing() {
             return Ok(None);
@@ -887,8 +910,8 @@ impl<S: Screens> Trials<S> {
         if !heads.iter().any(|h| h.enabled) {
             return Err(mandara_i18n::t("The displays changed meanwhile; try again").into());
         }
-        let (made_for, in_doubt) = match &mut *self.slot.lock() {
-            Slot::Trial(trial) => (trial.monitors.clone(), trial.in_doubt.clone()),
+        let (made_for, in_doubt, profile) = match &mut *self.slot.lock() {
+            Slot::Trial(trial) => (trial.monitors.clone(), trial.in_doubt.clone(), trial.profile.clone()),
             _ => return Ok(None),
         };
         // It is still on its way: nobody has seen it yet. A compositor may
@@ -901,7 +924,7 @@ impl<S: Screens> Trials<S> {
         *self.slot.lock() = Slot::Settled;
         self.settled(&heads);
         self.over(Some(made_for));
-        Ok(Some(heads))
+        Ok(Some(Kept { heads, profile }))
     }
 
     /// The arrangement on the screens, for someone who wants to save it: not

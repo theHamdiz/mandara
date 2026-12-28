@@ -1091,9 +1091,16 @@ pub fn save_new(look: &mut UserLook) -> Result<PathBuf> {
 /// [`save_new`] into `dir`. The file is made before it is written: of two
 /// saves at once, each gets its own.
 fn save_new_in(dir: &Path, look: &mut UserLook) -> Result<PathBuf> {
+    *look = save_made_in(dir, || UserLook { id: unique_id(&look.name, &taken_ids_in(dir)), ..look.clone() })?;
+    file_in(dir, &look.id)
+}
+
+/// Saves the Look `make` gives, whose id is free as it is made, in a file of
+/// its own: `make` is asked again when another save took the id meanwhile.
+fn save_made_in(dir: &Path, make: impl Fn() -> UserLook) -> Result<UserLook> {
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     loop {
-        look.id = unique_id(&look.name, &taken_ids_in(dir));
+        let look = make();
         let path = file_in(dir, &look.id)?;
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => {}
@@ -1101,11 +1108,11 @@ fn save_new_in(dir: &Path, look: &mut UserLook) -> Result<PathBuf> {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && taken_ids_in(dir).contains(&look.id) => continue,
             Err(err) => return Err(err).with_context(|| format!("creating {}", path.display())),
         }
-        let saved = save_in(dir, look);
+        let saved = save_in(dir, &look);
         if saved.is_err() {
             let _ = std::fs::remove_file(&path);
         }
-        return saved;
+        return saved.map(|_| look);
     }
 }
 
@@ -1115,9 +1122,8 @@ pub fn delete(id: &str) -> Result<()> {
 
 /// Imports `text` into `dir` (checked, given its own id): the saved Look.
 pub fn import_in(dir: &Path, text: &str) -> Result<UserLook> {
-    let look = adopt(parse(text)?, &list_in(dir), &taken_ids_in(dir));
-    save_in(dir, &look)?;
-    Ok(look)
+    let look = parse(text)?;
+    save_made_in(dir, || adopt(look.clone(), &list_in(dir), &taken_ids_in(dir)))
 }
 
 /// Renames `id` (its id, and so its file, stays).
@@ -1132,16 +1138,11 @@ pub fn rename_in(dir: &Path, id: &str, name: &str) -> Result<UserLook> {
 /// A copy of `id` under a new name and id.
 pub fn duplicate_in(dir: &Path, id: &str) -> Result<UserLook> {
     let source = find_in(dir, id).with_context(|| format!("no look {id:?}"))?;
-    let copy = adopt(
-        UserLook {
-            name: format!("{} copy", source.name),
-            ..source
-        },
-        &list_in(dir),
-        &taken_ids_in(dir),
-    );
-    save_in(dir, &copy)?;
-    Ok(copy)
+    let copy = UserLook {
+        name: format!("{} copy", source.name),
+        ..source
+    };
+    save_made_in(dir, || adopt(copy.clone(), &list_in(dir), &taken_ids_in(dir)))
 }
 
 /// The text to export for `id`: one of yours, or a built-in Look.

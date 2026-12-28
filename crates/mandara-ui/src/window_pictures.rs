@@ -51,6 +51,7 @@ struct Pictures {
 impl Global for Pictures {}
 
 struct Batch {
+    /// Those whose picture hasn't come yet.
     windows: Vec<u64>,
     stop: Arc<AtomicBool>,
 }
@@ -188,13 +189,33 @@ impl Pictures {
     /// the last one the freed pixels go back to the system.
     fn shown_changed(&mut self) {
         self.holds.retain(|(_, h)| h.upgrade().is_some());
-        if let Some(batch) = &self.running {
-            batch.keep_for(&self.holds.iter().map(|(w, _)| *w).collect::<Vec<_>>());
-        }
+        self.go_on();
         if self.holds.is_empty() {
             *self = Self { running: self.running.take(), ..Self::default() };
             mandara_services::memory::request_trim();
         }
+    }
+
+    /// The batch under way ends once nobody shows a window still to come.
+    fn go_on(&self) {
+        if let Some(batch) = &self.running {
+            batch.keep_for(&self.holds.iter().map(|(w, _)| *w).collect::<Vec<_>>());
+        }
+    }
+
+    /// Window `id` was captured.
+    fn came(&mut self, id: u64) {
+        if let Some(batch) = &mut self.running {
+            batch.windows.retain(|w| *w != id);
+        }
+        self.go_on();
+    }
+
+    /// The windows to capture next: those asked for that are still shown.
+    fn next(&mut self) -> Vec<u64> {
+        let mut wanted = std::mem::take(&mut self.queue);
+        wanted.retain(|w| self.holds.iter().any(|(held, hold)| held == w && hold.upgrade().is_some()));
+        wanted
     }
 }
 
@@ -210,7 +231,7 @@ fn capture(cx: &mut App) {
     if pictures.running.is_some() || pictures.queue.is_empty() {
         return;
     }
-    let wanted = std::mem::take(&mut pictures.queue);
+    let wanted = pictures.next();
     let holds: Vec<_> = pictures.shown().collect();
     let width = holds.iter().map(|h| h.read(cx)).filter(|h| wanted.contains(&h.window)).map(|h| h.width).max();
     let (Some(width), Some(windows)) = (width, crate::windows::windows(cx)) else { return };
@@ -239,7 +260,10 @@ fn capture(cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         while let Ok((id, image)) = rx.recv().await {
-            cx.update(|cx| land(id, image, cx));
+            cx.update(|cx| {
+                cx.global_mut::<Pictures>().came(id);
+                land(id, image, cx);
+            });
         }
         cx.update(|cx| {
             cx.global_mut::<Pictures>().running = None;
@@ -334,6 +358,29 @@ mod tests {
         assert!(!batch.stop.load(Ordering::Acquire), "window 2 is still shown");
         batch.keep_for(&[9]);
         assert!(batch.stop.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_batch_stops_once_only_pictures_that_came_are_shown() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut pictures = Pictures { running: Some(Batch { windows: vec![1, 2, 3], stop: stop.clone() }), ..Default::default() };
+        pictures.holds = vec![(1, WeakEntity::new_invalid()), (2, WeakEntity::new_invalid())];
+        pictures.came(1);
+        assert!(!stop.load(Ordering::Acquire), "window 2 is still to come");
+        pictures.holds.pop();
+        pictures.go_on();
+        assert!(stop.load(Ordering::Acquire), "window 1 has its picture");
+    }
+
+    #[gpui::test]
+    fn a_window_no_longer_shown_is_not_captured_next(cx: &mut TestAppContext) {
+        // A batch under way: this test captures nothing.
+        cx.update(|cx| cx.default_global::<Pictures>().running = Some(Batch { windows: vec![1, 2], stop: Arc::default() }));
+        let (_shown, gone) = cx.update(|cx| (cx.new(|cx| Hold::new(1, 200, cx)), cx.new(|cx| Hold::new(2, 200, cx))));
+        cx.read(|cx| assert_eq!(cx.global::<Pictures>().queue, [1, 2]));
+        cx.update(|_| drop(gone));
+        cx.run_until_parked();
+        cx.update(|cx| assert_eq!(cx.global_mut::<Pictures>().next(), [1]));
     }
 
     #[test]

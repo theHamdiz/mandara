@@ -161,10 +161,17 @@ pub fn persist(heads: &[outputs::Head], cx: &mut App) -> Option<async_channel::R
 /// made through profiles. Never persist an unapplied Studio draft.
 pub fn keep(cx: &mut App) -> gpui::Task<Result<bool, String>> {
     cx.spawn(async move |cx| {
-        let Some(heads) = outputs::jobs::run(outputs::confirm_and_snapshot).await? else {
+        let Some(kept) = outputs::jobs::run(outputs::confirm_and_snapshot).await? else {
             return Ok(false);
         };
-        if let Some(saved) = cx.update(|cx| persist(&heads, cx)) {
+        let saved = cx.update(|cx| {
+            // It is on the screens now, also when saving it fails.
+            if let Some(id) = kept.profile {
+                update_config(cx, |c| c.displays.last_profile = id);
+            }
+            persist(&kept.heads, cx)
+        });
+        if let Some(saved) = saved {
             saved.recv().await.map_err(|error| error.to_string())??;
         }
         Ok(true)
@@ -191,6 +198,9 @@ impl Global for DdcConfirmed {}
 struct DdcRequest {
     latest: u64,
     open: u32,
+    /// Counts [`prime_ddc_level`]: of two reads under way, only the one
+    /// asked for last says what the level is.
+    reads: u64,
 }
 impl Global for DdcRequest {}
 
@@ -345,28 +355,41 @@ fn level_after_write(known: Option<f32>, requested: f32, confirmed: Option<f32>,
 /// first brightness key starts from the real level where they are what it
 /// changes: on a desktop, or with the laptop's own screen off.
 pub fn prime_ddc_level(cx: &mut App) {
+    let asked = begin_ddc_read(cx);
     let cfg = config(cx).read(cx).snapshot();
     if !cfg.displays.brightness.ddc || mandara_services::backlight::primary().is_some() {
         return;
     }
-    let asked = cx.default_global::<DdcRequest>().latest;
     cx.spawn(async move |cx| {
         let level = mandara_services::runtime::unblock(|| { (ddc::access() == ddc::Access::Ready).then(ddc::monitors).and_then(|m| m.first().map(|m| m.percent() as f32 / PERCENT)) })
             .await;
-        cx.update(|cx| {
-            // A level set meanwhile is newer than the one just read.
-            if cx.default_global::<DdcRequest>().latest != asked {
-                return;
-            }
-            let before = std::mem::replace(&mut cx.default_global::<DdcLevel>().0, level);
-            cx.default_global::<DdcConfirmed>().0 = level;
-            cx.default_global::<DdcCapable>().0 = level.is_some();
-            if before != level {
-                cx.refresh_windows();
-            }
-        });
+        cx.update(|cx| end_ddc_read(asked, level, cx));
     })
     .detach();
+}
+
+/// What a read of the monitors' level must still find to count: the writes
+/// and the reads asked for so far.
+fn begin_ddc_read(cx: &mut App) -> (u64, u64) {
+    let requests = cx.default_global::<DdcRequest>();
+    requests.reads += 1;
+    (requests.latest, requests.reads)
+}
+
+/// The monitors answered the read `asked` with `level`. A level set, or
+/// another read begun, since is newer.
+fn end_ddc_read(asked: (u64, u64), level: Option<f32>, cx: &mut App) {
+    let now = cx.default_global::<DdcRequest>();
+    if (now.latest, now.reads) != asked {
+        return;
+    }
+    let before = std::mem::replace(&mut cx.default_global::<DdcLevel>().0, level);
+    cx.default_global::<DdcConfirmed>().0 = level;
+    cx.default_global::<DdcCapable>().0 = level.is_some();
+    let followed = level.is_some_and(|level| crate::soft_brightness::follow_screen(level, cx));
+    if before != level || followed {
+        cx.refresh_windows();
+    }
 }
 
 // ── Profile auto-apply on hotplug ───────────────────────────────────────────
@@ -527,9 +550,10 @@ pub fn register(r: &mut PluginRegistry) {
         let request: outputs::TestRequest = serde_json::from_str(&arguments.rest(0)).map_err(|error|error.to_string())?;
         let seconds = config(cx).read(cx).get().displays.revert_secs();
         Ok(pending(move || {
-            let seconds = match request.before {
-                Some(before) => outputs::apply_edits_with_revert(&before,&request.outputs,seconds)?,
-                None => outputs::apply_with_revert(&request.outputs,seconds)?,
+            let seconds = match (request.before,request.profile) {
+                (Some(before),_) => outputs::apply_edits_with_revert(&before,&request.outputs,seconds)?,
+                (None,Some(profile)) => outputs::apply_profile_with_revert(&request.outputs,profile,seconds)?,
+                (None,None) => outputs::apply_with_revert(&request.outputs,seconds)?,
             };
             Ok(json!({"reverts_in_secs":seconds}))
         }))
@@ -777,6 +801,23 @@ pub fn register(r: &mut PluginRegistry) {
 
 #[cfg(test)]
 mod tests {
+    /// Two reads of the monitors under way after a change of displays: the
+    /// one asked for last is right, whichever answers first.
+    #[gpui::test]
+    fn only_the_newest_read_of_the_monitors_counts(cx: &mut gpui::TestAppContext) {
+        use super::{begin_ddc_read, begin_ddc_write, ddc_level, end_ddc_read};
+        cx.update(|cx| {
+            let (old, new) = (begin_ddc_read(cx), begin_ddc_read(cx));
+            end_ddc_read(new, Some(0.8), cx);
+            end_ddc_read(old, Some(0.2), cx);
+            assert_eq!(ddc_level(cx), Some(0.8));
+            let before = begin_ddc_read(cx);
+            begin_ddc_write(0.5, cx);
+            end_ddc_read(before, Some(0.8), cx);
+            assert_eq!(ddc_level(cx), Some(0.5), "set meanwhile");
+        });
+    }
+
     #[test]
     fn a_rejected_ddc_write_puts_the_level_back() {
         use super::{WriteEnd, level_after_write};
