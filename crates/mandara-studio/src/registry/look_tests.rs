@@ -55,6 +55,7 @@ fn another_value(setting: &Setting, current: &Value) -> Option<Value> {
         Control::Text { .. } | Control::OptionalText { .. } if setting.path.ends_with("color") => Value::from("#123456"),
         Control::Text { .. } | Control::OptionalText { .. } if setting.path.contains("/variants/") => Value::from("~/Pictures/Wallpapers/test.jpg"),
         Control::Text { .. } | Control::OptionalText { .. } | Control::Font { .. } => Value::from("Mandara Test"),
+        Control::List { .. } => Value::from(vec!["Pretendard", "IBM Plex Sans JP"]),
         Control::Command { .. } => return None,
         _ => return None,
     })

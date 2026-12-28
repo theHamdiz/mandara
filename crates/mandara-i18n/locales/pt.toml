@@ -12318,3 +12318,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · já atualizado"
+"Fallback fonts" = "Fontes alternativas"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Usadas em ordem para escritas ausentes na fonte da interface (ex.: CJK)"

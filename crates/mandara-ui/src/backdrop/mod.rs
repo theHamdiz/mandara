@@ -1430,8 +1430,6 @@ struct Renderer {
     scene: Option<Scene>,
     outs: Vec<Out>,
     text: Option<TextPainter>,
-    /// Arabic fallback family set on `text`.
-    arabic_font: Option<String>,
     alpha: bool,
     viewport: bool,
     jobs_tx: mpsc::Sender<Job>,
@@ -1473,7 +1471,6 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         scene: None,
         outs: Vec::new(),
         text: None,
-        arabic_font: None,
         alpha: host.supports_alpha(),
         viewport: host.supports_viewport(),
         jobs_tx,
@@ -1851,7 +1848,7 @@ impl Renderer {
             out.painted.pill = None;
             host.set_base(id, None);
             clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
-            let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+            let text = text_painter(&mut self.text, scene);
             decor(host, &mut self.outs[i], scene, text, self.viewport, &self.wshared)?;
             host.commit(id, false)?;
             return Ok(());
@@ -1919,7 +1916,7 @@ impl Renderer {
             return Ok(());
         }
         self.step_transition(host, i, now)?;
-        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+        let text = text_painter(&mut self.text, scene);
         decor(host, &mut self.outs[i], scene, text, self.viewport, &self.wshared)?;
         // The planes hold the pixels; the next repaint is a minute away.
         text.release_glyphs();
@@ -1971,7 +1968,7 @@ impl Renderer {
                     mandara_core::shm_canvas::restore(&mut frame, &under);
                     drop(under);
                     let ring_bands = Vec::new();
-                    let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+                    let text = text_painter(&mut self.text, scene);
                     let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
                     show(host, out, want, paint::Background { frame, tone }, cut, scene, self.alpha, &mut cx, Plan::Cut, &mut self.backdrop, &mut self.backdrop_pending)
                 });
@@ -2044,7 +2041,7 @@ impl Renderer {
                     return;
                 };
                 let ring_bands = self.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands().to_vec()).unwrap_or_default();
-                let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+                let text = text_painter(&mut self.text, scene);
                 let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
                 let kind = self.outs[i].play_transition.take().unwrap_or(scene.wallpaper.transition);
                 self.outs[i].last_transition = Some(kind);
@@ -2097,7 +2094,7 @@ impl Renderer {
         if out.loading.as_ref().is_none_or(|(g, _)| *g != serial) {
             return;
         }
-        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+        let text = text_painter(&mut self.text, scene);
         let ring_bands = self.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands().to_vec()).unwrap_or_default();
         let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
         let kind = out.play_transition.unwrap_or(scene.wallpaper.transition);
@@ -2130,7 +2127,7 @@ impl Renderer {
         if scene.widgets.items.is_empty() {
             return;
         }
-        let text = text_painter(&mut self.text, &mut self.arabic_font, scene);
+        let text = text_painter(&mut self.text, scene);
         let clock = chrono::Local::now();
         for out in &mut self.outs {
             let Some(geom) = out.geom else { continue };
@@ -2433,16 +2430,11 @@ struct BakeCx<'a> {
     ring_bands: &'a [f32],
 }
 
-/// The shared text painter, with the Arabic fallback family of `scene`
-/// (a scan of the font list: only when it changes).
-fn text_painter<'a>(text: &'a mut Option<TextPainter>, arabic_font: &mut Option<String>, scene: &Scene) -> &'a mut TextPainter {
+/// The shared text painter, synced with `scene`'s Arabic and user fallback
+/// families (cached inside `TextPainter`).
+fn text_painter<'a>(text: &'a mut Option<TextPainter>, scene: &Scene) -> &'a mut TextPainter {
     let text = text.get_or_insert_with(TextPainter::new);
-    // Arabic text the requested family lacks falls back to the user's
-    // Arabic font first (cached inside TextPainter by `(lang, arabic)`).
-    text.set_arabic_font(&scene.fonts.arabic);
-    if arabic_font.as_deref() != Some(scene.fonts.arabic.as_str()) {
-        *arabic_font = Some(scene.fonts.arabic.clone());
-    }
+    text.set_fallbacks(&scene.fonts.arabic, &scene.fonts.fallbacks);
     text
 }
 
@@ -3189,7 +3181,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
     let ws = &input.widgets;
     let behind_widgets = ws.any_behind();
     let mut text = TextPainter::new();
-    text.set_arabic_font(&fonts.arabic);
+    text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
     let depth = cfg.depth_effect && cfg.fill == WallpaperFill::Cover;
     let mask = if cfg.desktop_clock || behind_widgets {
         crate::depth::resolve(&input.wallpaper, if depth { crate::depth::Request::of(cfg) } else { None }, false)

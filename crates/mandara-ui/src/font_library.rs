@@ -96,7 +96,6 @@ pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, c
         let config = crate::state::config(cx).read(cx).snapshot();
         let settings = settings(&config);
         cx.set_global(Fonts::resolve(settings, cx));
-        crate::fonts::sync_fallbacks(&settings.arabic_font, cx);
         cx.refresh_windows();
     };
     in_turn(Arc::new(look), changed, Box::new(done), cx);
@@ -153,7 +152,18 @@ fn roles(t: &TypographyConfig) -> [(&str, &'static str); 10] {
 
 /// What the families `names` are used for in Mandara's own settings.
 pub fn uses(config: &ShellConfig, names: &[String]) -> Vec<&'static str> {
-    roles(&config.typography).into_iter().filter(|(family, _)| names.iter().any(|name| name.eq_ignore_ascii_case(family.trim()))).map(|(_, role)| role).collect()
+    let mut out: Vec<&'static str> = roles(&config.typography)
+        .into_iter()
+        .filter(|(family, _)| names.iter().any(|name| name.eq_ignore_ascii_case(family.trim())))
+        .map(|(_, role)| role)
+        .collect();
+    if config.typography.fallback_fonts.iter().any(|family| {
+        let trimmed = family.trim();
+        !trimmed.is_empty() && names.iter().any(|name| name.eq_ignore_ascii_case(trimmed))
+    }) {
+        out.push(tk("Fallback fonts"));
+    }
+    out
 }
 
 #[cfg(test)]

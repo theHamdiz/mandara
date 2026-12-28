@@ -117,6 +117,18 @@ fn default_arabic() -> String {
     mandara_config::TypographyConfig::default().arabic_font
 }
 
+fn normalize_fallbacks(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || out.iter().any(|existing| existing.eq_ignore_ascii_case(trimmed)) {
+            continue;
+        }
+        out.push(trimmed.to_string());
+    }
+    out
+}
+
 /// Families Mandara pushes to the desktop.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Families {
@@ -125,6 +137,8 @@ pub struct Families {
     #[serde(default = "default_arabic")]
     pub arabic: String,
     pub mono: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fallback: Vec<String>,
 }
 
 impl Families {
@@ -134,6 +148,7 @@ impl Families {
             display: t.display_font.trim().to_string(),
             arabic: t.arabic_font.trim().to_string(),
             mono: t.mono_font.trim().to_string(),
+            fallback: normalize_fallbacks(&t.fallback_fonts),
         }
     }
 
@@ -145,6 +160,7 @@ impl Families {
             display: self.display.trim().to_string(),
             arabic: self.arabic.trim().to_string(),
             mono: self.mono.trim().to_string(),
+            fallback: normalize_fallbacks(&self.fallback),
         }
     }
 
@@ -622,12 +638,24 @@ const ARABIC_SCRIPT_RANGES: &[std::ops::RangeInclusive<u32>] = &[
 fn fontconfig_body(f: &Families) -> String {
     use std::fmt::Write as _;
 
-    let ui = xml_escape(f.ui.trim());
+    let ui_trimmed = f.ui.trim();
+    let ui = xml_escape(ui_trimmed);
     let display = xml_escape(f.display.trim());
     let mono = xml_escape(f.mono.trim());
     let arabic_trimmed = f.arabic.trim();
     let arabic = xml_escape(arabic_trimmed);
     let arabic_slot = if arabic.is_empty() { String::new() } else { format!("<family>{arabic}</family>") };
+    let fallback_list: Vec<String> = normalize_fallbacks(&f.fallback)
+        .into_iter()
+        .filter(|fam| {
+            !fam.eq_ignore_ascii_case(ui_trimmed)
+                && (arabic_trimmed.is_empty() || !fam.eq_ignore_ascii_case(arabic_trimmed))
+        })
+        .collect();
+    let fallback_slots: String = fallback_list
+        .iter()
+        .map(|fam| format!("<family>{}</family>", xml_escape(fam)))
+        .collect();
 
     let mut out = format!(
         concat!(
@@ -637,7 +665,7 @@ fn fontconfig_body(f: &Families) -> String {
             "<fontconfig>\n",
             "  <alias binding=\"strong\">\n",
             "    <family>sans-serif</family>\n",
-            "    <prefer><family>{ui}</family>{arabic_slot}</prefer>\n",
+            "    <prefer><family>{ui}</family>{arabic_slot}{fallback_slots}</prefer>\n",
             "  </alias>\n",
             "  <alias binding=\"strong\">\n",
             "    <family>serif</family>\n",
@@ -649,13 +677,14 @@ fn fontconfig_body(f: &Families) -> String {
             "  </alias>\n",
             "  <alias binding=\"strong\">\n",
             "    <family>system-ui</family>\n",
-            "    <prefer><family>{ui}</family>{arabic_slot}</prefer>\n",
+            "    <prefer><family>{ui}</family>{arabic_slot}{fallback_slots}</prefer>\n",
             "  </alias>\n",
         ),
         ui = ui,
         display = display,
         mono = mono,
         arabic_slot = arabic_slot,
+        fallback_slots = fallback_slots,
     );
 
     if !arabic_trimmed.is_empty() {
@@ -691,12 +720,31 @@ fn fontconfig_body(f: &Families) -> String {
             ),
             arabic = arabic,
         );
+    }
 
-        // Append the Arabic fallback strongly to UI/display/common desktop faces
+    // Append Arabic and user fallback families strongly to the UI face in one
+    // `<edit>` so Fontconfig's `mode="append"` preserves `arabic` ahead of
+    // `fallback_list` (separate append blocks reverse order right after `ui`).
+    let mut ui_appends = String::new();
+    if !arabic_trimmed.is_empty() && !ui_trimmed.eq_ignore_ascii_case(arabic_trimmed) {
+        let _ = write!(ui_appends, "<string>{arabic}</string>");
+    }
+    for fam in &fallback_list {
+        let _ = write!(ui_appends, "<string>{}</string>", xml_escape(fam));
+    }
+    if !ui_trimmed.is_empty() && !ui_appends.is_empty() {
+        let _ = writeln!(
+            out,
+            "  <match target=\"pattern\">\n    <test name=\"family\" compare=\"eq\"><string>{ui}</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\">{ui_appends}</edit>\n  </match>",
+        );
+    }
+
+    if !arabic_trimmed.is_empty() {
+        // Append the Arabic fallback strongly to display/mono/common desktop faces
         // so queries without an explicit Arabic `charset` still fall back to it
         // when the primary face lacks Arabic glyphs.
-        let mut seen: Vec<&str> = Vec::new();
-        for fam in [f.ui.as_str(), f.display.as_str(), f.mono.as_str(), "Adwaita Sans", "Cantarell", "DejaVu Sans", "Noto Sans"] {
+        let mut seen: Vec<&str> = if ui_trimmed.is_empty() { Vec::new() } else { vec![ui_trimmed] };
+        for fam in [f.display.as_str(), f.mono.as_str(), "Adwaita Sans", "Cantarell", "DejaVu Sans", "Noto Sans"] {
             let trimmed = fam.trim();
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case(arabic_trimmed) || seen.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
                 continue;
@@ -2168,7 +2216,7 @@ pub mod admin {
     }
 
     impl Action {
-        pub const USAGE: &str = "usage: mandara fonts-admin apply --ui <UI> --display <DISPLAY> --arabic <ARABIC> --mono <MONO> [--config-dir <DIR>] | restore [--config-dir <DIR>]";
+        pub const USAGE: &str = "usage: mandara fonts-admin apply --ui <UI> --display <DISPLAY> --arabic <ARABIC> --mono <MONO> [--fallback <FAMILY>]... [--config-dir <DIR>] | restore [--config-dir <DIR>]";
 
         pub fn parse(args: &[String]) -> Result<Self, String> {
             let Some((sub, rest)) = args.split_first() else {
@@ -2177,6 +2225,7 @@ pub mod admin {
             match sub.as_str() {
                 "apply" => {
                     let (mut ui, mut display, mut arabic, mut mono, mut config_dir) = (None, None, Some(String::new()), None, None);
+                    let mut fallback: Vec<String> = Vec::new();
                     let mut i = 0;
                     while i < rest.len() {
                         let flag = rest[i].as_str();
@@ -2186,6 +2235,7 @@ pub mod admin {
                             "--display" => display = Some(validate_family(val, false)?),
                             "--arabic" => arabic = Some(validate_family(val, true)?),
                             "--mono" => mono = Some(validate_family(val, false)?),
+                            "--fallback" => fallback.push(validate_family(val, false)?),
                             "--config-dir" => config_dir = Some(validate_config_arg(val)?),
                             _ => return Err(Self::USAGE.into()),
                         }
@@ -2197,6 +2247,7 @@ pub mod admin {
                             display: display.ok_or_else(|| Self::USAGE.to_string())?,
                             arabic: arabic.unwrap_or_default(),
                             mono: mono.ok_or_else(|| Self::USAGE.to_string())?,
+                            fallback: normalize_fallbacks(&fallback),
                         },
                         config_dir,
                     })
@@ -2787,7 +2838,7 @@ mod tests {
     }
 
     fn families() -> Families {
-        Families { ui: "Inter".into(), display: "Alexandria".into(), arabic: "Alexandria".into(), mono: "CaskaydiaCove Nerd Font Mono".into() }
+        Families { ui: "Inter".into(), display: "Alexandria".into(), arabic: "Alexandria".into(), mono: "CaskaydiaCove Nerd Font Mono".into(), fallback: Vec::new() }
     }
 
     #[test]
@@ -2880,7 +2931,7 @@ mod tests {
         let env = ApplyEnv::under(root.path());
         let cfg = &env.config;
         let old = families();
-        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into() };
+        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into(), fallback: Vec::new() };
         std::fs::create_dir_all(cfg.join("gtk-3.0")).unwrap();
         std::fs::write(cfg.join("gtk-3.0/settings.ini"), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui())).unwrap();
         let fc = cfg.join(FONTCONFIG_REL);
@@ -2928,7 +2979,7 @@ mod tests {
         let env = ApplyEnv::under(root.path());
         let cfg = &env.config;
         let old = families();
-        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into() };
+        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into(), fallback: Vec::new() };
         let gtk = cfg.join("gtk-3.0");
         std::fs::create_dir_all(&gtk).unwrap();
         std::fs::write(gtk.join("settings.ini"), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui())).unwrap();
@@ -3665,6 +3716,7 @@ mod tests {
             display: "DejaVu Sans".into(),
             mono: "TestMono".into(),
             arabic: "TestArabic".into(),
+            fallback: Vec::new(),
         };
         let rules_path = root.path().join("mandara.conf");
         std::fs::write(&rules_path, fontconfig_body(&f)).unwrap();
@@ -4447,6 +4499,7 @@ mod tests {
             display: cfg.typography.display_font.clone(),
             arabic: cfg.typography.arabic_font.clone(),
             mono: cfg.typography.mono_font.clone(),
+            fallback: cfg.typography.fallback_fonts.clone(),
         };
         assert_eq!(fontconfig_body(&untrimmed), fontconfig_body(&derived));
         assert_eq!(fontconfig_body(&admin_families), fontconfig_body(&derived));
@@ -4465,5 +4518,89 @@ mod tests {
             assert_eq!(fontconfig_action_needed(&cfg, &env), None);
             std::fs::set_permissions(&conf_d, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+
+    #[test]
+    fn fontconfig_includes_user_fallback_fonts_for_sans_only() {
+        let f = Families {
+            ui: "Geist".into(),
+            display: "Alexandria".into(),
+            arabic: "Noto Sans Arabic".into(),
+            mono: "GeistMono Nerd Font Mono".into(),
+            fallback: vec![
+                "  IBM Plex Sans JP ".into(),
+                "".into(),
+                "Pretendard".into(),
+                "pretendard".into(),
+                "Geist".into(),
+            ],
+        };
+        let xml = fontconfig_body(&f);
+        assert!(
+            xml.contains("<family>sans-serif</family>\n    <prefer><family>Geist</family><family>Noto Sans Arabic</family><family>IBM Plex Sans JP</family><family>Pretendard</family></prefer>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<family>system-ui</family>\n    <prefer><family>Geist</family><family>Noto Sans Arabic</family><family>IBM Plex Sans JP</family><family>Pretendard</family></prefer>"),
+            "{xml}"
+        );
+        assert!(
+            xml.contains("<family>monospace</family>\n    <prefer><family>GeistMono Nerd Font Mono</family><family>Noto Sans Arabic</family></prefer>"),
+            "monospace should not include proportional sans fallbacks:\n{xml}"
+        );
+        assert!(
+            xml.contains("<test name=\"family\" compare=\"eq\"><string>Geist</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>Noto Sans Arabic</string><string>IBM Plex Sans JP</string><string>Pretendard</string></edit>"),
+            "{xml}"
+        );
+        assert_eq!(
+            xml.matches("<test name=\"family\" compare=\"eq\"><string>Geist</string></test>").count(),
+            1,
+            "UI family should have a single combined match block:\n{xml}"
+        );
+
+        // Empty arabic still emits user fallback match for UI, and ui == arabic avoids duplicating arabic.
+        let no_arabic = Families { arabic: String::new(), ..f.clone() };
+        let no_arabic_xml = fontconfig_body(&no_arabic);
+        assert!(
+            no_arabic_xml.contains("<test name=\"family\" compare=\"eq\"><string>Geist</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>IBM Plex Sans JP</string><string>Pretendard</string></edit>"),
+            "{no_arabic_xml}"
+        );
+        let same_ui_ar = Families { ui: "Alexandria".into(), arabic: "Alexandria".into(), fallback: vec!["Pretendard".into()], ..f.clone() };
+        let same_xml = fontconfig_body(&same_ui_ar);
+        assert!(
+            same_xml.contains("<test name=\"family\" compare=\"eq\"><string>Alexandria</string></test>\n    <edit name=\"family\" mode=\"append\" binding=\"strong\"><string>Pretendard</string></edit>"),
+            "{same_xml}"
+        );
+        assert_eq!(
+            same_xml.matches("<test name=\"family\" compare=\"eq\"><string>Alexandria</string></test>").count(),
+            1,
+            "{same_xml}"
+        );
+
+        let parsed = admin::Action::parse(&[
+            "apply".into(),
+            "--ui".into(),
+            "Geist".into(),
+            "--display".into(),
+            "Alexandria".into(),
+            "--arabic".into(),
+            "Noto Sans Arabic".into(),
+            "--mono".into(),
+            "GeistMono Nerd Font Mono".into(),
+            "--fallback".into(),
+            "IBM Plex Sans JP".into(),
+            "--fallback".into(),
+            "Pretendard".into(),
+        ])
+        .unwrap();
+        let admin::Action::Apply { families: parsed_f, .. } = parsed else { unreachable!() };
+        assert_eq!(parsed_f.fallback, vec!["IBM Plex Sans JP", "Pretendard"]);
+
+        // Existing font-sync.json records without a `fallback` key still deserialize.
+        let legacy: Families = serde_json::from_str(
+            r#"{"ui":"Inter","display":"Alexandria","arabic":"Alexandria","mono":"JetBrains Mono"}"#,
+        )
+        .unwrap();
+        assert!(legacy.fallback.is_empty());
     }
 }

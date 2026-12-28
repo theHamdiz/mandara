@@ -265,9 +265,9 @@ pub struct TextPainter {
     /// Families for characters the requested family lacks (Arabic in Inter),
     /// best first; see [`crate::fonts::fallback_chain`].
     fallbacks: Vec<String>,
-    /// Last `(language, arabic)` applied to [`Self::fallbacks`] so repeat calls
-    /// are O(1) without rescanning `fontdb`.
-    arabic_key: Option<(mandara_i18n::Lang, String)>,
+    /// Last `(language, arabic, extra_fallbacks)` applied to [`Self::fallbacks`]
+    /// so repeat calls are O(1) without rescanning `fontdb`.
+    fallback_key: Option<(mandara_i18n::Lang, String, Vec<String>)>,
     /// [`Self::family_weight`]'s answers by family, requested weight and
     /// block of characters, so the font database is scanned once for each
     /// (the family is kept to tell a hash collision from a hit).
@@ -301,8 +301,8 @@ impl TextPainter {
         installed.dedup();
         let lang = mandara_i18n::language();
         let arabic = mandara_config::TypographyConfig::default().arabic_font;
-        let fallbacks = crate::fonts::language_chain(lang, &arabic, &installed);
-        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new(), short: None, families: Vec::new(), line: line::LinePainter::default() }
+        let fallbacks = crate::fonts::language_chain(lang, &arabic, &[], &installed);
+        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, fallback_key: Some((lang, arabic, Vec::new())), family_weights: HashMap::new(), short: None, families: Vec::new(), line: line::LinePainter::default() }
     }
 
     /// Frees the cached glyph bitmaps and the line buffer (the shaped text stays). For painters
@@ -316,19 +316,26 @@ impl TextPainter {
     /// Puts `arabic` (the configured Arabic family) first in the Arabic part
     /// of the fallback chain, for the current interface language.
     pub fn set_arabic_font(&mut self, arabic: &str) {
+        self.set_fallbacks(arabic, &[]);
+    }
+
+    /// Updates the fallback chain for the current interface language with the
+    /// configured `arabic` family and ordered `extra_fallbacks`.
+    pub fn set_fallbacks(&mut self, arabic: &str, extra_fallbacks: &[String]) {
         let lang = mandara_i18n::language();
-        if self.arabic_key.as_ref().is_some_and(|(l, a)| *l == lang && a == arabic) {
+        if self.fallback_key.as_ref().is_some_and(|(l, a, e)| *l == lang && a == arabic && e.as_slice() == extra_fallbacks) {
             return;
         }
         let mut installed: Vec<String> =
             self.fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
         installed.sort_unstable();
         installed.dedup();
-        let fallbacks = crate::fonts::language_chain(lang, arabic, &installed);
-        self.arabic_key = Some((lang, arabic.to_string()));
+        let fallbacks = crate::fonts::language_chain(lang, arabic, extra_fallbacks, &installed);
+        self.fallback_key = Some((lang, arabic.to_string(), extra_fallbacks.to_vec()));
         if fallbacks != self.fallbacks {
             self.fallbacks = fallbacks;
             self.shaped.clear();
+            self.short = None;
         }
     }
 

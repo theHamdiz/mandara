@@ -79,16 +79,17 @@ struct Key {
     display: String,
     arabic: String,
     mono: String,
+    fallback: Vec<String>,
 }
 
 impl Key {
     fn from(t: &TypographyConfig) -> Self {
-        Self { sync: t.sync.clone(), ui: t.ui_font.clone(), display: t.display_font.clone(), arabic: t.arabic_font.clone(), mono: t.mono_font.clone() }
+        Self { sync: t.sync.clone(), ui: t.ui_font.clone(), display: t.display_font.clone(), arabic: t.arabic_font.clone(), mono: t.mono_font.clone(), fallback: t.fallback_fonts.clone() }
     }
 
     /// Same as `*self == Key::from(t)`, without building the key.
     fn matches(&self, t: &TypographyConfig) -> bool {
-        self.sync == t.sync && self.ui == t.ui_font && self.display == t.display_font && self.arabic == t.arabic_font && self.mono == t.mono_font
+        self.sync == t.sync && self.ui == t.ui_font && self.display == t.display_font && self.arabic == t.arabic_font && self.mono == t.mono_font && self.fallback == t.fallback_fonts
     }
 }
 

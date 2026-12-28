@@ -12660,3 +12660,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · zaten güncel"
+"Fallback fonts" = "Yedek yazı tipleri"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Arayüz yazı tipinde bulunmayan alfabeler için (örn. CJK) sırayla denenir"

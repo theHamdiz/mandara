@@ -12,6 +12,9 @@ pub struct Fonts {
     pub display: SharedString,
     pub arabic: SharedString,
     pub mono: SharedString,
+    /// Installed user-configured fallback families (`typography.fallback_fonts`),
+    /// in priority order.
+    pub fallbacks: Vec<String>,
     /// Per-surface families (`typography.*_font`, else the UI font; the
     /// widgets font falls back to the display face).
     pub bar: SharedString,
@@ -144,7 +147,8 @@ pub fn script_families(lang: mandara_i18n::Lang) -> &'static [&'static str] {
 }
 
 /// The process-wide fallback chain for an interface in `lang`: the Arabic
-/// chain ([`fallback_chain`]), then the language's script faces
+/// chain ([`fallback_chain`]), then any installed user-configured
+/// `extra_fallbacks` (in order), then the language's script faces
 /// ([`script_families`]). Installed families only, each once. The chain is
 /// consulted by coverage, so the Arabic faces never draw Hangul and the CJK
 /// faces never draw Arabic.
@@ -154,9 +158,24 @@ pub fn script_families(lang: mandara_i18n::Lang) -> &'static [&'static str] {
 /// Extended Arabic-Indic digits. Noto Nastaliq Urdu can't join the chain:
 /// the text system loads only faces with a Latin `m` (it measures with it),
 /// and Nastaliq's 1.9 em ascent would push every mixed row's baseline down.
-pub fn language_chain(lang: mandara_i18n::Lang, arabic: &str, installed: &[String]) -> Vec<String> {
-    let find = |name: &str| installed.iter().find(|f| f.eq_ignore_ascii_case(name)).cloned();
+pub fn language_chain(
+    lang: mandara_i18n::Lang,
+    arabic: &str,
+    extra_fallbacks: &[String],
+    installed: &[String],
+) -> Vec<String> {
+    let find = |name: &str| {
+        let name = name.trim();
+        (!name.is_empty())
+            .then(|| installed.iter().find(|f| f.eq_ignore_ascii_case(name)).cloned())
+            .flatten()
+    };
     let mut chain = fallback_chain(arabic, installed);
+    for family in extra_fallbacks.iter().filter_map(|n| find(n)) {
+        if !chain.contains(&family) {
+            chain.push(family);
+        }
+    }
     for family in script_families(lang).iter().filter_map(|n| find(n)) {
         if !chain.contains(&family) {
             chain.push(family);
@@ -165,10 +184,34 @@ pub fn language_chain(lang: mandara_i18n::Lang, arabic: &str, installed: &[Strin
     chain
 }
 
+/// Resolves user-configured `extra_fallbacks` to installed canonical family
+/// names, preserving priority order and dropping empty/uninstalled/duplicate
+/// entries.
+pub fn resolved_fallbacks(extra_fallbacks: &[String], installed: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in extra_fallbacks {
+        let name = raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(found) = installed.iter().find(|f| f.eq_ignore_ascii_case(name))
+            && !out.contains(found)
+        {
+            out.push(found.clone());
+        }
+    }
+    out
+}
+
 /// Installs the fallback chain for the current interface language. Called
-/// when fonts are resolved and again when the language changes.
-pub fn sync_fallbacks(arabic: &str, cx: &App) {
-    gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), arabic, &cx.text_system().all_font_names()));
+/// when fonts are resolved and again when the language or fallback fonts change.
+pub fn sync_fallbacks(arabic: &str, extra_fallbacks: &[String], cx: &App) {
+    gpui_wgpu::set_default_font_fallbacks(language_chain(
+        mandara_i18n::language(),
+        arabic,
+        extra_fallbacks,
+        &cx.text_system().all_font_names(),
+    ));
 }
 
 /// Whether `text` has the Qur'an's pause signs (`ۖ` to `ۜ`): the fonts set
@@ -252,11 +295,12 @@ impl Fonts {
     /// at any weight renders in an Arabic face.
     pub fn resolve(cfg: &TypographyConfig, cx: &App) -> Self {
         let installed = cx.text_system().all_font_names();
-        gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), &cfg.arabic_font, &installed));
+        gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), &cfg.arabic_font, &cfg.fallback_fonts, &installed));
         let ui = ui_family(&installed, &cfg.ui_font);
         let surface = |family: &str| if family.trim().is_empty() { ui.clone() } else { ui_family(&installed, family.trim()) };
         let display = display_family(&installed, &cfg.display_font);
         let arabic = arabic_family(&installed, &cfg.arabic_font);
+        let fallbacks = resolved_fallbacks(&cfg.fallback_fonts, &installed);
         Self {
             bar: surface(&cfg.bar_font),
             panels: surface(&cfg.panels_font),
@@ -270,6 +314,7 @@ impl Fonts {
             hadith: pick_hadith(&installed, &arabic),
             arabic,
             mono: pick_mono(&installed, &cfg.mono_font, system_fixed_pitch_family),
+            fallbacks,
             emoji: EMOJI_FAMILIES.iter().find(|name| installed.iter().any(|f| f.eq_ignore_ascii_case(name))).map(|f| SharedString::from(*f)),
         }
     }
@@ -790,20 +835,87 @@ pub(crate) mod tests {
         use mandara_i18n::Lang;
         let installed: Vec<String> = ["Inter", "Alexandria", "Noto Sans Arabic", "Noto Nastaliq Urdu", "Noto Sans CJK KR", "Noto Sans CJK JP", "Noto Sans Bengali", "Noto Sans Devanagari", "Noto Sans Telugu"].map(String::from).to_vec();
         // Persian and Urdu read in the Arabic font, like Arabic.
-        assert_eq!(language_chain(Lang::Ur, "Alexandria", &installed), ["Alexandria", "Noto Sans Arabic"]);
-        assert_eq!(language_chain(Lang::Fa, "Alexandria", &installed), language_chain(Lang::Ar, "Alexandria", &installed));
-        assert_eq!(language_chain(Lang::Fa, "Alexandria", &installed), fallback_chain("Alexandria", &installed));
+        assert_eq!(language_chain(Lang::Ur, "Alexandria", &[], &installed), ["Alexandria", "Noto Sans Arabic"]);
+        assert_eq!(language_chain(Lang::Fa, "Alexandria", &[], &installed), language_chain(Lang::Ar, "Alexandria", &[], &installed));
+        assert_eq!(language_chain(Lang::Fa, "Alexandria", &[], &installed), fallback_chain("Alexandria", &installed));
         // Korean and Bengali add their script after the Arabic chain.
-        assert_eq!(language_chain(Lang::Ko, "Alexandria", &installed), ["Alexandria", "Noto Sans Arabic", "Noto Sans CJK KR"]);
-        assert_eq!(language_chain(Lang::Ja, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans CJK JP"));
-        assert_eq!(language_chain(Lang::Bn, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Bengali"));
+        assert_eq!(language_chain(Lang::Ko, "Alexandria", &[], &installed), ["Alexandria", "Noto Sans Arabic", "Noto Sans CJK KR"]);
+        assert_eq!(language_chain(Lang::Ja, "Alexandria", &[], &installed).last().map(String::as_str), Some("Noto Sans CJK JP"));
+        assert_eq!(language_chain(Lang::Bn, "Alexandria", &[], &installed).last().map(String::as_str), Some("Noto Sans Bengali"));
         // Marathi shares Hindi's Devanagari faces. Telugu has its own.
-        assert_eq!(language_chain(Lang::Mr, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
-        assert_eq!(language_chain(Lang::Hi, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
-        assert_eq!(language_chain(Lang::Te, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Telugu"));
+        assert_eq!(language_chain(Lang::Mr, "Alexandria", &[], &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
+        assert_eq!(language_chain(Lang::Hi, "Alexandria", &[], &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
+        assert_eq!(language_chain(Lang::Te, "Alexandria", &[], &installed).last().map(String::as_str), Some("Noto Sans Telugu"));
         // Nothing installed for a script: the Arabic chain alone.
         let bare: Vec<String> = ["Inter", "Alexandria"].map(String::from).to_vec();
-        assert_eq!(language_chain(Lang::Ko, "Alexandria", &bare), ["Alexandria"]);
+        assert_eq!(language_chain(Lang::Ko, "Alexandria", &[], &bare), ["Alexandria"]);
+    }
+
+    #[test]
+    fn user_fallback_fonts_precede_automatic_script_fallbacks() {
+        use mandara_i18n::Lang;
+        let installed: Vec<String> = [
+            "Geist",
+            "Alexandria",
+            "Noto Sans Arabic",
+            "IBM Plex Sans JP",
+            "Pretendard",
+            "Noto Sans CJK KR",
+            "Noto Sans CJK JP",
+        ]
+        .map(String::from)
+        .to_vec();
+        let extra: Vec<String> = [
+            "  ibm plex sans jp ",
+            "",
+            "NotInstalled",
+            "Pretendard",
+            "pretendard",
+            "Alexandria",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            language_chain(Lang::Ko, "Alexandria", &extra, &installed),
+            ["Alexandria", "Noto Sans Arabic", "IBM Plex Sans JP", "Pretendard", "Noto Sans CJK KR"]
+        );
+        assert_eq!(
+            resolved_fallbacks(&extra, &installed),
+            ["IBM Plex Sans JP", "Pretendard", "Alexandria"]
+        );
+    }
+
+    #[test]
+    fn user_fallback_font_renders_korean_in_configured_face() {
+        use mandara_i18n::Lang;
+        let _chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        let installed = system.all_font_names();
+        let Some(primary) = ["Geist", "Inter"].into_iter().find(|f| installed.iter().any(|n| n == f)) else {
+            return;
+        };
+        if !installed.iter().any(|n| n == "Pretendard") {
+            return;
+        }
+        let extra = vec!["Pretendard".to_string()];
+        let chain = language_chain(Lang::Ko, "Alexandria", &extra, &installed);
+        gpui_wgpu::set_default_font_fallbacks(chain);
+        let id = system.font_id(&gpui::font(primary.to_string())).expect("primary font");
+        let text = "Mandara 설정";
+        let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+        let mut saw_primary = false;
+        let mut saw_pretendard = false;
+        for run in &layout.runs {
+            assert!(run.glyphs.iter().all(|g| g.id.0 != 0), "missing glyph in {run:?}");
+            let (face, _, _) = system.face_summary(run.font_id).expect("face");
+            if face == primary {
+                saw_primary = true;
+            }
+            if face == "Pretendard" {
+                saw_pretendard = true;
+            }
+        }
+        assert!(saw_primary && saw_pretendard, "expected Latin in {primary} and Hangul in Pretendard");
     }
 
     /// Persian and Urdu letters beyond Arabic's (and Persian digits), Hangul
@@ -825,7 +937,7 @@ pub(crate) mod tests {
             (Lang::Bn, "সেটিংস খুলুন"),
         ];
         for (lang, text) in cases {
-            let chain = language_chain(lang, "Alexandria", &installed);
+            let chain = language_chain(lang, "Alexandria", &[], &installed);
             let Some(script_face) = (match lang {
                 // Another Arabic font may lack their letters.
                 Lang::Fa | Lang::Ur => chain.first().filter(|first| *first == "Alexandria").cloned(),
@@ -883,7 +995,7 @@ pub(crate) mod tests {
         }
         let is_arabic = |c: char| matches!(c, '\u{0600}'..='\u{06FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}');
         for lang in [Lang::Ar, Lang::Fa, Lang::Ur] {
-            gpui_wgpu::set_default_font_fallbacks(language_chain(lang, "Alexandria", &installed));
+            gpui_wgpu::set_default_font_fallbacks(language_chain(lang, "Alexandria", &[], &installed));
             let id = system.font_id(&gpui::font("Inter")).expect("font");
             let mut words: Vec<&str> = mandara_i18n::packs::pack(lang).expect("pack").iter().flat_map(|(_, text)| text.split_whitespace()).filter(|w| w.contains(is_arabic)).collect();
             words.sort_unstable();
@@ -1023,7 +1135,7 @@ pub(crate) mod tests {
         assert_eq!(arabic(&["Cairo", "Liberation Sans"]), "Liberation Sans", "not the first name in the list");
         assert_eq!(display_family(&names(&["Cairo", "Liberation Sans"]), "Alexandria").as_ref(), "Liberation Sans");
         for lang in mandara_i18n::Lang::ALL {
-            assert!(!language_chain(lang, "Alexandria", &names(&["Alexandria", "Cairo", "Noto Sans Arabic"])).contains(&"Cairo".to_string()), "{lang:?}");
+            assert!(!language_chain(lang, "Alexandria", &[], &names(&["Alexandria", "Cairo", "Noto Sans Arabic"])).contains(&"Cairo".to_string()), "{lang:?}");
         }
     }
 

@@ -12421,3 +12421,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · sudah terbaru"
+"Fallback fonts" = "Font cadangan"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Dicoba berurutan untuk aksara yang tidak ada di font antarmuka (mis. CJK)"

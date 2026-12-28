@@ -12421,3 +12421,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · از قبل به‌روز است"
+"Fallback fonts" = "قلم‌های جایگزین"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "به‌ترتیب برای خط‌هایی که قلم رابط پوشش نمی‌دهد (مانند CJK) به کار می‌رود"

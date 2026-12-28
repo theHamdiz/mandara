@@ -12741,3 +12741,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · محدّث بالفعل"
+"Fallback fonts" = "خطوط بديلة"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "تُجرَّب بالترتيب للنصوص التي لا يغطيها خط الواجهة (مثل CJK)"

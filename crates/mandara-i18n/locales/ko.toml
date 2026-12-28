@@ -12420,3 +12420,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · 이미 최신 상태"
+"Fallback fonts" = "대체 글꼴"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "인터페이스 글꼴에 없는 문자(한글·CJK 등)에 순서대로 적용됩니다"

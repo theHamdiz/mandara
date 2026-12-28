@@ -12691,3 +12691,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · уже обновлено"
+"Fallback fonts" = "Резервные шрифты"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Применяются по порядку для письменностей, которых нет в шрифте интерфейса (напр., CJK)"

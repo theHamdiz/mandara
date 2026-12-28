@@ -439,7 +439,7 @@ pub(crate) mod testing {
         const FILE: &[u8] = include_bytes!("../../../../vendor/gpui_wgpu/test_data/NotoSansDevanagari-Regular.ttf");
         cx.text_system().add_fonts(vec![FILE.into()]).expect("a font");
         let f = || gpui::SharedString::from("Noto Sans Devanagari");
-        cx.set_global(crate::fonts::Fonts { ui: f(), display: f(), arabic: f(), mono: f(), bar: f(), panels: f(), studio: f(), widgets: f(), scripture: f(), hadith: f(), emoji: None });
+        cx.set_global(crate::fonts::Fonts { ui: f(), display: f(), arabic: f(), mono: f(), fallbacks: Vec::new(), bar: f(), panels: f(), studio: f(), widgets: f(), scripture: f(), hadith: f(), emoji: None });
     }
 
     /// A sidebar card in a window of its own, for real clicks and keys.

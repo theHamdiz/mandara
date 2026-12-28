@@ -12319,3 +12319,5 @@
 
 # ── Installer: a companion that is already right ────────────────
 "{binary} · already up to date" = "{binary} · tayari ni ya kisasa"
+"Fallback fonts" = "Fonti mbadala"
+"Tried in order for scripts the interface font lacks (e.g. CJK)" = "Hujaribiwa kwa mpangilio kwa maandishi yasiyopatikana kwenye fonti ya kiolesura (k.m. CJK)"
