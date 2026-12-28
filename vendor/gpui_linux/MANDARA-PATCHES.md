@@ -240,6 +240,12 @@ frame's commit. Without that protocol the same region goes to
 (a window whose background is `Blurred`) still covers the whole surface, unless
 the app has named its shapes.
 
+## 13. Keyboard focus on a mapped layer surface (`wayland/window.rs`)
+
+The hook from GPUI patch 36 uses the same keyboard mode mapping as surface
+creation. Commit the change immediately so closing a panel can return the
+keyboard even when there is no further frame to draw.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

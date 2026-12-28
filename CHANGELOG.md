@@ -29,6 +29,8 @@ Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
+- **Clipboard history is ready for typing.** On Niri, open it with a shortcut
+  and start searching or use the arrow keys without clicking first.
 - **A Look with only a new color stays in your list.** Looks you saved after
   changing nothing but their color are back among yours.
 - **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as

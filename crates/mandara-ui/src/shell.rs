@@ -120,6 +120,10 @@ pub struct ShellView {
     /// The glass shapes the compositor blurs behind (`bar.blur`).
     blur: BlurRegistry,
     focus: FocusHandle,
+    /// The bar normally receives keys only after a click.
+    keyboard_exclusive: bool,
+    /// Switching back to on-demand can itself cause a keyboard leave.
+    keyboard_release: crate::dismiss::FocusSettle,
     clock: FrameClock,
     surface: (f32, f32),
 
@@ -733,7 +737,10 @@ impl ShellView {
         // counts once it has lasted a moment.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             tracing::debug!(target: "mandara::dismiss", "surface active = {}", window.is_window_active());
-            if window.is_window_active() {
+            // The compositor returning the keyboard to the app must not
+            // dismiss a panel that just replaced clipboard history.
+            let release = std::mem::take(&mut this.keyboard_release);
+            if window.is_window_active() || release.remaining(Instant::now()).is_some() {
                 this.deactivate_task = None;
                 return;
             }
@@ -796,6 +803,8 @@ impl ShellView {
             mask: InputMaskRegistry::new(),
             blur: BlurRegistry::new(),
             focus: cx.focus_handle(),
+            keyboard_exclusive: false,
+            keyboard_release: Default::default(),
             clock: FrameClock::new(),
             surface,
             zones: [Vec::new(), Vec::new(), Vec::new()],
@@ -2635,6 +2644,22 @@ impl Render for ShellView {
             self.sidebar.set_exit_target(0.0);
         }
         self.update_panel(&cfg, cx);
+        // GPUI focus routes keys inside this window. A compositor shortcut
+        // also needs Wayland to send the keys here in the first place.
+        let exclusive = self.shell.read(cx).clipboard_keyboard_on(&self.monitor)
+            && self.shown_rect(crate::plugins::clipboard::ID).is_some();
+        if self.keyboard_exclusive != exclusive {
+            use gpui::layer_shell::KeyboardInteractivity;
+            self.keyboard_exclusive = exclusive;
+            window.set_layer_keyboard_interactivity(if exclusive {
+                KeyboardInteractivity::Exclusive
+            } else {
+                if window.is_window_active() {
+                    self.keyboard_release.changed(Instant::now());
+                }
+                KeyboardInteractivity::OnDemand
+            });
+        }
         // An attached launcher can grow out of its bar button: say where
         // that rests on this output (only while the launcher is open).
         if self.shell.read(cx).launcher_open {

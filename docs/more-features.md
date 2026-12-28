@@ -87,8 +87,10 @@ entry or an unambiguous installed-app match can open the application.
 
 - **Clipboard history** with pins that survive clears, size and image
   limits, per-app exclusions (password managers), clear on lock / after N
-  hours, and keep-copies-from-closed-apps. Start typing anywhere in the
-  panel to search it; Down or Tab moves from the search field to the list.
+  hours, and keep-copies-from-closed-apps. Bind a shortcut to
+  `mandara msg panel toggle clipboard` and start typing to search without
+  clicking first. Down or Tab moves from the search field to the list.
+  Use the arrow keys to choose an entry and Enter to restore it.
   - **Sorted by kind as you copy.** Each copy is recognised once, off the
     UI thread, and the kind is saved with it: plain text, links (shown by
     their site), Markdown (rendered), code with a best-guess language

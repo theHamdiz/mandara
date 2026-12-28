@@ -827,6 +827,12 @@ guard: a cached view is painted again when the opacity changes. Tests:
 `Window::with_element_opacity` is public, so an element that paints several
 pictures (the weather's sky) can fade each.
 
+## 36. Keyboard focus on a mapped layer surface (`window.rs`, `platform.rs`)
+
+`Window::set_layer_keyboard_interactivity` lets the shell temporarily request
+the keyboard for a panel opened by a shortcut. The platform hook defaults to
+a no-op. See patch 13 in `gpui_linux` for the Wayland implementation.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
