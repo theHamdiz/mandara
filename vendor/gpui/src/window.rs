@@ -3121,6 +3121,13 @@ impl Window {
         self.platform_window.set_layer_margin(margin);
     }
 
+    /// Mandara patch 36: change a Wayland layer surface's keyboard policy
+    /// without recreating the window. Other window kinds ignore this.
+    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
+    pub fn set_layer_keyboard_interactivity(&self, mode: crate::layer_shell::KeyboardInteractivity) {
+        self.platform_window.set_layer_keyboard_interactivity(mode);
+    }
+
     /// Set the exclusive zone for a layer-shell surface: how much screen space it
     /// reserves so other surfaces avoid occluding it (e.g. a panel reserving space).
     /// Positive values reserve that distance from the anchored edge, 0 lets the
@@ -3138,15 +3145,6 @@ impl Window {
     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
     pub fn set_exclusive_edge(&self, edge: crate::layer_shell::Anchor) {
         self.platform_window.set_exclusive_edge(edge);
-    }
-
-    /// Mandara patch 36: how a layer-shell surface takes the keyboard from now on, applied at
-    /// once. A compositor may give an `OnDemand` surface the keyboard only after a click on it;
-    /// one that is `Exclusive` has it for as long as it stays so.
-    /// (Wayland layer-shell windows only)
-    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
-    pub fn set_keyboard_interactivity(&self, keyboard: crate::layer_shell::KeyboardInteractivity) {
-        self.platform_window.set_keyboard_interactivity(keyboard);
     }
 
     /// Start an interactive window resize operation if this window is resizable.

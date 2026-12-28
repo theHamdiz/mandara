@@ -240,10 +240,11 @@ frame's commit. Without that protocol the same region goes to
 (a window whose background is `Blurred`) still covers the whole surface, unless
 the app has named its shapes.
 
-## 13. The keyboard of a layer surface (`wayland/window.rs`)
+## 13. Keyboard focus on a mapped layer surface (`wayland/window.rs`)
 
-`set_keyboard_interactivity` sends the layer surface's new mode and commits
-it at once. The state is double buffered, so nothing else changes with it.
+The hook from GPUI patch 36 uses the same keyboard mode mapping as surface
+creation. Commit the change immediately so closing a panel can return the
+keyboard even when there is no further frame to draw.
 
 ## Tests
 

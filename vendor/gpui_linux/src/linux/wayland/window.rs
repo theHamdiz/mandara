@@ -42,7 +42,7 @@ use gpui::{
     PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size, Tiling, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowDecorations,
     WindowKind, WindowParams, WindowVisibility,
-    layer_shell::{Anchor, KeyboardInteractivity, LayerShellNotSupportedError},
+    layer_shell::{Anchor, LayerShellNotSupportedError},
     popup::PopupOptions,
     px, size,
 };
@@ -505,20 +505,6 @@ impl WaylandSurfaceState {
             self
         {
             layer_surface.set_exclusive_zone(zone);
-            true
-        } else {
-            false
-        }
-    }
-
-    // Mandara patch 13.
-    fn set_keyboard_interactivity(&self, keyboard: KeyboardInteractivity) -> bool {
-        if let WaylandSurfaceState::LayerShell(WaylandLayerSurfaceState { layer_surface, .. }) =
-            self
-        {
-            layer_surface.set_keyboard_interactivity(
-                super::layer_shell::wayland_keyboard_interactivity(keyboard),
-            );
             true
         } else {
             false
@@ -2342,6 +2328,15 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
+    // Mandara patch 13: take or release the keyboard without remapping the bar.
+    fn set_layer_keyboard_interactivity(&self, mode: gpui::layer_shell::KeyboardInteractivity) {
+        let state = self.borrow();
+        if let Some(layer) = state.surface_state.layer_surface() {
+            layer.set_keyboard_interactivity(super::layer_shell::wayland_keyboard_interactivity(mode));
+            state.surface.commit();
+        }
+    }
+
     fn set_exclusive_zone(&self, zone: Pixels) {
         let state = self.borrow();
         if state
@@ -2359,15 +2354,6 @@ impl PlatformWindow for WaylandWindow {
         if state.surface_state.set_exclusive_edge(edge) {
             // Commit to apply it immediately, otherwise it only takes effect
             // on the next frame.
-            state.surface.commit();
-        }
-    }
-
-    // Mandara patch 13.
-    fn set_keyboard_interactivity(&self, keyboard: KeyboardInteractivity) {
-        let state = self.borrow();
-        if state.surface_state.set_keyboard_interactivity(keyboard) {
-            // Commit to apply it now rather than with the next frame.
             state.surface.commit();
         }
     }

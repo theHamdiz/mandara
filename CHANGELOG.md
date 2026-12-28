@@ -65,11 +65,10 @@ saved in place, and see Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
-- **Shortcuts open panels ready to type.** Open the clipboard history, or any
-  other panel, with a shortcut and it takes the keyboard at once: type to
-  search, arrows and Enter to pick, Esc to close, no click needed. This now
-  works on Niri too, and for panels you popped out of the bar. Thanks to
-  @Asanilo for the report.
+- **Panels are ready for typing.** Open clipboard history or any other panel
+  with a shortcut and start searching or use the arrow keys without clicking
+  first, also on Niri and popped out of the bar. What you type first in the
+  clipboard starts a new search. Thanks to @Asanilo.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
 - **A Look with only a new color stays in your list.** Looks you saved after
