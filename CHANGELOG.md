@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara builds on Nix again.
+
+### Fixed
+
+- **NixOS and Nix can install Mandara again.** 0.67.0 used something the Rust
+  version that comes with our Nix package doesn't have yet, so it failed to
+  build there. Other ways to install were not affected.
+
 ## 0.67.0 — 2026-12-28
 
 New icons for your apps, a lifelike sky in the weather card, blur behind the bar
