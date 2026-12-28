@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.69.0 — 2026-12-28
+
 Mandara needs far less memory when idle, and Playhead and con show their own icons.
 
 ### Improved
