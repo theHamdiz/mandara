@@ -12504,3 +12504,8 @@
 "A few items" = "적게"
 "Some items" = "보통"
 "Many items" = "많이"
+"Save the current arrangement here" = "현재 배치를 여기에 저장"
+"Keep the wallpaper still" = "배경화면 고정"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri에서 창과 위젯이 움직이는 동안에도 배경화면 하나가 작업 공간 뒤에 그대로 있습니다. 개요에서도 마찬가지입니다. 그동안 깊이 효과는 쉽니다."
+"Niri only" = "Niri 전용"
+"Turn off Keep the wallpaper still first" = "먼저 ‘배경화면 고정’을 끄세요"

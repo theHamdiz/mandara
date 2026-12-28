@@ -3121,6 +3121,13 @@ impl Window {
         self.platform_window.set_layer_margin(margin);
     }
 
+    /// Mandara patch 36: change a Wayland layer surface's keyboard policy
+    /// without recreating the window. Other window kinds ignore this.
+    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
+    pub fn set_layer_keyboard_interactivity(&self, mode: crate::layer_shell::KeyboardInteractivity) {
+        self.platform_window.set_layer_keyboard_interactivity(mode);
+    }
+
     /// Set the exclusive zone for a layer-shell surface: how much screen space it
     /// reserves so other surfaces avoid occluding it (e.g. a panel reserving space).
     /// Positive values reserve that distance from the anchored edge, 0 lets the

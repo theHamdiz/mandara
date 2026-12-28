@@ -120,6 +120,10 @@ pub struct ShellView {
     /// The glass shapes the compositor blurs behind (`bar.blur`).
     blur: BlurRegistry,
     focus: FocusHandle,
+    /// The bar normally receives keys only after a click.
+    keyboard_exclusive: bool,
+    /// Switching back to on-demand can itself cause a keyboard leave.
+    keyboard_release: crate::dismiss::FocusSettle,
     clock: FrameClock,
     surface: (f32, f32),
 
@@ -219,6 +223,8 @@ pub struct ShellView {
     /// shortly after one (e.g. pressing play makes the player window emit
     /// focus events) must never dismiss the panel being used.
     last_press: Option<Instant>,
+    /// The panel and sidebar shown here when the keys last went to them.
+    keys_for: (Option<String>, bool),
     /// Pending confirmation that keyboard focus really left the surface.
     deactivate_task: Option<Task<()>>,
     /// Progress handle shared with the sidebar cards' staggered reveal.
@@ -729,10 +735,14 @@ impl ShellView {
             {
                 this.panel_capture = None;
             }
-            if s.panel_on(&this.monitor).is_some()
-                || (s.sidebar_open && s.sidebar_visible_on(&this.monitor))
-            {
+            let shows = (s.panel_on(&this.monitor).map(str::to_string), s.sidebar_open && s.sidebar_visible_on(&this.monitor));
+            let same = this.keys_for == shows;
+            // What is typed into in there keeps the focus.
+            if (shows.0.is_some() || shows.1) && !(same && this.focus.contains_focused(window, cx)) {
                 this.focus.focus(window, cx);
+            }
+            if !same {
+                this.keys_for = shows;
             }
             cx.notify();
         })
@@ -744,7 +754,10 @@ impl ShellView {
         // counts once it has lasted a moment.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             tracing::debug!(target: "mandara::dismiss", "surface active = {}", window.is_window_active());
-            if window.is_window_active() {
+            // The compositor returning the keyboard to the app must not
+            // dismiss a panel that just replaced the one typed into.
+            let release = std::mem::take(&mut this.keyboard_release);
+            if window.is_window_active() || release.remaining(Instant::now()).is_some() {
                 this.deactivate_task = None;
                 return;
             }
@@ -807,6 +820,8 @@ impl ShellView {
             mask: InputMaskRegistry::new(),
             blur: BlurRegistry::new(),
             focus: cx.focus_handle(),
+            keyboard_exclusive: false,
+            keyboard_release: Default::default(),
             clock: FrameClock::new(),
             surface,
             zones: [Vec::new(), Vec::new(), Vec::new()],
@@ -864,6 +879,7 @@ impl ShellView {
             capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
+            keys_for: (None, false),
             menu_anchor: 0.0,
             sidebar_cx: PanelCx::new(),
             autohide: crate::bar::autohide::AutoHide::new(
@@ -2251,8 +2267,10 @@ impl ShellView {
         }
         let delay = config(cx).read(cx).snapshot().panels.leave_delay();
         self.peek_task = Some(cx.spawn_in(window, async move |this, cx| {
+            // When the pointer was first seen off both.
+            let mut away: Option<Instant> = None;
             loop {
-                cx.background_executor().timer(leave_recheck_wait(delay)).await;
+                cx.background_executor().timer(LEAVE_POLL_FLOOR).await;
                 let left = this.update_in(cx, |this, window, cx| {
                     let shell = this.shell.read(cx);
                     if !shell.panel_peeks() || shell.panel_on(&this.monitor).is_none() {
@@ -2264,7 +2282,8 @@ impl ShellView {
                     }
                 });
                 match left {
-                    Ok(LeaveState::StillInside) => {}
+                    Ok(LeaveState::StillInside) => away = None,
+                    Ok(LeaveState::Left) if away.get_or_insert_with(Instant::now).elapsed() < delay => {}
                     Ok(LeaveState::Left) => break,
                     Ok(LeaveState::Abort) | Err(_) => return,
                 }
@@ -2391,6 +2410,14 @@ impl ShellView {
         }));
     }
 
+    /// The open panel was pressed: from now on it stays until it is
+    /// dismissed, whatever opened it.
+    fn commit_panel(&mut self, cx: &mut Context<Self>) {
+        self.panel_committed = true;
+        self.cancel_leave();
+        self.shell.update(cx, |s, cx| s.keep_peek(cx));
+    }
+
     /// A press on the click-outside catcher: closes everything, unless it
     /// landed where the open panel rested a moment ago and the pointer has
     /// not moved away since (the panel shrank out from under it).
@@ -2401,8 +2428,7 @@ impl ShellView {
         {
             tracing::info!(target: "mandara::dismiss", "press ignored: the panel resized under the pointer");
             // Aimed at the panel: it now stays like after a press on it.
-            self.panel_committed = true;
-            self.cancel_leave();
+            self.commit_panel(cx);
             return;
         }
         self.close_all("click outside", cx);
@@ -2768,6 +2794,23 @@ impl Render for ShellView {
             self.sidebar.set_exit_target(0.0);
         }
         self.update_panel(&cfg, cx);
+        // GPUI focus routes keys inside this window. A compositor shortcut
+        // also needs Wayland to send the keys here in the first place.
+        let shell = self.shell.read(cx);
+        let exclusive = shell.panel_types_on(&self.monitor)
+            && shell.panel.as_deref().is_some_and(|id| self.shown_rect(id).is_some());
+        if self.keyboard_exclusive != exclusive {
+            use gpui::layer_shell::KeyboardInteractivity;
+            self.keyboard_exclusive = exclusive;
+            window.set_layer_keyboard_interactivity(if exclusive {
+                KeyboardInteractivity::Exclusive
+            } else {
+                if window.is_window_active() {
+                    self.keyboard_release.changed(Instant::now());
+                }
+                KeyboardInteractivity::OnDemand
+            });
+        }
         // An attached launcher can grow out of its bar button: say where
         // that rests on this output (only while the launcher is open).
         if self.shell.read(cx).launcher_open {
@@ -4654,10 +4697,7 @@ impl Render for ShellView {
                     .when(p_attached && !p_vertical && p_bottom, |el| el.rounded_t(px(panel_radius)))
                     .when(!p_attached, |el| el.rounded(px(panel_radius)))
                     .track_focus(&self.focus)
-                    .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| {
-                        this.panel_committed = true;
-                        this.cancel_leave();
-                    }))
+                    .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.commit_panel(cx)))
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         // GPUI re-tests hover on repaint against the last pointer position, stale once the pointer left the surface.
                         if *hovered && !window.is_window_hovered() {
@@ -4800,10 +4840,7 @@ impl Render for ShellView {
                         .opacity(smoothstep(TAB_CONTENT_FROM, 1.0, tab_p) * panel_fade)
                         .occlude()
                         .capture_any_mouse_down(cx.listener(
-                            |this, _: &gpui::MouseDownEvent, _, _| {
-                                this.panel_committed = true;
-                                this.cancel_leave();
-                            },
+                            |this, _: &gpui::MouseDownEvent, _, cx| this.commit_panel(cx),
                         ))
                         .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                             // GPUI re-tests hover on repaint against the last pointer position, stale once the pointer left the surface.

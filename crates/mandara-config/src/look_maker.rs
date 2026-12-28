@@ -24,7 +24,6 @@ pub use items::{Fill, Zones};
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
-use toml::Value;
 
 use crate::bar_styles::BarStyle;
 use crate::components::ComponentPreset;
@@ -33,7 +32,7 @@ use crate::looks::{self, LookBar, LookDef, LookOptions, LookVisualizer};
 use crate::motion::Preset as Motion;
 use crate::user_looks::{self, UserLook};
 use crate::{BarLayout, BarPosition, ShellConfig};
-use mandara_theme::{Color, SchemeVariant};
+use mandara_theme::{Color, SchemeVariant, ThemeSource};
 
 /// `looks.active` while a made Look is tried on. Not a valid Look id
 /// ([`user_looks::valid_id`]): no file can have it.
@@ -844,18 +843,8 @@ impl Made {
         let mut delta = user_looks::delta_over(self.parent, &applied);
         // A parent that leaves the motion as you have it doesn't make the
         // difference to the default a whole spring: hold all of it.
-        if let (Some(preset), None) = (self.def.motion, self.parent.motion) {
-            let v = preset.values();
-            for (path, value) in [
-                ("motion.stiffness", v.stiffness),
-                ("motion.damping", v.damping),
-                ("motion.mass", v.mass),
-                ("motion.speed", v.speed),
-            ] {
-                if let Ok(value) = Value::try_from(value) {
-                    crate::profiles::set_path(&mut delta.settings, path, Some(value));
-                }
-            }
+        if self.def.motion.is_some() && self.parent.motion.is_none() {
+            user_looks::hold(&mut delta, &applied, &["motion"]);
         }
         let mut look = UserLook::child(self.parent, delta, &[], created);
         look.name = clean_name(name).unwrap_or_else(|| self.name.clone());
@@ -881,22 +870,38 @@ pub struct Trial {
     pub parent: String,
     /// What it is called so far.
     pub name: String,
-    /// The Look you had on before (empty: your own setup), and whether its
-    /// colours came from the wallpaper.
+    /// The Look you had on before (empty: your own setup).
     pub back: String,
-    pub back_wallpaper_colors: bool,
+    /// The desktop as it was with that Look on, whatever happens to the
+    /// Look's own file meanwhile, and where its colours came from.
+    pub setup: Option<UserLook>,
+    pub colors: Option<ThemeSource>,
+}
+
+/// What [`put_back`] needs of `cfg`, for the Look `look` tried on over it.
+fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
+    let back = cfg.looks.active.clone();
+    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, setup: None, colors: None };
+    if !trial.back.is_empty() {
+        let own = user_looks::find(&trial.back);
+        let parent = looks::find(&trial.back).or_else(|| own.as_ref()?.parent()).unwrap_or(&looks::LOOKS[0]);
+        let mut setup = user_looks::whole_setup(parent, cfg, &[], "");
+        setup.id.clone_from(&trial.back);
+        trial.setup = Some(setup);
+        trial.colors = Some(cfg.theme.source.clone());
+    }
+    trial
 }
 
 /// `cfg` with `look` tried on. Nothing is saved; [`put_back`] undoes it.
 pub fn try_on(look: &UserLook, cfg: &ShellConfig) -> Result<ShellConfig> {
     let mut next = look.apply(cfg, LookOptions::default())?;
     next.looks.active = TRIAL_ID.into();
-    let (back, back_wallpaper_colors) = match &cfg.looks.trial {
+    next.looks.trial = Some(match &cfg.looks.trial {
         // Another one after the last: you still go back to what you had.
-        Some(trial) => (trial.back.clone(), trial.back_wallpaper_colors),
-        None => (cfg.looks.active.clone(), cfg.looks.wallpaper_colors),
-    };
-    next.looks.trial = Some(Trial { parent: look.parent.clone(), name: look.name.clone(), back, back_wallpaper_colors });
+        Some(trial) => Trial { parent: look.parent.clone(), name: look.name.clone(), ..trial.clone() },
+        None => trial_over(cfg, look),
+    });
     Ok(next)
 }
 
@@ -909,12 +914,21 @@ pub fn trying(cfg: &ShellConfig) -> Option<&Trial> {
 /// your own setup.
 pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
     let trial = trying(cfg).context("no look is being tried on")?;
-    let opts = LookOptions { wallpaper_colors: trial.back_wallpaper_colors };
-    if let Some(look) = looks::find(&trial.back) {
-        return Ok(look.apply(cfg, opts));
-    }
-    if let Some(look) = user_looks::find(&trial.back) {
-        return look.apply(cfg, opts);
+    if let Some(setup) = &trial.setup {
+        let mut next = setup.apply(cfg, LookOptions::default())?;
+        match (&mut next.theme.source, &trial.colors) {
+            // Your own pick of the wallpaper's colours, not the Look's.
+            (ThemeSource::Wallpaper { variant, seed, .. }, Some(ThemeSource::Wallpaper { variant: was_variant, seed: was_seed, .. })) => (*variant, *seed) = (*was_variant, *was_seed),
+            (_, None | Some(ThemeSource::Wallpaper { .. })) => {}
+            (now, Some(was)) => now.clone_from(was),
+        }
+        next.looks.print = user_looks::owned_print(&next);
+        // Deleted meanwhile: the desktop stays, as when a Look that is on is
+        // deleted.
+        if looks::find(&trial.back).is_none() && user_looks::find(&trial.back).is_none() {
+            next.looks.active.clear();
+        }
+        return Ok(next);
     }
     let before = crate::profiles::find(looks::BEFORE_PROFILE).context("your setup from before isn't saved")?;
     looks::restore(cfg, &before)

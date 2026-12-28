@@ -64,13 +64,16 @@ impl Batch {
     }
 }
 
-/// The picture of window `id` for the element `key`, drawn `width` logical
-/// px wide: `None` until it is captured, and where the compositor can't.
+/// The picture of window `id` for the element `key` (one of its own, since
+/// each asks for its own size), drawn `width` logical px wide: `None` until it is captured, and where the compositor can't.
 /// Dropped with the element.
-pub fn picture(key: &str, id: u64, width: f32, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+pub fn picture(key: impl Into<ElementId>, id: u64, width: f32, window: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
     let physical = (width * window.scale_factor()).clamp(1.0, MAX_WIDTH).round() as u32;
-    let key = ElementId::Name(SharedString::from(format!("{key}/window-{id}")));
+    let key = ElementId::NamedChild(Arc::new(key.into()), SharedString::from(format!("window-{id}")));
     let hold = window.use_keyed_state(key, cx, |_, cx| Hold::new(id, physical, cx));
+    if hold.read(cx).width != physical {
+        hold.update(cx, |hold, cx| hold.resized(physical, cx));
+    }
     hold.read(cx).image.clone()
 }
 
@@ -111,7 +114,29 @@ impl Hold {
 
     fn window_changed(&mut self, cx: &mut Context<Self>) {
         let now = self.now(cx);
-        if now.is_none() || now == self.seen || self.later.is_some() {
+        if now.is_none() && !open(self.window, cx) {
+            // It closed: there is no picture of it any more.
+            (self.later, self.seen) = (None, None);
+            if let Some(image) = self.image.take() {
+                cx.drop_image(image, None);
+                cx.notify();
+            }
+            return;
+        }
+        if now != self.seen {
+            self.again(cx);
+        }
+    }
+
+    /// It is drawn at another size now.
+    fn resized(&mut self, width: u32, cx: &mut Context<Self>) {
+        self.width = width;
+        self.again(cx);
+    }
+
+    /// Captures it again, now or once [`REFRESH`] has passed.
+    fn again(&mut self, cx: &mut Context<Self>) {
+        if self.later.is_some() {
             return;
         }
         let wait = self.asked.map_or(Duration::ZERO, |at| REFRESH.saturating_sub(at.elapsed()));
@@ -144,6 +169,11 @@ impl Pictures {
     }
 }
 
+/// Whether window `id` is still open (`true` without a window list).
+fn open(id: u64, cx: &App) -> bool {
+    crate::windows::windows(cx).is_none_or(|w| w.read(cx).list().iter().any(|w| w.id == id))
+}
+
 /// Captures what is waiting, unless a batch is under way (it asks again
 /// when it ends).
 fn capture(cx: &mut App) {
@@ -155,17 +185,19 @@ fn capture(cx: &mut App) {
     let holds: Vec<_> = pictures.shown().collect();
     let width = holds.iter().map(|h| h.read(cx)).filter(|h| wanted.contains(&h.window)).map(|h| h.width).max();
     let (Some(width), Some(windows)) = (width, crate::windows::windows(cx)) else { return };
-    let (ids, targets) = targets(&wanted, windows.read(cx).list());
+    let (targets, ids) = targets(&wanted, windows.read(cx).list());
     if ids.is_empty() {
         return;
     }
     let stop = Arc::new(AtomicBool::new(false));
-    cx.global_mut::<Pictures>().running = Some(Batch { windows: ids.clone(), stop: stop.clone() });
+    cx.global_mut::<Pictures>().running = Some(Batch { windows: ids.iter().map(|(_, id)| *id).collect(), stop: stop.clone() });
     let max = (width, (width as f32 * MAX_ASPECT).round() as u32);
     let (tx, rx) = async_channel::unbounded::<(u64, Arc<RenderImage>)>();
     let started = std::thread::Builder::new().name("mandara-window-pictures".into()).spawn(move || {
-        let result = mandara_services::window_capture::capture_windows(&targets, max, false, &stop, |i, img| {
-            !tx.is_closed() && tx.send_blocking((ids[i], crate::switcher::render_image(img))).is_ok()
+        let wanted: Vec<usize> = ids.iter().map(|(at, _)| *at).collect();
+        let result = mandara_services::window_capture::capture_known(&targets, &wanted, max, &stop, |at, img| {
+            let Some((_, id)) = ids.iter().find(|(i, _)| *i == at) else { return true };
+            !tx.is_closed() && tx.send_blocking((*id, crate::switcher::render_image(img))).is_ok()
         });
         if let Err(err) = result {
             tracing::debug!("window pictures: {err:#}");
@@ -188,14 +220,19 @@ fn capture(cx: &mut App) {
     .detach();
 }
 
-/// The windows of `wanted` still open, as capture targets.
-fn targets(wanted: &[u64], list: &[Toplevel]) -> (Vec<u64>, Vec<Target>) {
-    list.iter().filter(|w| wanted.contains(&w.id)).map(|w| (w.id, Target { app_id: w.app_id.clone(), title: w.title.clone() })).unzip()
+/// Every open window as a capture target, and which of them are `wanted`
+/// (where they are, and their ids).
+fn targets(wanted: &[u64], list: &[Toplevel]) -> (Vec<Target>, Vec<(usize, u64)>) {
+    let all = list.iter().map(|w| Target { app_id: w.app_id.clone(), title: w.title.clone() }).collect();
+    (all, list.iter().enumerate().filter(|(_, w)| wanted.contains(&w.id)).map(|(at, w)| (at, w.id)).collect())
 }
 
 /// Hands a fresh picture to the elements showing window `id`; with none
-/// left its pixels go at once.
+/// left, or the window closed meanwhile, its pixels go at once.
 fn land(id: u64, image: Arc<RenderImage>, cx: &mut App) {
+    if !open(id, cx) {
+        return;
+    }
     let holds: Vec<_> = cx.default_global::<Pictures>().shown().collect();
     for hold in holds {
         if hold.read(cx).window != id {
@@ -235,9 +272,9 @@ mod tests {
 
     #[test]
     fn closed_windows_are_not_captured() {
-        let (ids, targets) = targets(&[3, 1, 7], &[window(1), window(2), window(3)]);
-        assert_eq!(ids, [1, 3], "each id beside its own target");
-        assert_eq!(targets.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["window 1", "window 3"]);
+        let (targets, ids) = targets(&[3, 1, 7], &[window(1), window(2), window(3)]);
+        assert_eq!(ids, [(0, 1), (2, 3)], "each id beside its own target");
+        assert_eq!(targets.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["window 1", "window 2", "window 3"]);
     }
 
     /// The whole life of a picture: it lands on the elements showing its
@@ -274,5 +311,36 @@ mod tests {
         cx.update(|cx| land(1, late, cx));
         cx.run_until_parked();
         assert!(gone.upgrade().is_none());
+    }
+
+    /// A window that closes takes its picture with it, whatever is on its
+    /// way; one drawn at another size is captured again.
+    #[gpui::test]
+    fn a_closed_window_leaves_no_picture(cx: &mut TestAppContext) {
+        let windows = cx.update(|cx| {
+            // A batch under way: this test captures nothing.
+            cx.default_global::<Pictures>().running = Some(Batch { windows: vec![1], stop: Arc::default() });
+            crate::windows::init_for_test(vec![window(1), window(2)], cx)
+        });
+        let hold = cx.update(|cx| cx.new(|cx| Hold::new(1, 200, cx)));
+        cx.run_until_parked();
+        cx.update(|cx| hold.update(cx, |h, cx| h.resized(400, cx)));
+        cx.read(|cx| assert!(hold.read(cx).width == 400 && hold.read(cx).later.is_some(), "asked again, not at once"));
+        let shown = pixels();
+        let freed = Arc::downgrade(&shown);
+        cx.update(|cx| land(1, shown, cx));
+        assert!(freed.upgrade().is_some());
+        cx.update(|cx| windows.update(cx, |w, cx| {
+            w.state.toplevels.remove(0);
+            cx.notify();
+        }));
+        cx.run_until_parked();
+        cx.read(|cx| assert!(hold.read(cx).image.is_none() && hold.read(cx).later.is_none()));
+        assert!(freed.upgrade().is_none());
+        let late = pixels();
+        let gone = Arc::downgrade(&late);
+        cx.update(|cx| land(1, late, cx));
+        cx.run_until_parked();
+        assert!(gone.upgrade().is_none(), "one that was under way counts for nothing");
     }
 }

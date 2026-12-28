@@ -12739,3 +12739,8 @@
 "A few items" = "Pocos"
 "Some items" = "Algunos"
 "Many items" = "Muchos"
+"Save the current arrangement here" = "Guardar aquí la disposición actual"
+"Keep the wallpaper still" = "Mantener fijo el fondo"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "En Niri, un único fondo permanece fijo detrás de los espacios de trabajo, también en la vista general, mientras se mueven las ventanas y los widgets. El efecto de profundidad queda en pausa."
+"Niri only" = "Solo en Niri"
+"Turn off Keep the wallpaper still first" = "Desactiva primero «Mantener fijo el fondo»"

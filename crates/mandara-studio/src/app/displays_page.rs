@@ -95,8 +95,9 @@ const MONITOR_GRID: CardGrid = CardGrid {
 const MONITOR_CARD_H_PX: f32 = DIM_60_PX;
 /// Profile cards: equal width and height whatever their names.
 const PROFILE_GRID: CardGrid = CardGrid {
-    min_w: 220.0,
-    max_w: 360.0,
+    // The longest *Apply* of any language beside the round buttons.
+    min_w: 332.0,
+    max_w: 512.0,
     gap: SPACE_12_PX,
 };
 const PROFILE_PAD_PX: f32 = SPACE_14_PX;
@@ -109,6 +110,8 @@ const PROFILE_CARD_H_PX: f32 = 2.0 * (PROFILE_PAD_PX + BORDER_2_PX)
     + LEADING_16_PX
     + PROFILE_GAP_PX
     + DIM_34_PX;
+/// The profile name field's key.
+const PROFILE_NAME_FIELD: &str = "display-profile-name";
 const DISPLAYS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
     will: &[
         tk("Lets you arrange your screens and set resolution, scale and rotation, with an automatic undo"),
@@ -160,6 +163,12 @@ struct DisplaysStudio {
     ddc_shown: HashMap<String, u32>,
     clients: Option<Vec<String>>,
     user_rules: Option<BTreeSet<String>>,
+    /// The `id` of the profile being tested; kept, it is the one used last.
+    trying: Option<String>,
+    /// The `id` of the profile whose name is being edited.
+    naming: Option<String>,
+    /// Its name field just opened: it takes the keyboard.
+    type_name: bool,
     /// The page loop runs.
     alive: bool,
 }
@@ -196,6 +205,7 @@ impl DisplaysStudio {
             generation: self.generation.wrapping_add(1),
             busy: self.busy,
             testing: self.testing,
+            trying: self.trying,
             support: self.support,
             night: self.night,
             night_at: self.night_at,
@@ -239,6 +249,10 @@ impl DisplaysStudio {
             TestState::Failed => Some(Testing::Failed),
             TestState::Idle | TestState::Reverted => None,
         };
+        // It ended without being kept here: another test isn't about it.
+        if self.testing.is_none() {
+            self.trying = None;
+        }
         if was.is_some() && state == TestState::Reverted {
             self.message = Some((t("Reverted to the previous arrangement").into(), false));
         }
@@ -262,7 +276,7 @@ impl DisplaysStudio {
         self.finish_change();
         self.heads_at = None;
         match result {
-            Ok(()) => (self.testing, self.message) = (None, None),
+            Ok(()) => (self.testing, self.trying, self.message) = (None, None, None),
             Err(error) => self.message = Some((error, true)),
         }
     }
@@ -272,7 +286,7 @@ impl DisplaysStudio {
         self.heads_at = None;
         match result {
             Ok(true) => {
-                self.testing = None;
+                (self.testing, self.trying) = (None, None);
                 self.message = Some((t("Reverted").into(), false));
             }
             // It ended meanwhile: how is what the next answer tells.
@@ -289,6 +303,23 @@ impl Global for DisplaysStudio {}
 
 fn st(cx: &mut gpui::App) -> &mut DisplaysStudio {
     cx.default_global::<DisplaysStudio>()
+}
+
+/// A profile card's round button.
+fn profile_action(id: impl Into<gpui::ElementId>, glyph: &'static str, hint: &'static str, danger: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let hover = if danger { p.urgent_coral.with_alpha(ALPHA_14) } else { p.on_surface.with_alpha(ALPHA_8) };
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(DIM_34_PX))
+        .rounded_full()
+        .row()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover.hsla()))
+        .tooltip(tip(hint, p))
+        .child(icon(glyph, ICON_14_PX, p.on_surface_variant))
 }
 
 /// Saves the arrangement on the screens with `into`, or says why not.
@@ -664,7 +695,12 @@ fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView
                     cx.spawn(async move |this, cx| {
                         let result = keep.await;
                         let _ = this.update(cx, |_, cx| {
+                            let kept = matches!(result, Ok(true));
                             st(cx).kept(result);
+                            // A failed one can be kept again.
+                            if kept && let Some(id) = st(cx).trying.take() {
+                                update_config(cx, |c| c.displays.last_profile = id);
+                            }
                             cx.notify();
                         });
                     })
@@ -914,6 +950,9 @@ impl StudioView {
         let on = is_on(displays::ID, cx);
         Self::ensure_loop(cx);
         Self::load_once(on, cx);
+        if std::mem::take(&mut st(cx).type_name) {
+            super::form::type_over(PROFILE_NAME_FIELD, window, cx);
+        }
         if st(cx).heads.is_none() && st(cx).heads_at.is_none() {
             Self::load_heads(cx);
         }
@@ -1288,6 +1327,7 @@ impl StudioView {
                                 s.finish_change();
                                 match r {
                                     Ok(secs) => {
+                                        s.trying = None;
                                         s.applied(draft, secs);
                                     }
                                     Err(e) => s.message = Some((e, true)),
@@ -1689,6 +1729,56 @@ impl StudioView {
             .into_any_element()
     }
 
+    /// Opens the name field on profile `id`'s card.
+    fn start_naming_profile(id: &str, cx: &mut Context<Self>) {
+        let Some(name) = mandara_ui::state::config(cx).read(cx).get().displays.profiles.iter().find(|p| p.id == id).map(|p| p.name.clone()) else { return };
+        let s = st(cx);
+        (s.naming, s.type_name) = (Some(id.to_string()), true);
+        // The field exists before it is filled.
+        super::form::input(PROFILE_NAME_FIELD, tk("Name"), false, cx);
+        super::form::fill(PROFILE_NAME_FIELD, &name, cx);
+        cx.notify();
+    }
+
+    /// Calls profile `id` what its name field says (an empty one changes
+    /// nothing).
+    fn name_profile(id: &str, cx: &mut Context<Self>) {
+        let name = super::form::value(PROFILE_NAME_FIELD, cx);
+        st(cx).naming = None;
+        if !name.is_empty() {
+            update_config(cx, |c| {
+                let name = DisplayProfile::free_name(&c.displays.profiles, id, &name);
+                if let Some(profile) = c.displays.profiles.iter_mut().find(|p| p.id == id) {
+                    profile.name = name;
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    fn profile_name_field(&self, id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let field = super::form::input(PROFILE_NAME_FIELD, tk("Name"), false, cx);
+        let id = id.to_string();
+        div()
+            .id("profile-name-field")
+            .flex_1()
+            .min_w(px(0.0))
+            .capture_key_down(cx.listener(move |_, e: &gpui::KeyDownEvent, window, cx| {
+                match e.keystroke.key.as_str() {
+                    "enter" => Self::name_profile(&id, cx),
+                    "escape" => {
+                        st(cx).naming = None;
+                        window.blur(cx);
+                        cx.notify();
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
+            .child(field)
+            .into_any_element()
+    }
+
     /// Profiles: a card each (all the same size), saving the current
     /// arrangement, keeping it after a restart, and the arrangement rows.
     fn profiles_section(
@@ -1712,7 +1802,20 @@ impl StudioView {
         let mut cards: Vec<AnyElement> = Vec::with_capacity(cfg.displays.profiles.len());
         for (n, prof) in cfg.displays.profiles.iter().enumerate() {
             let matches = prof.matches(&connected);
-            let (apply_p, del_name) = (prof.clone(), prof.name.clone());
+            let apply_p = prof.clone();
+            let naming = st(cx).naming.as_ref() == Some(&prof.id);
+            let title = if naming {
+                self.profile_name_field(&prof.id, cx)
+            } else {
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(TEXT_14_PX))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(prof.name.clone())
+                    .into_any_element()
+            };
             let summary = prof
                 .outputs
                 .iter()
@@ -1723,6 +1826,82 @@ impl StudioView {
                 })
                 .collect::<Vec<_>>()
                 .join(" · ");
+            let row = div().flex_none().h(px(DIM_34_PX)).row().items_center().gap(px(SPACE_8_PX));
+            let actions = if naming {
+                let id = prof.id.clone();
+                row.child(button("profile-name-save", "check", t("Save"), true, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| Self::name_profile(&id, cx)))).child(
+                    button("profile-name-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        st(cx).naming = None;
+                        cx.notify();
+                    })),
+                )
+            } else {
+                let (name_id, save_id, del_id) = (prof.id.clone(), prof.id.clone(), prof.id.clone());
+                row.child(
+                    button(
+                        SharedString::from(format!("profile-apply-{n}")),
+                        "check",
+                        t("Apply"),
+                        false,
+                        p,
+                    )
+                    .tooltip(tip(t("Apply this profile"), p))
+                    .on_click(cx.listener(
+                        move |_, _: &ClickEvent, _, cx| {
+                            if st(cx).busy {
+                                return;
+                            }
+                            let profile = apply_p.clone();
+                            let id = profile.id.clone();
+                            let secs = mandara_ui::state::config(cx)
+                                .read(cx)
+                                .get()
+                                .displays
+                                .revert_secs();
+                            st(cx).begin_change();
+                            let draft = st(cx).draft.clone();
+                            let task = super::display_control::test(
+                                None,
+                                profile.outputs.clone(),
+                                secs,
+                                cx,
+                            );
+                            cx.spawn(async move |this, cx| {
+                                let r = task.await;
+                                let _ = this.update(cx, |_, cx| {
+                                    let s = st(cx);
+                                    s.finish_change();
+                                    match r {
+                                        Ok(secs) => {
+                                            s.applied(draft, secs);
+                                            s.trying = Some(id);
+                                        }
+                                        Err(e) => s.message = Some((e, true)),
+                                    }
+                                    s.heads_at = None;
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
+                        },
+                    )),
+                )
+                .child(div().flex_1())
+                .child(profile_action(("profile-save-here", n), "refresh", t("Save the current arrangement here"), false, p).on_click(move |_, _, cx| {
+                    let id = save_id.clone();
+                    save_arrangement(cx, move |c, outputs| {
+                        if let Some(profile) = c.displays.profiles.iter_mut().find(|p| p.id == id) {
+                            profile.outputs = outputs;
+                            c.displays.last_profile = id;
+                        }
+                    });
+                }))
+                .child(profile_action(("profile-name", n), "pencil", t("Rename"), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| Self::start_naming_profile(&name_id, cx))))
+                .child(profile_action(("profile-del", n), "trash", t("Delete"), true, p).on_click(move |_, _, cx| {
+                    let id = del_id.clone();
+                    update_config(cx, move |c| c.displays.profiles.retain(|p| p.id != id));
+                }))
+            };
             cards.push(
                 div()
                     .id(("profile", n))
@@ -1771,16 +1950,8 @@ impl StudioView {
                                         },
                                     )),
                             )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .truncate()
-                                    .text_size(px(TEXT_14_PX))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(prof.name.clone()),
-                            )
-                            .when(matches, |el| {
+                            .child(title)
+                            .when(matches && !naming, |el| {
                                 el.child(badge(t("Connected"), p.success_emerald))
                             }),
                     )
@@ -1795,82 +1966,7 @@ impl StudioView {
                             .text_color(p.on_surface_variant.hsla())
                             .child(summary),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(px(DIM_34_PX))
-                            .row()
-                            .items_center()
-                            .gap(px(SPACE_8_PX))
-                            .child(
-                                button(
-                                    SharedString::from(format!("profile-apply-{n}")),
-                                    "check",
-                                    t("Apply"),
-                                    false,
-                                    p,
-                                )
-                                .tooltip(tip(t("Apply this profile"), p))
-                                .on_click(cx.listener(
-                                    move |_, _: &ClickEvent, _, cx| {
-                                        if st(cx).busy {
-                                            return;
-                                        }
-                                        let profile = apply_p.clone();
-                                        let secs = mandara_ui::state::config(cx)
-                                            .read(cx)
-                                            .get()
-                                            .displays
-                                            .revert_secs();
-                                        st(cx).begin_change();
-                                        let draft = st(cx).draft.clone();
-                                        let task = super::display_control::test(
-                                            None,
-                                            profile.outputs.clone(),
-                                            secs,
-                                            cx,
-                                        );
-                                        cx.spawn(async move |this, cx| {
-                                            let r = task.await;
-                                            let _ = this.update(cx, |_, cx| {
-                                                let s = st(cx);
-                                                s.finish_change();
-                                                match r {
-                                                    Ok(secs) => {
-                                                        s.applied(draft, secs);
-                                                    }
-                                                    Err(e) => s.message = Some((e, true)),
-                                                }
-                                                s.heads_at = None;
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
-                                    },
-                                )),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                div()
-                                    .id(("profile-del", n))
-                                    .flex_none()
-                                    .size(px(DIM_34_PX))
-                                    .rounded_full()
-                                    .row()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
-                                    .tooltip(tip(t("Delete"), p))
-                                    .child(icon("trash", ICON_14_PX, p.on_surface_variant))
-                                    .on_click(move |_, _, cx| {
-                                        let name = del_name.clone();
-                                        update_config(cx, move |c| {
-                                            c.displays.profiles.retain(|p| p.name != name)
-                                        });
-                                    }),
-                            ),
-                    )
+                    .child(actions)
                     .into_any_element(),
             );
         }
@@ -1908,16 +2004,31 @@ impl StudioView {
             })
             .collect::<Vec<_>>()
             .join(" + ");
-        let save = button("profile-save", "plus", t("Save as profile"), false, p).on_click(
-            move |_, _, cx| {
-                let name = default_name.clone();
-                save_arrangement(cx, |c, outputs| {
-                    let profile = DisplayProfile::new(name, outputs);
-                    c.displays.profiles.retain(|p| p.name != profile.name);
-                    c.displays.profiles.push(profile);
+        let save = button("profile-save", "plus", t("Save as profile"), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            // Saved under the monitors' names, with the name open to change.
+            let name = default_name.clone();
+            let now = super::display_control::to_save(cx);
+            cx.spawn(async move |this, cx| {
+                let now = now.await;
+                let _ = this.update(cx, |_, cx| {
+                    match now {
+                        Ok(outputs) => {
+                            let mut profile = DisplayProfile::new(String::new(), outputs);
+                            let id = profile.id.clone();
+                            update_config(cx, |c| {
+                                profile.name = DisplayProfile::free_name(&c.displays.profiles, &profile.id, &name);
+                                c.displays.last_profile = profile.id.clone();
+                                c.displays.profiles.push(profile);
+                            });
+                            Self::start_naming_profile(&id, cx);
+                        }
+                        Err(error) => st(cx).message = Some((error, true)),
+                    }
+                    cx.notify();
                 });
-            },
-        );
+            })
+            .detach();
+        }));
 
         // Persistence to the compositor drop-in.
         let persisted = !cfg.compositor.outputs.is_empty();
@@ -2543,6 +2654,27 @@ mod persistence_tests {
         state.left();
         assert!(state.message.is_none() && !state.alive);
         assert_eq!(state.testing, Some(Testing::Until(at)), "a change still being tested can be kept on the next visit");
+    }
+    /// A profile whose test was undone isn't the one a later test keeps.
+    #[test]
+    fn a_profile_is_forgotten_when_its_test_ends_without_keeping_it() {
+        let testing = || DisplaysStudio { testing: Some(Testing::Reverting), trying: Some("desk".into()), ..Default::default() };
+        for state in [TestState::Reverted, TestState::Idle] {
+            let mut s = testing();
+            s.heard(state, None);
+            assert_eq!(s.trying, None);
+        }
+        let mut s = testing();
+        s.reverted(Ok(true), None);
+        assert_eq!(s.trying, None);
+        let mut s = testing();
+        s.dismissed(Ok(()));
+        assert_eq!(s.trying, None);
+        // Still counting after a Keep that failed: it can be kept again.
+        let mut s = testing();
+        s.kept(Err("busy".into()));
+        s.heard(TestState::Counting, Some(std::time::Duration::from_secs(5)));
+        assert_eq!(s.trying.as_deref(), Some("desk"));
     }
     #[test]
     fn live_refresh_retains_the_original_baseline_for_only_the_users_edits() {

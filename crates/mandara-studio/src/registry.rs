@@ -1186,6 +1186,9 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("Turn on Sliders as visualizers first"))
         }
+        "/wallpaper/still_on_niri" if running_compositor() != Some(mandara_config::compositor::Target::Niri) => Some(tk("Niri only")),
+        "/wallpaper/still_on_niri" if !mandara_ui::backdrop::software_enabled() => Some(tk("Not available here")),
+        "/wallpaper/depth_effect" if cfg.wallpaper.still_on_niri && mandara_ui::backdrop::software_enabled() && running_compositor() == Some(mandara_config::compositor::Target::Niri) => Some(tk("Turn off Keep the wallpaper still first")),
         "/launcher/look/type_in_overview" => overview_typing_locked(running_compositor(), cfg.launcher.enabled),
         "/edges/launcher_bottom" if cfg.dock_enabled() => {
             Some(tk("Click only while the dock is on"))
@@ -1857,6 +1860,14 @@ fn build() -> Vec<Setting> {
             tk("Transition length"),
             tk("How long a wallpaper change takes"),
             slider(0.0, 2000.0, 50.0, " ms"),
+        ),
+        s(
+            Wallpaper,
+            tk("Desktop"),
+            "/wallpaper/still_on_niri",
+            tk("Keep the wallpaper still"),
+            tk("On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile."),
+            Toggle,
         ),
         // The depth clock itself (style, place, date pill, audio ring) is a
         // desktop widget: Studio → Desktop → Widgets.

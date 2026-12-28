@@ -150,6 +150,7 @@ const OWNED: &[&str] = &[
     "motion.damping",
     "motion.mass",
     "motion.speed",
+    "motion.choreography",
     "launcher.look",
     "notifications.position",
     "hot_corners.enabled",
@@ -619,8 +620,9 @@ pub fn sanitize(look: &mut UserLook) {
     drop_forbidden(&mut look.settings);
     let mut leaves = Vec::new();
     looks::leaves(&look.settings, "", &mut leaves);
-    for (path, _) in leaves {
-        if !owned(&path) {
+    for (path, value) in leaves {
+        // (Reading the file refuses a corner that runs a command.)
+        if !owned(&path) || runs_command(&path, &value) {
             crate::profiles::set_path(&mut look.settings, &path, None);
         }
     }
@@ -839,6 +841,37 @@ fn whole_source(settings: &mut Table, full: &Table) {
     }
 }
 
+/// Writes what `cfg` has in the Look-owned `sections` into `delta`, whether
+/// the parent has it too or not. A parent that leaves a section as you have
+/// it never makes a difference there, so nothing else would hold it.
+pub(crate) fn hold(delta: &mut Delta, cfg: &ShellConfig, sections: &[&str]) {
+    let full = projection(cfg);
+    for section in sections {
+        if let Some(value) = crate::profiles::get_path(&full, section) {
+            crate::profiles::set_path(&mut delta.settings, section, Some(value.clone()));
+        }
+    }
+}
+
+/// All of `cfg` as a Look over `parent`, with what the parent would leave as
+/// it finds it.
+pub fn whole_setup(parent: &'static LookDef, cfg: &ShellConfig, taken: &[String], created: &str) -> UserLook {
+    let mut delta = delta_over(parent, cfg);
+    hold(&mut delta, cfg, &parent.leaves_alone());
+    let mut look = UserLook::child(parent, Delta::default(), taken, created);
+    look.take(delta, cfg);
+    look
+}
+
+/// What `cfg` changes on `parent`, with what only `active` holds (the parent
+/// leaves it as it finds it) as it is now.
+pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Option<&UserLook>) -> Delta {
+    let mut delta = delta_over(parent, cfg);
+    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s))).collect();
+    hold(&mut delta, cfg, &held);
+    delta
+}
+
 /// The spring fields of `[motion]` a Look owns.
 const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
 
@@ -1048,6 +1081,32 @@ pub fn save(look: &UserLook) -> Result<PathBuf> {
     save_in(&looks_dir(), look)
 }
 
+/// Saves `look`, a new one, under an id of its own, made of its name.
+pub fn save_new(look: &mut UserLook) -> Result<PathBuf> {
+    save_new_in(&looks_dir(), look)
+}
+
+/// [`save_new`] into `dir`. The file is made before it is written: of two
+/// saves at once, each gets its own.
+fn save_new_in(dir: &Path, look: &mut UserLook) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    loop {
+        look.id = unique_id(&look.name, &taken_ids_in(dir));
+        let path = file_in(dir, &look.id)?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {}
+            // Taken since the list was read (which failing would never end).
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && taken_ids_in(dir).contains(&look.id) => continue,
+            Err(err) => return Err(err).with_context(|| format!("creating {}", path.display())),
+        }
+        let saved = save_in(dir, look);
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return saved;
+    }
+}
+
 pub fn delete(id: &str) -> Result<()> {
     delete_in(&looks_dir(), id)
 }
@@ -1127,7 +1186,7 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
     let Some(parent) = parent else {
         return Customized::No;
     };
-    let delta = delta_over(parent, cfg);
+    let delta = delta_with_held(parent, cfg, active);
     let current = active.map(UserLook::delta).unwrap_or_default();
     let palette = active.is_none_or(|look| look.wallpaper_colors == wallpaper_palette(cfg));
     if palette && same_delta(&delta, &current) {

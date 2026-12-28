@@ -12740,3 +12740,8 @@
 "A few items" = "少量"
 "Some items" = "适中"
 "Many items" = "较多"
+"Save the current arrangement here" = "将当前排列保存到这里"
+"Keep the wallpaper still" = "保持壁纸不动"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "在 Niri 上，窗口和小组件移动时，同一张壁纸始终停留在工作区后面，概览中也是如此。期间景深效果会暂停。"
+"Niri only" = "仅限 Niri"
+"Turn off Keep the wallpaper still first" = "请先关闭“保持壁纸不动”"

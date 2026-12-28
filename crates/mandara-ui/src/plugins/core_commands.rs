@@ -371,14 +371,25 @@ pub fn register(r: &mut PluginRegistry) {
                     ("close", None) => shell.update(cx, |s, cx| s.set_panel(None, cx)),
                     ("open", Some(id)) => {
                         has_panel(&id, cx)?;
-                        shell.update(cx, |s, cx| s.set_panel(Some(id), cx));
+                        shell.update(cx, |s, cx| {
+                            s.set_panel(Some(id.clone()), cx);
+                            if s.panel.as_deref() == Some(id.as_str()) {
+                                s.type_into_panel(cx);
+                            }
+                        });
+                        crate::floating::type_into(&id, cx);
                     }
                     ("toggle", Some(id)) => {
                         // An open one can always be closed.
                         if shell.read(cx).panel.as_deref() != Some(id.as_str()) {
                             has_panel(&id, cx)?;
                         }
-                        shell.update(cx, |s, cx| s.toggle_panel(&id, cx));
+                        shell.update(cx, |s, cx| {
+                            s.toggle_panel(&id, cx);
+                            if s.panel.as_deref() == Some(id.as_str()) {
+                                s.type_into_panel(cx);
+                            }
+                        });
                     }
                     _ => return Err("usage: panel <open|toggle> <plugin-id> | panel close [plugin-id]".into()),
                 }
@@ -459,7 +470,9 @@ pub fn register(r: &mut PluginRegistry) {
                     (None, None) => None,
                     _ => return Err("usage: panel float <plugin-id> [x y]".into()),
                 };
-                crate::floating::float(&id, None, at, cx)
+                let card = crate::floating::float(&id, None, at, cx)?;
+                crate::floating::type_into(&id, cx);
+                Ok(card)
             },
         )
         .arg(ArgSpec::required("plugin", ArgKind::String, mandara_i18n::tk("plugin id, e.g. clock, media, network")))
@@ -2112,13 +2125,19 @@ pub fn save_current_look(
     .unwrap_or(&mandara_config::looks::LOOKS[0]);
     let existing = ul::list();
     let names: Vec<String> = existing.iter().map(|l| l.name.clone()).collect();
-    let mut look = UserLook::child(
-        parent,
-        ul::delta_over(parent, cfg),
-        &names,
-        &chrono::Local::now().format("%Y-%m-%d").to_string(),
-    );
-    look.wallpaper_colors = cfg.looks.wallpaper_colors;
+    let now = chrono::Local::now();
+    let today = now.format("%Y-%m-%d").to_string();
+    // The first Look you have on: *Restore my look* leads back to here.
+    if let Some(before) = mandara_config::looks::before_snapshot(cfg, &now.format("%Y-%m-%d %H:%M").to_string()) {
+        mandara_config::profiles::save(&before)?;
+    }
+    let mut look = if cfg.looks.active.is_empty() {
+        ul::whole_setup(parent, cfg, &names, &today)
+    } else {
+        let mut look = UserLook::child(parent, ul::Delta::default(), &names, &today);
+        look.take(ul::delta_with_held(parent, cfg, active.as_ref()), cfg);
+        look
+    };
     if let Some(name) = name {
         look.name = name.trim().chars().take(ul::MAX_NAME_CHARS).collect();
     } else if let Some(trial) = trial.filter(|t| !t.name.is_empty()) {
@@ -2127,14 +2146,13 @@ pub fn save_current_look(
         let roll = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
         look.name = mandara_config::look_maker::free_two_words(roll, palette.primary, palette.is_dark, &names);
     }
-    look.id = ul::unique_id(&look.name, &ul::taken_ids());
-    ul::save(&look)?;
+    ul::save_new(&mut look)?;
     Ok(look)
 }
 
 /// Records that `cfg` now wears the look `id`, as [`save_current_look`]
-/// wrote it (`print`: [`mandara_config::user_looks::owned_print`] of what it
-/// saved).
+/// wrote it of `cfg` (`print`: [`mandara_config::user_looks::owned_print`]
+/// of what it saved).
 pub fn wear_look(cfg: &mut mandara_config::ShellConfig, id: String, print: String) {
     cfg.looks.active = id;
     cfg.looks.print = print;

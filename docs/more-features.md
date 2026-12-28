@@ -87,8 +87,10 @@ entry or an unambiguous installed-app match can open the application.
 
 - **Clipboard history** with pins that survive clears, size and image
   limits, per-app exclusions (password managers), clear on lock / after N
-  hours, and keep-copies-from-closed-apps. Start typing anywhere in the
-  panel to search it; Down or Tab moves from the search field to the list.
+  hours, and keep-copies-from-closed-apps. Bind a shortcut to
+  `mandara msg panel toggle clipboard` and start typing to search without
+  clicking first. Down or Tab moves from the search field to the list.
+  Use the arrow keys to choose an entry and Enter to restore it.
   - **Sorted by kind as you copy.** Each copy is recognised once, off the
     UI thread, and the kind is saved with it: plain text, links (shown by
     their site), Markdown (rendered), code with a best-guess language
@@ -114,7 +116,10 @@ entry or an unambiguous installed-app match can open the application.
   - **Settings** (Studio → Plugins → Clipboard): *Filter by kind* (the
     chips), *Preview lines* (lines of code, CSS and Markdown a row shows,
     0 = one line) and *Entries in collections* (how many are kept).
-  - **Alt+V** opens it (as does Super+Shift+V). Arrow Up and Down move
+  - **Alt+V** opens it (as does Super+Shift+V), and it has the keyboard at
+    once, on every compositor. The same shortcut closes it, popped out of
+    the bar too; `mandara msg panel open clipboard` brings a popped-out one
+    to the front instead, ready to type. Arrow Up and Down move
     through the list, turning the page when they reach its end; Enter
     copies the selected entry (or pastes it, where the panel is set to
     paste), and the wheel turns pages. Fast wheel movements can turn several

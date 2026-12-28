@@ -26,10 +26,10 @@
 //!
 //! **Keyboard.** The floating surface never takes the keyboard
 //! (`KeyboardInteractivity::None`), so clicking a card never steals it from
-//! your window. Layer surfaces can't change that after creation, so while
-//! a text field inside a card is focused (by a click), a one-pixel bridge
-//! surface with exclusive keyboard exists and forwards each key to the
-//! card ([`bridge`]); it goes away on Esc, a click outside the cards, a
+//! your window. While a text field inside a card is focused by a click,
+//! a one-pixel bridge surface takes the keyboard and forwards keys to the
+//! card ([`bridge`]). A card opened or raised by a command (a shortcut)
+//! gets it at once ([`type_into`]). It goes away on Esc, a click outside the cards, a
 //! click elsewhere in the card, the card closing, or another window taking
 //! focus.
 //!
@@ -422,6 +422,14 @@ pub fn close(id: &str, cx: &mut App) -> bool {
 pub fn raise(id: &str, cx: &mut App) {
     if let Some(handle) = floating_on(id, cx).and_then(|o| window(&o, cx)) {
         let _ = handle.update(cx, |v, _, cx| v.raise(id, cx));
+    }
+}
+
+/// `id`'s card was asked for with the keyboard: what it types into (a
+/// search field, a list) gets the keyboard, if it has one.
+pub fn type_into(id: &str, cx: &mut App) {
+    if let Some(handle) = floating_on(id, cx).and_then(|o| window(&o, cx)) {
+        let _ = handle.update(cx, |v, window, cx| v.type_into(id, window, cx));
     }
 }
 

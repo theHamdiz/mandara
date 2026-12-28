@@ -12746,3 +12746,8 @@
 "A few items" = "少なめ"
 "Some items" = "ふつう"
 "Many items" = "多め"
+"Save the current arrangement here" = "現在の配置をここに保存"
+"Keep the wallpaper still" = "壁紙を固定する"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri では、ウィンドウやウィジェットが動いても、1 枚の壁紙がワークスペースの後ろに固定されます。オーバービューでも同じです。その間、奥行き効果は休止します。"
+"Niri only" = "Niri のみ"
+"Turn off Keep the wallpaper still first" = "先に「壁紙を固定する」をオフにしてください"

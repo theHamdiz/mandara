@@ -36,6 +36,11 @@
 //! pixels back and the live planes switch over in the same commit.
 //! Static planes keep no copy once the compositor released their buffer.
 //!
+//! Niri has a second surface ([`Backdrop`]) behind its workspaces. It holds
+//! a copy for the Overview; with `wallpaper.still_on_niri` it holds the only
+//! one ([`Want::still`]): the canvas of the workspaces is see-through, and
+//! only a transition still plays there, over the outgoing picture behind.
+//!
 //! The GPUI side ([`init`]) only gathers what the shell knows — config,
 //! theme, fonts, date line, depth masks, whether the desktop is visible and
 //! music plays — into a [`Scene`] and posts it when it changes. Set
@@ -52,7 +57,7 @@ pub mod video;
 pub mod widgets;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -685,6 +690,11 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         }
         moving = Some(id);
     }
+    // A subject moving with its workspace over a wallpaper that stays
+    // still would show twice.
+    if stays_still(&cfg.wallpaper) {
+        std::sync::Arc::make_mut(&mut cfg).wallpaper.depth_effect = false;
+    }
     // Hidden widgets (the depth clock too) are shown again while editing.
     if cfg.desktop.widgets.hidden && !editing {
         let c = std::sync::Arc::make_mut(&mut cfg);
@@ -1187,11 +1197,19 @@ fn calendar_events(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg
 
 // ── Renderer thread ──────────────────────────────────────────────────────
 
+/// Whether Niri keeps the wallpaper in place behind its workspaces.
+fn stays_still(w: &WallpaperConfig) -> bool {
+    w.still_on_niri && mandara_compositor::detected() == Some(mandara_compositor::CompositorKind::Niri)
+}
+
 /// What a wallpaper plane should show.
 #[derive(Clone, Debug, PartialEq)]
 struct Want {
     path: PathBuf,
     live: bool,
+    /// Shown by the [`Backdrop`] alone, so it stays in place while the
+    /// workspaces move.
+    still: bool,
     fill: WallpaperFill,
     fill_color: String,
     size: (u32, u32),
@@ -1313,6 +1331,11 @@ struct Trans {
     /// The incoming wallpaper's own pixels under what was baked onto its
     /// plane ([`bake`]); put back when the transition ends.
     under: Vec<Patch>,
+    /// The incoming wallpaper alone, for the [`Backdrop`] to show from the
+    /// end of the transition on ([`Want::still`]).
+    behind: Option<Frame>,
+    /// Over, but the backdrop can't show that yet: this plane does.
+    held: bool,
     /// The baked desktop includes the incoming depth subject (one cut out
     /// later fades in once the transition is over).
     baked_cut: bool,
@@ -1406,6 +1429,14 @@ impl Out {
         self.widgets.clear();
     }
 
+    /// The canvas a still wallpaper was on is gone: it isn't shown any more.
+    fn forget_still(&mut self) {
+        if self.current().is_some_and(|s| s.want.still) {
+            self.slots = [None, None];
+            self.trans = None;
+        }
+    }
+
     /// The serial of a new request, which makes older jobs useless.
     fn next_load(&mut self) -> u64 {
         self.serial += 1;
@@ -1446,9 +1477,7 @@ struct Renderer {
     video_states: HashMap<u32, video::OutVideo>,
     events: async_channel::Sender<Event>,
     /// Niri Overview / between-workspace wallpaper copy (`place-within-backdrop`).
-    backdrop: Option<Host>,
-    /// Wallpaper pixels waiting for the Niri backdrop canvas to configure.
-    backdrop_pending: HashMap<u32, Frame>,
+    backdrop: Backdrop,
 }
 
 fn key(parts: impl std::fmt::Debug) -> u64 {
@@ -1486,8 +1515,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         // Niri's Overview / between-workspace backdrop needs its own copy:
         // the interactive wallpaper stays out of `place-within-backdrop` so
         // desktop clicks work (#239), and this passive surface fills the grey.
-        backdrop: niri_backdrop_host(),
-        backdrop_pending: HashMap::new(),
+        backdrop: Backdrop { host: niri_backdrop_host(), pending: HashMap::new() },
     };
     loop {
         let mut new_scene = false;
@@ -1518,7 +1546,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
             r.sync_outputs(&host, &events);
             r.sync_backdrop_canvases(&host);
         }
-        if let Some(bd) = r.backdrop.as_mut()
+        if let Some(bd) = r.backdrop.host.as_mut()
             && bd.take_changed()
         {
             r.sync_backdrop_canvases(&host);
@@ -1526,7 +1554,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         // A closed secondary canvas is retried after backoff; that deadline
         // is in `next_wake`, but only `sync_backdrop_canvases` calls
         // `ensure_canvas` again.
-        if r.backdrop.as_ref().is_some_and(|bd| bd.next_canvas_retry(Instant::now()).is_some_and(|d| d.is_zero())) {
+        if r.backdrop.host.as_ref().is_some_and(|bd| bd.next_canvas_retry(Instant::now()).is_some_and(|d| d.is_zero())) {
             r.sync_backdrop_canvases(&host);
         }
         while let Ok(job) = jobs_rx.try_recv() {
@@ -1546,18 +1574,18 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         }
         r.report_drag(&mut host, &events);
         host.release_idle();
-        if let Some(bd) = r.backdrop.as_mut() {
+        if let Some(bd) = r.backdrop.host.as_mut() {
             bd.release_idle();
         }
         let deadline = r.next_wake(&host, Instant::now()).map(|d| Instant::now() + d);
         // Pointer motion over the desktop only moves the stored position
         // (and follows a right-drag on the menu): sleep on until something
         // else happens (or a press arrives).
-        while !host.wait(deadline.map(|d| d.saturating_duration_since(Instant::now())), &waker)? {
-            r.pump_backdrop();
+        while !host.wait_with(deadline.map(|d| d.saturating_duration_since(Instant::now())), &waker, r.backdrop.host.as_ref())? {
+            r.backdrop.pump();
             r.report_drag(&mut host, &events);
         }
-        r.pump_backdrop();
+        r.backdrop.pump();
     }
 }
 
@@ -1697,7 +1725,7 @@ impl Renderer {
         });
         // Drop Niri backdrop paints for outputs that are gone; keep entries
         // for connected canvases that have not configured yet.
-        self.backdrop_pending.retain(|id, _| infos.iter().any(|i| i.id == *id));
+        self.backdrop.pending.retain(|id, _| infos.iter().any(|i| i.id == *id));
         for info in &infos {
             let out = match self.outs.iter_mut().position(|o| o.id == info.id) {
                 Some(i) => &mut self.outs[i],
@@ -1731,22 +1759,20 @@ impl Renderer {
     /// Keeps the Niri backdrop host's canvases aligned with the interactive
     /// wallpaper's outputs (same `wl_output` globals).
     fn sync_backdrop_canvases(&mut self, main: &Host) {
-        let Some(bd) = self.backdrop.as_mut() else { return };
-        let _ = bd.pump();
-        for info in main.outputs() {
-            bd.ensure_canvas(info.id, None);
+        if let Some(bd) = self.backdrop.host.as_mut() {
+            let have: HashSet<u32> = bd.outputs().iter().filter(|o| o.has_canvas).map(|o| o.id).collect();
+            for info in main.outputs() {
+                bd.ensure_canvas(info.id, None);
+                // A new canvas is empty, and a wallpaper that stays still
+                // shows on it alone: load it again.
+                if !have.contains(&info.id) && !self.backdrop.pending.contains_key(&info.id)
+                    && let Some(out) = self.outs.iter_mut().find(|o| o.id == info.id)
+                {
+                    out.forget_still();
+                }
+            }
         }
-        let _ = bd.pump();
-        flush_backdrop_pending_hosts(bd, &mut self.backdrop_pending);
-    }
-
-    /// Reads the Niri backdrop socket and paints any wallpaper that was
-    /// waiting for its canvas to configure.
-    fn pump_backdrop(&mut self) {
-        let Some(bd) = self.backdrop.as_mut() else { return };
-        let _ = bd.pump();
-        let _ = bd.take_changed();
-        flush_backdrop_pending_hosts(bd, &mut self.backdrop_pending);
+        self.backdrop.pump();
     }
 
     fn step(&mut self, host: &mut Host, now: Instant) {
@@ -1779,7 +1805,10 @@ impl Renderer {
             // Mid-transition the plane holds its poster (or last frame).
             let allowed = out.trans.is_none() && scene.video_play.contains(&out.name);
             let [r, g, b, _] = crate::wallpaper_fill::fill_color(&slot.want.fill_color).to_rgba8();
-            let c = video::Consumer { id: out.id, plane: WALLPAPER[out.cur], physical: geom.physical, scale120: geom.scale120, fill: slot.want.fill, fill_color: [r, g, b, u8::MAX], allowed };
+            let c = video::Consumer { id: out.id, plane: WALLPAPER[out.cur], physical: geom.physical, scale120: geom.scale120, fill: slot.want.fill, fill_color: [r, g, b, u8::MAX], allowed, behind: slot.want.still };
+            if c.behind && let Some(bd) = self.backdrop.host.as_mut() {
+                bd.set_order(c.id, &[video::FILL_PLANE, WALLPAPER[0], WALLPAPER[1]]);
+            }
             match shown.iter_mut().find(|(p, _)| *p == slot.want.path) {
                 Some((_, list)) => list.push(c),
                 None => shown.push((slot.want.path.clone(), vec![c])),
@@ -1790,7 +1819,7 @@ impl Renderer {
         }
         let outs = &self.outs;
         self.video_states.retain(|id, _| outs.iter().any(|o| o.id == *id));
-        self.videos.step(host, &shown, &mut self.video_states, &scene.wallpaper.video, &self.waker, now);
+        self.videos.step(&mut video::Hosts { canvas: host, behind: self.backdrop.host.as_mut() }, &shown, &mut self.video_states, &scene.wallpaper.video, &self.waker, now);
     }
 
     fn step_output(&mut self, host: &mut Host, i: usize, scene: &Scene, now: Instant) -> anyhow::Result<()> {
@@ -1800,7 +1829,7 @@ impl Renderer {
         let assigned = scene.enabled && !out.name.is_empty() && assignment_any(&scene.displays, SurfaceKind::Wallpaper, &names);
         if !assigned {
             host.remove_canvas(id);
-            clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
+            self.backdrop.clear(id);
             uncover(out, &self.events);
             out.reset();
             out.geom = None;
@@ -1825,6 +1854,7 @@ impl Renderer {
             fill: if ink.is_some() { WallpaperFill::Cover } else { video::effective_fill(&path, w.fill) },
             path,
             live: live.is_some(),
+            still: live.is_none() && stays_still(w) && self.backdrop.host.is_some(),
             fill_color: w.fill_color.clone(),
             size: geom.physical,
         });
@@ -1847,7 +1877,7 @@ impl Renderer {
             out.painted.halo = None;
             out.painted.pill = None;
             host.set_base(id, None);
-            clear_niri_backdrop(&mut self.backdrop, &mut self.backdrop_pending, id);
+            self.backdrop.clear(id);
             let text = text_painter(&mut self.text, scene);
             decor(host, &mut self.outs[i], scene, text, self.viewport, &self.wshared)?;
             host.commit(id, false)?;
@@ -1871,7 +1901,9 @@ impl Renderer {
         if !shown && !pending && !resting && !taking {
             let serial = out.next_load();
             out.loading = Some((serial, want.clone()));
-            let kind = scene.wallpaper.change_transition(out.last_transition, crate::slideshow::seed());
+            // The same picture only moves to the other surface.
+            let moved = out.current().is_some_and(|s| Want { still: want.still, ..s.want.clone() } == want);
+            let kind = if moved { WallpaperTransition::None } else { scene.wallpaper.change_transition(out.last_transition, crate::slideshow::seed()) };
             out.play_transition = Some(kind);
             let jobs = Jobs { tx: self.jobs_tx.clone(), waker: self.waker.clone() };
             match (out.cover.as_ref().map(|c| &c.stage), overlay_start(scene, out, &want, kind)) {
@@ -1970,7 +2002,7 @@ impl Renderer {
                     let ring_bands = Vec::new();
                     let text = text_painter(&mut self.text, scene);
                     let mut cx = BakeCx { text, viewport: self.viewport, wshared: &self.wshared, ring_bands: &ring_bands };
-                    show(host, out, want, paint::Background { frame, tone }, cut, scene, self.alpha, &mut cx, Plan::Cut, &mut self.backdrop, &mut self.backdrop_pending)
+                    show(host, out, want, paint::Background { frame, tone }, cut, scene, self.alpha, &mut cx, Plan::Cut, &mut self.backdrop)
                 });
                 match shown {
                     Ok(()) if reply == overlay::Reply::Taken => out.swapped = Some(serial),
@@ -1999,10 +2031,11 @@ impl Renderer {
             WallpaperTransition::Wipe | WallpaperTransition::Grow | WallpaperTransition::Ripple | WallpaperTransition::Tide | WallpaperTransition::Tear => host.set_view(id, WALLPAPER[to], Some(reveal(t.kind, e, geom, t.rtl))),
             _ => {}
         }
-        // No free buffer for the wallpaper's own pixels: the baked desktop
+        // No free buffer for the wallpaper's own pixels, or no backdrop yet
+        // for one that stays still: the baked desktop
         // stays at full strength and the next frame tries again.
-        if p >= 1.0 && !finish_transition(host, out, alpha)? {
-            tracing::debug!("wallpaper transition: no buffer to restore the wallpaper yet");
+        if p >= 1.0 && !finish_transition(host, out, alpha, &mut self.backdrop)? {
+            tracing::debug!("wallpaper transition: the wallpaper can't take over yet");
         }
         Ok(())
     }
@@ -2050,7 +2083,7 @@ impl Renderer {
                     bring(out, want, Loaded { bg, cut, aux, subject }, kind, scene, host, &mut cx, &self.events);
                     return;
                 }
-                if let Err(err) = show(host, out, want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto(kind), &mut self.backdrop, &mut self.backdrop_pending) {
+                if let Err(err) = show(host, out, want, bg, cut, scene, self.alpha, &mut cx, Plan::Auto(kind), &mut self.backdrop) {
                     tracing::warn!("wallpaper on {}: {err:#}", out.name);
                 }
             }
@@ -2100,7 +2133,7 @@ impl Renderer {
         let kind = out.play_transition.unwrap_or(scene.wallpaper.transition);
         let request = result.and_then(|(old, cut)| {
             // A fade still running ends here, or the change does without.
-            if !finish_transition(host, out, self.alpha).map_err(|e| format!("{e:#}"))? {
+            if !finish_transition(host, out, self.alpha, &mut self.backdrop).map_err(|e| format!("{e:#}"))? {
                 return Err("the last transition is still on the planes".into());
             }
             old_desktop(out, old, cut, kind, scene, host, &mut cx).ok_or_else(|| "the output changed".into())
@@ -2230,18 +2263,20 @@ impl Renderer {
         if let Some(d) = host.next_canvas_retry(now) {
             at(d);
         }
-        if let Some(bd) = self.backdrop.as_ref()
+        if let Some(bd) = self.backdrop.host.as_ref()
             && let Some(d) = bd.next_canvas_retry(now)
         {
             at(d);
         }
         // Keep pumping the secondary socket while paints wait for Configure.
-        if !self.backdrop_pending.is_empty() {
+        if !self.backdrop.pending.is_empty() {
             at(BACKDROP_CONFIGURE_POLL);
         }
         for out in &self.outs {
             let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
-            if animating {
+            if out.trans.as_ref().is_some_and(|t| t.held) {
+                at(BACKDROP_CONFIGURE_POLL);
+            } else if animating {
                 // Woken by the frame callback; the timeout covers a hidden desktop.
                 at(if host.frame_ready(out.id) { Duration::ZERO } else { FRAME_TIMEOUT });
             }
@@ -2467,22 +2502,61 @@ fn paint_overview_root(host: &mut Host, id: u32, frame: &Frame, fallback: Option
     }
 }
 
-/// Paints the wallpaper on Niri's Overview / between-workspace backdrop. A
-/// copy waits only when that canvas is not configured yet.
-fn paint_niri_backdrop(backdrop: &mut Option<Host>, pending: &mut HashMap<u32, Frame>, id: u32, frame: &Frame) {
-    let Some(bd) = backdrop.as_mut() else { return };
-    pending.remove(&id);
-    let _ = bd.pump();
-    bd.ensure_canvas(id, None);
-    let _ = bd.pump();
-    if backdrop_ready(bd, id) && show_on_backdrop(bd, id, frame) {
-        return;
-    }
-    match frame.duplicate() {
-        Ok(copy) => {
-            pending.insert(id, copy);
+/// The surface Niri keeps in place behind its workspaces
+/// (`place-within-backdrop`): seen in the Overview and between workspaces,
+/// and through them with [`Want::still`].
+struct Backdrop {
+    /// `None` on every other compositor.
+    host: Option<Host>,
+    /// Wallpapers waiting for their canvas to configure.
+    pending: HashMap<u32, Frame>,
+}
+
+impl Backdrop {
+    /// Shows `frame` on `id`. A copy waits only when that canvas is not
+    /// configured yet.
+    fn paint(&mut self, id: u32, frame: &Frame) {
+        if self.host.is_none() || self.show(id, frame) {
+            return;
         }
-        Err(err) => tracing::warn!("niri wallpaper backdrop: {err:#}"),
+        match frame.duplicate() {
+            Ok(copy) => {
+                self.pending.insert(id, copy);
+            }
+            Err(err) => tracing::warn!("niri wallpaper backdrop: {err:#}"),
+        }
+    }
+
+    /// Shows `frame` on `id` if that canvas takes it right now.
+    fn show(&mut self, id: u32, frame: &Frame) -> bool {
+        self.pending.remove(&id);
+        let Some(bd) = self.host.as_mut() else { return false };
+        let _ = bd.pump();
+        bd.ensure_canvas(id, None);
+        let _ = bd.pump();
+        backdrop_ready(bd, id) && show_on_backdrop(bd, id, frame)
+    }
+
+    fn clear(&mut self, id: u32) {
+        self.pending.remove(&id);
+        let Some(bd) = self.host.as_mut() else { return };
+        hide_backdrop_video(bd, id);
+        bd.set_base(id, None);
+        let _ = bd.commit(id, false);
+    }
+
+    /// Reads the connection and paints any wallpaper that was waiting for
+    /// its canvas to configure.
+    fn pump(&mut self) {
+        let Some(bd) = self.host.as_mut() else { return };
+        if let Err(err) = bd.pump() {
+            // Asking a lost connection again would never end.
+            tracing::warn!("niri wallpaper backdrop: {err:#}");
+            self.host = None;
+            self.pending.clear();
+            return;
+        }
+        self.pending.retain(|id, frame| !(backdrop_ready(bd, *id) && show_on_backdrop(bd, *id, frame)));
     }
 }
 
@@ -2495,6 +2569,7 @@ fn show_on_backdrop(bd: &mut Host, id: u32, frame: &Frame) -> bool {
     if !paint_overview_root(bd, id, frame, None) {
         return false;
     }
+    hide_backdrop_video(bd, id);
     match bd.commit(id, false) {
         Ok(_) => true,
         Err(err) => {
@@ -2504,20 +2579,13 @@ fn show_on_backdrop(bd: &mut Host, id: u32, frame: &Frame) -> bool {
     }
 }
 
-fn clear_niri_backdrop(
-    backdrop: &mut Option<Host>,
-    pending: &mut HashMap<u32, Frame>,
-    id: u32,
-) {
-    pending.remove(&id);
-    let Some(bd) = backdrop.as_mut() else { return };
-    bd.set_base(id, None);
-    let _ = bd.commit(id, false);
-}
-
-/// Paints any queued Niri backdrop wallpaper whose canvas is ready.
-fn flush_backdrop_pending_hosts(bd: &mut Host, pending: &mut HashMap<u32, Frame>) {
-    pending.retain(|id, frame| !(backdrop_ready(bd, *id) && show_on_backdrop(bd, *id, frame)));
+/// Takes away the planes a video that stays still played on.
+fn hide_backdrop_video(bd: &mut Host, id: u32) {
+    for plane in WALLPAPER.into_iter().chain([video::FILL_PLANE]) {
+        if bd.is_mapped(id, plane) {
+            bd.remove_plane(id, plane);
+        }
+    }
 }
 
 /// Puts a freshly loaded wallpaper on screen (starting its transition).
@@ -2532,15 +2600,14 @@ fn show(
     alpha: bool,
     cx: &mut BakeCx<'_>,
     plan: Plan,
-    backdrop: &mut Option<Host>,
-    backdrop_pending: &mut HashMap<u32, Frame>,
+    backdrop: &mut Backdrop,
 ) -> anyhow::Result<()> {
     let id = out.id;
     // An interrupted transition ends where it is. If its wallpaper cannot
     // get its own pixels back right now, its plane still holds a baked
     // desktop that must not become the outgoing one: cut to the new one.
     let mut cut_in = false;
-    if out.trans.is_some() && !finish_transition(host, out, alpha)? {
+    if out.trans.is_some() && !finish_transition(host, out, alpha, backdrop)? {
         out.trans = None;
         cut_in = true;
     }
@@ -2554,7 +2621,7 @@ fn show(
         Plan::Auto(kind) => crate::wallpaper_shader::effective(kind, scene.reduce_motion).software(),
         Plan::Cut => WallpaperTransition::None,
     };
-    let instant = want.live || out.current().is_some_and(|s| s.want.live) || cut_in || first || size_changed || kind == WallpaperTransition::None || (kind == WallpaperTransition::Fade && !alpha) || (kind != WallpaperTransition::Fade && !host.supports_viewport());
+    let instant = want.live || out.current().is_some_and(|s| s.want.live || s.want.still != want.still) || cut_in || first || size_changed || kind == WallpaperTransition::None || (kind == WallpaperTransition::Fade && !alpha) || (kind != WallpaperTransition::Fade && !host.supports_viewport());
     let animated = !instant && incoming != from;
     host.hide(id, WALLPAPER[incoming]);
     host.hide(id, CUT[incoming]);
@@ -2581,7 +2648,12 @@ fn show(
     }
     // Niri's Overview / between-workspace backdrop is a separate surface:
     // keep it filled even when the interactive root stays transparent.
-    paint_niri_backdrop(backdrop, backdrop_pending, id, &frame);
+    // One that stays still is seen there through this canvas too, so it
+    // changes once the transition over it is done.
+    let behind = if want.still && animated { Some(frame.duplicate()?) } else { None };
+    if behind.is_none() {
+        backdrop.paint(id, &frame);
+    }
     // A transition shows the whole incoming desktop on the incoming plane
     // (module docs), baked onto the frame the loader filled; what it covers
     // is put back at its end.
@@ -2590,9 +2662,10 @@ fn show(
         if animated {
             let mut canvas = paint::Undoable { frame: &mut frame, under };
             baked = bake(&mut canvas, out, &slot, scene, cx);
-            under = canvas.under;
+            // One that stays still has its own pixels in `behind`.
+            under = if want.still { Vec::new() } else { canvas.under };
         }
-        if host.attach(id, WALLPAPER[incoming], frame, !under.is_empty())?.is_err() {
+        if (animated || !want.still) && host.attach(id, WALLPAPER[incoming], frame, !under.is_empty())?.is_err() {
             anyhow::bail!("the output is not ready for the wallpaper");
         }
     }
@@ -2614,7 +2687,7 @@ fn show(
             WallpaperTransition::Fade => host.set_alpha(id, WALLPAPER[incoming], 0.0),
             _ => host.set_view(id, WALLPAPER[incoming], Some(reveal(kind, 0.0, geom, scene.rtl))),
         }
-        out.trans = Some(Trans { from, kind, start: Instant::now(), dur, rtl: scene.rtl, under, baked_cut: baked == Some(true) });
+        out.trans = Some(Trans { from, kind, start: Instant::now(), dur, rtl: scene.rtl, under, behind, held: false, baked_cut: baked == Some(true) });
     }
     Ok(())
 }
@@ -2705,8 +2778,8 @@ fn bring(out: &mut Out, want: Want, loaded: Loaded, kind: WallpaperTransition, s
 /// Ends the running transition: the incoming wallpaper stays alone, with
 /// its own pixels painted back over the baked desktop (the live planes
 /// switch to it in the same commit). `false` while no buffer is free for
-/// that: the transition stays, at its end, for the next frame to finish.
-fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool) -> anyhow::Result<bool> {
+/// that, or the backdrop can't show it yet: the transition stays, at its end, for the next frame to finish.
+fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool, backdrop: &mut Backdrop) -> anyhow::Result<bool> {
     let id = out.id;
     let Some(t) = out.trans.as_ref() else { return Ok(true) };
     // A plane of another size is replaced by the reload that size change
@@ -2715,7 +2788,19 @@ fn finish_transition(host: &mut Host, out: &mut Out, alpha: bool) -> anyhow::Res
     if fits && !t.under.is_empty() && !host.repair(id, WALLPAPER[out.cur], &t.under)? {
         return Ok(false);
     }
+    // Behind first: this plane still covers it with the same picture.
+    if let Some(t) = out.trans.as_mut()
+        && let Some(frame) = &t.behind
+        && !backdrop.show(id, frame)
+    {
+        t.held = true;
+        return Ok(false);
+    }
     let Some(mut t) = out.trans.take() else { return Ok(true) };
+    if t.behind.is_some() {
+        backdrop.pump();
+        host.hide(id, WALLPAPER[out.cur]);
+    }
     // Up to half a frame of pixels, needed until here.
     if !std::mem::take(&mut t.under).is_empty() {
         mandara_services::memory::request_trim();
@@ -3174,7 +3259,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
     let scale = scale120 as f32 / mandara_core::shm_canvas::SCALE_DENOMINATOR as f32;
     let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
     let cfg = &input.cfg;
-    let want = Want { path: input.wallpaper.clone(), live: false, fill: cfg.fill, fill_color: cfg.fill_color.clone(), size: (pw, ph) };
+    let want = Want { path: input.wallpaper.clone(), live: false, still: false, fill: cfg.fill, fill_color: cfg.fill_color.clone(), size: (pw, ph) };
     let paint::Background { frame: mut canvas, tone } = load_background(&want, &(Arc::new(|| false) as _))?;
     let fonts = FontNames::from(&input.fonts);
     let mut info = serde_json::json!({ "path": input.out, "size": [pw, ph], "scale": scale, "clock": input.lines, "renderer": "software" });
@@ -3182,7 +3267,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
     let behind_widgets = ws.any_behind();
     let mut text = TextPainter::new();
     text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
-    let depth = cfg.depth_effect && cfg.fill == WallpaperFill::Cover;
+    let depth = cfg.depth_effect && cfg.fill == WallpaperFill::Cover && !stays_still(cfg);
     let mask = if cfg.desktop_clock || behind_widgets {
         crate::depth::resolve(&input.wallpaper, if depth { crate::depth::Request::of(cfg) } else { None }, false)
     } else {
@@ -3678,7 +3763,7 @@ mod tests {
         // The desktop it comes from and the one it goes to, a dark and a light
         // one, whichever way round.
         let slots = [20, 235].map(|level| Slot {
-            want: Want { path: PathBuf::new(), live: false, fill: WallpaperFill::Cover, fill_color: String::new(), size: SIZE },
+            want: Want { path: PathBuf::new(), live: false, still: false, fill: WallpaperFill::Cover, fill_color: String::new(), size: SIZE },
             tone: RgbImage::from_pixel(16, 9, image::Rgb([level; 3])),
             cut: None,
             cut_key: None,

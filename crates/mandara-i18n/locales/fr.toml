@@ -12745,3 +12745,8 @@
 "A few items" = "Peu d'éléments"
 "Some items" = "Quelques éléments"
 "Many items" = "Beaucoup d'éléments"
+"Save the current arrangement here" = "Enregistrer ici la disposition actuelle"
+"Keep the wallpaper still" = "Garder le fond d’écran immobile"
+"On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Sous Niri, un seul fond d’écran reste en place derrière les espaces de travail, y compris dans la vue d’ensemble, pendant que les fenêtres et les widgets bougent. L’effet de profondeur est alors en pause."
+"Niri only" = "Niri uniquement"
+"Turn off Keep the wallpaper still first" = "Désactivez d’abord « Garder le fond d’écran immobile »"
