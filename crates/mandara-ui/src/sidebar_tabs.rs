@@ -476,7 +476,7 @@ impl SidebarTabs {
         // After the views are actually gone (dropped entities are released
         // before the next effect runs).
         cx.defer(move |cx| {
-            if !crate::state::shell(cx).read(cx).sidebar_visible() {
+            if !crate::state::shell(cx).read(cx).sidebar_visible() && !crate::hover_panels::any_open(cx) {
                 let hooks: Vec<_> = {
                     let registry = cx.global::<PluginRegistry>();
                     ids.iter().filter_map(|id| match registry.get(id)?.card.as_ref()? {

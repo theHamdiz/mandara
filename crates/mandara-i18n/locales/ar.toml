@@ -12743,3 +12743,7 @@
 "{binary} · already up to date" = "{binary} · محدّث بالفعل"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "أسطح شبه شفافة بضبابية وحواف لامعة بدل النمط المسطح"
 "Turn on Liquid glass in Themes first." = "فعّل الزجاج السائل في السمات أولاً."
+"Add a hover panel from a preset: volume, controls or clock" = "أضف لوحة تمرير من قالب جاهز: volume أو controls أو clock"
+"The presets are: volume, controls, clock" = "القوالب المتاحة: volume وcontrols وclock"
+"There is no room for another hover panel" = "لا يوجد مكان للوحة تمرير أخرى"
+"which preset" = "أي قالب"

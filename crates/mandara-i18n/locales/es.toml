@@ -12657,3 +12657,7 @@
 "{binary} · already up to date" = "{binary} · ya está al día"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "Superficies translúcidas con desenfoque y bordes brillantes en lugar del estilo plano"
 "Turn on Liquid glass in Themes first." = "Activa primero Cristal líquido en Temas."
+"Add a hover panel from a preset: volume, controls or clock" = "Añadir un panel emergente desde un preajuste: volume, controls o clock"
+"The presets are: volume, controls, clock" = "Los preajustes son: volume, controls, clock"
+"There is no room for another hover panel" = "No hay sitio para otro panel emergente"
+"which preset" = "qué preajuste"

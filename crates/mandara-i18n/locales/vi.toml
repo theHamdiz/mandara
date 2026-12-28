@@ -12321,3 +12321,7 @@
 "{binary} · already up to date" = "{binary} · đã là bản mới nhất"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "Bề mặt trong mờ có làm nhòe và viền sáng thay cho kiểu phẳng"
 "Turn on Liquid glass in Themes first." = "Trước tiên hãy bật Kính lỏng trong Chủ đề."
+"Add a hover panel from a preset: volume, controls or clock" = "Thêm bảng rê chuột từ mẫu có sẵn: volume, controls hoặc clock"
+"The presets are: volume, controls, clock" = "Các mẫu có sẵn: volume, controls, clock"
+"There is no room for another hover panel" = "Không còn chỗ cho bảng rê chuột khác"
+"which preset" = "mẫu nào"

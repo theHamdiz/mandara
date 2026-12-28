@@ -1876,6 +1876,40 @@ as the first tab, Overview, and the next save writes the `tabs` shape. The
 tab shown last is state, not config: `$XDG_STATE_HOME/mandara/sidebar.toml`
 (`last_tab = "focus"`).
 
+## Hover panels (`[hover_panels.<id>]`)
+
+Panels that open when the pointer rests on a screen edge or corner. None
+exist until you add one, by hand or with
+`mandara msg hoverpanels add volume|controls|clock`, which copies a preset
+into your config for you to change.
+
+```toml
+[hover_panels.volume]
+edge = "right"            # left, right, top, bottom, top-left, top-right, bottom-left, bottom-right
+widgets = ["audio"]       # ids of plugins with a sidebar card, and "clock"
+```
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `enabled` | `true` | | Turns the panel off without removing it |
+| `edge` | `"right"` | | Where it opens; left and right swap in right-to-left languages |
+| `look` | `"drawer"` | `drawer`, `overlay` | Slide out of the edge, or fade in over the screen |
+| `width` | `360` | 220–720 | |
+| `height` | `0` | 0–900 | `0` fits the content; taller content scrolls |
+| `margin` | `0` | 0–96 | Distance from the edge; `0` attaches a drawer to it |
+| `trigger` | `3` | 1–32 | Depth of the strip that opens the panel |
+| `trigger_length` | `0.4` | 0.05–1 | Share of the edge that triggers (not used by corners) |
+| `open_delay_ms` | `150` | 0–2000 | |
+| `close_delay_ms` | `350` | 0–3000 | |
+| `keep_open` | `false` | | Stay open until Esc or a click outside |
+| `click_to_pin` | `true` | | A click inside keeps it open the same way |
+| `gap`, `padding` | `12`, `16` | 0–48 | Spacing between and around widgets |
+| `radius` | `24` | 0–48 | Corner radius, scaled by the interface style |
+
+Esc reaches a panel once it has keyboard focus, which a click inside gives it.
+Panels do not open over fullscreen windows, follow **reduce motion**, and take
+over the launcher, sidebar and edge-menu hover triggers on their edge.
+
 ## To-do lists and notes storage
 
 To-dos live in `~/.local/share/mandara/productivity.json`: `lists`

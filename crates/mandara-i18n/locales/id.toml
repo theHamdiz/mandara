@@ -12423,3 +12423,7 @@
 "{binary} · already up to date" = "{binary} · sudah terbaru"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "Permukaan tembus pandang dengan buram dan tepi terang, bukan gaya datar"
 "Turn on Liquid glass in Themes first." = "Aktifkan dulu Kaca cair di Tema."
+"Add a hover panel from a preset: volume, controls or clock" = "Tambahkan panel arahkan dari preset: volume, controls, atau clock"
+"The presets are: volume, controls, clock" = "Preset yang tersedia: volume, controls, clock"
+"There is no room for another hover panel" = "Tidak ada tempat untuk panel arahkan lagi"
+"which preset" = "preset yang mana"

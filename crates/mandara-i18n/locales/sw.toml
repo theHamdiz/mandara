@@ -12321,3 +12321,7 @@
 "{binary} · already up to date" = "{binary} · tayari ni ya kisasa"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "Nyuso zinazopitisha mwanga zenye ukungu na kingo angavu badala ya mtindo bapa"
 "Turn on Liquid glass in Themes first." = "Kwanza washa Kioo kimiminika katika Mandhari."
+"Add a hover panel from a preset: volume, controls or clock" = "Ongeza paneli ya kuelea kutoka kiolezo: volume, controls au clock"
+"The presets are: volume, controls, clock" = "Violezo ni: volume, controls, clock"
+"There is no room for another hover panel" = "Hakuna nafasi ya paneli nyingine ya kuelea"
+"which preset" = "kiolezo kipi"

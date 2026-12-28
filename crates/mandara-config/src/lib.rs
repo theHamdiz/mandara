@@ -25,6 +25,7 @@ pub mod doctor;
 pub mod equalizer;
 pub mod floating;
 pub mod grain;
+pub mod hover_panels;
 pub mod input;
 pub mod jay;
 pub mod keybinds;

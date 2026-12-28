@@ -132,6 +132,9 @@ pub struct ShellConfig {
     pub lock: crate::desktop::LockConfig,
     pub hot_corners: crate::desktop::HotCornersConfig,
     pub screen_corners: crate::desktop::ScreenCornersConfig,
+    /// Panels opened from a screen edge or corner.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub hover_panels: crate::hover_panels::HoverPanels,
     /// Interface style: radii, shadows, borders.
     pub style: crate::desktop::StyleConfig,
     /// A selected Studio Look; absent means the existing shell-following style.

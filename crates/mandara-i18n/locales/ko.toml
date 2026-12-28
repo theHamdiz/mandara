@@ -12422,3 +12422,7 @@
 "{binary} · already up to date" = "{binary} · 이미 최신 상태"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "평면 스타일 대신 흐림과 밝은 테두리가 있는 반투명 표면"
 "Turn on Liquid glass in Themes first." = "먼저 테마에서 리퀴드 글래스를 켜세요."
+"Add a hover panel from a preset: volume, controls or clock" = "프리셋에서 호버 패널 추가: volume, controls, clock"
+"The presets are: volume, controls, clock" = "프리셋: volume, controls, clock"
+"There is no room for another hover panel" = "호버 패널을 더 추가할 공간이 없습니다"
+"which preset" = "어떤 프리셋"

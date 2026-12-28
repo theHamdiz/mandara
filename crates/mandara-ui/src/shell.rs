@@ -237,6 +237,7 @@ pub struct ShellView {
     frost_wait: Option<Task<()>>,
     /// Hot corners (and rounded screen corners).
     corners: crate::corners::HotCorners,
+    hover_panels: crate::hover_panels::HoverPanels,
 }
 
 /// Everything the bar's pill geometry ([`layout::compute`]) depends on: the
@@ -576,6 +577,19 @@ fn edge_menu_owns(
         .menus
         .iter()
         .any(|menu| menu.enabled && menu.edge == edge)
+        || cfg.hover_panels.values().any(|panel| {
+            use mandara_config::bar_menu::EdgeSide;
+            use mandara_config::hover_panels::PanelEdge;
+            let side = match panel.edge.mirrored(crate::bidi::rtl()) {
+                PanelEdge::Left => Some(EdgeSide::Left),
+                PanelEdge::Right => Some(EdgeSide::Right),
+                PanelEdge::Top => Some(EdgeSide::Top),
+                PanelEdge::Bottom => Some(EdgeSide::Bottom),
+                // Corners leave the edge's middle to the built-in triggers.
+                _ => None,
+            };
+            panel.enabled && side == Some(edge)
+        })
 }
 
 /// A frosted wallpaper on screen: the wallpaper, its copy's file and that
@@ -782,6 +796,7 @@ impl ShellView {
         let spring = SpringConfig::default();
         let monitor_for_autohide = monitor.clone();
         let monitor_for_corners = monitor.clone();
+        let monitor_for_panels = monitor.clone();
         crate::floating::register_shell(&monitor, cx.weak_entity(), cx);
         shell.update(cx, |s, _| s.bar_added(&monitor));
         cx.on_release({
@@ -866,6 +881,7 @@ impl ShellView {
             empty_scroll: 0.0,
             frost: None,
             frost_wait: None,
+            hover_panels: crate::hover_panels::HoverPanels::new(monitor_for_panels),
             corners: crate::corners::HotCorners::new(
                 monitor_for_corners,
                 |v: &mut ShellView| &mut v.corners,
@@ -2326,6 +2342,8 @@ impl ShellView {
             s.dismiss_panel(cx);
             s.set_sidebar(false, cx);
         });
+        self.hover_panels.close_all(cx);
+        cx.notify();
     }
 
     /// Collapses the open panel and the (unpinned) sidebar — ignored while
@@ -2976,6 +2994,8 @@ impl Render for ShellView {
                         s.set_panel(None, cx);
                         s.set_sidebar(false, cx);
                     });
+                    this.hover_panels.close_all(cx);
+                    cx.notify();
                 }
             }));
 
@@ -2993,7 +3013,8 @@ impl Render for ShellView {
         let catcher_active = (panel_open && !panel_pinned)
             || (cfg.sidebar_active()
                 && self.shell.read(cx).sidebar_visible_on(&self.monitor)
-                && !cfg.sidebar.pinned());
+                && !cfg.sidebar.pinned())
+            || self.hover_panels.is_open();
         self.release_panel_frames(window, cx);
         if catcher_active {
             root = root.child(
@@ -4846,6 +4867,21 @@ impl Render for ShellView {
             surface,
             &self.mask,
             |v: &mut ShellView| &mut v.corners,
+            cx,
+        ));
+        // ── Hover panels, inside the space the bar leaves free ────────────
+        let beside = if vertical { layout::exclusive_zone(&m) } else { 0.0 };
+        let left = m.screen_frame + if right_bar { 0.0 } else { beside };
+        let right = m.screen_frame + if right_bar { beside } else { 0.0 };
+        root = root.children(self.hover_panels.elements(
+            &cfg,
+            surface,
+            (left, top, surface.0 - left - right, free_h),
+            dt,
+            &self.mask,
+            &palette,
+            |v: &mut ShellView| &mut v.hover_panels,
+            window,
             cx,
         ));
 

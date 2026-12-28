@@ -467,6 +467,7 @@ Add a font index by its https address; Mandara doesn't vouch for it
 Add a header to use text settings with this layout.
 Add a hook
 Add a hover menu
+Add a hover panel from a preset: volume, controls or clock
 Add a layout to manage them here; the first one is the default.
 Add a layout: search “arabic”, “german”, “dvorak”…
 Add a line
@@ -9051,6 +9052,7 @@ The prayer times of another day (days after today, or before it when negative)
 The preamp is {low} to {high} dB
 The preset has {count} bands; Mandara's equalizer has 10
 The preset's band frequencies aren't Mandara's ten bands
+The presets are: volume, controls, clock
 The preview couldn't be loaded
 The previous arrangement couldn't be restored
 The private compositor shortcut checker could not start.
@@ -9278,6 +9280,7 @@ There is no default keyring; create one in your keyring app
 There is no display named {name}
 There is no puzzle yet. Start one with `picture-puzzle new`.
 There is no reminder at {time}
+There is no room for another hover panel
 There is no rule {n}
 There is no text to send
 There is no text to share
@@ -11302,6 +11305,7 @@ which display
 which extracted color leads, 0-3 (see `theme seeds`)
 which kind of file or link
 which option
+which preset
 which prompt
 which recognizer(s)
 which side bar

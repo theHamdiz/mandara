@@ -12,6 +12,7 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 
 - Mandara now looks flat: solid surfaces with no glass edges or blur. Liquid glass is still there, in Studio → Themes, off until you turn it on.
 - `cargo quick` builds an optimized shell without link-time optimization, for much shorter rebuilds.
+- Hover panels: rest the pointer on a screen edge or corner to slide out a volume drawer, a control centre or a clock. Add one with `mandara msg hoverpanels add volume`.
 
 ## 0.68.0 — 2026-12-28
 

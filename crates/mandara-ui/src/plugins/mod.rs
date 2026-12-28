@@ -262,6 +262,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     quran::register(registry);
     crate::osd::register(registry);
     crate::corners::register(registry);
+    crate::hover_panels::register(registry);
     crate::night_light::register(registry);
     displays::register(registry);
     // Launcher personalization and window commands (Mandara workflow).

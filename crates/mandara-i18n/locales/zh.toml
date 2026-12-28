@@ -12658,3 +12658,7 @@
 "{binary} · already up to date" = "{binary} · 已是最新"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "使用带模糊和亮边的半透明表面，代替扁平风格"
 "Turn on Liquid glass in Themes first." = "请先在主题中开启液态玻璃。"
+"Add a hover panel from a preset: volume, controls or clock" = "从预设添加悬停面板：volume、controls 或 clock"
+"The presets are: volume, controls, clock" = "可用预设：volume、controls、clock"
+"There is no room for another hover panel" = "没有空间添加更多悬停面板"
+"which preset" = "哪个预设"

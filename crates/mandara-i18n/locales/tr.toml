@@ -12662,3 +12662,7 @@
 "{binary} · already up to date" = "{binary} · zaten güncel"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "Düz stil yerine bulanıklık ve parlak kenarlı yarı saydam yüzeyler"
 "Turn on Liquid glass in Themes first." = "Önce Temalar'da Sıvı cam'ı açın."
+"Add a hover panel from a preset: volume, controls or clock" = "Hazır ayardan bir üzerine gelme paneli ekle: volume, controls veya clock"
+"The presets are: volume, controls, clock" = "Hazır ayarlar: volume, controls, clock"
+"There is no room for another hover panel" = "Başka bir üzerine gelme paneli için yer yok"
+"which preset" = "hangi hazır ayar"

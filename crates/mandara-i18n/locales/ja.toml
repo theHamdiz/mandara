@@ -12664,3 +12664,7 @@
 "{binary} · already up to date" = "{binary} · すでに最新です"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "フラットな見た目の代わりに、ぼかしと明るい縁のある半透明の面にします"
 "Turn on Liquid glass in Themes first." = "先にテーマでリキッドガラスをオンにしてください。"
+"Add a hover panel from a preset: volume, controls or clock" = "プリセットからホバーパネルを追加: volume、controls、clock"
+"The presets are: volume, controls, clock" = "プリセット: volume、controls、clock"
+"There is no room for another hover panel" = "これ以上ホバーパネルを追加できません"
+"which preset" = "どのプリセット"

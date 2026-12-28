@@ -12663,3 +12663,7 @@
 "{binary} · already up to date" = "{binary} · déjà à jour"
 "Translucent surfaces with blur and bright edges instead of the flat style" = "Surfaces translucides avec flou et bords brillants au lieu du style plat"
 "Turn on Liquid glass in Themes first." = "Activez d’abord Verre liquide dans Thèmes."
+"Add a hover panel from a preset: volume, controls or clock" = "Ajouter un panneau au survol depuis un préréglage : volume, controls ou clock"
+"The presets are: volume, controls, clock" = "Les préréglages sont : volume, controls, clock"
+"There is no room for another hover panel" = "Il n’y a plus de place pour un autre panneau au survol"
+"which preset" = "quel préréglage"
