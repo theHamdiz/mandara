@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara installs through Nix again.
+Mandara installs through Nix again, and Studio shows contributors' new
+pictures.
 
 ### Fixed
 
@@ -15,6 +16,9 @@ Mandara installs through Nix again.
   the latest Rust, 1.101. Building 0.67.0 from source with Rust 1.97 to 1.99
   failed the same way and works again too. Ready-made downloads were not
   affected.
+- **Studio shows contributors' new pictures.** Someone who changed their
+  picture on GitHub kept the old one in Studio → About. Studio now looks for a
+  new one once a day and shows the saved one until then.
 
 ## 0.67.0 — 2026-12-28
 

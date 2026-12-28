@@ -56,6 +56,8 @@ const ART_CACHE_MAX_FILES: usize = 1_500;
 const PRUNE_EVERY_WRITES: usize = 16;
 /// Redirects an image download may follow, each checked as https.
 const MAX_IMAGE_REDIRECTS: usize = 5;
+/// The answer to `If-None-Match` for a picture that didn't change.
+const NOT_MODIFIED: u16 = 304;
 /// JSON response ceiling.
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
 /// Request timeout for remote catalog and picture fetches.
@@ -166,25 +168,72 @@ pub fn image_bytes(url: &str) -> Result<Vec<u8>, String> {
         return Err(mandara_i18n::t("Unsupported image address").into());
     }
     let path = image_cache_path(url);
-    if let Ok(bytes) = std::fs::read(&path)
-        && !bytes.is_empty()
-        && bytes.len() as u64 <= MAX_IMAGE_BYTES
-    {
-        // Used now: the last to go when the cache is over its limits.
-        if let Ok(file) = std::fs::File::open(&path) {
-            let _ = file.set_modified(SystemTime::now());
-        }
+    if let Some(bytes) = saved_image(&path) {
         return Ok(bytes);
     }
-    let bytes = get_image(url, MAX_IMAGE_BYTES)?;
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-        static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        if std::fs::write(&path, &bytes).is_ok() && prune_due(WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-            prune_art_cache(parent, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES);
-        }
-    }
+    let bytes = get_image(url, MAX_IMAGE_BYTES, None)?.bytes.unwrap_or_default();
+    save_image(&path, &bytes);
     Ok(bytes)
+}
+
+/// The picture saved at `path`, if there is one.
+fn saved_image(path: &Path) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(path).ok().filter(|bytes| !bytes.is_empty() && bytes.len() as u64 <= MAX_IMAGE_BYTES)?;
+    // Used now: the last to go when the cache is over its limits.
+    if let Ok(file) = std::fs::File::open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+    Some(bytes)
+}
+
+/// Whether the picture was written.
+fn save_image(path: &Path, bytes: &[u8]) -> bool {
+    static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let Some(parent) = path.parent() else { return false };
+    let _ = std::fs::create_dir_all(parent);
+    let written = std::fs::write(path, bytes).is_ok();
+    if written && prune_due(WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        prune_art_cache(parent, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES);
+    }
+    written
+}
+
+/// The contributor's picture as last saved, to show before
+/// [`avatar_update`] asks whether it is still theirs.
+pub fn avatar_saved(url: &str) -> Option<Vec<u8>> {
+    saved_image(&image_cache_path(url))
+}
+
+/// The contributor's picture when it isn't saved yet or changed since.
+/// GitHub keeps the address when someone changes theirs, so it is asked
+/// about again, at most once a day ([`CACHE_TTL`]).
+pub fn avatar_update(url: &str) -> Result<Option<Vec<u8>>, String> {
+    if !safe_https(url) {
+        return Err(mandara_i18n::t("Unsupported image address").into());
+    }
+    update_image(&image_cache_path(url), |etag| get_image(url, MAX_IMAGE_BYTES, etag))
+}
+
+/// Asks `fetch` for the picture saved at `path`, with the tag its server
+/// gave it. A file beside it keeps that tag and, as its own time, when the
+/// picture was last asked about.
+fn update_image(path: &Path, fetch: impl FnOnce(Option<&str>) -> Result<Picture, String>) -> Result<Option<Vec<u8>>, String> {
+    let checked = path.with_extension("checked");
+    let saved = saved_image(path);
+    if saved.is_some()
+        && let Ok(age) = std::fs::metadata(&checked).and_then(|meta| meta.modified()).map(|at| at.elapsed())
+        && age.is_ok_and(|age| age < CACHE_TTL)
+    {
+        return Ok(None);
+    }
+    let etag = saved.as_ref().and_then(|_| std::fs::read_to_string(&checked).ok()).filter(|etag| !etag.is_empty());
+    let picture = fetch(etag.as_deref())?;
+    let new = picture.bytes.filter(|bytes| saved.as_ref() != Some(bytes));
+    // An unsaved picture keeps no tag, or the older one would stay for good.
+    if new.as_ref().is_none_or(|bytes| save_image(path, bytes)) {
+        let _ = std::fs::write(&checked, picture.etag.or(etag).unwrap_or_default());
+    }
+    Ok(new)
 }
 
 /// Whether the picture written after `written` others prunes the cache:
@@ -748,7 +797,15 @@ fn fetch_universe() -> Result<Vec<UniverseProject>, String> {
     Ok(projects)
 }
 
-fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+/// A picture as its server answered.
+struct Picture {
+    /// `None`: still the one with the tag that was asked about.
+    bytes: Option<Vec<u8>>,
+    etag: Option<String>,
+}
+
+/// `etag`: the tag of the copy at hand, to be sent only a newer one.
+fn get_image(url: &str, limit: u64, etag: Option<&str>) -> Result<Picture, String> {
     crate::offline::check()?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
@@ -762,15 +819,20 @@ fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
         if !safe_https(&current) {
             return Err(mandara_i18n::t("Unsupported image address").into());
         }
-        let mut response = agent
+        let mut request = agent
             .get(&current)
             .header(
                 "User-Agent",
                 concat!("mandara-shell/", env!("CARGO_PKG_VERSION")),
             )
-            .header("Accept", "*/*")
-            .call()
-            .map_err(|e| e.to_string())?;
+            .header("Accept", "*/*");
+        if let Some(etag) = etag {
+            request = request.header("If-None-Match", etag);
+        }
+        let mut response = request.call().map_err(|e| e.to_string())?;
+        if etag.is_some() && response.status().as_u16() == NOT_MODIFIED {
+            return Ok(Picture { bytes: None, etag: None });
+        }
         if response.status().is_redirection() {
             let location = response
                 .headers()
@@ -788,6 +850,7 @@ fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
                 &[("status", &response.status().to_string())],
             ));
         }
+        let etag = response.headers().get("etag").and_then(|value| value.to_str().ok()).map(str::to_string);
         let mut out = Vec::new();
         response
             .body_mut()
@@ -796,7 +859,7 @@ fn get_image(url: &str, limit: u64) -> Result<Vec<u8>, String> {
             .reader()
             .read_to_end(&mut out)
             .map_err(|e| e.to_string())?;
-        return Ok(out);
+        return Ok(Picture { bytes: Some(out), etag });
     }
     Err(mandara_i18n::t("The picture redirected too many times").into())
 }
@@ -1014,6 +1077,44 @@ mod tests {
         left.sort();
         assert_eq!(left, vec!["a".to_string(), "c".to_string()]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// GitHub keeps an avatar's address when the picture changes: it is
+    /// asked about once a day, and a failed question keeps the saved one.
+    #[test]
+    fn a_changed_avatar_replaces_the_saved_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("face");
+        let old = || std::fs::File::open(path.with_extension("checked")).unwrap().set_modified(SystemTime::now() - CACHE_TTL).unwrap();
+        let answer = |bytes: Option<&[u8]>, etag: Option<&str>| Ok(Picture { bytes: bytes.map(Into::into), etag: etag.map(Into::into) });
+
+        // An earlier version saved it without a tag.
+        std::fs::write(&path, b"first").unwrap();
+        let ask = |etag: Option<&str>| {
+            assert_eq!(etag, None);
+            answer(Some(b"second"), Some("\"2\""))
+        };
+        assert_eq!(update_image(&path, ask), Ok(Some(b"second".to_vec())));
+        assert_eq!(saved_image(&path), Some(b"second".to_vec()));
+        assert_eq!(update_image(&path, |_| unreachable!("asked today")), Ok(None));
+
+        old();
+        assert!(update_image(&path, |_| Err("offline".into())).is_err());
+        assert_eq!(saved_image(&path), Some(b"second".to_vec()));
+        let ask = |etag: Option<&str>| {
+            assert_eq!(etag, Some("\"2\""));
+            answer(None, None)
+        };
+        assert_eq!(update_image(&path, ask), Ok(None), "unchanged");
+        assert_eq!(update_image(&path, |_| unreachable!("asked today")), Ok(None));
+
+        // Pruned: the tag left behind must not keep it away.
+        std::fs::remove_file(&path).unwrap();
+        let ask = |etag: Option<&str>| {
+            assert_eq!(etag, None);
+            answer(Some(b"second"), None)
+        };
+        assert_eq!(update_image(&path, ask), Ok(Some(b"second".to_vec())));
     }
 
     #[test]
