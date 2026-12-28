@@ -6,10 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara installs through Nix again, the launcher opens on the screen you click,
-GTK 4 apps follow a light/dark switch with the right colors, Studio shows
-contributors' new pictures, and links to the website look their best wherever
-you share them.
+Type Korean, Chinese, Japanese and more with your input method, install through
+Nix again, and open the launcher on the screen you click. GTK 4 apps follow a
+light/dark switch with the right colors, Studio shows contributors' new
+pictures, and links to the website look their best wherever you share them.
+
+### New
+
+- **Your input method works in Mandara.** With fcitx5 or IBus, you can write
+  Korean, Chinese, Japanese, Vietnamese and other languages in the launcher,
+  Studio, clipboard search, notes and other text fields. What you are composing
+  is underlined, and the suggestions open at the cursor. Thanks to
+  @BerniceHole.
 
 ### Improved
 

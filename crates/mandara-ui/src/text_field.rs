@@ -8,13 +8,15 @@
 //! caret, Shift+click extends, drag selects, double-click selects a word.
 //! Masked (password) fields never copy or cut to the clipboard.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render, Styled, Window, canvas,
-    div, fill, prelude::FluentBuilder as _, px,
+    App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Point, Render, Styled, UTF16Selection, Window, canvas, div, fill,
+    point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::ToGpui;
 
@@ -22,7 +24,7 @@ use crate::bidi::ParagraphLayout;
 
 /// Drawn per character of a masked field.
 const BULLET: char = '•';
-/// Caret bar width and selection tint.
+/// Caret bar width and selection highlight opacity.
 const CARET_W_PX: f32 = 1.5;
 const SELECTION_ALPHA: f32 = 0.3;
 /// Side padding of a field drawn in a non-classic input design (the
@@ -38,8 +40,13 @@ pub struct TextField {
     /// Caret byte offset into `value`, and the other end of the selection.
     caret: usize,
     anchor: Option<usize>,
+    /// Active IME composition (preedit) byte range into `value`, if any.
+    marked_range: Option<Range<usize>>,
     /// The text's rows from the last frame (caret, clicks, selection).
     layout: ParagraphLayout,
+    /// Set when focus, caret, or value changes so the next paint refreshes
+    /// Wayland IME cursor-rectangle coordinates from the updated layout.
+    ime_bounds_dirty: Rc<Cell<bool>>,
     /// A drag selection is in progress.
     dragging: bool,
     placeholder: String,
@@ -89,7 +96,9 @@ impl TextField {
             caret: value.len(),
             value,
             anchor: None,
+            marked_range: None,
             layout: ParagraphLayout::default(),
+            ime_bounds_dirty: Rc::new(Cell::new(false)),
             dragging: false,
             // Keep the English key so the placeholder follows live
             // language switches (callers usually pass `t("…")`).
@@ -176,6 +185,7 @@ impl TextField {
         self.value.truncate(floor_boundary(&self.value, limit));
         self.value.shrink_to(limit);
         self.caret = self.caret.min(self.value.len());
+        self.marked_range = crate::ime::clamp_marked_range(&self.value, self.marked_range);
         self
     }
 
@@ -196,9 +206,9 @@ impl TextField {
         self
     }
 
-    /// Replaces the value unless the user is editing.
+    /// Replaces the value unless the user is editing or composing via IME.
     pub fn sync(&mut self, value: &str) {
-        if !self.dirty && self.value != value {
+        if !self.dirty && self.marked_range.is_none() && self.value != value {
             self.set(value);
         }
     }
@@ -220,6 +230,8 @@ impl TextField {
         self.value = value[..end].to_string();
         self.caret = self.value.len();
         self.anchor = None;
+        self.marked_range = None;
+        self.ime_bounds_dirty.set(true);
         self.dirty = false;
     }
 
@@ -233,6 +245,8 @@ impl TextField {
     pub fn set_caret(&mut self, caret: usize) {
         self.caret = floor_boundary(&self.value, caret);
         self.anchor = None;
+        self.marked_range = None;
+        self.ime_bounds_dirty.set(true);
     }
 
     /// Whether the text was edited since it was last committed or set.
@@ -648,47 +662,115 @@ impl TextField {
         if self.markdown {
             let handled = match k.key.as_str() {
                 "enter" if !ctrl => {
+                    crate::ime::finish_unmark(
+                        &ed.text,
+                        &mut ed.caret,
+                        &mut ed.anchor,
+                        &mut self.marked_range,
+                    );
                     ed.newline_markdown();
                     true
                 }
                 "b" if ctrl && !shift => {
+                    crate::ime::finish_unmark(
+                        &ed.text,
+                        &mut ed.caret,
+                        &mut ed.anchor,
+                        &mut self.marked_range,
+                    );
                     ed.toggle_mark("**");
                     true
                 }
                 "i" if ctrl && !shift => {
+                    crate::ime::finish_unmark(
+                        &ed.text,
+                        &mut ed.caret,
+                        &mut ed.anchor,
+                        &mut self.marked_range,
+                    );
                     ed.toggle_mark("_");
                     true
                 }
                 "k" if ctrl && !shift => {
+                    crate::ime::finish_unmark(
+                        &ed.text,
+                        &mut ed.caret,
+                        &mut ed.anchor,
+                        &mut self.marked_range,
+                    );
                     ed.link_step();
                     true
                 }
                 "8" | "*" if ctrl && shift => {
+                    crate::ime::finish_unmark(
+                        &ed.text,
+                        &mut ed.caret,
+                        &mut ed.anchor,
+                        &mut self.marked_range,
+                    );
                     ed.toggle_bullet();
                     true
                 }
-                "tab" if !ctrl => ed.indent(shift),
+                "tab" if !ctrl && ed.indent(shift) => {
+                    self.marked_range = None;
+                    true
+                }
                 _ => false,
             };
             if handled {
                 self.store(ed);
+                self.ime_bounds_dirty.set(true);
                 cx.stop_propagation();
                 self.edited(window, cx);
                 return true;
             }
         }
+        // Any non-character control/navigation key finishes active preedit first
+        // so preedit-internal selection (e.g. Wayland `PreeditString` cursor span)
+        // is collapsed rather than overwritten or left stale on early returns.
+        let unmark = |ed: &mut Edit, marked: &mut Option<Range<usize>>| {
+            crate::ime::finish_unmark(&ed.text, &mut ed.caret, &mut ed.anchor, marked);
+        };
         match k.key.as_str() {
-            "left" if rtl => ed.forward(ctrl, shift),
-            "left" => ed.back(ctrl, shift),
-            "right" if rtl => ed.back(ctrl, shift),
-            "right" => ed.forward(ctrl, shift),
-            "home" => ed.home(ctrl || !self.multiline, shift),
-            "end" => ed.end(ctrl || !self.multiline, shift),
-            "up" if self.multiline => ed.vertical(false, shift),
-            "down" if self.multiline => ed.vertical(true, shift),
-            "a" if ctrl => ed.select_all(),
+            "left" if rtl => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.forward(ctrl, shift);
+            }
+            "left" => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.back(ctrl, shift);
+            }
+            "right" if rtl => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.back(ctrl, shift);
+            }
+            "right" => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.forward(ctrl, shift);
+            }
+            "home" => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.home(ctrl || !self.multiline, shift);
+            }
+            "end" => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.end(ctrl || !self.multiline, shift);
+            }
+            "up" if self.multiline => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.vertical(false, shift);
+            }
+            "down" if self.multiline => {
+                unmark(&mut ed, &mut self.marked_range);
+                ed.vertical(true, shift);
+            }
+            "a" if ctrl => {
+                self.marked_range = None;
+                ed.select_all();
+            }
             "c" | "x" if ctrl => {
                 // Passwords never reach the clipboard.
+                unmark(&mut ed, &mut self.marked_range);
                 if let Some(sel) = ed.selected().filter(|_| !self.masked) {
                     cx.write_to_clipboard(ClipboardItem::new_string(sel.to_string()));
                     if k.key == "x" {
@@ -698,18 +780,21 @@ impl TextField {
                 }
             }
             "v" if ctrl => {
+                unmark(&mut ed, &mut self.marked_range);
                 if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
                     let text = if self.multiline {
-                        text
+                        std::borrow::Cow::Owned(text)
                     } else {
-                        text.replace('\n', " ")
+                        crate::ime::sanitize_single_line(&text)
                     };
                     ed.insert_limited(&text, self.max_bytes);
                     edited = true;
                 }
             }
             "enter" if self.multiline && !ctrl && submits_on(self.on_submit.is_some(), shift) => {
+                unmark(&mut ed, &mut self.marked_range);
                 self.store(ed);
+                self.ime_bounds_dirty.set(true);
                 if self.dirty {
                     self.commit(window, cx);
                 }
@@ -720,11 +805,14 @@ impl TextField {
                 return true;
             }
             "enter" if self.multiline && !ctrl => {
+                unmark(&mut ed, &mut self.marked_range);
                 ed.insert_limited("\n", self.max_bytes);
                 edited = true;
             }
             "enter" => {
+                unmark(&mut ed, &mut self.marked_range);
                 self.store(ed);
+                self.ime_bounds_dirty.set(true);
                 self.commit(window, cx);
                 if self.clear_on_commit {
                     self.set("");
@@ -734,7 +822,9 @@ impl TextField {
                 return true;
             }
             "escape" => {
+                unmark(&mut ed, &mut self.marked_range);
                 self.store(ed);
+                self.ime_bounds_dirty.set(true);
                 if self.dirty {
                     self.commit(window, cx);
                 }
@@ -742,10 +832,12 @@ impl TextField {
                 return true;
             }
             "backspace" => {
+                unmark(&mut ed, &mut self.marked_range);
                 ed.backspace(ctrl);
                 edited = true;
             }
             "delete" => {
+                unmark(&mut ed, &mut self.marked_range);
                 ed.delete(ctrl);
                 edited = true;
             }
@@ -756,10 +848,29 @@ impl TextField {
                     .as_ref()
                     .filter(|_| !ctrl && !m.alt && !m.platform)
                 {
-                    ed.insert_limited(ch, self.max_bytes);
+                    let clean: std::borrow::Cow<'_, str> = if self.multiline {
+                        std::borrow::Cow::Borrowed(ch.as_str())
+                    } else {
+                        crate::ime::sanitize_single_line(ch)
+                    };
+                    if let Some(marked) =
+                        crate::ime::clamp_marked_range(&ed.text, self.marked_range.take())
+                    {
+                        ed.anchor = Some(marked.start);
+                        ed.caret = marked.end;
+                    }
+                    ed.insert_limited(&clean, self.max_bytes);
                     edited = true;
+                    // Stop propagation so GPUI's Wayland fallback does not
+                    // insert the same `key_char` a second time through
+                    // `EntityInputHandler::replace_text_in_range`.
+                    cx.stop_propagation();
                 }
             }
+        }
+        if edited || moved {
+            self.marked_range = None;
+            self.ime_bounds_dirty.set(true);
         }
         self.store(ed);
         if edited {
@@ -787,6 +898,8 @@ impl TextField {
             }
         }
         self.store(ed);
+        self.marked_range = None;
+        self.ime_bounds_dirty.set(true);
         self.dragging = e.click_count == 1;
         cx.notify();
     }
@@ -808,6 +921,7 @@ impl TextField {
         if ix != ed.caret {
             ed.move_to(ix, true);
             self.store(ed);
+            self.ime_bounds_dirty.set(true);
             cx.notify();
         } else {
             self.store(ed);
@@ -835,6 +949,20 @@ impl Render for TextField {
         let focused = self.focus.is_focused(window);
         if focused != self.shown_focus {
             self.shown_focus = focused;
+            if focused {
+                self.ime_bounds_dirty.set(true);
+            } else {
+                // In-window focus changes (Tab or programmatic blur) do not
+                // trigger Wayland `wl_keyboard::Leave`, so clear stale preedit
+                // marking here. Cross-window focus loss follows GPUI's Wayland
+                // `DeleteText` path for uncommitted preedit.
+                crate::ime::finish_unmark(
+                    &self.value,
+                    &mut self.caret,
+                    &mut self.anchor,
+                    &mut self.marked_range,
+                );
+            }
             // A search box drew its frame from the old state: once more.
             if self.embedded {
                 window.refresh();
@@ -845,6 +973,9 @@ impl Render for TextField {
         let ed = self.edit();
         let (caret, selection) = (ed.caret, ed.selection());
         self.store(ed);
+        let marked = (!self.masked)
+            .then(|| crate::ime::clamp_marked_range(&self.value, self.marked_range.clone()))
+            .flatten();
         let shown = if self.masked {
             BULLET.to_string().repeat(self.value.chars().count())
         } else {
@@ -867,9 +998,16 @@ impl Render for TextField {
             let sel_d = selection
                 .filter(|_| focused)
                 .map(|r| display(r.start)..display(r.end));
-            let (caret_color, sel_color) = (
+            let marked_d = marked.filter(|_| focused);
+            let focus = self.focus.clone();
+            let entity = cx.entity();
+            let masked = self.masked;
+            let ime_bounds_dirty = self.ime_bounds_dirty.clone();
+            let (caret_color, sel_color, preedit_bg, preedit_underline) = (
                 palette.primary.hsla(),
                 palette.primary.with_alpha(SELECTION_ALPHA).hsla(),
+                palette.primary.with_alpha(crate::ime::PREEDIT_BG_ALPHA).hsla(),
+                palette.primary.with_alpha(crate::ime::PREEDIT_UNDERLINE_ALPHA).hsla(),
             );
             div()
                 .relative()
@@ -877,7 +1015,30 @@ impl Render for TextField {
                 .child(
                     canvas(
                         |_, _, _| {},
-                        move |_, _, window, _| {
+                        move |bounds, _, window, cx| {
+                            if !masked && focused {
+                                window.handle_input(
+                                    &focus,
+                                    ElementInputHandler::new(bounds, entity.clone()),
+                                    cx,
+                                );
+                                if ime_bounds_dirty.replace(false) {
+                                    window.invalidate_character_coordinates();
+                                }
+                            }
+                            if let Some(r) = marked_d.clone() {
+                                for b in layout.selection_rects(r) {
+                                    window.paint_quad(fill(b, preedit_bg));
+                                    let underline = Bounds::new(
+                                        point(
+                                            b.origin.x,
+                                            b.bottom() - px(crate::ime::PREEDIT_UNDERLINE_PX),
+                                        ),
+                                        size(b.size.width, px(crate::ime::PREEDIT_UNDERLINE_PX)),
+                                    );
+                                    window.paint_quad(fill(underline, preedit_underline));
+                                }
+                            }
                             if let Some(r) = sel_d.clone() {
                                 for b in layout.selection_rects(r) {
                                     window.paint_quad(fill(b, sel_color));
@@ -976,6 +1137,12 @@ impl Render for TextField {
             }))
             .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                 this.dragging = false;
+                crate::ime::finish_unmark(
+                    &this.value,
+                    &mut this.caret,
+                    &mut this.anchor,
+                    &mut this.marked_range,
+                );
                 if this.dirty && this.commit_on_click_out {
                     this.commit(window, cx);
                 }
@@ -983,8 +1150,166 @@ impl Render for TextField {
     }
 }
 
+impl EntityInputHandler for TextField {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        if self.masked {
+            return None;
+        }
+        let range = crate::ime::range_utf16_to_utf8(&self.value, range_utf16);
+        *adjusted_range = Some(crate::ime::range_utf8_to_utf16(&self.value, range.clone()));
+        Some(self.value[range].to_string())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        if self.masked {
+            return None;
+        }
+        let ed = self.edit();
+        let range = ed.selection().unwrap_or(ed.caret..ed.caret);
+        let reversed = ed.anchor.is_some_and(|a| a > ed.caret);
+        self.store(ed);
+        Some(UTF16Selection {
+            range: crate::ime::range_utf8_to_utf16(&self.value, range),
+            reversed,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        if self.masked {
+            return None;
+        }
+        crate::ime::clamp_marked_range(&self.value, self.marked_range.clone())
+            .map(|r| crate::ime::range_utf8_to_utf16(&self.value, r))
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if crate::ime::finish_unmark(
+            &self.value,
+            &mut self.caret,
+            &mut self.anchor,
+            &mut self.marked_range,
+        ) {
+            self.ime_bounds_dirty.set(true);
+            cx.notify();
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.masked {
+            return;
+        }
+        let clean: std::borrow::Cow<'_, str> = if self.multiline {
+            std::borrow::Cow::Borrowed(text)
+        } else {
+            crate::ime::sanitize_single_line(text)
+        };
+        crate::ime::apply_commit(
+            &mut self.value,
+            &mut self.caret,
+            &mut self.anchor,
+            &mut self.marked_range,
+            range_utf16,
+            &clean,
+            self.max_bytes,
+        );
+        self.ime_bounds_dirty.set(true);
+        self.edited(window, cx);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.masked {
+            return;
+        }
+        let clean: std::borrow::Cow<'_, str> = if self.multiline {
+            std::borrow::Cow::Borrowed(new_text)
+        } else {
+            crate::ime::sanitize_single_line(new_text)
+        };
+        crate::ime::apply_preedit(
+            &mut self.value,
+            &mut self.caret,
+            &mut self.anchor,
+            &mut self.marked_range,
+            range_utf16,
+            &clean,
+            new_selected_range,
+            self.max_bytes,
+        );
+        self.ime_bounds_dirty.set(true);
+        self.edited(window, cx);
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        if self.masked {
+            return None;
+        }
+        let range = crate::ime::range_utf16_to_utf8(&self.value, range_utf16);
+        self.layout
+            .selection_rects(range.clone())
+            .into_iter()
+            .next()
+            .or_else(|| self.layout.caret_bounds(range.start, px(CARET_W_PX)))
+            .or(Some(element_bounds))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        if self.masked {
+            return None;
+        }
+        let byte = self.layout.caret_index_at(point)?;
+        Some(crate::ime::utf8_to_utf16(&self.value, byte))
+    }
+
+    fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+        !self.masked
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use gpui::AppContext as _;
+
     use super::*;
 
     #[test]
@@ -1144,5 +1469,146 @@ mod tests {
         let mut one = String::from("word");
         delete_word(&mut one);
         assert_eq!(one, "");
+    }
+
+    fn init_test_theme(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            mandara_core::theme::init_theme(
+                mandara_theme::ThemeSource::default(),
+                true,
+                mandara_theme::PaletteAdjustments::default(),
+                cx,
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn masked_text_field_never_exposes_or_accepts_ime_input(cx: &mut gpui::TestAppContext) {
+        init_test_theme(cx);
+        let window = cx.add_window(|_, cx| {
+            TextField::new("secret".into(), "Password", false, Rc::new(|_, _, _| {}), cx).masked()
+        });
+        let field = window.root(cx).unwrap();
+        let window = gpui::AnyWindowHandle::from(window);
+        cx.update_window(window, |_, window, cx| {
+            field.update(cx, |f, cx| {
+                assert!(!f.accepts_text_input(window, cx));
+                let mut adjusted = None;
+                assert_eq!(f.text_for_range(0..6, &mut adjusted, window, cx), None);
+                assert!(f.selected_text_range(true, window, cx).is_none());
+                assert_eq!(f.marked_text_range(window, cx), None);
+                f.replace_and_mark_text_in_range(None, "한", Some(0..1), window, cx);
+                f.replace_text_in_range(None, "글", window, cx);
+                assert_eq!(f.value, "secret");
+                assert_eq!(f.marked_range, None);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn text_field_ime_preserves_live_composition_and_unmarks_on_shortcuts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        init_test_theme(cx);
+        let window = cx.add_window(|_, cx| {
+            TextField::new(String::new(), "Search", true, Rc::new(|_, _, _| {}), cx)
+                .multiline()
+                .markdown()
+        });
+        let field = window.root(cx).unwrap();
+        let window = gpui::AnyWindowHandle::from(window);
+        cx.update_window(window, |_, window, cx| {
+            field.update(cx, |f, cx| {
+                assert!(f.accepts_text_input(window, cx));
+                // Live sync must not wipe an active preedit composition.
+                f.replace_and_mark_text_in_range(None, "한", Some(0..1), window, cx);
+                assert_eq!(f.value, "한");
+                assert_eq!(f.marked_text_range(window, cx), Some(0..1));
+                f.sync("external");
+                assert_eq!(f.value, "한");
+                assert_eq!(f.marked_range, Some(0..3));
+
+                // Markdown shortcut (Ctrl+Shift+8) must unmark before mutating
+                // rather than leaving stale marked_range or deleting preedit selection.
+                let bullet_key = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: gpui::Modifiers {
+                            control: true,
+                            shift: true,
+                            ..Default::default()
+                        },
+                        key: "8".into(),
+                        key_char: None,
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                assert!(f.key(&bullet_key, window, cx));
+                assert_eq!(f.value, "- 한");
+                assert_eq!(f.marked_range, None);
+                assert_eq!(f.anchor, None);
+
+                // Multiline Enter with preedit-internal selection collapses selection
+                // before inserting newline instead of overwriting composed text.
+                f.replace_and_mark_text_in_range(None, "글", Some(0..1), window, cx);
+                assert_eq!(f.value, "- 한글");
+                let enter_key = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Default::default(),
+                        key: "enter".into(),
+                        key_char: None,
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                assert!(f.key(&enter_key, window, cx));
+                assert_eq!(f.value, "- 한글\n- ");
+                assert_eq!(f.marked_range, None);
+                assert_eq!(f.anchor, None);
+
+                // Escape unmarks cleanly.
+                f.replace_and_mark_text_in_range(None, "가", Some(0..1), window, cx);
+                let esc_key = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Default::default(),
+                        key: "escape".into(),
+                        key_char: None,
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                assert!(f.key(&esc_key, window, cx));
+                assert_eq!(f.marked_range, None);
+                assert_eq!(f.anchor, None);
+            });
+        })
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn single_line_text_field_sanitizes_newline_key_char(cx: &mut gpui::TestAppContext) {
+        init_test_theme(cx);
+        let window = cx.add_window(|_, cx| {
+            TextField::new("ab".into(), "Search", false, Rc::new(|_, _, _| {}), cx)
+        });
+        let field = window.root(cx).unwrap();
+        let window = gpui::AnyWindowHandle::from(window);
+        cx.update_window(window, |_, window, cx| {
+            field.update(cx, |f, cx| {
+                let lf_key = KeyDownEvent {
+                    keystroke: gpui::Keystroke {
+                        modifiers: Default::default(),
+                        key: "\n".into(),
+                        key_char: Some("\n".into()),
+                    },
+                    is_held: false,
+                    prefer_character_input: false,
+                };
+                assert!(f.key(&lf_key, window, cx));
+                assert_eq!(f.value, "ab ");
+            });
+        })
+        .unwrap();
     }
 }
