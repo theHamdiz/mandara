@@ -6,8 +6,7 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Add con, a fast terminal that wears your colors, choose your own fonts for
-Korean, Japanese, Chinese and other scripts, and open terminal apps in more
+Add con, a fast terminal that wears your colors, and open terminal apps in more
 terminals.
 
 ### New
@@ -21,10 +20,6 @@ terminals.
 - **con wears your colors.** Switch it on in Studio → Templates → Mandara apps,
   choose *mandara* once in con's settings, and its open windows follow every
   theme change.
-- **Fallback fonts of your choice.** List the fonts you want for scripts your
-  interface font doesn't cover, such as Korean, Japanese or Chinese, in Studio →
-  Typography → Families. Leave the list empty and Mandara keeps choosing for
-  you. Thanks to @BerniceHole.
 
 ### Fixed
 
@@ -37,6 +32,17 @@ terminals.
   harmless: the panel had already gone.
 - **Install and Update always fetch the newest version** of skwir, Playhead and
   con, even when one came out after the last check.
+
+## 0.70.0 — 2026-12-28
+
+Choose your own fonts for Korean, Japanese, Chinese and other scripts.
+
+### New
+
+- **Fallback fonts of your choice.** List the fonts you want for scripts your
+  interface font doesn't cover, such as Korean, Japanese or Chinese, in Studio →
+  Typography → Families. Leave the list empty and Mandara keeps choosing for
+  you. Thanks to @BerniceHole.
 
 ## 0.69.0 — 2026-12-28
 
