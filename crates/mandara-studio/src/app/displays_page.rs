@@ -761,7 +761,7 @@ impl StudioView {
         let task = super::display_control::heads(cx);
         cx.spawn(async move |this, cx| {
             let snapshot = task.await;
-            let (state, remaining) = snapshot.as_ref().map(|snapshot| (snapshot.state, snapshot.remaining)).unwrap_or_default();
+            let test = snapshot.as_ref().ok().map(|snapshot| (snapshot.state, snapshot.remaining));
             let result = snapshot.map(|snapshot| snapshot.heads);
             let fallback = if result.is_err() {
                 mandara_services::runtime::unblock(|| {
@@ -783,7 +783,12 @@ impl StudioView {
                     s.refresh_draft(fresh);
                     s.selected = s.selected.min(heads.len().saturating_sub(1));
                 }
-                s.heard(state, remaining);
+                match test {
+                    Some((state, remaining)) => s.heard(state, remaining),
+                    // Not heard from: a test may go on, so it is still
+                    // known whose it is.
+                    None => s.testing = None,
+                }
                 s.heads = Some(result);
                 s.output_names = names;
                 cx.notify();

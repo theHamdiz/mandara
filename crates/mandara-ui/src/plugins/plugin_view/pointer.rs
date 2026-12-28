@@ -166,7 +166,13 @@ pub(super) fn listen(el: gpui::Stateful<gpui::Div>, n: &Node, p: &MandaraPalette
             })
         })
         .when(only_opens(n, panel), |el| {
-            el.focusable().tab_index(0).focus(|s| s.border(px(super::FOCUS_RING_PX)).border_color(p.primary.with_alpha(super::FOCUS_RING_ALPHA).hsla()))
+            // Its own press alone: not the card's around it too.
+            el.on_key_down(|e, _, cx| {
+                if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                }
+            })
+            .focusable().tab_index(0).focus(|s| s.border(px(super::FOCUS_RING_PX)).border_color(p.primary.with_alpha(super::FOCUS_RING_ALPHA).hsla()))
         })
         .when(panel.own, |el| {
             el.cursor_pointer().on_click(move |_, window, cx| {

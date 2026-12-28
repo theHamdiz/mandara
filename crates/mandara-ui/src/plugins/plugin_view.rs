@@ -487,12 +487,14 @@ fn control(el: gpui::Stateful<gpui::Div>, n: &Node, click: EventValue, p: &Manda
         .when_some(focus, |el, focus| {
             el.track_focus(&focus).focus(|s| s.border(px(FOCUS_RING_PX)).border_color(p.primary.with_alpha(FOCUS_RING_ALPHA).hsla())).on_key_down(move |e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
+                cx.stop_propagation();
                 let value = match k.key.as_str() {
+                    // Released, it is a click.
+                    "enter" | "space" if !k.modifiers.modified() => return,
                     "enter" | "space" if !k.modifiers.control && !k.modifiers.alt => click.clone(),
                     _ => EventValue::Key(KeyPress { key: k.key.clone(), ctrl: k.modifiers.control, alt: k.modifiers.alt, shift: k.modifiers.shift, super_key: k.modifiers.platform }),
                 };
                 ksink(kf.event(&ktemplate, value), window, cx);
-                cx.stop_propagation();
             })
         })
         .on_click(move |_, window, cx| sink(f.event(&template, value.clone()), window, cx))
@@ -606,13 +608,17 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
     if let Some(of) = n.text.strip_prefix(WINDOW_PICTURE).filter(|_| n.image == 0) {
         // A live picture of a window, drawn by the host: the plugin only
         // names it. Without the grant, or once it closed, a soft placeholder.
+        // Captured only while it can be seen: a long list scrolls past most.
+        let mut probe = None;
         let shot = of.parse().ok().filter(|_| frame.previews).and_then(|window_id| {
             let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), frame.key.to_string().into());
-            crate::window_pictures::picture(key, window_id, w, window, cx)
+            let (seen, watch) = crate::window_pictures::in_view(key.clone(), window, cx);
+            probe = Some(watch);
+            seen.then(|| crate::window_pictures::picture(key, window_id, w, window, cx)).flatten()
         });
         let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().rounded(px(radius)).overflow_hidden().bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla());
         // (A flex child keeps both sizes; a block one follows its own shape.)
-        let shell = shell.children(shot.map(|image| gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(gpui::ObjectFit::Contain)));
+        let shell = shell.children(shot.map(|image| gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(gpui::ObjectFit::Contain))).relative().children(probe);
         return clickable(shell, n, p, frame, window, cx);
     }
     let source = (n.image != 0).then(|| (frame.images)(n.image, cx)).flatten();
@@ -851,7 +857,59 @@ fn meter_fills_parent(style_width: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use gpui::AppContext as _;
+
     use super::*;
+
+    thread_local! {
+        static HEARD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A card with an action, and in it a button and a part that only opens
+    /// the plugin's panel.
+    struct Parts;
+    impl gpui::Render for Parts {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let node = |id: &str, kind, action: &str, options: &[(&str, &str)], children| Node {
+                id: id.into(), kind, text: String::new(), hint: String::new(), action: action.into(), value: 0.0, min: 0.0, max: 0.0, step: 0.0, index: 0, children,
+                style: Style { width: 0.0, height: 0.0, min_width: 0.0, min_height: 0.0, padding: 0.0, gap: 0.0, radius: 0.0, size: 0.0, grow: false, bold: false, align: Align::Auto, tone: Tone::Normal },
+                options: options.iter().map(|(v, l)| mandara_plugins::wasm::OptionItem { value: (*v).into(), label: (*l).into() }).collect(),
+                image: 0, marks: Vec::new(), disabled: false,
+            };
+            let nodes = vec![node("card", Kind::Card, "card", &[], vec![1, 2]), node("button", Kind::Button, "button", &[], Vec::new()), node("app", Kind::Icon, "", &[("panel", "click")], Vec::new())];
+            let sink: Sink = Rc::new(|event, _, _| HEARD.with_borrow_mut(|h| h.push(event.action)));
+            let context = RenderContext { surface: SurfaceKind::Bar, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
+            let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, emoji: None };
+            let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+            render(View { nodes, root: 0, focus: String::new() }, &palette, &frame, window, cx)
+        }
+    }
+
+    /// One press of Enter, down and up.
+    fn enter(window: &mut Window, cx: &mut App) {
+        let keystroke = gpui::Keystroke::parse("enter").unwrap();
+        window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
+        window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+    }
+
+    #[test]
+    fn enter_presses_only_the_part_with_the_focus_and_once() {
+        crate::test_app::run(&[|cx| {
+            let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| Parts)).unwrap();
+            // (Without the view, which each drawing updates.)
+            gpui::AnyWindowHandle::from(window)
+                .update(cx, |_, window, cx| {
+                    for heard in [&["card"][..], &["button"], &[]] {
+                        window.draw(cx).clear(cx);
+                        window.focus_next(cx);
+                        window.draw(cx).clear(cx);
+                        enter(window, cx);
+                        assert_eq!(HEARD.take(), heard);
+                    }
+                })
+                .unwrap();
+        }]);
+    }
 
     #[test]
     fn an_app_icon_is_named_by_its_id_never_a_path() {
