@@ -240,13 +240,13 @@ Solus**. Pass installer options after the final `sh`, for example
 `--compositor kwin --no-greeter`. If PATH changes, open a new terminal;
 Studio is always in your application menu.
 
-The installer also sets up [skwir](https://github.com/skwir-org/skwir) as
+The installer also sets up <img src="assets/apps/skwir.svg" width="20" height="20" alt=""> [skwir](https://github.com/skwir-org/skwir) as
 your Files app, verified against its signed release checksums, with its
 file chooser and `skwir` on your PATH, and Studio → About keeps it up to
 date with Mandara, downloading only what changed. Skip it with `--no-skwir`, or switch it
 off later. [Files app](docs/install.md#files-app-skwir).
 
-[Playhead](https://github.com/edinabazi/playhead), a player for the music on your
+<img src="assets/apps/playhead.png" width="20" height="20" alt=""> [Playhead](https://github.com/edinabazi/playhead), a player for the music on your
 computer, comes along the same way as your Music app, from its first release
 with published checksums. Skip it with
 `--no-playhead`, or switch it off later.

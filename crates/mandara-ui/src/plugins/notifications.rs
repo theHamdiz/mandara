@@ -293,7 +293,7 @@ impl gpui::Asset for Thumbnail {
 }
 
 /// A decoded notification image: a raster file as a [`Thumbnail`], or a
-/// vector icon rendered at the device-pixel edge it is drawn at
+/// vector (or carried) icon rendered at the device-pixel edge it is drawn at
 /// ([`crate::icon_raster::SizedIcon`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ThumbKey {
@@ -307,7 +307,9 @@ impl ThumbKey {
     /// renders it at twice its canvas (a 512 px app icon became a 4 MiB
     /// bitmap kept for a 38 px card icon).
     fn new(path: &Arc<Path>, size_px: f32, scale: f32) -> Self {
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")) {
+        // An icon Mandara carries is no file: only the sized decoder has it.
+        let carried = crate::launcher_art::partner_asset(path).is_some();
+        if carried || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")) {
             Self::Vector(path.clone(), crate::icon_raster::edge_for(size_px, scale))
         } else {
             Self::Raster(path.clone())
@@ -1413,6 +1415,8 @@ mod tests {
         assert_eq!(ThumbKey::new(&svg, GROUP_ICON_PX, 1.0), ThumbKey::Vector(svg.clone(), crate::icon_raster::edge_for(GROUP_ICON_PX, 1.0)));
         let png: Arc<Path> = Arc::from(Path::new("/tmp/shot.png"));
         assert_eq!(ThumbKey::new(&png, CARD_ICON_PX, 1.5), ThumbKey::Raster(png.clone()), "raster files stay bounded thumbnails");
+        let carried: Arc<Path> = Arc::from(Path::new(crate::launcher_art::PLAYHEAD.path));
+        assert_eq!(ThumbKey::new(&carried, CARD_ICON_PX, 1.5), ThumbKey::Vector(carried.clone(), 64), "a carried icon is no file to read");
     }
 
     #[test]

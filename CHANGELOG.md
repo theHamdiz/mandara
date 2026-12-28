@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Playhead and con show their own icons across Mandara.
+
+### Improved
+
+- **The Music app shows its own icon.** [Playhead](https://github.com/edinabazi/playhead)
+  now has its icon everywhere Mandara mentions it, also before you install it,
+  and in the dock, the launcher and the panels.
+- **So does the terminal con.** Install [con](https://github.com/nowledge-co/con-terminal)
+  and its own icon shows across Mandara, even when it came without one.
+
 ## 0.68.0 — 2026-12-28
 
 Type Korean, Chinese, Japanese and more with your input method, install through

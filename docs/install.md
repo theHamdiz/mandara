@@ -210,7 +210,7 @@ they stay in step with Mandara.
 
 ### Files app (skwir)
 
-[skwir](https://github.com/skwir-org/skwir) is Mandara's Files app. On a
+<img src="../assets/apps/skwir.svg" width="20" height="20" alt=""> [skwir](https://github.com/skwir-org/skwir) is Mandara's Files app. On a
 home-folder install for 64-bit Intel and AMD Linux with glibc (the one
 build skwir publishes for Linux), `mandara install` downloads skwir's latest
 release (never a pre-release), checks it against the release's
@@ -264,7 +264,7 @@ would leave Flatpak and Snap apps without an Open or Save dialog.
 
 ### Music app (Playhead)
 
-[Playhead](https://github.com/edinabazi/playhead) is Mandara's Music app: a
+<img src="../assets/apps/playhead.png" width="20" height="20" alt=""> [Playhead](https://github.com/edinabazi/playhead) is Mandara's Music app: a
 player for the music files on your computer. On a home-folder install for
 64-bit Intel, AMD or Arm Linux with glibc, `mandara install` downloads
 Playhead's latest release (never a pre-release), checks it against the
