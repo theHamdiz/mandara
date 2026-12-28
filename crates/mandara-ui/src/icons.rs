@@ -1,6 +1,5 @@
-//! Mandara icon set: hand-authored 24-unit icons embedded as SVG assets, in
-//! one rounded style: solid shapes where a glyph has a body, 2 px strokes
-//! with round caps and joins elsewhere. GPUI rasterizes them with resvg as
+//! Mandara icon set: hand-authored 24-unit stroke icons (2 px, round caps
+//! and joins) embedded as SVG assets. GPUI rasterizes them with resvg as
 //! anti-aliased masks tinted by the element's text color, so they stay crisp
 //! at any scale and follow the theme. Also provides a few procedural icons
 //! (ring meters, battery) that encode live values.
@@ -45,35 +44,35 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "ethernet" => r#"<rect x="9" y="2.5" width="6" height="6" rx="1.6"/><rect x="2.5" y="15.5" width="6" height="6" rx="1.6"/><rect x="15.5" y="15.5" width="6" height="6" rx="1.6"/><path d="M5.5 15.5v-3.5h13v3.5M12 8.5v3.5"/>"#.into(),
         "bluetooth" => r#"<path d="M7 7l10 10-5 5V2l5 5L7 17"/>"#.into(),
         "bluetooth-off" => r#"<path d="M7 7l10 10-5 5V2l5 5L7 17" stroke-opacity="0.35"/><path d="M3 3l18 18"/>"#.into(),
-        "volume-high" => r#"<path d="M11 5.5L7 9H4v6h3l4 3.5z" fill="black"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8"/><path d="M18.6 5.6a9 9 0 0 1 0 12.8"/>"#.into(),
-        "volume-low" => r#"<path d="M11 5.5L7 9H4v6h3l4 3.5z" fill="black"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8"/>"#.into(),
-        "volume-mute" => r#"<path d="M11 5.5L7 9H4v6h3l4 3.5z" fill="black"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>"#.into(),
+        "volume-high" => r#"<path d="M11 5L6.5 9H3.5v6h3l4.5 4z"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8"/><path d="M18.6 5.6a9 9 0 0 1 0 12.8"/>"#.into(),
+        "volume-low" => r#"<path d="M11 5L6.5 9H3.5v6h3l4.5 4z"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8"/>"#.into(),
+        "volume-mute" => r#"<path d="M11 5L6.5 9H3.5v6h3l4.5 4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>"#.into(),
         // Global mute: the speaker struck through.
-        "volume-off" => r#"<path d="M11 5.5L7 9H4v6h3l4 3.5z" fill="black"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8"/><path d="M3 3l18 18"/>"#.into(),
-        "mic" => r#"<rect x="9" y="3" width="6" height="11" rx="3" fill="black"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>"#.into(),
-        "mic-off" => r#"<rect x="9" y="3" width="6" height="11" rx="3" fill="black" stroke-opacity="0.35" fill-opacity="0.35"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" stroke-opacity="0.35"/><path d="M3 3l18 18"/>"#.into(),
+        "volume-off" => r#"<path d="M11 5L6.5 9H3.5v6h3l4.5 4z"/><path d="M15.5 8.6a4.8 4.8 0 0 1 0 6.8"/><path d="M3 3l18 18"/>"#.into(),
+        "mic" => r#"<rect x="9" y="2.5" width="6" height="11.5" rx="3"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4.5"/>"#.into(),
+        "mic-off" => r#"<rect x="9" y="2.5" width="6" height="11.5" rx="3" stroke-opacity="0.35"/><path d="M5.5 10.5a6.5 6.5 0 0 0 13 0M12 17v4.5" stroke-opacity="0.35"/><path d="M3 3l18 18"/>"#.into(),
         "power" => r#"<path d="M12 2.5v9"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>"#.into(),
         "restart" => r#"<path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5"/><path d="M3.5 3.5v5h5"/>"#.into(),
         "logout" => r#"<path d="M9.5 20.5h-4a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h4"/><path d="M16 16.5l4.5-4.5L16 7.5"/><path d="M20.5 12H9.5"/>"#.into(),
-        "lock" => r#"<rect x="5" y="11" width="14" height="10" rx="3" fill="black"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>"#.into(),
-        "moon" => r#"<path d="M19.8 14.6A8.3 8.3 0 0 1 9.4 4.2a8.3 8.3 0 1 0 10.4 10.4z" fill="black"/>"#.into(),
-        "sun" => r#"<circle cx="12" cy="12" r="4" fill="black"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>"#.into(),
+        "lock" => r#"<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.8"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>"#.into(),
+        "moon" => r#"<path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7z"/>"#.into(),
+        "sun" => r#"<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>"#.into(),
         "hibernate" => r#"<path d="M12 3v11"/><path d="M7.5 9.5L12 14l4.5-4.5"/><path d="M4.5 20.5h15"/>"#.into(),
         "play" => r#"<path d="M7.5 4.6v14.8a1 1 0 0 0 1.5.86l11.6-7.4a1 1 0 0 0 0-1.72L9 3.74a1 1 0 0 0-1.5.86z" fill="black"/>"#.into(),
         "pause" => r#"<rect x="6" y="4.5" width="4" height="15" rx="1.4" fill="black" stroke="none"/><rect x="14" y="4.5" width="4" height="15" rx="1.4" fill="black" stroke="none"/>"#.into(),
         "next" => r#"<path d="M4.5 6v12a1 1 0 0 0 1.55.83l8.6-6a1 1 0 0 0 0-1.66l-8.6-6A1 1 0 0 0 4.5 6z" fill="black"/><path d="M19 5v14"/>"#.into(),
         "previous" => r#"<path d="M19.5 6v12a1 1 0 0 1-1.55.83l-8.6-6a1 1 0 0 1 0-1.66l8.6-6A1 1 0 0 1 19.5 6z" fill="black"/><path d="M5 5v14"/>"#.into(),
-        "music" => r#"<circle cx="6.5" cy="18" r="2.5" fill="black"/><circle cx="17.5" cy="16" r="2.5" fill="black"/><path d="M9 18V5.5l11-2V16"/>"#.into(),
+        "music" => r#"<path d="M9 18V5.5l11-2v12.5"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>"#.into(),
         // A radio set: antenna, body, speaker and dial.
         "radio" => r#"<path d="M6 8.5L17.5 3"/><rect x="3" y="8.5" width="18" height="12" rx="3"/><circle cx="15.5" cy="14.5" r="2.8"/><path d="M6.5 12.5h3.5M6.5 16.5h3.5"/>"#.into(),
         "cpu" => r#"<rect x="5" y="5" width="14" height="14" rx="3"/><rect x="9.25" y="9.25" width="5.5" height="5.5" rx="1.2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>"#.into(),
         "memory" => r#"<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><path d="M7 10.5v3M11 10.5v3M15 10.5v3M7 17.5v2M12 17.5v2M17 17.5v2"/>"#.into(),
         "disk" => r#"<ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 1.66 3.6 3 8 3s8-1.34 8-3v-13"/><path d="M4 12c0 1.66 3.6 3 8 3s8-1.34 8-3"/>"#.into(),
         "crescent" => r#"<path d="M14.5 3a9 9 0 1 0 6.6 15.1A7.4 7.4 0 1 1 14.5 3z"/>"#.into(),
-        "calendar" => r#"<path d="M6.5 5h11a3 3 0 0 1 3 3v2h-17V8a3 3 0 0 1 3-3z" fill="black"/><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M8 3v3M16 3v3"/><circle cx="8.5" cy="15" r="0.5" fill="black"/><circle cx="15.5" cy="15" r="0.5" fill="black"/>"#.into(),
+        "calendar" => r#"<rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>"#.into(),
         "grid" => r#"<rect x="3.5" y="3.5" width="7" height="7" rx="2.2" fill="black" stroke="none"/><rect x="13.5" y="3.5" width="7" height="7" rx="2.2" fill="black" stroke="none" fill-opacity="0.45"/><rect x="3.5" y="13.5" width="7" height="7" rx="2.2" fill="black" stroke="none" fill-opacity="0.45"/><rect x="13.5" y="13.5" width="7" height="7" rx="2.2" fill="black" stroke="none" fill-opacity="0.45"/>"#.into(),
         "search" => r#"<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>"#.into(),
-        "bell" => r#"<path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 5 2 7.5 2 7.5h-15s2-2.5 2-7.5z" fill="black"/><path d="M10.5 20.5h3"/>"#.into(),
+        "bell" => r#"<path d="M6 8.5a6 6 0 1 1 12 0c0 6.5 2.5 8.5 2.5 8.5h-17S6 15 6 8.5"/><path d="M10.2 20.5a2 2 0 0 0 3.6 0"/>"#.into(),
         "coffee" => r#"<path d="M17 8.5h1.2a3.6 3.6 0 0 1 0 7.2H17"/><path d="M3.5 8.5H17v8a4 4 0 0 1-4 4H7.5a4 4 0 0 1-4-4z"/><path d="M7 2.5v2.5M10.5 2.5v2.5M14 2.5v2.5"/>"#.into(),
         "window" => r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18"/><circle cx="6.5" cy="6.5" r=".6" fill="black"/>"#.into(),
         "sidebar" => r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9.5 4v16"/>"#.into(),
@@ -94,14 +93,14 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "list" => r#"<path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12"/><circle cx="4.5" cy="6.5" r="1" fill="black" stroke="none"/><circle cx="4.5" cy="12" r="1" fill="black" stroke="none"/><circle cx="4.5" cy="17.5" r="1" fill="black" stroke="none"/>"#.into(),
         "layers" => r#"<path d="M12 3.5l8.5 4.5-8.5 4.5-8.5-4.5z"/><path d="M3.5 12.5l8.5 4.5 8.5-4.5"/><path d="M3.5 16.5l8.5 4.5 8.5-4.5"/>"#.into(),
         "image" => r#"<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 15.5l-4.5-4.5-9 8.5"/>"#.into(),
-        "cloud" => r#"<path d="M7 18.5h10a4 4 0 0 0 .6-7.950A5.5 5.5 0 0 0 7 10.1a4.2 4.2 0 0 0 0 8.4z" fill="black"/>"#.into(),
+        "cloud" => r#"<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 10.1a4.2 4.2 0 0 0 0 8.4z"/>"#.into(),
         "cloud-sun" => r#"<path d="M8 2.8v1.4M2.8 8h1.4M4.3 4.3l1 1M11.7 4.3l-1 1"/><path d="M5.4 10.6A3.4 3.4 0 0 1 11.2 6.8"/><path d="M9 20h8.5a3.5 3.5 0 0 0 .5-6.96A4.8 4.8 0 0 0 9 12.6a3.7 3.7 0 0 0 0 7.4z"/>"#.into(),
         "cloud-moon" => r#"<path d="M11.4 3.2a3.6 3.6 0 0 0 3.9 5.2A4.3 4.3 0 1 1 11.4 3.2z"/><path d="M8.5 20.5H17a3.5 3.5 0 0 0 .5-6.96A4.8 4.8 0 0 0 8.5 13.1a3.7 3.7 0 0 0 0 7.4z"/>"#.into(),
         "rain" => r#"<path d="M7 15h10a3.8 3.8 0 0 0 .5-7.56A5.2 5.2 0 0 0 7 7a4 4 0 0 0 0 8z"/><path d="M8.5 18l-1 2.8M12.5 18l-1 2.8M16.5 18l-1 2.8"/>"#.into(),
         "snow" => r#"<path d="M7 15h10a3.8 3.8 0 0 0 .5-7.56A5.2 5.2 0 0 0 7 7a4 4 0 0 0 0 8z"/><circle cx="8.5" cy="19" r="1" fill="black" stroke="none"/><circle cx="12" cy="20.8" r="1" fill="black" stroke="none"/><circle cx="15.5" cy="19" r="1" fill="black" stroke="none"/>"#.into(),
         "fog" => r#"<path d="M4.5 8h11M7.5 12h12M4.5 16h11M9 20h7"/>"#.into(),
         "bolt" => r#"<path d="M7 14h10a3.8 3.8 0 0 0 .5-7.56A5.2 5.2 0 0 0 7 6a4 4 0 0 0 0 8z"/><path d="M12.8 15l-2.3 3.6h3.2l-2.3 3.6"/>"#.into(),
-        "droplet" => r#"<path d="M12 3.5c3.2 4 5.5 7.2 5.5 10.2a5.5 5.5 0 0 1-11 0c0-3 2.3-6.2 5.5-10.2z" fill="black"/>"#.into(),
+        "droplet" => r#"<path d="M12 3.5c3.2 4 5.5 7.2 5.5 10.2a5.5 5.5 0 0 1-11 0c0-3 2.3-6.2 5.5-10.2z"/>"#.into(),
         "wind" => r#"<path d="M3.5 9h11a2.8 2.8 0 1 0-2.8-2.8M3.5 13.5h15a2.8 2.8 0 1 1-2.8 2.8M3.5 18h7"/>"#.into(),
         "sunset" => r#"<path d="M3.5 18h17M7 18a5 5 0 0 1 10 0M12 4v5M9.5 6.5L12 9l2.5-2.5M5 11.5l1.2 1.2M19 11.5l-1.2 1.2"/>"#.into(),
         "thermometer" => r#"<path d="M10 14.2V5.5a2 2 0 0 1 4 0v8.7a4 4 0 1 1-4 0z"/><path d="M12 9.5v6.5"/>"#.into(),
@@ -118,7 +117,7 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "chevron-up" => r#"<path d="M6 15l6-6 6 6"/>"#.into(),
         "refresh" => r#"<path d="M20.5 12a8.5 8.5 0 0 1-14.9 5.6M3.5 12A8.5 8.5 0 0 1 18.4 6.4"/><path d="M18.5 2.5v4h-4M5.5 21.5v-4h4"/>"#.into(),
         "translate" => r#"<path d="m5 8 6 6m-7 0 6-6 2-3M2 5h12M7 2h1m14 20-5-11-5 11m2-4h6"/>"#.into(),
-        "lock-open" => r#"<rect x="5" y="11" width="14" height="10" rx="3" fill="black"/><path d="M8 11V7.5a4 4 0 0 1 7.7-1.5"/>"#.into(),
+        "lock-open" => r#"<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.8"/><path d="M8 10.5V7a4 4 0 0 1 7.7-1.5"/>"#.into(),
         "camera" => r#"<path d="M3.5 8.5a2 2 0 0 1 2-2h2.2l1.6-2.5h5.4l1.6 2.5h2.2a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>"#.into(),
         "globe" => r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>"#.into(),
         // Three upright faders at different levels (the equalizer).
@@ -129,13 +128,13 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "clipboard" => r#"<rect x="5" y="4.5" width="14" height="17" rx="2.5"/><rect x="8.5" y="2.5" width="7" height="4" rx="1.5"/><path d="M9 11.5h6M9 15.5h4"/>"#.into(),
         "crop" => r#"<path d="M6.5 2.5v14a1 1 0 0 0 1 1h14"/><path d="M2.5 6.5h14a1 1 0 0 1 1 1v14"/>"#.into(),
         "monitor" => r#"<rect x="2.5" y="3.5" width="19" height="13" rx="2.5"/><path d="M8.5 20.5h7M12 16.5v4"/>"#.into(),
-        "trash" => r#"<path d="M4 6.500h16M9.500 6V4h5v2"/><path d="M6.500 9h11l-.8 10.500a1.500 1.500 0 0 1-1.500 1.500h-6.400a1.500 1.500 0 0 1-1.500-1.500z" fill="black"/>"#.into(),
+        "trash" => r#"<path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6 7l1 13a1.5 1.5 0 0 0 1.5 1.4h7A1.5 1.5 0 0 0 17 20l1-13"/>"#.into(),
         "timer" => r#"<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>"#.into(),
-        "pin" => r#"<path d="M9 3.500h6l-1 6 3.500 3.500H6.500L10 9.500z" fill="black"/><path d="M12 13v7.500"/>"#.into(),
+        "pin" => r#"<path d="M9 3.5h6l-1 6 3.5 3.5H6.5L10 9.5z"/><path d="M12 13v7.5"/>"#.into(),
         "pin-off" => r#"<path d="M9 3.5h6l-1 6 3.5 3.5H6.5L10 9.5z" stroke-opacity="0.4"/><path d="M12 13v7.5" stroke-opacity="0.4"/><path d="M3 3l18 18"/>"#.into(),
         "close" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#.into(),
-        "user" => r#"<circle cx="12" cy="7.5" r="3.8" fill="black"/><path d="M5 20c0-3.6 3.100-5.800 7-5.800s7 2.200 7 5.800z" fill="black"/>"#.into(),
-        "user-plus" => r#"<circle cx="10" cy="7.5" r="3.8" fill="black"/><path d="M3.500 20c0-3.6 2.900-5.800 6.500-5.800s6.500 2.200 6.500 5.800z" fill="black"/><path d="M19 7.5v6M16 10.5h6"/>"#.into(),
+        "user" => r#"<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>"#.into(),
+        "user-plus" => r#"<circle cx="10" cy="8" r="4"/><path d="M3 20.5a7 7 0 0 1 14 0"/><path d="M19 7.5v6M16 10.5h6"/>"#.into(),
         "key" => r#"<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>"#.into(),
         // System plugins (drives, containers, services, power, updates).
         "eject" => r#"<path d="M12 5l7 8H5z"/><path d="M5 18.5h14"/>"#.into(),
@@ -153,16 +152,16 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "github" => r#"<path d="M8 20.5v-3c-3 .8-3-1.5-4.3-2M16 21v-4.2c0-1-.3-1.6-.7-2 2.7-.3 5.5-1.3 5.5-6a4.8 4.8 0 0 0-1.3-3.3c.1-.5.6-2-.2-3.5 0 0-1.1-.3-3.6 1.3a12.3 12.3 0 0 0-6.5 0C6.7 1.7 5.6 2 5.6 2c-.8 1.5-.3 3-.2 3.5a4.8 4.8 0 0 0-1.3 3.3c0 4.7 2.8 5.7 5.5 6-.4.4-.7 1.2-.7 2V21"/>"#.into(),
         "rss" => r#"<path d="M5 4a15 15 0 0 1 15 15M5 10a9 9 0 0 1 9 9"/><circle cx="6" cy="18" r="2" fill="black" stroke="none"/>"#.into(),
         // A speech bubble: comments and replies.
-        "message" => r#"<path d="M5.500 4.500h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.500 3.500v-3.500h-1a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z" fill="black"/>"#.into(),
+        "message" => r#"<path d="M5.5 4.5h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H11l-4.5 3.5v-3.5h-1a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/>"#.into(),
         // Two bubbles in conversation: discussion communities.
         "messages" => r#"<path d="M4.5 3.5h9a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H9l-3.5 3v-3h-1a2 2 0 0 1-2-2V5.5a2 2 0 0 1 2-2z"/><path d="M18 8.5h1.5a2 2 0 0 1 2 2V16a2 2 0 0 1-2 2h-1v3L15 18h-3.5a2 2 0 0 1-1.6-.8"/>"#.into(),
         "discord" => r#"<path d="M8 5.4a15 15 0 0 0-3.4 1.2C2.8 9.4 2.2 12.2 2.5 15.1a14 14 0 0 0 4.2 2.4l1.2-1.8M16 5.4a15 15 0 0 1 3.4 1.2c1.8 2.8 2.4 5.6 2.1 8.5a14 14 0 0 1-4.2 2.4l-1.2-1.8M6.8 14.7c3.5 1.8 6.9 1.8 10.4 0M8 5.4l.6-1.6M16 5.4l-.6-1.6M8 5.4a21 21 0 0 1 8 0"/><ellipse cx="8.6" cy="11.5" rx="1" ry="1.4" fill="black" stroke="none"/><ellipse cx="15.4" cy="11.5" rx="1" ry="1.4" fill="black" stroke="none"/>"#.into(),
-        "folder" => r#"<path d="M3.500 7a2 2 0 0 1 2-2h4l2 2.500h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" fill="black"/>"#.into(),
-        "stop" => r#"<rect x="6" y="6" width="12" height="12" rx="3" fill="black"/>"#.into(),
+        "folder" => r#"<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>"#.into(),
+        "stop" => r#"<rect x="6" y="6" width="12" height="12" rx="2.5"/>"#.into(),
         "patreon" => r#"<circle cx="14.7" cy="9.4" r="5.8"/><path d="M4.5 3.6v16.8"/>"#.into(),
-        "heart" => r#"<path d="M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.400 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z" fill="black"/>"#.into(),
+        "heart" => r#"<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>"#.into(),
         "alert" => r#"<path d="M10.3 4.5a2 2 0 0 1 3.4 0l7.6 13a2 2 0 0 1-1.7 3H4.4a2 2 0 0 1-1.7-3z"/><path d="M12 10v4"/><path d="M12 17.2h.01"/>"#.into(),
-        "zap" => r#"<path d="M13.5 3L5.500 13.500H12l-1 7.500 8-10.500h-6.500z" fill="black"/>"#.into(),
+        "zap" => r#"<path d="M13.5 2.5L5 13.5h6.5l-1 8 8.5-11h-6.5z"/>"#.into(),
         "eyedropper" => r#"<path d="M14.6 5.4l1.9-1.9a2.4 2.4 0 0 1 3.4 3.4l-1.9 1.9"/><path d="M12.4 6.6l5 5"/><path d="M15.9 10.1l-8.2 8.2a2 2 0 0 1-1 .5l-2.2.4.4-2.2a2 2 0 0 1 .5-1l8.2-8.2"/>"#.into(),
         "waves" => r#"<path d="M2.5 7.5c1.6 0 1.6-1.5 3.2-1.5s1.6 1.5 3.2 1.5 1.6-1.5 3.1-1.5 1.6 1.5 3.2 1.5 1.6-1.5 3.2-1.5 1.6 1.5 3.1 1.5"/><path d="M2.5 12.5c1.6 0 1.6-1.5 3.2-1.5s1.6 1.5 3.2 1.5 1.6-1.5 3.1-1.5 1.6 1.5 3.2 1.5 1.6-1.5 3.2-1.5 1.6 1.5 3.1 1.5"/><path d="M2.5 17.5c1.6 0 1.6-1.5 3.2-1.5s1.6 1.5 3.2 1.5 1.6-1.5 3.1-1.5 1.6 1.5 3.2 1.5 1.6-1.5 3.2-1.5 1.6 1.5 3.1 1.5"/>"#.into(),
         "arrow-down" => r#"<path d="M12 4.5v15M6.5 14l5.5 5.5 5.5-5.5"/>"#.into(),
@@ -170,8 +169,8 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "shield" => r#"<path d="M12 2.8l7.5 3v5.6c0 4.6-3.2 8.4-7.5 9.8-4.3-1.4-7.5-5.2-7.5-9.8V5.8z"/><path d="M9 12l2.2 2.2L15.5 10"/>"#.into(),
         "copy" => r#"<rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5V6a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5"/>"#.into(),
         "clock" => r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>"#.into(),
-        "flame" => r#"<path d="M12 21c-3.6 0-6.5-2.6-6.5-6.2 0-3.4 2.5-5.3 3.6-8.3.3 1.9 1.2 3 2.4 3.6.1-2.8 1.3-5.3 3.4-7.1-.2 2.9 1 4.9 2.3 6.6 1 1.4 1.3 2.8 1.3 4.6 0 3.4-2.9 6.8-6.5 6.8z" fill="black"/>"#.into(),
-        "eye" => r#"<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3" fill="black"/>"#.into(),
+        "flame" => r#"<path d="M12 21c-3.6 0-6.5-2.6-6.5-6.2 0-3.4 2.5-5.3 3.6-8.3.3 1.9 1.2 3 2.4 3.6.1-2.8 1.3-5.3 3.4-7.1-.2 2.9 1 4.9 2.3 6.6 1 1.4 1.3 2.8 1.3 4.6 0 3.4-2.9 6.4-6.5 6.4z"/>"#.into(),
+        "eye" => r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>"#.into(),
         "eye-off" => r#"<path d="M9.9 5.8A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C4 8.3 2.5 12 2.5 12S6 18.5 12 18.5a9 9 0 0 0 5.4-1.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="M3.5 3.5l17 17"/>"#.into(),
         "pencil" => r#"<path d="M15.5 4.5l4 4L8.5 19.5l-5 1 1-5z"/><path d="M13.5 6.5l4 4"/>"#.into(),
         // The games: one Sudoku box with a filled cell; four tiles, one merged.
@@ -190,7 +189,7 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         // A paint brush: making art (the wallpaper generator).
         "brush" => r#"<path d="M20 4l-8.2 8.2"/><path d="M15.6 7.1l1.3 1.3"/><path d="M11.8 12.2c-2.1-1.3-4.9-.1-5.3 2.6-.3 1.9-1.2 3-2.7 3.6 2.8 1.6 6.5 1.1 8.1-1.2 1-1.4 1-3.4-.1-5z"/>"#.into(),
         // A house: the main menu's home page.
-        "home" => r#"<path d="M4 10.500L12 4l8 6.500V19a1.500 1.500 0 0 1-1.500 1.500H15v-5.500H9v5.500H5.500A1.500 1.500 0 0 1 4 19z" fill="black"/>"#.into(),
+        "home" => r#"<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>"#.into(),
         "phone" => r#"<rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M10 5.5h4"/><circle cx="12" cy="18.2" r=".8" fill="black" stroke="none"/>"#.into(),
         // An artist's palette: colours and themes.
         "palette" => r#"<path d="M12 21a9 9 0 1 1 9-9c0 2.5-2 3.5-4 3.5h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.6 1.6 0 0 1-1.1 2.6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/><circle cx="17" cy="11" r="1"/>"#.into(),
@@ -216,7 +215,7 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         // Hadith library.
         "hadith" => r#"<path d="M6.5 3.5h12v14h-12A2 2 0 0 0 4.5 19.5V5.5a2 2 0 0 1 2-2z"/><path d="M4.5 19.5a2 2 0 0 0 2 2h12v-4"/><path d="M12.5 7.2l2.6 3.3-2.6 3.3-2.6-3.3z"/>"#.into(),
         // A ribbon marker: bookmarks.
-        "bookmark" => r#"<path d="M7 3.5h10a1.5 1.5 0 0 1 1.500 1.500v15L12 16l-6.500 4V5A1.500 1.500 0 0 1 7 3.500z" fill="black"/>"#.into(),
+        "bookmark" => r#"<path d="M7 3.5h10a1.5 1.5 0 0 1 1.5 1.5v15.5L12 16.2l-6.5 4.3V5A1.5 1.5 0 0 1 7 3.5z"/>"#.into(),
         // An "i" in a circle: more about something.
         "info" => r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6h.01"/>"#.into(),
         // A digital clock face: "10:0" in segment bars on a rounded screen.
