@@ -72,6 +72,9 @@ const STUDIO_SIZE: (u32, u32) = (1203, 803);
 const STUDIO_RADIUS: u32 = 12;
 /// The headless output's name.
 pub const OUTPUT: &str = "HEADLESS-1";
+/// Set: the shell runs under `link-order record`, which lists the functions
+/// it calls in `<sandbox>/link-order.bin` (docs/releasing.md).
+const RECORD_ORDER: &str = "MANDARA_RECORD_ORDER";
 /// Processes stopped by `down`, in order.
 const STOP_ORDER: [&str; 8] = ["run", "shell", "player", "wireplumber", "pipewire-pulse", "pipewire", "mango", "dbus"];
 /// Audio processes stopped by `audio stop`, in order.
@@ -490,7 +493,12 @@ fn start_shell(sb: &Sandbox, state: &State) -> Result<()> {
     }
     demo::login_folder(sb)?;
     let mut cmd = sb.command("bwrap");
-    cmd.args(bwrap_args(sb, &state.bin)).arg(&state.bin).arg("run").env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
+    cmd.args(bwrap_args(sb, &state.bin));
+    if std::env::var_os(RECORD_ORDER).is_some() {
+        let me = std::env::current_exe().map_err(|e| format!("this program's own path: {e}"))?;
+        cmd.arg(me).args(["link-order", "record", "--out"]).arg(sb.root.join("link-order.bin"));
+    }
+    cmd.arg(&state.bin).arg("run").env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
     let pid = sb.start("shell", &mut cmd)?;
     println!("shell {pid}");
     Ok(())

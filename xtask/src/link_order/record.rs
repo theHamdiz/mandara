@@ -1,0 +1,239 @@
+//! Which functions a running program calls: each gets a breakpoint, which
+//! goes away the first time it is hit. (A profile can't say it as well: the
+//! compiler inlines small functions before it counts them.)
+
+use std::collections::HashSet;
+use std::ffi::CString;
+use std::fs::File;
+use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::FileExt as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use object::{Object as _, ObjectSymbol as _, SymbolKind};
+
+use crate::Result;
+
+/// The start ends here: the shell shows everything it starts with.
+const STARTED: Duration = Duration::from_secs(30);
+/// Until here the shell is left alone; then it is used.
+const RESTED: Duration = Duration::from_secs(100);
+/// How often the list is written while new functions come in.
+const WRITE_EVERY: Duration = Duration::from_secs(1);
+/// Pause when no thread has anything to say.
+const POLL: Duration = Duration::from_micros(200);
+/// The breakpoint instruction.
+const BREAK: [u8; 1] = [0xcc];
+
+/// What a function is needed for, most often first.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Rest,
+    Use,
+    Start,
+}
+
+struct Function {
+    /// From the start of the program's file mapping.
+    offset: u64,
+    id: u32,
+    /// What the breakpoint replaced.
+    code: [u8; 1],
+    armed: bool,
+}
+
+/// The functions `program` has, by address.
+fn functions(program: &Path) -> Result<Vec<Function>> {
+    let bytes = std::fs::read(program).map_err(|e| format!("{}: {e}", program.display()))?;
+    let file = object::File::parse(&*bytes).map_err(|e| format!("{}: {e}", program.display()))?;
+    let mut all: Vec<Function> = file
+        .symbols()
+        .filter(|s| s.kind() == SymbolKind::Text && s.is_definition() && s.size() > 0)
+        .filter_map(|s| Some(Function { offset: s.address(), id: super::id(s.name().ok()?), code: [0], armed: false }))
+        .collect();
+    all.sort_by_key(|f| f.offset);
+    all.dedup_by_key(|f| f.offset);
+    if all.is_empty() {
+        return Err(format!("{}: no function names; build it with CARGO_PROFILE_RELEASE_STRIP=none", program.display()));
+    }
+    Ok(all)
+}
+
+/// The names in `program`, as ids.
+pub fn known(program: &Path) -> Result<HashSet<u32>> {
+    Ok(functions(program)?.into_iter().map(|f| f.id).collect())
+}
+
+/// The program being watched.
+struct Watched {
+    pid: libc::pid_t,
+    memory: File,
+    base: u64,
+    functions: Vec<Function>,
+}
+
+impl Watched {
+    /// Starts `args` (the program first), stopped before its first
+    /// instruction.
+    fn start(args: &[String]) -> Result<Self> {
+        let functions = functions(Path::new(&args[0]))?;
+        let program = std::fs::canonicalize(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
+        let argv: Vec<CString> = args.iter().map(|a| CString::new(a.as_bytes())).collect::<std::result::Result<_, _>>().map_err(|e| e.to_string())?;
+        let mut pointers: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
+        pointers.push(std::ptr::null());
+        // SAFETY: the child only calls functions that are safe after a fork,
+        // on memory made before it.
+        let pid = unsafe { libc::fork() };
+        if pid == 0 {
+            // SAFETY: as above; `pointers` ends with a null pointer.
+            unsafe {
+                // Its own group, to wait for its threads and nothing else.
+                libc::setpgid(0, 0);
+                libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0);
+                libc::execv(pointers[0], pointers.as_ptr());
+                libc::_exit(crate::EXIT_FAILURE);
+            }
+        }
+        if pid < 0 {
+            return Err(format!("fork: {}", std::io::Error::last_os_error()));
+        }
+        wait(pid, 0).ok_or("the program did not start")?;
+        let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).map_err(|e| format!("its memory map: {e}"))?;
+        let base = maps.lines().find(|l| l.as_bytes().ends_with(program.as_os_str().as_bytes())).and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok()).ok_or("the program is not in its own memory map")?;
+        let memory = File::options().read(true).write(true).open(format!("/proc/{pid}/mem")).map_err(|e| format!("its memory: {e}"))?;
+        let mut watched = Self { pid, memory, base, functions };
+        for f in &mut watched.functions {
+            watched.memory.read_exact_at(&mut f.code, base + f.offset).map_err(|e| format!("its code: {e}"))?;
+        }
+        watched.arm()?;
+        let options = libc::PTRACE_O_TRACECLONE | libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_EXITKILL;
+        // SAFETY: `pid` is this process's own stopped child.
+        unsafe {
+            libc::ptrace(libc::PTRACE_SETOPTIONS, pid, 0, libc::c_long::from(options));
+            libc::ptrace(libc::PTRACE_CONT, pid, 0, 0);
+        }
+        Ok(watched)
+    }
+
+    /// Puts the breakpoints (back) in.
+    fn arm(&mut self) -> Result<()> {
+        for f in self.functions.iter_mut().filter(|f| !f.armed) {
+            self.memory.write_all_at(&BREAK, self.base + f.offset).map_err(|e| format!("a breakpoint: {e}"))?;
+            f.armed = true;
+        }
+        Ok(())
+    }
+
+    /// Thread `tid` stopped at a trap. When it is a breakpoint: takes it
+    /// out, sends the thread back to run the real instruction, and returns
+    /// the function, unless another thread was first.
+    fn hit(&mut self, tid: libc::pid_t) -> Result<Option<Option<usize>>> {
+        // SAFETY: `tid` is a stopped thread of the traced program, and the
+        // registers have room for all of them.
+        let mut registers = unsafe {
+            let mut r: libc::user_regs_struct = std::mem::zeroed();
+            libc::ptrace(libc::PTRACE_GETREGS, tid, 0, &raw mut r);
+            r
+        };
+        let at = registers.rip.wrapping_sub(BREAK.len() as u64);
+        let Ok(i) = self.functions.binary_search_by_key(&at.wrapping_sub(self.base), |f| f.offset) else { return Ok(None) };
+        registers.rip = at;
+        // SAFETY: as above.
+        unsafe { libc::ptrace(libc::PTRACE_SETREGS, tid, 0, &raw const registers) };
+        let f = &mut self.functions[i];
+        if !std::mem::take(&mut f.armed) {
+            return Ok(Some(None));
+        }
+        self.memory.write_all_at(&f.code, at).map_err(|e| format!("a breakpoint: {e}"))?;
+        Ok(Some(Some(i)))
+    }
+}
+
+/// The next thread that changed, and how: `pid`'s, or with `-pid` any of
+/// that process's.
+fn wait(pid: libc::pid_t, flags: libc::c_int) -> Option<(libc::pid_t, libc::c_int)> {
+    let mut status = 0;
+    // SAFETY: `status` is a valid place for the answer.
+    let tid = unsafe { libc::waitpid(pid, &raw mut status, libc::__WALL | flags) };
+    (tid > 0).then_some((tid, status))
+}
+
+/// `record --out FILE PROGRAM ARGS…`: runs the program and lists what it
+/// called: at rest, then in use, then only to start.
+pub fn record(out: &Path, args: &[String]) -> Result<()> {
+    let mut program = Watched::start(args)?;
+    let begun = Instant::now();
+    let mut part = Part::Start;
+    let mut called: Vec<(Part, u64, u32)> = Vec::new();
+    let (mut written, mut last) = (0, begun);
+    loop {
+        let now = match begun.elapsed() {
+            t if t < STARTED => Part::Start,
+            t if t < RESTED => Part::Rest,
+            _ => Part::Use,
+        };
+        if now != part {
+            part = now;
+            program.arm()?;
+            println!("{}", if part == Part::Rest { "started; leave it alone" } else { "now use it" });
+        }
+        if called.len() > written && last.elapsed() >= WRITE_EVERY {
+            write(out, &called)?;
+            (written, last) = (called.len(), Instant::now());
+        }
+        let Some((tid, status)) = wait(-program.pid, libc::WNOHANG) else {
+            std::thread::sleep(POLL);
+            continue;
+        };
+        if libc::WIFEXITED(status) || libc::WIFSIGNALED(status) {
+            if tid == program.pid {
+                break;
+            }
+            continue;
+        }
+        let signal = libc::WSTOPSIG(status);
+        // The upper half says which event of ours stopped it (a new thread).
+        let ours = status >> 16 != 0 || signal == libc::SIGSTOP;
+        let hit = if signal == libc::SIGTRAP && !ours { program.hit(tid)? } else { None };
+        if let Some(Some(i)) = hit {
+            let f = &program.functions[i];
+            called.push((part, f.offset, f.id));
+        }
+        let pass_on = if ours || hit.is_some() { 0 } else { signal };
+        // SAFETY: `tid` is a stopped thread of the traced program.
+        unsafe { libc::ptrace(libc::PTRACE_CONT, tid, 0, libc::c_long::from(pass_on)) };
+    }
+    write(out, &called)
+}
+
+/// Writes the list. Within a part functions stay in the program's order:
+/// neighbours there are likely to run together.
+fn write(out: &Path, called: &[(Part, u64, u32)]) -> Result<()> {
+    let mut list = Vec::new();
+    for part in [Part::Rest, Part::Use, Part::Start] {
+        let mut some: Vec<(u64, u32)> = called.iter().filter(|(p, ..)| *p == part).map(|(_, offset, id)| (*offset, *id)).collect();
+        some.sort_unstable();
+        list.extend(some.into_iter().map(|(_, id)| id));
+    }
+    let partial: PathBuf = out.with_extension("partial");
+    std::fs::write(&partial, super::order_bytes(list)).and_then(|()| std::fs::rename(&partial, out)).map_err(|e| format!("{}: {e}", out.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_says_what_it_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("list");
+        let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        // This very test program, listing its tests.
+        record(&out, &[me.clone(), "--list".into()]).unwrap();
+        let list = super::super::read_order(&std::fs::read(&out).unwrap());
+        let known = known(Path::new(&me)).unwrap();
+        assert!(!list.is_empty() && list.len() < known.len(), "{} of {}", list.len(), known.len());
+        assert!(list.contains_key(&super::super::id("main")));
+        assert!(list.keys().all(|id| known.contains(id)));
+    }
+}
