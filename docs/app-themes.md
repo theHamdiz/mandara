@@ -254,6 +254,7 @@ Importing adds entries without enabling new ones. Reusing an existing template
 ID or custom-colour name is rejected so an import cannot replace your settings.
 In Studio, edit your document and save with Ctrl+Enter:
 
+<!-- {% raw %} -->
 ```toml
 [templates.example]
 enabled = true
@@ -265,6 +266,7 @@ content = '''
 }
 '''
 ```
+<!-- {% endraw %} -->
 
 Use `input_path` instead of `content` for a template file; relative paths resolve
 beside the imported document. `output_path` also accepts an array. Paths support

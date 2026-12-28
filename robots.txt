@@ -1,0 +1,6 @@
+# Everyone may read everything here, search engines and AI assistants
+# included. A short summary for language models: https://mandara.sh/llms.txt
+User-agent: *
+Allow: /
+
+Sitemap: https://mandara.sh/sitemap.xml

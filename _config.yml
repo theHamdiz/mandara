@@ -1,0 +1,263 @@
+# The website, https://mandara.sh/, as GitHub Pages builds it. The homepage
+# is index.html, copied as is; every guide is Markdown in the layout under
+# _layouts/. Each guide has its title, description and sharing card here, not
+# in front matter, which GitHub would show as a table above the guide.
+#
+# `cargo xtask cards` draws the cards from `title`, `description` and
+# `picture`. A new guide needs an entry here, a card and a line in
+# sitemap.xml; `cargo test -p xtask site` says what is missing.
+title: Mandara
+url: "https://mandara.sh"
+lang: en
+description: >-
+  Mandara is a free, design-first Wayland desktop shell written in Rust: bar,
+  dock, launcher, notifications, widgets, wallpapers, lock screen, login
+  screen and live settings in one program.
+logo: /assets/brand/mandara-512.png
+author:
+  name: Ahmad Hamdi
+  url: "https://github.com/theHamdiz"
+
+# The homepage's own card; its other tags are in index.html.
+home_card:
+  title: "Your desktop, your rhythm."
+  description: "A free Wayland desktop shell in Rust: bar, dock, launcher, widgets, lock screen and live settings in one program."
+  picture: hero.webp
+
+defaults:
+  # Files that only happen to be Markdown stay out of search results.
+  - scope: { path: "" }
+    values:
+      robots: noindex
+      image: { path: /assets/cards/home.jpg, width: 1200, height: 630 }
+  - scope: { path: docs/README.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Guides to the Mandara desktop"
+      description: "Guides to Mandara, the Wayland desktop shell: installing it, Studio, bars, dock and launcher, plugins, commands, configuration, performance and development."
+      image: { path: /assets/cards/docs.jpg, alt: "Guides to the Mandara desktop, a Mandara guide" }
+      picture: hero.webp
+  - scope: { path: docs/install.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Install Mandara on Linux and FreeBSD"
+      description: "Install Mandara with one command on Arch, Debian, Ubuntu, Fedora, openSUSE, Void, Alpine, Gentoo, Solus, NixOS or FreeBSD, then connect your compositor."
+      image: { path: /assets/cards/install.jpg, alt: "Install Mandara on Linux and FreeBSD, a Mandara guide" }
+      picture: setup-night.webp
+  - scope: { path: docs/usage.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Start and use Mandara"
+      description: "How to start Mandara, the commands you'll use most, the default keyboard shortcuts and where your settings are stored."
+      image: { path: /assets/cards/usage.jpg, alt: "Start and use Mandara, a Mandara guide" }
+      picture: launcher.webp
+  - scope: { path: docs/studio.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Mandara Studio, the settings app"
+      description: "A tour of Mandara Studio: every settings page with live changes, its keyboard shortcuts, and how to open any page from the command line."
+      image: { path: /assets/cards/studio.jpg, alt: "Mandara Studio, the settings app, a Mandara guide" }
+      picture: studio-home.webp
+  - scope: { path: docs/faq.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Questions and answers about Mandara"
+      description: "What Mandara Shell is, which Wayland compositors it supports, how to install and update it, how much memory it uses, and how it compares with other shells."
+      image: { path: /assets/cards/faq.jpg, alt: "Questions and answers about Mandara, a Mandara guide" }
+      questions: true
+      picture: hero.webp
+  - scope: { path: docs/desktop.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Bars, Looks and desktop widgets"
+      description: "Shape your Wayland desktop: bar styles, side bars, the main menu, one-click Looks, desktop widgets and their shapes, sounds and shortcut cards."
+      image: { path: /assets/cards/desktop.jpg, alt: "Bars, Looks and desktop widgets, a Mandara guide" }
+      picture: widgets-desk.webp
+  - scope: { path: docs/dock-and-launcher.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "A dock and fuzzy launcher for Wayland"
+      description: "Mandara's dock has spring magnification, folders, stacks and badges. Its launcher finds apps, files, windows, emoji, clipboard items and answers to sums."
+      image: { path: /assets/cards/dock-and-launcher.jpg, alt: "A dock and fuzzy launcher for Wayland, a Mandara guide" }
+      picture: dock-applications.webp
+  - scope: { path: docs/sidebar-and-notifications.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Sidebar, notes and notifications"
+      description: "Build your own sidebar tabs, keep to-do lists and Markdown notes beside your windows, and manage notifications on a Wayland desktop with Mandara."
+      image: { path: /assets/cards/sidebar-and-notifications.jpg, alt: "Sidebar, notes and notifications, a Mandara guide" }
+      picture: notification-toasts.webp
+  - scope: { path: docs/motion.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Spring motion and animation settings"
+      description: "Choose how the Mandara desktop moves: spring presets with live previews, stiffness and damping, reduced motion, and a speed for each surface."
+      image: { path: /assets/cards/motion.jpg, alt: "Spring motion and animation settings, a Mandara guide" }
+  - scope: { path: docs/panel-images.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Copy a panel as a picture"
+      description: "Copy any open Mandara panel to the clipboard as a sharp picture, at your display's own resolution, with the camera button beside its pin."
+      image: { path: /assets/cards/panel-images.jpg, alt: "Copy a panel as a picture, a Mandara guide" }
+  - scope: { path: docs/backups.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Backups, snapshots and storage cleanup"
+      description: "Make encrypted restic backups, take Btrfs snapshots and review what a cleanup would remove, all from one panel on your Linux desktop."
+      image: { path: /assets/cards/backups.jpg, alt: "Backups, snapshots and storage cleanup, a Mandara guide" }
+  - scope: { path: docs/app-permissions.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Manage Flatpak app permissions"
+      description: "See what each installed Flatpak app may use, change its network, file, audio and device access, and undo your changes from the Mandara desktop."
+      image: { path: /assets/cards/app-permissions.jpg, alt: "Manage Flatpak app permissions, a Mandara guide" }
+  - scope: { path: docs/app-themes.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Match your apps to your desktop theme"
+      description: "Give GTK, Qt, Ghostty, kitty, foot, Alacritty, Zed, btop and more the colors of your wallpaper or theme, and restore their own files at any time."
+      image: { path: /assets/cards/app-themes.jpg, alt: "Match your apps to your desktop theme, a Mandara guide" }
+      picture: studio-themes.webp
+  - scope: { path: docs/boot-look.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Theme GRUB, Limine, rEFInd and Plymouth"
+      description: "Restyle the boot menu and boot splash of your Linux computer with popular themes or your own picture, with backups and a way back."
+      image: { path: /assets/cards/boot-look.jpg, alt: "Theme GRUB, Limine, rEFInd and Plymouth, a Mandara guide" }
+  - scope: { path: docs/wallpapers.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Wallpaper picker, videos and generator"
+      description: "Pick wallpapers from four animated layouts, play video wallpapers, add depth behind the clock, and generate your own art with Mandara on Wayland."
+      image: { path: /assets/cards/wallpapers.jpg, alt: "Wallpaper picker, videos and generator, a Mandara guide" }
+      picture: wallpaper-picker-slices.webp
+  - scope: { path: docs/apps-and-updates.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Install apps and update your system"
+      description: "Drop an app file on the dock to install it, remove apps cleanly, update your system, and keep Mandara current with small signed patches."
+      image: { path: /assets/cards/apps-and-updates.jpg, alt: "Install apps and update your system, a Mandara guide" }
+      picture: studio-about.webp
+  - scope: { path: docs/lock-and-login.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Lock screen and login screen"
+      description: "Style the lock and login screens of your Wayland desktop: layouts, public widgets, backgrounds and a safe preview of both in Mandara Studio."
+      image: { path: /assets/cards/lock-and-login.jpg, alt: "Lock screen and login screen, a Mandara guide" }
+      picture: lock-screen.webp
+  - scope: { path: docs/login-manager.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Mandara Login, a greetd greeter"
+      description: "Mandara Login is a greetd login screen in Rust with video backgrounds, slideshows, widgets and a visual editor. How to set it up, preview and restore it."
+      image: { path: /assets/cards/login-manager.jpg, alt: "Mandara Login, a greetd greeter, a Mandara guide" }
+      picture: greeter.webp
+  - scope: { path: docs/more-features.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Everything else built into Mandara"
+      description: "Screenshots and recording, text recognition, night light, displays, networks, Bluetooth, media, calendar, timers and more, built into one desktop shell."
+      image: { path: /assets/cards/more-features.jpg, alt: "Everything else built into Mandara, a Mandara guide" }
+      picture: clock-agenda.webp
+  - scope: { path: docs/integrations.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Translator, phone, feeds and smart home"
+      description: "Set up Mandara's connected plugins: Translator, Phone Connect, Feeds, Reddit and Home Assistant. All of them start switched off."
+      image: { path: /assets/cards/integrations.jpg, alt: "Translator, phone, feeds and smart home, a Mandara guide" }
+  - scope: { path: docs/languages.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Languages, with full Arabic support"
+      description: "Use Mandara in your language, Arabic, Persian and Urdu with full right-to-left layouts included, and show or switch your keyboard layout."
+      image: { path: /assets/cards/languages.jpg, alt: "Languages, with full Arabic support, a Mandara guide" }
+      picture: studio-home-ar.webp
+  - scope: { path: docs/color-science.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "How Mandara makes its colors"
+      description: "Material You palettes from your wallpaper, OKLCH blending, contrast checks and Mandara's own presets: how the desktop picks colors that fit together."
+      image: { path: /assets/cards/color-science.jpg, alt: "How Mandara makes its colors, a Mandara guide" }
+      picture: studio-themes.webp
+  - scope: { path: docs/plugins.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Mandara's plugins and marketplace"
+      description: "Every plugin built into Mandara, what each one does and how to set it up, plus the store for sandboxed plugins made by the community."
+      image: { path: /assets/cards/plugins.jpg, alt: "Mandara's plugins and marketplace, a Mandara guide" }
+      picture: studio-marketplace.webp
+  - scope: { path: docs/command-agent.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Control your desktop in plain words"
+      description: "The optional AI Shell Agent turns natural language into desktop commands. It runs offline on your CPU and shows each action before you run it."
+      image: { path: /assets/cards/command-agent.jpg, alt: "Control your desktop in plain words, a Mandara guide" }
+  - scope: { path: docs/local-ai.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Chat with local AI models"
+      description: "Connect Mandara's chat panel to Ollama, llama.cpp, Jan, LM Studio, AnythingLLM or another OpenAI-compatible server that you run."
+      image: { path: /assets/cards/local-ai.jpg, alt: "Chat with local AI models, a Mandara guide" }
+  - scope: { path: docs/agent-ready.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Script and automate your desktop"
+      description: "Drive Mandara from scripts, keybinds or an AI agent: a self-describing command catalog, JSON replies, and safe ways to read and change settings."
+      image: { path: /assets/cards/agent-ready.jpg, alt: "Script and automate your desktop, a Mandara guide" }
+  - scope: { path: docs/commands.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Command reference"
+      description: "Every group of mandara msg commands with examples: theme, wallpaper, launcher, windows, audio, displays, plugins and more, with JSON replies for scripts."
+      image: { path: /assets/cards/commands.jpg, alt: "Command reference, a Mandara guide" }
+  - scope: { path: docs/configuration.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Configuration reference"
+      description: "Every setting in Mandara's config.toml with its default and range: bars, panels, colors, motion, wallpapers, notifications, plugins and compositors."
+      image: { path: /assets/cards/configuration.jpg, alt: "Configuration reference, a Mandara guide" }
+      picture: studio-bar.webp
+  - scope: { path: docs/performance.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Memory, CPU and GPU use"
+      description: "How much memory, video memory and CPU time Mandara uses, how it was measured on a real desktop, and what still needs work."
+      image: { path: /assets/cards/performance.jpg, alt: "Memory, CPU and GPU use, a Mandara guide" }
+  - scope: { path: docs/why-mandara.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Why Mandara, and how it compares"
+      description: "What sets Mandara apart, and how it compares with the Wayland shells Noctalia, Dux Shell (formerly DankMaterialShell) and Caelestia."
+      image: { path: /assets/cards/why-mandara.jpg, alt: "Why Mandara, and how it compares, a Mandara guide" }
+      picture: hero.webp
+  - scope: { path: docs/building.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Build Mandara from source"
+      description: "Build the Mandara desktop shell from source with Cargo: the commands, its Rust crates, build options, dependency updates and the build fingerprint."
+      image: { path: /assets/cards/building.jpg, alt: "Build Mandara from source, a Mandara guide" }
+  - scope: { path: docs/development.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Development tools"
+      description: "Tools for working on Mandara: a headless demo desktop, screenshots, end-to-end tests, resource checks and artwork, all run through cargo xtask."
+      image: { path: /assets/cards/development.jpg, alt: "Development tools, a Mandara guide" }
+  - scope: { path: docs/releasing.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Versions and releases"
+      description: "How Mandara is versioned, built, signed and published: components, the release workflow, update patches, packages and checksums."
+      image: { path: /assets/cards/releasing.jpg, alt: "Versions and releases, a Mandara guide" }
+  - scope: { path: PLUGINS.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "Write a Mandara plugin in Rust"
+      description: "Write a desktop plugin in Rust, compile it to sandboxed WebAssembly, preview it as you work, and publish it to Mandara's marketplace."
+      image: { path: /assets/cards/writing-plugins.jpg, alt: "Write a Mandara plugin in Rust, a Mandara guide" }
+      picture: plugin-studio-tab-dark.webp
+  - scope: { path: CHANGELOG.md }
+    values:
+      robots: "index, follow, max-image-preview:large"
+      title: "What's new in Mandara"
+      description: "Every Mandara release and what changed in it: new features, improvements and fixes, in plain words."
+      image: { path: /assets/cards/changelog.jpg, alt: "What's new in Mandara, a Mandara guide" }

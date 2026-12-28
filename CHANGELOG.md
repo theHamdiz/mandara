@@ -7,13 +7,19 @@ About → What's new shows it too.
 ## Unreleased
 
 Mandara installs through Nix again, the launcher opens on the screen you click,
-GTK 4 apps follow a light/dark switch with the right colors, and Studio shows
-contributors' new pictures.
+GTK 4 apps follow a light/dark switch with the right colors, Studio shows
+contributors' new pictures, and links to the website look their best wherever
+you share them.
 
 ### Improved
 
 - **Keyboard shortcuts on KDE Plasma, step by step.** The install guide now
   shows how to open Mandara's launcher with a key there.
+- **Guides are easier to find and share.** Every page of
+  [mandara.sh](https://mandara.sh/) now has its own title, description and
+  picture in search results and chats. Search engines get a map of the site, and
+  AI assistants can read
+  [all guides in one file](https://mandara.sh/llms-full.txt).
 
 ### Fixed
 
