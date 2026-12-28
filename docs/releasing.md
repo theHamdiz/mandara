@@ -674,7 +674,7 @@ of the `opt-level` list below, on a quiet machine: 321 ms and 1.73 % (before: 30
 build, so re-check those two on a quiet machine before quoting them.
 
 * **The start's code goes, once and safely** (`mandara-app/src/residency.rs`).
-  Eight seconds after the start, a minute after it, and every ten minutes, the
+  Eight seconds and a minute after the start, and then every ten minutes, the
   shell and Studio unmap the read-only segments of their own program and of
   the large libraries they run on (libLLVM). The dynamic loader hands the
   segments out and holds its lock meanwhile, so none can be unmapped under the

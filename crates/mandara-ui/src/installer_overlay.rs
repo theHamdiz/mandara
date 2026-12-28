@@ -635,10 +635,16 @@ fn shadow(color: gpui::Hsla, blur: f32, y: f32) -> BoxShadow {
     BoxShadow { color, offset: point(px(0.0), px(y)), blur_radius: px(blur), spread_radius: px(0.0), inset: false }
 }
 
-/// The app's icon (an image file) or a package glyph.
+/// Draws the icon at `path`: a file, or one Mandara carries, which only the
+/// sized decoder can read.
+fn icon_source(path: &Path, size: f32) -> gpui::ImageSource {
+    if crate::launcher_art::partner_asset(path).is_some() { crate::icon_raster::sized(path, size) } else { path.to_path_buf().into() }
+}
+
+/// The app's icon, or a package glyph.
 fn app_image(path: Option<&Path>, size: f32, p: &MandaraPalette) -> AnyElement {
     match path {
-        Some(path) => div().size(px(size)).flex_none().child(gpui::img(path.to_path_buf()).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
+        Some(path) => div().size(px(size)).flex_none().child(gpui::img(icon_source(path, size)).size_full().object_fit(ObjectFit::Contain)).into_any_element(),
         None => div().size(px(size)).flex_none().flex().items_center().justify_center().child(icon("package", size * FALLBACK_GLYPH_SCALE, p.primary)).into_any_element(),
     }
 }
@@ -1684,6 +1690,17 @@ mod tests {
         }
         assert_eq!(explain_failure("File too large (os error 27)", Some(Family::Portable), Some(dir)), ("The file is larger than this location allows.".to_string(), Fix::OpenFolder));
         assert_eq!(fix("No space left on device", Some(Family::Native)), Fix::None, "nowhere to open");
+    }
+
+    /// An installed app without an icon of its own may be one Mandara
+    /// carries the icon of: no file has that path.
+    #[test]
+    fn an_icon_mandara_carries_is_not_read_as_a_file() {
+        for app in crate::launcher_art::PARTNER_APPS {
+            assert!(!Path::new(app.path).exists());
+            assert!(matches!(icon_source(Path::new(app.path), 64.0), gpui::ImageSource::Custom(_)), "{}", app.path);
+        }
+        assert!(matches!(icon_source(Path::new("/tmp/inspected/icon.png"), 64.0), gpui::ImageSource::Resource(_)));
     }
 
     #[test]
