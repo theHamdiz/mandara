@@ -342,19 +342,28 @@ fn level_after_write(known: Option<f32>, requested: f32, confirmed: Option<f32>,
 }
 
 /// Reads the external monitors' brightness once in the background so the
-/// first brightness key on a desktop starts from the real level.
-fn prime_ddc_level(cx: &mut App) {
+/// first brightness key starts from the real level where they are what it
+/// changes: on a desktop, or with the laptop's own screen off.
+pub fn prime_ddc_level(cx: &mut App) {
     let cfg = config(cx).read(cx).snapshot();
-    if !cfg.displays.brightness.ddc || !mandara_services::backlight::devices().is_empty() {
+    if !cfg.displays.brightness.ddc || mandara_services::backlight::primary().is_some() {
         return;
     }
+    let asked = cx.default_global::<DdcRequest>().latest;
     cx.spawn(async move |cx| {
         let level = mandara_services::runtime::unblock(|| { (ddc::access() == ddc::Access::Ready).then(ddc::monitors).and_then(|m| m.first().map(|m| m.percent() as f32 / PERCENT)) })
             .await;
         cx.update(|cx| {
-            cx.default_global::<DdcLevel>().0 = level;
+            // A level set meanwhile is newer than the one just read.
+            if cx.default_global::<DdcRequest>().latest != asked {
+                return;
+            }
+            let before = std::mem::replace(&mut cx.default_global::<DdcLevel>().0, level);
             cx.default_global::<DdcConfirmed>().0 = level;
             cx.default_global::<DdcCapable>().0 = level.is_some();
+            if before != level {
+                cx.refresh_windows();
+            }
         });
     })
     .detach();
