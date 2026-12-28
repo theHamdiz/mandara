@@ -647,6 +647,18 @@ fn a_copy_of_a_look_holds_what_its_parent_leaves_alone() {
     assert!(speed.is_some_and(|v| (v - 1.6).abs() < 1e-4), "{speed:?}");
 }
 
+/// A made Look being tried on keeps its motion when it is saved, also when
+/// you had that motion already.
+#[test]
+fn a_look_tried_on_is_saved_with_its_motion() {
+    let mut cfg = ShellConfig::default();
+    cfg.looks.active = corniche().id.into();
+    assert!(!delta_with_held(corniche(), &cfg, None).settings.contains_key("motion"), "nothing changed");
+    cfg.looks.active = crate::look_maker::TRIAL_ID.into();
+    cfg.looks.trial = Some(Default::default());
+    assert!(delta_with_held(corniche(), &cfg, None).settings.contains_key("motion"));
+}
+
 /// A corner that runs a command stays on your desktop: the file, which may
 /// be shared, leaves it out and can be read again.
 #[test]

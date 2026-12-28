@@ -674,6 +674,11 @@ impl CloseBackoff {
     fn remaining(&self, now: Instant) -> Option<Duration> {
         self.retry_at.map(|at| at.saturating_duration_since(now)).filter(|d| !d.is_zero())
     }
+
+    /// Whether there was a wait and it is over.
+    fn over(&self, now: Instant) -> bool {
+        self.retry_at.is_some() && self.remaining(now).is_none()
+    }
 }
 
 /// What a plane's logical position and viewport are computed from: the
@@ -1105,6 +1110,11 @@ impl Host {
     /// soonest over all outputs (`None` when none is waiting).
     pub fn next_canvas_retry(&self, now: Instant) -> Option<Duration> {
         self.state.outputs.iter().filter(|o| o.canvas.is_none()).filter_map(|o| o.backoff.remaining(now)).min()
+    }
+
+    /// Whether a canvas the compositor closed may be made again by now.
+    pub fn canvas_due(&self, now: Instant) -> bool {
+        self.state.outputs.iter().any(|o| o.canvas.is_none() && o.backoff.over(now))
     }
 
     /// Destroys output `id`'s canvas.
@@ -2281,6 +2291,7 @@ mod tests {
         let t0 = Instant::now();
         let mut backoff = CloseBackoff::default();
         assert_eq!(backoff.remaining(t0), None, "nothing closed yet");
+        assert!(!backoff.over(t0), "nothing to make again");
         let mut waits = Vec::new();
         for _ in 0..12 {
             // Closed the moment it was made.
@@ -2291,7 +2302,9 @@ mod tests {
         assert_eq!(waits[1], CLOSED_RETRY_BASE * 2);
         assert!(waits.windows(2).all(|w| w[0] <= w[1]), "never shorter than before");
         assert_eq!(*waits.last().unwrap(), CLOSED_RETRY_MAX, "capped");
+        assert!(!backoff.over(t0 + CLOSED_RETRY_MAX / 2), "still waiting");
         assert_eq!(backoff.remaining(t0 + CLOSED_RETRY_MAX), None, "free again once the wait is over");
+        assert!(backoff.over(t0 + CLOSED_RETRY_MAX), "time to make it again");
         // A canvas that lived a while before it was closed starts over.
         backoff.closed(t0, t0 + CANVAS_STABLE);
         assert_eq!(backoff.remaining(t0 + CANVAS_STABLE), None);

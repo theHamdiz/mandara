@@ -864,10 +864,12 @@ pub fn whole_setup(parent: &'static LookDef, cfg: &ShellConfig, taken: &[String]
 }
 
 /// What `cfg` changes on `parent`, with what only `active` holds (the parent
-/// leaves it as it finds it) as it is now.
+/// leaves it as it finds it) as it is now. A made Look being tried on has no
+/// file to say so: the motion you see is part of it.
 pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Option<&UserLook>) -> Delta {
     let mut delta = delta_over(parent, cfg);
-    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s))).collect();
+    let trial = crate::look_maker::trying(cfg).is_some();
+    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s)) || (trial && *s == "motion")).collect();
     hold(&mut delta, cfg, &held);
     delta
 }

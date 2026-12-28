@@ -65,6 +65,8 @@ start typing in any panel you open with a shortcut.
 - **Brightness follows the screen you use.** With the laptop's own screen off,
   the sidebar's slider and the brightness keys now change the monitor that is
   on, starting from its real level. Thanks to @TheDifferentOne for the report.
+- **One press of Enter is one press.** Buttons, switches and cards in plugins
+  no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
 

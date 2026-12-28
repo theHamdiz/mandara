@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, ElementId, Global, RenderImage, SharedString, Subscription, Task, WeakEntity, Window};
+use gpui::{AnyElement, App, Context, ElementId, Global, IntoElement, RenderImage, SharedString, Styled as _, Subscription, Task, WeakEntity, Window, canvas};
 use mandara_services::toplevels::Toplevel;
 use mandara_services::window_capture::Target;
 
@@ -62,6 +62,35 @@ impl Batch {
             self.stop.store(true, Ordering::Release);
         }
     }
+}
+
+/// Whether the box of the element `key` can be seen (not scrolled away), and
+/// what finds that out: a child of the box. The view is drawn again when it
+/// changes.
+pub fn in_view(key: ElementId, window: &mut Window, cx: &mut App) -> (bool, AnyElement) {
+    let seen = window.use_keyed_state(ElementId::NamedChild(Arc::new(key), "in-view".into()), cx, |_, _| false);
+    let shown = *seen.read(cx);
+    let watch = canvas(
+        move |bounds, window, cx| {
+            let now = bounds.intersects(&window.content_mask().bounds);
+            if now != *seen.read(cx) {
+                // After this frame: it is being laid out.
+                window.defer(cx, move |_, cx| {
+                    seen.update(cx, |seen, cx| {
+                        *seen = now;
+                        cx.notify();
+                    });
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element();
+    (shown, watch)
 }
 
 /// The picture of window `id` for the element `key` (one of its own, since
@@ -251,6 +280,43 @@ fn land(id: u64, image: Arc<RenderImage>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        static SEEN: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Four boxes, one under the other, in a scrolled area with room for two.
+    struct Boxes;
+    impl gpui::Render for Boxes {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            use gpui::{InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, div, px};
+            SEEN.take();
+            let boxes: Vec<_> = (0..4u32)
+                .map(|i| {
+                    let (seen, watch) = in_view(ElementId::from(("box", i)), window, cx);
+                    SEEN.with_borrow_mut(|s| s.push(seen));
+                    div().relative().flex_none().w(px(80.0)).h(px(50.0)).child(watch)
+                })
+                .collect();
+            div().id("area").w(px(80.0)).h(px(90.0)).flex().flex_col().overflow_y_scroll().children(boxes)
+        }
+    }
+
+    #[test]
+    fn only_boxes_that_are_not_scrolled_away_are_in_view() {
+        crate::test_app::run(&[
+            |cx| {
+                let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| gpui::AppContext::new(cx, |_| Boxes)).unwrap();
+                gpui::AnyWindowHandle::from(window).update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+                assert_eq!(SEEN.take(), [false; 4], "not known before the first drawing");
+            },
+            |cx| {
+                let window = cx.windows()[0];
+                window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+                assert_eq!(SEEN.take(), [true, true, false, false]);
+            },
+        ]);
+    }
     use gpui::{AppContext as _, TestAppContext};
 
     fn pixels() -> Arc<RenderImage> {
