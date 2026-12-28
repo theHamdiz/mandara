@@ -130,7 +130,7 @@ rustPlatform.buildRustPackage {
     install -Dm644 packaging/org.mandara.studio.svg -t $out/share/icons/hicolor/scalable/apps
     install -Dm644 packaging/pam/mandara-lock -t $out/share/doc/mandara/pam.d
     substituteInPlace $out/share/applications/org.mandara.studio.desktop \
-      --replace-fail "Exec=mandara studio" "Exec=$out/bin/mandara studio"
+      --replace-fail "Exec=mandara " "Exec=$out/bin/mandara "
   '';
 
   meta = {

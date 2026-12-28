@@ -12749,3 +12749,6 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri’de pencereler ve bileşenler hareket ederken tek bir duvar kâğıdı çalışma alanlarının arkasında, Genel Bakış’ta da, yerinde kalır. Bu sırada derinlik efekti durur."
 "Niri only" = "Yalnızca Niri için"
 "Turn off Keep the wallpaper still first" = "Önce “Duvar kâğıdını sabit tut” ayarını kapatın"
+"Hide Plasma's own pills" = "Plasma’nın kendi göstergelerini gizle"
+"Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back" = "Plasma’nın ses ve parlaklık göstergelerini kapatır, yalnızca bunlar görünür. Kapattığınızda geri gelirler"
+"Plasma only" = "Yalnızca Plasma için"

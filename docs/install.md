@@ -1058,15 +1058,29 @@ Disable Mandara’s **Compositor → Integration → Start at login** setting to
 can't add its own. To open the launcher with a key:
 
 1. Open **System Settings → Keyboard → Shortcuts**.
-2. Choose **Add New → Command or Script** and enter
-   `mandara msg launcher toggle`.
-3. Give it a key. If Plasma says the key is taken, such as **Meta** for its
-   own application launcher, let Mandara have it or pick another.
+2. Choose **Add New → Application** and pick **Mandara Studio**.
+3. Give a key to **Open the launcher**, **Power menu**, **Take a screenshot**
+   or **Lock the screen**. If Plasma says the key is taken, such as **Meta**
+   for its own application launcher, let Mandara have it or pick another.
 
-Nothing happens when you press it? Plasma may not find `mandara`: use the full
-path that `command -v mandara` prints in a terminal. Other commands work the
-same way, for example `mandara msg session menu toggle`; `mandara commands` lists
-them all ([Commands](commands.md)).
+These start Mandara by its full path, so they work wherever it is installed.
+For any other command, choose **Add New → Command or Script** and enter it
+with the full path that `command -v mandara` prints in a terminal, for example
+`/home/you/.local/bin/mandara msg sidebar toggle`: Plasma does not look in
+`~/.local/bin` for a plain `mandara`. `mandara commands` lists them all
+([Commands](commands.md)).
+
+**Two volume pills on Plasma.** Plasma shows its own volume and brightness
+pills next to Mandara's. Turn on **Studio → On-Screen Displays → Hide Plasma's
+own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
+under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
+turn it off, turn Mandara's pills off or uninstall Mandara.
+
+**Plasma takes long to appear after you log in.** Mandara Login hands over as
+soon as your password is accepted. If the wait comes after that, try
+**System Settings → Colors & Themes → Splash Screen → None**: Plasma's splash
+screen is known to hold up some Wayland sessions. If it stays slow, open an
+issue with the output of `journalctl --user -b`.
 
 Keep resolution, scaling, arrangement, input, window rules, effects and
 shortcuts in **Plasma System Settings**. Studio explains these limits; its

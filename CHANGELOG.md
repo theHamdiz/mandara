@@ -49,6 +49,13 @@ start typing in any panel you open with a shortcut.
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
 
+- **One volume pill on Plasma.** Turn on *Hide Plasma's own pills* in Studio →
+  On-Screen Displays and only Mandara's show for volume and brightness. Plasma's
+  come back when you turn it off or uninstall Mandara.
+- **Shortcuts on Plasma are easy to set.** Add *Mandara Studio* in System
+  Settings → Shortcuts and give a key to the launcher, the power menu,
+  screenshots or the lock, wherever Mandara is installed.
+
 ### Fixed
 
 - **Panels are ready for typing.** Open clipboard history or any other panel

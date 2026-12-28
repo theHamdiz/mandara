@@ -12748,3 +12748,6 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Unter Niri bleibt ein Hintergrundbild fest hinter den Arbeitsflächen, auch in der Übersicht, während sich Fenster und Widgets bewegen. Der Tiefeneffekt ruht so lange."
 "Niri only" = "Nur für Niri"
 "Turn off Keep the wallpaper still first" = "Schalte zuerst „Hintergrundbild stillhalten“ aus"
+"Hide Plasma's own pills" = "Plasmas eigene Einblendungen ausblenden"
+"Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back" = "Schaltet Plasmas Einblendungen für Lautstärke und Helligkeit aus, sodass nur diese erscheinen. Beim Ausschalten kommen sie zurück"
+"Plasma only" = "Nur für Plasma"

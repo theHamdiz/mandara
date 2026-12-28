@@ -12751,3 +12751,6 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri では、ウィンドウやウィジェットが動いても、1 枚の壁紙がワークスペースの後ろに固定されます。オーバービューでも同じです。その間、奥行き効果は休止します。"
 "Niri only" = "Niri のみ"
 "Turn off Keep the wallpaper still first" = "先に「壁紙を固定する」をオフにしてください"
+"Hide Plasma's own pills" = "Plasma の表示を隠す"
+"Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back" = "Plasma の音量と明るさの表示をオフにして、こちらだけを表示します。オフにすると元に戻ります"
+"Plasma only" = "Plasma のみ"

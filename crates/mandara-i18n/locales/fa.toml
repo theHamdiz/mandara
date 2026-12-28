@@ -12510,3 +12510,6 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "در Niri یک کاغذدیواری پشت فضاهای کاری ثابت می‌ماند، در نمای کلی هم، در حالی که پنجره‌ها و ابزارک‌ها جابه‌جا می‌شوند. جلوهٔ عمق در این مدت غیرفعال است."
 "Niri only" = "فقط برای Niri"
 "Turn off Keep the wallpaper still first" = "ابتدا «ثابت نگه داشتن کاغذدیواری» را خاموش کنید"
+"Hide Plasma's own pills" = "پنهان کردن نشانگرهای Plasma"
+"Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back" = "نشانگرهای صدا و روشنایی Plasma را خاموش می‌کند تا فقط این‌ها دیده شوند. با خاموش کردن این گزینه برمی‌گردند"
+"Plasma only" = "فقط برای Plasma"

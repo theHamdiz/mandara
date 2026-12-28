@@ -881,6 +881,8 @@ mod tests {
         let out = desktop_entry(DESKTOP_ENTRY, Path::new("/home/u/.local/bin/mandara"));
         assert!(out.contains("\nExec=/home/u/.local/bin/mandara studio\n"), "{out}");
         assert!(!out.contains("Exec=mandara"));
+        // The actions other desktops bind keys to start the same binary.
+        assert!(out.contains("\nExec=/home/u/.local/bin/mandara msg launcher toggle\n"), "{out}");
         assert_eq!(out.lines().count(), DESKTOP_ENTRY.lines().count());
         assert!(out.contains("Name[ar]=ستوديو المندرة"));
         assert!(out.starts_with("[Desktop Entry]\n"));

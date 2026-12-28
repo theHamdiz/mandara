@@ -12511,3 +12511,6 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri-তে উইন্ডো ও উইজেট নড়লেও একটিই ওয়ালপেপার ওয়ার্কস্পেসের পেছনে স্থির থাকে, ওভারভিউতেও। এ সময় গভীরতার প্রভাব বন্ধ থাকে।"
 "Niri only" = "শুধু Niri-র জন্য"
 "Turn off Keep the wallpaper still first" = "আগে «ওয়ালপেপার স্থির রাখুন» বন্ধ করুন"
+"Hide Plasma's own pills" = "Plasma-র নিজের সূচক লুকান"
+"Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back" = "Plasma-র ভলিউম ও উজ্জ্বলতার সূচক বন্ধ করে, তাই শুধু এগুলোই দেখা যায়। এটি বন্ধ করলে সেগুলো ফিরে আসে"
+"Plasma only" = "শুধু Plasma-র জন্য"

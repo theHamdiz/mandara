@@ -12509,3 +12509,6 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri에서 창과 위젯이 움직이는 동안에도 배경화면 하나가 작업 공간 뒤에 그대로 있습니다. 개요에서도 마찬가지입니다. 그동안 깊이 효과는 쉽니다."
 "Niri only" = "Niri 전용"
 "Turn off Keep the wallpaper still first" = "먼저 ‘배경화면 고정’을 끄세요"
+"Hide Plasma's own pills" = "Plasma 자체 표시 숨기기"
+"Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back" = "Plasma의 음량 및 밝기 표시를 꺼서 이 표시만 나타납니다. 이 옵션을 끄면 다시 나타납니다"
+"Plasma only" = "Plasma 전용"
