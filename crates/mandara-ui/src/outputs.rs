@@ -151,9 +151,11 @@ pub fn logical_size(geo: &OutputGeometry) -> (f32, f32) {
     (geo.width as f32, geo.height as f32)
 }
 
-/// The output among `outputs` that full-screen overlays open on.
+/// The output among `outputs` that full-screen overlays open on: the one
+/// clicked to open them, else the monitor you're on.
 pub fn overlay_output<'a>(outputs: &'a [OutputGeometry], cx: &App) -> Option<&'a OutputGeometry> {
-    pick_output(outputs, focused_monitor(cx).as_deref(), &crate::state::config(cx).read(cx).get().displays, SurfaceKind::Overlays)
+    let clicked = cx.try_global::<crate::state::GlobalShell>().and_then(|shell| shell.0.read(cx).overlay_clicked_on().map(str::to_owned));
+    pick_output(outputs, clicked.or_else(|| focused_monitor(cx)).as_deref(), &crate::state::config(cx).read(cx).get().displays, SurfaceKind::Overlays)
 }
 
 #[cfg(test)]

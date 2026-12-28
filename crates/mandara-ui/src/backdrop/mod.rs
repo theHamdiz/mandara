@@ -292,8 +292,9 @@ enum Event {
     Shake(String, f32, f32),
     /// Painted widget geometry (edit mode).
     Boxes(Vec<OutputBoxes>),
-    /// A click (or a scroll step) on a widget's clickable area.
-    Widget(String, widgets::actions::Action),
+    /// A click (or a scroll step) on an output's widget, on its clickable
+    /// area.
+    Widget(String, String, widgets::actions::Action),
     Edit(String, widgets::actions::Action, crate::desktop_text::placement::Placement),
     FinishText,
     /// The renderer could not start; the shell falls back to GPUI.
@@ -441,8 +442,8 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
                 }
                 Event::Shake(output, x, y) => crate::plugins::stash::shake_at(&output, (x, y), cx),
                 Event::Boxes(boxes) => crate::desktop_edit::on_boxes(boxes, cx),
-                Event::Widget(id, action) => {
-                    crate::desktop_text::after_save(cx, move |cx| crate::desktop_actions::run(&id, action, cx));
+                Event::Widget(output, id, action) => {
+                    crate::desktop_text::after_save(cx, move |cx| crate::state::on_bar(&output, cx, |cx| crate::desktop_actions::run(&id, action, cx)));
                 }
                 Event::Edit(id, action, placement) => crate::desktop_text::open(id, action, placement, cx),
                 Event::FinishText => { crate::desktop_text::finish(cx); }
@@ -1644,7 +1645,7 @@ impl Renderer {
                     if action.edits_text() {
                         self.report_edit(&id, &action, Some(&out.name), events);
                     } else {
-                        let _ = events.send_blocking(Event::Widget(id, action));
+                        let _ = events.send_blocking(Event::Widget(out.name.clone(), id, action));
                     }
                 }
                 _ => {}

@@ -27,7 +27,10 @@ pub struct ShellState {
     panel_output: Option<String>,
     /// The output the sidebar was revealed on (`None`: every output).
     sidebar_output: Option<String>,
-    /// The output of the bar being clicked right now (see [`on_bar`]).
+    /// The output whose click opened the launcher, session menu or
+    /// wallpaper picker (`None`: opened without one).
+    overlay_output: Option<String>,
+    /// The output being clicked right now (see [`on_bar`]).
     click_output: Option<String>,
     /// Outputs with a bar, one entry per live bar.
     bars: Vec<String>,
@@ -132,6 +135,13 @@ impl ShellState {
         self.bars.iter().any(|b| b.eq_ignore_ascii_case(&name)).then_some(name)
     }
 
+    /// The output whose click opened the launcher, session menu or
+    /// wallpaper picker that is open now. A click on a bar or the dock does
+    /// not move the compositor's focus everywhere (KWin, labwc).
+    pub fn overlay_clicked_on(&self) -> Option<&str> {
+        self.overlay_output.as_deref().filter(|_| self.launcher_open || self.session_open || self.wallpaper_open)
+    }
+
     /// Whether a surface on `output` shows what was opened on `opened`.
     fn shows_on(opened: Option<&str>, output: &str) -> bool {
         opened.is_none_or(|o| o.eq_ignore_ascii_case(output))
@@ -199,6 +209,7 @@ impl ShellState {
         if self.launcher_open != open {
             self.launcher_open = open;
             if open {
+                self.overlay_output = self.click_output.clone();
                 self.session_open = false;
                 self.wallpaper_open = false;
                 // A pinned panel stays open over the overlay.
@@ -214,6 +225,7 @@ impl ShellState {
         if self.session_open != open {
             self.session_open = open;
             if open {
+                self.overlay_output = self.click_output.clone();
                 self.launcher_open = false;
                 self.wallpaper_open = false;
                 // A pinned panel stays open over the overlay.
@@ -232,6 +244,7 @@ impl ShellState {
         if self.wallpaper_open != open {
             self.wallpaper_open = open;
             if open {
+                self.overlay_output = self.click_output.clone();
                 self.launcher_open = false;
                 self.session_open = false;
                 // A pinned panel stays open over the overlay.
@@ -244,8 +257,9 @@ impl ShellState {
     }
 }
 
-/// Runs `f` as a click on `output`'s bar: a panel or the sidebar it opens
-/// shows on that output, not on every monitor's bar.
+/// Runs `f` as a click on `output` (its bar, dock or desktop): a panel, the
+/// sidebar or a full-screen overlay it opens shows on that output, whichever
+/// one has the focus.
 pub fn on_bar<R>(output: &str, cx: &mut App, f: impl FnOnce(&mut App) -> R) -> R {
     let state = shell(cx);
     state.update(cx, |s, _| s.click_output = Some(output.to_string()));
@@ -1116,6 +1130,12 @@ mod tests {
         s.sidebar_output = Some("HDMI-A-1".into());
         assert!(s.sidebar_visible_on("HDMI-A-1"));
         assert!(!s.sidebar_visible_on("DP-1"));
+
+        // Overlays stay on it while they are open, not after.
+        s.overlay_output = Some("HDMI-A-1".into());
+        assert_eq!(s.overlay_clicked_on(), None);
+        s.launcher_open = true;
+        assert_eq!(s.overlay_clicked_on(), Some("HDMI-A-1"));
 
         s.bar_added("DP-1");
         s.bar_added("HDMI-A-1");

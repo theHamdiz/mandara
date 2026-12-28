@@ -393,7 +393,7 @@ impl DockMenu {
             MenuAction::Open => match item.kind {
                 Kind::Launcher | Kind::Applications => {
                     let s = crate::state::shell(cx);
-                    s.update(cx, |s, cx| s.set_launcher(true, cx));
+                    crate::state::on_bar(&self.monitor, cx, |cx| s.update(cx, |s, cx| s.set_launcher(true, cx)));
                 }
                 _ => super::launch_item(&item, None, cx),
             },

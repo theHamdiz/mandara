@@ -1023,6 +1023,20 @@ scripts or helper shell are installed. Mandara writes only its own XDG
 autostart entry; a custom entry with the same filename is left alone.
 Disable Mandara’s **Compositor → Integration → Start at login** setting to turn off that entry.
 
+**Shortcuts on Plasma.** Plasma decides which keys do what, so Mandara
+can't add its own. To open the launcher with a key:
+
+1. Open **System Settings → Keyboard → Shortcuts**.
+2. Choose **Add New → Command or Script** and enter
+   `mandara msg launcher toggle`.
+3. Give it a key. If Plasma says the key is taken, such as **Meta** for its
+   own application launcher, let Mandara have it or pick another.
+
+Nothing happens when you press it? Plasma may not find `mandara`: use the full
+path that `command -v mandara` prints in a terminal. Other commands work the
+same way, for example `mandara msg session menu toggle`; `mandara msg` lists
+them all ([Commands](commands.md)).
+
 Keep resolution, scaling, arrangement, input, window rules, effects and
 shortcuts in **Plasma System Settings**. Studio explains these limits; its
 **Displays → Shell on each display** controls still select where Mandara’s

@@ -6,8 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara installs through Nix again, and Studio shows contributors' new
-pictures.
+Mandara installs through Nix again, the launcher opens on the screen you click,
+GTK 4 apps follow a light/dark switch with the right colors, and Studio shows
+contributors' new pictures.
+
+### Improved
+
+- **Keyboard shortcuts on KDE Plasma, step by step.** The install guide now
+  shows how to open Mandara's launcher with a key there.
 
 ### Fixed
 
@@ -16,6 +22,14 @@ pictures.
   the latest Rust, 1.101. Building 0.67.0 from source with Rust 1.97 to 1.99
   failed the same way and works again too. Ready-made downloads were not
   affected.
+- **Light/dark switches reach GTK 4 apps with the right colors.** Mandara told
+  apps about the switch before it had written their new colors, so some, like
+  Transmission, kept the old ones until restarted. The colors now come first.
+  Thanks to @mqrkin.
+- **The launcher opens on the screen you click.** With two or more screens, on
+  desktops like KDE Plasma, clicking the launcher button could open it on the
+  screen with the active window instead. The session menu and wallpaper picker
+  follow your click too, from the bar, the dock and the desktop.
 - **Studio shows contributors' new pictures.** Someone who changed their
   picture on GitHub kept the old one in Studio → About. Studio now looks for a
   new one once a day and shows the saved one until then.
@@ -104,10 +118,6 @@ must.
 
 ### Fixed
 
-- **Light/dark switches reach GTK 4 apps with the right palette.** Mandara
-  told the desktop about the new color-scheme before the app templates for it
-  were written, so apps like Transmission repainted with the previous palette
-  and kept it until restarted. The announcement now waits for the templates.
 - **Icons that are already rounded tiles keep their size in the dock.** The
   dock shaped them a second time, so they came out smaller and lower than the
   folders beside them, with faint marks above them on a light dock. A white

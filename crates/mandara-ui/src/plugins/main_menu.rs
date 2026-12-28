@@ -1255,7 +1255,10 @@ fn tiles(
                             )
                         }),
                 )
-                .on_click(move |_, _, cx| run(cx)),
+                .on_click(move |_, window, cx| match crate::outputs::output_of(window, cx) {
+                    Some(output) => crate::state::on_bar(&output, cx, run),
+                    None => run(cx),
+                }),
             );
         }
         grid = grid.child(row);
