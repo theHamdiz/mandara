@@ -27,17 +27,7 @@ impl Catalog {
         let mut items = Vec::with_capacity(next.items.len());
         for old in self.items.iter() {
             if let Some(i) = next.items.iter().position(|l| l.full_name == old.full_name) {
-                let mut listing = next.items.remove(i);
-                // A failed metadata fetch must not erase a known release's text.
-                // Transfers and reused repository names cannot inherit it.
-                if listing.plugin.is_none()
-                    && old.id.is_some()
-                    && old.id == listing.id
-                    && old.owner.id.is_some()
-                    && old.owner.id == listing.owner.id
-                {
-                    listing.plugin.clone_from(&old.plugin);
-                }
+                let listing = next.items.remove(i);
                 items.push(if **old == listing {
                     old.clone()
                 } else {
@@ -77,40 +67,6 @@ mod tests {
         let remaining: Vec<_> = picks(&catalog.items, &shown).map(|l| l.full_name.as_str()).collect();
         assert_eq!(remaining, ["a/two", "a/three"]);
         assert_eq!(picks(&catalog.items, &catalog.items).count(), 0);
-    }
-
-    #[test]
-    fn metadata_failures_keep_release_text_only_for_the_same_repository_and_publisher() {
-        let mut original = listing("author/picker", "mandara-picker");
-        original.id = Some(1);
-        original.owner.id = Some(2);
-        original.plugin = Some(
-            toml::from_str(
-                "id='picker'\nname='Real Picker'\ndescription='Published description'\n",
-            )
-            .unwrap(),
-        );
-        let catalog = Catalog::default().merge(Results {
-            items: vec![original.clone()],
-            total: 1,
-        });
-        let mut missing = original;
-        missing.plugin = None;
-        let refreshed = catalog.merge(Results {
-            items: vec![missing.clone()],
-            total: 1,
-        });
-        assert!(Arc::ptr_eq(&catalog.items[0], &refreshed.items[0]));
-        assert_eq!(
-            refreshed.items[0].plugin.as_ref().unwrap().name,
-            "Real Picker"
-        );
-        missing.owner.id = Some(3);
-        let transferred = catalog.merge(Results {
-            items: vec![missing],
-            total: 1,
-        });
-        assert!(transferred.items[0].plugin.is_none());
     }
 
     fn listing(repo: &str, name: &str) -> Listing {
