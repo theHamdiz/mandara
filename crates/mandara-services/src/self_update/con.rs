@@ -37,7 +37,13 @@ const FLAGS: &str = "--terminal-only";
 /// installed ([`font_installed`]); without it, con uses its own.
 const FONT: &str = "CaskaydiaCove Nerd Font Mono";
 /// How con's releases name this system (`None`: no build for it).
-const ARCH: Option<&str> = if cfg!(target_arch = "x86_64") { Some("x86_64") } else { None };
+const ARCH: Option<&str> = if cfg!(target_arch = "x86_64") {
+    Some("x86_64")
+} else if cfg!(target_arch = "aarch64") {
+    Some("arm64")
+} else {
+    None
+};
 
 /// con, for the code it shares with the other apps.
 pub static CON: TarballApp = TarballApp {
@@ -49,7 +55,7 @@ pub static CON: TarballApp = TarballApp {
         lock_file: ".con.lock",
         work_prefixes: [".con-download-", ".con-staging-", ".con-removed-"],
         cache_file: "con-update.json",
-        unsupported: mandara_i18n::tk("{app} publishes its Linux build for 64-bit Intel and AMD systems with glibc only"),
+        unsupported: mandara_i18n::tk("{app} publishes its Linux build for 64-bit Intel, AMD and Arm systems with glibc only"),
         pick: pick_release,
         cache_holds: |_| true,
     },
@@ -77,7 +83,8 @@ pub fn pick_release(body: &[u8]) -> Result<Option<Release>, String> {
     super::bundled::pick_release(body, &Rules { archive_name, sums_file: SUMS_FILE, accepts, wanted: |_| false })
 }
 
-/// con publishes a build for x86-64, linked against glibc.
+/// con publishes builds for x86-64 and (since beta.250) 64-bit Arm, linked
+/// against glibc.
 pub fn supported() -> bool {
     cfg!(all(target_os = "linux", target_env = "gnu")) && ARCH.is_some()
 }

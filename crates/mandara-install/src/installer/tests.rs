@@ -2290,8 +2290,8 @@ fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
     assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
     assert!(host.text().contains("Using the skwir already installed"));
-    // On 64-bit Arm the Music app's row is still there.
-    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 5), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 4)] {
+    // On 64-bit Arm the Music app's and Terminal app's rows are still there.
+    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 6), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 4)] {
         let mut host = FakeHost::with(&["pacman", "sudo"]);
         host.tty = true;
         host.menus = vec![install];
@@ -2440,6 +2440,16 @@ fn con_is_installed_only_when_asked_for() {
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     assert!(!ran(&mut host, args()) && !host.text().contains("Terminal app"), "{}", host.text());
     assert!(ran(&mut FakeHost::with(&["pacman", "sudo"]), InstallArgs { con: true, ..args() }), "--con");
+    // On 64-bit Arm too; not where con has no build.
+    for (facts, wanted) in [
+        (Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, true),
+        (Facts { arch: "riscv64".into(), ..f.facts(Family::Arch) }, false),
+        (Facts { libc: "musl", ..f.facts(Family::Arch) }, false),
+    ] {
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        run(&mut host, &FakeProbe::default(), facts, InstallArgs { con: true, ..args() }).unwrap();
+        assert_eq!(host.ran().contains(&apply), wanted);
+    }
     // Its row starts at no: Install leaves it out, one press adds it.
     for (menus, wanted) in [(vec![7], false), (vec![5, 7], true)] {
         let mut host = FakeHost::with(&["pacman", "sudo"]);

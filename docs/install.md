@@ -301,8 +301,8 @@ updates itself, so you're told about each version only once.
 
 <img src="../assets/apps/con.png" width="20" height="20" alt=""> [con](https://github.com/nowledge-co/con-terminal) is a terminal built with the
 same toolkit as Mandara. It's yours to add; Mandara never installs it by
-itself, and your terminal stays the one you chose. For 64-bit Intel and AMD
-Linux with glibc, on a home-folder install:
+itself, and your terminal stays the one you chose. For 64-bit Intel, AMD and
+Arm Linux with glibc, on a home-folder install:
 
 - **Add it:** the Terminal app row of the setup screen, `mandara install --con`,
   **Install** in Studio → Applications → Mandara apps, or

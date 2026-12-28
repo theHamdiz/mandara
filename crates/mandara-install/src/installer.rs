@@ -132,8 +132,8 @@ impl Bundled {
     /// The systems its releases carry a build for (all need glibc).
     fn arches(self) -> &'static [&'static str] {
         match self {
-            Bundled::Skwir | Bundled::Con => &["x86_64"],
-            Bundled::Playhead => &["x86_64", "aarch64"],
+            Bundled::Skwir => &["x86_64"],
+            Bundled::Playhead | Bundled::Con => &["x86_64", "aarch64"],
         }
     }
 }
