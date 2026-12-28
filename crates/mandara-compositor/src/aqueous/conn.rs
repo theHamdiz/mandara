@@ -69,7 +69,7 @@ impl Conn {
     pub fn request(&mut self, op: &str, params: impl Serialize) -> Result<Reply> {
         let session = (!self.session.is_empty()).then_some(self.session.as_str());
         let id = self.writer.send(&mut (&self.stream), session, op, params)?;
-        let text = self.reader.next_frame()?.ok_or_else(|| anyhow!("aqueous: the connection closed before reply {id}"))?;
+        let text = self.reader.next_frame()?.ok_or_else(|| anyhow::Error::from(Closed).context(format!("aqueous: no reply {id}")))?;
         Frame::parse(text)?.into_reply(id)
     }
 
@@ -86,6 +86,25 @@ impl Conn {
             (None, ..) => bail!("aqueous: an unsolicited reply on the event connection"),
         }
     }
+}
+
+/// The compositor closed the connection before it replied.
+#[derive(Debug)]
+struct Closed;
+
+impl std::fmt::Display for Closed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the connection closed")
+    }
+}
+
+impl std::error::Error for Closed {}
+
+/// Whether a request failed because the compositor had closed the
+/// connection, and not because it was slow or answered with an error.
+pub fn was_closed(err: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionReset};
+    err.is::<Closed>() || err.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), BrokenPipe | ConnectionReset))
 }
 
 /// Whether an error leaves the connection usable: the server answered
