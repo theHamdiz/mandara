@@ -461,6 +461,8 @@ pub fn any_icon_at(spec: &str, size: f32, decode_size: f32, tint: Color) -> gpui
     use gpui::{ObjectFit, StyledImage as _, img};
     let spec = spec.trim();
     let bundled = if spec == BRAND_SPEC { Some(crate::launcher_art::PHOENIX_PATH) } else { crate::launcher_art::find(spec).map(|icon| icon.path) };
+    // An app icon Mandara carries, by its path: the dock's install tile.
+    let bundled = bundled.or_else(|| crate::launcher_art::PARTNER_APPS.iter().map(|app| app.path).find(|path| *path == spec));
     if let Some(path) = bundled {
         return embedded(path, size, decode_size);
     }
