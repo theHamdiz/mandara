@@ -5,7 +5,7 @@
 //! went into a new Look named after it: "Harbor · Custom", then "Harbor ·
 //! Custom · Custom", and so on, their files alike. A change now stays in
 //! the Look ([`super::keep_changes_in`]), and [`tidy_in`] puts the names
-//! right once, when the shell starts:
+//! right once ([`DONE_FILE`]), when the shell first starts:
 //!
 //! * "Harbor · Custom · Custom" becomes "Harbor 2" (the next free number,
 //!   the oldest copy first, so the highest is the latest); a copy of a
@@ -29,6 +29,9 @@ use crate::looks;
 const RENAMED_FILE: &str = ".renamed";
 /// In the folder of your Looks: the files as they were.
 const BACKUP_DIR: &str = "before-cleanup";
+/// In the folder of your Looks: the names were put right, so whatever a Look
+/// is called from now on is a name you gave it.
+const DONE_FILE: &str = ".tidied";
 /// Most of [`RENAMED_FILE`] that is read.
 const RENAMED_MAX_BYTES: u64 = 64 * 1024;
 const SEPARATOR: &str = " · ";
@@ -91,9 +94,23 @@ fn back_up(dir: &Path, id: &str) -> Result<()> {
 }
 
 /// Gives the nested copies in `dir` plain names (see the module docs).
-/// Returns each id that changed with its new one. Most starts have
-/// nothing to do and list the folder at most.
+/// Returns each id that changed with its new one. Runs once: later starts
+/// only see that it was done.
 pub fn tidy_in(dir: &Path) -> Result<Vec<(String, String)>> {
+    let done = dir.join(DONE_FILE);
+    if done.exists() {
+        return Ok(Vec::new());
+    }
+    let moved = name_plainly(dir)?;
+    // A folder that can't be written (a managed one) just gets another look
+    // at the next start.
+    if let Err(err) = crate::write_atomic(&done, b"") {
+        tracing::debug!("looks: {} wasn't written: {err:#}", done.display());
+    }
+    Ok(moved)
+}
+
+fn name_plainly(dir: &Path) -> Result<Vec<(String, String)>> {
     // Every copy's file was named after it.
     if !taken_ids_in(dir).iter().any(|id| id.contains("-custom")) {
         return Ok(Vec::new());
@@ -119,10 +136,16 @@ pub fn tidy_in(dir: &Path) -> Result<Vec<(String, String)>> {
     let mut settled: Vec<(UserLook, String)> = settled.into_iter().map(|(look, base, _)| (look, base)).collect();
     // The names you gave are taken before any copy gets one.
     let kept_names: Vec<String> = todo.iter().filter(|(_, _, numbers)| numbers.is_empty()).map(|(look, ..)| look.name.clone()).collect();
-    let mut moved = Vec::new();
+    // Written down by a cleanup that was stopped halfway.
+    let mut renamed = renamed_in(dir);
+    let mut ids = taken_ids_in(dir);
+    let (mut moved, mut plain_looks) = (Vec::new(), Vec::new());
     for (old, base, numbers) in todo {
         back_up(dir, &old.id)?;
-        let twin = settled.iter().find(|(look, family)| !numbers.is_empty() && same_name(family, &base) && same_look(look, &old));
+        let twin = settled.iter().find(|(look, family)| {
+            let already = renamed.get(&old.id) == Some(&look.id);
+            !numbers.is_empty() && (already || same_name(family, &base)) && same_look(look, &old)
+        });
         if let Some((twin, _)) = twin {
             moved.push((old.id.clone(), twin.id.clone()));
             continue;
@@ -133,24 +156,28 @@ pub fn tidy_in(dir: &Path) -> Result<Vec<(String, String)>> {
             let plain = if builtin(&base) { format!("{base}{SEPARATOR}{CUSTOM}") } else { base.clone() };
             look.name = std::iter::once(plain.clone()).chain((2..).map(|n| format!("{plain} {n}"))).find(|name| !taken(name)).unwrap_or(plain);
         }
-        let mut ids = taken_ids_in(dir);
         ids.retain(|id| *id != old.id);
         look.id = unique_id(&look.name, &ids);
-        save_in(dir, &look)?;
+        // The old file stays until the end, so its name isn't free yet.
+        ids.extend([old.id.clone(), look.id.clone()]);
         if look.id != old.id {
             moved.push((old.id, look.id.clone()));
         }
+        plain_looks.push(look.clone());
         settled.push((look, base));
     }
-    // The old ids are written down before their files go, so a stop in
-    // between loses none; the next start finishes the job.
-    let mut renamed = renamed_in(dir);
+    // First where each goes, then the new files, and only then do the old
+    // ones go: a stop in between loses none, and the next start finishes
+    // the job with the same names.
     for (old, new) in &moved {
         renamed.values_mut().filter(|now| *now == old).for_each(|now| now.clone_from(new));
         renamed.insert(old.clone(), new.clone());
     }
     renamed.retain(|old, new| old != new);
     crate::write_atomic(&dir.join(RENAMED_FILE), toml::to_string(&renamed).context("writing the renamed looks")?.as_bytes())?;
+    for look in &plain_looks {
+        save_in(dir, look)?;
+    }
     for (old, _) in &moved {
         delete_in(dir, old)?;
     }
@@ -214,6 +241,7 @@ mod tests {
         tidy_in(dir).unwrap();
         let names: Vec<(String, String)> = list_in(dir).into_iter().map(|l| (l.name, l.id)).collect();
         let expected = [
+            ("Garden", "garden"),
             ("Harbor", "corniche-dusk-custom"),
             ("Harbor 2", "harbor-2"),
             ("Harbor 3", "harbor-3"),
@@ -221,7 +249,6 @@ mod tests {
             // Named by you: only one ending, and no Look "Mine" it copies.
             ("Mine · Custom", "mine-custom"),
             ("Phosphor · Custom", "phosphor-custom"),
-            ("Garden", "garden"),
             ("Zen · Custom", "zen-custom"),
         ];
         assert_eq!(names, expected.map(|(n, i)| (n.to_string(), i.to_string())));
@@ -236,17 +263,48 @@ mod tests {
         assert_eq!(tidy_in(dir).unwrap(), Vec::new());
     }
 
-    /// Stopped after the new files were written and before the old ones
-    /// went: the next start ends with the same Looks.
+    /// Stopped at any point (here: the old files are back beside the new
+    /// ones, some or all of them): the next start ends with the same Looks.
     #[test]
     fn a_cleanup_that_was_stopped_is_finished() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path();
-        let copy = look("Evening · Custom · Custom", "evening-custom-custom", "zen", 0.7);
-        save_in(dir, &copy).unwrap();
-        save_in(dir, &UserLook { name: "Evening".into(), id: "evening".into(), ..copy }).unwrap();
-        assert_eq!(tidy_in(dir).unwrap(), [("evening-custom-custom".to_string(), "evening".to_string())]);
-        assert_eq!(list_in(dir).len(), 1);
+        let olds = [
+            look("Evening", "evening", "zen", 0.6),
+            look("Evening · Custom", "evening-custom", "zen", 0.7),
+            look("Evening · Custom · Custom", "evening-custom-custom", "zen", 0.8),
+        ];
+        olds.iter().for_each(|l| drop(save_in(dir, l).unwrap()));
+        let moved = tidy_in(dir).unwrap();
+        assert_eq!(moved.len(), 2);
+        let names = || list_in(dir).into_iter().map(|l| (l.name.clone(), l.id.clone(), l.to_text().unwrap())).collect::<Vec<_>>();
+        let finished = names();
+        assert_eq!(finished.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["Evening", "Evening 2", "Evening 3"]);
+        for back in [&olds[1..2], &olds[2..], &olds[1..]] {
+            for gone in ["", "evening-3"] {
+                std::fs::remove_file(dir.join(DONE_FILE)).unwrap();
+                back.iter().for_each(|l| drop(save_in(dir, l).unwrap()));
+                // The new file of the last one wasn't written yet.
+                if back.last().unwrap().id == "evening-custom-custom" && !gone.is_empty() {
+                    delete_in(dir, gone).unwrap();
+                }
+                tidy_in(dir).unwrap();
+                assert_eq!(names(), finished);
+            }
+        }
+    }
+
+    /// Afterwards the names are yours, whatever they are.
+    #[test]
+    fn a_name_you_give_later_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = &root.path().join("looks");
+        assert_eq!(tidy_in(dir).unwrap(), Vec::new());
+        save_in(dir, &look("Harbor", "harbor", "zen", 0.5)).unwrap();
+        save_in(dir, &look("Harbor · Custom", "harbor-custom", "zen", 0.6)).unwrap();
+        assert_eq!(tidy_in(dir).unwrap(), Vec::new());
+        assert_eq!(list_in(dir).len(), 2);
+        assert_eq!(list_in(dir)[1].name, "Harbor · Custom");
     }
 
     #[test]
@@ -255,6 +313,5 @@ mod tests {
         save_in(root.path(), &look("Zen · Custom", "zen-custom", "zen", 0.7)).unwrap();
         assert_eq!(tidy_in(root.path()).unwrap(), Vec::new());
         assert!(!root.path().join(BACKUP_DIR).exists() && !root.path().join(RENAMED_FILE).exists());
-        assert_eq!(tidy_in(&root.path().join("missing")).unwrap(), Vec::new());
     }
 }
