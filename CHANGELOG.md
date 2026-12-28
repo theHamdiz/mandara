@@ -27,6 +27,8 @@ Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
+- **A Look with only a new color stays in your list.** Looks you saved after
+  changing nothing but their color are back among yours.
 - **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as
   active when the NixOS module set it up. Your system's own configuration
   chooses the login screen there, so Studio says so in place of buttons that

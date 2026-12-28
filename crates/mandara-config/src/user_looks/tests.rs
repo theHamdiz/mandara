@@ -565,6 +565,23 @@ fn a_look_saved_now_keeps_the_spring_you_gave_it() {
 /// A Look from before places were turned keeps the side it was arranged on,
 /// however often and in whichever language it is read again.
 #[test]
+fn a_look_that_only_changes_its_color_reads_back() {
+    use mandara_theme::{Color, ThemeSource};
+    let seeded = looks::LOOKS.iter().find(|l| matches!(l.apply(&ShellConfig::default(), LookOptions::default()).theme.source, ThemeSource::Seed { .. })).unwrap();
+    let mut cfg = seeded.apply(&ShellConfig::default(), LookOptions::default());
+    let ThemeSource::Seed { color, .. } = &mut cfg.theme.source else { unreachable!() };
+    *color = Color::from_rgba8(12, 160, 90, 255);
+    let wanted = cfg.theme.source.clone();
+    let text = UserLook::child(seeded, delta_over(seeded, &cfg), &[], "2026-12-28").to_text().unwrap();
+    let back = parse(&text).unwrap();
+    assert_eq!(back.apply(&ShellConfig::default(), LookOptions::default()).unwrap().theme.source, wanted);
+    // A file that kept the colour alone, as earlier versions wrote it.
+    let short: String = text.lines().filter(|l| !l.starts_with("kind = \"seed\"") && !l.starts_with("variant = ")).map(|l| format!("{l}\n")).collect();
+    assert_ne!(short, text);
+    assert_eq!(parse(&short).unwrap().apply(&ShellConfig::default(), LookOptions::default()).unwrap().theme.source, wanted);
+}
+
+#[test]
 fn an_older_look_is_read_the_same_after_a_change_of_language() {
     use mandara_i18n::{Lang, with_language};
     let dir = tempfile::tempdir().unwrap();

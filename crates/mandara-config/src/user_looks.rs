@@ -358,6 +358,7 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         }
         unset.retain(|u| !u.starts_with("theme.source"));
     }
+    whole_source(&mut settings, &projection(cfg));
     if let Some(Value::Table(theme)) = settings.get("theme")
         && theme.is_empty()
     {
@@ -743,6 +744,16 @@ fn parse_arranged(text: &str, rtl: impl FnOnce() -> bool) -> Result<UserLook> {
             bail!("{path}: a look can't run commands");
         }
     }
+    // Looks from before 0.72 may hold only the part of their colours that
+    // differs from their parent's.
+    if let Some(Value::Table(src)) = source_of(&mut look.settings)
+        && !src.contains_key("kind")
+        && let Some(Value::Table(whole)) = source_of(&mut projection(&parent.apply(&ShellConfig::default(), LookOptions::default())))
+    {
+        for (key, v) in whole.iter() {
+            src.entry(key.clone()).or_insert_with(|| v.clone());
+        }
+    }
     if let Some(Value::Table(theme)) = look.settings.get("theme")
         && let Some(Value::Table(src)) = theme.get("source")
     {
@@ -800,6 +811,21 @@ fn parse_arranged(text: &str, rtl: impl FnOnce() -> bool) -> Result<UserLook> {
     }
     upgrade_motion(&mut look, parent);
     Ok(look)
+}
+
+/// Where the colours of `settings` come from.
+fn source_of(settings: &mut Table) -> Option<&mut Value> {
+    settings.get_mut("theme")?.as_table_mut()?.get_mut("source")
+}
+
+/// Writes all of `full`'s colour source into `settings` when it holds any: a
+/// seed's colour says nothing without its kind.
+fn whole_source(settings: &mut Table, full: &Table) {
+    if let Some(own) = source_of(settings)
+        && let Some(all) = crate::profiles::get_path(full, "theme.source")
+    {
+        *own = all.clone();
+    }
 }
 
 /// The spring fields of `[motion]` a Look owns.
