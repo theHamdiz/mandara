@@ -39,6 +39,9 @@ start typing in any panel you open with a shortcut.
   in Studio → Wallpaper and one wallpaper stays in place behind your
   workspaces, in the Overview too, while windows and widgets move. Transitions
   and video wallpapers play as before. Thanks to @Asanilo for the idea.
+- **A border for the dock.** Studio → Dock → Appearance draws a line around it,
+  as wide and as see-through as you like, in your theme's accent, a neutral
+  tone or a color of your own. Thanks to @TheDifferentOne for the idea.
 - **Plugins can build a taskbar of their own:** app icons, hover and right
   clicks on any part of a bar item, a panel that opens right at that part,
   and, with your permission, live window pictures they show but never get.
@@ -65,6 +68,8 @@ start typing in any panel you open with a shortcut.
 - **Brightness follows the screen you use.** With the laptop's own screen off,
   the sidebar's slider and the brightness keys now change the monitor that is
   on, starting from its real level. Thanks to @TheDifferentOne for the report.
+- **World clocks sit straight on the bar.** A city's short name and its time now
+  share one line. Thanks to @TheDifferentOne for the report.
 - **One press of Enter is one press.** Buttons, switches and cards in plugins
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back

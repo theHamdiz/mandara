@@ -355,7 +355,8 @@ fn level_after_write(known: Option<f32>, requested: f32, confirmed: Option<f32>,
 /// first brightness key starts from the real level where they are what it
 /// changes: on a desktop, or with the laptop's own screen off.
 pub fn prime_ddc_level(cx: &mut App) {
-    let asked = begin_ddc_read(cx);
+    // (While a write is on its way the monitors still tell their old level.)
+    let Some(asked) = begin_ddc_read(cx) else { return };
     let cfg = config(cx).read(cx).snapshot();
     if !cfg.displays.brightness.ddc || mandara_services::backlight::primary().is_some() {
         return;
@@ -369,11 +370,12 @@ pub fn prime_ddc_level(cx: &mut App) {
 }
 
 /// What a read of the monitors' level must still find to count: the writes
-/// and the reads asked for so far.
-fn begin_ddc_read(cx: &mut App) -> (u64, u64) {
+/// and the reads asked for so far. `None` while a write hasn't ended, which
+/// tells the level itself.
+fn begin_ddc_read(cx: &mut App) -> Option<(u64, u64)> {
     let requests = cx.default_global::<DdcRequest>();
     requests.reads += 1;
-    (requests.latest, requests.reads)
+    (requests.open == 0).then_some((requests.latest, requests.reads))
 }
 
 /// The monitors answered the read `asked` with `level`. A level set, or
@@ -805,16 +807,19 @@ mod tests {
     /// one asked for last is right, whichever answers first.
     #[gpui::test]
     fn only_the_newest_read_of_the_monitors_counts(cx: &mut gpui::TestAppContext) {
-        use super::{begin_ddc_read, begin_ddc_write, ddc_level, end_ddc_read};
+        use super::{begin_ddc_read, begin_ddc_write, ddc_level, end_ddc_read, end_ddc_write};
         cx.update(|cx| {
-            let (old, new) = (begin_ddc_read(cx), begin_ddc_read(cx));
+            let (old, new) = (begin_ddc_read(cx).unwrap(), begin_ddc_read(cx).unwrap());
             end_ddc_read(new, Some(0.8), cx);
             end_ddc_read(old, Some(0.2), cx);
             assert_eq!(ddc_level(cx), Some(0.8));
-            let before = begin_ddc_read(cx);
-            begin_ddc_write(0.5, cx);
+            let before = begin_ddc_read(cx).unwrap();
+            let write = begin_ddc_write(0.5, cx);
             end_ddc_read(before, Some(0.8), cx);
             assert_eq!(ddc_level(cx), Some(0.5), "set meanwhile");
+            assert!(begin_ddc_read(cx).is_none(), "the monitors haven't taken it yet");
+            end_ddc_write(write, 0.5, true, cx);
+            assert!(begin_ddc_read(cx).is_some());
         });
     }
 

@@ -516,8 +516,17 @@ impl UserLook {
     }
 }
 
-/// `name`, or with the next number when a Look among `taken` has it.
+/// `name` as a Look can have it (`None`: nothing is left of it).
+pub(crate) fn clean_name(name: &str) -> Option<String> {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// `name` as it is saved, or with the next number when a Look among `taken`
+/// has it.
 pub fn free_name(name: &str, taken: &[String]) -> String {
+    let name = &clean_name(name).unwrap_or_default();
     let used = |name: &str| taken.iter().any(|t| t.to_lowercase() == name.to_lowercase()) || looks::LOOKS.iter().any(|l| l.name.eq_ignore_ascii_case(name));
     let numbered = |n: u32| {
         let ending = format!(" {n}");

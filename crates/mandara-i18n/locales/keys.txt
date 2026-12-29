@@ -249,6 +249,7 @@ A lantern of scalloped accent buttons and tonal tiles hanging from the top edge
 A launch counts half as much after this many days
 A library of the hadith collections, downloaded on demand, with a hadith of the day, a reader, search and bookmarks (opt-in)
 A light drizzle. A hood will do.
+A line around the dock; 0 draws none
 A line under the greeting (optional)
 A list needs a name
 A list's name (empty: every list)
@@ -1189,7 +1190,9 @@ Boot menu
 Booted
 Booted: {n}
 Border
+Border color
 Border grab area
+Border opacity
 Border width
 Both
 Both Shift keys
@@ -2116,6 +2119,7 @@ Curtains of northern light over a starry night
 Custom
 Custom accent
 Custom bitrate
+Custom color
 Custom colour
 Custom command
 Custom greetd greeter
@@ -3176,6 +3180,7 @@ Follows Studio → Motion
 Follows the desktop's transition (Fit & effects)
 Follows which window has focus
 Follows your desktop
+Follows your theme, or a color you pick
 Font
 Font families, size and weight, a font library, and syncing fonts to your apps
 Font library
@@ -3574,6 +3579,7 @@ Helper
 Henry David Thoreau
 Heraclitus
 Hero clocks on the desktop: analog and cookie dials, stacked cards, dot matrix, digit boxes, a slanted HUD, your own text lines, orbits, day and year progress, and the depth clock behind the wallpaper's subject
+Hex, like #1e1e2e
 Hibernate
 Hidden
 Hidden apps
@@ -4748,6 +4754,7 @@ Lower it to let the desktop show through (floating or rounded side panels)
 Lower it to let the desktop show through panels
 Lower it to let the desktop show through the ring
 Lower it to let your wallpaper and windows show through the bar
+Lower lets what is behind it show through
 Lower lets windows show through
 Lower lets windows show through popups
 Lower the bar's or the panels' opacity to see the blur through them
@@ -6401,6 +6408,7 @@ Photo by {author}
 Photo frame
 Pick
 Pick Command as the action first
+Pick Custom as the border color first
 Pick Microphone or Both under Sound first
 Pick System sound or Both under Sound first
 Pick a cursor theme folder or an archive (.tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)
@@ -7750,6 +7758,7 @@ Session menu
 Sessions before a long break
 Set
 Set DHCP or a static address; DNS servers comma-separated (applies on reconnect)
+Set a border width first
 Set a layer's volume or the master volume (0–100)
 Set a password now
 Set a task's progress: a percent (40 or 40%) or a count (3/10), optionally a new label

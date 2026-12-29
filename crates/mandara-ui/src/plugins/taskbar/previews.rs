@@ -291,10 +291,14 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
 }
 
 /// The picture of `w` in a well `width` px wide, or its app's icon where
-/// there is none (yet).
+/// there is none (yet). Captured only while it can be seen: an app with many
+/// windows scrolls past most of them.
 fn picture(w: &Toplevel, width: f32, icon: f32, radius: f32, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let shot = crate::window_pictures::picture("taskbar-preview", w.id, width, window, cx);
+    let (seen, watch) = crate::window_pictures::in_view(("taskbar-preview-well", w.id).into(), window, cx);
+    let shot = seen.then(|| crate::window_pictures::picture("taskbar-preview", w.id, width, window, cx)).flatten();
     let well = div()
+        .relative()
+        .child(watch)
         .flex_none()
         .w(px(width))
         .h(px(picture_h(width)))
