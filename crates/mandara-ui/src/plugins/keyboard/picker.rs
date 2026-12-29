@@ -72,10 +72,16 @@ fn shown(open: bool, layouts: &Rc<Layouts>, size: &Rc<Cell<Size<Pixels>>>, cx: &
     });
     let (layouts, size) = (layouts.clone(), size.clone());
     cx.spawn(async move |cx| {
-        let found = task.await;
+        let mut found = task.await;
         cx.update(|cx| {
             if layouts.look.get() != look {
                 return;
+            }
+            // No keymap to read (no keyboard plugged in): the layout the
+            // bar shows is the one there is.
+            if found.is_empty() {
+                let active = hub(cx).read(cx).keyboard_layout.clone();
+                found.extend((!active.is_empty()).then_some((None, active)));
             }
             size.set(panel_size(found.len()));
             layouts.list.replace(found.into_iter().map(|(xkb, name)| Layout { code: short_code(&name).into(), name: name.into(), xkb }).collect());
