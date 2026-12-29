@@ -639,11 +639,12 @@ fn paint_view(
 
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
+                    let edge_fade = window.edge_fade();
 
-                    // Prepaint can only predict the opacity paint applies: an ancestor's
+                    // Prepaint can only predict the opacity and scroll fades paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
                     // isn't known until prepaint finishes. The key records what was
-                    // actually painted, and output replayed under a different opacity is
+                    // actually painted, and output replayed under different ones is
                     // redrawn on the next frame.
                     if let Some(element) = element {
                         let refreshing = mem::replace(&mut window.refreshing, true);
@@ -652,9 +653,12 @@ fn paint_view(
                         element_state.accessed_entities.extend(accessed_entities);
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;
+                        element_state.cache_key.edge_fade = edge_fade;
                     } else {
                         window.reuse_paint(element_state.paint_range.clone());
-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
+                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
+                            || element_state.cache_key.edge_fade != edge_fade
+                        {
                             window.request_animation_frame();
                         }
                     }

@@ -2262,6 +2262,10 @@ pub struct Interactivity {
     /// Mandara patch: how far this container can scroll, from the last
     /// layout.
     pub(crate) scroll_max: Cell<Point<Pixels>>,
+    /// Mandara patch: the scroll offset the children were last placed at. A
+    /// listener can move the scroll handle before paint; the edge fades
+    /// describe what is on screen.
+    pub(crate) placed_scroll: Cell<Point<Pixels>>,
     /// Mandara patch: fade width for scrolled edges (zero disables).
     pub(crate) scroll_fade: Pixels,
     /// Mandara patch: see [`InteractiveElement::scrolls_by_touch`].
@@ -2564,11 +2568,7 @@ impl Interactivity {
             return bands;
         };
         let scroll_max = self.scroll_max.get();
-        let offset = self
-            .scroll_offset
-            .as_ref()
-            .map(|o| *o.borrow())
-            .unwrap_or_default();
+        let offset = self.placed_scroll.get();
         if style.overflow.y == Overflow::Scroll && scroll_max.y > Pixels::ZERO {
             let band = EdgeFadeBand::from_scroll(
                 mask.bounds.top(),
@@ -2686,6 +2686,7 @@ impl Interactivity {
                 scroll_handle_state.bounds = bounds;
             }
 
+            self.placed_scroll.set(*scroll_offset);
             *scroll_offset
         } else {
             Point::default()
@@ -6312,6 +6313,97 @@ mod tests {
         );
         // Sentinel + vertical entry + horizontal child entry = 3.
         assert_eq!(entries, 3);
+    }
+
+    /// A listener that scrolls after the children are placed doesn't change
+    /// this frame's fades: they follow what is drawn, and the next frame
+    /// follows the new position.
+    #[gpui::test]
+    fn scroll_fade_follows_the_drawn_position(cx: &mut TestAppContext) {
+        use crate::{EdgeFadeBand, EdgeFadeChain, canvas};
+
+        struct Scroller {
+            handle: ScrollHandle,
+            observed: Rc<RefCell<EdgeFadeChain<Pixels>>>,
+        }
+
+        impl Render for Scroller {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (handle, observed) = (self.handle.clone(), self.observed.clone());
+                div().size_full().child(
+                    div()
+                        .on_children_prepainted(move |_, _, _| handle.set_offset(point(px(0.), px(-200.))))
+                        .id("scroller")
+                        .size(px(100.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.handle)
+                        .scroll_fade(px(20.))
+                        .child(canvas(|_, _, _| {}, move |_, _, window, _| *observed.borrow_mut() = window.edge_fade()).w(px(100.)).h(px(300.))),
+                )
+            }
+        }
+
+        let (handle, observed) = (ScrollHandle::new(), Rc::new(RefCell::new(EdgeFadeChain::default())));
+        let window = cx.add_window({
+            let (handle, observed) = (handle.clone(), observed.clone());
+            move |_, _| Scroller { handle, observed }
+        });
+        handle.set_offset(point(px(0.), px(0.)));
+        let draw = |cx: &mut TestAppContext| cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        draw(cx);
+        assert_eq!(observed.borrow().bands(), &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(20.))], "still at the top");
+        draw(cx);
+        assert_eq!(observed.borrow().bands(), &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))], "at the end");
+    }
+
+    /// A cached child inside a scroller whose hover style stops it scrolling
+    /// gets its fade back once the pointer leaves.
+    #[gpui::test]
+    fn cached_view_gets_its_fade_back_after_a_hover(cx: &mut TestAppContext) {
+        use crate::{Entity, StyleRefinement, red};
+
+        struct Row;
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().bg(red())
+            }
+        }
+
+        struct Host {
+            row: Entity<Row>,
+            handle: ScrollHandle,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let mut scroller = div().size(px(100.)).hover(|style| style.overflow_y_hidden());
+                scroller.style().overflow.y = Some(Overflow::Scroll);
+                let interactivity = scroller.interactivity();
+                interactivity.tracked_scroll_handle = Some(self.handle.clone());
+                interactivity.scroll_fade = px(20.);
+                div().size_full().child(scroller.child(self.row.clone().cached(StyleRefinement::default().w(px(100.)).h(px(300.)))))
+            }
+        }
+
+        let row = cx.new(|_| Row);
+        let window = cx.add_window(|_, _| Host { row, handle: ScrollHandle::new() });
+        let mut draw_at = |position: Point<Pixels>| {
+            window.update(cx, |_, window, cx| {
+                window.simulate_mouse_move(position, cx);
+                cx.notify();
+            }).unwrap();
+            for _ in 0..3 {
+                let (faded, requested) = cx.update_window(window.into(), |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    (window.rendered_frame.scene.quads[0].background.edge_fade_id() != 0, window.simulate_next_frame(cx))
+                }).unwrap();
+                if requested == 0 { return faded; }
+            }
+            panic!("the cached child kept requesting frames");
+        };
+        let (outside, inside) = (point(px(500.), px(500.)), point(px(50.), px(50.)));
+        assert!(draw_at(outside), "scrolls, so it fades");
+        assert!(!draw_at(inside), "the hover style stops the scrolling");
+        assert!(draw_at(outside), "the fade is back");
     }
 
     #[gpui::test]

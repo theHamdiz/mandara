@@ -3826,6 +3826,27 @@ mod tests {
         Ok(())
     }
 
+    /// Mandara patch: every band of a long chain counts, the outermost too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edge_fade_chain_applies_every_band() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut scene = Scene::default();
+        let top = |length: f32| gpui::EdgeFadeBand::vertical(ScaledPixels(0.0), ScaledPixels(length), ScaledPixels(64.0), ScaledPixels(0.0));
+        let bands: Vec<_> = std::iter::once(20).chain(1..=12).map(|length| top(length as f32 / if length == 20 { 1.0 } else { 2.0 })).collect();
+        for (x, bands) in [(0.0, &bands[..]), (32.0, &bands[..1])] {
+            let id = scene.intern_edge_fade_chain(bands);
+            scene.insert_primitive_with_edge_fade(solid_quad(x, 0.0, 32.0, 64.0, gpui::red()), id);
+        }
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        // Past the short bands only the outermost, 20 px one is left.
+        let (chain, alone) = (image.get_pixel(16, 10).0[0], image.get_pixel(48, 10).0[0]);
+        assert!((110..=165).contains(&alone), "half faded, was {alone}");
+        assert!(chain.abs_diff(alone) <= 1, "the outermost band is dropped: {chain} vs {alone}");
+        Ok(())
+    }
+
     /// Mandara patch: paths render at their frame position through a path
     /// texture that only covers their bounding box, gradients stay anchored in
     /// frame space, and frames without paths allocate nothing.

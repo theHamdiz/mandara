@@ -104,7 +104,6 @@ struct EdgeFadeEntry {
 
 // Mandara patch: scroll edge-fade uniform table bounds.
 const MAX_EDGE_FADES: u32 = 64u;
-const MAX_EDGE_FADE_HOPS: u32 = 8u;
 
 struct EdgeFadeTable {
     entries: array<EdgeFadeEntry, MAX_EDGE_FADES>,
@@ -423,7 +422,7 @@ fn edge_fade_alpha(position: vec2<f32>, fade_id: u32) -> f32 {
     }
     var alpha = 1.0;
     var id = fade_id;
-    for (var step = 0u; step < MAX_EDGE_FADE_HOPS; step = step + 1u) {
+    for (var step = 0u; step < MAX_EDGE_FADES; step = step + 1u) {
         if (id == 0u || id >= MAX_EDGE_FADES) {
             break;
         }

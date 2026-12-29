@@ -11,7 +11,12 @@ use crate::{
     StyleRefinement, Styled, Window, point, px, size,
 };
 use smallvec::SmallVec;
-use std::{cell::RefCell, cmp, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    cmp,
+    ops::Range,
+    rc::Rc,
+};
 
 use super::ListHorizontalSizingBehavior;
 
@@ -369,6 +374,8 @@ impl Element for UniformList {
         };
 
         let shared_scroll_offset = self.interactivity.scroll_offset.clone().unwrap();
+        // Mandara patch: where the items really went, for the edge fades.
+        let placed_scroll = Cell::new(None);
         let item_height = longest_item_size.height;
         let shared_scroll_to_item = self.scroll_handle.as_mut().and_then(|handle| {
             let mut handle = handle.0.borrow_mut();
@@ -379,7 +386,7 @@ impl Element for UniformList {
             handle.deferred_scroll_to_item.take()
         });
 
-        self.interactivity.prepaint(
+        let hitbox = self.interactivity.prepaint(
             global_id,
             inspector_id,
             bounds,
@@ -471,6 +478,7 @@ impl Element for UniformList {
                         scroll_offset = *updated_scroll_offset
                     }
 
+                    placed_scroll.set(Some(scroll_offset));
                     let scroll_top = -scroll_offset.y.to_f64();
                     let item_height_f64 = item_height.to_f64();
                     let first_visible_element_ix =
@@ -539,7 +547,11 @@ impl Element for UniformList {
 
                 hitbox
             },
-        )
+        );
+        if let Some(placed) = placed_scroll.get() {
+            self.interactivity.placed_scroll.set(placed);
+        }
+        hitbox
     }
 
     fn paint(

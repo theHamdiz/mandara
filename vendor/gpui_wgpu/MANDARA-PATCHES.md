@@ -698,14 +698,15 @@ The renderer half of `vendor/gpui` patch 37:
   `SubpixelSpriteOutput` pass `@location(6) @interpolate(flat) fade_id: u32`.
   `edge_fade_alpha(position, fade_id)` returns `1.0` immediately on the
   `fade_id == 0u` fast path without touching the uniform table; otherwise it
-  walks the parent-linked chain for up to 8 hops, multiplying each band's
+  walks the whole parent-linked chain, multiplying each band's
   smoothstep ramp (`c * c * (3 - 2 * c)` along `y` for positive lengths or `x`
   for negative lengths). `content_mask_alpha(position, mask, fade_id)`
   multiplies this by the rounded-corner SDF coverage so all seven primitive
   paths fade cleanly to transparent.
 * Tests: `edge_fade_content_masks_fade_smoothly_to_transparent`,
   `edge_fade_covers_all_primitive_types_and_rounded_corners`,
-  `edge_fade_nested_cross_axis_and_same_axis_multiply_cleanly` (headless GPU
+  `edge_fade_nested_cross_axis_and_same_axis_multiply_cleanly`,
+  `edge_fade_chain_applies_every_band` (headless GPU
   pixel tests), plus `webgl_record_sizes_match_shader_word_strides` asserting
   32-byte `ContentMask` and `EdgeFadeEntry` alongside unchanged primitive
   strides.
