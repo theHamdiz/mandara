@@ -6,9 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The lock screen can ask for more than a password, showing live PAM messages and
+handling follow-up prompts such as one-time codes directly in the field.
+
 ### Improved
 
-- **Interactive PAM on the lock screen.** The lock screen now shows live messages from PAM modules while checking and handles multi-step prompts (such as one-time codes or password fallback) directly in the field. Password-only setups keep their existing behaviour.
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
 
 ## 0.72.2 — 2026-12-29
 

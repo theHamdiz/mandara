@@ -342,19 +342,22 @@ impl LockScreen {
             }
         }
         let n = self.dots_visible();
-        let text_px = if self.is_secret_input() || self.phase != Phase::Idle { SYMBOL_TEXT * unit } else { 15.0 * unit };
+        let hint_size = 15.0 * unit;
+        let text_px = if self.is_secret_input() || self.phase != Phase::Idle { SYMBOL_TEXT * unit } else { hint_size };
         let field_l = field_x + FIELD_PAD * unit;
         let field_r = field_x + field_w - FIELD_PAD * unit;
         let ui = self.fonts.ui.clone();
-        let hint = Font { family: &ui, size: 15.0 * unit, weight: 400, tabular: false, tracking: 0.0 };
+        let hint = Font { family: &ui, size: hint_size, weight: 400, tabular: false, tracking: 0.0 };
         let mut row_y = y + fh_px / 2.0;
         let field_room = (field_r - field_l).max(0.0);
         if n == 0 && self.phase == Phase::Idle {
+            // The hint, from the field's start edge.
             let prompt = self.text.shortened(self.field_prompt(), &hint, field_room);
             let (lw, lh) = self.text.measure(&prompt, &hint);
             let lx = if self.rtl { field_r - lw } else { field_l };
             self.text.draw(pm, &prompt, &hint, lx, y + (fh_px - lh) / 2.0, p.on_surface_variant, alpha);
         } else {
+            // Typing: the hint floats up as a small label.
             let small = Font { family: &ui, size: LABEL_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
             let prompt = self.text.shortened(self.field_prompt(), &small, field_room);
             let (lw, _) = self.text.measure(&prompt, &small);
@@ -396,6 +399,7 @@ impl LockScreen {
             Phase::Idle => super::draw_padlock(pm, bx, by, br * 1.1, ink, alpha, s),
         }
 
+        // Supporting text under the field, from its start edge.
         let support = Font { family: &ui, size: SUPPORT_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
         let sy = y + fh_px + 6.0 * unit;
         let line: Option<(String, Color)> = match &self.note {

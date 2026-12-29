@@ -29,8 +29,12 @@ use std::time::Duration;
 use mandara_i18n::{t, tf};
 use zeroize::{Zeroize, Zeroizing};
 
+/// Upper bound on PAM messages per attempt, stopping a buggy or looping PAM
+/// module from running forever.
 const MAX_CONVERSATION_MESSAGES: usize = 64;
 
+/// A password or prompt answer on its way to the worker. [`Zeroizing`] wipes
+/// the whole allocation when it is dropped, also when the worker thread unwinds.
 pub type Secret = Zeroizing<String>;
 
 pub const PAM_SUCCESS: c_int = 0;
@@ -81,11 +85,14 @@ pub enum Prompt<'a> {
     Info(&'a str),
 }
 
+/// Answers PAM's questions. `Ok(None)` acknowledges a message, `Err(())`
+/// aborts the conversation (PAM then fails with `PAM_CONV_ERR`).
 pub trait Conversation {
     #[allow(clippy::result_unit_err, reason = "PAM's conversation has one failure, PAM_CONV_ERR; there is nothing to carry")]
     fn answer(&mut self, prompt: Prompt<'_>) -> Result<Option<Secret>, ()>;
 }
 
+/// Overwrites a secret's bytes before it is dropped.
 pub fn wipe(s: &mut String) {
     s.zeroize();
 }
@@ -107,8 +114,12 @@ pub enum AuthEvent {
     Done(AuthResult),
 }
 
+/// Answers the first prompt with the password; collects module messages
+/// (e.g. pam_faillock's "account locked" notice) for the UI. A second
+/// prompt (OTP, new password) is not supported and fails the attempt.
 pub struct PasswordConversation {
     password: Option<Secret>,
+    /// `(text, is_error)`.
     pub messages: Vec<(String, bool)>,
 }
 
@@ -222,6 +233,8 @@ impl ResponseGuard {
 impl Drop for ResponseGuard {
     fn drop(&mut self) {
         if !self.ptr.is_null() {
+            // SAFETY: `ptr` was allocated with `calloc` in `conversation_trampoline`
+            // and the first `filled` entries hold either null or `strdup` strings.
             unsafe { free_responses(self.ptr, self.filled) };
         }
     }
@@ -275,11 +288,12 @@ pub unsafe extern "C" fn conversation_trampoline(num_msg: c_int, msg: *mut *cons
                         Err(err) => {
                             let mut leaked = err.into_vec();
                             leaked.zeroize();
-                            CString::default()
+                            return PAM_CONV_ERR;
                         }
                     };
                     drop(answer);
                     let dup = unsafe { libc::strdup(c.as_ptr()) };
+                    // Wipe our temporary copy too.
                     let mut bytes = c.into_bytes_with_nul();
                     bytes.zeroize();
                     if dup.is_null() {
@@ -298,6 +312,11 @@ pub unsafe extern "C" fn conversation_trampoline(num_msg: c_int, msg: *mut *cons
     result.unwrap_or(PAM_CONV_ERR)
 }
 
+/// Frees the first `filled` responses (wiping them) and the array.
+///
+/// # Safety
+/// `replies` must come from `calloc` for at least `filled` entries, with each
+/// non-null `resp` pointer allocated by `strdup` / `malloc`.
 unsafe fn free_responses(replies: *mut PamResponse, filled: usize) {
     for i in 0..filled {
         let r = unsafe { (*replies.add(i)).resp };
@@ -384,8 +403,11 @@ pub trait Authenticator: Send {
     fn authenticate(&mut self, user: &str, conv: &mut dyn Conversation) -> AuthResult;
 }
 
+/// Real authentication through libpam.
 pub struct PamAuthenticator {
     pub service: String,
+    /// Read the service from this directory instead of `/etc/pam.d`
+    /// (`pam_start_confdir`; tests only).
     pub confdir: Option<std::path::PathBuf>,
 }
 
@@ -435,6 +457,7 @@ impl Authenticator for PamAuthenticator {
         }
         rc = unsafe { (lib.authenticate)(handle, 0) };
         if rc == PAM_SUCCESS {
+            // Refresh Kerberos tickets & co; failures are harmless.
             unsafe { (lib.setcred)(handle, PAM_REFRESH_CRED) };
         }
         let detail = if rc == PAM_SUCCESS {
@@ -450,6 +473,8 @@ impl Authenticator for PamAuthenticator {
     }
 }
 
+/// `mandara lock --demo`: accepts any non-empty password after a short,
+/// realistic delay. Never used for a real lock.
 pub struct DemoAuthenticator {
     pub delay: Duration,
 }
@@ -469,12 +494,21 @@ impl Authenticator for DemoAuthenticator {
     }
 }
 
+// ───────────────────────────── the worker ─────────────────────────────
+
+/// Builds the authenticator a worker thread runs; called again whenever a
+/// worker has to be replaced.
 type MakeAuthenticator = Box<dyn Fn() -> Box<dyn Authenticator> + Send + Sync>;
 
+/// Where an attempt stands (see [`AuthWorker::poll`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum AuthPoll {
+    /// No new event yet.
     Pending,
+    /// A live message, follow-up prompt or final result from the active attempt.
     Event(AuthEvent),
+    /// The worker ended without answering (its thread panicked): the attempt
+    /// is lost and the next one needs a new worker.
     Lost,
 }
 
@@ -485,6 +519,7 @@ struct AuthJob {
     replies: Receiver<PromptReply>,
 }
 
+/// The channels and active-attempt state for one worker thread.
 struct Link {
     jobs: Sender<AuthJob>,
     events: Receiver<(u64, AuthEvent)>,
@@ -494,6 +529,15 @@ struct Link {
     done: bool,
 }
 
+/// Runs attempts on a dedicated thread; events are polled from the UI loop.
+///
+/// The thread starts with the first attempt, so an idle lock screen holds
+/// none and nothing can fail while the screen is going up. A worker is
+/// replaced, never repaired: [`Self::abandon`] cancels any paused prompt and
+/// drops the link to a stuck or dead one, and the next attempt starts a fresh
+/// thread. An abandoned thread ends by itself once its PAM call returns; its
+/// late events and answer go nowhere because its channels are dropped and each
+/// attempt carries a unique id.
 pub struct AuthWorker {
     make: MakeAuthenticator,
     link: Option<Link>,
@@ -501,6 +545,7 @@ pub struct AuthWorker {
 }
 
 impl AuthWorker {
+    /// A worker that runs the authenticators `make` builds.
     pub fn new(make: impl Fn() -> Box<dyn Authenticator> + Send + Sync + 'static) -> Self {
         Self { make: Box::new(make), link: None, next_attempt: 1 }
     }
@@ -525,6 +570,9 @@ impl AuthWorker {
         Ok(Link { jobs, events, active_reply: None, active_attempt: 0, awaiting_reply: false, done: true })
     }
 
+    /// Starts an attempt. Any initial secret is moved to the worker and wiped
+    /// there (or here, when it cannot be handed over). A worker that ended
+    /// since the last attempt is replaced once before giving up.
     pub fn start(&mut self, user: &str, initial_secret: Option<Secret>) -> std::io::Result<()> {
         if self.link.as_ref().is_some_and(|link| !link.done) {
             self.abandon();
@@ -547,20 +595,24 @@ impl AuthWorker {
                     self.link = Some(link);
                     return Ok(());
                 }
+                // The thread is gone: take the job back and start another.
                 Err(SendError(back)) => job = back,
             }
         }
         Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "the password check worker keeps ending"))
     }
 
+    /// Starts an attempt with an already-typed password.
     pub fn submit(&mut self, user: &str, password: Secret) -> std::io::Result<()> {
         self.start(user, Some(password))
     }
 
+    /// Starts an attempt with no pre-typed password (e.g. biometric or token check).
     pub fn start_passwordless(&mut self, user: &str) -> std::io::Result<()> {
         self.start(user, None)
     }
 
+    /// Delivers the user's answer to the currently paused PAM prompt.
     pub fn respond(&mut self, answer: Secret) -> std::io::Result<()> {
         let Some(link) = &mut self.link else {
             return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "no active authentication attempt"));
@@ -580,6 +632,7 @@ impl AuthWorker {
             .map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "authentication worker disconnected"))
     }
 
+    /// Where the running attempt stands.
     pub fn poll(&mut self) -> AuthPoll {
         let Some(link) = &mut self.link else { return AuthPoll::Pending };
         if link.done {
@@ -610,6 +663,9 @@ impl AuthWorker {
         }
     }
 
+    /// Stops waiting for the running attempt (cancelled, timed out or lost).
+    /// Any paused prompt is unblocked with `PAM_CONV_ERR`, and its late events
+    /// or answer, if any ever come, are dropped with the old link.
     pub fn abandon(&mut self) {
         if let Some(mut link) = self.link.take()
             && let Some(reply_tx) = link.active_reply.take()
@@ -632,6 +688,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
+    /// Records prompts and answers from a script.
     struct Mock {
         answers: Vec<Result<Option<Secret>, ()>>,
         seen: Vec<String>,
@@ -693,11 +750,16 @@ mod tests {
     }
 
     #[test]
-    fn trampoline_handles_interior_nul_without_panicking() {
+    fn trampoline_rejects_interior_nul_without_panicking() {
         let mut mock = Mock { answers: vec![Ok(Some(secret("ab\0cd")))], seen: Vec::new() };
         let (rc, out) = call(&mut mock, &[(PAM_PROMPT_ECHO_OFF, "Password: ")]);
-        assert_eq!(rc, PAM_SUCCESS);
-        assert_eq!(out, vec![Some(String::new())]);
+        assert_eq!(rc, PAM_CONV_ERR);
+        assert!(out.is_empty());
+
+        let mut batch = Mock { answers: vec![Ok(Some(secret("first-secret"))), Ok(Some(secret("bad\0code")))], seen: Vec::new() };
+        let (rc, out) = call(&mut batch, &[(PAM_PROMPT_ECHO_OFF, "Password: "), (PAM_PROMPT_ECHO_ON, "Code: ")]);
+        assert_eq!(rc, PAM_CONV_ERR);
+        assert!(out.is_empty());
     }
 
     #[test]
@@ -707,6 +769,7 @@ mod tests {
         assert_eq!(rc, PAM_SUCCESS);
         assert_eq!(out[1].as_deref(), Some("s3cret"));
         assert_eq!(conv.messages, vec![("The account is locked due to 3 failed logins.".to_string(), true)]);
+        // An OTP prompt after the password is not answerable.
         let (rc, _) = call(&mut conv, &[(PAM_PROMPT_ECHO_OFF, "Verification code: ")]);
         assert_eq!(rc, PAM_CONV_ERR);
     }
@@ -724,6 +787,7 @@ mod tests {
         let ptr = s.as_ptr();
         wipe(&mut s);
         assert!(s.is_empty());
+        // The allocation is still ours; its bytes must be zero now.
         assert_eq!(unsafe { std::slice::from_raw_parts(ptr, 6) }, &[0u8; 6]);
     }
 
@@ -737,6 +801,7 @@ mod tests {
         }
     }
 
+    /// Polls until the attempt is no longer pending.
     fn next_poll(worker: &mut AuthWorker) -> AuthPoll {
         let start = Instant::now();
         loop {
@@ -777,6 +842,8 @@ mod tests {
         assert!(wait_done(&mut worker).ok);
     }
 
+    /// Answers `"boom"` with a panic, `"stuck"` by waiting for `release`,
+    /// anything else with success.
     struct Faulty {
         release: Arc<AtomicBool>,
     }
@@ -810,6 +877,8 @@ mod tests {
         let (mut worker, _release) = faulty_worker();
         worker.submit("amira", secret("boom")).unwrap();
         assert_eq!(next_poll(&mut worker), AuthPoll::Lost);
+        // The dead worker is replaced by the next attempt, with or without
+        // an explicit `abandon`.
         worker.submit("amira", secret("fine")).unwrap();
         assert!(wait_done(&mut worker).ok);
         worker.submit("amira", secret("boom")).unwrap();
@@ -824,6 +893,7 @@ mod tests {
     fn submitting_to_a_worker_that_died_unnoticed_starts_a_new_one() {
         let (mut worker, _release) = faulty_worker();
         worker.submit("amira", secret("boom")).unwrap();
+        // Let the thread die without polling its (missing) answer.
         std::thread::sleep(Duration::from_millis(100));
         worker.submit("amira", secret("fine")).unwrap();
         assert!(wait_done(&mut worker).ok);
@@ -837,6 +907,8 @@ mod tests {
         assert_eq!(worker.poll(), AuthPoll::Pending);
         worker.abandon();
         worker.submit("amira", secret("nope")).unwrap();
+        // The new worker's answer, not the old one's, even once the old
+        // attempt returns.
         release.store(true, Ordering::Release);
         assert_eq!(wait_done(&mut worker), AuthResult { ok: false, error: None, messages: vec![] });
         std::thread::sleep(Duration::from_millis(50));
@@ -1107,6 +1179,9 @@ mod tests {
         assert!(resp.is_null());
     }
 
+    /// Runs the real libpam against service files in a scratch directory
+    /// (`pam_start_confdir`), never `/etc/pam.d`. `None` when this libpam
+    /// predates 1.4 or lacks the stock modules.
     fn real_pam(service: &str, files: &[(&str, &str)]) -> Option<AuthResult> {
         if libpam().ok()?.start_confdir.is_none() || !["/usr/lib/security", "/usr/lib64/security", "/lib/x86_64-linux-gnu/security", "/usr/lib/x86_64-linux-gnu/security", "/usr/lib/aarch64-linux-gnu/security"].iter().any(|d| Path::new(d).join("pam_permit.so").exists()) {
             eprintln!("skipped: no libpam with pam_start_confdir and pam_permit.so");

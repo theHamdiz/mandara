@@ -100,6 +100,10 @@ const MAX_RESTARTS: usize = 5;
 /// for it and offers another try. A PAM stack that needs the network or a
 /// token can be slow, but the screen must never stay on "checking" for good.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a PAM prompt may sit unanswered without a key press before the
+/// lock screen abandons the attempt and returns to the normal password field,
+/// so walking away mid-flow cannot leave a follow-up step open indefinitely.
+const PROMPT_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// How often a screen that is otherwise idle looks for work that finishes
 /// on another thread (the wallpaper) or for the compositor's confirmation.
 const LOAD_POLL: Duration = Duration::from_millis(50);
@@ -552,8 +556,13 @@ pub struct LockScreen {
     fades: Fades,
     /// Right-to-left language: symbols start at the field's right.
     rtl: bool,
+    /// Dots shown while checking (the password itself is gone already).
     checking_len: usize,
+    /// When the running password check started (while `phase` is `Checking`).
     checking_since: Option<Instant>,
+    /// Deadline after which an unanswered PAM prompt is abandoned unless a key
+    /// press resets it (set while `active_prompt` is `Some` and `phase` is `Idle`).
+    prompt_deadline: Option<Instant>,
     attempt_kind: Option<AttemptKind>,
     active_prompt: Option<PamPrompt>,
     phase: Phase,
@@ -655,6 +664,7 @@ impl LockScreen {
             rtl: mandara_i18n::language().is_rtl(),
             checking_len: 0,
             checking_since: None,
+            prompt_deadline: None,
             attempt_kind: None,
             active_prompt: None,
             phase: Phase::Idle,
@@ -738,6 +748,9 @@ impl LockScreen {
                 return;
             }
             let shown = self.typed.len();
+            // The typed buffer itself goes to the worker (wiped there), without
+            // a copy; a fresh one with room takes its place, so typing never
+            // reallocates (and strands) secret bytes.
             let answer = std::mem::take(&mut self.password);
             self.password.reserve(MAX_PASSWORD);
             self.clear_password();
@@ -746,6 +759,7 @@ impl LockScreen {
                     self.attempt_kind = Some(AttemptKind::Password);
                     self.checking_len = shown;
                     self.checking_since = Some(Instant::now());
+                    self.prompt_deadline = None;
                     self.phase = Phase::Checking;
                     self.note = None;
                     self.dirty = true;
@@ -762,6 +776,9 @@ impl LockScreen {
             return;
         }
         let shown = self.typed.len();
+        // The typed buffer itself goes to the worker (wiped there), without
+        // a copy; a fresh one with room takes its place, so typing never
+        // reallocates (and strands) secret bytes.
         let password = std::mem::take(&mut self.password);
         self.password.reserve(MAX_PASSWORD);
         self.clear_password();
@@ -770,6 +787,7 @@ impl LockScreen {
                 self.attempt_kind = Some(AttemptKind::Password);
                 self.checking_len = shown;
                 self.checking_since = Some(Instant::now());
+                self.prompt_deadline = None;
                 self.phase = Phase::Checking;
                 self.note = None;
                 self.attempts += 1;
@@ -781,7 +799,7 @@ impl LockScreen {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "started by the setting in part 2 of #510"))]
     pub(super) fn start_passwordless(&mut self) {
         if self.phase != Phase::Idle || self.active_prompt.is_some() {
             return;
@@ -792,6 +810,7 @@ impl LockScreen {
                 self.attempt_kind = Some(AttemptKind::Passwordless);
                 self.checking_len = 0;
                 self.checking_since = Some(Instant::now());
+                self.prompt_deadline = None;
                 self.phase = Phase::Checking;
                 self.note = None;
                 self.attempts += 1;
@@ -804,6 +823,9 @@ impl LockScreen {
         }
     }
 
+    /// Gives up on the running authentication attempt (cancelled, timed out
+    /// or its worker died) and returns to the password field. The next attempt
+    /// gets a fresh worker; `note` says why, if the user should be told.
     fn abandon_attempt(&mut self, note: Option<Note>) {
         self.auth.abandon();
         self.clear_password();
@@ -811,6 +833,7 @@ impl LockScreen {
         self.attempt_kind = None;
         self.active_prompt = None;
         self.checking_since = None;
+        self.prompt_deadline = None;
         self.checking_len = 0;
         match note {
             Some(note) => self.reject(note),
@@ -821,6 +844,10 @@ impl LockScreen {
         }
     }
 
+    /// Where the running authentication attempt stands at `now`: drains live
+    /// messages and prompts, takes its final answer, or gives up when its
+    /// worker ended, a check ran past [`AUTH_TIMEOUT`], or an unanswered
+    /// prompt sat idle past [`PROMPT_IDLE_TIMEOUT`].
     fn poll_attempt(&mut self, now: Instant) {
         loop {
             match self.auth.poll() {
@@ -834,11 +861,13 @@ impl LockScreen {
                     self.checking_len = 0;
                     self.clear_password();
                     self.active_prompt = Some(prompt);
+                    self.prompt_deadline = Some(now + PROMPT_IDLE_TIMEOUT);
                     self.dirty = true;
                     break;
                 }
                 AuthPoll::Event(AuthEvent::Done(result)) => {
                     self.checking_since = None;
+                    self.prompt_deadline = None;
                     self.finish_attempt(result);
                     self.dirty = true;
                     break;
@@ -852,6 +881,9 @@ impl LockScreen {
                     if self.phase == Phase::Checking && self.checking_since.is_some_and(|since| now.saturating_duration_since(since) >= AUTH_TIMEOUT) {
                         tracing::warn!("lock screen: the password check took longer than {AUTH_TIMEOUT:?}; giving up on it");
                         self.abandon_attempt(Some(Note::Error(t("The password check took too long — try again").into())));
+                    } else if self.phase == Phase::Idle && self.prompt_deadline.is_some_and(|deadline| now >= deadline) {
+                        tracing::info!("lock screen: PAM prompt timed out after {PROMPT_IDLE_TIMEOUT:?} without input");
+                        self.abandon_attempt(None);
                     }
                     break;
                 }
@@ -862,6 +894,7 @@ impl LockScreen {
     fn finish_attempt(&mut self, result: AuthResult) {
         self.attempt_kind = None;
         self.active_prompt = None;
+        self.prompt_deadline = None;
         self.clear_password();
         if result.ok {
             self.phase = Phase::Unlocking;
@@ -871,6 +904,8 @@ impl LockScreen {
         }
         self.phase = Phase::Idle;
         self.checking_len = 0;
+        // A module's own message (e.g. pam_faillock's lockout notice) says
+        // more than the generic reason.
         let text = result
             .messages
             .iter()
@@ -994,6 +1029,8 @@ impl LockScreen {
         })
     }
 
+    /// Inside the grace window: any input unlocks (no password). Returns
+    /// whether it did.
     fn in_grace(&mut self) -> bool {
         let inside = self.phase == Phase::Idle && self.active_prompt.is_none() && self.grace.as_ref().is_some_and(grace::Grace::holds);
         if inside {
@@ -1011,6 +1048,9 @@ impl LockScreen {
 
 impl LockApp for LockScreen {
     fn key(&mut self, key: KeyInput) {
+        // Esc leaves an attempt that will not finish; typing during a
+        // passwordless check cancels it and starts a password instead. Other
+        // keys wait for the check's answer.
         if self.phase == Phase::Checking {
             if key.keysym == keys::ESCAPE {
                 if self.demo {
@@ -1037,6 +1077,9 @@ impl LockApp for LockScreen {
         if self.in_grace() {
             return;
         }
+        if self.active_prompt.is_some() {
+            self.prompt_deadline = Some(Instant::now() + PROMPT_IDLE_TIMEOUT);
+        }
         self.dirty = true;
         match key.keysym {
             keys::ESCAPE => {
@@ -1055,7 +1098,9 @@ impl LockApp for LockScreen {
                     self.clear_password();
                 } else if self.password.pop().is_some() {
                     self.typed.pop();
-                    self.fades.push(self.typed.len(), Instant::now());
+                    if self.is_secret_input() {
+                        self.fades.push(self.typed.len(), Instant::now());
+                    }
                 }
             }
             _ if key.ctrl && key.utf8 == "\u{15}" || key.ctrl && key.utf8.eq_ignore_ascii_case("u") => self.clear_password(),
@@ -1188,6 +1233,9 @@ impl LockApp for LockScreen {
         }
         if self.look.cfg.widgets.items.iter().any(|w| w.enabled) {
             wait = wait.min(WIDGET_POLL);
+        }
+        if let Some(d) = self.prompt_deadline {
+            wait = wait.min(d.saturating_duration_since(now));
         }
         if let Some(d) = self.deadline {
             wait = wait.min(d.saturating_duration_since(now));
@@ -1622,8 +1670,11 @@ impl LockScreen {
             let (_, lh) = self.text.measure(&label, &ph_font);
             self.text.draw_centered(pm, &label, &ph_font, field_c, by - lh / 2.0, p.on_surface_variant, HINT_ALPHA * alpha);
         }
+        // Laid out in device pixels from a fixed start edge (the right in
+        // right-to-left languages), so typing never moves earlier symbols.
         self.draw_field_input(pm, (field_l, field_r, by), text_px, &p, alpha, now);
 
+        // Status line + Caps Lock.
         let mut y = py + ph + 14.0 * s;
         let ui = self.fonts.ui.clone();
         let note_font = Font { family: &ui, size: 14.0 * s, weight: 500, tabular: false, tracking: 0.0 };
@@ -2240,6 +2291,7 @@ mod tests {
         }
     }
 
+    /// A PAM module that never answers, until `release` is set.
     struct Hang(Arc<AtomicBool>);
     impl Authenticator for Hang {
         fn authenticate(&mut self, _: &str, _conv: &mut dyn Conversation) -> AuthResult {
@@ -2250,6 +2302,7 @@ mod tests {
         }
     }
 
+    /// A PAM module that takes its worker thread down.
     struct Crash;
     impl Authenticator for Crash {
         fn authenticate(&mut self, _: &str, _conv: &mut dyn Conversation) -> AuthResult {
@@ -2797,12 +2850,14 @@ mod tests {
     }
 
     struct PromptThenHang {
+        cancelled: Arc<AtomicBool>,
         release: Arc<AtomicBool>,
     }
 
     impl Authenticator for PromptThenHang {
         fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
             let Ok(Some(_)) = conv.answer(Prompt::Secret("Password: ")) else {
+                self.cancelled.store(true, Ordering::Release);
                 return AuthResult { ok: false, error: None, messages: Vec::new() };
             };
             while !self.release.load(Ordering::Acquire) {
@@ -2814,23 +2869,57 @@ mod tests {
 
     #[test]
     fn waiting_at_pam_prompt_does_not_time_out_until_submitted() {
+        let cancelled = Arc::new(AtomicBool::new(false));
         let release = Arc::new(AtomicBool::new(false));
+        let c = Arc::clone(&cancelled);
         let r = Arc::clone(&release);
-        let mut s = screen_with(false, move || Box::new(PromptThenHang { release: Arc::clone(&r) }));
+        let mut s = screen_with(false, move || Box::new(PromptThenHang { cancelled: Arc::clone(&c), release: Arc::clone(&r) }));
         s.reveal.snap_to(1.0);
         still_face(&mut s);
+
         s.start_passwordless();
         pump_until(&mut s, |s| s.active_prompt.is_some());
         assert_eq!(settle(&mut s), AppControl::Continue);
-        let later = Instant::now() + AUTH_TIMEOUT + AUTH_TIMEOUT;
-        assert_eq!(s.update(later), AppControl::Continue);
-        assert!(s.active_prompt.is_some(), "prompt must stay open while waiting on user");
-        assert!(!s.animating);
-        assert!(s.next_wakeup(later) > ANIMATION_TICK, "waiting at a PAM prompt must not spin at animation rate");
+        let deadline = s.prompt_deadline.expect("prompt idle deadline is set");
+        let mid = Instant::now() + AUTH_TIMEOUT + AUTH_TIMEOUT;
+        assert!(mid < deadline, "prompt idle timeout must outlast the check timeout");
+        assert_eq!(s.update(mid), AppControl::Continue);
+        assert!(s.active_prompt.is_some(), "prompt must stay open before the 2-minute idle limit");
+        assert!(!s.animating, "waiting at a PAM prompt must not spin");
+        let before_deadline = deadline - Duration::from_millis(250);
+        assert!(s.next_wakeup(before_deadline) <= Duration::from_millis(250), "wakeup must fire at the prompt idle deadline");
+        assert_eq!(s.next_wakeup(deadline), Duration::ZERO);
 
+        // A key press resets the 2-minute idle timer.
+        s.prompt_deadline = Some(Instant::now() + Duration::from_secs(5));
+        type_text(&mut s, "1");
+        let refreshed = s.prompt_deadline.expect("typing keeps the prompt deadline set");
+        assert!(refreshed > Instant::now() + PROMPT_IDLE_TIMEOUT - Duration::from_secs(5));
+
+        // Two minutes without a key press abandons the prompt, wipes input and
+        // returns to the normal password field.
+        assert_eq!(s.update(refreshed), AppControl::Continue);
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.active_prompt.is_none());
+        assert!(s.prompt_deadline.is_none());
+        assert!(s.note.is_none());
+        assert!(s.password.is_empty());
+        let spare = unsafe { std::slice::from_raw_parts(s.password.as_ptr(), s.password.capacity()) };
+        assert!(spare.iter().all(|b| *b == 0), "timed-out prompt input survived in buffer");
+        let wait_start = Instant::now();
+        while !cancelled.load(Ordering::Acquire) {
+            assert!(wait_start.elapsed() < Duration::from_secs(2), "timed-out PAM prompt did not unblock");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        // Submitting an answer switches from the 2-minute idle timeout to the
+        // 30-second check timeout.
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.active_prompt.is_some());
         type_text(&mut s, "secret");
         press(&mut s, keys::RETURN);
         assert_eq!(s.phase, Phase::Checking);
+        assert!(s.prompt_deadline.is_none(), "prompt idle deadline clears once submitted");
         let since = s.checking_since.expect("timeout clock starts on response submit");
         assert_eq!(s.update(since + AUTH_TIMEOUT), AppControl::Continue);
         assert_eq!(s.phase, Phase::Idle);
