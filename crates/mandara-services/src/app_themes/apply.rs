@@ -12,6 +12,7 @@ use mandara_theme::templates::custom::{
 use mandara_theme::templates::{Ledger, install_gtk_stylesheet};
 use mandara_theme::{Color, MandaraPalette};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use super::{catalog, manifest::Manifest, paths::Locations, process};
 
@@ -23,7 +24,7 @@ pub struct Theme {
     pub image: PathBuf,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Undo {
     directory: PathBuf,
     command: Option<Command>,
@@ -32,6 +33,8 @@ struct Undo {
     #[serde(default)]
     browser: bool,
     environment: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signature: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -82,22 +85,62 @@ fn renderer(
     Ok(render)
 }
 
-fn run(
-    source: &str,
-    render: &Renderer,
+fn hash_bytes(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+fn hash_command(hash: &mut Sha256, command: Option<&Command>) {
+    match command {
+        Some(command) => {
+            hash.update([1u8]);
+            hash_bytes(hash, command.shell.as_bytes());
+            hash.update((command.environment.len() as u64).to_le_bytes());
+            for (key, value) in &command.environment {
+                hash_bytes(hash, key.as_bytes());
+                hash_bytes(hash, value.as_bytes());
+            }
+        }
+        None => hash.update([0u8]),
+    }
+}
+
+fn entry_signature(
+    base: &Path,
+    category: &str,
+    gtk_extension: Option<&str>,
+    outputs: &[PathBuf],
+    body: &str,
+    post_action: &str,
+    hooks: bool,
+    pre_hook: Option<&Command>,
+    post_hook: Option<&Command>,
+    undo_hook: Option<&Command>,
+) -> String {
+    let mut hash = Sha256::new();
+    hash_bytes(&mut hash, base.as_os_str().as_encoded_bytes());
+    hash_bytes(&mut hash, category.as_bytes());
+    hash_bytes(&mut hash, gtk_extension.unwrap_or_default().as_bytes());
+    hash.update((outputs.len() as u64).to_le_bytes());
+    for path in outputs {
+        hash_bytes(&mut hash, path.as_os_str().as_encoded_bytes());
+    }
+    hash_bytes(&mut hash, body.as_bytes());
+    hash_bytes(&mut hash, post_action.as_bytes());
+    hash.update([u8::from(hooks)]);
+    hash_command(&mut hash, pre_hook);
+    hash_command(&mut hash, post_hook);
+    hash_command(&mut hash, undo_hook);
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn run_command(
+    command: &Command,
     base: &Path,
     environment: &[(String, String)],
     cancel: &AtomicBool,
 ) -> Result<()> {
-    if !source.is_empty() {
-        process::run(
-            &render.render_command(source)?,
-            base,
-            environment,
-            cancel,
-            process::TIMEOUT,
-        )?;
-    }
+    process::run(command, base, environment, cancel, process::TIMEOUT)?;
     Ok(())
 }
 
@@ -200,6 +243,8 @@ pub fn sync(
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
     let mut applied = read_applied(locations)?;
+    let mut pending_signatures = BTreeMap::new();
+    let mut applied_dirty = false;
     let enabled = enabled_packages(config);
     let retired = applied
         .entries
@@ -218,6 +263,8 @@ pub fn sync(
         report: &mut report,
         applied: &mut applied,
         post_hooks: &mut post_hooks,
+        pending_signatures: &mut pending_signatures,
+        applied_dirty: &mut applied_dirty,
     }
     .retire(retired, superseded);
     // Load one package at a time. Bodies for the rest of the catalog stay on disk.
@@ -266,7 +313,9 @@ pub fn sync(
             ledger: &mut ledger,
             report: &mut report,
             applied: &mut applied,
-        post_hooks: &mut post_hooks,
+            post_hooks: &mut post_hooks,
+            pending_signatures: &mut pending_signatures,
+            applied_dirty: &mut applied_dirty,
         }
         .retire(retired, superseded);
         let mut colors = package.manifest.config.custom_colors.clone();
@@ -298,7 +347,9 @@ pub fn sync(
                         ledger: &mut ledger,
                         report: &mut report,
                         applied: &mut applied,
-                post_hooks: &mut post_hooks,
+                        post_hooks: &mut post_hooks,
+                        pending_signatures: &mut pending_signatures,
+                        applied_dirty: &mut applied_dirty,
                     }
                     .entry(
                         &owner,
@@ -322,8 +373,19 @@ pub fn sync(
         }
     }
     post_hooks.barrier(&mut report);
+    for (owner, signature) in pending_signatures {
+        if !report.errors.contains_key(&owner)
+            && let Some(entry) = applied.entries.get_mut(&owner)
+            && entry.signature.as_deref() != Some(signature.as_str())
+        {
+            entry.signature = Some(signature);
+            applied_dirty = true;
+        }
+    }
     ledger.store(&locations.ledger())?;
-    store_applied(&locations.applied(), &applied)?;
+    if applied_dirty {
+        store_applied(&locations.applied(), &applied)?;
+    }
     report.errors.extend(ledger.take_errors());
     report.files.sort();
     report.files.dedup();
@@ -367,6 +429,8 @@ pub fn retire_disabled(
     }
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
+    let mut pending_signatures = BTreeMap::new();
+    let mut applied_dirty = false;
     ApplyContext {
         locations,
         hooks: config.run_hooks,
@@ -375,11 +439,15 @@ pub fn retire_disabled(
         report: &mut report,
         applied: &mut applied,
         post_hooks: &mut post_hooks,
+        pending_signatures: &mut pending_signatures,
+        applied_dirty: &mut applied_dirty,
     }
     .retire(retired, superseded);
     post_hooks.barrier(&mut report);
     ledger.store(&locations.ledger())?;
-    store_applied(&locations.applied(), &applied)?;
+    if applied_dirty {
+        store_applied(&locations.applied(), &applied)?;
+    }
     report.errors.extend(ledger.take_errors());
     report.files.sort();
     report.files.dedup();
@@ -461,6 +529,8 @@ struct ApplyContext<'a, 'cancel> {
     report: &'a mut Report,
     applied: &'a mut Applied,
     post_hooks: &'a mut super::post_hooks::Hooks<'cancel>,
+    pending_signatures: &'a mut BTreeMap<String, String>,
+    applied_dirty: &'a mut bool,
 }
 
 fn multiple_clients(
@@ -497,6 +567,8 @@ impl ApplyContext<'_, '_> {
             report,
             applied,
             post_hooks,
+            applied_dirty,
+            ..
         } = self;
         if !ids.is_empty() { post_hooks.barrier(report); }
         for id in ids {
@@ -560,6 +632,7 @@ impl ApplyContext<'_, '_> {
                 continue;
             }
             applied.entries.remove(&id);
+            **applied_dirty = true;
         }
     }
 
@@ -582,6 +655,8 @@ impl ApplyContext<'_, '_> {
             report,
             applied,
             post_hooks,
+            pending_signatures,
+            applied_dirty,
         } = self;
         let hooks = *hooks;
         let directory = spec
@@ -653,11 +728,45 @@ impl ApplyContext<'_, '_> {
             }
         };
         let environment = locations.environment();
+        let pre_command = (hooks && !spec.pre_hook.is_empty())
+            .then(|| render.render_command(&spec.pre_hook))
+            .transpose()?;
+        let post_command = (hooks && !spec.post_hook.is_empty())
+            .then(|| render.render_command(&spec.post_hook))
+            .transpose()?;
         let command = (hooks
             && (spec.post_action.is_empty() || owner.starts_with("user/"))
             && !spec.undo_hook.is_empty())
         .then(|| render.render_command(&spec.undo_hook))
         .transpose()?;
+        let signature = entry_signature(
+            base,
+            category,
+            spec.gtk_extension.as_deref(),
+            &outputs,
+            &body,
+            &spec.post_action,
+            hooks,
+            pre_command.as_ref(),
+            post_command.as_ref(),
+            command.as_ref(),
+        );
+        let previously_synced = applied.entries.get(owner).is_some_and(|previous| {
+            previous.signature.as_deref() == Some(signature.as_str())
+                && previous.environment == environment
+        });
+        let unchanged = category != "compositor"
+            && spec.gtk_extension.is_none()
+            && spec.post_action.is_empty()
+            && previously_synced
+            && outputs
+                .iter()
+                .all(|path| ledger.file_matches(owner, path, &body))
+            && !ledger.has_extra_files(owner, &outputs);
+        if unchanged {
+            report.files.extend(outputs);
+            return Ok(true);
+        }
         if hooks && let Some(previous) = applied.entries.get(owner) {
             let changed = previous.directory != base
                 || previous.command != command;
@@ -667,28 +776,36 @@ impl ApplyContext<'_, '_> {
                     .context("undoing the previous template setup before an update")?;
             }
         }
+        let next_undo = Undo {
+            directory: base.to_path_buf(),
+            command,
+            compositor: (category == "compositor")
+                .then(|| super::compositor::target(owner))
+                .transpose()?,
+            browser: spec.post_action == "firefox-theme",
+            environment: environment.clone(),
+            signature: None,
+        };
         if hooks || !applied.entries.contains_key(owner) {
-            applied.entries.insert(
-                owner.into(),
-                Undo {
-                    directory: base.to_path_buf(),
-                    command,
-                    environment: environment.clone(),
-                    compositor: (category == "compositor")
-                        .then(|| super::compositor::target(owner))
-                        .transpose()?,
-                    browser: spec.post_action == "firefox-theme",
-                },
-            );
+            if applied.entries.get(owner) != Some(&next_undo) {
+                applied.entries.insert(owner.into(), next_undo);
+                **applied_dirty = true;
+                store_applied(&locations.applied(), applied)?;
+            }
+        } else if let Some(entry) = applied.entries.get_mut(owner)
+            && entry.signature.take().is_some()
+        {
+            **applied_dirty = true;
+            store_applied(&locations.applied(), applied)?;
         }
-        store_applied(&locations.applied(), applied)?;
         ledger.store(&locations.ledger())?;
-        if hooks {
-            run(&spec.pre_hook, render, base, &environment, cancel)?;
+        if let Some(pre) = &pre_command {
+            run_command(pre, base, &environment, cancel)?;
         }
         let mut keep = outputs.clone();
         if category == "compositor" {
-            let files = super::compositor::apply(owner, &body, locations,ledger)?;
+            let files =
+                super::compositor::apply(owner, &body, locations, ledger, previously_synced)?;
             keep.extend(files.iter().cloned());
             report.files.extend(files);
         } else if let Some(extension) = &spec.gtk_extension {
@@ -718,25 +835,26 @@ impl ApplyContext<'_, '_> {
                 "browser theme action needs one output file"
             );
             let files = super::firefox::apply(owner, &outputs[0], base, &mode, locations, ledger, reviewed)?;
-            // The host manifest and settings remain managed alongside the
-            // palette output until this entry is switched off.
             keep.extend(files.iter().cloned());
             report.files.extend(files);
             ledger.store(&locations.ledger())?;
         } else {
             super::post_action::run(&spec.post_action, owner, &outputs, locations)?;
         }
-        if hooks && !spec.post_hook.is_empty() {
+        if let Some(post) = post_command {
             if spec.hook_async {
-                post_hooks.post(owner,render.render_command(&spec.post_hook)?,base,&environment,lease,report);
+                post_hooks.post(owner, post, base, &environment, lease, report);
             } else {
                 post_hooks.barrier(report);
-                run(&spec.post_hook, render, base, &environment, cancel)?;
+                run_command(&post, base, &environment, cancel)?;
             }
         }
         let retired = ledger.take_back_except_checked(owner, &keep);
         report.files.extend(retired.files);
         ensure!(retired.errors.is_empty(), "old app theme destinations could not be restored: {:?}", retired.errors);
+        if spec.gtk_extension.is_none() && spec.post_action.is_empty() {
+            pending_signatures.insert(owner.into(), signature);
+        }
         Ok(true)
     }
 }
@@ -1075,6 +1193,151 @@ pub(super) mod tests {
         assert!(!dir.path().join("hook").exists() && !dir.path().join("dynamic.css").exists());
         assert!(!locations.config.join("gtk-3.0/gtk.css").exists());
     }
+
+    #[test]
+    fn unchanged_templates_skip_hooks_until_inputs_files_or_hook_state_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let output = locations.home.join("app.css");
+        let counter = locations.home.join("runs");
+        let mut config = AppThemesConfig {
+            run_hooks: false,
+            user: BTreeMap::from([(
+                "icons".into(),
+                Template {
+                    enabled: true,
+                    content: Some("color={{ colors.primary.default.hex }}".into()),
+                    output_path: Paths::One(output.clone()),
+                    post_hook: "printf x >> \"$HOME/runs\"".into(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let current = theme();
+        assert!(sync(&config, &current, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert!(!counter.exists());
+
+        config.run_hooks = true;
+        assert!(sync(&config, &current, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
+
+        let report = sync(&config, &current, &locations, &cancel, &|| false).unwrap();
+        assert!(report.errors.is_empty() && report.files.contains(&output));
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
+
+        std::fs::remove_file(&output).unwrap();
+        assert!(sync(&config, &current, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "xx");
+
+        let mut other = theme();
+        other.palette = mandara_theme::engine::default_palette(false);
+        assert!(sync(&config, &other, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "xxx");
+
+        config.user.get_mut("icons").unwrap().post_hook = "printf y >> \"$HOME/runs\"".into();
+        assert!(sync(&config, &other, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "xxxy");
+    }
+
+    #[test]
+    fn failed_async_post_hook_is_retried_on_next_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let output = locations.home.join("app.css");
+        let gate = locations.home.join("ready");
+        let done = locations.home.join("done");
+        let config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([(
+                "flaky".into(),
+                Template {
+                    enabled: true,
+                    hook_async: true,
+                    content: Some("theme".into()),
+                    output_path: Paths::One(output),
+                    post_hook: "test -f \"$HOME/ready\" && printf ok > \"$HOME/done\"".into(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let current = theme();
+        let first = sync(&config, &current, &locations, &cancel, &|| false).unwrap();
+        assert!(first.errors.contains_key("user/flaky"));
+        assert!(!done.exists());
+
+        std::fs::write(&gate, "go").unwrap();
+        let second = sync(&config, &current, &locations, &cancel, &|| false).unwrap();
+        assert!(second.errors.is_empty(), "{:?}", second.errors);
+        assert_eq!(std::fs::read_to_string(&done).unwrap(), "ok");
+    }
+
+    #[test]
+    fn compositor_templates_record_signatures_and_clear_them_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let current = theme();
+        let hex = current.palette.primary.to_hex();
+        let primary = locations.config.join("labwc/themerc-override");
+        std::fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        std::fs::write(&primary, format!("window.active.border.color: {hex}\n")).unwrap();
+
+        let owner = "community:labwc/labwc";
+        let cancel = AtomicBool::new(false);
+        let mut ledger = Ledger::default();
+        let mut applied = Applied::default();
+
+        let run_once = |content: &str, ledger: &mut Ledger, applied: &mut Applied| -> (Result<bool>, Option<String>) {
+            let mut render = renderer(&current, &BTreeMap::new(), dir.path()).unwrap();
+            let mut report = Report::default();
+            let mut post_hooks = super::super::post_hooks::Hooks::new(&cancel);
+            let mut pending_signatures = BTreeMap::new();
+            let mut applied_dirty = false;
+            let spec = Template {
+                enabled: true,
+                content: Some(content.into()),
+                ..Default::default()
+            };
+            let outcome = ApplyContext {
+                locations: &locations,
+                hooks: false,
+                cancel: &cancel,
+                ledger,
+                report: &mut report,
+                applied,
+                post_hooks: &mut post_hooks,
+                pending_signatures: &mut pending_signatures,
+                applied_dirty: &mut applied_dirty,
+            }
+            .entry(owner, &spec, &mut render, dir.path(), "compositor", false, None, true);
+            let recorded = pending_signatures.remove(owner);
+            if outcome.is_ok()
+                && let Some(sig) = &recorded
+                && let Some(entry) = applied.entries.get_mut(owner)
+            {
+                entry.signature = Some(sig.clone());
+            }
+            (outcome, recorded)
+        };
+
+        let valid = "window.active.border.color: {{ colors.primary.default.hex }}\n";
+        let (first, first_sig) = run_once(valid, &mut ledger, &mut applied);
+        assert!(first.unwrap());
+        assert!(first_sig.is_some());
+        assert_eq!(applied.entries[owner].signature, first_sig);
+
+        let (second, second_sig) = run_once(valid, &mut ledger, &mut applied);
+        assert!(second.unwrap());
+        assert_eq!(second_sig, first_sig);
+
+        let (failed, failed_sig) = run_once("window.active.border.color: not-a-color\n", &mut ledger, &mut applied);
+        assert!(failed.is_err());
+        assert!(failed_sig.is_none());
+        assert!(applied.entries[owner].signature.is_none());
+    }
 }
 
 #[cfg(test)]
@@ -1092,11 +1355,13 @@ mod retirement_tests {
         }})).unwrap();
         let owner = "user/example";
         let mut applied = Applied::default();
-        applied.entries.insert(owner.into(), Undo { directory: root.path().into(), command:None, compositor:None,browser:false,environment:Vec::new() });
+        applied.entries.insert(owner.into(), Undo { directory: root.path().into(), command:None, compositor:None,browser:false,environment:Vec::new(), signature: None });
         let mut report = Report::default();
         let cancel = AtomicBool::new(false);
         let mut post_hooks = super::super::post_hooks::Hooks::new(&cancel);
-        ApplyContext { locations:&locations,hooks:false,cancel:&cancel,ledger:&mut ledger,report:&mut report,applied:&mut applied,post_hooks:&mut post_hooks }.retire(vec![owner.into()], &|| false);
+        let mut pending_signatures = BTreeMap::new();
+        let mut applied_dirty = false;
+        ApplyContext { locations:&locations,hooks:false,cancel:&cancel,ledger:&mut ledger,report:&mut report,applied:&mut applied,post_hooks:&mut post_hooks,pending_signatures:&mut pending_signatures,applied_dirty:&mut applied_dirty }.retire(vec![owner.into()], &|| false);
         assert!(!report.errors.is_empty());
         assert!(applied.entries.contains_key(owner));
         assert_eq!(std::fs::read_to_string(path).unwrap(), "newer personal edit");

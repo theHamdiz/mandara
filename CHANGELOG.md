@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+App-template and compositor updates skip unchanged work so toggling a template
+or refreshing your theme finishes quickly without redundant reloads.
+
+### Improved
+
+- **Faster app-template and compositor updates.** Enabling or syncing app templates skips unchanged template hooks and unchanged compositor reloads, avoids redundant display re-arrangements when monitors did not change, uses Hyprland's `reload config-only` when display settings stay the same, and lets the running shell handle exports started from Studio so they no longer run twice.
+
 ## 0.72.1 — 2026-12-29
 
 The changes in this release, taken from its commit history.

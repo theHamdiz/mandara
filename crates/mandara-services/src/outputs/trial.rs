@@ -206,21 +206,45 @@ fn is_back(absent: &Absent, heads: &[Head]) -> bool {
     })
 }
 
-/// Whether the screens are as `configs` asked for.
-fn shows(heads: &[Head], configs: &[OutputConfig]) -> bool {
+fn matches_planned(
+    heads: &[Head],
+    configs: &[OutputConfig],
+    check_vrr: bool,
+    check_custom_refresh: bool,
+) -> bool {
     plan(heads, configs).is_ok_and(|planned| {
         heads.iter().zip(planned).all(|(head, planned)| match planned {
             Planned::Disable => !head.enabled,
-            Planned::Enable { mode, x, y, transform, scale, .. } => {
+            Planned::Enable { mode, x, y, transform, scale, adaptive_sync } => {
                 let in_mode = match mode {
                     PlannedMode::Listed(i) => head.current_mode == Some(i),
-                    PlannedMode::Custom { width, height, .. } => head.current().is_some_and(|now| (now.width, now.height) == (width, height)),
+                    PlannedMode::Custom { width, height, refresh_mhz } => head.current().is_some_and(|now| {
+                        (now.width, now.height) == (width, height)
+                            && (!check_custom_refresh
+                                || refresh_mhz <= 0
+                                || now.refresh_mhz == refresh_mhz)
+                    }),
                     PlannedMode::Preferred(_) => true,
                 };
-                head.enabled && in_mode && (x, y, transform) == (head.x, head.y, head.transform) && (scale - head.scale).abs() < SCALE_TOLERANCE
+                let vrr_matches =
+                    !check_vrr || adaptive_sync.is_none_or(|want| head.adaptive_sync == Some(want));
+                head.enabled
+                    && in_mode
+                    && (x, y, transform) == (head.x, head.y, head.transform)
+                    && (scale - head.scale).abs() < SCALE_TOLERANCE
+                    && vrr_matches
             }
         })
     })
+}
+
+fn arrangement_matches(heads: &[Head], configs: &[OutputConfig]) -> bool {
+    matches_planned(heads, configs, true, true)
+}
+
+/// Whether the screens are as `configs` asked for.
+fn shows(heads: &[Head], configs: &[OutputConfig]) -> bool {
+    matches_planned(heads, configs, false, false)
 }
 
 /// The monitors connected, twins counted, whichever connector they are on.
@@ -779,11 +803,16 @@ impl<S: Screens> Trials<S> {
         match preserved {
             // The same arrangement as before: whatever is still to undo is.
             Some(current) if !current.is_empty() => {
-                self.screens.arrange(&current)?;
+                if !self.screens.heads().is_ok_and(|after| arrangement_matches(&after, &current)) {
+                    self.screens.arrange(&current)?;
+                }
             }
             _ => {
                 if let Some(heads) = live.filter(|_| !saved.is_empty()) {
-                    self.screens.arrange(&self.in_its_place(saved)?)?;
+                    let target = self.in_its_place(saved)?;
+                    if !self.screens.heads().is_ok_and(|after| arrangement_matches(&after, &target)) {
+                        self.screens.arrange(&target)?;
+                    }
                     self.settled(&heads);
                 }
             }

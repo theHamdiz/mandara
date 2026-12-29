@@ -36,6 +36,10 @@ pub trait CompositorBackend: Send + Sync {
     fn dispatch_raw(&self, cmd: &str, args: &[&str]) -> Result<()>;
     fn reload_config(&self) -> Result<()>;
 
+    fn reload_config_only(&self) -> Result<()> {
+        self.reload_config()
+    }
+
     /// Lets the user pick a window with the pointer and returns its id.
     /// Backends without a picker answer `None`.
     fn pick_window(&self) -> Result<Option<u64>> {

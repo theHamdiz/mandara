@@ -398,28 +398,61 @@ impl StudioView {
             cx.notify();
             return;
         }
-        // A later disable edits this intent immediately; completion only updates
-        // the report, so it cannot re-enable a template the user switched off.
-        mandara_ui::state::update_config(cx, |config| config.integrations.app_themes = next);
-        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-        let report = mandara_ui::state::export_app_themes_report(palette, cx);
+        let review_id = review.id.to_string();
+        let review_fingerprint = review.fingerprint;
+        let query = cx.try_global::<crate::perf::ShellQuery>().cloned();
         let cancel = Arc::new(AtomicBool::new(false));
         let token = cancel.clone();
         self.app_templates.busy = true;
         let task = cx.spawn(async move |view, cx| {
-            let report = report.await;
+            let remote = super::request_shell_export(
+                query,
+                vec![
+                    "theme".into(),
+                    "apps".into(),
+                    "enable".into(),
+                    review_id.clone(),
+                    review_fingerprint.clone(),
+                ],
+                true,
+            )
+            .await;
+            let error = match remote {
+                Ok(Some(report)) => {
+                    let _ = cx.update(mandara_ui::state::reload_config_from_disk).await;
+                    super::format_report_errors(&report)
+                }
+                Ok(None) => {
+                    let report = cx
+                        .update(|cx| {
+                            let mut approval_error = None;
+                            mandara_ui::state::update_config(cx, |config| {
+                                if let Err(error) = config
+                                    .integrations
+                                    .app_themes
+                                    .approve(&review_id, &review_fingerprint)
+                                {
+                                    approval_error = Some(error.to_string());
+                                }
+                            });
+                            if let Some(error) = approval_error {
+                                return Err(error);
+                            }
+                            let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                            Ok(mandara_ui::state::export_app_themes_report(palette, cx))
+                        });
+                    match report {
+                        Ok(task) => super::format_report_errors(task.await.as_ref()),
+                        Err(error) => Some(error),
+                    }
+                }
+                Err(error) => Some(error),
+            };
             let _ = view.update(cx, |this, cx| {
                 if token.load(Ordering::Acquire) {
                     return;
                 }
-                this.app_templates.error = (!report.errors.is_empty()).then(|| {
-                    report
-                        .errors
-                        .iter()
-                        .map(|(id, error)| format!("{id}: {error}"))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                });
+                this.app_templates.error = error;
                 this.app_templates.busy = false;
                 cx.notify();
             });

@@ -35,32 +35,59 @@ fn block(path: &Path) -> [String;3] {
     ["# Mandara Shell app colors".into(),compositor_theme::include(Target::Scroll,Kind::AppColors,path),"# End Mandara Shell app colors".into()]
 }
 
+fn is_scroll_desktop() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|desktop| desktop.split(':').any(|name| name.eq_ignore_ascii_case("scroll")))
+}
+
 fn reload() -> Result<()> {
-    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop|desktop.split(':').any(|name|name.eq_ignore_ascii_case("scroll"))) {
+    if is_scroll_desktop() {
         let mut command = std::process::Command::new("scrollmsg");command.arg("reload");
         crate::app_themes::process::native(command,&std::sync::atomic::AtomicBool::new(false),crate::app_themes::process::TIMEOUT)?;
     }
     Ok(())
 }
 
-pub(super) fn apply(owner: &str,body: &str,locations: &Locations,ledger: &mut Ledger) -> Result<Vec<PathBuf>> {
+fn run_with_reload(work: impl FnOnce() -> Result<()>) -> Result<()> {
+    if is_scroll_desktop() {
+        crate::outputs::reload_preserving(&[], true, crate::outputs::current_revision(), || {
+            work()
+                .and_then(|()| reload())
+                .map_err(|error| format!("{error:#}"))
+        })
+        .map_err(anyhow::Error::msg)
+    } else {
+        work()
+    }
+}
+
+pub(super) fn apply(owner: &str,body: &str,locations: &Locations,ledger: &mut Ledger,previously_synced: bool) -> Result<Vec<PathBuf>> {
     use doctor::theme::Validator as _;
     let primary = primary(locations);
     let original = super::super::apply::read_text(&primary)?;
+    let generated = Extra::Scroll.generated(locations);
+    let generated_changed = !ledger.file_matches(owner,&generated,body);
+    let next = compositor_theme::compose(Target::Scroll,Kind::AppColors,&original,&generated,true)?;
+    let lines = block(&generated);
+    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    if previously_synced && !generated_changed && next == original {
+        let block_changed = ledger.put_block(owner,&primary,&line_refs,Placement::End)?;
+        if block_changed {
+            run_with_reload(|| Ok(()))?;
+        }
+        return Ok(vec![generated,primary]);
+    }
     let validator = Native { primary:&primary,home:&locations.home };
     validator.validate(body)?;
-    let generated = Extra::Scroll.generated(locations);
     ledger.put_file(owner,&generated,body)?;
-    let next = compositor_theme::compose(Target::Scroll,Kind::AppColors,&original,&generated,true)?;
-    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),|| {
+    run_with_reload(|| {
         if next != original {
-            doctor::fix::backup_files(Target::Scroll,std::slice::from_ref(&primary),&doctor::fix::backups_root()).map_err(|error|format!("{error:#}"))?;
-            doctor::theme::guarded_write(&primary,&original,&next,&validator).map_err(|error|format!("{error:#}"))?;
+            doctor::fix::backup_files(Target::Scroll,std::slice::from_ref(&primary),&doctor::fix::backups_root())?;
+            doctor::theme::guarded_write(&primary,&original,&next,&validator)?;
         }
-        let lines = block(&generated);
-        ledger.put_block(owner,&primary,&lines.iter().map(String::as_str).collect::<Vec<_>>(),Placement::End).map_err(|error|format!("{error:#}"))?;
-        reload().map_err(|error|format!("{error:#}"))
-    }).map_err(anyhow::Error::msg)?;
+        ledger.put_block(owner,&primary,&line_refs,Placement::End)?;
+        Ok(())
+    })?;
     Ok(vec![generated,primary])
 }
 
@@ -72,12 +99,15 @@ pub(super) fn undo(_owner: &str,locations: &Locations) -> Result<()> {
     let next = compositor_theme::compose(Target::Scroll,Kind::AppColors,&original,&generated,false)?;
     let include = compositor_theme::include(Target::Scroll,Kind::AppColors,&generated);
     let next = next.lines().filter(|line|line.trim() != include).fold(String::with_capacity(next.len()),|mut body,line| { body.push_str(line);body.push('\n');body });
-    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),|| {
+    if next == original && !is_scroll_desktop() {
+        return Ok(());
+    }
+    run_with_reload(|| {
         if next != original {
-            doctor::theme::guarded_write(&primary,&original,&next,&Native { primary:&primary,home:&locations.home }).map_err(|error|format!("{error:#}"))?;
+            doctor::theme::guarded_write(&primary,&original,&next,&Native { primary:&primary,home:&locations.home })?;
         }
-        reload().map_err(|error|format!("{error:#}"))
-    }).map_err(anyhow::Error::msg)
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -91,5 +121,43 @@ mod tests {
         assert!(body.contains(&lines.join("\n")));
         assert!(lines[1].contains(r"/tmp/a\ b/colors.conf"));
         assert_eq!(compositor_theme::compose(Target::Scroll,Kind::AppColors,&body,path,false).unwrap(),"set $mod Mod4\n");
+    }
+
+    #[test]
+    fn previously_synced_unchanged_scroll_skips_validation_and_reload() {
+        let root = tempfile::tempdir().unwrap();
+        let locations = Locations {
+            home: root.path().into(),
+            config: root.path().join("config"),
+            data: root.path().join("data"),
+            cache: root.path().join("cache"),
+            state: root.path().join("state"),
+        };
+        let primary_path = primary(&locations);
+        let generated_path = Extra::Scroll.generated(&locations);
+        let invalid_directive = "not_a_valid_scroll_directive_for_testing\n";
+        std::fs::create_dir_all(primary_path.parent().unwrap()).unwrap();
+        let composed = compositor_theme::compose(
+            Target::Scroll,
+            Kind::AppColors,
+            "set $mod Mod4\n",
+            &generated_path,
+            true,
+        )
+        .unwrap();
+        std::fs::write(&primary_path, composed).unwrap();
+
+        let owner = "community:scroll/scroll";
+        let mut ledger = Ledger::default();
+        ledger.put_file(owner, &generated_path, invalid_directive).unwrap();
+        let lines = block(&generated_path);
+        let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        ledger.put_block(owner, &primary_path, &line_refs, Placement::End).unwrap();
+
+        let skipped = apply(owner, invalid_directive, &locations, &mut ledger, true).unwrap();
+        assert_eq!(skipped, vec![generated_path.clone(), primary_path.clone()]);
+
+        assert!(apply(owner, invalid_directive, &locations, &mut ledger, false).is_err());
+        assert!(apply(owner, "another_invalid_directive\n", &locations, &mut ledger, true).is_err());
     }
 }

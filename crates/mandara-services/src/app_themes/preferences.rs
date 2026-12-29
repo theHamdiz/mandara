@@ -294,15 +294,7 @@ pub fn undo_then(
     undo_with_then(owner, locations, &write_checked, after)
 }
 
-pub fn undo_with(
-    owner: &str,
-    locations: &Locations,
-    write: &dyn Fn(&Path, &str, &str) -> Result<()>,
-) -> Result<Vec<PathBuf>> {
-    undo_with_then(owner, locations, write, |_| Ok(()))
-}
-
-fn undo_with_then(
+pub fn undo_with_then(
     owner: &str,
     locations: &Locations,
     write: &dyn Fn(&Path, &str, &str) -> Result<()>,
@@ -468,14 +460,14 @@ mod tests {
             let applied = std::fs::read_to_string(&target).unwrap();
             assert!(applied.contains("# personal"));
             assert_eq!(format.parse(&applied).unwrap().get(section,key).unwrap().as_deref(),Some("#abcdef"));
-            undo_with("theme",&locations,&write).unwrap();
+            undo_with_then("theme",&locations,&write,|_| Ok(())).unwrap();
             let restored = std::fs::read_to_string(&target).unwrap();
             assert_eq!(format.parse(&restored).unwrap().get(section,key).unwrap().as_deref(),Some("#123456"));
             assert!(restored.contains("# personal"));
             set_with("theme",&path,&keys,format,&locations,&write).unwrap();
             let edited = std::fs::read_to_string(&target).unwrap().replace("#abcdef","#fedcba");
             std::fs::write(&target,&edited).unwrap();
-            undo_with("theme",&locations,&write).unwrap();
+            undo_with_then("theme",&locations,&write,|_| Ok(())).unwrap();
             assert_eq!(std::fs::read_to_string(&target).unwrap(),edited);
             assert_eq!(std::fs::read_link(&path).unwrap(),target);
         }

@@ -87,6 +87,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 });
                 let qualified = arguments.0[0].clone();
                 let task = cx.spawn(async move |cx| {
+                    let _ = cx.update(crate::state::save_now).await;
                     let report = cx
                         .update(|cx| crate::state::export_app_themes_report(mandara_core::theme_entity(cx).read(cx).target().clone(), cx))
                         .await;
@@ -107,6 +108,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 next.approve(&qualified, approval).map_err(|error| error.to_string())?;
                 update_config(cx, |config| config.integrations.app_themes = next);
                 let task = cx.spawn(async move |cx| {
+                    let _ = cx.update(crate::state::save_now).await;
                     let report = cx.update(|cx| crate::state::export_app_themes_report(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)).await;
                     Ok(json!({"id":qualified,"result":report}))
                 });

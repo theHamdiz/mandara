@@ -1842,3 +1842,23 @@ fn a_run(seed: u64) {
 fn whatever_happens_a_display_is_on_and_a_change_nobody_kept_has_a_way_back() {
     (0..1_000).for_each(a_run);
 }
+
+#[test]
+fn reload_preserving_skips_arrange_when_monitors_stay_the_same_and_restores_when_changed() {
+    let rig = Rig::new(vec![head("DP-1"), off("eDP-1")], Vec::new());
+    let start = rig.now();
+    rig.tries(start);
+    rig.trials
+        .reload_preserving(&[], true, rig.trials.revision(), || Ok(()))
+        .unwrap();
+    assert!(rig.tries(start).is_empty());
+
+    rig.trials
+        .reload_preserving(&[], true, rig.trials.revision(), || {
+            rig.silently(vec![head("DP-1"), head("eDP-1")]);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(rig.tries(start).len(), 1);
+    assert_eq!(rig.on(), is_on("DP-1", 1.5));
+}

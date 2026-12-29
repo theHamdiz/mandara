@@ -69,33 +69,55 @@ pub(super) fn keys(extra: Extra,body: &str) -> Result<Sections> {
     Ok(keys)
 }
 
+fn is_labwc() -> bool {
+    mandara_compositor::connect()
+        .is_some_and(|backend| backend.target() == mandara_config::compositor::Target::Labwc)
+}
+
 fn reload(extra: Extra) -> Result<()> {
-    if extra == Extra::Labwc && mandara_compositor::connect().is_some_and(|backend|backend.target() == mandara_config::compositor::Target::Labwc) {
+    if extra == Extra::Labwc && is_labwc() {
         let mut command = std::process::Command::new("labwc");command.arg("--reconfigure");
         crate::app_themes::process::native(command,&std::sync::atomic::AtomicBool::new(false),crate::app_themes::process::TIMEOUT)?;
     }
     Ok(())
 }
 
-pub(super) fn apply(extra: Extra,owner: &str,body: &str,locations: &Locations,ledger: &mut Ledger) -> Result<Vec<PathBuf>> {
+fn reload_with_outputs(extra: Extra) -> Result<()> {
+    if extra != Extra::Labwc || !is_labwc() {
+        return Ok(());
+    }
+    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),|| {
+        reload(extra).map_err(|error|format!("{error:#}"))
+    }).map_err(anyhow::Error::msg)
+}
+
+pub(super) fn apply(extra: Extra,owner: &str,body: &str,locations: &Locations,ledger: &mut Ledger,previously_synced: bool) -> Result<Vec<PathBuf>> {
     let keys = keys(extra,body)?;
     let generated = extra.generated(locations);
     ledger.put_file(owner,&generated,body)?;
     let primary = extra.primary(locations);
     let validator = Native(extra);
-    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),|| {
-        preferences::set_with(owner,&primary,&keys,extra.format(),locations,&|path,original,next|mandara_config::doctor::theme::guarded_write(path,original,next,&validator)).map_err(|error|format!("{error:#}"))?;
-        reload(extra).map_err(|error|format!("{error:#}"))
-    }).map_err(anyhow::Error::msg)?;
+    let primary_changed = std::cell::Cell::new(false);
+    preferences::set_with(owner,&primary,&keys,extra.format(),locations,&|path,original,next| {
+        mandara_config::doctor::theme::guarded_write(path,original,next,&validator)?;
+        primary_changed.set(true);
+        Ok(())
+    })?;
+    if primary_changed.get() || !previously_synced {
+        reload_with_outputs(extra)?;
+    }
     Ok(vec![generated,primary])
 }
 
 pub(super) fn undo(extra: Extra,owner: &str,locations: &Locations) -> Result<()> {
     let validator = Native(extra);
-    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),|| {
-        preferences::undo_with(owner,locations,&|path,original,next|mandara_config::doctor::theme::guarded_write(path,original,next,&validator)).map_err(|error|format!("{error:#}"))?;
-        reload(extra).map_err(|error|format!("{error:#}"))
-    }).map_err(anyhow::Error::msg)
+    preferences::undo_with_then(
+        owner,
+        locations,
+        &|path,original,next| mandara_config::doctor::theme::guarded_write(path,original,next,&validator),
+        |_| reload_with_outputs(extra),
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -110,7 +132,7 @@ mod tests {
         std::fs::write(&primary, "window.active.border.color: #123456\n").unwrap();
         let mut ledger = Ledger::default();
         ledger.put_file("another", &extra.generated(&locations), "existing").unwrap();
-        assert!(apply(extra, "new", "window.active.border.color: #abcdef\n", &locations, &mut ledger).is_err());
+        assert!(apply(extra, "new", "window.active.border.color: #abcdef\n", &locations, &mut ledger, false).is_err());
         assert_eq!(std::fs::read_to_string(primary).unwrap(), "window.active.border.color: #123456\n");
     }
 
