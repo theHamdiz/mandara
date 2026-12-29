@@ -6,6 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Apps come to the front when you click them in the tray or in a notification,
+the login screen says what it is waiting for, and sound works with every HDMI
+output.
+
+### Fixed
+
+- **The login screen says what it waits for.** If your computer asks for a
+  fingerprint, "Place your finger on the reader" shows up right then, not
+  after. Updating asks for your password once to renew the login screen.
+  Thanks to @TheDifferentOne.
+- **Apps come to the front when you click their tray icon or notification,** if
+  they support it. Thanks to @kadheerk49.
+- **Sound works with every HDMI output,** those that offer Dolby TrueHD or
+  DTS-HD included. Thanks to @therealdealsuae-a11y.
+
 ## 0.74.0 — 2026-12-29
 
 The bar turns around in Arabic and other right-to-left languages, Studio shows
@@ -79,14 +94,6 @@ on less memory.
   location no longer warns on every command. Thanks to @tachy001 for the report.
 - **Click a search field where you like.** On Studio's About and GPUI Universe
   pages the whole field now takes the click, not only its text.
-- **The login screen says what it waits for.** If your computer asks for a
-  fingerprint, "Place your finger on the reader" shows up right then, not
-  after. Updating asks for your password once to renew the login screen.
-  Thanks to @TheDifferentOne.
-- **Apps come to the front when you click their tray icon or notification,** if
-  they support it. Thanks to @kadheerk49.
-- **Sound works with every HDMI output,** those that offer Dolby TrueHD or
-  DTS-HD included. Thanks to @therealdealsuae-a11y.
 
 ## 0.73.0 — 2026-12-29
 
