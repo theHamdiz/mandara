@@ -6,12 +6,17 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Scroll over the bar to change workspaces or windows, apps come to the front
-from the tray and notifications, the login screen shows its messages, and
-screenshots can show or hide the mouse pointer.
+Unlock with a fingerprint, your face or a security key, scroll over the bar to
+change workspaces or windows, apps come to the front from the tray and
+notifications, and screenshots can show or hide the mouse pointer.
 
 ### New
 
+- **Unlock with a fingerprint, face, or security key.** Press Enter on an empty
+  lock screen or wake your computer to unlock without typing a password — and
+  start typing at any time to use your password instead. Off by default; turn it
+  on and see what sign-in methods your system has ready in Studio → Login & Lock
+  Screens → Lock. Thanks to @Nasrullaunais.
 - **The pointer in your screenshots, or not.** The snipping toolbar has a button
   for it (or press P): the picture changes right away, so you can decide after
   the screen is frozen. Your choice stays for the next one. Thanks to
@@ -28,6 +33,8 @@ screenshots can show or hide the mouse pointer.
 
 ### Fixed
 
+- **Long lines in Studio's status cards stay inside them,** in Arabic, Persian
+  and Urdu too.
 - **A pinned panel stays open for a screenshot,** so you can take it together
   with the desktop. Thanks to @pirate-boop.
 - **The login screen says what it waits for.** If your computer asks for a

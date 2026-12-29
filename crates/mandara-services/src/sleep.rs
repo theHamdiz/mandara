@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::sync::mpsc::{Receiver, Sender};
 
 use futures::StreamExt as _;
 use mandara_config::power::SuspendMode;
@@ -283,6 +284,80 @@ async fn sleep_session(enabled: &Check, before: &Hook, after: &Hook, backoff: &m
             }
         }
     }
+}
+
+/// Suspend/resume transitions reported by the login manager's
+/// `PrepareForSleep` signal.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SleepEvent {
+    /// The machine is entering sleep (`PrepareForSleep(true)` or already
+    /// `PreparingForSleep == true` when the observer connected).
+    Suspending,
+    /// The machine resumed from sleep (`PrepareForSleep(false)`).
+    Resumed,
+}
+
+type SleepCallback = Arc<dyn Fn(SleepEvent) + Send + Sync>;
+
+/// One connection's worth of [`observe_sleep`]; returns when logind's signal
+/// stream ends.
+async fn observe_sleep_session(on_event: &SleepCallback, ready: &mut Option<Sender<()>>, backoff: &mut crate::runtime::Backoff) -> zbus::Result<()> {
+    let conn = crate::runtime::system().await?;
+    let m = manager(&conn).await?;
+    let mut signals = m.receive_signal("PrepareForSleep").await?;
+    backoff.reset();
+    // If the locker was spawned by a before-sleep hook while the system is
+    // already preparing to sleep, `PrepareForSleep(true)` was broadcast before
+    // this process subscribed. Checking the property right after subscribing
+    // arms the wake guard without interfering with the sleep inhibitor.
+    if m.get_property::<bool>("PreparingForSleep").await.unwrap_or(false) {
+        on_event(SleepEvent::Suspending);
+    }
+    tell_ready(ready);
+    while let Some(msg) = signals.next().await {
+        let Ok(starting) = msg.body().deserialize::<bool>() else { continue };
+        on_event(if starting { SleepEvent::Suspending } else { SleepEvent::Resumed });
+    }
+    Ok(())
+}
+
+/// Answers whoever waits for the first attempt, once.
+fn tell_ready(ready: &mut Option<Sender<()>>) {
+    if let Some(ready) = ready.take() {
+        let _ = ready.send(());
+    }
+}
+
+/// Observes `PrepareForSleep` without taking a delay inhibitor, calling
+/// `on_event` on each suspend/resume transition. Reconnects with backoff if
+/// the login manager goes away.
+///
+/// The returned receiver gets one message once the first attempt is decided:
+/// every later transition reaches `on_event`, or the login manager can't be
+/// reached. Whoever is about to let a suspend go ahead waits for it, or a
+/// quick suspend and resume could both pass before anyone listens.
+pub fn observe_sleep(on_event: impl Fn(SleepEvent) + Send + Sync + 'static) -> Receiver<()> {
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let mut ready = Some(ready_tx);
+    let on_event: SleepCallback = Arc::new(on_event);
+    crate::runtime::spawn("logind-sleep-observe", async move {
+        let mut backoff = crate::runtime::Backoff::new(RECONNECT_MIN, RECONNECT_MAX);
+        let mut warned = false;
+        loop {
+            let session = observe_sleep_session(&on_event, &mut ready, &mut backoff).await;
+            tell_ready(&mut ready);
+            match session {
+                Ok(()) => tracing::debug!("logind: sleep observer stream ended; reconnecting"),
+                Err(err) if !warned => {
+                    warned = true;
+                    tracing::warn!("logind: not observing sleep transitions: {err}");
+                }
+                Err(err) => tracing::debug!("logind: not observing sleep transitions: {err}"),
+            }
+            crate::runtime::sleep(backoff.next_delay()).await;
+        }
+    });
+    ready_rx
 }
 
 /// Runs `before` when the machine is about to sleep (holding the sleep

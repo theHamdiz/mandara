@@ -1544,7 +1544,7 @@ fn section_header(section: LocalSection, subtitle: &'static str, p: &MandaraPale
                 .flex_col()
                 .gap(px(2.0))
                 .child(div().text_size(px(TITLE_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).child(section.title()))
-                .child(div().text_size(px(BODY_TEXT_PX)).line_height(px(LINE_HEIGHT_PX)).text_color(p.on_surface_variant.hsla()).child(subtitle)),
+                .child(div().text_size(px(BODY_TEXT_PX)).line_height(px(LINE_HEIGHT_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(subtitle))),
         )
 }
 
