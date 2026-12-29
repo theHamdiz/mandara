@@ -407,19 +407,22 @@ fn drop_ddc_reads(cx: &mut App) {
 }
 
 /// The monitors answered the read `asked` with `level`. A level set, or
-/// another read begun, since is newer.
-fn end_ddc_read(asked: (u64, u64), level: Option<f32>, cx: &mut App) {
+/// another read begun, since is newer. Whether the screens are drawn again.
+fn end_ddc_read(asked: (u64, u64), level: Option<f32>, cx: &mut App) -> bool {
     let now = cx.default_global::<DdcRequest>();
     if (now.latest, now.reads) != asked {
-        return;
+        return false;
     }
     let before = std::mem::replace(&mut cx.default_global::<DdcLevel>().0, level);
     cx.default_global::<DdcConfirmed>().0 = level;
-    cx.default_global::<DdcCapable>().0 = level.is_some();
+    // (The software dimming goes by it, whatever the level.)
+    let capable = std::mem::replace(&mut cx.default_global::<DdcCapable>().0, level.is_some());
     let followed = level.is_some_and(|level| crate::soft_brightness::follow_screen(level, cx));
-    if before != level || followed {
+    let changed = before != level || capable != level.is_some() || followed;
+    if changed {
         cx.refresh_windows();
     }
+    changed
 }
 
 // ── Profile auto-apply on hotplug ───────────────────────────────────────────
@@ -856,6 +859,24 @@ mod tests {
             drop_ddc_reads(cx);
             end_ddc_read(off, Some(0.9), cx);
             assert_eq!(ddc_level(cx), Some(0.5), "switched off meanwhile");
+        });
+    }
+
+    /// The monitors turned a level down and are read at the one they had:
+    /// they can be set after all, so what was dimmed for them is drawn again.
+    #[gpui::test]
+    fn monitors_that_answer_again_are_drawn_again(cx: &mut gpui::TestAppContext) {
+        use super::{DdcCapable, begin_ddc_read, end_ddc_read};
+        cx.update(|cx| {
+            let read = |level, cx: &mut gpui::App| {
+                let asked = begin_ddc_read(cx).unwrap();
+                end_ddc_read(asked, level, cx)
+            };
+            assert!(read(Some(0.6), cx));
+            assert!(!read(Some(0.6), cx), "nothing new");
+            cx.set_global(DdcCapable(false));
+            assert!(read(Some(0.6), cx), "the same level, but set by the monitors now");
+            assert!(!read(Some(0.6), cx));
         });
     }
 

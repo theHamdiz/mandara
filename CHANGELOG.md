@@ -49,6 +49,10 @@ start typing in any panel you open with a shortcut.
 
 ### Improved
 
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
 
@@ -74,6 +78,10 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
 
 ## 0.72.2 — 2026-12-29
 
