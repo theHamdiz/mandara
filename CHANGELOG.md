@@ -68,6 +68,14 @@ start typing in any panel you open with a shortcut.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
 
+## 0.72.1 — 2026-12-29
+
+The changes in this release, taken from its commit history.
+
+### Changes
+
+- Focus clipboard history when opened by a shortcut.
+
 ## 0.72.0 — 2026-12-28
 
 Keep your own Looks in order, with every change saved in place, and see
