@@ -36,6 +36,13 @@ pub trait CompositorBackend: Send + Sync {
     fn dispatch_raw(&self, cmd: &str, args: &[&str]) -> Result<()>;
     fn reload_config(&self) -> Result<()>;
 
+    /// Reloads for a change that leaves the monitors alone. Only Hyprland up
+    /// to 0.54 can skip them; everywhere else this is a full reload, so
+    /// callers still keep the live arrangement themselves.
+    fn reload_config_only(&self) -> Result<()> {
+        self.reload_config()
+    }
+
     /// Lets the user pick a window with the pointer and returns its id.
     /// Backends without a picker answer `None`.
     fn pick_window(&self) -> Result<Option<u64>> {

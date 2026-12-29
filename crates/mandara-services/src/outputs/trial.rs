@@ -776,6 +776,9 @@ impl<S: Screens> Trials<S> {
         let live = self.screens.heads().ok();
         let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing() || self.take_over()).map(|heads| heads.iter().map(Head::to_config).collect::<Vec<_>>());
         let result = reload()?;
+        // Always arranged again, even if the monitors still look the same:
+        // Sway and scroll answer before they reload, and put their file's
+        // displays back only after that.
         match preserved {
             // The same arrangement as before: whatever is still to undo is.
             Some(current) if !current.is_empty() => {

@@ -3,13 +3,18 @@
 # the flake's package and the NixOS / Home Manager modules can download it
 # instead of compiling it.
 #
-# It runs when the Release workflow finishes, on the tip of main: that is
-# the commit `nix flake update mandara` locks (the release and AUR recipe
-# commits are pushed with GITHUB_TOKEN, so CI never builds them). Every
-# commit is its own derivation, and the modules build with the host's
-# Nixpkgs, so it builds against each channel CI tests plus Mandara's own
-# lock file; a user whose Nixpkgs revision matches one of them downloads.
-# Run it by hand to fill the cache for the current tip.
+# It runs when the Release workflow finishes and builds two commits: the
+# newest version's tag, which people pin, then the tip of main, which `nix
+# flake update mandara` locks. The package depends only on the files it is
+# built from (flake.nix), so commits that change nothing but the website, the
+# guides or the recipes share one build, and the second is then a download.
+# The modules build with the host's Nixpkgs, so each is built against every
+# channel CI tests plus Mandara's own lock file; a user whose Nixpkgs revision
+# matches one of them downloads.
+#
+# Once every channel has the tag, the `nix-cached` branch moves to it: whoever
+# follows that branch is only ever offered a version that is ready to
+# download. Run the workflow by hand to fill the cache again.
 #
 # Needs the CACHIX_AUTH_TOKEN secret: a Cachix auth token with write access
 # to the `mandara` cache. Without it the run builds, warns and uploads
@@ -22,24 +27,51 @@ on:
     types: [completed]
   workflow_dispatch:
 
-# Only the newest tip matters; a later release supersedes a running build.
+# A running build always finishes: releases follow each other faster than a
+# build takes, and cancelling left whole versions out of the cache. Of the
+# runs waiting behind it GitHub keeps the newest.
 concurrency:
   group: nix-cache
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  cache:
-    name: Cache Mandara (${{ matrix.channel }}, x86_64)
+  # One decision for every channel, taken once: main can move while they build.
+  commits:
+    name: Commits to cache
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion != 'cancelled' &&
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
-    strategy:
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      release: ${{ steps.pick.outputs.release }}
+      main: ${{ steps.pick.outputs.main }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          fetch-depth: 0
+      - name: Newest version and the tip of main
+        id: pick
+        run: |
+          tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD)"
+          {
+            echo "tag=$tag"
+            echo "release=$(git rev-parse "$tag^{commit}")"
+            echo "main=$(git rev-parse HEAD)"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  cache:
+    name: Cache Mandara (${{ matrix.channel }}, x86_64)
+    needs: commits
+    runs-on: ubuntu-24.04
+    strategy: &channels
       fail-fast: false
       matrix:
         include:
@@ -56,11 +88,12 @@ jobs:
     env:
       CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
       NIXPKGS: ${{ matrix.nixpkgs }}
-    steps:
+      COMMIT: ${{ needs.commits.outputs.release }}
+    steps: &build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: main
+          ref: ${{ needs.commits.outputs.main }}
 
       # A release build with fat LTO needs more room than the runner
       # leaves free.
@@ -90,13 +123,11 @@ jobs:
           skipPush: true
 
       # Built exactly as users get it: the flake fetched from GitHub at this
-      # commit (so `self.rev` is set, as in their lock), and for a channel
-      # through the NixOS module's overlay with that channel's packages.
-      # `nix build .#mandara --override-input nixpkgs …` would not match:
-      # an override drops `self.rev`, so the package records "unknown".
+      # commit, and for a channel through the NixOS module's overlay with that
+      # channel's packages. What the cache already has is downloaded.
       - name: Build
         run: |
-          flake="github:${GITHUB_REPOSITORY}/$(git rev-parse HEAD)"
+          flake="github:${GITHUB_REPOSITORY}/${COMMIT}"
           if [ -n "$NIXPKGS" ]; then
             nix build --impure --print-build-logs --max-jobs 1 --cores 1 --expr "
               let
@@ -122,3 +153,49 @@ jobs:
           CACHIX_AUTH_TOKEN: ""
         run: |
           cargo run --locked --quiet --package xtask -- nix-runner report
+
+  # The same for the tip of main, once the version is done: a separate job, so
+  # it can neither delay nor stop a version that is ready.
+  cache-main:
+    name: Cache main (${{ matrix.channel }}, x86_64)
+    needs: [commits, cache]
+    if: >-
+      !cancelled() && needs.commits.result == 'success' &&
+      needs.commits.outputs.main != needs.commits.outputs.release
+    runs-on: ubuntu-24.04
+    strategy: *channels
+    env:
+      CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      NIXPKGS: ${{ matrix.nixpkgs }}
+      COMMIT: ${{ needs.commits.outputs.main }}
+    steps: *build
+
+  # Whoever follows this branch never compiles: it only moves once every
+  # channel's build of that version is in the cache.
+  ready:
+    name: Move nix-cached to the cached version
+    needs: [commits, cache]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.commits.outputs.tag }}
+      COMMIT: ${{ needs.commits.outputs.release }}
+    steps:
+      - name: Is the version in the cache?
+        id: cached
+        env:
+          HAS_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
+        run: echo "ready=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+      - name: Move the branch
+        if: steps.cached.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refs="repos/$GITHUB_REPOSITORY/git/refs"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nix-cached" >/dev/null 2>&1; then
+            gh api -X PATCH "$refs/heads/nix-cached" -f sha="$COMMIT" -F force=false
+          else
+            gh api "$refs" -f ref=refs/heads/nix-cached -f sha="$COMMIT"
+          fi
+          echo "nix-cached is now $TAG"

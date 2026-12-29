@@ -6,8 +6,7 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Scrollable lists fade cleanly over translucent glass, and the latest release is
-easier to spot on the website from a phone.
+Scrollable lists fade cleanly over translucent glass.
 
 ### Fixed
 
@@ -15,8 +14,28 @@ easier to spot on the website from a phone.
   sidebar tab strip, and Studio now fade their content directly to transparent
   instead of drawing a tinted strip on top, so glass panels stay clean at low
   opacity and only fade edges with more content to scroll.
-- On phones, the website’s release badge keeps its dot round and uses a
-  shorter description to fit on one line on narrow screens.
+
+## 0.72.2 — 2026-12-29
+
+Switch app templates on without waiting for all the others, and on NixOS,
+download released versions of Mandara instead of compiling them.
+
+### Improved
+
+- **App templates apply much faster.** Switching one on now sets up that one
+  alone: the others keep their files, and their setup commands run again only
+  when there is a reason to, such as a new theme, a changed file, an earlier
+  step that ran or a fresh start of Mandara. Colors that stay the same
+  no longer make your compositor reload, and Studio lets the running shell do
+  the work instead of doing it a second time. To set everything up again,
+  press *Apply* in Studio → Templates. Thanks to @Nasrullaunais.
+
+### Fixed
+
+- **NixOS downloads Mandara again.** Every released version is now prebuilt in the binary cache, and changes to the website or the guides no longer make your system compile it from source. For small laptops there's a new `nix-cached` branch that only ever offers a version that's ready to download; the install guide has the few lines to copy.
+- **A tidy website on phones.** The release badge keeps its dot round and uses
+  a shorter description to fit on one line on narrow screens. Thanks to
+  @wey-gu.
 
 ## 0.72.1 — 2026-12-29
 
