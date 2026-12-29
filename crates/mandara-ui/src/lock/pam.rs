@@ -383,8 +383,19 @@ fn libpam() -> Result<&'static LibPam, String> {
 }
 
 /// The PAM service to authenticate against.
+///
+/// Shares [`super::pam_inspect::PAM_DIRS`] with Studio's read-only inspector so
+/// Linux (`/etc/pam.d`, `/usr/lib/pam.d`) and FreeBSD (`/etc/pam.d`,
+/// `/usr/local/etc/pam.d`) always agree on whether `mandara-lock` is active.
 pub fn pam_service(exists: impl Fn(&Path) -> bool) -> &'static str {
-    if exists(Path::new("/etc/pam.d/mandara-lock")) || exists(Path::new("/usr/lib/pam.d/mandara-lock")) { "mandara-lock" } else { "login" }
+    if super::pam_inspect::PAM_DIRS
+        .iter()
+        .any(|dir| exists(&Path::new(dir).join(super::pam_inspect::LOCK_SERVICE)))
+    {
+        super::pam_inspect::LOCK_SERVICE
+    } else {
+        super::pam_inspect::FALLBACK_SERVICE
+    }
 }
 
 // ─────────────────────────── authenticators ───────────────────────────
@@ -776,8 +787,10 @@ mod tests {
 
     #[test]
     fn service_prefers_the_mandara_file() {
-        assert_eq!(pam_service(|p| p == Path::new("/etc/pam.d/mandara-lock")), "mandara-lock");
-        assert_eq!(pam_service(|p| p == Path::new("/usr/lib/pam.d/mandara-lock")), "mandara-lock");
+        let etc = Path::new(crate::lock::pam_inspect::PAM_DIRS[0]).join(crate::lock::pam_inspect::LOCK_SERVICE);
+        let vendor = Path::new(crate::lock::pam_inspect::PAM_DIRS[1]).join(crate::lock::pam_inspect::LOCK_SERVICE);
+        assert_eq!(pam_service(|p| p == etc), "mandara-lock");
+        assert_eq!(pam_service(|p| p == vendor), "mandara-lock");
         assert_eq!(pam_service(|_| false), "login");
     }
 

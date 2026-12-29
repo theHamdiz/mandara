@@ -243,7 +243,7 @@ impl GreeterPage {
                                 el.child(div().px(px(SPACE_7_PX)).py(px(SPACE_3_PX)).rounded(px(RADIUS_8_PX)).text_size(px(TEXT_11_PX)).bg(p.primary.with_alpha(ALPHA_16).hsla()).text_color(p.primary.hsla()).child(b))
                             }),
                     )
-                    .when(!sub.is_empty(), |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(sub))),
+                    .when(!sub.is_empty(), |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(sub)))),
             )
             .child(control)
             .into_any_element()

@@ -443,6 +443,36 @@ pub enum LockAvatarShape {
     Scalloped,
 }
 
+/// When the lock screen starts a passwordless PAM check (fingerprint, face,
+/// security key or another non-password PAM module).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockBiometricTrigger {
+    /// Never start a passwordless check; pressing Enter on an empty field
+    /// does nothing and never calls PAM.
+    #[default]
+    Off,
+    /// Start a passwordless check when pressing Enter on an empty password
+    /// field.
+    OnEnter,
+    /// Automatically run one passwordless check after waking from suspend or
+    /// when displays turn back on, in addition to pressing Enter on an empty
+    /// field.
+    OnWake,
+}
+
+impl LockBiometricTrigger {
+    /// Whether pressing Enter on an empty field starts a passwordless check.
+    pub const fn allows_enter(self) -> bool {
+        matches!(self, Self::OnEnter | Self::OnWake)
+    }
+
+    /// Whether waking from suspend or display-off triggers an automatic check.
+    pub const fn allows_wake(self) -> bool {
+        matches!(self, Self::OnWake)
+    }
+}
+
 /// The lock screen's look (`[lock]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -496,6 +526,9 @@ pub struct LockConfig {
     /// How long each typed shape holds before morphing into a dot in
     /// `shapes-to-dots` mode, ms.
     pub password_shape_ms: u32,
+    /// When the lock screen starts a passwordless PAM check (fingerprint,
+    /// face, security key). Defaults to `off` so existing users see no change.
+    pub biometric_trigger: LockBiometricTrigger,
 }
 
 impl LockConfig {
@@ -554,6 +587,7 @@ impl Default for LockConfig {
             low_battery_percent: defaults::LOCK_LOW_BATTERY_PERCENT,
             password_symbols: PasswordSymbols::ShapesToDots,
             password_shape_ms: defaults::LOCK_SHAPE_HOLD_MS,
+            biometric_trigger: LockBiometricTrigger::Off,
         }
     }
 }
@@ -1942,5 +1976,32 @@ mod tests {
         assert!(c.enabled && !c.over_fullscreen);
         assert_eq!(c.delay_ms, 200);
         assert_eq!(c.top_left.action, CornerAction::Launcher);
+    }
+
+    #[test]
+    fn lock_biometric_trigger_defaults_to_off_and_round_trips() {
+        let def = LockConfig::default();
+        assert_eq!(def.biometric_trigger, LockBiometricTrigger::Off);
+        assert!(!def.biometric_trigger.allows_enter());
+        assert!(!def.biometric_trigger.allows_wake());
+
+        // Existing `[lock]` configs without `biometric_trigger` keep `Off`.
+        let legacy: LockConfig = toml::from_str("blur = 8.0\n").unwrap();
+        assert_eq!(legacy.biometric_trigger, LockBiometricTrigger::Off);
+
+        for (raw, expected, enter, wake) in [
+            ("off", LockBiometricTrigger::Off, false, false),
+            ("on-enter", LockBiometricTrigger::OnEnter, true, false),
+            ("on-wake", LockBiometricTrigger::OnWake, true, true),
+        ] {
+            let parsed: LockConfig = toml::from_str(&format!("biometric_trigger = \"{raw}\"\n")).unwrap();
+            assert_eq!(parsed.biometric_trigger, expected);
+            assert_eq!(parsed.biometric_trigger.allows_enter(), enter);
+            assert_eq!(parsed.biometric_trigger.allows_wake(), wake);
+            let serialized = toml::to_string(&parsed).unwrap();
+            assert!(serialized.contains(&format!("biometric_trigger = \"{raw}\"")), "{serialized}");
+            let again: LockConfig = toml::from_str(&serialized).unwrap();
+            assert_eq!(again.biometric_trigger, expected);
+        }
     }
 }
