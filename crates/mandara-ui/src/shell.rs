@@ -4961,7 +4961,7 @@ impl Render for ShellView {
         // (A side bar on the sidebar's edge owns that edge: open the
         // sidebar from the bar or a keybind instead.)
         if cfg.sidebar_active()
-            && cfg.sidebar.hover_reveal
+            && cfg.sidebar_opens_on_hover(&self.monitor)
             && sidebar_p < 0.5
             && !bar_on_sidebar_edge
             && !edge_menu_owns(
