@@ -711,6 +711,15 @@ The renderer half of `vendor/gpui` patch 37:
   32-byte `ContentMask` and `EdgeFadeEntry` alongside unchanged primitive
   strides.
 
+## 32. One baseline for every script (`cosmic_text_system.rs`)
+
+cosmic-text reports a line's ascent and descent as the largest of every font in
+it, fallbacks included, and GPUI centres a line by them. Arabic drawn by
+Alexandria therefore sat a fraction of a pixel away from Inter's Latin, enough
+to round to another device pixel: at scale 1 an Arabic date stood one pixel
+higher than the clock beside it. `line_extent` takes both from the fonts the
+text runs ask for, so every line in one style shares a baseline.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
@@ -729,7 +738,7 @@ The renderer half of `vendor/gpui` patch 37:
   transition tests, that path texture changes keep the transition resources
   (patch 21) and that `release_idle_resources` frees them without a frame
   (patch 20).
-* All crate tests pass (97 with patch 31), including naga validation of every shader variant
+* All crate tests pass (97 with patch 32), including naga validation of every shader variant
   and the updated WebGL record strides and fixed quad decoder.
   The cosmic-text tests `include_bytes!` Zed's `assets/`, so run them from a
   copy laid out like Zed's tree:

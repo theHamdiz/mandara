@@ -80,6 +80,10 @@ pub struct Metrics {
     /// A left / right bar: geometry is solved along the bar ("bar space",
     /// main axis = x) and transposed onto the screen by [`orient`].
     pub vertical: bool,
+    /// A top or bottom bar in a right-to-left language: its start is on the
+    /// right. Lengths along the bar are solved from its start all the same,
+    /// then mirrored ([`compute`], [`Metrics::slot_rect`]).
+    pub rtl: bool,
     /// Screen frame thickness around a side bar's display (0 = none).
     pub screen_frame: f32,
     /// Hairline: a 1 px accent line along the bar's inner edge.
@@ -102,7 +106,8 @@ pub struct Metrics {
     /// The screen frame of a flush top or bottom edge frame: the thin
     /// border on the edges the bar doesn't cover (0 = none).
     pub frame_strips: f32,
-    /// The corner where a joined, pinned left rail meets a top or bottom
+    /// The corner where a joined, pinned rail on the bar's start side (the
+    /// left; the right in right-to-left languages) meets a top or bottom
     /// bar: a square as wide as the rail (0 = no rail there). The start
     /// zone's first item (the launcher in every preset) sits in its middle
     /// when it fits; the start zone's other items begin clear of the rail.
@@ -117,6 +122,19 @@ impl Metrics {
     /// `radius_scale` (the many consumers that mean "the bar").
     pub fn of(cfg: &ShellConfig, radius_scale: f32) -> Self {
         Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join(), radius_scale)
+    }
+
+    /// The rect of an item `w` long that starts `x` into its zone `g` (both
+    /// along the reading direction), `h` across from `y`.
+    pub fn slot_rect(&self, g: &Bounds<Pixels>, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        let x = if self.rtl { x_of(g) + w_of(g) - x - w } else { x_of(g) + x };
+        rect(x, y, w, h)
+    }
+
+    /// The place on screen, left to right, of the item that reads `index`th
+    /// of `count`.
+    pub fn screen_index(&self, index: usize, count: usize) -> usize {
+        if self.rtl { count.saturating_sub(index + 1) } else { index }
     }
 
     /// Resolves one bar's settings. `joined` draws it as the edge frame
@@ -135,6 +153,7 @@ impl Metrics {
             bar.effective_layout()
         };
         let vertical = bar.position.is_vertical();
+        let rtl = !vertical && crate::bidi::rtl();
         let frame = bar.frame_thickness();
         // A side bar frames the display (`screen_frame`); a flush,
         // full-width top or bottom bar draws thin strips on the other
@@ -186,6 +205,7 @@ impl Metrics {
             panel_max_height: cfg.panels.max_height(),
             anchor: cfg.panels.anchor,
             vertical,
+            rtl,
             screen_frame,
             accent_line: layout == BarLayout::Hairline && bar.accent_line,
             notch_width: bar.notch_width(),
@@ -217,7 +237,7 @@ impl Metrics {
                 0.0
             },
             frame_strips,
-            corner: if !vertical && joined && cfg.side_bar_on(false) && cfg.side_bars.left.pinned {
+            corner: if !vertical && joined && cfg.side_bar_on(rtl) && cfg.side_bars.side(rtl).pinned {
                 cfg.side_bars.width()
             } else {
                 0.0
@@ -724,8 +744,19 @@ fn center_x(
 }
 
 /// Computes resting geometry. `content` holds each zone's width (see
-/// [`zone_width`]); `surface_width` is the layer surface width.
+/// [`zone_width`]); `surface_width` is the layer surface width. In a
+/// right-to-left language the start zone comes out on the right.
 pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
+    let mut g = solve(m, surface_width, content);
+    if m.rtl {
+        g.pills = g.pills.map(|pill| mirror_x(pill, surface_width));
+        g.backdrop = mirror_x(g.backdrop, surface_width);
+    }
+    g
+}
+
+/// [`compute`] along the reading direction (the bar's start at 0).
+fn solve(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
     let h = m.height;
     let inset_y = m.chip_inset();
     match m.layout {
@@ -1519,6 +1550,47 @@ mod tests {
             zone_width(&[20.0, 0.0, 30.0], &e),
             50.0 + e.chip_padding * 4.0 + e.chip_gap
         );
+    }
+
+    #[test]
+    fn a_right_to_left_language_mirrors_every_layout() {
+        use mandara_i18n::{Lang, with_language};
+        let content = [320.0, 180.0, 240.0];
+        for position in [BarPosition::Top, BarPosition::Bottom] {
+            for layout in BarLayout::ALL {
+                let at = |lang| with_language(Some(lang), || Metrics::default_for(layout, position));
+                let (en, ar) = (at(Lang::En), at(Lang::Ar));
+                assert!(!en.rtl && ar.rtl);
+                let (left, right) = (compute(&en, 1920.0, content), compute(&ar, 1920.0, content));
+                assert_eq!(right.pills, left.pills.map(|b| mirror_x(b, 1920.0)), "{layout:?}");
+                assert_eq!(right.backdrop, mirror_x(left.backdrop, 1920.0), "{layout:?}");
+                // An item keeps its distance from the zone's start.
+                for (l, r) in left.pills.iter().zip(&right.pills) {
+                    let (a, b) = (en.slot_rect(l, 12.0, 3.0, 40.0, 22.0), ar.slot_rect(r, 12.0, 3.0, 40.0, 22.0));
+                    assert_eq!(b, mirror_x(a, 1920.0), "{layout:?}");
+                }
+                assert_eq!((en.screen_index(0, 4), ar.screen_index(0, 4), ar.screen_index(3, 4)), (0, 3, 0));
+            }
+        }
+        // A bar down a side of the screen has no reading direction.
+        let side = with_language(Some(Lang::Ar), || Metrics::default_for(BarLayout::MinimalEdge, BarPosition::Left));
+        assert!(!side.rtl);
+    }
+
+    #[test]
+    fn a_rail_on_the_starting_side_gets_the_first_item_in_its_corner() {
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = true;
+        for right in [false, true] {
+            cfg.side_bars.left.enabled = !right;
+            cfg.side_bars.right.enabled = right;
+            for (lang, start) in [(Lang::En, false), (Lang::Ar, true)] {
+                let m = with_language(Some(lang), || Metrics::of(&cfg, 1.0));
+                assert_eq!(m.corner > 0.0, right == start, "{lang:?}, rail on the right: {right}");
+            }
+        }
     }
 
     #[test]

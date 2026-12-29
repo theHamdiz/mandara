@@ -6,9 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara settles on less memory, a bar item hides without losing its place,
-networks and Bluetooth devices show as their panels open, and rotated monitors
-are captured the right way up.
+The bar turns around in Arabic and other right-to-left languages, Mandara
+settles on less memory, a bar item hides without losing its place, networks
+and Bluetooth devices show as their panels open, and rotated monitors are
+captured the right way up.
 
 ### New
 
@@ -16,6 +17,10 @@ are captured the right way up.
   designer has an eye button: press it and the item leaves the bar but keeps
   its place, press it again and it is back where it was. Works on the side bars
   too. Thanks to @pirate-boop.
+- **A bar that reads right to left.** In Arabic, Persian and Urdu the whole bar
+  is mirrored: the launcher and workspace 1 start on the right, the status items
+  end on the left, and every item, custom ones and plugins included, follows.
+  Studio's bar designer shows it the same way.
 
 ### Improved
 
@@ -37,6 +42,9 @@ are captured the right way up.
 - **The machine card names your real screen.** The desktop widget shows the
   display's own resolution, refresh rate and scale, such as 2256×1504 @ 60 Hz
   (1.5×), and Studio lets you pick which lines it shows. Thanks to @tachy001.
+- **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
+  as the Latin text and numbers beside it, and Arabic dates spell the day and
+  month in full (الثلاثاء 29 ديسمبر).
 
 ### Fixed
 

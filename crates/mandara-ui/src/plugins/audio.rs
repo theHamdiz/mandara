@@ -656,8 +656,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let s = &hub(cx).read(cx).audio;
                 div()
                     .id("audio-bar")
-                    // The bar's chips read left to right in every language.
-                    .ltr_row()
+                    .row()
                     // A side bar: the icon over the value.
                     .when(crate::bar::vertical(cx), |el| el.flex_col().text_size(px(text::LABEL)))
                     .items_center()
