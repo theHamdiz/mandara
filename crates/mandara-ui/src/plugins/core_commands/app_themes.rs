@@ -256,11 +256,6 @@ mod tests {
             assert!(std::process::Command::new("sh").args(["-n", "-c", example]).status().unwrap().success());
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn a_failed_save_does_not_hide_what_the_export_reported() {
