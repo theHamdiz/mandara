@@ -815,7 +815,12 @@ impl ShellView {
         shell.update(cx, |s, _| s.bar_added(&monitor));
         cx.on_release({
             let monitor = monitor.clone();
-            move |_, cx| crate::state::shell(cx).update(cx, |s, _| s.bar_gone(&monitor))
+            move |_, cx| {
+                crate::state::shell(cx).update(cx, |s, _| s.bar_gone(&monitor));
+                if crate::bar::gaps::publish_inline_span(&monitor, None, cx) {
+                    crate::plugins::dock::notify_inline_span(&monitor, cx);
+                }
+            }
         })
         .detach();
         Self {
@@ -1248,7 +1253,19 @@ impl ShellView {
             self.surface.0
         };
         let key = layout_key(widths, self.metrics, self.surface, along_for_key);
+        let bar = cfg.bar();
+        let center_empty = bar.center.iter().all(|id| id.trim().is_empty());
+        let auto_hides = !crate::bar::autohide::reserves(bar);
         if self.applied.as_ref() == Some(&key) {
+            let oriented = self.groups.each_ref().map(|g| g.target());
+            self.inline_span = crate::bar::gaps::compute_inline_span(
+                oriented,
+                self.surface.0,
+                pos,
+                self.metrics.layout,
+                center_empty,
+                auto_hides,
+            );
             return;
         }
         // Switching edges jumps rather than flying the pills across the screen.
@@ -1270,9 +1287,6 @@ impl ShellView {
         for (s, t) in self.groups.iter_mut().zip(oriented) {
             s.set_target(t);
         }
-        let bar = cfg.bar();
-        let center_empty = bar.center.iter().all(|id| id.trim().is_empty());
-        let auto_hides = !crate::bar::autohide::reserves(bar);
         self.inline_span = crate::bar::gaps::compute_inline_span(
             oriented,
             surface.0,
@@ -5632,12 +5646,51 @@ impl ExclusionView {
         }
         zone
     }
+
+    fn effective_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str, cx: &App) -> f32 {
+        let mut zone = Self::zone_for(position, cfg, monitor);
+        // Strip the extra dock-band reservation when the dock is not assigned
+        // to this output or has fallen back above the bar.
+        if position == BarPosition::Bottom
+            && cfg.dock_enabled()
+            && cfg.dock_can_share_bar_edge(Some(monitor))
+        {
+            let output_index = crate::outputs::geometries(cx)
+                .iter()
+                .position(|o| o.name == monitor)
+                .unwrap_or(0);
+            let dock_here = cfg.dock_on_output(monitor, output_index);
+            let in_fallback = crate::plugins::dock::is_inline_fallback(monitor, cx);
+            if !dock_here || in_fallback {
+                zone = Self::bar_only_zone(position, cfg, monitor);
+            }
+        }
+        zone
+    }
+
+    fn bar_only_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
+        let scale = crate::style::radius_scale();
+        let primary = cfg.bars.primary_id();
+        let mut zone = 0.0;
+        for (id, bar) in cfg.bars_on_output(monitor) {
+            if bar.position != position || !crate::bar::autohide::reserves(bar) {
+                continue;
+            }
+            let joined = primary == Some(id) && cfg.side_bars_join_on(monitor);
+            let m = Metrics::of_bar(cfg, bar, joined, scale);
+            zone += layout::exclusive_zone(&m) + bar.window_gap();
+        }
+        if position.is_vertical() {
+            zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
+        }
+        zone
+    }
 }
 
 impl Render for ExclusionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = self.config.read(cx).snapshot();
-        let zone = Self::zone_for(self.position, &cfg, &self.monitor);
+        let zone = Self::effective_zone(self.position, &cfg, &self.monitor, cx);
         let now = Instant::now();
         if let Some(zone) = self.settle.offer(zone, now) {
             window.set_exclusive_zone(px(zone));

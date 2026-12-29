@@ -772,6 +772,7 @@ impl DockView {
         let cfg = config(cx).read(cx).get();
         let overrides = cfg.launcher.overrides.len();
         let dock = cfg.dock_sanitized();
+        let initial_fallback = is_inline_fallback(&monitor, cx);
         Self {
             monitor,
             origin,
@@ -814,7 +815,7 @@ impl DockView {
             surface: (0.0, 0.0),
             media_cover: Rc::default(),
             atlas_gen: atlas::generation(),
-            inline_fallback: false,
+            inline_fallback: initial_fallback,
         }
     }
 
@@ -1287,11 +1288,17 @@ impl Render for DockView {
         // Everything drawn lands on the device pixel grid.
         let scale = window.scale_factor();
         let list = self.list.clone();
-        let shell_cfg = config(cx).read(cx).snapshot();
-        let inline_span = horizontal
-            .then(|| crate::bar::gaps::inline_span(&self.monitor, cx))
-            .flatten()
-            .filter(|s| s.center_empty && shell_cfg.dock_can_share_bar_edge(Some(&self.monitor)));
+        let inline_span = (horizontal && cfg.share_bar_edge)
+            .then(|| {
+                let shell_cfg = config(cx).read(cx).get();
+                shell_cfg
+                    .dock_can_share_bar_edge(Some(&self.monitor))
+                    .then(|| crate::bar::gaps::inline_span(&self.monitor, cx))
+                    .flatten()
+                    .filter(|s| s.center_empty)
+            })
+            .flatten();
+        let inline_budget = inline_span.map(|s| s.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX));
         let (base, effective_magnify, inline_active, inline_center) = if let Some(span) = inline_span {
             let mut icon_units = 0.0f32;
             let mut fixed_px = cfg.padding * 2.0 - cfg.spacing;
@@ -1309,7 +1316,7 @@ impl Render for DockView {
                 }
             }
             let natural = cfg.icon_size.max(MIN_ICON_PX);
-            let max_len = span.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX);
+            let max_len = inline_budget.unwrap_or_default();
             let fit = model::fit_inline(
                 natural,
                 mandara_config::dock::ranges::ICON_SIZE.min.max(MIN_ICON_PX),
@@ -1519,7 +1526,13 @@ impl Render for DockView {
                 spring.set_instant(reduce || feel.instant());
                 spring.set_target(target);
                 moving |= spring.step(dt);
-                f.scale = if it.kind == Kind::Separator { 1.0 } else { spring.value().max(1.0) };
+                f.scale = if it.kind == Kind::Separator {
+                    1.0
+                } else if inline_active {
+                    spring.value().clamp(1.0, effective_magnify.max(1.0))
+                } else {
+                    spring.value().max(1.0)
+                };
                 // The hover lift / highlight follows the icon under the
                 // pointer (never a dragged or leaving one).
                 let hovered = motion.hover != HoverMotion::None && dragging.is_none() && !f.leaving && !matches!(it.kind, Kind::Separator | Kind::Media) && hovered_key.as_deref() == Some(it.key.as_str());
@@ -1533,7 +1546,21 @@ impl Render for DockView {
         if self.slots.len() > list.len() {
             self.slots.retain(|(k, _)| list.iter().any(|i| i.key == k.as_ref()));
         }
-        let len: f32 = (list.iter().zip(&frames).map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * f.scale + cfg.spacing }).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
+        let mut len: f32 = (list.iter().zip(&frames).map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * f.scale + cfg.spacing }).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
+        // Clamp transient animation overshoot while inline so settling springs
+        // never overlap the neighbouring bar pills.
+        if inline_active
+            && let Some(budget) = inline_budget
+            && len > budget
+            && budget >= thickness
+        {
+            let ratio = ((budget - cfg.padding * 2.0).max(0.0)) / ((len - cfg.padding * 2.0).max(1.0));
+            for f in &mut frames {
+                f.scale = (1.0 + (f.scale - 1.0) * ratio).max(1.0);
+                f.slot = f.slot.min(1.0);
+            }
+            len = budget;
+        }
         // Grow symmetrically around the resting centre (start-aligned docks grow away from the start).
         let start = if inline_active {
             inline_center.map_or((extent - len) / 2.0, |cx| cx - len / 2.0)
@@ -2437,7 +2464,7 @@ fn classify_existing_surface(
 struct InlineFallbacks(std::collections::BTreeSet<String>);
 impl Global for InlineFallbacks {}
 
-fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
+pub(crate) fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
     cx.try_global::<InlineFallbacks>().is_some_and(|f| f.0.contains(monitor))
 }
 

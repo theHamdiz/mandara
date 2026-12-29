@@ -1024,9 +1024,10 @@ pub fn fit_inline(
     let desired_mag = desired_magnify.max(1.0);
 
     if natural_len <= budget {
-        // Estimate the total normalized swell weight around a hovered icon so
-        // the magnified dock stays inside `budget`.
-        let weight: f32 = (-4..=4)
+        // Estimate the total normalized swell weight across all icons so even
+        // at wide spread settings the magnified dock stays inside `budget`.
+        let half = (icon_units.ceil() as i32).max(4);
+        let weight: f32 = (-half..=half)
             .map(|k| crate::plugins::dock::magnification(k as f32, 2.0, magnify_spread) - 1.0)
             .sum();
         let spare = (budget - natural_len).max(0.0);
@@ -1682,5 +1683,17 @@ mod tests {
         assert!(sticky.fallback);
         let recovered = fit_inline(56.0, 24.0, 8.0, units, fixed, 310.0 + INLINE_HYSTERESIS_PX + 1.0, 1.55, 2.2, true);
         assert!(!recovered.fallback);
+
+        // Wide spread across 20 icons must never exceed the fitted budget.
+        let units20 = 20.0;
+        let fixed20 = 19.0 * 6.0 + 16.0;
+        let fit20 = fit_inline(56.0, 24.0, 8.0, units20, fixed20, 1400.0, 1.55, 4.0, false);
+        assert!(!fit20.fallback);
+        let settled_len: f32 = (0..20)
+            .map(|i| 56.0 * crate::plugins::dock::magnification(i as f32 - 9.5, fit20.max_magnify, 4.0) + 6.0)
+            .sum::<f32>()
+            - 6.0
+            + 16.0;
+        assert!(settled_len <= 1400.5, "settled magnified width {settled_len} exceeded budget 1400");
     }
 }

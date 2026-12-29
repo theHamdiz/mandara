@@ -218,29 +218,31 @@ impl ShellConfig {
     }
 
     /// Why the dock cannot share the bottom bar's edge right now (on `monitor`,
-    /// or across enabled bars when `monitor` is `None`), if anything blocks it.
+    /// or for the primary bar when `monitor` is `None`), if anything blocks it.
     pub fn dock_inline_blocker(&self, monitor: Option<&str>) -> Option<DockInlineBlocker> {
         use crate::desktop::AutoHideMode;
         use crate::dock::DockPosition;
 
-        if self.dock_sanitized().position != DockPosition::Bottom {
+        let effective_pos = if self.dock.position == DockPosition::Bottom {
+            DockPosition::Bottom
+        } else {
+            self.dock_sanitized().position
+        };
+        if effective_pos != DockPosition::Bottom {
             return Some(DockInlineBlocker::DockNotBottom);
         }
-        let bar = match monitor {
-            Some(name) => self
-                .bars_on_output(name)
-                .map(|(_, b)| b)
-                .find(|b| b.position == BarPosition::Bottom),
-            None => self
-                .bars
-                .in_order()
-                .map(|(_, b)| b)
-                .find(|b| b.enabled && b.position == BarPosition::Bottom),
+        // Inline gaps are published by the primary bar (`ShellView::update_targets`),
+        // so match the exact same bar here.
+        let (primary_id, bar) = match (self.bars.primary_id(), self.bars.primary()) {
+            (Some(id), Some(bar)) if bar.enabled => (id, bar),
+            _ => return Some(DockInlineBlocker::NoBottomFloatingPillsBar),
         };
-        let Some(bar) = bar else {
+        if let Some(name) = monitor
+            && !self.bar_on_output_of(primary_id, bar, name)
+        {
             return Some(DockInlineBlocker::NoBottomFloatingPillsBar);
-        };
-        if bar.layout != BarLayout::FloatingPills {
+        }
+        if bar.position != BarPosition::Bottom || bar.layout != BarLayout::FloatingPills {
             return Some(DockInlineBlocker::NoBottomFloatingPillsBar);
         }
         if bar.auto_hide.mode != AutoHideMode::Never {
