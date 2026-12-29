@@ -63,19 +63,24 @@ struct ActiveMonitor {
 }
 impl gpui::Global for ActiveMonitor {}
 
-/// Keeps the focused monitor current: asks the compositor off the UI thread
-/// whenever navigation or focus changes, so [`focused_monitor`] never has to
-/// block on the compositor's IPC socket.
+/// Keeps the focused monitor current. What the compositor says of its own
+/// accord counts at once; it is also asked, off the UI thread, whenever
+/// navigation or focus changes, so [`focused_monitor`] never has to block on
+/// its IPC socket.
 pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) {
     use crate::hub::Domains;
     cx.set_global(ActiveMonitor::default());
     let mut last = None;
+    let mut heard = (None, None);
     cx.observe(hub, move |hub, cx| {
         let token = hub.read(cx).revision(Domains::NAVIGATION.union(Domains::FOCUS));
         if last == Some(token) {
             return;
         }
         last = Some(token);
+        if let Some(name) = newly_focused(&mut heard, hub.read(cx)) {
+            cx.global_mut::<ActiveMonitor>().name = Some(name);
+        }
         let Some(backend) = hub.read(cx).compositor.clone() else { return };
         let generation = {
             let state = cx.global_mut::<ActiveMonitor>();
@@ -94,6 +99,15 @@ pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) 
         .detach();
     })
     .detach();
+}
+
+/// The monitor that got the focus since `heard`, the focused window's and
+/// the focused monitor as they were: the window's, else the compositor's
+/// word. A window that only lost the focus (to a panel) says nothing.
+fn newly_focused(heard: &mut (Option<String>, Option<String>), hub: &crate::hub::Hub) -> Option<String> {
+    let now = (hub.focused.as_ref().map(|c| c.monitor.clone()).filter(|m| !m.is_empty()), hub.focused_monitor.clone());
+    let before = std::mem::replace(heard, now.clone());
+    now.0.filter(|m| before.0.as_ref() != Some(m)).or_else(|| now.1.filter(|m| before.1.as_ref() != Some(m)))
 }
 
 /// The monitor you're on: the compositor's focused monitor (an empty
@@ -214,6 +228,24 @@ mod tests {
 
     /// A click on a screen that may not show it falls back to the monitor
     /// you're on, not to the main one.
+    #[test]
+    fn what_the_compositor_says_counts_at_once() {
+        let window = |m: &str| Some(mandara_compositor::ClientInfo { monitor: m.into(), ..Default::default() });
+        let (mut heard, mut hub) = ((None, None), crate::hub::Hub::default());
+        hub.focused = window("DP-1");
+        hub.focused_monitor = Some("DP-1".into());
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-1"));
+        hub.focused = None;
+        assert_eq!(newly_focused(&mut heard, &hub), None, "a panel took the focus");
+        hub.focused_monitor = Some("DP-2".into());
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-2"), "an empty display");
+        hub.focused = window("DP-1");
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-1"), "its monitor is heard a moment later");
+        hub.focused_monitor = Some("DP-1".into());
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-1"));
+        assert_eq!(newly_focused(&mut heard, &hub), None);
+    }
+
     #[test]
     fn a_clicked_screen_comes_first_when_it_is_allowed() {
         let outputs = [out("DP-1"), out("DP-2"), out("DP-3")];
