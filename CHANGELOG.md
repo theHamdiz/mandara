@@ -7,8 +7,7 @@ About → What's new shows it too.
 ## Unreleased
 
 Make as many new Looks as you like, see your windows from the taskbar, and
-start typing in any panel you open with a shortcut. App templates switch on
-much faster, and on NixOS, released versions download instead of compiling.
+start typing in any panel you open with a shortcut.
 
 ### New
 
@@ -52,13 +51,6 @@ much faster, and on NixOS, released versions download instead of compiling.
 
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
-- **App templates apply much faster.** Switching one on now sets up that one
-  alone: the others keep their files, and their setup commands run again only
-  when there is a reason to, such as a new theme, a changed file, an earlier
-  step that ran or a fresh start of Mandara. Colors that stay the same
-  no longer make your compositor reload, and Studio lets the running shell do
-  the work instead of doing it a second time. To set everything up again,
-  press *Apply* in Studio → Templates. Thanks to @Nasrullaunais.
 
 ### Fixed
 
@@ -75,6 +67,24 @@ much faster, and on NixOS, released versions download instead of compiling.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
+
+## 0.72.2 — 2026-12-29
+
+Switch app templates on without waiting for all the others, and on NixOS,
+download released versions of Mandara instead of compiling them.
+
+### Improved
+
+- **App templates apply much faster.** Switching one on now sets up that one
+  alone: the others keep their files, and their setup commands run again only
+  when there is a reason to, such as a new theme, a changed file, an earlier
+  step that ran or a fresh start of Mandara. Colors that stay the same
+  no longer make your compositor reload, and Studio lets the running shell do
+  the work instead of doing it a second time. To set everything up again,
+  press *Apply* in Studio → Templates. Thanks to @Nasrullaunais.
+
+### Fixed
+
 - **NixOS downloads Mandara again.** Every released version is now prebuilt in the binary cache, and changes to the website or the guides no longer make your system compile it from source. For small laptops there's a new `nix-cached` branch that only ever offers a version that's ready to download; the install guide has the few lines to copy.
 - **A tidy website on phones.** The release badge keeps its dot round and uses
   a shorter description to fit on one line on narrow screens. Thanks to
@@ -111,6 +121,8 @@ Mandara Login where it belongs on NixOS.
 
 ### Fixed
 
+- **Clipboard history is ready for typing.** On Niri, open it with a shortcut
+  and start searching or use the arrow keys without clicking first.
 - **A Look with only a new color stays in your list.** Looks you saved after
   changing nothing but their color are back among yours.
 - **Studio knows Mandara Login on NixOS.** The Login manager tab shows it as
