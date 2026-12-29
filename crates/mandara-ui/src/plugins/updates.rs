@@ -46,7 +46,7 @@ use serde_json::json;
 
 use super::model_view as fn_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX,
+    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, scroll_list,
     PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
     glow, header, partner, readable, redraw_in,
 };
@@ -194,8 +194,6 @@ const TOAST_ICON_DISC_PX: f32 = 24.0;
 const TOAST_ICON_FILL_ALPHA: f32 = 0.16;
 /// The toast stays this many paddings narrower than the panel.
 const TOAST_SIDE_PADS: f32 = 4.0;
-/// Height of the fade over a clipped list's last row.
-const LIST_FADE_H_PX: f32 = 22.0;
 /// Rows sit this far inside the card radius, never rounder than the min.
 const ROW_RADIUS_INSET_PX: f32 = 2.0;
 const MIN_ROW_RADIUS_PX: f32 = 10.0;
@@ -1880,35 +1878,7 @@ impl View {
             Some((icon_name, title, hint)) => {
                 empty_state(icon_name, title, hint, EMPTY_H, palette).into_any_element()
             }
-            None => {
-                let fill = crate::shell::frame_color(palette);
-                let clipped = list_h >= LIST_MAX_H - SIZE_EPSILON_PX;
-                div()
-                    .relative()
-                    .h(px(list_h))
-                    .child(
-                        div()
-                            .id("upd-list")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(px(ROW_GAP))
-                            .children(rows),
-                    )
-                    .when(clipped, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(LIST_FADE_H_PX))
-                                .bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill)),
-                        )
-                    })
-                    .into_any_element()
-            }
+            None => scroll_list("upd-list", list_h, ROW_GAP, rows),
         };
 
         let p = &self.p;

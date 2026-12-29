@@ -6,8 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item for a while without losing its place, read the bar from right
-to left in Arabic, Persian and Urdu, and log out on newer Hyprland.
+The bar reads right to left in Arabic and other right-to-left languages, a bar
+item hides without losing its place, and rotated monitors are captured the
+right way up.
 
 ### New
 
@@ -22,6 +23,15 @@ to left in Arabic, Persian and Urdu, and log out on newer Hyprland.
 
 ### Improved
 
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
 - **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
   as the Latin text and numbers beside it, and Arabic dates spell the day and
   month in full (الثلاثاء 29 ديسمبر).
@@ -33,6 +43,18 @@ to left in Arabic, Persian and Urdu, and log out on newer Hyprland.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
   reads, Mandara now asks it to exit the way it expects. Older versions log out
   as before. Thanks to @haooodev for the fix.
+- **Snip on a rotated monitor.** With a screen turned on its side, upside down
+  or mirrored, the snipping tool now shows it upright and takes exactly the
+  part you select. The color picker, panel pictures and screen recordings
+  follow it too. Thanks to @arcesannemannmartin for the report.
+- **Turn a monitor and the bar turns with it.** Rotate a screen while Mandara
+  is running and its bar takes the new width and edge right away.
+- **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
+  one row, it now takes two.
+- **No tinted bar at the edge of translucent lists.** Lists in panels, the
+  sidebar tab strip and Studio now fade out into the glass behind them instead
+  of painting a solid strip on top, and each edge fades only while there is
+  more to scroll. Thanks to @Nasrullaunais.
 
 ## 0.73.0 — 2026-12-29
 

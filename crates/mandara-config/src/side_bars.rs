@@ -485,11 +485,56 @@ impl ShellConfig {
     pub fn sidebar_active(&self) -> bool {
         self.sidebar.enabled && !self.side_bar_on(self.sidebar_on_right())
     }
+
+    /// Whether resting the pointer on the sidebar's edge of `output` opens
+    /// it there. Buttons, shortcuts and commands open it on every display.
+    pub fn sidebar_opens_on_hover(&self, output: &str) -> bool {
+        self.sidebar.hover_reveal && self.sidebar_hover_on(output)
+    }
+
+    /// Whether custom edge `menu` works on `output`. One that opens the
+    /// sidebar keeps to the displays chosen for that.
+    pub fn edge_menu_on(&self, menu: &crate::bar_menu::EdgeMenu, output: &str) -> bool {
+        menu.enabled && (menu.open != crate::bar_menu::EdgeOpen::Sidebar || self.sidebar_hover_on(output))
+    }
+
+    fn sidebar_hover_on(&self, output: &str) -> bool {
+        use crate::outputs::{SurfaceKind, assignment};
+        assignment(&self.displays, SurfaceKind::SidebarHover, output)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The laptop's own edge stays quiet while the monitor's opens the
+    /// sidebar, and a config from before the choice opens it on both.
+    #[test]
+    fn hover_opens_the_sidebar_on_the_displays_chosen() {
+        let load = |text: &str| toml::from_str::<ShellConfig>(text).unwrap();
+        let mut cfg = load("[sidebar]\nhover_reveal = true\n");
+        assert!(cfg.sidebar_opens_on_hover("eDP-1") && cfg.sidebar_opens_on_hover("DP-2"));
+        cfg = load("[displays.surfaces.sidebar_hover]\nshow_on = \"selected\"\noutputs = [\"DP-2\"]\n");
+        assert!(!cfg.sidebar_opens_on_hover("eDP-1") && cfg.sidebar_opens_on_hover("DP-2"));
+        assert!(cfg.sidebar_active(), "still there for the button and the shortcut");
+        assert_eq!(load(&toml::to_string(&cfg).unwrap()).displays, cfg.displays);
+        cfg.sidebar.hover_reveal = false;
+        assert!(!cfg.sidebar_opens_on_hover("DP-2"));
+    }
+
+    /// A custom edge that opens the sidebar follows the same displays, with
+    /// or without the built-in trigger. One with a menu works everywhere.
+    #[test]
+    fn custom_sidebar_edges_keep_to_the_displays_chosen() {
+        use crate::bar_menu::{EdgeMenu, EdgeOpen};
+        let cfg: ShellConfig = toml::from_str("[sidebar]\nhover_reveal = false\n[displays.surfaces.sidebar_hover]\nshow_on = \"selected\"\noutputs = [\"DP-2\"]\n").unwrap();
+        let on = |menu: &EdgeMenu| ["eDP-1", "DP-2"].map(|output| cfg.edge_menu_on(menu, output));
+        let sidebar = EdgeMenu { open: EdgeOpen::Sidebar, ..Default::default() };
+        assert_eq!(on(&sidebar), [false, true]);
+        assert_eq!(on(&EdgeMenu::default()), [true, true]);
+        assert_eq!(on(&EdgeMenu { enabled: false, ..sidebar }), [false, false]);
+    }
 
     #[test]
     fn side_bars_are_opt_in_and_old_configs_load() {

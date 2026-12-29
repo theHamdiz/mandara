@@ -490,10 +490,11 @@ fn edge_hold_ends(
     hold && !menu_open && ((window_hovered && !on_strip) || (!window_hovered && seen_hover))
 }
 
-/// Whether `pointer` is on an enabled hover-menu strip of `surface`.
+/// Whether the pointer is on a hover-menu strip `output` has on `surface`.
 fn pointer_on_menu_strip(
     window: &Window,
     cfg: &mandara_config::ShellConfig,
+    output: &str,
     surface: (f32, f32),
 ) -> bool {
     if !window.is_window_hovered() {
@@ -502,7 +503,7 @@ fn pointer_on_menu_strip(
     let pointer = window.mouse_position();
     let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
     let (sw, sh) = surface;
-    cfg.edges.menus.iter().filter(|menu| menu.enabled).any(|menu| {
+    cfg.edges.menus.iter().filter(|menu| cfg.edge_menu_on(menu, output)).any(|menu| {
         let (left, top, w, h) = match menu.edge {
             mandara_config::bar_menu::EdgeSide::Left => {
                 (0.0, sh * EDGE_TRIGGER_START, EDGE_STRIP, sh * EDGE_TRIGGER_SPAN)
@@ -579,15 +580,16 @@ pub(crate) fn panel_spring(cfg: &ShellConfig) -> (SpringConfig, bool) {
 const PANEL_ENTRANCE_PX: f32 = 18.0;
 const PANEL_PARALLAX_PX: f32 = 22.0;
 
-/// Whether an enabled hover menu owns `edge`.
+/// Whether a hover menu owns `edge` of `output`.
 fn edge_menu_owns(
     cfg: &mandara_config::ShellConfig,
+    output: &str,
     edge: mandara_config::bar_menu::EdgeSide,
 ) -> bool {
     cfg.edges
         .menus
         .iter()
-        .any(|menu| menu.enabled && menu.edge == edge)
+        .any(|menu| menu.edge == edge && cfg.edge_menu_on(menu, output))
 }
 
 /// A frosted wallpaper on screen: the wallpaper, its copy's file and that
@@ -4962,11 +4964,12 @@ impl Render for ShellView {
         // (A side bar on the sidebar's edge owns that edge: open the
         // sidebar from the bar or a keybind instead.)
         if cfg.sidebar_active()
-            && cfg.sidebar.hover_reveal
+            && cfg.sidebar_opens_on_hover(&self.monitor)
             && sidebar_p < 0.5
             && !bar_on_sidebar_edge
             && !edge_menu_owns(
                 &cfg,
+                &self.monitor,
                 if sidebar_right {
                     mandara_config::bar_menu::EdgeSide::Right
                 } else {
@@ -5040,6 +5043,7 @@ impl Render for ShellView {
         if cfg.launcher_hover_enabled()
             && !edge_menu_owns(
                 &cfg,
+                &self.monitor,
                 if bottom {
                     mandara_config::bar_menu::EdgeSide::Top
                 } else {
@@ -5089,6 +5093,7 @@ impl Render for ShellView {
             && !bar_on_session_edge
             && !edge_menu_owns(
                 &cfg,
+                &self.monitor,
                 if sidebar_right {
                     mandara_config::bar_menu::EdgeSide::Left
                 } else {
@@ -5141,7 +5146,7 @@ impl Render for ShellView {
             self.edge_menu_hold,
             menu_open,
             window.is_window_hovered(),
-            pointer_on_menu_strip(window, &cfg, self.surface),
+            pointer_on_menu_strip(window, &cfg, &self.monitor, self.surface),
             self.edge_hold_seen,
         ) {
             self.edge_menu_hold = false;
@@ -5165,7 +5170,7 @@ impl Render for ShellView {
             }
         }
         for (i, menu) in cfg.edges.menus.iter().enumerate() {
-            if !menu.enabled {
+            if !cfg.edge_menu_on(menu, &self.monitor) {
                 continue;
             }
             let (left, top, w, h) = match menu.edge {
@@ -5655,6 +5660,25 @@ mod tests {
         assert_eq!(overshoot(400.0, 500.0, 400.0), 0.0);
         assert_eq!(overshoot(500.0, 400.0, 500.0), 0.0);
         assert_eq!(overshoot(500.0, 400.0, 394.0), -6.0);
+    }
+
+    /// A custom sidebar edge kept to one display leaves the others' own
+    /// triggers alone.
+    #[test]
+    fn a_menu_owns_an_edge_only_on_its_displays() {
+        use mandara_config::bar_menu::{EdgeMenu, EdgeOpen, EdgeSide};
+        let mut cfg: ShellConfig = toml::from_str(
+            "[displays.surfaces.sidebar_hover]\nshow_on = \"selected\"\noutputs = [\"DP-2\"]\n",
+        )
+        .unwrap();
+        cfg.edges.menus = vec![EdgeMenu {
+            edge: EdgeSide::Bottom,
+            open: EdgeOpen::Sidebar,
+            ..Default::default()
+        }];
+        assert!(edge_menu_owns(&cfg, "DP-2", EdgeSide::Bottom));
+        assert!(!edge_menu_owns(&cfg, "eDP-1", EdgeSide::Bottom));
+        assert!(!edge_menu_owns(&cfg, "DP-2", EdgeSide::Top));
     }
 
     #[test]
