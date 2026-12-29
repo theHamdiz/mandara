@@ -70,7 +70,7 @@ pub const LINK_H_PX: f32 = 20.0;
 /// Horizontal padding of a text link pill.
 pub const LINK_PAD_X_PX: f32 = 7.0;
 /// Height of the edge fade on scrollable panel lists.
-pub const LIST_FADE_PX: f32 = 22.0;
+pub const LIST_FADE_PX: f32 = 28.0;
 
 /// A fixed-height vertical scrolling list of `children` spaced by `gap`,
 /// fading scrolled edges smoothly to transparent.
