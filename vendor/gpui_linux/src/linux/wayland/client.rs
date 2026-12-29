@@ -352,6 +352,7 @@ impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
             let scale = self.scale.unwrap_or(1);
+            // Mandara patch: a turned output's mode swaps its sides.
             let size = if self.sideways {
                 Size {
                     width: size.height,
@@ -2196,6 +2197,7 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 ..
             } => {
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
+                // Mandara patch: remember whether the output lies on its side.
                 if let WEnum::Value(transform) = transform {
                     in_progress_output.sideways = is_sideways(transform);
                 }

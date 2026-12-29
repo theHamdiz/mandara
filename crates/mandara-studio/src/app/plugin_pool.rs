@@ -901,6 +901,7 @@ impl StudioView {
             Nudge(isize),
             To(Lane),
             Remove,
+            Hide(bool),
             Open(ModalView),
         }
         let mut items: Vec<Option<(&'static str, String, Act, bool)>> = Vec::new();
@@ -946,6 +947,15 @@ impl StudioView {
         }
         if !on_tab {
             items.push(None);
+        }
+        if menu.from.can_hide() {
+            let hidden = menu.from.hides(cfg, &menu.id);
+            items.push(Some((
+                if hidden { "eye" } else { "eye-off" },
+                if hidden { t("Show") } else { t("Hide") }.to_string(),
+                Act::Hide(!hidden),
+                false,
+            )));
         }
         if placed && !on_tab {
             items.push(Some((
@@ -1030,6 +1040,7 @@ impl StudioView {
                                 }
                                 Act::To(to) => place(&id, from, to, None, cx),
                                 Act::Remove => place(&id, from, Lane::Tray, None, cx),
+                                Act::Hide(hide) => super::designer::set_hidden(&id, from, hide, cx),
                                 Act::Open(view) => {
                                     this.close_plugin_menu(cx);
                                     this.open_plugin(&id, view, window, cx);

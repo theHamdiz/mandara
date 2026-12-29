@@ -1258,6 +1258,12 @@ never its author's.
 Studio's presets can lay out their own items too (*Use the preset's
 items*); `bar style` never does.
 
+**Hiding an item for now.** The eye beside an item in Studio's layout
+designer hides it without taking it off: the item keeps its place, and the
+bar's `hidden_items` lists it (`side_bars.left.hidden_items` and
+`side_bars.right.hidden_items` for the side bars). Moving a hidden item keeps
+it hidden, taking it off forgets it, and Looks never carry the list.
+
 **Your items stay.** Whatever a preset or a Look lays out on the bars is
 recorded (`bar.layout_items`, and `bar.style_items` for what a style adds
 while keeping your items), and the next one takes exactly that away. An

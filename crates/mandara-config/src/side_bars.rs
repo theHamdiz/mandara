@@ -106,6 +106,8 @@ pub struct SideBarConfig {
     pub top: Vec<String>,
     pub middle: Vec<String>,
     pub bottom: Vec<String>,
+    /// Items that don't show for now; they keep their place in their group.
+    pub hidden_items: Vec<String>,
     /// This bar's own item look; unset, it follows the side bars' shared
     /// one (`chips`, `icon_shape`) and the bar's (`item_shape`,
     /// `icon_fill`).
@@ -146,6 +148,16 @@ impl SideBarConfig {
         [&self.top, &self.middle, &self.bottom]
     }
 
+    /// The items of `zone` (one of this bar's) that show, in order.
+    pub fn shown<'a>(&'a self, zone: &'a [String]) -> impl Iterator<Item = &'a String> {
+        crate::schema::shown_items(zone, &self.hidden_items)
+    }
+
+    /// Whether `id` sits on this bar and shows.
+    pub fn shows_item(&self, id: &str) -> bool {
+        self.zones().into_iter().any(|zone| self.shown(zone).any(|x| x == id))
+    }
+
     pub fn zone_mut(&mut self, zone: SideZone) -> &mut Vec<String> {
         match zone {
             SideZone::Top => &mut self.top,
@@ -163,6 +175,7 @@ impl SideBarConfig {
             top: ids(top),
             middle: ids(middle),
             bottom: ids(bottom),
+            hidden_items: Vec::new(),
             chips: None,
             item_shape: None,
             icon_shape: None,
@@ -412,6 +425,14 @@ impl ShellConfig {
             bar.enabled && bar.position == edge && self.bar_on_output_of(id, bar, output)
         });
         self.side_bars.enabled && self.side_bars.side(right).enabled && !bar_here
+    }
+
+    /// Whether the left (`false`) or right side bar shows on some output:
+    /// a bar on its edge covers every output only when it also shows on one
+    /// that no setting names.
+    pub fn side_bar_shows_somewhere(&self, right: bool) -> bool {
+        const UNNAMED_OUTPUT: &str = "\0";
+        self.side_bar_on_output(right, UNNAMED_OUTPUT)
     }
 
     /// Whether the side bars and the primary top / bottom bar join into one

@@ -33,7 +33,7 @@ use serde_json::json;
 
 use super::model_view as fn_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, EXPIRY_MARGIN, HEADER_CHIP_PX, HEADER_H, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_CHIP_PX, HEADER_H, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet, scroll_list,
     alpha, empty_state, glass_card, glow, header, readable, redraw_in,
 };
 use crate::bidi::Bidi as _;
@@ -196,8 +196,7 @@ const TOAST_ICON_DISC_PX: f32 = 24.0;
 const TOAST_ICON_FILL_ALPHA: f32 = 0.16;
 /// The toast stays this many paddings narrower than the panel.
 const TOAST_SIDE_PADS: f32 = 4.0;
-/// Fade over a clipped list's last row; footer glyph.
-const LIST_FADE_H_PX: f32 = 22.0;
+/// Footer glyph.
 const FOOTER_ICON_PX: f32 = 11.0;
 /// Rows sit this far inside the card radius, never rounder than the min.
 const ROW_RADIUS_INSET_PX: f32 = 2.0;
@@ -1384,14 +1383,7 @@ impl View {
             };
             empty_state(glyph, title, hint, list_h, palette).into_any_element()
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = list_h >= max_h - SIZE_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("svc-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_H_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element()
+            scroll_list("svc-list", list_h, ROW_GAP, rows)
         };
 
         let p = &self.p;
