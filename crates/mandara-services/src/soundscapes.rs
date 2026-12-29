@@ -969,10 +969,10 @@ fn playback(params: &Params) -> Result<(), String> {
     stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(perr)?;
     let mut sock = BufReader::new(stream);
     let cookie = crate::audio::pulse_cookie();
-    let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie };
-    protocol::write_command_message(sock.get_mut(), 0, &Command::Auth(auth), protocol::MAX_VERSION).map_err(perr)?;
-    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, protocol::MAX_VERSION).map_err(perr)?;
-    let version = protocol::MAX_VERSION.min(reply.version);
+    let auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie };
+    protocol::write_command_message(sock.get_mut(), 0, &Command::Auth(auth), crate::audio::PROTOCOL).map_err(perr)?;
+    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, crate::audio::PROTOCOL).map_err(perr)?;
+    let version = crate::audio::PROTOCOL.min(reply.version);
     let mut props = protocol::Props::new();
     props.set(protocol::Prop::ApplicationName, CString::from(c"Mandara Soundscapes"));
     props.set(protocol::Prop::ApplicationId, CString::from(c"org.mandara.soundscapes"));

@@ -83,6 +83,8 @@ on less memory.
   Thanks to @TheDifferentOne.
 - **Apps come to the front when you click their tray icon or notification,** if
   they support it. Thanks to @kadheerk49.
+- **Sound works with every HDMI output,** those that offer Dolby TrueHD or
+  DTS-HD included. Thanks to @therealdealsuae-a11y.
 
 ## 0.73.0 — 2026-12-29
 
