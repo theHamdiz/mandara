@@ -12456,3 +12456,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Nhấn vào hình con mắt của “{name}” trong Studio → Các thanh → Thanh để hiện lại; thông báo trên màn hình vẫn chạy dù không hiện."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Không thể bật lại chỉ báo âm lượng và độ sáng của Plasma ({error}). Mandara vẫn được cài đặt: hãy chạy lại lệnh gỡ cài đặt."
 "too many included files" = "quá nhiều tệp được đưa vào"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Không đọc được danh sách cài đặt mà Mandara đã thay đổi ({record}). Nếu chỉ báo âm lượng và độ sáng của Plasma không xuất hiện lại, hãy xóa dòng Enabled=false dưới [OSD] trong {file}."

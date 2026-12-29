@@ -12456,3 +12456,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Bonyeza jicho la “{name}” katika Studio → Pau → Upau ili kukionyesha tena; maonyesho ya skrini hufanya kazi vyovyote."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Viashiria vya sauti na mwangaza vya Plasma havikuweza kuwashwa tena ({error}). Mandara bado imesakinishwa: endesha uondoaji tena."
 "too many included files" = "faili zilizojumuishwa ni nyingi mno"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Orodha ya mipangilio iliyobadilishwa na Mandara ({record}) haiwezi kusomwa. Viashiria vya sauti na mwangaza vya Plasma visiporudi, futa mstari Enabled=false chini ya [OSD] katika {file}."

@@ -689,16 +689,19 @@ struct PlasmaPills {
     done: Option<bool>,
     /// What didn't work: tried again at the next request.
     failed: Option<bool>,
+    /// Asked again since the change under way was begun.
+    again: bool,
     busy: bool,
 }
 
 impl PlasmaPills {
-    const NEW: Self = Self { asked: None, done: None, failed: None, busy: false };
+    const NEW: Self = Self { asked: None, done: None, failed: None, again: false, busy: false };
 
     /// Asks for `off`; whether somebody has to start on it.
     fn ask(&mut self, off: bool) -> bool {
         self.asked = Some(off);
         self.failed = None;
+        self.again = true;
         let start = !self.busy && self.done != self.asked;
         self.busy |= start;
         start
@@ -708,11 +711,12 @@ impl PlasmaPills {
     fn next(&mut self) -> Option<bool> {
         let next = self.asked.filter(|off| self.done != Some(*off) && self.failed != Some(*off));
         self.busy = next.is_some();
+        self.again = false;
         next
     }
 
     fn ended(&mut self, off: bool, ok: bool) {
-        (self.done, self.failed) = if ok { (Some(off), None) } else { (None, Some(off)) };
+        (self.done, self.failed) = if ok { (Some(off), None) } else { (None, (!self.again).then_some(off)) };
     }
 }
 
@@ -1507,6 +1511,10 @@ mod tests {
         pills.ended(true, false);
         assert_eq!(pills.next(), None);
         assert!(pills.ask(true));
+        assert_eq!(pills.next(), Some(true));
+        // Asked for once more while it was being tried: tried once more.
+        assert!(!pills.ask(true));
+        pills.ended(true, false);
         assert_eq!(pills.next(), Some(true));
         // What an older failure leaves behind doesn't hold up a newer one.
         assert!(!pills.ask(false));

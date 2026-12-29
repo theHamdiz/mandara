@@ -868,11 +868,19 @@ pub fn refresh_installed_entry(entry: &Path) -> std::io::Result<bool> {
     // The path as earlier releases wrote it: whole, never quoted.
     let Some(binary) = old.lines().find_map(|l| l.strip_prefix("Exec=")?.strip_suffix(" studio")) else { return Ok(false) };
     let packaged = old.replacen(&format!("Exec={binary} studio"), &format!("{EXEC_PREFIX} studio"), 1);
-    if !binary.starts_with('/') || !SHIPPED_ENTRIES.contains(&mandara_delta::sha256_hex(packaged.as_bytes()).as_str()) {
+    // One program, spaces in its path included, not a command around it.
+    let program = Path::new(binary);
+    let ours = program.is_absolute() && program.file_name().is_some_and(|name| name == BINARY) && program.is_file();
+    if !ours || !SHIPPED_ENTRIES.contains(&mandara_delta::sha256_hex(packaged.as_bytes()).as_str()) {
         return Ok(false);
     }
     let tmp = entry.with_extension(format!("desktop.{}.new", std::process::id()));
-    std::fs::write(&tmp, desktop_entry(DESKTOP_ENTRY, Path::new(binary)))?;
+    std::fs::write(&tmp, desktop_entry(DESKTOP_ENTRY, program))?;
+    // Edited since it was read: the edit stays.
+    if std::fs::read_to_string(entry).ok().as_ref() != Some(&old) {
+        std::fs::remove_file(&tmp)?;
+        return Ok(false);
+    }
     std::fs::rename(&tmp, entry)?;
     Ok(true)
 }
@@ -888,7 +896,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let entry = dir.path().join(DESKTOP_FILE);
         assert!(!refresh_installed_entry(&entry).unwrap() && !entry.exists());
-        for binary in ["/home/u/.local/bin/mandara", "/home/u/My Apps/bin/mandara"] {
+        for prefix in [".local", "My Apps"] {
+            let bin = dir.path().join(prefix).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join(BINARY), "").unwrap();
+            let binary = bin.join(BINARY).display().to_string();
+            // A command around it, or a program that isn't there: stays.
+            for exec in [format!("/usr/bin/env QT_QPA_PLATFORM=wayland {binary}"), "/nowhere/mandara".into()] {
+                let edited = shipped.replace(EXEC_PREFIX, &format!("Exec={exec}"));
+                std::fs::write(&entry, &edited).unwrap();
+                assert!(!refresh_installed_entry(&entry).unwrap(), "{exec}");
+                assert_eq!(std::fs::read_to_string(&entry).unwrap(), edited);
+            }
             let old = shipped.replace(EXEC_PREFIX, &format!("Exec={binary}"));
             // Edited by hand: stays.
             let edited = format!("{old}NoDisplay=true\n");
@@ -897,7 +916,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&entry).unwrap(), edited);
             std::fs::write(&entry, old).unwrap();
             assert!(refresh_installed_entry(&entry).unwrap());
-            assert_eq!(std::fs::read_to_string(&entry).unwrap(), desktop_entry(DESKTOP_ENTRY, Path::new(binary)));
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), desktop_entry(DESKTOP_ENTRY, Path::new(&binary)));
             assert!(!refresh_installed_entry(&entry).unwrap());
         }
     }

@@ -4,6 +4,7 @@
 //! and put back.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
@@ -12,6 +13,7 @@ use crate::app_themes::{
     paths::Locations,
     preferences::{self, Sections},
 };
+use crate::icons::apply::ini_get;
 
 /// Who owns the change in the record of settings to put back.
 const OWNER: &str = "plasma-osd";
@@ -30,13 +32,34 @@ pub fn sync(hide: bool) -> Result<()> {
     sync_at(hide, &Locations::current()?, &HEARD, tell)
 }
 
+/// Plasma's pills are off and the record that would say whether Mandara
+/// did that can't be read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unsure {
+    pub record: PathBuf,
+    pub file: PathBuf,
+}
+
 /// Gives Plasma its pills back for good (an uninstall). Plasma not being
 /// there to hear it is fine: it reads the setting when it starts. Blocks.
-pub fn restore() -> Result<()> {
-    sync_at(false, &Locations::current()?, &HEARD, || {
+pub fn restore() -> Result<Option<Unsure>> {
+    restore_at(&Locations::current()?, tell)
+}
+
+fn restore_at(locations: &Locations, tell: impl FnOnce() -> Result<()>) -> Result<Option<Unsure>> {
+    let file = locations.config.join(FILE);
+    if let Err(err) = preferences::manages(OWNER, &file, locations) {
+        // No second try would read it: the user is told what to look at,
+        // unless the pills are on anyway.
+        tracing::warn!("the record of changed settings: {err:#}");
+        let off = std::fs::read_to_string(&file).is_ok_and(|text| ini_get(&text, GROUP, KEY).as_deref() == Some(OFF));
+        return Ok(off.then(|| Unsure { record: preferences::record_path(locations), file }));
+    }
+    sync_at(false, locations, &HEARD, || {
         tell().unwrap_or_else(|err| tracing::info!("Plasma did not hear about its pills: {err:#}"));
         Ok(())
-    })
+    })?;
+    Ok(None)
 }
 
 fn tell() -> Result<()> {
@@ -124,6 +147,27 @@ mod tests {
         }
         assert_eq!(told.get(), 1);
         assert_eq!(read(), "[OSD]\nEnabled=true\n");
+    }
+
+    #[test]
+    fn a_record_that_cant_be_read_doesnt_block_an_uninstall() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = |name: &str| root.path().join(name);
+        let at = Locations { home: root.path().into(), config: dir("config"), data: dir("data"), cache: dir("cache"), state: dir("state") };
+        let (file, record) = (at.config.join(FILE), preferences::record_path(&at));
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        // Ours, and Plasma isn't there to hear it: given back all the same.
+        sync_at(true, &at, &AtomicBool::new(false), || Ok(())).unwrap();
+        assert_eq!(restore_at(&at, || anyhow::bail!("no session bus")).unwrap(), None);
+        assert!(!std::fs::read_to_string(&file).unwrap_or_default().contains("Enabled=false"));
+        // Unreadable: only pills that are off are worth a word.
+        std::fs::write(&record, "{ not json").unwrap();
+        for (now, unsure) in [("", false), ("[OSD]\nEnabled=true\n", false), ("[OSD]\nEnabled=false\n", true)] {
+            std::fs::write(&file, now).unwrap();
+            let found = restore_at(&at, || panic!("nothing changed")).unwrap();
+            assert_eq!(found, unsure.then(|| Unsure { record: record.clone(), file: file.clone() }));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), now);
+        }
     }
 
     #[test]

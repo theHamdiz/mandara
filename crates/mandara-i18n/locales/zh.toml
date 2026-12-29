@@ -12793,3 +12793,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "在 Studio → 栏 → 状态栏中点按“{name}”的眼睛图标即可重新显示；屏幕提示在两种情况下都可使用。"
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "无法重新启用 Plasma 自带的音量和亮度提示（{error}）。Mandara 仍已安装：请再次运行卸载。"
 "too many included files" = "包含的文件过多"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "无法读取 Mandara 更改过的设置列表（{record}）。如果 Plasma 自带的音量和亮度提示没有恢复，请删除 {file} 中 [OSD] 下的 Enabled=false 这一行。"

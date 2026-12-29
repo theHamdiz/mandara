@@ -95,9 +95,15 @@ impl LoginProbe for InstallerProbe {
         Ok(plan.changes().then(|| plan.describe()))
     }
 
-    fn restore_desktop(&self) -> Result<(), String> {
+    fn restore_desktop(&self) -> Result<Option<String>, String> {
         wait_for_exit(&mandara_config::paths::ipc_socket(), SHELL_EXIT_WAIT);
-        mandara_services::plasma_osd::restore().map_err(|err| mandara_i18n::tf("Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.", &[("error", &format!("{err:#}"))]))
+        let unsure = mandara_services::plasma_osd::restore().map_err(|err| mandara_i18n::tf("Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.", &[("error", &format!("{err:#}"))]))?;
+        Ok(unsure.map(|at| {
+            mandara_i18n::tf(
+                "Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.",
+                &[("record", &at.record.display()), ("file", &at.file.display())],
+            )
+        }))
     }
 }
 

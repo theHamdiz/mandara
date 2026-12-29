@@ -12557,3 +12557,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "다시 표시하려면 Studio → 바 → 바에서 “{name}”의 눈 아이콘을 누르세요. 화면 표시(OSD)는 어느 쪽이든 동작합니다."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasma의 볼륨 및 밝기 표시를 다시 켜지 못했습니다({error}). Mandara는 아직 설치되어 있습니다. 제거를 다시 실행하세요."
 "too many included files" = "포함된 파일이 너무 많습니다"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Mandara가 변경한 설정 목록({record})을 읽을 수 없습니다. Plasma의 볼륨 및 밝기 표시가 다시 나타나지 않으면 {file}에서 [OSD] 아래의 Enabled=false 줄을 삭제하세요."

@@ -192,6 +192,8 @@ struct FakeProbe {
     power_rule: Option<Result<Option<String>, String>>,
     /// The desktop's settings can't be put back.
     stuck: Option<String>,
+    /// What the user has to look at themselves.
+    look: Option<String>,
     restored: std::cell::Cell<u32>,
 }
 
@@ -216,9 +218,9 @@ impl LoginProbe for FakeProbe {
         self.power_rule.clone().unwrap_or(Ok(None))
     }
 
-    fn restore_desktop(&self) -> Result<(), String> {
+    fn restore_desktop(&self) -> Result<Option<String>, String> {
         self.restored.set(self.restored.get() + 1);
-        self.stuck.clone().map_or(Ok(()), Err)
+        self.stuck.clone().map_or(Ok(self.look.clone()), Err)
     }
 }
 
@@ -2243,9 +2245,10 @@ fn uninstall_removes_files_and_empties_dropins() {
     assert!(err.contains("plasmarc") && bin.is_file() && desktop.is_file(), "{err}");
     // For real.
     let mut host = FakeHost::default();
-    let probe = FakeProbe { active: true, ..Default::default() };
+    let probe = FakeProbe { active: true, look: Some("look at plasmarc".into()), ..Default::default() };
     Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
     assert_eq!(probe.restored.get(), 1);
+    assert!(host.out.contains(&(Level::Warn, "look at plasmarc".into())));
     // The login screen's undo switches its service back too.
     assert!(host.text().contains("greeter restore latest --apply"), "{}", host.text());
     assert!(!bin.exists() && !desktop.exists());

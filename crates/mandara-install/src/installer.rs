@@ -168,8 +168,8 @@ pub trait LoginProbe {
     fn power_rule_plan(&self) -> Result<Option<String>, String>;
     /// Puts back what Mandara changed in the desktop it ran on (Plasma's own
     /// pills), once the shell, asked to quit, is gone. Nothing when it
-    /// changed nothing.
-    fn restore_desktop(&self) -> Result<(), String>;
+    /// changed nothing; `Some` is what the user should look at themselves.
+    fn restore_desktop(&self) -> Result<Option<String>, String>;
 }
 
 /// What was detected about the system.
@@ -2455,8 +2455,10 @@ impl<'a> Installer<'a> {
         }
         // While Mandara is still here to try again: one that can't be put
         // back stops the uninstall.
-        if !self.dry() {
-            self.probe.restore_desktop()?;
+        if !self.dry()
+            && let Some(look) = self.probe.restore_desktop()?
+        {
+            self.say(Level::Warn, look);
         }
         // Companions first, each with its rollback copy: one that can't be
         // removed stops here, with the shell still in place to run the

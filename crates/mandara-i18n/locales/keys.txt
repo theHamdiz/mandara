@@ -12013,3 +12013,4 @@ your default
 ≈ {size}
 Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.
 too many included files
+Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.

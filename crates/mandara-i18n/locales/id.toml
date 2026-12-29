@@ -12558,3 +12558,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Tekan ikon mata pada “{name}” di Studio → Bilah → Bilah untuk menampilkannya lagi; tampilan di layar tetap berfungsi."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Indikator volume dan kecerahan bawaan Plasma tidak dapat diaktifkan lagi ({error}). Mandara masih terpasang: jalankan pencopotan sekali lagi."
 "too many included files" = "terlalu banyak file yang disertakan"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Daftar pengaturan yang diubah Mandara ({record}) tidak dapat dibaca. Jika indikator volume dan kecerahan bawaan Plasma tidak muncul lagi, hapus baris Enabled=false di bawah [OSD] dalam {file}."

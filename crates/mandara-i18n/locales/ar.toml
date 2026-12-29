@@ -12884,3 +12884,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "اضغط على العين بجانب «{name}» في الستوديو ← الأشرطة ← الشريط لإظهاره من جديد؛ المؤشرات على الشاشة تعمل في الحالتين."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "تعذّر إرجاع مؤشرات الصوت والسطوع الخاصة بـ Plasma ({error}). ما زالت المندرة مثبّتة: أعد تشغيل أمر الإزالة."
 "too many included files" = "ملفات مضمّنة أكثر من اللازم"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "تعذّرت قراءة قائمة الإعدادات التي غيّرتها المندرة ({record}). إن لم تعد مؤشرات الصوت والسطوع الخاصة بـ Plasma للظهور، فاحذف السطر Enabled=false الموجود تحت [OSD] في {file}."

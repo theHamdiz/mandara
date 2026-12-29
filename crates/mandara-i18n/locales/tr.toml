@@ -12797,3 +12797,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Yeniden göstermek için Studio → Çubuklar → Çubuk içinde “{name}” öğesinin gözüne basın; ekran göstergeleri her iki durumda da çalışır."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasma'nın kendi ses ve parlaklık göstergeleri yeniden açılamadı ({error}). Mandara hâlâ kurulu: kaldırma işlemini yeniden çalıştırın."
 "too many included files" = "çok fazla dahil edilen dosya"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Mandara'nın değiştirdiği ayarların listesi ({record}) okunamıyor. Plasma'nın kendi ses ve parlaklık göstergeleri geri gelmezse {file} içinde [OSD] altındaki Enabled=false satırını silin."

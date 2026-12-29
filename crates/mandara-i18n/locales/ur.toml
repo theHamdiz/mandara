@@ -12558,3 +12558,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "اسے دوبارہ دکھانے کے لیے Studio ← بارز ← بار میں “{name}” کی آنکھ دبائیں؛ آن اسکرین ڈسپلے دونوں صورتوں میں کام کرتے ہیں۔"
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasma کے اپنے آواز اور چمک کے اشارے دوبارہ چالو نہیں ہو سکے ({error})۔ Mandara ابھی انسٹال ہے: اَن انسٹال دوبارہ چلائیں۔"
 "too many included files" = "شامل فائلیں بہت زیادہ ہیں"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Mandara کی بدلی ہوئی ترتیبات کی فہرست ({record}) پڑھی نہیں جا سکتی۔ اگر Plasma کے اپنے آواز اور چمک کے اشارے واپس نہ آئیں تو {file} میں [OSD] کے نیچے Enabled=false والی سطر حذف کر دیں۔"

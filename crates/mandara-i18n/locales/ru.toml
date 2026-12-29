@@ -12832,3 +12832,4 @@
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Нажмите на глаз у «{name}» в Studio → Панели → Панель, чтобы снова показать его; экранные индикаторы работают в любом случае."
 "Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Не удалось снова включить индикаторы громкости и яркости Plasma ({error}). Mandara всё ещё установлена: запустите удаление ещё раз."
 "too many included files" = "слишком много включённых файлов"
+"Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "Не удаётся прочитать список настроек, изменённых Mandara ({record}). Если индикаторы громкости и яркости Plasma не вернутся, удалите строку Enabled=false в разделе [OSD] файла {file}."
