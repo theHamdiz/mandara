@@ -33,10 +33,6 @@ to left in Arabic, Persian and Urdu, and log out on newer Hyprland.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
   reads, Mandara now asks it to exit the way it expects. Older versions log out
   as before. Thanks to @haooodev for the fix.
-- **Your login apps start your way.** When you keep your own copy of an app's
-  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
-  command and options, in place of the system's. Thanks to @haooodev for the
-  report.
 
 ## 0.73.0 — 2026-12-29
 
@@ -101,6 +97,10 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
 
 ## 0.72.2 — 2026-12-29
 

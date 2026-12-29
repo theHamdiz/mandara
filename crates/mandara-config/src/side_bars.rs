@@ -427,6 +427,14 @@ impl ShellConfig {
         self.side_bars.enabled && self.side_bars.side(right).enabled && !bar_here
     }
 
+    /// Whether the left (`false`) or right side bar shows on some output:
+    /// a bar on its edge covers every output only when it also shows on one
+    /// that no setting names.
+    pub fn side_bar_shows_somewhere(&self, right: bool) -> bool {
+        const UNNAMED_OUTPUT: &str = "\0";
+        self.side_bar_on_output(right, UNNAMED_OUTPUT)
+    }
+
     /// Whether the side bars and the primary top / bottom bar join into one
     /// frame. Another bar on the primary's edge disables joining: their
     /// ends would collide.

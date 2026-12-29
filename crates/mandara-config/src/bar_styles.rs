@@ -411,7 +411,9 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     if style.rail().is_some() && !cfg.side_bar_on(false) {
         return false;
     }
+    let hidden = crate::bar_items::hidden(cfg);
     cfg.bar_mut().style_items = style.fit_items(cfg, false);
+    hidden.keep(cfg);
     true
 }
 
