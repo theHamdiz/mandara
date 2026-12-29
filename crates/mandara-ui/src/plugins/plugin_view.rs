@@ -28,7 +28,7 @@ use gpui::{
     StyledImage as _, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use mandara_core::ToGpui;
-use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, SurfaceKind, Tone, View};
+use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, Tone, View};
 use mandara_theme::{Color, MandaraPalette};
 
 use crate::bidi::Bidi as _;
@@ -275,12 +275,6 @@ fn aligned_column(el: gpui::Stateful<gpui::Div>, a: Align) -> gpui::Stateful<gpu
     }
 }
 
-/// A row of a plugin's view in reading order. On the bar it stays left to
-/// right, like Mandara's own chips.
-fn reading_row<E: Styled>(el: E, surface: SurfaceKind) -> E {
-    if surface == SurfaceKind::Bar { el.ltr_row() } else { el.row() }
-}
-
 fn text_px(n: &Node, default: f32) -> f32 {
     if n.style.size > 0.0 && n.style.size.is_finite() { n.style.size.clamp(MIN_TEXT_PX, MAX_TEXT_PX) } else { default }
 }
@@ -309,7 +303,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
     let id = frame.element_id(n, at);
     let mut children = |window: &mut Window, cx: &mut App| -> Vec<AnyElement> { n.children.iter().map(|c| node(view, *c, depth + 1, p, frame, drawn, window, cx)).collect() };
     let el: AnyElement = match n.kind {
-        Kind::Row => aligned(styled(reading_row(pointer::listen(div().id(id), n, p, frame), frame.context.surface).items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
+        Kind::Row => aligned(styled(pointer::listen(div().id(id), n, p, frame).row().items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
         Kind::Column => aligned_column(styled(pointer::listen(div().id(id), n, p, frame).flex().flex_col().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
         Kind::Card => {
             let body = styled(card(p).id(id).flex().flex_col().gap(px(gap(n, tokens::SM))), &n.style).children(children(window, cx));
@@ -355,7 +349,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             let el = crate::components::buttons::designed(styled(div().id(id.clone()), &n.style).h(px(BUTTON_H_PX)).px(px(BUTTON_PAD_X_PX)), id, BUTTON_H_PX, icon_only, crate::components::buttons::Ink { bg, hover, outline: None }, Some(p), move |el| {
                 el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).when(active, |el| el.hover(move |s| s.bg(hover.hsla())))
             });
-            let el = reading_row(el, frame.context.surface)
+            let el = el.row()
                 .flex_none()
                 .items_center()
                 .justify_center()
@@ -423,7 +417,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
         }
         Kind::Toggle => {
             let on = n.value >= 0.5;
-            let el = reading_row(styled(div().id(id), &n.style), frame.context.surface)
+            let el = styled(div().id(id), &n.style).row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .when(!n.text.is_empty(), |el| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text_px(n, text::BODY))).text_color(p.on_surface.hsla()).child(n.text.clone())))
@@ -917,23 +911,6 @@ mod tests {
         assert_eq!(app_icon_id("app:Visual Studio Code"), Some("Visual Studio Code"));
         for bad in ["app:", "app:/home/me/private.png", "app:../../private", "app:a\\b", "volume"] {
             assert_eq!(app_icon_id(bad), None, "{bad}");
-        }
-    }
-
-    /// A plugin's panel mirrors in Arabic; its bar chip stays left to right
-    /// like every other chip.
-    #[test]
-    fn a_plugins_rows_follow_the_reading_direction() {
-        use gpui::FlexDirection::{Row, RowReverse};
-        for (lang, surface, direction) in [
-            (mandara_i18n::Lang::Ar, SurfaceKind::Panel, RowReverse),
-            (mandara_i18n::Lang::Ar, SurfaceKind::Sidebar, RowReverse),
-            (mandara_i18n::Lang::Ar, SurfaceKind::Bar, Row),
-            (mandara_i18n::Lang::En, SurfaceKind::Panel, Row),
-        ] {
-            mandara_i18n::with_language(Some(lang), || {
-                assert_eq!(reading_row(div(), surface).style().flex_direction, Some(direction), "{lang:?} {surface:?}");
-            });
         }
     }
 

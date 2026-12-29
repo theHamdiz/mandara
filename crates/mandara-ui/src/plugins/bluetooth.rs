@@ -427,10 +427,9 @@ fn bar_view(text_slot: &RefCell<BarText>, palette: &MandaraPalette, cx: &App) ->
                 .when_some(battery, |el, b| {
                     let color = if b <= critical { palette.urgent_coral } else if b <= warn { palette.warning_amber } else { palette.success_emerald };
                     let frac = f32::from(b) / PERCENT;
-                    // Ring and figure read left to right in every language.
                     el.child(
                         div()
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .gap(px(BAR_BATTERY_GAP_PX))
                             .flex_none()

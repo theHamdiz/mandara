@@ -1575,14 +1575,30 @@ impl CosmicTextSystemState {
             width += widened_spaces.iter().map(|(_, extra)| extra).sum::<f32>();
         }
 
+        let (ascent, descent) = self.line_extent(font_runs, f32::from(font_size));
         LineLayout {
             font_size,
             width: width.into(),
-            ascent: layout.max_ascent.into(),
-            descent: layout.max_descent.into(),
+            ascent: ascent.into(),
+            descent: descent.into(),
             runs,
             len: text.len(),
         }
+    }
+
+    /// Mandara patch 31: a line's ascent and descent come from the fonts that
+    /// were asked for, not from the fallbacks some of its letters needed.
+    /// Arabic beside Latin then rests on the same baseline, down to the pixel.
+    fn line_extent(&self, font_runs: &[FontRun], font_size: f32) -> (f32, f32) {
+        font_runs.iter().fold((0.0, 0.0), |(ascent, descent), run| {
+            let font = self.loaded_font(run.font_id);
+            let metrics = font.font.as_swash().metrics(&font.coords);
+            let scale = font_size / f32::from(metrics.units_per_em.max(1));
+            (
+                f32::max(ascent, metrics.ascent * scale),
+                f32::max(descent, metrics.descent * scale),
+            )
+        })
     }
 
     fn missing_glyphs(
@@ -2318,8 +2334,11 @@ mod tests {
         let mut state = system.0.write();
         let fallback = state.load_chain_face("Noto Sans Devanagari").expect("script fallback");
         state.default_chain = Arc::from([(fallback, SharedString::from("Noto Sans Devanagari"))]);
+        let latin = state.layout_line("Latin", gpui::px(14.0), &[FontRun { len: 5, font_id: primary }]);
         for text in ["नमस्ते", "मराठी", "क्षेत्र"] {
             let layout = state.layout_line_no_separators(text, gpui::px(14.0), &[FontRun { len: text.len(), font_id: primary }]);
+            // Mandara patch 31.
+            assert_eq!((layout.ascent, layout.descent), (latin.ascent, latin.descent), "{text}: on the Latin baseline");
             assert!(layout.width > Pixels::ZERO);
             assert!(!layout.runs.is_empty());
             assert!(layout.runs.iter().all(|run| run.font_id == fallback));

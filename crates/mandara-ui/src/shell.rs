@@ -1346,7 +1346,7 @@ impl ShellView {
                 m.height - m.chip_inset() * 2.0,
             )
         };
-        let mut x = f32::from(g.origin.x) + inset;
+        let mut x = inset;
         // The start zone's first item in a joined rail's corner, at its
         // corner length; the rest start clear of the rail.
         let mut corner = zone == 0 && m.corner_holds_item();
@@ -1363,10 +1363,7 @@ impl ShellView {
                 } else {
                     m.chip_length_for(w, self.slot_capsule(slot))
                 };
-                let r = Bounds {
-                    origin: point(px(x), px(y)),
-                    size: size(px(chip_w), px(h)),
-                };
+                let r = m.slot_rect(&g, x, y, chip_w, h);
                 x += chip_w + m.chip_gap + if in_corner { m.corner_gap() } else { 0.0 };
                 Some(r)
             })
@@ -4353,7 +4350,7 @@ impl Render for ShellView {
                         .map(|(i, r)| {
                             let pos = visible.iter().position(|&slot| slot == i)?;
                             let (index, count) = crate::bar::items::capsule_run(&on, pos)?;
-                            r.map(|r| crate::bar::items::tile(&item_look, r, index, count))
+                            r.map(|r| crate::bar::items::tile(&item_look, r, zm.screen_index(index, count), count))
                         })
                         .collect()
                 } else {
@@ -4387,9 +4384,10 @@ impl Render for ShellView {
                             };
                             (mid_x, gap_y, w, h)
                         } else {
-                            let gap_mid = (f32::from(p.origin.x + p.size.width)
-                                + f32::from(r.origin.x))
-                                / 2.0;
+                            // The gap's two sides, whichever item reads first.
+                            let gap_mid = f32::from(
+                                (p.origin.x + p.size.width).min(r.origin.x + r.size.width) + p.origin.x.max(r.origin.x),
+                            ) / 2.0;
                             let mid_y = f32::from(r.origin.y) + f32::from(r.size.height) / 2.0;
                             let (w, h) = match look.separator {
                                 BarSeparator::Dot => (SEPARATOR_DOT_PX, SEPARATOR_DOT_PX),

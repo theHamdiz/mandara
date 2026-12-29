@@ -673,6 +673,15 @@ From GPUI 0.3.0 (patch 32 of `vendor/gpui`):
 * **#67655**: running out of GPU memory while a surface is set up is an error,
   not a panic.
 
+## 31. One baseline for every script (`cosmic_text_system.rs`)
+
+cosmic-text reports a line's ascent and descent as the largest of every font in
+it, fallbacks included, and GPUI centres a line by them. Arabic drawn by
+Alexandria therefore sat a fraction of a pixel away from Inter's Latin, enough
+to round to another device pixel: at scale 1 an Arabic date stood one pixel
+higher than the clock beside it. `line_extent` takes both from the fonts the
+text runs ask for, so every line in one style shares a baseline.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

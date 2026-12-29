@@ -559,7 +559,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -
     let hover = palette.on_surface.with_alpha(CELL_HOVER_ALPHA);
     let active_bg = palette.primary.with_alpha(CELL_OPEN_ALPHA);
     div()
-        .flex()
+        .row()
         // A side bar stacks the icons.
         .when(crate::bar::vertical(cx), |el| el.flex_col())
         .items_center()
