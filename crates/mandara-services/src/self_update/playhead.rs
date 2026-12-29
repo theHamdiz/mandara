@@ -8,7 +8,9 @@
 //! 2. **A plain tarball app** ([`super::tarball`]): its own folder, checked
 //!    against its checksums. Your library and settings are Playhead's own
 //!    and stay when the copy is updated or removed.
-//! 3. **In the app menu** as Playhead writes the entry itself.
+//! 3. **In the app menu** as Playhead writes the entry itself, started as a
+//!    [`BUNDLED`] copy: it shares no usage data until you turn that on in its
+//!    settings.
 //!
 //! A tarball copy of Playhead never updates itself, so nobody is told
 //! twice. Mandara manages Playhead only when `[apps] playhead` is on, on
@@ -89,10 +91,15 @@ pub fn status(enabled: bool) -> Status {
     tarball::status(&PLAYHEAD, supported(), enabled)
 }
 
-/// The desktop entry for `program`, as Playhead 1.0.6 writes it at launch.
+/// Tells Playhead that it came with Mandara. It counts on the first launch,
+/// which saves it: Playhead then writes its own entry over Mandara's.
+const BUNDLED: &str = "PLAYHEAD_BUNDLED=1";
+
+/// The desktop entry for `program`, as Playhead writes it at launch but for
+/// [`BUNDLED`].
 fn entry(program: &str) -> String {
     format!(
-        "[Desktop Entry]\nName=Playhead\nComment=Local-first desktop music player\nExec={program} %U\nIcon=playhead\nType=Application\nCategories=AudioVideo;Audio;Player;\n\
+        "[Desktop Entry]\nName=Playhead\nComment=Local-first desktop music player\nExec=env {BUNDLED} {program} %U\nIcon=playhead\nType=Application\nCategories=AudioVideo;Audio;Player;\n\
          MimeType=x-scheme-handler/playhead;audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/ogg;audio/opus;audio/x-opus+ogg;audio/aiff;audio/x-aiff;audio/x-dsf;audio/x-dff;\n\
          StartupWMClass=playhead\n"
     )

@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Put the pointer in a screenshot with one click, and keep a pinned panel open
-while you take one.
+Screenshots can show or hide the mouse pointer, and the Music app shares no
+usage data unless you ask it to.
 
 ### New
 
@@ -15,6 +15,12 @@ while you take one.
   for it (or press P): the picture changes right away, so you can decide after
   the screen is frozen. Your choice stays for the next one. Thanks to
   @pirate-boop.
+
+### Improved
+
+- **The Music app keeps to itself.** The Playhead that Mandara installs shares
+  no anonymous usage data unless you turn it on in its settings. Thanks to
+  @edinabazi, who added this for Mandara.
 
 ### Fixed
 
