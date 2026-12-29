@@ -704,6 +704,9 @@ pub struct DockView {
     atlas_gen: u64,
     /// Whether this dock fell back above the bar because the inline gap was too narrow.
     inline_fallback: bool,
+    /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
+    /// deferring a closure on every frame when unchanged).
+    last_natural_width: Option<f32>,
 }
 
 impl DockView {
@@ -816,6 +819,7 @@ impl DockView {
             media_cover: Rc::default(),
             atlas_gen: atlas::generation(),
             inline_fallback: initial_fallback,
+            last_natural_width: None,
         }
     }
 
@@ -1317,14 +1321,17 @@ impl Render for DockView {
             }
             let natural = cfg.icon_size.max(MIN_ICON_PX);
             let natural_len = (natural * icon_units + fixed_px).max(natural + cfg.padding * 2.0);
-            let monitor_pub = self.monitor.clone();
-            cx.defer(move |cx| {
-                if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, Some(natural_len), cx)
-                    && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
-                {
-                    view.update(cx, |_, cx| cx.notify());
-                }
-            });
+            if self.last_natural_width.is_none_or(|old| (old - natural_len).abs() > 0.5) {
+                self.last_natural_width = Some(natural_len);
+                let monitor_pub = self.monitor.clone();
+                cx.defer(move |cx| {
+                    if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, Some(natural_len), cx)
+                        && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
+                    {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
             let max_len = inline_budget.unwrap_or_default();
             let fit = model::fit_inline(
                 natural,
@@ -1348,14 +1355,16 @@ impl Render for DockView {
             }
             (fit.icon_size.max(MIN_ICON_PX), fit.max_magnify, !fit.fallback, (!fit.fallback).then_some(span.center_x()))
         } else {
-            let monitor_pub = self.monitor.clone();
-            cx.defer(move |cx| {
-                if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, None, cx)
-                    && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
-                {
-                    view.update(cx, |_, cx| cx.notify());
-                }
-            });
+            if self.last_natural_width.take().is_some() {
+                let monitor_pub = self.monitor.clone();
+                cx.defer(move |cx| {
+                    if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, None, cx)
+                        && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
+                    {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
             if self.inline_fallback {
                 self.inline_fallback = false;
                 let monitor = self.monitor.clone();

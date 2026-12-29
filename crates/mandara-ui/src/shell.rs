@@ -820,6 +820,7 @@ impl ShellView {
                 if crate::bar::gaps::publish_inline_span(&monitor, None, cx) {
                     crate::plugins::dock::notify_inline_span(&monitor, cx);
                 }
+                crate::bar::gaps::publish_zone_rows(&monitor, None, cx);
             }
         })
         .detach();
@@ -1290,7 +1291,13 @@ impl ShellView {
                 z == layout::Group::Right.index(),
             );
             for (slot, limit) in zone.iter().zip(fit) {
-                slot.limit.set(limit);
+                // In a two-row pill no single item may exceed one full row.
+                let capped = if m.supports_two_row_pills() && m.zone_rows[z] >= 2 {
+                    limit.map(|l| l.min(base_limit))
+                } else {
+                    limit
+                };
+                slot.limit.set(capped);
             }
         }
     }
@@ -1600,7 +1607,16 @@ impl ShellView {
     /// Where a panel comes out of its bar item: the whole item, or the part
     /// of it the panel was opened at, as deep as the item.
     fn panel_chip(&self, (z, i): (usize, usize)) -> Option<Bounds<Pixels>> {
-        let chip = self.slot_rects(z).get(i).copied().flatten()?;
+        let mut chip = self.slot_rects(z).get(i).copied().flatten()?;
+        // On a two-row pill, hang panels from the full pill height so a row-0
+        // panel never overlaps row 1.
+        if matches!(zone_kind(z, self.extras.len()), Some(Zone::Main(mz)) if self.metrics.zone_rows[mz] >= 2)
+            && let Some(Zone::Main(mz)) = zone_kind(z, self.extras.len())
+        {
+            let group = self.groups[mz].value();
+            chip.origin.y = group.origin.y;
+            chip.size.height = group.size.height;
+        }
         let Some(item) = self.panel_item else {
             return Some(chip);
         };
@@ -2939,6 +2955,7 @@ impl Render for ShellView {
         if crate::bar::gaps::publish_inline_span(&self.monitor, self.inline_span, cx) {
             crate::plugins::dock::notify_inline_span(&self.monitor, cx);
         }
+        crate::bar::gaps::publish_zone_rows(&self.monitor, Some(self.metrics.zone_rows), cx);
         self.update_sides(&cfg);
         self.soft_dim
             .set_target(crate::soft_brightness::alpha(cx).clamp(0.0, 1.0));
@@ -5761,9 +5778,12 @@ impl ExclusionView {
     }
 
     fn effective_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str, cx: &App) -> f32 {
-        let mut zone = Self::zone_for(position, cfg, monitor);
-        // Strip the extra dock-band reservation when the dock is not assigned
-        // to this output or has fallen back above the bar.
+        let mut zone = Self::bar_only_zone_with_rows(
+            position,
+            cfg,
+            monitor,
+            crate::bar::gaps::zone_rows_for(monitor, cx),
+        );
         if position == BarPosition::Bottom
             && cfg.dock_enabled()
             && cfg.dock_can_share_bar_edge(Some(monitor))
@@ -5774,14 +5794,22 @@ impl ExclusionView {
                 .unwrap_or(0);
             let dock_here = cfg.dock_on_output(monitor, output_index);
             let in_fallback = crate::plugins::dock::is_inline_fallback(monitor, cx);
-            if !dock_here || in_fallback {
-                zone = Self::bar_only_zone(position, cfg, monitor);
+            if dock_here && !in_fallback {
+                let dock = cfg.dock_sanitized();
+                if dock.reserve_space && dock.auto_hide == mandara_config::dock::DockAutoHide::Never {
+                    zone = zone.max(dock.band().round());
+                }
             }
         }
         zone
     }
 
-    fn bar_only_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
+    fn bar_only_zone_with_rows(
+        position: BarPosition,
+        cfg: &ShellConfig,
+        monitor: &str,
+        zone_rows: [u8; 3],
+    ) -> f32 {
         let scale = crate::style::radius_scale();
         let primary = cfg.bars.primary_id();
         let mut zone = 0.0;
@@ -5789,8 +5817,12 @@ impl ExclusionView {
             if bar.position != position || !crate::bar::autohide::reserves(bar) {
                 continue;
             }
-            let joined = primary == Some(id) && cfg.side_bars_join_on(monitor);
-            let m = Metrics::of_bar(cfg, bar, joined, scale);
+            let is_primary = primary == Some(id);
+            let joined = is_primary && cfg.side_bars_join_on(monitor);
+            let mut m = Metrics::of_bar(cfg, bar, joined, scale);
+            if is_primary && m.supports_two_row_pills() {
+                m.zone_rows = zone_rows;
+            }
             zone += layout::exclusive_zone(&m) + bar.window_gap();
         }
         if position.is_vertical() {

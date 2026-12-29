@@ -106,6 +106,35 @@ pub fn publish_dock_natural_width(monitor: &str, width: Option<f32>, cx: &mut Ap
     }
 }
 
+/// Resolved row counts (`[start, center, end]`) per output for horizontal
+/// `FloatingPills` bars so `ExclusionView` reserves the actual two-row height.
+#[derive(Default)]
+struct BarZoneRows(BTreeMap<String, [u8; 3]>);
+impl Global for BarZoneRows {}
+
+/// Publishes resolved row counts for `monitor`. Returns `true` if changed.
+pub fn publish_zone_rows(monitor: &str, rows: Option<[u8; 3]>, cx: &mut App) -> bool {
+    let map = &mut cx.default_global::<BarZoneRows>().0;
+    match rows {
+        Some(r) => {
+            if map.get(monitor) == Some(&r) {
+                false
+            } else {
+                map.insert(monitor.to_string(), r);
+                true
+            }
+        }
+        None => map.remove(monitor).is_some(),
+    }
+}
+
+/// Last published row counts for `monitor`, if any.
+pub fn zone_rows_for(monitor: &str, cx: &App) -> [u8; 3] {
+    cx.try_global::<BarZoneRows>()
+        .and_then(|m| m.0.get(monitor).copied())
+        .unwrap_or([1, 1, 1])
+}
+
 /// Last published natural width of the inline dock on `monitor`, if any.
 pub fn dock_natural_width(monitor: &str, cx: &App) -> Option<f32> {
     cx.try_global::<DockNaturalWidths>()
