@@ -14,7 +14,7 @@ tinted strip at the edge.
 - **No tinted bar at the edge of translucent lists.** Lists in panels, the
   sidebar tab strip and Studio now fade out into the glass behind them instead
   of painting a solid strip on top, and each edge fades only while there is
-  more to scroll.
+  more to scroll. Thanks to @Nasrullaunais.
 
 ## 0.73.0 — 2026-12-29
 
