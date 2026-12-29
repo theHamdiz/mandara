@@ -694,6 +694,28 @@ build, so re-check those two on a quiet machine before quoting them.
   between live functions. Builds probe the configured toolchain before
   enabling this flag; linkers that do not support it keep their normal
   section layout.
+* **Functions a session runs, side by side** (`xtask/src/link_order.rs`,
+  `xtask/link-order.bin`): the kernel maps program code in neighbourhoods of
+  up to 256 KiB, and the few megabytes a running shell calls lay spread over
+  160. `cargo xtask build` links with a list that puts them next to each
+  other: first what an idle desktop runs, then what using it runs, then what
+  only the start needs. The list holds hashes of readable function names,
+  not the compiler's symbol names, so it outlives new compilers and crate
+  versions; a function it doesn't know stays where the linker had it, and
+  only the order changes, never the code. It applies where LLD links (the
+  x86-64 glibc builds); other linkers keep their own order.
+
+To renew the list after large changes (it never has to be: a stale list only
+saves less), build with the names left in, record a session in the demo
+sandbox, and merge what it called in front of the list:
+
+```sh
+CARGO_PROFILE_RELEASE_STRIP=none cargo xtask build --no-readme
+MANDARA_RECORD_ORDER=1 cargo xtask sandbox up --bin target/release/mandara
+# leave it alone until "now use it" is in target/sandbox/logs/shell.log
+# (100 seconds), then use it: panels, the launcher, notifications, a song
+cargo xtask link-order merge target/sandbox/link-order.bin target/release/mandara
+```
 
 Measured and not shipped, speed first:
 
@@ -719,15 +741,8 @@ Measured and not shipped, speed first:
   — Studio, the greeter's AV1 video, the lock screen, recording, OCR — is
   then treated as cold and optimized for size, so the training would have
   to cover all of them first.
-  It is the largest saving left: counted as a fair share (2026-12-26), the
-  program's own code and read-only data are about 64 of the 90–99 MiB of
-  an idle shell, so halving the code would take roughly 25 MiB off every
-  figure in [performance.md](performance.md#memory-the-fair-share). A
-  committed list of functions in their starting order (a linker ordering
-  file) needs no training run in the pipeline, but it goes stale: symbol
-  names carry hashes that change with the compiler and crate versions.
-  Either way the order has to be made for each release, in the release
-  workflow.
+  The function order above gets most of that without a training run in the
+  pipeline and without optimizing anything for size.
 
 ### Start-up memory
 

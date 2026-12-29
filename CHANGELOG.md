@@ -6,9 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The bar reads right to left in Arabic and other right-to-left languages, a bar
-item hides without losing its place, and rotated monitors are captured the
-right way up.
+The bar turns around in Arabic and other right-to-left languages, Mandara
+settles on less memory, a bar item hides without losing its place, networks
+and Bluetooth devices show as their panels open, and rotated monitors are
+captured the right way up.
 
 ### New
 
@@ -32,6 +33,15 @@ right way up.
   codes or a password after a biometric check — hand control straight to the
   field. Password-only setups keep their existing behaviour. Thanks to
   @Nasrullaunais.
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
+- **Nearby networks and devices, without asking.** Opening the Network panel
+  looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
+  devices when none is connected, and a search you start there ends when the
+  panel closes. Thanks to @tachy001 for the idea.
+- **The machine card names your real screen.** The desktop widget shows the
+  display's own resolution, refresh rate and scale, such as 2256×1504 @ 60 Hz
+  (1.5×), and Studio lets you pick which lines it shows. Thanks to @tachy001.
 - **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
   as the Latin text and numbers beside it, and Arabic dates spell the day and
   month in full (الثلاثاء 29 ديسمبر).
@@ -55,6 +65,12 @@ right way up.
   sidebar tab strip and Studio now fade out into the glass behind them instead
   of painting a solid strip on top, and each edge fades only while there is
   more to scroll. Thanks to @Nasrullaunais.
+- **The Dock's menus open beside the Dock** on every edge of the screen, also
+  where the Dock or the bar keeps windows away. Thanks to @JiangZichuanl for the
+  report.
+- **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
+  only to pick from another tool's list is left alone, and an old `auto`
+  location no longer warns on every command. Thanks to @tachy001 for the report.
 
 ## 0.73.0 — 2026-12-29
 

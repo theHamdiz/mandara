@@ -140,6 +140,30 @@ const KIB: u64 = 1024;
 /// The machine's logo, drawn at most this big, physical px.
 const LOGO_PX: u32 = 220;
 
+/// The displays by their own pixels, and with refresh rate and scale
+/// (`2256×1504 @ 60 Hz (1.5×)`). Several are listed by resolution alone: the
+/// card has one line for them.
+fn screens(outputs: &[mandara_core::OutputGeometry]) -> (String, String) {
+    let size = |g: &mandara_core::OutputGeometry| g.mode.map_or_else(|| format!("{}×{}", g.width, g.height), |m| format!("{}×{}", m.width, m.height));
+    let short = outputs.iter().map(size).collect::<Vec<_>>().join(", ");
+    let mut full = short.clone();
+    if let [one] = outputs
+        && let Some(mode) = one.mode
+    {
+        if mode.refresh_mhz > 0 {
+            full += &format!(" @ {:.0} Hz", mode.refresh_mhz as f32 / MILLIHERTZ);
+        }
+        if let Some(scale) = one.scale().map(|s| (s * SCALE_STEPS).round() / SCALE_STEPS).filter(|s| *s != 1.0) {
+            full += &format!(" ({scale}×)");
+        }
+    }
+    (short, full)
+}
+
+const MILLIHERTZ: f32 = 1000.0;
+/// Scales are named to the nearest hundredth.
+const SCALE_STEPS: f32 = 100.0;
+
 /// The machine card's data (the machine is read once, in the background).
 pub fn fetch(cx: &mut App) -> Option<FetchInfo> {
     if !cx.has_global::<MachineCache>() {
@@ -164,7 +188,7 @@ pub fn fetch(cx: &mut App) -> Option<FetchInfo> {
     };
     let me = crate::plugins::main_menu::me();
     let desktop = crate::hub::try_hub(cx).and_then(|h| h.read(cx).compositor.as_ref().map(|c| format!("{:?}", c.kind()))).unwrap_or_default();
-    let screen = cx.try_global::<crate::overlays::Outputs>().map(|o| o.0.iter().map(|g| format!("{}×{}", g.width, g.height)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+    let (screen, screen_full) = cx.try_global::<crate::overlays::Outputs>().map(|o| screens(&o.0)).unwrap_or_default();
     let logo = machine.logo_path.as_deref().and_then(|p| crate::desktop_media::picture(p, LOGO_PX, cx));
     let mut info = FetchInfo {
         user: me.login,
@@ -178,6 +202,7 @@ pub fn fetch(cx: &mut App) -> Option<FetchInfo> {
         uptime_s: crate::plugins::main_menu::uptime_secs().unwrap_or(0),
         shell: machine.shell,
         screen,
+        screen_full,
         logo,
     };
     // Screenshots and demos name the same calm, fictional parts as the
@@ -270,6 +295,21 @@ const SECONDS_PER_DAY: f32 = 86_400.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn displays_are_named_by_their_own_pixels() {
+        use mandara_core::{OutputGeometry, OutputMode};
+        let out = |width, height, mode| OutputGeometry { name: "eDP-1".into(), width, height, mode, ..Default::default() };
+        let mode = |width, height, refresh_mhz| Some(OutputMode { width, height, refresh_mhz });
+        let both = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // A 2256×1504 panel at 1.5×: the compositor's rounding doesn't show.
+        assert_eq!(screens(&[out(1504, 1003, mode(2256, 1504, 59_999))]), both("2256×1504", "2256×1504 @ 60 Hz (1.5×)"));
+        assert_eq!(screens(&[out(1536, 864, mode(1920, 1080, 0))]), both("1920×1080", "1920×1080 (1.25×)"));
+        assert_eq!(screens(&[out(1080, 1920, mode(1920, 1080, 144_000))]), both("1920×1080", "1920×1080 @ 144 Hz"), "turned upright");
+        assert_eq!(screens(&[out(1920, 1080, None)]), both("1920×1080", "1920×1080"), "a compositor that names no mode");
+        assert_eq!(screens(&[out(1920, 1080, mode(3840, 2160, 60_000)), out(1920, 1080, mode(1920, 1080, 60_000))]), both("3840×2160, 1920×1080", "3840×2160, 1920×1080"));
+        assert_eq!(screens(&[]), both("", ""));
+    }
 
     #[test]
     fn pci_names_read_well() {

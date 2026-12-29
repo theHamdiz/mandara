@@ -2974,8 +2974,8 @@ mod tests {
         let d = DockConfig::default();
         let thickness = surface_thickness(&d);
         let exclusive = None;
-        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080 };
-        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152 };
+        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080, mode: None };
+        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152, mode: None };
 
         let (_, _, key_hdmi1) = surface_key(&d, exclusive, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
         let (_, _, key_hdmi2) = surface_key(&d, exclusive, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
