@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+
+## 0.73.0 — 2026-12-29
+
 Make as many new Looks as you like, see your windows from the taskbar, and
 start typing in any panel you open with a shortcut.
 
@@ -67,8 +74,10 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
-- **The Arch packages build from source again,** with their own tests on.
-  Thanks to @THMonster for the report.
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
 
 ## 0.72.2 — 2026-12-29
 
