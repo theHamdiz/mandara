@@ -29,13 +29,45 @@ pub struct InlineSpan {
     pub left_end_x: f32,
     /// Left edge of the innermost pill on the right half of the screen.
     pub right_start_x: f32,
+    /// Whether a visible pill exists on the left side of the screen.
+    pub has_left: bool,
+    /// Whether a visible pill exists on the right side of the screen.
+    pub has_right: bool,
     /// Whether the bar's center zone has no items and no rendered pill.
     pub center_empty: bool,
-    /// Output width in logical pixels (for symmetric screen-center fitting).
+    /// Output width in logical pixels (for screen-center fallback).
     pub surface_width: f32,
 }
 
 impl InlineSpan {
+    /// True when both side pills are present (dock centers between them for
+    /// equal margins). When only one side has a pill, the dock stays centered
+    /// on the screen instead.
+    pub fn both_sides(&self) -> bool {
+        self.has_left && self.has_right
+    }
+
+    /// Target horizontal center for an inline dock: midpoint between the two
+    /// side pills when both are present, else the screen center.
+    pub fn center_x(&self) -> f32 {
+        if self.both_sides() {
+            (self.left_end_x + self.right_start_x) / 2.0
+        } else {
+            self.surface_width / 2.0
+        }
+    }
+
+    /// Maximum width available for an inline dock keeping `clearance` px clear
+    /// of the side pills (equal gap between both pills when both exist, or
+    /// symmetric around the screen center when only one pill exists).
+    pub fn budget(&self, clearance: f32) -> f32 {
+        if self.both_sides() {
+            (self.right_start_x - self.left_end_x - clearance * 2.0).max(0.0)
+        } else {
+            self.symmetric_budget(clearance)
+        }
+    }
+
     /// Maximum symmetric width centered at `surface_width / 2` keeping
     /// `clearance` px clear of both side pills.
     pub fn symmetric_budget(&self, clearance: f32) -> f32 {
@@ -74,6 +106,8 @@ pub fn compute_inline_span(
     let center_pill_empty = f32::from(pills[1].size.width) <= 0.0;
     let mut left_end_x = 0.0f32;
     let mut right_start_x = surface_width;
+    let mut has_left = false;
+    let mut has_right = false;
 
     for (i, pill) in pills.iter().enumerate() {
         let w = f32::from(pill.size.width);
@@ -88,19 +122,25 @@ pub fn compute_inline_span(
         let x1 = x0 + w;
         if x1 <= center_x {
             left_end_x = left_end_x.max(x1);
+            has_left = true;
         } else if x0 >= center_x {
             right_start_x = right_start_x.min(x0);
+            has_right = true;
         } else {
             // A side pill crossed the screen center: leave zero room so the
             // dock falls back safely above the bar.
             left_end_x = center_x;
             right_start_x = center_x;
+            has_left = true;
+            has_right = true;
         }
     }
 
     Some(InlineSpan {
         left_end_x,
         right_start_x,
+        has_left,
+        has_right,
         center_empty: center_configured_empty && center_pill_empty,
         surface_width,
     })
@@ -189,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn computes_symmetric_budget_for_asymmetric_pills() {
+    fn computes_gap_center_with_both_pills_and_screen_center_with_one() {
         let pills = [pill(12.0, 188.0), pill(0.0, 0.0), pill(1588.0, 320.0)];
         let span = compute_inline_span(
             pills,
@@ -201,11 +241,28 @@ mod tests {
         )
         .unwrap();
         assert!(span.center_empty);
+        assert!(span.both_sides());
         assert_eq!(span.left_end_x, 200.0);
         assert_eq!(span.right_start_x, 1588.0);
-        // Right side is tighter (960 - 1588? No: 1588 - 960 = 628 vs 960 - 200 = 760).
-        // With 12 px clearance: (628 - 12) * 2 = 1232.
+        // Both sides present: centered between left_end_x and right_start_x with equal margins.
+        assert!((span.center_x() - 894.0).abs() < 0.01);
+        assert!((span.budget(12.0) - (1588.0 - 200.0 - 24.0)).abs() < 0.01);
+        // Symmetric budget remains available for callers comparing against screen center.
         assert!((span.symmetric_budget(12.0) - 1232.0).abs() < 0.01);
+
+        // Single side pill (right only): stays centered on the screen.
+        let right_only = compute_inline_span(
+            [pill(0.0, 0.0), pill(0.0, 0.0), pill(1588.0, 320.0)],
+            1920.0,
+            BarPosition::Bottom,
+            BarLayout::FloatingPills,
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(!right_only.both_sides());
+        assert!((right_only.center_x() - 960.0).abs() < 0.01);
+        assert!((right_only.budget(12.0) - 1232.0).abs() < 0.01);
     }
 
     #[test]

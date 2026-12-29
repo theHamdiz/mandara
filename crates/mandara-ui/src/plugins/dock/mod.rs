@@ -1292,7 +1292,7 @@ impl Render for DockView {
             .then(|| crate::bar::gaps::inline_span(&self.monitor, cx))
             .flatten()
             .filter(|s| s.center_empty && shell_cfg.dock_can_share_bar_edge(Some(&self.monitor)));
-        let (base, effective_magnify, inline_active) = if let Some(span) = inline_span {
+        let (base, effective_magnify, inline_active, inline_center) = if let Some(span) = inline_span {
             let mut icon_units = 0.0f32;
             let mut fixed_px = cfg.padding * 2.0 - cfg.spacing;
             for it in list.iter() {
@@ -1309,7 +1309,7 @@ impl Render for DockView {
                 }
             }
             let natural = cfg.icon_size.max(MIN_ICON_PX);
-            let max_len = span.symmetric_budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX);
+            let max_len = span.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX);
             let fit = model::fit_inline(
                 natural,
                 mandara_config::dock::ranges::ICON_SIZE.min.max(MIN_ICON_PX),
@@ -1330,7 +1330,7 @@ impl Render for DockView {
                     reconcile(cx);
                 });
             }
-            (fit.icon_size.max(MIN_ICON_PX), fit.max_magnify, !fit.fallback)
+            (fit.icon_size.max(MIN_ICON_PX), fit.max_magnify, !fit.fallback, (!fit.fallback).then_some(span.center_x()))
         } else {
             if self.inline_fallback {
                 self.inline_fallback = false;
@@ -1340,7 +1340,7 @@ impl Render for DockView {
                     reconcile(cx);
                 });
             }
-            (cfg.icon_size.max(MIN_ICON_PX), if cfg.magnification { cfg.magnify } else { 1.0 }, false)
+            (cfg.icon_size.max(MIN_ICON_PX), if cfg.magnification { cfg.magnify } else { 1.0 }, false, None)
         };
         // App icons decode once at the largest size magnification reaches
         // (crate::icon_raster): a size that springs never waits on a decode.
@@ -1485,7 +1485,7 @@ impl Render for DockView {
         };
         let rest_len: f32 = (list.iter().zip(&frames).map(|(i, f)| slot(&i.kind) * f.slot).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
         let rest_start = if inline_active {
-            (extent - rest_len) / 2.0
+            inline_center.map_or((extent - rest_len) / 2.0, |cx| cx - rest_len / 2.0)
         } else {
             match cfg.alignment {
                 DockAlignment::Start => cfg.margin.max(cfg.padding),
@@ -1536,7 +1536,7 @@ impl Render for DockView {
         let len: f32 = (list.iter().zip(&frames).map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * f.scale + cfg.spacing }).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
         // Grow symmetrically around the resting centre (start-aligned docks grow away from the start).
         let start = if inline_active {
-            (extent - len) / 2.0
+            inline_center.map_or((extent - len) / 2.0, |cx| cx - len / 2.0)
         } else {
             match cfg.alignment {
                 DockAlignment::Start => rest_start,
