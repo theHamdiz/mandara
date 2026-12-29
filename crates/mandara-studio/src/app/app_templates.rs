@@ -553,6 +553,9 @@ impl StudioView {
                         let token = cancel.clone();
                         this.app_templates.busy = true;
                         let task = cx.spawn(async move |view, cx| {
+                            // The shell applies its own settings: an edit
+                            // made just now has to be there first.
+                            cx.update(mandara_ui::state::edits_delivered).await;
                             let remote = request_shell_export(
                                 query,
                                 vec!["theme".into(), "export".into()],

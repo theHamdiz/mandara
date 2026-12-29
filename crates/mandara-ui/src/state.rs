@@ -335,6 +335,38 @@ pub enum Delivery {
     Failed,
 }
 
+/// Changes on their way to the other process, and who waits for them.
+#[derive(Default)]
+struct Delivering {
+    pending: usize,
+    waiting: Vec<async_channel::Sender<()>>,
+}
+impl Global for Delivering {}
+
+impl Delivering {
+    fn done(&mut self) {
+        self.pending = self.pending.saturating_sub(1);
+        if self.pending == 0 {
+            // Closed channels wake their receivers.
+            self.waiting.clear();
+        }
+    }
+}
+
+/// Resolves once every change handed to [`ConfigMirror`] was answered, so a
+/// command sent after it finds them in the other process.
+pub fn edits_delivered(cx: &mut App) -> gpui::Task<()> {
+    let delivering = cx.default_global::<Delivering>();
+    if delivering.pending == 0 {
+        return gpui::Task::ready(());
+    }
+    let (waiting, delivered) = async_channel::bounded(1);
+    delivering.waiting.push(waiting);
+    cx.spawn(async move |_| {
+        let _ = delivered.recv().await;
+    })
+}
+
 /// Settings the running shell couldn't apply this session (see
 /// [`Delivery::Partial`]), until it restarts from Studio or later applies
 /// them (a newer shell, or a value it knows). Studio shows them.
@@ -588,23 +620,28 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         // edit must not discard an earlier failed delivery's local save.
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
-        cx.spawn(async move |cx| match reply.recv().await {
-            Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
-            Err(_) => {}
-            Ok(Delivery::Failed) => cx.update(schedule_flush),
-            // The shell kept its own values for these: save the change
-            // here, so the file has it for the shell's next start. Studio
-            // says so once the file has it.
-            Ok(Delivery::Partial { applied, declined }) => {
-                cx.update(|cx| {
-                    shell_applied(&applied, cx);
-                    cx.default_global::<DeclinedWaiting>().hold(declined);
-                });
-                // The notice names them once a save has them: this one, or
-                // a retry, and you hear if saving keeps failing.
-                if let Err(error) = cx.update(save_now).await {
-                    tracing::warn!("saving what the running shell couldn't apply: {error}");
-                    cx.update(schedule_flush);
+        cx.default_global::<Delivering>().pending += 1;
+        cx.spawn(async move |cx| {
+            let delivery = reply.recv().await;
+            cx.update(|cx| cx.default_global::<Delivering>().done());
+            match delivery {
+                Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
+                Err(_) => {}
+                Ok(Delivery::Failed) => cx.update(schedule_flush),
+                // The shell kept its own values for these: save the change
+                // here, so the file has it for the shell's next start. Studio
+                // says so once the file has it.
+                Ok(Delivery::Partial { applied, declined }) => {
+                    cx.update(|cx| {
+                        shell_applied(&applied, cx);
+                        cx.default_global::<DeclinedWaiting>().hold(declined);
+                    });
+                    // The notice names them once a save has them: this one, or
+                    // a retry, and you hear if saving keeps failing.
+                    if let Err(error) = cx.update(save_now).await {
+                        tracing::warn!("saving what the running shell couldn't apply: {error}");
+                        cx.update(schedule_flush);
+                    }
                 }
             }
         })
@@ -1178,6 +1215,36 @@ mod tests {
             });
             assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
         });
+    }
+
+    /// Studio's Apply asks the shell to export: the edit made just before it
+    /// has to be there.
+    #[gpui::test]
+    fn a_command_can_wait_for_the_edits_before_it(cx: &mut gpui::TestAppContext) {
+        let arrived = std::rc::Rc::new(std::cell::Cell::new(false));
+        let wait = |cx: &mut gpui::TestAppContext| {
+            arrived.set(false);
+            let arrived = arrived.clone();
+            cx.update(|cx| {
+                let delivered = edits_delivered(cx);
+                cx.spawn(async move |_| {
+                    delivered.await;
+                    arrived.set(true);
+                })
+                .detach();
+            });
+            cx.run_until_parked();
+        };
+        wait(cx);
+        assert!(arrived.get(), "nothing is on its way");
+        cx.update(|cx| cx.default_global::<Delivering>().pending = 2);
+        wait(cx);
+        cx.update(|cx| cx.default_global::<Delivering>().done());
+        cx.run_until_parked();
+        assert!(!arrived.get(), "one edit is still on its way");
+        cx.update(|cx| cx.default_global::<Delivering>().done());
+        cx.run_until_parked();
+        assert!(arrived.get());
     }
 
     /// #22: a panel or the sidebar opened on one monitor shows on that

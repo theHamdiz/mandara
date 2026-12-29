@@ -405,6 +405,7 @@ impl StudioView {
         let token = cancel.clone();
         self.app_templates.busy = true;
         let task = cx.spawn(async move |view, cx| {
+            cx.update(mandara_ui::state::edits_delivered).await;
             let remote = super::request_shell_export(
                 query,
                 vec![
@@ -419,8 +420,10 @@ impl StudioView {
             .await;
             let error = match remote {
                 Ok(Some(report)) => {
-                    let _ = cx.update(mandara_ui::state::reload_config_from_disk).await;
-                    super::format_report_errors(&report)
+                    // Without it the switch here would stay off, unexplained.
+                    let reloaded = cx.update(mandara_ui::state::reload_config_from_disk).await;
+                    let errors: Vec<String> = reloaded.err().into_iter().chain(super::format_report_errors(&report)).collect();
+                    (!errors.is_empty()).then(|| errors.join("\n"))
                 }
                 Ok(None) => {
                     let report = cx

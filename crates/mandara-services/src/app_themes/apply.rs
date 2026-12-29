@@ -608,6 +608,15 @@ fn multiple_clients(
     Ok(roots.len() > 1)
 }
 
+/// Before an undo runs: one that stops halfway leaves nothing that counts as
+/// set up, so switching the template on again sets it up again.
+fn forget_signature(owner: &str, applied: &mut Applied, locations: &Locations) -> Result<()> {
+    if applied.entries.get_mut(owner).is_some_and(|entry| entry.signature.take().is_some()) {
+        store_applied(&locations.applied(), applied)?;
+    }
+    Ok(())
+}
+
 impl ApplyContext<'_, '_> {
     fn retire(&mut self, ids: Vec<String>, superseded: &dyn Fn() -> bool) {
         let Self {
@@ -625,6 +634,10 @@ impl ApplyContext<'_, '_> {
         for id in ids {
             if cancel.load(Ordering::Acquire) || superseded() {
                 break;
+            }
+            if let Err(error) = forget_signature(&id, applied, locations) {
+                report.errors.insert(id, format!("undo: {error:#}"));
+                continue;
             }
             let undo = &applied.entries[&id];
             if let Some(target) = undo.compositor
@@ -828,7 +841,10 @@ impl ApplyContext<'_, '_> {
         if hooks && let Some(previous) = applied.entries.get(owner) {
             let changed = previous.directory != base
                 || previous.command != command;
-            if changed && let Some(command) = &previous.command {
+            if changed && previous.command.is_some() {
+                forget_signature(owner, applied, locations)?;
+            }
+            if changed && let Some(previous) = applied.entries.get(owner) && let Some(command) = &previous.command {
                 post_hooks.barrier(report);
                 process::run(command,&previous.directory,&previous.environment,cancel,process::TIMEOUT)
                     .context("undoing the previous template setup before an update")?;
@@ -1476,6 +1492,27 @@ pub(super) mod tests {
         assert_eq!(run_as("shell", &config, &theme(), &locations), "x");
         std::fs::create_dir(&app).unwrap();
         assert_eq!(run_as("shell", &config, &theme(), &locations), "xx");
+    }
+
+    #[test]
+    fn a_template_whose_undo_stopped_halfway_is_set_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let spec = Template {
+            content: None,
+            output_path: Paths::default(),
+            undo_hook: "rm -f \"$HOME/setup\"; false".into(),
+            post_hook: "touch \"$HOME/setup\"".into(),
+            ..counted("", Path::new(""), "x")
+        };
+        let mut config = AppThemesConfig { run_hooks: true, user: BTreeMap::from([("app".into(), spec)]), ..Default::default() };
+        let sync = |config: &AppThemesConfig| sync_as("shell", config, &theme(), &locations, &AtomicBool::new(false), &|| false).unwrap();
+        let setup = locations.home.join("setup");
+        assert!(sync(&config).errors.is_empty() && setup.exists());
+        config.user.get_mut("app").unwrap().enabled = false;
+        assert!(sync(&config).errors.contains_key("user/app") && !setup.exists());
+        config.user.get_mut("app").unwrap().enabled = true;
+        assert!(sync(&config).errors.is_empty() && setup.exists());
     }
 
     /// The next template's record is as it was after a failure, so nothing of

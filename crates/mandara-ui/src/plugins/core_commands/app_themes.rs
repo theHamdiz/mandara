@@ -1,10 +1,10 @@
 //! App styling commands share Studio's catalog and template worker; they
 //! belong to the App templates plugin.
 
-use gpui::App;
+use gpui::{App, AsyncApp};
 use mandara_i18n::tk;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
-use mandara_services::app_themes::{jobs, paths::Locations};
+use mandara_services::app_themes::{apply::Report, jobs, paths::Locations};
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -17,6 +17,19 @@ fn pending(task: gpui::Task<Result<Value, String>>, cx: &mut App) -> Output {
     })
     .detach();
     Output::Pending(rx)
+}
+
+/// Exports the app themes and saves the settings behind them. The export
+/// starts first, so the one those settings schedule joins it; the reply waits
+/// for the save, since Studio reads them back from disk.
+async fn export_saved(cx: &mut AsyncApp) -> Result<Arc<Report>, String> {
+    let (export, save) = cx.update(|cx| {
+        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        (crate::state::export_app_themes_report(palette, cx), crate::state::save_now(cx))
+    });
+    let report = export.await;
+    save.await?;
+    Ok(report)
 }
 
 fn id(words: &[String]) -> Result<(&str, &str), String> {
@@ -87,10 +100,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 });
                 let qualified = arguments.0[0].clone();
                 let task = cx.spawn(async move |cx| {
-                    let _ = cx.update(crate::state::save_now).await;
-                    let report = cx
-                        .update(|cx| crate::state::export_app_themes_report(mandara_core::theme_entity(cx).read(cx).target().clone(), cx))
-                        .await;
+                    let report = export_saved(cx).await?;
                     Ok(json!({"id":qualified,"enabled":true,"result":report}))
                 });
                 return Ok(pending(task, cx));
@@ -108,8 +118,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 next.approve(&qualified, approval).map_err(|error| error.to_string())?;
                 update_config(cx, |config| config.integrations.app_themes = next);
                 let task = cx.spawn(async move |cx| {
-                    let _ = cx.update(crate::state::save_now).await;
-                    let report = cx.update(|cx| crate::state::export_app_themes_report(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)).await;
+                    let report = export_saved(cx).await?;
                     Ok(json!({"id":qualified,"result":report}))
                 });
                 return Ok(pending(task, cx));
