@@ -721,11 +721,11 @@ pub fn set_autostart_enabled_in(user: &Path, system: &[PathBuf], id: &str, enabl
     let text = match (target.is_file(), provided) {
         (true, provided) => {
             let mut own = read(&target)?;
-            // One without a command gets the system's, for the other
-            // programs that start these.
+            // One without a command gets the system's, and what else an
+            // entry needs for the other programs that start these.
             if let Some(provided) = provided.filter(|_| enabled && main_key(&own, "Exec").is_none()) {
                 let provided = read(&provided)?;
-                for key in ["Exec", "TryExec"] {
+                for key in ["Type", "Name", "Exec", "TryExec"] {
                     if let (None, Some(value)) = (main_key(&own, key), main_key(&provided, key)) {
                         own = set_key(&own, key, value);
                     }
@@ -1039,6 +1039,10 @@ mod tests {
         assert!(on.enabled && on.exec == "agent --new" && on.name == "My agent" && on.only_show_in == ["GNOME"], "{on:?}");
         let text = std::fs::read_to_string(user.join("agent.desktop")).unwrap();
         assert!(text.contains("# mine\n") && text.contains("Exec=other") && main_key(&text, "Exec") == Some("agent --new"), "{text}");
+        std::fs::write(user.join("agent.desktop"), "[Desktop Entry]\nHidden=true\n").unwrap();
+        set_autostart_enabled_in(&user, &systems, "agent.desktop", true).unwrap();
+        let text = std::fs::read_to_string(user.join("agent.desktop")).unwrap();
+        assert_eq!(["Type", "Name", "Exec", "Hidden"].map(|k| main_key(&text, k)), [Some("Application"), Some("Agent"), Some("agent --new"), Some("false")]);
         // Yours keeps its command through the switch.
         set_autostart_enabled_in(&user, &systems, "ime.desktop", false).unwrap();
         set_autostart_enabled_in(&user, &systems, "ime.desktop", true).unwrap();
