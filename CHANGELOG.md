@@ -6,10 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Screenshots, the color picker and recordings follow a rotated monitor.
+Screenshots, the color picker and recordings follow a rotated monitor, and
+logging out works on newer Hyprland.
 
 ### Fixed
 
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
 - **Snip on a rotated monitor.** With a screen turned on its side, upside down
   or mirrored, the snipping tool now shows it upright and takes exactly the
   part you select. The color picker, panel pictures and screen recordings
