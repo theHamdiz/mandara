@@ -8,6 +8,7 @@ use mandara_plugins::{CommandSpec, PluginInstance, PluginManifest, PluginRegistr
 use serde_json::json;
 
 use super::domain_view;
+use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use crate::hub::hub;
 use crate::kit::{ellipsize, tokens};
@@ -101,7 +102,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let max_w = cfg.plugins.setting(ID, "max_width", f64::from(MAX_W_PX)).clamp(MAX_W_RANGE.0, MAX_W_RANGE.1) as f32;
                 let (app, title) = show.parts(&l.app, &l.shown_title);
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(tokens::SM))
                     .max_w(px(max_w))

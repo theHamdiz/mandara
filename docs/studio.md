@@ -337,8 +337,9 @@ and verifies models, and provides a dry-run test bench. See
   with their plugins stacked in order, side by side on a wide window and
   one under the other on a narrow one; while side bars are on, their top /
   middle / bottom groups flank the screen under them. Drag an item to
-  reorder it or move it to another zone, × takes it off, and a click opens
-  a menu: *Move up*, *Move down*, *Move to …*, *Remove from bar*,
+  reorder it or move it to another zone, the eye hides it for now (it keeps
+  its place, and the eye brings it back), × takes it off, and a click opens
+  a menu: *Move up*, *Move down*, *Move to …*, *Hide*, *Remove from bar*,
   *Settings* (for plugins that have any) and *Details*; the last two open
   over the page, so closing them leaves you at the same item. The cards
   and widgets of a sidebar tab (Bars → Sidebars) have the same menu. Under the zones, **All plugins** lists every plugin that can
@@ -941,9 +942,13 @@ plugin is off, and this page offers to turn it back on.
 
 ### What's new (About)
 
-**Contributors** lists the people who have contributed to Mandara, with
-their picture and contribution count. Automated accounts are left out.
-The list loads in the background.
+**Contributors** shows the people who have contributed to Mandara as a grid
+of round pictures, most contributions first and at most 100 at once. Rest
+the pointer on a picture and it grows into a card with their name and
+contribution count; a click opens their GitHub profile. The search above
+looks through everyone. With the keyboard, Tab reaches the grid, the arrow
+keys move from person to person and Enter opens the profile. Automated
+accounts are left out. The list loads in the background.
 
 Right under the update card, **What's new** lists every release with its
 date and a one-line summary. The version you're running starts open; click

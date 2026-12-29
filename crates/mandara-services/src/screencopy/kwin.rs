@@ -221,11 +221,11 @@ mod tests {
             let (client, server) = futures::join!(crate::runtime::connect(client), crate::runtime::connect(server));
             (client.unwrap(), server.unwrap())
         });
-        let output = OutputInfo { name: "fixture".into(), logical: (-2, 5, 2, 1) };
+        let output = OutputInfo { name: "fixture".into(), logical: (-2, 5, 2, 1), ..OutputInfo::default() };
         let captures = capture_on(&client, &[&output], true).unwrap();
         assert_eq!(captures[0].logical, output.logical);
         assert_eq!(captures[0].rgba, [1, 2, 3, 255, 4, 5, 6, 255]);
-        let area = capture_area_on(&client, &OutputInfo { name: "fixture".into(), logical: (-100, 40, 200, 100) }, (2, 4, 10, 8)).unwrap();
+        let area = capture_area_on(&client, &OutputInfo { name: "fixture".into(), logical: (-100, 40, 200, 100), ..OutputInfo::default() }, (2, 4, 10, 8)).unwrap();
         assert_eq!(area.logical, (-98, 44, 10, 8));
         assert_eq!(area.rgba, captures[0].rgba);
         for rect in [(0, 0, 0, 8), (0, 0, 10, -1)] {

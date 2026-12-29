@@ -764,7 +764,8 @@ pub enum ScreenChoice {
 #[serde(default)]
 pub struct ScreenSet {
     pub show_on: ScreenChoice,
-    /// Connector names (or `make model serial`) for [`ScreenChoice::Selected`].
+    /// Connector names for [`ScreenChoice::Selected`]. The wallpaper takes
+    /// `make model serial` too; every other surface only knows its connector.
     pub outputs: Vec<String>,
 }
 

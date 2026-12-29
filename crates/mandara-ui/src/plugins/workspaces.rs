@@ -34,6 +34,7 @@ use smallvec::SmallVec;
 
 use super::domain_view;
 use super::panel_fx::{SMALL_ICON_PX, TINT_FILL, TINT_HOVER, WASH_TRACK, alpha};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::Domains;
 use crate::hub::hub;
@@ -126,6 +127,7 @@ const LIQUID_K_PX: f32 = 14.0;
 const LIQUID_SPACING_PX: f32 = 0.5;
 /// CSS gradient angles that run along a horizontal / vertical strip.
 const ALONG_X_DEG: f32 = 90.0;
+const HALF_TURN_DEG: f32 = 180.0;
 const ALONG_Y_DEG: f32 = 180.0;
 /// Below this length a shape or the gradient run is drawn in one colour
 /// (the gradient's stops would collapse onto each other).
@@ -378,24 +380,27 @@ impl Liquid {
         .color_space(ColorSpace::Oklab)
     }
 
-    /// Paints the shapes with the strip's top-left at `origin`.
+    /// Paints the shapes with the strip's top-left at `origin`. With
+    /// `mirrored`, the strip's length, it runs right to left.
     fn paint(
         &self,
         window: &mut Window,
         origin: Point<Pixels>,
         axis: Axis,
+        mirrored: Option<f32>,
         from: Color,
         to: Color,
     ) {
-        let angle = if axis == Axis::Vertical {
-            ALONG_Y_DEG
-        } else {
-            ALONG_X_DEG
+        let angle = match (axis, mirrored) {
+            (Axis::Vertical, _) => ALONG_Y_DEG,
+            (_, None) => ALONG_X_DEG,
+            (_, Some(_)) => ALONG_X_DEG + HALF_TURN_DEG,
         };
+        let screen = |u: f32| mirrored.map_or(u, |len| len - u);
         let o = [f32::from(origin.x), f32::from(origin.y)];
         let half = self.half;
         let at = |p: [f32; 2]| {
-            let [x, y] = axis.to_xy(o, half, p);
+            let [x, y] = axis.to_xy(o, half, [screen(p[0]), p[1]]);
             point(px(x), px(y))
         };
         for &(a, b) in &self.quads {
@@ -408,7 +413,7 @@ impl Liquid {
             };
             window.paint_quad(
                 fill(
-                    Bounds::new(at([a, -r]), size),
+                    Bounds::new(at([if mirrored.is_some() { b } else { a }, -r]), size),
                     self.fill_between(a, b, from, to, angle),
                 )
                 .corner_radii(px(r)),
@@ -1126,7 +1131,8 @@ fn shaped_strip(
         SHAPED_GAP_PX
     };
     let children = list.iter().enumerate().map(|(i, p)| {
-        let placed = b.place(p.width(), i, count);
+        let at = if !b.look.vertical && crate::bidi::rtl() { count - 1 - i } else { i };
+        let placed = b.place(p.width(), at, count);
         let (fill, fg) = if p.active {
             (palette.primary, palette.on_primary)
         } else if p.urgent {
@@ -1142,7 +1148,7 @@ fn shaped_strip(
             .flex_none()
             .w(placed.bounds.size.width)
             .h(placed.bounds.size.height)
-            .flex()
+            .row()
             .items_center()
             .justify_center()
             .gap(px(ICON_GAP))
@@ -1200,7 +1206,7 @@ fn shaped_strip(
         };
         tag_actions(button, monitor, p.id)
     });
-    gpui::prelude::FluentBuilder::when(div().flex().items_center(), b.look.vertical, |el| {
+    gpui::prelude::FluentBuilder::when(div().row().items_center(), b.look.vertical, |el| {
         el.flex_col()
     })
     .gap(px(gap))
@@ -1279,6 +1285,7 @@ pub fn register(r: &mut PluginRegistry) {
                             } else {
                                 (Axis::Horizontal, PILL_H / 2.0)
                             };
+                            let mirrored = (!vertical && crate::bidi::rtl()).then_some(strip_len);
                             let mut blobs = liquid.borrow_mut();
                             blobs.reconcile(&active, &spans);
                             if blobs.advance(Instant::now()) {
@@ -1292,7 +1299,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 gpui::canvas(
                                     |_, _, _| {},
                                     move |bounds: Bounds<Pixels>, (), window, _| {
-                                        liquid.borrow().paint(window, bounds.origin, axis, from, to)
+                                        liquid.borrow().paint(window, bounds.origin, axis, mirrored, from, to)
                                     },
                                 )
                                 .absolute()
@@ -1321,7 +1328,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .w(px(if vertical { NUMBER_W } else { pw }))
                                     .flex_none()
                                     .rounded_full()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .gap(px(ICON_GAP))
@@ -1372,7 +1379,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 tag_actions(pill, &monitor, p.id)
                             });
                             gpui::prelude::FluentBuilder::when(
-                                div().relative().flex(),
+                                div().relative().row(),
                                 vertical,
                                 |el| el.flex_col(),
                             )
@@ -1461,11 +1468,14 @@ pub fn register(r: &mut PluginRegistry) {
                         },
                     );
                     let layout_pill = layout_pill
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(LAYOUT_GAP_PX))
                         .text_color(secondary.hsla())
                         .text_size(px(LAYOUT_TEXT_PX))
+                        // As tall as the pill: the text is then centred to
+                        // the nearest pixel.
+                        .line_height(px(PILL_H))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .opacity(LAYOUT_MIN_OPACITY + (1.0 - LAYOUT_MIN_OPACITY) * pop.min(1.0))
                         .child(icon(
@@ -1495,11 +1505,12 @@ pub fn register(r: &mut PluginRegistry) {
                             .bg(palette.tertiary.hsla())
                             .text_color(palette.on_primary.hsla())
                             .text_size(px(KEYMODE_TEXT_PX))
+                            .line_height(px(PILL_H))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(keymode.to_uppercase())
                     });
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(STRIP_GAP_PX))
                         .child(strip)

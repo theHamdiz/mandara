@@ -20,9 +20,28 @@ pub struct OutputGeometry {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// The mode the display runs in (`None`: the compositor didn't say).
+    pub mode: Option<OutputMode>,
+}
+
+/// A display's mode: its own pixels, before scale and rotation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutputMode {
+    pub width: i32,
+    pub height: i32,
+    /// Thousandths of a hertz; 0 when unknown.
+    pub refresh_mhz: i32,
 }
 
 impl OutputGeometry {
+    /// How many of the display's own pixels one logical pixel covers (the
+    /// longer sides compared, so a rotated display counts the same).
+    pub fn scale(&self) -> Option<f32> {
+        let mode = self.mode?;
+        let logical = self.width.max(self.height);
+        (logical > 0).then(|| mode.width.max(mode.height) as f32 / logical as f32)
+    }
+
     /// Both logical dimensions must arrive before a surface can use them.
     pub fn has_size(&self) -> bool {
         self.width > 0 && self.height > 0
@@ -65,6 +84,16 @@ impl State {
         }
     }
 
+    /// Takes the current mode of output `global`.
+    fn on_mode(&mut self, global: u32, mode: OutputMode) {
+        if mode.width > 0
+            && mode.height > 0
+            && let Some(o) = self.outputs.iter_mut().find(|o| o.global == global)
+        {
+            o.geometry.mode = Some(mode);
+        }
+    }
+
     /// Forgets output `global` (unplugged), releasing what was bound for it.
     fn remove(&mut self, global: u32) {
         let Some(i) = self.outputs.iter().position(|o| o.global == global) else { return };
@@ -79,7 +108,7 @@ impl State {
     /// Binds output `name` and asks for its logical geometry.
     fn bind(&mut self, registry: &wl_registry::WlRegistry, name: u32, version: u32, qh: &QueueHandle<Self>) {
         let Some(manager) = &self.manager else { return };
-        let output: wl_output::WlOutput = registry.bind(name, version.min(4), qh, ());
+        let output: wl_output::WlOutput = registry.bind(name, version.min(4), qh, name);
         let xdg = manager.get_xdg_output(&output, qh, name);
         self.outputs.push(Tracked { global: name, proxies: Some((output, xdg)), geometry: OutputGeometry::default() });
         self.bound = true;
@@ -101,8 +130,14 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     }
 }
 
-impl Dispatch<wl_output::WlOutput, ()> for State {
-    fn event(_: &mut Self, _: &wl_output::WlOutput, _: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+impl Dispatch<wl_output::WlOutput, u32> for State {
+    fn event(state: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_output::Event::Mode { flags, width, height, refresh } = event
+            && flags.into_result().is_ok_and(|flags| flags.contains(wl_output::Mode::Current))
+        {
+            state.on_mode(*global, OutputMode { width, height, refresh_mhz: refresh });
+        }
+    }
 }
 
 impl Dispatch<zxdg_output_manager_v1::ZxdgOutputManagerV1, ()> for State {
@@ -246,7 +281,7 @@ mod tests {
     use super::*;
 
     fn geo(name: &str, x: i32, y: i32, w: i32, h: i32) -> OutputGeometry {
-        OutputGeometry { name: name.into(), x, y, width: w, height: h }
+        OutputGeometry { name: name.into(), x, y, width: w, height: h, mode: None }
     }
 
     fn display(id: u64, name: Option<&str>, origin: (i32, i32)) -> DisplayKey {

@@ -116,6 +116,7 @@ conversation rely on `catch_unwind`, so never switch them to `abort`.
 | `cargo xtask plugins` | Builds the example plugins and packages them in marketplace format. |
 | `cargo xtask langpacks --bin PATH --dir DIR` | Compiles every language pack for a binary's version (`--out DIR`: the release assets and their part of `update.json`). |
 | `cargo xtask art [--check]` | Regenerates (or validates) the plugin artwork embedded in the binary. |
+| `cargo xtask link-order` | Renews the list of functions release builds place side by side ([docs/releasing.md](docs/releasing.md)). |
 | `cargo xtask resource-check target/release/mandara` | Runs a release binary in a throw-away headless session and checks its idle memory, threads and CPU against the budget. |
 | `cargo xtask sandbox up` / `shot` / `msg` / `studio` / `down` | A private headless demo desktop for screenshots and end-to-end tests ([docs/development.md](docs/development.md)). |
 | `cargo xtask wiki --out DIR` | Builds the GitHub wiki from the guides ([docs/development.md](docs/development.md#the-wiki-cargo-xtask-wiki)). |

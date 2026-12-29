@@ -141,11 +141,13 @@ impl Sheet {
     }
 }
 
-/// Window options of a popover over `monitor`'s whole output.
+/// Window options of a popover over `monitor`'s whole output, the space
+/// reserved by the bar and the dock included: it is placed in the output's
+/// own coordinates.
 pub fn popover_options(monitor: &str, keyboard: KeyboardInteractivity, cx: &App) -> WindowOptions {
     let (ow, oh) = super::output_size(monitor, cx);
     let display = super::display_for(monitor, cx);
-    super::layer_options(SurfaceRole::Dock, Layer::Overlay, Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (ow, oh), None, keyboard, display)
+    super::layer_options(SurfaceRole::Dock, Layer::Overlay, Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT, (ow, oh), Some(crate::desktop_menu::IGNORE_ZONES), keyboard, display)
 }
 
 /// The panel colour of a popover: the dock's glass (its tint, its

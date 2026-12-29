@@ -24,6 +24,7 @@ use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_theme::MandaraPalette;
 
 use super::fn_view;
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 
@@ -75,7 +76,7 @@ fn view(p: &MandaraPalette, _window: &mut Window, cx: &mut App) -> AnyElement {
     let label = applied(cx).unwrap_or_else(|| t("Presets").to_string());
     div()
         .id("profiles-bar")
-        .flex()
+        .row()
         .items_center()
         .gap(px(GAP_PX))
         .font_features(tabular_nums())

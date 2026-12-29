@@ -1118,8 +1118,7 @@ fn bar_view(glint: Rc<RefCell<Glint>>) -> impl Fn(&MandaraPalette, &mut Window, 
         let step = s.bar_step.then(today_step).flatten();
         let done = shared.borrow().done_on(Local::now().date_naive());
         div()
-            // The bar's chips read left to right in every language.
-            .ltr_row()
+            .row()
             .items_center()
             .gap(px(BAR_GAP_PX))
             .font_features(tabular_nums())
@@ -1199,7 +1198,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         let meaning = meaning.map(|m| (div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m.text));
         let id = i.id;
         let open = link("jannah-sidebar-open", t("Open in the reader"), tint, move |cx| open_item(id, cx));
-        compact("jannah-sidebar-text", &i.key, std::iter::once(arabic).chain(meaning), panel::end_label(i), accent, palette.surface_container, i.chain().is_some(), open, palette, window, cx)
+        compact("jannah-sidebar-text", &i.key, std::iter::once(arabic).chain(meaning), panel::end_label(i), accent, i.chain().is_some(), open, palette, window, cx)
     });
     let step = today_step().map(|p| {
         div()

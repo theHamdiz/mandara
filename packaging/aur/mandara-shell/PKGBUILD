@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell
-pkgver=0.72.1
+pkgver=0.73.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -30,7 +30,7 @@ backup=('etc/pam.d/mandara-lock')
 # Cargo does its own (fat) LTO; makepkg's -flto would also reach the C parts.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('cc59697f994fdc35d78198e26e93e8f6a3f6d5e313bd7eef6e878b04562ef623')
+sha256sums=('37879c34df72cf9978972c99a2decff6373e8d0142cdfb829dac317f851e516c')
 
 prepare() {
   cd "mandara-$pkgver"
@@ -62,7 +62,8 @@ check() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   export GIT_CEILING_DIRECTORIES="$srcdir"
-  cargo test --frozen --release -p mandara-config -p mandara-theme -p mandara-i18n
+  # Not --release: only a normal build reads the translations from the source.
+  cargo test --frozen -p mandara-config -p mandara-theme -p mandara-i18n
 }
 
 package() {

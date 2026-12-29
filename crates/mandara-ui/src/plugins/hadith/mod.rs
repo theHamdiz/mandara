@@ -913,8 +913,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     let ink = if busy { gold(palette) } else { palette.on_surface_variant };
     let label = card.filter(|_| s.bar_reference).map(|c| short_ref(c.collection, &c.reference));
     div()
-        // The bar's chips read left to right in every language.
-        .ltr_row()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
@@ -955,7 +954,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             let (shared, key) = (shared.clone(), c.key.clone());
             reading_link("hadith-sidebar-open", t("Open in the reader"), link, move |cx| open_key(&shared, &key, cx))
         };
-        compact("hadith-sidebar-text", &c.key, std::iter::once(arabic).chain(meaning), t("End of the hadith"), accent, palette.surface_container, c.chain_aside(), open, palette, window, cx)
+        compact("hadith-sidebar-text", &c.key, std::iter::once(arabic).chain(meaning), t("End of the hadith"), accent, c.chain_aside(), open, palette, window, cx)
     });
     let hint = (nothing && body.is_none()).then(|| {
         div()

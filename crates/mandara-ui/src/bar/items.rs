@@ -7,9 +7,9 @@
 //!
 //! Pure geometry: [`tile`] maps an item's rect to what is drawn under it
 //! (plain numbers and fixed-size values, nothing allocated), and the shell
-//! paints it. The bar's zones run along physical screen sides (they are
-//! never mirrored for right-to-left languages), so a connected group's
-//! rounded ends are its physical ends.
+//! paints it. Items count in screen order, left to right, also where the
+//! bar reads right to left ([`super::layout::Metrics::screen_index`]), so a
+//! connected group's rounded ends are its physical ends.
 
 use gpui::{Bounds, Corners, Pixels, point, px, size};
 use mandara_config::surfaces::{BarIconFill, BarIconShape, BarItemShape};
@@ -286,12 +286,7 @@ pub fn tag_buttons(
         .then(|| {
             [false, true].into_iter().find(|right| {
                 cfg.side_bar_on(*right)
-                    && cfg
-                        .side_bars
-                        .side(*right)
-                        .zones()
-                        .iter()
-                        .any(|z| z.iter().any(|id| id == plugin))
+                    && cfg.side_bars.side(*right).shows_item(plugin)
             })
         })
         .flatten();

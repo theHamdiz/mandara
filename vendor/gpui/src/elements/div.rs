@@ -17,7 +17,8 @@
 
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
-    DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
+    ContentMask, DispatchPhase, Display, EdgeFadeBand, Element, ElementId, Entity, EntityId,
+    ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext, KeyDownEvent,
     KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent,
@@ -1607,6 +1608,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Mandara patch: smoothly fade scrolled children to transparent over `fade`
+    /// logical pixels along whichever edges hide more content.
+    fn scroll_fade(mut self, fade: Pixels) -> Self {
+        self.interactivity().scroll_fade = fade.max(Pixels::ZERO);
+        self
+    }
+
     /// Track the scroll state of this element with the given handle.
     fn anchor_scroll(mut self, scroll_anchor: Option<ScrollAnchor>) -> Self {
         self.interactivity().scroll_anchor = scroll_anchor;
@@ -2254,6 +2262,12 @@ pub struct Interactivity {
     /// Mandara patch: how far this container can scroll, from the last
     /// layout.
     pub(crate) scroll_max: Cell<Point<Pixels>>,
+    /// Mandara patch: the scroll offset the children were last placed at. A
+    /// listener can move the scroll handle before paint; the edge fades
+    /// describe what is on screen.
+    pub(crate) placed_scroll: Cell<Point<Pixels>>,
+    /// Mandara patch: fade width for scrolled edges (zero disables).
+    pub(crate) scroll_fade: Pixels,
     /// Mandara patch: see [`InteractiveElement::scrolls_by_touch`].
     pub(crate) scrolls_by_touch: bool,
     pub(crate) key_context: Option<KeyContext>,
@@ -2505,9 +2519,10 @@ impl Interactivity {
                 }
 
                 window.with_text_style(style.text_style().cloned(), |window| {
-                    window.with_content_mask(
-                        style.content_mask(bounds, window),
-                        |window| {
+                    let scroll_offset = self.clamp_scroll_position(bounds, &style, window, cx);
+                    let mask = style.content_mask(bounds, window);
+                    let fade_bands = self.scroll_fade_bands(&style, mask);
+                    window.with_content_mask_and_edge_fade(mask, &fade_bands, |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
                                 Some(window.insert_hitbox(bounds, self.hitbox_behavior))
                             } else {
@@ -2527,8 +2542,6 @@ impl Interactivity {
                                     .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
                             }
 
-                            let scroll_offset =
-                                self.clamp_scroll_position(bounds, &style, window, cx);
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
@@ -2538,6 +2551,51 @@ impl Interactivity {
                 })
             },
         )
+    }
+
+    /// Mandara patch: scroll edge-fade bands along whichever scrolled axes currently
+    /// hide more content (supports vertical, horizontal, and 2D scroll containers).
+    fn scroll_fade_bands(
+        &self,
+        style: &Style,
+        mask: Option<ContentMask<Pixels>>,
+    ) -> SmallVec<[EdgeFadeBand<Pixels>; 2]> {
+        let mut bands = SmallVec::new();
+        if self.scroll_fade <= Pixels::ZERO {
+            return bands;
+        }
+        let Some(mask) = mask else {
+            return bands;
+        };
+        let scroll_max = self.scroll_max.get();
+        let offset = self.placed_scroll.get();
+        if style.overflow.y == Overflow::Scroll && scroll_max.y > Pixels::ZERO {
+            let band = EdgeFadeBand::from_scroll(
+                mask.bounds.top(),
+                mask.bounds.bottom(),
+                -offset.y,
+                scroll_max.y + offset.y,
+                self.scroll_fade,
+                true,
+            );
+            if !band.is_empty() {
+                bands.push(band);
+            }
+        }
+        if style.overflow.x == Overflow::Scroll && scroll_max.x > Pixels::ZERO {
+            let band = EdgeFadeBand::from_scroll(
+                mask.bounds.left(),
+                mask.bounds.right(),
+                -offset.x,
+                scroll_max.x + offset.x,
+                self.scroll_fade,
+                false,
+            );
+            if !band.is_empty() {
+                bands.push(band);
+            }
+        }
+        bands
     }
 
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
@@ -2628,6 +2686,7 @@ impl Interactivity {
                 scroll_handle_state.bounds = bounds;
             }
 
+            self.placed_scroll.set(*scroll_offset);
             *scroll_offset
         } else {
             Point::default()
@@ -2682,9 +2741,9 @@ impl Interactivity {
                 window.with_element_opacity(style.opacity, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
-                            window.with_content_mask(
-                                style.content_mask(bounds, window),
-                                |window| {
+                            let mask = style.content_mask(bounds, window);
+                            let fade_bands = self.scroll_fade_bands(&style, mask);
+                            window.with_content_mask_and_edge_fade(mask, &fade_bands, |window| {
                                     window.with_tab_group(tab_group, |window| {
                                         // Register the container's own focus handle *inside* its
                                         // tab group, so that focusing the container and then
@@ -6129,5 +6188,311 @@ mod tests {
         assert_eq!(bounds("cell-0").origin.x, px(0.));
         assert_eq!(bounds("cell-1").origin.x, px(100.));
         assert_eq!(bounds("cell-2").origin.x, px(300.));
+    }
+
+    #[gpui::test]
+    fn div_scroll_fade_top_middle_end_short_and_2d(cx: &mut TestAppContext) {
+        use crate::{EdgeFadeBand, EdgeFadeChain, canvas, red};
+
+        struct ScrollFadeView {
+            handle: ScrollHandle,
+            content_size: Size<Pixels>,
+            scroll_2d: bool,
+            observed: Rc<RefCell<EdgeFadeChain<Pixels>>>,
+        }
+
+        impl Render for ScrollFadeView {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let observed = self.observed.clone();
+                let mut scroller = div()
+                    .id("scroll-fade-box")
+                    .w(px(100.))
+                    .h(px(100.))
+                    .track_scroll(&self.handle)
+                    .scroll_fade(px(20.));
+                scroller = if self.scroll_2d {
+                    scroller.overflow_scroll()
+                } else {
+                    scroller.overflow_y_scroll()
+                };
+                let content_size = self.content_size;
+                div().size_full().child(
+                    scroller.child(
+                        div()
+                            .w(content_size.width)
+                            .h(content_size.height)
+                            .bg(red())
+                            .child(
+                                canvas(
+                                    |_, _, _| {},
+                                    move |_, _, window, _| {
+                                        *observed.borrow_mut() = window.edge_fade();
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                    ),
+                )
+            }
+        }
+
+        let handle = ScrollHandle::new();
+        let observed = Rc::new(RefCell::new(EdgeFadeChain::default()));
+        let window = cx.add_window({
+            let handle = handle.clone();
+            let observed = observed.clone();
+            move |_, _| ScrollFadeView {
+                handle,
+                content_size: size(px(100.), px(300.)),
+                scroll_2d: false,
+                observed,
+            }
+        });
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.rendered_frame.scene.edge_fades().len()
+            })
+            .unwrap()
+        };
+
+        // Top of vertical scroll: only bottom edge fades.
+        let entries = draw(cx);
+        assert!(entries >= 2);
+        assert_eq!(
+            observed.borrow().bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(20.))]
+        );
+
+        // Middle of vertical scroll: both top and bottom edges fade.
+        handle.set_offset(point(px(0.), px(-100.)));
+        draw(cx);
+        assert_eq!(
+            observed.borrow().bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(20.))]
+        );
+
+        // End of vertical scroll: only top edge fades.
+        handle.set_offset(point(px(0.), px(-200.)));
+        draw(cx);
+        assert_eq!(
+            observed.borrow().bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))]
+        );
+
+        // Short non-scrolling content: no fade at all, and scene fade table stays empty.
+        window
+            .update(cx, |view, _, _| {
+                view.content_size = size(px(100.), px(80.));
+            })
+            .unwrap();
+        handle.set_offset(point(px(0.), px(0.)));
+        let entries = draw(cx);
+        assert!(observed.borrow().is_empty());
+        assert_eq!(entries, 0, "short non-scrolling container must not allocate fade table");
+
+        // 2D scroll (`overflow_scroll()`): both vertical and horizontal bands are active.
+        window
+            .update(cx, |view, _, _| {
+                view.content_size = size(px(300.), px(300.));
+                view.scroll_2d = true;
+            })
+            .unwrap();
+        handle.set_offset(point(px(-50.), px(-60.)));
+        let entries = draw(cx);
+        assert_eq!(
+            observed.borrow().bands(),
+            &[
+                EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(20.)),
+                EdgeFadeBand::horizontal(px(0.), px(20.), px(100.), px(20.)),
+            ]
+        );
+        // Sentinel + vertical entry + horizontal child entry = 3.
+        assert_eq!(entries, 3);
+    }
+
+    /// A listener that scrolls after the children are placed doesn't change
+    /// this frame's fades: they follow what is drawn, and the next frame
+    /// follows the new position.
+    #[gpui::test]
+    fn scroll_fade_follows_the_drawn_position(cx: &mut TestAppContext) {
+        use crate::{EdgeFadeBand, EdgeFadeChain, canvas};
+
+        struct Scroller {
+            handle: ScrollHandle,
+            observed: Rc<RefCell<EdgeFadeChain<Pixels>>>,
+        }
+
+        impl Render for Scroller {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let (handle, observed) = (self.handle.clone(), self.observed.clone());
+                div().size_full().child(
+                    div()
+                        .on_children_prepainted(move |_, _, _| handle.set_offset(point(px(0.), px(-200.))))
+                        .id("scroller")
+                        .size(px(100.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.handle)
+                        .scroll_fade(px(20.))
+                        .child(canvas(|_, _, _| {}, move |_, _, window, _| *observed.borrow_mut() = window.edge_fade()).w(px(100.)).h(px(300.))),
+                )
+            }
+        }
+
+        let (handle, observed) = (ScrollHandle::new(), Rc::new(RefCell::new(EdgeFadeChain::default())));
+        let window = cx.add_window({
+            let (handle, observed) = (handle.clone(), observed.clone());
+            move |_, _| Scroller { handle, observed }
+        });
+        handle.set_offset(point(px(0.), px(0.)));
+        let draw = |cx: &mut TestAppContext| cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        draw(cx);
+        assert_eq!(observed.borrow().bands(), &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(20.))], "still at the top");
+        draw(cx);
+        assert_eq!(observed.borrow().bands(), &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))], "at the end");
+    }
+
+    /// A cached child inside a scroller whose hover style stops it scrolling
+    /// gets its fade back once the pointer leaves.
+    #[gpui::test]
+    fn cached_view_gets_its_fade_back_after_a_hover(cx: &mut TestAppContext) {
+        use crate::{Entity, StyleRefinement, red};
+
+        struct Row;
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().bg(red())
+            }
+        }
+
+        struct Host {
+            row: Entity<Row>,
+            handle: ScrollHandle,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let mut scroller = div().size(px(100.)).hover(|style| style.overflow_y_hidden());
+                scroller.style().overflow.y = Some(Overflow::Scroll);
+                let interactivity = scroller.interactivity();
+                interactivity.tracked_scroll_handle = Some(self.handle.clone());
+                interactivity.scroll_fade = px(20.);
+                div().size_full().child(scroller.child(self.row.clone().cached(StyleRefinement::default().w(px(100.)).h(px(300.)))))
+            }
+        }
+
+        let row = cx.new(|_| Row);
+        let window = cx.add_window(|_, _| Host { row, handle: ScrollHandle::new() });
+        let mut draw_at = |position: Point<Pixels>| {
+            window.update(cx, |_, window, cx| {
+                window.simulate_mouse_move(position, cx);
+                cx.notify();
+            }).unwrap();
+            for _ in 0..3 {
+                let (faded, requested) = cx.update_window(window.into(), |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    (window.rendered_frame.scene.quads[0].background.edge_fade_id() != 0, window.simulate_next_frame(cx))
+                }).unwrap();
+                if requested == 0 { return faded; }
+            }
+            panic!("the cached child kept requesting frames");
+        };
+        let (outside, inside) = (point(px(500.), px(500.)), point(px(50.), px(50.)));
+        assert!(draw_at(outside), "scrolls, so it fades");
+        assert!(!draw_at(inside), "the hover style stops the scrolling");
+        assert!(draw_at(outside), "the fade is back");
+    }
+
+    #[gpui::test]
+    fn cached_view_replays_and_invalidates_when_edge_fade_changes(cx: &mut TestAppContext) {
+        use crate::{EdgeFadeBand, Entity, StyleRefinement, red};
+
+        struct RowView {
+            renders: Rc<Cell<usize>>,
+        }
+
+        impl Render for RowView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.renders.set(self.renders.get() + 1);
+                div().w(px(100.)).h(px(40.)).bg(red())
+            }
+        }
+
+        struct HostView {
+            row: Entity<RowView>,
+            fade: EdgeFadeBand<Pixels>,
+        }
+
+        impl Render for HostView {
+            fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let row = self.row.clone();
+                let fade = self.fade;
+                let style = StyleRefinement::default().w(px(100.)).h(px(40.));
+                let _ = window;
+                div().size_full().child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            let mut el = row.clone().cached(style.clone()).into_any_element();
+                            el.layout_as_root(bounds.size.into(), window, cx);
+                            window.with_edge_fade(&[fade], |window| {
+                                el.prepaint_at(bounds.origin, window, cx);
+                            });
+                            el
+                        },
+                        move |_, mut el, window, cx| {
+                            window.with_edge_fade(&[fade], |window| {
+                                el.paint(window, cx);
+                            });
+                        },
+                    )
+                    .w(px(100.))
+                    .h(px(40.)),
+                )
+            }
+        }
+
+        let renders = Rc::new(Cell::new(0));
+        let row = cx.new(|_| RowView {
+            renders: renders.clone(),
+        });
+        let fade_a = EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.));
+        let fade_b = EdgeFadeBand::vertical(px(0.), px(10.), px(100.), px(0.));
+        let window = cx.add_window({
+            let row = row.clone();
+            move |_, _| HostView { row, fade: fade_a }
+        });
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let fade_id = window.rendered_frame.scene.quads[0]
+                    .background
+                    .edge_fade_id();
+                let band = window.rendered_frame.scene.edge_fades()[fade_id as usize].band;
+                (fade_id, band, window.scale_factor())
+            })
+            .unwrap()
+        };
+
+        // Frame 1: renders row once with fade_a.
+        let (id1, band1, scale) = draw(cx);
+        assert_eq!(renders.get(), 1);
+        assert_ne!(id1, 0);
+        assert_eq!(band1, fade_a.scale(scale).to_raw());
+
+        // Frame 2 with identical fade_a: cached view replays without re-rendering and
+        // preserves its remapped fade band!
+        let (id2, band2, _) = draw(cx);
+        assert_eq!(renders.get(), 1, "cached view should reuse paint when fade is unchanged");
+        assert_eq!(id2, id1);
+        assert_eq!(band2, fade_a.scale(scale).to_raw());
+
+        // Frame 3 with different fade_b: cache key busts and row re-renders with fade_b.
+        window.update(cx, |host, _, _| host.fade = fade_b).unwrap();
+        let (_, band3, _) = draw(cx);
+        assert_eq!(renders.get(), 2, "changing edge fade must invalidate cached view");
+        assert_eq!(band3, fade_b.scale(scale).to_raw());
     }
 }

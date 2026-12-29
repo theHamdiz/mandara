@@ -166,6 +166,9 @@ const BOOKKEEPING: &[&str] = &[
     "bar.layout_items",
     "bar.yours",
     "bar.preset_kept",
+    "bar.hidden_items",
+    "side_bars.left.hidden_items",
+    "side_bars.right.hidden_items",
     "bar.monitors",
     "side_bars.monitors",
     // Which sliders are visualizers is your choice, like the component
