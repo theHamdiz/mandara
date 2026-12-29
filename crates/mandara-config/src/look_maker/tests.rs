@@ -271,6 +271,25 @@ fn putting_it_back_brings_back_the_very_setup() {
     }
 }
 
+/// A widget kept to one display is on that display again, not on all.
+#[test]
+fn putting_it_back_leaves_widgets_on_their_displays() {
+    let mut before = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    let count = ul::portable_widgets(&mut before).count();
+    assert!(count > 0);
+    let shown = |cfg: &ShellConfig| cfg.desktop.widgets.items.iter().map(|w| w.place.displays.clone()).collect::<Vec<_>>();
+    let there_and_back = |before: &ShellConfig| {
+        let on = try_on(&make(5, &Wishes::default()).look("Tried", false, ""), before).unwrap();
+        assert!(on.desktop.widgets.items.iter().all(|w| w.place.displays.is_empty()));
+        put_back(&toml::from_str(&toml::to_string(&on).unwrap()).unwrap()).unwrap()
+    };
+    assert_eq!(shown(&there_and_back(&before)), shown(&before));
+    ul::portable_widgets(&mut before).last().unwrap().place.displays = vec!["DP-1".into()];
+    let back = there_and_back(&before);
+    assert_eq!(shown(&back), shown(&before));
+    assert_eq!(ul::customized(&back, None), ul::Customized::No);
+}
+
 /// A preset is its spring and how things enter: a made Look brings both.
 #[test]
 fn a_look_brings_all_of_its_motion() {

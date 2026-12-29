@@ -219,6 +219,8 @@ jobs:
       # release and covered by SHA256SUMS).
       - name: Build (release, fat LTO, fingerprinted)
         run: |
+          # Leaves the runner its own memory (a tag from before this has no limit).
+          if [ -n "${LTO_CGROUP:-}" ]; then echo $$ | sudo tee "$LTO_CGROUP/cgroup.procs" >/dev/null; fi
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
           cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} ${{ matrix.variant && format('--variant {0}', matrix.variant) || '' }} --out dist --no-readme
@@ -374,7 +376,10 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
-          docker run --rm -v "$PWD:/src" -w /src \
+          # Leaves the runner its own memory (a tag from before this has no limit).
+          limit=()
+          if [ -n "${LTO_MEMORY:-}" ]; then limit=(--memory "$LTO_MEMORY" --memory-swap -1); fi
+          docker run --rm "${limit[@]}" -v "$PWD:/src" -w /src \
             -e SOURCE_DATE_EPOCH -e GITHUB_SHA -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e RUSTFLAGS="-C target-feature=-crt-static" \
             public.ecr.aws/docker/library/rust:1-alpine sh -euc '
@@ -523,6 +528,8 @@ jobs:
 
       - name: Build (release, fat LTO, fingerprinted)
         run: |
+          # Leaves the runner its own memory (a tag from before this has no limit).
+          if [ -n "${LTO_CGROUP:-}" ]; then echo $$ | sudo tee "$LTO_CGROUP/cgroup.procs" >/dev/null; fi
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
           cargo run --locked --quiet -p xtask -- build --target "$TARGET" --out dist --no-readme

@@ -461,6 +461,9 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
     }
     let policy = source.policy(false)?;
     let all = list(&mut keep_going);
+    if !keep_going() {
+        return Err(t("Search cancelled.").into());
+    }
     let results = if query.trim().is_empty() {
         all?
     } else if let Some(found) = found_in(all, query) {

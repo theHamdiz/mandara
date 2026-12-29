@@ -249,6 +249,7 @@ impl ConfigPatch {
         let mut next: ShellConfig = serde_json::from_value(root)?;
         crate::plugin_grants::reconcile(&config.plugins, &mut next.plugins);
         crate::bar_styles::reconcile_side_gaps(config, &mut next, &self.side_gaps);
+        next.displays.name_apart(&config.displays.profiles);
         next.integrations.app_themes.validate()?;
         Ok(next)
     }
@@ -370,6 +371,7 @@ impl ConfigPatch {
             .iter()
             .filter(|edit| is_held(edit) || rejected.iter().any(|no| std::ptr::eq(*no, *edit)))
             .collect();
+        next.displays.name_apart(&config.displays.profiles);
         (next, left_out)
     }
 
@@ -730,6 +732,26 @@ mod tests {
         assert!(!ConfigPatch::reads_restarts(None));
         // Nothing asked: nothing on the wire.
         assert!(!serde_json::to_string(&ConfigPatch::default()).unwrap().contains("restart"));
+    }
+
+    /// Studio renames a profile to one the shell saved a moment before,
+    /// whether or not another edit of the patch is one the shell can't read.
+    #[test]
+    fn a_name_taken_meanwhile_gets_a_number() {
+        use crate::outputs::DisplayProfile;
+        let mut before = ShellConfig::default();
+        before.displays.profiles.push(DisplayProfile::new("Home".into(), Vec::new()));
+        let mut after = before.clone();
+        after.displays.profiles[0].name = "Desk".into();
+        let mut shell = before.clone();
+        shell.displays.profiles.push(DisplayProfile::new("Desk".into(), Vec::new()));
+        let names = |c: &ShellConfig| c.displays.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let mut patch = ConfigPatch::between(&before, &after).unwrap();
+        assert_eq!(names(&patch.apply_contained(&shell).unwrap().config), ["Desk 2", "Desk"]);
+        patch.edit(&[Part::Key("general".into()), Part::Key("clock_24h".into())], Some("later".into()));
+        let applied = patch.apply_contained(&shell).unwrap();
+        assert_eq!(applied.rejected.len(), 1);
+        assert_eq!(names(&applied.config), ["Desk 2", "Desk"]);
     }
 
     #[test]

@@ -1211,7 +1211,7 @@ fn follow_screens(cx: &mut App) {
     crate::plugins::displays::prime_ddc_level(cx);
     if had != has {
         if has {
-            crate::soft_brightness::follow_screen(f32::from_bits(BACKLIGHT_LEVEL.load(Ordering::Relaxed)), cx);
+            crate::soft_brightness::take_over(f32::from_bits(BACKLIGHT_LEVEL.load(Ordering::Relaxed)), cx);
         }
         cx.refresh_windows();
     }

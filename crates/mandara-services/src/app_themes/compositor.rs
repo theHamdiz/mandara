@@ -11,7 +11,7 @@ use mandara_config::{compositor::Target, compositor_theme};
 use mandara_theme::templates::{Ledger, custom::Template};
 use std::path::PathBuf;
 
-#[derive(Clone,Copy,Debug,Serialize,Deserialize)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(untagged)]
 pub(super) enum Driver { Other(Extra),Native(Target) }
 
@@ -52,11 +52,21 @@ pub(super) fn prepare(owner: &str, spec: &Template,locations: &Locations) -> Res
     Ok(spec)
 }
 
-pub(super) fn apply(owner: &str, body: &str, locations: &Locations,ledger: &mut Ledger) -> Result<Vec<PathBuf>> {
+pub(super) fn apply(
+    owner: &str,
+    body: &str,
+    locations: &Locations,
+    ledger: &mut Ledger,
+    previously_synced: bool,
+) -> Result<Vec<PathBuf>> {
     let target = match target(owner)? {
         Driver::Native(target) => target,
-        Driver::Other(Extra::Scroll) => return scroll::apply(owner,body,locations,ledger),
-        Driver::Other(extra) => return keyed::apply(extra,owner,body,locations,ledger),
+        Driver::Other(Extra::Scroll) => {
+            return scroll::apply(owner, body, locations, ledger, previously_synced);
+        }
+        Driver::Other(extra) => {
+            return keyed::apply(extra, owner, body, locations, ledger, previously_synced);
+        }
     };
     let original = ledger.clone();
     let result =

@@ -85,10 +85,12 @@ fn query_param<'a>(target: &'a str, key: &str) -> Option<&'a str> {
     target.split_once('?')?.1.split('&').find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
 }
 
-/// What the server's list is like: as it is, refused, or long.
+/// What the server's list is like: as it is, refused, long, or refused
+/// except to searches with words.
 static MODE: AtomicU8 = AtomicU8::new(0);
 const RATE_LIMITED: u8 = 1;
 const MANY: u8 = 2;
+const WORDS_ONLY: u8 = 3;
 
 /// Answers one request: (status line, extra headers, body).
 fn route(target: &str, base: &str, archive: &[u8]) -> (&'static str, Vec<String>, Vec<u8>) {
@@ -99,7 +101,7 @@ fn route(target: &str, base: &str, archive: &[u8]) -> (&'static str, Vec<String>
         assert!(q.contains(&format!("topic:{}", marketplace::TOPIC)), "search without the topic: {q}");
         let page: usize = query_param(target, "page").and_then(|p| p.parse().ok()).unwrap_or(1);
         let mode = MODE.load(Ordering::Relaxed);
-        if mode == RATE_LIMITED {
+        if mode == RATE_LIMITED || mode == WORDS_ONLY && q.starts_with("topic:") {
             let reset = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() + RATE_LIMIT_RESET_SECS;
             return ("403 Forbidden", vec!["X-RateLimit-Remaining: 0".into(), format!("X-RateLimit-Reset: {reset}")], br#"{"message":"API rate limit exceeded"}"#.to_vec());
         }
@@ -257,6 +259,28 @@ fn marketplace_search_install_load_uninstall() {
     assert_eq!((many.items.len(), many.total), (MANY_TOTAL, MANY_TOTAL as u64));
     assert_eq!(marketplace::search_with_policy("mass 149", &FixturePolicy).unwrap().items.len(), 1);
     assert_eq!(requests(&log) - before, 2, "two pages of the list");
+    // Cancelled on the way, it finds nothing, even what is known already.
+    let mut asked = 0;
+    let cancelled = marketplace::search_with_policy_while("mass 149", &FixturePolicy, || {
+        asked += 1;
+        asked == 1
+    });
+    assert_eq!(cancelled, Err("Search cancelled.".to_string()));
+
+    // The same while the whole list is on its way, with an answer to just
+    // these words kept from a moment ago.
+    MODE.store(WORDS_ONLY, Ordering::Relaxed);
+    marketplace::clear_cache();
+    let few = marketplace::search_with_policy("moon", &FixturePolicy).unwrap();
+    let before = requests(&log);
+    assert_eq!(marketplace::search_with_policy("moon", &FixturePolicy), Ok(few));
+    assert_eq!(requests(&log) - before, 1, "only the whole list is asked for again");
+    let mut asked = 0;
+    let cancelled = marketplace::search_with_policy_while("moon", &FixturePolicy, || {
+        asked += 1;
+        asked <= 2
+    });
+    assert_eq!((cancelled, requests(&log) - before), (Err("Search cancelled.".to_string()), 2));
     MODE.store(0, Ordering::Relaxed);
     marketplace::clear_cache();
 

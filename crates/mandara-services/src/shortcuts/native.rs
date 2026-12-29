@@ -84,7 +84,7 @@ impl<'a> Native<'a> {
             // Both compositors watch their own settings; their drivers need no
             // restart or second write to apply a changed native setting.
             Target::Aqueous | Target::Cosmic => Ok(()),
-            _ => self.driver.reload_config(),
+            _ => self.driver.reload_config_only(),
         }
     }
 }
