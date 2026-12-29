@@ -6,7 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Screenshots, the color picker and recordings follow a rotated monitor.
+Put the pointer in a screenshot with one click, and capture rotated monitors the
+right way up.
+
+### New
+
+- **The pointer in your screenshots, or not.** The snipping toolbar has a button
+  for it (or press P): the picture changes right away, so you can decide after
+  the screen is frozen. Your choice stays for the next one. Thanks to
+  @pirate-boop.
 
 ### Fixed
 
