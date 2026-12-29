@@ -1039,7 +1039,7 @@ impl LookDef {
     ) -> ShellConfig {
         let mut c = cfg.clone();
         // Your items, before anything moves.
-        let (mine, shown_before) = (bar_items::yours(&c), bar_items::showing(&c));
+        let (mine, shown_before, hidden) = (bar_items::yours(&c), bar_items::showing(&c), bar_items::hidden(&c));
         // A bar style preset gives way to the look's own bar.
         crate::bar_styles::clear(&mut c);
         let prev = std::mem::take(&mut c.looks);
@@ -1117,6 +1117,7 @@ impl LookDef {
             rail,
         };
         let placed = bar_items::lay_out(&mut c, &layout, shown_before, &mine);
+        hidden.keep(&mut c);
         if let Some(style) = c.bar().style {
             style.switch_on_signature(&mut c, &placed);
         }
@@ -1565,6 +1566,7 @@ pub fn restore(
             .any(|zone| zone.get(&c).contains(&item.id))
     });
     bar_items::bring_back(&mut c, &mine, shown_before);
+    bar_items::hidden(cfg).keep(&mut c);
     // Which sliders are visualizers, and keeping your component designs,
     // are your choices, not the look's.
     c.style.keep_slider_visualizers(&cfg.style);

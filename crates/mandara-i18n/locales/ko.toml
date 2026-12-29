@@ -12520,3 +12520,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri에서 창과 위젯이 움직이는 동안에도 배경화면 하나가 작업 공간 뒤에 그대로 있습니다. 개요에서도 마찬가지입니다. 그동안 깊이 효과는 쉽니다."
 "Niri only" = "Niri 전용"
 "Turn off Keep the wallpaper still first" = "먼저 ‘배경화면 고정’을 끄세요"
+"The bar chip is hidden" = "바 항목이 숨겨져 있습니다"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "다시 표시하려면 Studio → 바 → 바에서 “{name}”의 눈 아이콘을 누르세요. 화면 표시(OSD)는 어느 쪽이든 동작합니다."

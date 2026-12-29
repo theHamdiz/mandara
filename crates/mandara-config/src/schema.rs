@@ -242,13 +242,14 @@ impl ShellConfig {
             .then(|| self.bar().side_gap.max(0.0).round() as u32)
     }
 
-    /// Whether the weather is shown somewhere (the weather plugin in a bar
-    /// or the sidebar, the depth clock's date line with weather, or a
+    /// Whether the weather is shown somewhere (the weather plugin in a bar,
+    /// a side bar or the sidebar, the depth clock's date line with weather, or a
     /// desktop widget that shows it): with weather on, that starts the
     /// forecast requests for your location.
     pub fn shows_weather(&self) -> bool {
         let placed = |list: &[String]| list.iter().any(|p| p == WEATHER_PLUGIN);
         self.bars.in_order().any(|(_, bar)| bar.shows_item(WEATHER_PLUGIN))
+            || (self.side_bars.enabled && [&self.side_bars.left, &self.side_bars.right].into_iter().any(|side| side.enabled && side.shows_item(WEATHER_PLUGIN)))
             || self.sidebar.tabs.iter().any(|tab| placed(&tab.cards))
             || (self.wallpaper.desktop_clock && self.wallpaper.show_date && self.wallpaper.show_weather)
             || self.desktop.widgets.painted().any(|w| w.kind.uses_weather())
@@ -374,6 +375,9 @@ impl ShellConfig {
             bar.center.retain(|p| p != id);
             bar.right.retain(|p| p != id);
             bar.hidden_items.retain(|p| p != id);
+        }
+        for right in [false, true] {
+            self.side_bars.side_mut(right).hidden_items.retain(|p| p != id);
         }
         for tab in &mut self.sidebar.tabs {
             tab.cards.retain(|p| p != id);

@@ -12756,3 +12756,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "在 Niri 上，窗口和小组件移动时，同一张壁纸始终停留在工作区后面，概览中也是如此。期间景深效果会暂停。"
 "Niri only" = "仅限 Niri"
 "Turn off Keep the wallpaper still first" = "请先关闭“保持壁纸不动”"
+"The bar chip is hidden" = "状态栏项目已隐藏"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "在 Studio → 栏 → 状态栏中点按“{name}”的眼睛图标即可重新显示；屏幕提示在两种情况下都可使用。"

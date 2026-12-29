@@ -2688,14 +2688,7 @@ impl StudioView {
             Ok(()) => {
                 update_config(cx, |c| {
                     c.plugins.enabled.retain(|x| x != &id);
-                    let bar = c.bar_mut();
-                    for lane in [&mut bar.left, &mut bar.center, &mut bar.right] {
-                        lane.retain(|x| x != &id);
-                    }
-                    bar.hidden_items.retain(|x| x != &id);
-                    for tab in &mut c.sidebar.tabs {
-                        tab.cards.retain(|x| x != &id);
-                    }
+                    c.take_plugin_places(&id);
                 });
                 reload_plugins(cx);
                 self.close_plugin(cx);

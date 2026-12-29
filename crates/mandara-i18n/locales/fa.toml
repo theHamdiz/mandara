@@ -12521,3 +12521,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "در Niri یک کاغذدیواری پشت فضاهای کاری ثابت می‌ماند، در نمای کلی هم، در حالی که پنجره‌ها و ابزارک‌ها جابه‌جا می‌شوند. جلوهٔ عمق در این مدت غیرفعال است."
 "Niri only" = "فقط برای Niri"
 "Turn off Keep the wallpaper still first" = "ابتدا «ثابت نگه داشتن کاغذدیواری» را خاموش کنید"
+"The bar chip is hidden" = "آیتم نوار پنهان است"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "برای نمایش دوباره، چشم کنار «{name}» را در استودیو ← نوارها ← نوار بزنید؛ نمایش‌های روی صفحه در هر حال کار می‌کنند."
