@@ -198,12 +198,21 @@ struct FrameState {
     /// The first shm format offered that captures can't read, for the error.
     rejected: Option<WEnum<wl_shm::Format>>,
     buffer_done: bool,
-    ready: bool,
+    /// How the finished frame lies (`None` until it is ready).
+    finished: Option<Orientation>,
     failed: bool,
     y_invert: bool,
+    /// The output it shows, by index in [`State::outputs`].
+    output: usize,
 }
 
 impl FrameState {
+    /// The frame's pixels are complete. They keep the way their output lies
+    /// now: it can turn before they are read.
+    fn finish(&mut self, output: Orientation) {
+        self.finished = Some(self.orientation(output));
+    }
+
     /// How this frame lies: its output's way, with the buffer's rows
     /// upside down on top where the compositor says so.
     fn orientation(&self, output: Orientation) -> Orientation {
@@ -318,7 +327,10 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for State {
             Event::Buffer { format, width, height, stride } => state.frame.offer(format, width, height, stride),
             Event::BufferDone => state.frame.buffer_done = true,
             Event::Flags { flags: WEnum::Value(f) } => state.frame.y_invert = f.contains(zwlr_screencopy_frame_v1::Flags::YInvert),
-            Event::Ready { .. } => state.frame.ready = true,
+            Event::Ready { .. } => {
+                let output = state.outputs.get(state.frame.output).map(|(_, info)| info.orientation).unwrap_or_default();
+                state.frame.finish(output);
+            }
             Event::Failed => state.frame.failed = true,
             _ => {}
         }
@@ -432,7 +444,7 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
     for i in 0..state.outputs.len() {
         if target.is_some_and(|(name, _)| state.outputs[i].1.name != name) { continue; }
         if powered_off[i] { continue; }
-        state.frame = FrameState::default();
+        state.frame = FrameState { output: i, ..FrameState::default() };
         let output = state.outputs[i].0.clone();
         let frame = match target {
             Some((_, (x, y, w, h))) => manager.capture_output_region(0, &output, x, y, w, h, &qh, ()),
@@ -453,14 +465,14 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
         let pool = shm.create_pool(fd.as_fd(), size as i32, &qh, ());
         let buffer = pool.create_buffer(0, offer.width as i32, offer.height as i32, offer.stride as i32, offer.format, &qh, ());
         frame.copy(&buffer);
-        while !state.frame.ready {
+        let orientation = loop {
+            if let Some(orientation) = state.frame.finished { break orientation; }
             if state.frame.failed {
                 bail!("screencopy copy failed");
             }
             queue.blocking_dispatch(&mut state)?;
-        }
+        };
         let info = &state.outputs[i].1;
-        let orientation = state.frame.orientation(info.orientation);
         let rgba = read_upright(&std::fs::File::from(fd), offer, orientation, FRAME_PART)?;
         let (width, height) = orientation.size(offer.width, offer.height);
         let logical = match target {
@@ -697,7 +709,7 @@ impl FrameSource {
 
     /// Captures the next frame (blocking until the compositor delivers it).
     pub fn next_frame(&mut self) -> Result<RawFrame<'_>> {
-        self.state.frame = FrameState::default();
+        self.state.frame = FrameState { output: self.output, ..FrameState::default() };
         let output = &self.state.outputs[self.output].0;
         let frame = match self.region {
             Some((x, y, w, h)) => self.manager.capture_output_region(self.cursor as i32, output, x, y, w.max(1), h.max(1), &self.qh, ()),
@@ -733,16 +745,16 @@ impl FrameSource {
         }
         let Some((_, buffer, file, ShmOffer { layout, width, height, stride, .. })) = self.buffer.as_ref() else { bail!("no buffer") };
         frame.copy(buffer);
-        while !self.state.frame.ready {
+        let orientation = loop {
+            if let Some(orientation) = self.state.frame.finished { break orientation; }
             if self.state.frame.failed {
                 frame.destroy();
                 bail!("screencopy copy failed");
             }
             self.queue.blocking_dispatch(&mut self.state)?;
-        }
+        };
         frame.destroy();
         std::os::unix::fs::FileExt::read_exact_at(file, &mut self.data, 0)?;
-        let orientation = self.state.frame.orientation(self.state.outputs[self.output].1.orientation);
         Ok(RawFrame { data: &self.data, width: *width, height: *height, stride: *stride, layout: *layout, orientation })
     }
 }
@@ -758,6 +770,23 @@ mod tests {
         assert!(output_is_off(Some(false)));
         assert!(!output_is_off(Some(true)));
         assert!(!output_is_off(None), "an output that hasn't reported its power mode is captured");
+    }
+
+    /// A frame keeps the way it was drawn when its output turns before the
+    /// pixels are read, and one that isn't ready has none.
+    #[test]
+    fn a_finished_frame_keeps_its_orientation() {
+        use wl_output::Transform;
+        for y_invert in [false, true] {
+            let mut output = orientation_of(Transform::Normal);
+            let mut frame = FrameState { y_invert, ..FrameState::default() };
+            assert!(frame.finished.is_none());
+            frame.finish(output);
+            output = orientation_of(Transform::_180);
+            let drawn = Orientation { flip_y: y_invert, ..orientation_of(Transform::Normal) };
+            assert_eq!(frame.finished, Some(drawn));
+            assert_ne!(frame.finished, Some(frame.orientation(output)));
+        }
     }
 
     #[test]
