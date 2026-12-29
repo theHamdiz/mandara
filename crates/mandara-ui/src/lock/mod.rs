@@ -83,7 +83,7 @@ use xkbcommon_keysyms as keys;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use self::paint::{Font, TextPainter};
-use self::pam::{AuthPoll, AuthResult, AuthWorker, Authenticator, DemoAuthenticator, PamAuthenticator};
+use self::pam::{AuthEvent, AuthPoll, AuthResult, AuthWorker, Authenticator, DemoAuthenticator, PamAuthenticator, PamPrompt};
 
 /// Fake PAM round-trip of the lock-screen preview.
 const DEMO_AUTH_DELAY: Duration = Duration::from_millis(450);
@@ -125,6 +125,8 @@ mod xkbcommon_keysyms {
     pub const RETURN: u32 = 0xff0d;
     pub const KP_ENTER: u32 = 0xff8d;
     pub const ESCAPE: u32 = 0xff1b;
+    #[cfg(test)]
+    pub const SHIFT_L: u32 = 0xffe1;
 }
 
 /// Options for `mandara lock`.
@@ -502,6 +504,12 @@ enum Phase {
     Unlocking,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum AttemptKind {
+    Password,
+    Passwordless,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Note {
     Error(String),
@@ -544,10 +552,10 @@ pub struct LockScreen {
     fades: Fades,
     /// Right-to-left language: symbols start at the field's right.
     rtl: bool,
-    /// Dots shown while checking (the password itself is gone already).
     checking_len: usize,
-    /// When the running password check started (while `phase` is `Checking`).
     checking_since: Option<Instant>,
+    attempt_kind: Option<AttemptKind>,
+    active_prompt: Option<PamPrompt>,
     phase: Phase,
     note: Option<Note>,
     keyboard: KeyboardState,
@@ -647,6 +655,8 @@ impl LockScreen {
             rtl: mandara_i18n::language().is_rtl(),
             checking_len: 0,
             checking_since: None,
+            attempt_kind: None,
+            active_prompt: None,
             phase: Phase::Idle,
             note: None,
             keyboard: KeyboardState::default(),
@@ -722,19 +732,42 @@ impl LockScreen {
     }
 
     fn submit(&mut self) {
+        if let Some(prompt) = self.active_prompt.clone() {
+            if prompt.secret && self.password.is_empty() {
+                self.reject(Note::Info(t("Type your password").into()));
+                return;
+            }
+            let shown = self.typed.len();
+            let answer = std::mem::take(&mut self.password);
+            self.password.reserve(MAX_PASSWORD);
+            self.clear_password();
+            match self.auth.respond(answer) {
+                Ok(()) => {
+                    self.attempt_kind = Some(AttemptKind::Password);
+                    self.checking_len = shown;
+                    self.checking_since = Some(Instant::now());
+                    self.phase = Phase::Checking;
+                    self.note = None;
+                    self.dirty = true;
+                }
+                Err(err) => {
+                    tracing::error!("lock screen: sending the authentication response failed: {err}");
+                    self.abandon_attempt(Some(Note::Error(t("The password check failed — try again").into())));
+                }
+            }
+            return;
+        }
         if self.password.is_empty() {
             self.reject(Note::Info(t("Type your password").into()));
             return;
         }
         let shown = self.typed.len();
-        // The typed buffer itself goes to the worker (wiped there), without
-        // a copy; a fresh one with room takes its place, so typing never
-        // reallocates (and strands) secret bytes.
         let password = std::mem::take(&mut self.password);
         self.password.reserve(MAX_PASSWORD);
         self.clear_password();
         match self.auth.submit(&self.user.name, password) {
             Ok(()) => {
+                self.attempt_kind = Some(AttemptKind::Password);
                 self.checking_len = shown;
                 self.checking_since = Some(Instant::now());
                 self.phase = Phase::Checking;
@@ -748,12 +781,35 @@ impl LockScreen {
         }
     }
 
-    /// Gives up on the running password check (cancelled, timed out or its
-    /// worker died) and returns to the password field. The next attempt
-    /// gets a fresh worker; `note` says why, if the user should be told.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn start_passwordless(&mut self) {
+        if self.phase != Phase::Idle || self.active_prompt.is_some() {
+            return;
+        }
+        self.clear_password();
+        match self.auth.start_passwordless(&self.user.name) {
+            Ok(()) => {
+                self.attempt_kind = Some(AttemptKind::Passwordless);
+                self.checking_len = 0;
+                self.checking_since = Some(Instant::now());
+                self.phase = Phase::Checking;
+                self.note = None;
+                self.attempts += 1;
+                self.dirty = true;
+            }
+            Err(err) => {
+                tracing::error!("lock screen: starting passwordless authentication failed: {err}");
+                self.reject(Note::Error(t("The password check failed — try again").into()));
+            }
+        }
+    }
+
     fn abandon_attempt(&mut self, note: Option<Note>) {
         self.auth.abandon();
+        self.clear_password();
         self.phase = Phase::Idle;
+        self.attempt_kind = None;
+        self.active_prompt = None;
         self.checking_since = None;
         self.checking_len = 0;
         match note {
@@ -765,28 +821,48 @@ impl LockScreen {
         }
     }
 
-    /// Where the password check stands at `now`: takes its answer, or gives
-    /// up on it when its worker ended or it has run past [`AUTH_TIMEOUT`].
     fn poll_attempt(&mut self, now: Instant) {
-        match self.auth.poll() {
-            AuthPoll::Done(result) => {
-                self.checking_since = None;
-                self.finish_attempt(result);
-                self.dirty = true;
+        loop {
+            match self.auth.poll() {
+                AuthPoll::Event(AuthEvent::Message { text, is_error }) => {
+                    self.note = Some(if is_error { Note::Error(text) } else { Note::Info(text) });
+                    self.dirty = true;
+                }
+                AuthPoll::Event(AuthEvent::Prompt(prompt)) => {
+                    self.phase = Phase::Idle;
+                    self.checking_since = None;
+                    self.checking_len = 0;
+                    self.clear_password();
+                    self.active_prompt = Some(prompt);
+                    self.dirty = true;
+                    break;
+                }
+                AuthPoll::Event(AuthEvent::Done(result)) => {
+                    self.checking_since = None;
+                    self.finish_attempt(result);
+                    self.dirty = true;
+                    break;
+                }
+                AuthPoll::Lost => {
+                    tracing::error!("lock screen: the password check worker ended without an answer");
+                    self.abandon_attempt(Some(Note::Error(t("The password check failed — try again").into())));
+                    break;
+                }
+                AuthPoll::Pending => {
+                    if self.phase == Phase::Checking && self.checking_since.is_some_and(|since| now.saturating_duration_since(since) >= AUTH_TIMEOUT) {
+                        tracing::warn!("lock screen: the password check took longer than {AUTH_TIMEOUT:?}; giving up on it");
+                        self.abandon_attempt(Some(Note::Error(t("The password check took too long — try again").into())));
+                    }
+                    break;
+                }
             }
-            AuthPoll::Lost => {
-                tracing::error!("lock screen: the password check worker ended without an answer");
-                self.abandon_attempt(Some(Note::Error(t("The password check failed — try again").into())));
-            }
-            AuthPoll::Pending if self.checking_since.is_some_and(|since| now.saturating_duration_since(since) >= AUTH_TIMEOUT) => {
-                tracing::warn!("lock screen: the password check took longer than {AUTH_TIMEOUT:?}; giving up on it");
-                self.abandon_attempt(Some(Note::Error(t("The password check took too long — try again").into())));
-            }
-            AuthPoll::Pending => {}
         }
     }
 
     fn finish_attempt(&mut self, result: AuthResult) {
+        self.attempt_kind = None;
+        self.active_prompt = None;
+        self.clear_password();
         if result.ok {
             self.phase = Phase::Unlocking;
             self.exit.set_target(1.0);
@@ -795,8 +871,6 @@ impl LockScreen {
         }
         self.phase = Phase::Idle;
         self.checking_len = 0;
-        // A module's own message (e.g. pam_faillock's lockout notice) says
-        // more than the generic reason.
         let text = result
             .messages
             .iter()
@@ -806,6 +880,23 @@ impl LockScreen {
             .or(result.error)
             .unwrap_or_else(|| t("Wrong password").into());
         self.reject(Note::Error(text));
+    }
+
+    pub(super) fn field_prompt(&self) -> String {
+        if let Some(prompt) = &self.active_prompt {
+            let asked = prompt.message.trim_end_matches(':').trim();
+            if !asked.is_empty() {
+                return asked.to_string();
+            }
+            if !prompt.secret {
+                return t("Enter response").to_string();
+            }
+        }
+        self.look.custom_prompt().unwrap_or_else(|| t("Enter password")).to_string()
+    }
+
+    pub(super) fn is_secret_input(&self) -> bool {
+        self.active_prompt.as_ref().is_none_or(|prompt| prompt.secret)
     }
 
     /// The pattern the clock is drawn with (the fallback when the
@@ -903,10 +994,8 @@ impl LockScreen {
         })
     }
 
-    /// Inside the grace window: any input unlocks (no password). Returns
-    /// whether it did.
     fn in_grace(&mut self) -> bool {
-        let inside = self.phase == Phase::Idle && self.grace.as_ref().is_some_and(grace::Grace::holds);
+        let inside = self.phase == Phase::Idle && self.active_prompt.is_none() && self.grace.as_ref().is_some_and(grace::Grace::holds);
         if inside {
             self.unlocking_with = self.grace.take();
             self.finish_attempt(AuthResult { ok: true, error: None, messages: Vec::new() });
@@ -922,15 +1011,25 @@ impl LockScreen {
 
 impl LockApp for LockScreen {
     fn key(&mut self, key: KeyInput) {
-        // Esc leaves a password check that will not finish; every other key
-        // waits for its answer.
-        if self.phase == Phase::Checking && key.keysym == keys::ESCAPE {
-            if self.demo {
-                self.deadline = Some(Instant::now());
-            } else {
-                self.abandon_attempt(None);
+        if self.phase == Phase::Checking {
+            if key.keysym == keys::ESCAPE {
+                if self.demo {
+                    self.deadline = Some(Instant::now());
+                } else {
+                    self.abandon_attempt(None);
+                }
+                return;
             }
-            return;
+            let printable_interrupt = self.attempt_kind == Some(AttemptKind::Passwordless)
+                && !key.ctrl
+                && !key.alt
+                && !matches!(key.keysym, keys::RETURN | keys::KP_ENTER | keys::BACKSPACE)
+                && key.utf8.chars().any(|c| !c.is_control());
+            if printable_interrupt {
+                self.abandon_attempt(None);
+            } else {
+                return;
+            }
         }
         if self.phase != Phase::Idle {
             return;
@@ -943,6 +1042,8 @@ impl LockApp for LockScreen {
             keys::ESCAPE => {
                 if self.demo {
                     self.deadline = Some(Instant::now());
+                } else if self.active_prompt.is_some() {
+                    self.abandon_attempt(None);
                 } else {
                     self.clear_password();
                     self.note = None;
@@ -1015,7 +1116,7 @@ impl LockApp for LockScreen {
             self.backgrounds.clear();
             self.dirty = true;
         }
-        if self.phase == Phase::Checking {
+        if self.phase == Phase::Checking || self.active_prompt.is_some() {
             self.poll_attempt(now);
         }
         let stamp = crate::widgets::clock::local_stamp(&chrono::Local::now(), self.ticks_seconds());
@@ -1042,7 +1143,7 @@ impl LockApp for LockScreen {
             mandara_config::desktop::PasswordSymbols::ShapesToDots => symbols::morph_window(self.look.password_shape_hold()),
             _ => symbols::POP,
         };
-        let popping = animate && (self.typed.last().is_some_and(|t| now.duration_since(*t) < symbol_window) || self.fades.active(now, animate));
+        let popping = animate && self.is_secret_input() && (self.typed.last().is_some_and(|t| now.duration_since(*t) < symbol_window) || self.fades.active(now, animate));
         self.animating = moving || popping || self.phase == Phase::Checking;
         if !self.animating {
             self.clock.idle();
@@ -1220,6 +1321,33 @@ impl LockScreen {
                 self.text.measure(text, font)
             }
         }
+    }
+
+    pub(super) fn draw_field_input(&mut self, pm: &mut PixmapMut<'_>, (left, right, cy): (f32, f32, f32), text_px: f32, p: &MandaraPalette, alpha: f32, now: Instant) {
+        if self.is_secret_input() || self.phase != Phase::Idle {
+            self.draw_password_symbols(pm, (left, right, cy), text_px, p, alpha, now);
+            return;
+        }
+        if self.password.is_empty() {
+            return;
+        }
+        let ui = self.fonts.ui.clone();
+        let font = Font { family: &ui, size: text_px, weight: 400, tabular: false, tracking: 0.0 };
+        let room = (right - left).max(0.0);
+        let text = self.password.as_str();
+        let shown = if self.text.measure(text, &font).0 <= room {
+            text
+        } else {
+            let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+            let pos = starts.partition_point(|&idx| self.text.measure(&text[idx..], &font).0 > room);
+            starts.get(pos).map_or("", |&idx| &text[idx..])
+        };
+        if shown.is_empty() {
+            return;
+        }
+        let (tw, th) = self.text.measure(shown, &font);
+        let x = if self.rtl { right - tw } else { left };
+        self.text.draw(pm, shown, &font, x, cy - th / 2.0, p.on_surface, alpha);
     }
 
     /// Renders masked password characters in the field, shared across all
@@ -1488,21 +1616,31 @@ impl LockScreen {
         let field_c = (field_l + field_r) / 2.0;
         let text_px = PASSWORD_TEXT_PX * s;
         if n == 0 && self.phase == Phase::Idle {
-            let ph_font = Font { family: &self.fonts.ui, size: text_px, weight: 400, tabular: false, tracking: 0.0 };
-            let label = self.look.custom_prompt().unwrap_or_else(|| t("Enter password")).to_string();
+            let ui = self.fonts.ui.clone();
+            let ph_font = Font { family: &ui, size: text_px, weight: 400, tabular: false, tracking: 0.0 };
+            let label = self.text.shortened(self.field_prompt(), &ph_font, (field_r - field_l).max(0.0));
             let (_, lh) = self.text.measure(&label, &ph_font);
             self.text.draw_centered(pm, &label, &ph_font, field_c, by - lh / 2.0, p.on_surface_variant, HINT_ALPHA * alpha);
         }
-        // Laid out in device pixels from a fixed start edge (the right in
-        // right-to-left languages), so typing never moves earlier symbols.
-        self.draw_password_symbols(pm, (field_l, field_r, by), text_px, &p, alpha, now);
+        self.draw_field_input(pm, (field_l, field_r, by), text_px, &p, alpha, now);
 
-        // Status line + Caps Lock.
         let mut y = py + ph + 14.0 * s;
-        let note_font = Font { family: &self.fonts.ui, size: 14.0 * s, weight: 500, tabular: false, tracking: 0.0 };
+        let ui = self.fonts.ui.clone();
+        let note_font = Font { family: &ui, size: 14.0 * s, weight: 500, tabular: false, tracking: 0.0 };
+        let edge_room = (2.0 * (cx.min(fw - cx) - 24.0 * s)).max(0.0);
+        let note_room = match custom {
+            Some(layout) if self.look.cfg.design != mandara_config::desktop::LockDesign::Meridian => (layout.card_width - 24.0 * unit).max(pw).min(edge_room),
+            _ => edge_room,
+        };
         match &self.note {
-            Some(Note::Error(m)) => y += self.text.draw_centered(pm, m, &note_font, cx, y, p.urgent_coral, alpha).1 + 6.0 * s,
-            Some(Note::Info(m)) => y += self.text.draw_centered(pm, m, &note_font, cx, y, p.on_surface_variant, alpha).1 + 6.0 * s,
+            Some(Note::Error(m)) => {
+                let text = self.text.shortened(m.clone(), &note_font, note_room);
+                y += self.text.draw_centered(pm, &text, &note_font, cx, y, p.urgent_coral, alpha).1 + 6.0 * s;
+            }
+            Some(Note::Info(m)) => {
+                let text = self.text.shortened(m.clone(), &note_font, note_room);
+                y += self.text.draw_centered(pm, &text, &note_font, cx, y, p.on_surface_variant, alpha).1 + 6.0 * s;
+            }
             None if self.phase == Phase::Checking => {
                 y += self.text.draw_centered(pm, t("Checking…"), &note_font, cx, y, p.on_surface_variant, alpha * 0.8).1 + 6.0 * s;
             }
@@ -2087,20 +2225,24 @@ pub fn register(r: &mut PluginRegistry) {
 
 #[cfg(test)]
 mod tests {
+    use super::pam::{Conversation, Prompt};
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
     struct Accept;
     impl Authenticator for Accept {
-        fn authenticate(&mut self, _: &str, password: &str) -> AuthResult {
-            AuthResult { ok: password == "open sesame", error: Some("nope".into()), messages: vec![("Account locked for 10 minutes".into(), true)] }
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            let password = match conv.answer(Prompt::Secret("Password: ")) {
+                Ok(Some(pw)) => pw,
+                _ => return AuthResult { ok: false, error: Some("cancelled".into()), messages: Vec::new() },
+            };
+            AuthResult { ok: password.as_str() == "open sesame", error: Some("nope".into()), messages: vec![("Account locked for 10 minutes".into(), true)] }
         }
     }
 
-    /// A PAM module that never answers, until `release` is set.
     struct Hang(Arc<AtomicBool>);
     impl Authenticator for Hang {
-        fn authenticate(&mut self, _: &str, _: &str) -> AuthResult {
+        fn authenticate(&mut self, _: &str, _conv: &mut dyn Conversation) -> AuthResult {
             while !self.0.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(1));
             }
@@ -2108,10 +2250,9 @@ mod tests {
         }
     }
 
-    /// A PAM module that takes its worker thread down.
     struct Crash;
     impl Authenticator for Crash {
-        fn authenticate(&mut self, _: &str, _: &str) -> AuthResult {
+        fn authenticate(&mut self, _: &str, _conv: &mut dyn Conversation) -> AuthResult {
             panic!("the PAM module crashed (expected by the test)");
         }
     }
@@ -2388,6 +2529,333 @@ mod tests {
         let mut s = screen(true);
         press(&mut s, keys::ESCAPE);
         assert_eq!(s.update(Instant::now() + Duration::from_millis(1)), AppControl::Exit);
+    }
+
+    fn pump_until(s: &mut LockScreen, mut cond: impl FnMut(&LockScreen) -> bool) {
+        let mut now = Instant::now();
+        for _ in 0..2000 {
+            now += Duration::from_millis(8);
+            let _ = s.update(now);
+            if cond(s) {
+                return;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        panic!("condition did not become true within timeout (phase={:?}, note={:?}, prompt={:?})", s.phase, s.note, s.active_prompt);
+    }
+
+    struct BiometricThenPassword {
+        release_scan: Arc<AtomicBool>,
+        scan_succeeds: bool,
+        password_attempts: Arc<AtomicUsize>,
+    }
+
+    impl Authenticator for BiometricThenPassword {
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            if conv.answer(Prompt::Info("Look at the camera")).is_err() {
+                return AuthResult { ok: false, error: None, messages: Vec::new() };
+            }
+            while !self.release_scan.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if self.scan_succeeds {
+                return AuthResult { ok: true, error: None, messages: Vec::new() };
+            }
+            if conv.answer(Prompt::Error("Face not recognized")).is_err() {
+                return AuthResult { ok: false, error: None, messages: Vec::new() };
+            }
+            self.password_attempts.fetch_add(1, Ordering::AcqRel);
+            match conv.answer(Prompt::Secret("Password: ")) {
+                Ok(Some(pw)) if pw.as_str() == "open sesame" => AuthResult { ok: true, error: None, messages: Vec::new() },
+                Ok(_) => AuthResult { ok: false, error: Some(t("Wrong password").into()), messages: Vec::new() },
+                Err(()) => AuthResult { ok: false, error: None, messages: Vec::new() },
+            }
+        }
+    }
+
+    #[test]
+    fn live_pam_messages_update_the_lock_screen_while_checking() {
+        let release = Arc::new(AtomicBool::new(false));
+        let r = Arc::clone(&release);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let a = Arc::clone(&attempts);
+        let mut s = screen_with(false, move || {
+            Box::new(BiometricThenPassword { release_scan: Arc::clone(&r), scan_succeeds: true, password_attempts: Arc::clone(&a) })
+        });
+        s.start_passwordless();
+        assert_eq!(s.phase, Phase::Checking);
+        pump_until(&mut s, |s| s.note == Some(Note::Info("Look at the camera".into())));
+        assert_eq!(s.phase, Phase::Checking);
+        release.store(true, Ordering::Release);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+        assert_eq!(attempts.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn biometric_miss_hands_over_to_password_field_without_burning_dummy_attempt() {
+        let release = Arc::new(AtomicBool::new(true));
+        let r = Arc::clone(&release);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let a = Arc::clone(&attempts);
+        let mut s = screen_with(false, move || {
+            Box::new(BiometricThenPassword { release_scan: Arc::clone(&r), scan_succeeds: false, password_attempts: Arc::clone(&a) })
+        });
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.field_prompt(), "Password");
+        assert!(s.is_secret_input());
+        assert_eq!(s.note, Some(Note::Error("Face not recognized".into())));
+        assert_eq!(attempts.load(Ordering::Acquire), 1);
+
+        press(&mut s, keys::RETURN);
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.active_prompt.is_some());
+        assert_eq!(s.note, Some(Note::Info(t("Type your password").into())));
+
+        type_text(&mut s, "open sesame");
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+        assert_eq!(attempts.load(Ordering::Acquire), 1);
+    }
+
+    #[test]
+    fn biometric_miss_then_wrong_password_reports_wrong_password() {
+        let release = Arc::new(AtomicBool::new(true));
+        let r = Arc::clone(&release);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let a = Arc::clone(&attempts);
+        let mut s = screen_with(false, move || {
+            Box::new(BiometricThenPassword { release_scan: Arc::clone(&r), scan_succeeds: false, password_attempts: Arc::clone(&a) })
+        });
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        assert_eq!(s.note, Some(Note::Error("Face not recognized".into())));
+
+        type_text(&mut s, "wrong");
+        press(&mut s, keys::RETURN);
+        pump_until(&mut s, |s| s.phase == Phase::Idle);
+        assert_eq!(s.note, Some(Note::Error(t("Wrong password").into())));
+        assert!(s.active_prompt.is_none());
+    }
+
+    struct HungBiometricAcceptsLate {
+        release: Arc<AtomicBool>,
+        finished: Arc<AtomicBool>,
+    }
+
+    impl Authenticator for HungBiometricAcceptsLate {
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            let _ = conv.answer(Prompt::Info("Look at the camera"));
+            while !self.release.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.finished.store(true, Ordering::Release);
+            AuthResult { ok: true, error: None, messages: Vec::new() }
+        }
+    }
+
+    #[test]
+    fn typing_during_hung_passwordless_scan_cancels_and_keeps_every_keystroke() {
+        let release = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let r = Arc::clone(&release);
+        let f = Arc::clone(&finished);
+        let made = Arc::new(AtomicUsize::new(0));
+        let mut s = screen_with(false, move || -> Box<dyn Authenticator> {
+            if made.fetch_add(1, Ordering::AcqRel) == 0 {
+                Box::new(HungBiometricAcceptsLate { release: Arc::clone(&r), finished: Arc::clone(&f) })
+            } else {
+                Box::new(Accept)
+            }
+        });
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.note == Some(Note::Info("Look at the camera".into())));
+
+        s.key(KeyInput { keysym: keys::SHIFT_L, utf8: String::new(), ctrl: false, alt: false });
+        assert_eq!(s.phase, Phase::Checking);
+
+        type_text(&mut s, "o");
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.password.as_str(), "o");
+        assert!(s.note.is_none());
+
+        release.store(true, Ordering::Release);
+        let start = Instant::now();
+        while !finished.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(2), "abandoned biometric worker did not finish");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(s.update(Instant::now()), AppControl::Continue);
+        assert_eq!(s.phase, Phase::Idle);
+
+        type_text(&mut s, "pen sesame");
+        assert_eq!(s.password.as_str(), "open sesame");
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+    }
+
+    struct PasswordThenVisibleOtp;
+    impl Authenticator for PasswordThenVisibleOtp {
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            let Ok(Some(pw)) = conv.answer(Prompt::Secret("Password: ")) else {
+                return AuthResult { ok: false, error: None, messages: Vec::new() };
+            };
+            if pw.as_str() != "open sesame" {
+                return AuthResult { ok: false, error: Some(t("Wrong password").into()), messages: Vec::new() };
+            }
+            let _ = conv.answer(Prompt::Info("Enter your 6-digit code"));
+            let Ok(Some(otp)) = conv.answer(Prompt::Visible("Verification code: ")) else {
+                return AuthResult { ok: false, error: None, messages: Vec::new() };
+            };
+            AuthResult { ok: otp.as_str() == "654321", error: Some(t("Wrong password").into()), messages: Vec::new() }
+        }
+    }
+
+    #[test]
+    fn multi_step_password_then_visible_otp_renders_and_unlocks() {
+        let mut s = screen_with(false, || Box::new(PasswordThenVisibleOtp));
+        s.reveal.snap_to(1.0);
+        still_face(&mut s);
+        type_text(&mut s, "open sesame");
+        press(&mut s, keys::RETURN);
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(!s.is_secret_input());
+        assert_eq!(s.field_prompt(), "Verification code");
+        assert_eq!(s.note, Some(Note::Info("Enter your 6-digit code".into())));
+
+        type_text(&mut s, "654321");
+        s.morph.snap_to_target();
+        s.spin.snap_to_target();
+        let after_type = Instant::now();
+        s.update(after_type);
+        assert!(!s.animating, "typing into a visible prompt should not spin symbol animations");
+        assert!(s.next_wakeup(after_type) > ANIMATION_TICK);
+
+        let long_note = "Please check your authenticator device and enter the full verification code shown on screen before continuing";
+        s.note = Some(Note::Info(long_note.into()));
+        let long_visible: String = "0123456789".repeat(20);
+        s.password = Zeroizing::new(long_visible);
+        let designs = [
+            mandara_config::desktop::LockDesign::Mandara,
+            mandara_config::desktop::LockDesign::MaterialYou,
+            mandara_config::desktop::LockDesign::MidnightCard,
+            mandara_config::desktop::LockDesign::Ghostline,
+            mandara_config::desktop::LockDesign::ChromeHalo,
+            mandara_config::desktop::LockDesign::Meridian,
+        ];
+        for rtl in [false, true] {
+            s.rtl = rtl;
+            for design in designs {
+                let mut look = look::LockLook::default();
+                look.cfg.design = design;
+                s.set_look(look, None);
+                let rendered = frame(&mut s, 1.0, settled());
+                assert!(rendered.width() > 0);
+            }
+        }
+        s.rtl = false;
+        s.password = Zeroizing::new("654321".into());
+
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+    }
+
+    struct PromptCancelRecorder {
+        cancelled: Arc<AtomicBool>,
+    }
+
+    impl Authenticator for PromptCancelRecorder {
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            if conv.answer(Prompt::Secret("Verification code: ")).is_err() {
+                self.cancelled.store(true, Ordering::Release);
+            }
+            AuthResult { ok: false, error: None, messages: Vec::new() }
+        }
+    }
+
+    #[test]
+    fn escape_cancels_active_pam_prompt_and_wipes_typed_buffer() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancelled);
+        let mut s = screen_with(false, move || Box::new(PromptCancelRecorder { cancelled: Arc::clone(&flag) }));
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        type_text(&mut s, "123456");
+        press(&mut s, keys::ESCAPE);
+        assert_eq!(s.phase, Phase::Idle);
+        assert!(s.active_prompt.is_none());
+        assert!(s.password.is_empty());
+        let spare = unsafe { std::slice::from_raw_parts(s.password.as_ptr(), s.password.capacity()) };
+        assert!(spare.iter().all(|b| *b == 0), "cancelled prompt input survived in buffer");
+        let start = Instant::now();
+        while !cancelled.load(Ordering::Acquire) {
+            assert!(start.elapsed() < Duration::from_secs(2), "PAM prompt did not receive cancel");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    struct PromptThenHang {
+        release: Arc<AtomicBool>,
+    }
+
+    impl Authenticator for PromptThenHang {
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            let Ok(Some(_)) = conv.answer(Prompt::Secret("Password: ")) else {
+                return AuthResult { ok: false, error: None, messages: Vec::new() };
+            };
+            while !self.release.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            AuthResult { ok: false, error: None, messages: Vec::new() }
+        }
+    }
+
+    #[test]
+    fn waiting_at_pam_prompt_does_not_time_out_until_submitted() {
+        let release = Arc::new(AtomicBool::new(false));
+        let r = Arc::clone(&release);
+        let mut s = screen_with(false, move || Box::new(PromptThenHang { release: Arc::clone(&r) }));
+        s.reveal.snap_to(1.0);
+        still_face(&mut s);
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        assert_eq!(settle(&mut s), AppControl::Continue);
+        let later = Instant::now() + AUTH_TIMEOUT + AUTH_TIMEOUT;
+        assert_eq!(s.update(later), AppControl::Continue);
+        assert!(s.active_prompt.is_some(), "prompt must stay open while waiting on user");
+        assert!(!s.animating);
+        assert!(s.next_wakeup(later) > ANIMATION_TICK, "waiting at a PAM prompt must not spin at animation rate");
+
+        type_text(&mut s, "secret");
+        press(&mut s, keys::RETURN);
+        assert_eq!(s.phase, Phase::Checking);
+        let since = s.checking_since.expect("timeout clock starts on response submit");
+        assert_eq!(s.update(since + AUTH_TIMEOUT), AppControl::Continue);
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.note, Some(Note::Error(t("The password check took too long — try again").into())));
+        release.store(true, Ordering::Release);
+    }
+
+    struct CountingPam(Arc<AtomicUsize>);
+    impl Authenticator for CountingPam {
+        fn authenticate(&mut self, _: &str, _conv: &mut dyn Conversation) -> AuthResult {
+            self.0.fetch_add(1, Ordering::AcqRel);
+            AuthResult { ok: false, error: None, messages: Vec::new() }
+        }
+    }
+
+    #[test]
+    fn empty_enter_in_default_mode_never_calls_pam() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let mut s = screen_with(false, move || Box::new(CountingPam(Arc::clone(&c))));
+        press(&mut s, keys::RETURN);
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.note, Some(Note::Info(t("Type your password").into())));
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(calls.load(Ordering::Acquire), 0);
     }
 
     #[test]
