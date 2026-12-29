@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The sidebar opens on hover only where you want it, and captures follow a
-rotated monitor.
+The sidebar opens on hover only where you want it, captures follow a rotated
+monitor, and scrolling lists fade cleanly on see-through panels.
 
 ### Improved
 
@@ -31,6 +31,10 @@ rotated monitor.
   is running and its bar takes the new width and edge right away.
 - **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
   one row, it now takes two.
+- **No tinted bar at the edge of translucent lists.** Lists in panels, the
+  sidebar tab strip and Studio now fade out into the glass behind them instead
+  of painting a solid strip on top, and each edge fades only while there is
+  more to scroll. Thanks to @Nasrullaunais.
 
 ## 0.73.0 — 2026-12-29
 
