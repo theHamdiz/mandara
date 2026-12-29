@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The sidebar opens on hover only where you want it, captures follow a rotated
-monitor, and scrolling lists fade cleanly on see-through panels.
+The lock screen answers logins that ask more than one question, the sidebar
+opens on hover only where you want it, and captures follow a rotated monitor.
 
 ### Improved
 
@@ -15,6 +15,11 @@ monitor, and scrolling lists fade cleanly on see-through panels.
   Shell on each display has a row for it: leave out the laptop's own screen,
   for example, and its edge stays quiet. Your shortcut and the bar's button
   open the sidebar everywhere. Thanks to @522247020 for the idea.
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
 
 ### Fixed
 

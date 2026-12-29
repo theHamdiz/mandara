@@ -975,6 +975,7 @@ Audio streaming
 Audio visualizers on the desktop: bars, a mirrored strip, a wave or a ring, even behind the wallpaper's subject
 Aurora
 Authenticate
+Authentication could not continue
 Authentication dialogs
 Authentication failed (PAM error {code})
 Authentication is needed to preview Mandara's polkit dialog (nothing will run)
@@ -2731,6 +2732,7 @@ Enter one literal Lua value for this shortcut field.
 Enter one native value for this shortcut field.
 Enter one shortcut alternative without a line break or tab.
 Enter password
+Enter response
 Enter save
 Enter some text to translate
 Enter the PIN
@@ -9509,7 +9511,6 @@ This shortcut is locked by the compositor configuration.
 This shortcut uses an unsupported configuration escape.
 This shortcut value must be one word.
 This side bar is the rail of the {preset} preset. It changes with the preset.
-This sign-in method needs more than a password
 This site offers several feeds:
 This snapshot is active, protected or changed. Refresh before removing it.
 This station uses a format Mandara can't play
