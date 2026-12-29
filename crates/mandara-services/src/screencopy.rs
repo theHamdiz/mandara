@@ -20,8 +20,9 @@ mod kwin;
 mod composite;
 pub mod panel;
 pub use composite::composite;
+pub use mandara_av1::Orientation;
 
-/// One captured output.
+/// One captured output, upright as the person sees it.
 #[derive(Clone, Debug)]
 pub struct Capture {
     pub output: String,
@@ -170,6 +171,24 @@ impl Capture {
 struct OutputInfo {
     name: String,
     logical: (i32, i32, i32, i32),
+    /// How the output's own frames lie, for a rotated or mirrored monitor.
+    orientation: Orientation,
+}
+
+/// How a frame of an output with this transform lies in its buffer.
+fn orientation_of(transform: wl_output::Transform) -> Orientation {
+    use wl_output::Transform;
+    let (swap, flip_x, flip_y) = match transform {
+        Transform::_90 => (true, false, true),
+        Transform::_180 => (false, true, true),
+        Transform::_270 => (true, true, false),
+        Transform::Flipped => (false, true, false),
+        Transform::Flipped90 => (true, false, false),
+        Transform::Flipped180 => (false, false, true),
+        Transform::Flipped270 => (true, true, true),
+        _ => (false, false, false),
+    };
+    Orientation { swap, flip_x, flip_y }
 }
 
 #[derive(Default)]
@@ -185,6 +204,12 @@ struct FrameState {
 }
 
 impl FrameState {
+    /// How this frame lies: its output's way, with the buffer's rows
+    /// upside down on top where the compositor says so.
+    fn orientation(&self, output: Orientation) -> Orientation {
+        Orientation { flip_y: output.flip_y != self.y_invert, ..output }
+    }
+
     /// Keeps the best supported offer: a 32-bit format beats a 24-bit one
     /// whatever order they arrive in, the first of equal rank stays, and an
     /// unsupported format never replaces a supported one.
@@ -231,8 +256,14 @@ struct State {
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
 }
-impl Dispatch<wl_output::WlOutput, ()> for State {
-    fn event(_: &mut Self, _: &wl_output::WlOutput, _: wl_output::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+impl Dispatch<wl_output::WlOutput, usize> for State {
+    fn event(state: &mut Self, _: &wl_output::WlOutput, event: wl_output::Event, idx: &usize, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_output::Event::Geometry { transform: WEnum::Value(transform), .. } = event
+            && let Some((_, info)) = state.outputs.get_mut(*idx)
+        {
+            info.orientation = orientation_of(transform);
+        }
+    }
 }
 impl Dispatch<wl_shm::WlShm, ()> for State {
     fn event(_: &mut Self, _: &wl_shm::WlShm, _: wl_shm::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
@@ -356,8 +387,8 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
         .contents()
         .with_list(|list| list.iter().filter(|g| g.interface == wl_output::WlOutput::interface().name).cloned().collect());
     for g in output_globals {
-        let output: wl_output::WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, ());
         let idx = state.outputs.len();
+        let output: wl_output::WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, idx);
         if let Some(xdg) = &xdg {
             xdg.get_xdg_output(&output, &qh, idx);
         }
@@ -415,13 +446,12 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
             queue.blocking_dispatch(&mut state)?;
         }
         let offer = state.frame.chosen()?;
-        let ShmOffer { format, width, height, stride, .. } = offer;
         let size = offer.size()?;
         if target.is_some() { anyhow::ensure!(size.max(offer.rgba_len()) <= panel::MAX_RAW_BYTES, "panel image exceeds the capture limit"); }
         let fd = rustix::fs::memfd_create("mandara-screencopy", rustix::fs::MemfdFlags::CLOEXEC)?;
         rustix::fs::ftruncate(&fd, size as u64)?;
         let pool = shm.create_pool(fd.as_fd(), size as i32, &qh, ());
-        let buffer = pool.create_buffer(0, width as i32, height as i32, stride as i32, format, &qh, ());
+        let buffer = pool.create_buffer(0, offer.width as i32, offer.height as i32, offer.stride as i32, offer.format, &qh, ());
         frame.copy(&buffer);
         while !state.frame.ready {
             if state.frame.failed {
@@ -429,13 +459,10 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
             }
             queue.blocking_dispatch(&mut state)?;
         }
-        let file = std::fs::File::from(fd);
-        // Room for the RGBA result too, so a 24-bit frame grows in place
-        // (zeroed pages past the frame cost nothing until written).
-        let mut data = vec![0; size.max(offer.rgba_len())];
-        take_frame(&file, &mut data[..size])?;
-        let rgba = to_rgba_owned(format, width, height, stride, data, state.frame.y_invert)?;
         let info = &state.outputs[i].1;
+        let orientation = state.frame.orientation(info.orientation);
+        let rgba = read_upright(&std::fs::File::from(fd), offer, orientation, FRAME_PART)?;
+        let (width, height) = orientation.size(offer.width, offer.height);
         let logical = match target {
             Some((_, (x, y, w, h))) => (info.logical.0.checked_add(x).context("capture origin overflow")?, info.logical.1.checked_add(y).context("capture origin overflow")?, w, h),
             None => info.logical,
@@ -446,6 +473,56 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
         frame.destroy();
     }
     Ok(())
+}
+
+/// A finished frame as upright RGBA, read out of its shared buffer without
+/// ever keeping it twice. A frame that lies another way is turned `part`
+/// bytes at a time, straight into its place.
+fn read_upright(shared: &std::fs::File, offer: ShmOffer, orientation: Orientation, part: usize) -> Result<Vec<u8>> {
+    let ShmOffer { format, layout, width, height, stride } = offer;
+    let size = offer.size()?;
+    if !orientation.swap && !orientation.flip_x {
+        // Room for the RGBA result too, so a 24-bit frame grows in place
+        // (zeroed pages past the frame cost nothing until written).
+        let mut data = vec![0; size.max(offer.rgba_len())];
+        take_frame(shared, &mut data[..size])?;
+        return to_rgba_owned(format, width, height, stride, data, orientation.flip_y);
+    }
+    let (w, h, stride) = (width as usize, height as usize, stride as usize);
+    let (src_row, row) = (w * usize::from(layout.bytes), w * RGBA_BYTES);
+    let upright_w = orientation.size(width, height).0 as usize;
+    let rows = (part / stride).clamp(1, h);
+    let (mut raw, mut strip) = (vec![0; rows * stride], vec![0; rows * row]);
+    let mut out = vec![0; offer.rgba_len()];
+    for top in (0..h).step_by(rows) {
+        let count = rows.min(h - top);
+        let raw = &mut raw[..count * stride];
+        std::os::unix::fs::FileExt::read_exact_at(shared, raw, (top * stride) as u64)?;
+        give_back(shared, (top * stride) as u64, raw.len() as u64);
+        for (src, dst) in raw.chunks_exact(stride).zip(strip.chunks_exact_mut(row)) {
+            layout.expand_row(&src[..src_row], dst);
+        }
+        let strip = strip[..count * row].as_chunks::<RGBA_BYTES>().0;
+        let pixels = out.as_chunks_mut::<RGBA_BYTES>().0;
+        let flipped = |at: usize, len: usize, flip: bool| if flip { len - 1 - at } else { at };
+        if orientation.swap {
+            // The strip's rows are neighbouring columns of the picture.
+            for x in 0..w {
+                let line = flipped(x, w, orientation.flip_x) * upright_w;
+                for y in 0..count {
+                    pixels[line + flipped(top + y, h, orientation.flip_y)] = strip[y * w + x];
+                }
+            }
+        } else {
+            for (y, line) in strip.chunks_exact(w).enumerate() {
+                let start = flipped(top + y, h, orientation.flip_y) * w;
+                for (to, from) in pixels[start..start + w].iter_mut().rev().zip(line) {
+                    *to = *from;
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Moves a finished frame out of its shared buffer, which gives each part
@@ -541,7 +618,7 @@ fn expand_in_place(layout: PixelLayout, data: &mut Vec<u8>, width: usize, height
     }
 }
 
-/// One frame borrowed from a [`FrameSource`].
+/// One frame borrowed from a [`FrameSource`], as it lies in its buffer.
 pub struct RawFrame<'a> {
     pub data: &'a [u8],
     pub width: u32,
@@ -549,7 +626,14 @@ pub struct RawFrame<'a> {
     pub stride: u32,
     /// Bytes per pixel (3 or 4) and channel order of `data`.
     pub layout: PixelLayout,
-    pub y_invert: bool,
+    pub orientation: Orientation,
+}
+
+impl RawFrame<'_> {
+    /// The upright picture's size.
+    pub fn size(&self) -> (u32, u32) {
+        self.orientation.size(self.width, self.height)
+    }
 }
 
 /// A persistent capture session on one output (optionally a region of
@@ -560,7 +644,8 @@ pub struct FrameSource {
     state: State,
     shm: wl_shm::WlShm,
     manager: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,
-    output: wl_output::WlOutput,
+    /// The output's index in `state.outputs`.
+    output: usize,
     region: Option<(i32, i32, i32, i32)>,
     cursor: bool,
     buffer: Option<ShmBuffer>,
@@ -587,8 +672,8 @@ impl FrameSource {
             .contents()
             .with_list(|list| list.iter().filter(|g| g.interface == wl_output::WlOutput::interface().name).cloned().collect());
         for g in output_globals {
-            let o: wl_output::WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, ());
             let idx = state.outputs.len();
+            let o: wl_output::WlOutput = globals.registry().bind(g.name, g.version.min(4), &qh, idx);
             if let Some(xdg) = &xdg {
                 xdg.get_xdg_output(&o, &qh, idx);
             }
@@ -598,9 +683,8 @@ impl FrameSource {
         let output = state
             .outputs
             .iter()
-            .find(|(_, i)| output.is_empty() || i.name == output)
-            .or(state.outputs.first())
-            .map(|(o, _)| o.clone())
+            .position(|(_, i)| output.is_empty() || i.name == output)
+            .or((!state.outputs.is_empty()).then_some(0))
             .ok_or_else(|| anyhow!("no outputs"))?;
         Ok(Self { queue, qh, state, shm, manager, output, region, cursor: false, buffer: None, data: Vec::new() })
     }
@@ -614,9 +698,10 @@ impl FrameSource {
     /// Captures the next frame (blocking until the compositor delivers it).
     pub fn next_frame(&mut self) -> Result<RawFrame<'_>> {
         self.state.frame = FrameState::default();
+        let output = &self.state.outputs[self.output].0;
         let frame = match self.region {
-            Some((x, y, w, h)) => self.manager.capture_output_region(self.cursor as i32, &self.output, x, y, w.max(1), h.max(1), &self.qh, ()),
-            None => self.manager.capture_output(self.cursor as i32, &self.output, &self.qh, ()),
+            Some((x, y, w, h)) => self.manager.capture_output_region(self.cursor as i32, output, x, y, w.max(1), h.max(1), &self.qh, ()),
+            None => self.manager.capture_output(self.cursor as i32, output, &self.qh, ()),
         };
         let v3 = self.manager.version() >= 3;
         while !self.state.frame.negotiated(v3) {
@@ -657,7 +742,8 @@ impl FrameSource {
         }
         frame.destroy();
         std::os::unix::fs::FileExt::read_exact_at(file, &mut self.data, 0)?;
-        Ok(RawFrame { data: &self.data, width: *width, height: *height, stride: *stride, layout: *layout, y_invert: self.state.frame.y_invert })
+        let orientation = self.state.frame.orientation(self.state.outputs[self.output].1.orientation);
+        Ok(RawFrame { data: &self.data, width: *width, height: *height, stride: *stride, layout: *layout, orientation })
     }
 }
 
@@ -760,6 +846,68 @@ mod tests {
 
     fn offer(format: wl_shm::Format, width: u32, height: u32, stride: u32) -> ShmOffer {
         ShmOffer { format, layout: PixelLayout::of(format).unwrap(), width, height, stride }
+    }
+
+    const TRANSFORMS: [wl_output::Transform; 8] = [
+        wl_output::Transform::Normal,
+        wl_output::Transform::_90,
+        wl_output::Transform::_180,
+        wl_output::Transform::_270,
+        wl_output::Transform::Flipped,
+        wl_output::Transform::Flipped90,
+        wl_output::Transform::Flipped180,
+        wl_output::Transform::Flipped270,
+    ];
+
+    /// Issue 521: whatever way the monitor is turned, a capture is the
+    /// picture the person sees, at any format, padding and strip size.
+    #[test]
+    fn a_rotated_monitor_is_captured_upright() {
+        // Upright, 5 wide and 7 high: each pixel says where it belongs.
+        let (uw, uh) = (5usize, 7usize);
+        let picture: Vec<u8> = (0..uh).flat_map(|y| (0..uw).flat_map(move |x| [x as u8, y as u8, 200, 255])).collect();
+        for transform in TRANSFORMS {
+            for y_invert in [false, true] {
+                let orientation = FrameState { y_invert, ..FrameState::default() }.orientation(orientation_of(transform));
+                let (w, h) = orientation.size(uw as u32, uh as u32);
+                for (format, bytes) in [(wl_shm::Format::Xrgb8888, 4), (wl_shm::Format::Bgr888, 3)] {
+                    let stride = w as usize * bytes + 4;
+                    // Paint the monitor's buffer the way the compositor does.
+                    let mut raw = vec![0xEE; stride * h as usize];
+                    for y in 0..uh {
+                        for x in 0..uw {
+                            let (bx, by) = placed(transform, x, y, uw, uh);
+                            let by = if y_invert { h as usize - 1 - by } else { by };
+                            let rgb = &picture[(y * uw + x) * 4..][..3];
+                            let px = if bytes == 4 { vec![rgb[2], rgb[1], rgb[0], 0] } else { rgb.to_vec() };
+                            raw[by * stride + bx * bytes..][..bytes].copy_from_slice(&px);
+                        }
+                    }
+                    let offer = offer(format, w, h, stride as u32);
+                    for part in [1, stride * 2, stride * 100] {
+                        let shared = std::fs::File::from(rustix::fs::memfd_create("mandara-test", rustix::fs::MemfdFlags::CLOEXEC).unwrap());
+                        std::os::unix::fs::FileExt::write_all_at(&shared, &raw, 0).unwrap();
+                        assert_eq!(read_upright(&shared, offer, orientation, part).unwrap(), picture, "{transform:?} {format:?} invert={y_invert} part={part}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where a compositor puts an upright pixel in the buffer of an output
+    /// with this transform (wlroots' `wlr_box_transform`, inverted).
+    fn placed(transform: wl_output::Transform, x: usize, y: usize, w: usize, h: usize) -> (usize, usize) {
+        use wl_output::Transform;
+        match transform {
+            Transform::_90 => (y, w - 1 - x),
+            Transform::_180 => (w - 1 - x, h - 1 - y),
+            Transform::_270 => (h - 1 - y, x),
+            Transform::Flipped => (w - 1 - x, y),
+            Transform::Flipped90 => (y, x),
+            Transform::Flipped180 => (x, h - 1 - y),
+            Transform::Flipped270 => (h - 1 - y, w - 1 - x),
+            _ => (x, y),
+        }
     }
 
     #[test]
