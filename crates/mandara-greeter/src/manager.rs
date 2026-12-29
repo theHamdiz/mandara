@@ -1282,7 +1282,7 @@ impl SwitchPlan {
             if self.refresh_only {
                 let _ = writeln!(s, "  Undo: sudo mandara greeter restore <id> (the id is printed when it is done)");
             } else {
-                let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest");
+                let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest --apply");
             }
         }
         for e in &self.errors {
@@ -1428,7 +1428,9 @@ impl SwitchPlan {
         } else {
             let _ = writeln!(s, "\n{} is now the login screen. {TAKES_EFFECT}", self.target.name);
         }
-        let _ = write!(s, "Undo: sudo mandara greeter restore {}", backup.id);
+        // `--apply` also switches the services back, where any were switched.
+        let services = if apply && !self.commands.is_empty() { " --apply" } else { "" };
+        let _ = write!(s, "Undo: sudo mandara greeter restore {}{services}", backup.id);
         Ok(Applied::Done(s))
     }
 }

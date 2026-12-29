@@ -2052,7 +2052,7 @@ impl<'a> Installer<'a> {
             return;
         }
         if self.as_root(use_mandara(&exe_s)) {
-            self.say(Level::Ok, "Mandara Login is your login screen from the next boot (undo: sudo mandara greeter restore latest)");
+            self.say(Level::Ok, "Mandara Login is your login screen from the next boot (undo: sudo mandara greeter restore latest --apply)");
             self.freebsd_greeter_power(exe);
             self.keyring_unlock(exe);
         } else {
@@ -2410,7 +2410,7 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, "dry run: nothing will be changed");
         }
         if self.probe.active() {
-            let hint = self.root_hint(&["mandara", "greeter", "restore", "latest"]);
+            let hint = self.root_hint(&["mandara", "greeter", "restore", "latest", "--apply"]);
             self.say(Level::Warn, format!("Mandara Login stays your login screen (its own copy keeps working); to switch back first run: {hint}"));
         }
         let bin = self.paths.binary();

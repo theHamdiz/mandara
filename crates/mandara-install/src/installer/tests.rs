@@ -2246,6 +2246,8 @@ fn uninstall_removes_files_and_empties_dropins() {
     let probe = FakeProbe { active: true, ..Default::default() };
     Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
     assert_eq!(probe.restored.get(), 1);
+    // The login screen's undo switches its service back too.
+    assert!(host.text().contains("greeter restore latest --apply"), "{}", host.text());
     assert!(!bin.exists() && !desktop.exists());
     assert!(std::fs::read_to_string(generated.join("niri.kdl")).unwrap().starts_with("// Mandara Shell was uninstalled"));
     assert_eq!(std::fs::read_to_string(home.join(".config/mandara/config.toml")).unwrap(), "kept");

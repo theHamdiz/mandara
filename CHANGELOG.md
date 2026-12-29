@@ -34,6 +34,9 @@ screenshots can show or hide the mouse pointer.
 
 ### Fixed
 
+- **Going back to your old login screen takes one command.** The undo line
+  Mandara shows, also when you uninstall it, now switches the login service
+  back too: `sudo mandara greeter restore latest --apply`.
 - **A pinned panel stays open for a screenshot,** so you can take it together
   with the desktop. Thanks to @pirate-boop.
 - **The login screen says what it waits for.** If your computer asks for a
