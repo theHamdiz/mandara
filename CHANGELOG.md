@@ -79,7 +79,8 @@ on less memory.
   pages the whole field now takes the click, not only its text.
 - **The login screen says what it waits for.** If your computer asks for a
   fingerprint, "Place your finger on the reader" shows up right then, not
-  after. Thanks to @TheDifferentOne.
+  after. Updating asks for your password once to renew the login screen.
+  Thanks to @TheDifferentOne.
 - **Apps come to the front when you click their tray icon or notification,** if
   they support it. Thanks to @kadheerk49.
 
