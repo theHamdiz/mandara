@@ -353,7 +353,12 @@ fn the_nix_branch_never_goes_back_to_an_older_version() {
     let work = dir.join("work");
     std::fs::create_dir_all(work.join(".github")).unwrap();
     let run = |program: &str, args: &[&str], tag: &str| {
-        let out = std::process::Command::new(program)
+        let mut command = std::process::Command::new(program);
+        // A Git hook's own variables would point this at the real repository.
+        for (key, _) in std::env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(key);
+        }
+        let out = command
             .args(args)
             .current_dir(&work)
             .env("TAG", tag)
@@ -361,9 +366,6 @@ fn the_nix_branch_never_goes_back_to_an_older_version() {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|key| (key, "Test")))
             .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|key| (key, "test@example.com")))
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
             .output()
             .unwrap();
         assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -393,6 +395,12 @@ fn the_nix_branch_never_goes_back_to_an_older_version() {
     assert_eq!(publish("v0.72.2"), at("v0.72.10", "2"), "an older one run again leaves it");
     assert_eq!(publish("v0.72.10"), at("v0.72.10", "2"), "nor does the same one add a commit");
     assert_eq!(git(&["--git-dir", remote, "ls-tree", "--name-only", "nix-cached"]), "version", "without .github");
+
+    // A branch that points right at a version's own commit counts too.
+    git(&["checkout", "-qf", "v0.72.10"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "chore(release): mandara v0.72.10", "-m", "mandara-app 0.72.10"]);
+    git(&["push", "-qf", "origin", "HEAD:refs/heads/nix-cached"]);
+    assert_eq!(publish("v0.72.2").0, "v0.72.10");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

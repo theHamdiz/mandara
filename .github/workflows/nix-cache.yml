@@ -208,7 +208,7 @@ jobs:
             git fetch -q --depth=1 origin refs/heads/nix-cached
             # An older version's job may be run again after a newer one.
             live="$(git log -1 --format=%s FETCH_HEAD)"
-            live="${live#Mandara }"
+            live="${live##* }"
             if [ "$(printf '%s\n' "$live" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
               echo "nix-cached is $live, newer than $TAG"
               exit 0
