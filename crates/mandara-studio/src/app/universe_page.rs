@@ -409,7 +409,8 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_8_PX))
                     .child(icon("search", ICON_14_PX, p.on_surface_variant))
-                    .child(search),
+                    // The whole field takes a click, not only its text.
+                    .child(div().flex_1().min_w(px(0.0)).child(search)),
             )
             .child(
                 div()

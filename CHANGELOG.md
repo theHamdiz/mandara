@@ -7,10 +7,19 @@ About → What's new shows it too.
 ## Unreleased
 
 Logging out works on newer Hyprland, and Mandara builds from source on Arch
-again.
+again. Studio's About page shows everyone who built Mandara.
+
+### New
+
+- **Meet the people behind Mandara.** Studio → About shows them as a grid of
+  round pictures. Rest the pointer on one and it grows into a card with their
+  name and contributions; click it to open their profile. Search finds anyone,
+  and the arrow keys work too.
 
 ### Fixed
 
+- **Click a search field where you like.** On Studio's About and GPUI Universe
+  pages the whole field now takes the click, not only its text.
 - **The Arch packages build from source again,** with their own tests on.
   Thanks to @THMonster for the report.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57

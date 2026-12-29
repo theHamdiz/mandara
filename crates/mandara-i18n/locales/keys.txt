@@ -51,6 +51,7 @@
 1 area
 1 ayah
 1 book
+1 contribution
 1 database
 1 day
 1 drive · {mounted} mounted
@@ -67,6 +68,7 @@
 1 move
 1 notification
 1 path
+1 person
 1 plugin
 1 plugin folder checked
 1 plugin update
@@ -6369,7 +6371,6 @@ Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk, Cargo
 Pending updates by source (the last check; runs one if there is none)
 Pentagon
 People around you
-People who built Mandara
 People who use this computer
 People, sign-in, lock and privacy
 Per output
@@ -7980,7 +7981,6 @@ Show the upload rate next to download in the bar chip
 Show the value
 Show the volume display
 Show video wallpapers as a still image: no decoding, no extra power
-Show {count} more
 Showing and hiding
 Showing the {shown} most-starred of {total} plugins. Search to narrow it down.
 Shown
