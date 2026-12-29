@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item for a while without losing its place.
+Hide a bar item for a while without losing its place, and login apps follow your
+own startup files.
 
 ### New
 
@@ -14,6 +15,13 @@ Hide a bar item for a while without losing its place.
   designer has an eye button: press it and the item leaves the bar but keeps
   its place, press it again and it is back where it was. Works on the side bars
   too. Thanks to @pirate-boop.
+
+### Fixed
+
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
 
 ## 0.73.0 — 2026-12-29
 
@@ -78,10 +86,6 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
-- **Your login apps start your way.** When you keep your own copy of an app's
-  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
-  command and options, in place of the system's. Thanks to @haooodev for the
-  report.
 
 ## 0.72.2 — 2026-12-29
 
