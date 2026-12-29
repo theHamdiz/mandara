@@ -72,7 +72,7 @@ fn the_entry_belongs_to_the_copy_it_starts() {
 
 #[test]
 fn variables_before_the_program_are_not_the_program() {
-    for (exec, program) in [("env A=1 B= \"/x y/P\" %U", "\"/x y/P\" %U"), ("env /opt/a=b/P", "/opt/a=b/P"), ("\"/x/env A=1\"", "\"/x/env A=1\""), ("env A=1", "A=1")] {
+    for (exec, program) in [("env A=1 B= \"/x y/P\" %U", "\"/x y/P\" %U"), ("env /opt/a=b/P", "/opt/a=b/P"), ("\"/x/env A=1\"", "\"/x/env A=1\""), ("env A=1", "A=1"), ("env --split-string=ls \"/x/P\" %U", "--split-string=ls \"/x/P\" %U"), ("env A=/lib/a.so /x/P", "/x/P")] {
         assert_eq!(without_env(exec), program);
     }
 }

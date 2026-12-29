@@ -147,13 +147,15 @@ pub(super) fn starts(path: &Path, program: &Path) -> std::io::Result<Starts> {
     })
 }
 
-/// An `Exec` line without the variables `env` sets for its program.
+/// An `Exec` line without the variables `env` sets for its program. An
+/// option of `env` stays: it can change what is started.
 pub(super) fn without_env(exec: &str) -> &str {
     let Some(mut rest) = exec.strip_prefix("env ") else { return exec };
+    let sets = |word: &str| word.split_once('=').is_some_and(|(name, value)| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !value.contains('"'));
     loop {
         rest = rest.trim_start();
         match rest.split_once(' ') {
-            Some((word, after)) if word.contains('=') && !word.contains(['"', '/']) => rest = after,
+            Some((word, after)) if sets(word) => rest = after,
             _ => return rest,
         }
     }
