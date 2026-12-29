@@ -67,6 +67,9 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
+- **A tidy website on phones.** The release badge keeps its dot round and uses
+  a shorter description to fit on one line on narrow screens. Thanks to
+  @wey-gu.
 
 ## 0.72.1 — 2026-12-29
 
