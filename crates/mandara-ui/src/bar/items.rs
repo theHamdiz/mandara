@@ -286,12 +286,7 @@ pub fn tag_buttons(
         .then(|| {
             [false, true].into_iter().find(|right| {
                 cfg.side_bar_on(*right)
-                    && cfg
-                        .side_bars
-                        .side(*right)
-                        .zones()
-                        .iter()
-                        .any(|z| z.iter().any(|id| id == plugin))
+                    && cfg.side_bars.side(*right).shows_item(plugin)
             })
         })
         .flatten();

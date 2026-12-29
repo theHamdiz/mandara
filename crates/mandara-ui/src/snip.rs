@@ -25,7 +25,7 @@ use std::time::Instant;
 use gpui::{
     App, ClickEvent, Context, CursorStyle, DispatchPhase, FocusHandle, FontWeight, HitboxBehavior, ImageSource, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Render, RenderImage, StatefulInteractiveElement, Styled, StyledImage as _, TouchDragEvent,
-    TouchPhase, Window, div, img, point, prelude::FluentBuilder as _, px,
+    TouchPhase, Window, canvas, div, img, point, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_services::screencopy::Capture;
@@ -53,6 +53,22 @@ pub enum SnipMode {
     Region,
     Window,
     Screen,
+}
+
+/// The modes whose toolbar didn't fit in one row, each with the room it was
+/// measured in (in toolbar units): another mode's buttons, or more room, are
+/// measured again.
+#[derive(Default)]
+struct Stacked([Option<f32>; 3]);
+
+impl Stacked {
+    fn at(&self, mode: SnipMode, room: f32) -> bool {
+        self.0[mode as usize].is_some_and(|tried| room <= tried)
+    }
+
+    fn add(&mut self, mode: SnipMode, room: f32) {
+        self.0[mode as usize] = Some(room);
+    }
 }
 
 /// What a drag inside the selection does.
@@ -90,6 +106,8 @@ mod bar {
     /// Toolbar height, side padding, corner radius and gap between groups.
     pub const H: f32 = 50.0;
     pub const PAD: f32 = tokens::SM;
+    /// Its height in two rows, on a screen too narrow for one.
+    pub const STACKED_H: f32 = BUTTON * 2.0 + PAD * 3.0;
     pub const RADIUS: f32 = 18.0;
     pub const GAP: f32 = tokens::XS;
     /// Distance from the screen edge.
@@ -221,6 +239,8 @@ pub struct SnipView {
     busy: Option<(Action, Phase)>,
     /// Model download progress (per mille) while OCR models are fetched.
     fetching: Arc<std::sync::atomic::AtomicU32>,
+    /// The modes whose toolbar is too wide for one row, and takes two.
+    stacked: Stacked,
     focus: FocusHandle,
     fade: SpringValue<f32>,
     clock: FrameClock,
@@ -308,6 +328,7 @@ impl SnipView {
             shot,
             busy: None,
             fetching: Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX)),
+            stacked: Stacked::default(),
             focus,
             fade: SpringValue::new(0.0, SpringConfig::new(300.0, 30.0, 1.0)),
             clock: FrameClock::new(),
@@ -1091,19 +1112,20 @@ impl Render for SnipView {
                         })),
                 )
         });
-        // The toolbar is solid: a press between its buttons never starts a
-        // selection, and a finger on it taps its buttons.
-        let toolbar = dock::frame(&palette, ts, fade)
-            .occlude()
+        let (mode, room) = (self.mode, sw / ts - bar::PAD * 2.0);
+        let stacked = self.stacked.at(mode, room);
+        let group = || div().row().items_center().gap(z(bar::GAP));
+        let choose = group()
             .child(mode_btn("snip-region", SnipMode::Region, cx))
             .children(self.window_mode().then(|| mode_btn("snip-window", SnipMode::Window, cx)))
             .child(mode_btn("snip-screen", SnipMode::Screen, cx))
-            .children(annotate_tools)
+            .children(annotate_tools);
+        let take = group()
             .when(!self.record, |el| {
-                el.child(div().w(px(1.0)).h(z(bar::SEPARATOR_H)).mx(z(bar::SEPARATOR_MX)).bg(palette.outline.with_alpha(0.4).hsla()))
+                el.children((!stacked).then(|| dock::separator(&palette, ts)))
                     .child(div().row().items_center().gap(z(bar::GROUP_GAP)).child(action_btn("snip-copy", "clipboard", Action::Copy, true, cx)).child(action_btn("snip-save", "disk", Action::Save, false, cx)).child(action_btn("snip-text", "text-scan", Action::Text, false, cx)))
             })
-            .child(div().w(z(bar::TAIL)))
+            .children((!stacked).then(|| div().w(z(bar::TAIL))))
             .when(self.record, |el| el.child(
                 div()
                     .id("snip-go")
@@ -1121,9 +1143,10 @@ impl Render for SnipView {
                     .child(if self.record { t("Record") } else { t("Capture") })
                     .keep_inside()
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.confirm(cx))),
-            ))
+            ));
+        let leave = group()
             // Leave snipping (timer, pause), move the toolbar, close.
-            .child(dock::separator(&palette, ts))
+            .children((!stacked).then(|| dock::separator(&palette, ts)))
             .child(dock::icon_button("snip-delay", "timer", dock::delay_hint(self.shot.countdown_secs()), &palette, ts).keep_inside().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delay(cx))))
             .child(
                 dock::icon_button(
@@ -1158,6 +1181,31 @@ impl Render for SnipView {
                 .keep_inside()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
             );
+        // The toolbar is solid: a press between its buttons never starts a
+        // selection, and a finger on it taps its buttons.
+        let this = cx.entity().downgrade();
+        let toolbar = dock::frame(&palette, ts, fade).occlude();
+        let toolbar = if stacked {
+            toolbar.h(z(bar::STACKED_H)).flex_col().justify_center().gap(z(bar::PAD)).child(choose).child(div().w_full().row().items_center().justify_between().child(take).child(leave))
+        } else {
+            toolbar.relative().child(choose).child(take).child(leave).child(
+                canvas(
+                    move |bounds, _, cx| {
+                        if f32::from(bounds.size.width) > room * ts {
+                            cx.defer(move |cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.stacked.add(mode, room);
+                                    cx.notify();
+                                });
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
+        };
         // Enter does what the plugin settings say (copy only when saving
         // to disk is off).
         let enter = match (self.copy, self.save) {
@@ -1177,8 +1225,9 @@ impl Render for SnipView {
         let show_hint = self.shot.show_hints || error.is_some();
         let bottom = self.shot.toolbar_position == ToolbarPosition::Bottom;
         // The hint strip sits on the screen side of the toolbar.
-        let hint_inset = z(bar::MARGIN + bar::H + bar::HINT_GAP);
-        let hint_w = bar::HINT_W * ts;
+        let toolbar_h = if stacked { bar::STACKED_H } else { bar::H };
+        let hint_inset = z(bar::MARGIN + toolbar_h + bar::HINT_GAP);
+        let hint_w = (bar::HINT_W * ts).min(sw);
         let toolbar_row = div().absolute().left_0().right_0().flex().justify_center().child(toolbar);
         let toolbar_row = if bottom { toolbar_row.bottom(z(bar::MARGIN)) } else { toolbar_row.top(z(bar::MARGIN)) };
         root.child(toolbar_row).when(show_hint, |root| root.child(
@@ -1302,6 +1351,16 @@ fn pickable(c: &mandara_compositor::ClientInfo, hub: &crate::hub::Hub, canvas: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toolbar_takes_two_rows_only_where_its_mode_does_not_fit() {
+        let mut stacked = Stacked::default();
+        assert!(!stacked.at(SnipMode::Region, 700.0));
+        stacked.add(SnipMode::Region, 700.0);
+        assert!(stacked.at(SnipMode::Region, 700.0));
+        assert!(!stacked.at(SnipMode::Screen, 700.0), "another mode has fewer buttons");
+        assert!(!stacked.at(SnipMode::Region, 900.0), "more room is measured again");
+    }
 
     #[test]
     fn only_windows_on_screen_can_be_picked() {

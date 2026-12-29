@@ -1095,3 +1095,30 @@ fn your_own_look_turns_with_the_language_too() {
         assert_eq!(turned.looks.print, crate::user_looks::owned_print(&turned));
     }
 }
+
+/// Hiding an item is yours: a Look that moves it to its rail keeps it
+/// hidden there, and restoring your setup keeps what you hid or showed
+/// while the Look was on.
+#[test]
+fn looks_and_restore_keep_what_you_hid() {
+    let ws = "workspaces".to_string();
+    let look = LOOKS
+        .iter()
+        .find(|l| {
+            let c = l.apply(&ShellConfig::default(), LookOptions::default());
+            c.side_bar_on(false) && c.side_bars.left.shows_item(&ws)
+        })
+        .expect("a Look with the workspaces on its rail");
+    let mut mine = ShellConfig::default();
+    mine.bar_mut().hidden_items = vec![ws.clone()];
+    let before = before_snapshot(&mine, "2026-12-29").unwrap();
+    let mut on = look.apply(&mine, LookOptions::default());
+    assert!(!on.side_bars.left.shows_item(&ws), "{}: hidden on the rail", look.id);
+    assert!(!restore(&on, &before).unwrap().bar().shows_item(&ws));
+    // Shown while the Look is on, and something else hidden.
+    on.side_bars.left.hidden_items.clear();
+    on.bar_mut().hidden_items = vec!["clock".into()];
+    let back = restore(&on, &before).unwrap();
+    assert!(back.bar().shows_item(&ws));
+    assert!(back.bar().hidden_items.contains(&"clock".to_string()));
+}

@@ -55,10 +55,7 @@ pub(crate) fn bar_for_plugin<'a>(
 ) -> &'a mandara_config::BarConfig {
     let mut fallback = None;
     for (_, bar) in cfg.bars.in_order() {
-        let holds = [&bar.left, &bar.center, &bar.right]
-            .into_iter()
-            .any(|z| z.iter().any(|id| id == plugin));
-        if !holds {
+        if !bar.shows_item(plugin) {
             continue;
         }
         if bar.position.is_vertical() == vertical {
