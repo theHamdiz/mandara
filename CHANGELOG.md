@@ -18,6 +18,8 @@ right way up, and log out on newer Hyprland.
 
 ### Fixed
 
+- **A pinned panel stays open for a screenshot,** so you can take it together
+  with the desktop. Thanks to @pirate-boop.
 - **The Arch packages build from source again,** with their own tests on.
   Thanks to @THMonster for the report.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
