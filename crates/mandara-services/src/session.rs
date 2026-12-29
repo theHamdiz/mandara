@@ -314,7 +314,7 @@ fn hyprland_exit(sock: impl AsRef<std::path::Path>) -> Result<(), CompositorQuit
     let sock = sock.as_ref();
     let mut stream = std::os::unix::net::UnixStream::connect(sock).map_err(|e| CompositorQuit::Unreachable(format!("Hyprland socket: {e}")))?;
     let _ = stream.set_read_timeout(Some(QUIT_REPLY_TIMEOUT));
-    stream.write_all(b"dispatch exit").map_err(|e| CompositorQuit::Unreachable(format!("Hyprland socket: {e}")))?;
+    stream.write_all(b"dispatch hl.dsp.exit()").map_err(|e| CompositorQuit::Unreachable(format!("Hyprland socket: {e}")))?;
     let mut reply = String::new();
     match stream.read_to_string(&mut reply) {
         Ok(0) => Ok(()),
