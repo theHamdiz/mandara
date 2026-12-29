@@ -6,9 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Unlock with a fingerprint, your face or a security key, scroll over the bar to
-change workspaces or windows, apps come to the front from the tray and
-notifications, and screenshots can show or hide the mouse pointer.
+Unlock with a fingerprint, your face or a security key, see birthdays in your
+calendar, pick a keyboard layout from a list, and scroll over the bar to change
+workspaces or windows. Plasma gets one volume pill and shortcuts that work.
 
 ### New
 
