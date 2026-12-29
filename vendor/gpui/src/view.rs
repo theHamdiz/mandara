@@ -332,6 +332,8 @@ struct ViewElementState {
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
     content_mask: ContentMask<Pixels>,
+    /// Mandara patch: scroll edge-fade chain active when this view was drawn.
+    edge_fade: crate::EdgeFadeChain<Pixels>,
     text_style: TextStyle,
     opacity: f32,
     /// Mandara patch 34.
@@ -546,6 +548,7 @@ fn prepaint_view(
             global_id.unwrap(),
             |element_state, window| {
                 let content_mask = window.content_mask();
+                let edge_fade = window.edge_fade();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
 
@@ -554,6 +557,7 @@ fn prepaint_view(
                 if let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
+                    && element_state.cache_key.edge_fade == edge_fade
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.cache_key.text_guard == window.text_guard
@@ -591,6 +595,7 @@ fn prepaint_view(
                         cache_key: ViewElementCacheKey {
                             bounds,
                             content_mask,
+                            edge_fade,
                             text_style,
                             opacity,
                             text_guard: window.text_guard,

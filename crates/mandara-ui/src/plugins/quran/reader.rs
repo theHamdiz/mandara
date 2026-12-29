@@ -321,9 +321,10 @@ impl Reader {
             let lang = mandara_i18n::language();
             move |ix, window, cx| mandara_i18n::with_language(Some(lang), || row(&rc, ix, window, cx))
         })
-        .size_full()
+        .w_full()
+        .flex_1()
+        .min_h(px(0.0))
         .scroll_fade(px(super::super::reading::FADE_PX));
-        let body = div().relative().w_full().flex_1().min_h(px(0.0)).child(body);
         div()
             .relative()
             .h(px(height))

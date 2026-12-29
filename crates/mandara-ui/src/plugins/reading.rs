@@ -44,6 +44,7 @@ use crate::scrollbar::{ScrollbarState, overlay_scrollbar};
 
 /// Room at either side of the text for the scroll bar's thumb.
 pub(crate) const GUTTER_PX: f32 = 10.0;
+/// Height of the edge fade when more text lies beyond a scrolled edge.
 pub(crate) const FADE_PX: f32 = 36.0;
 /// Less than this left to scroll counts as arrived.
 const REST_PX: f32 = 1.0;
@@ -215,10 +216,7 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
         },
     )
     .absolute()
-    .top_0()
-    .bottom_0()
-    .left(px(GUTTER_PX))
-    .right(px(GUTTER_PX));
+    .inset_0();
     div().relative().flex_none().mx(px(-GUTTER_PX)).child(scroller).child(measure).child(overlay_scrollbar(&page.handle, &page.bar, palette)).into_any_element()
 }
 

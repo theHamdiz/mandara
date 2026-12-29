@@ -339,8 +339,8 @@ mod tests {
             assert_eq!((style.overflow.x, style.overflow.y), (Some(gpui::Overflow::Clip), Some(gpui::Overflow::Clip)), "{family:?}: children are clipped");
             assert_eq!(style.corner_radii.top_left, Some(px(corner.inscribed_radius()).into()), "{family:?}: to the rounded rectangle inside the shape");
             // A panel rounded at 24 px, the card flush with its top-left corner.
-            let panel = ContentMask { bounds: Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(300.0))), corner_radii: Corners::all(px(24.0)), edge_fade: gpui::EdgeFade::default() };
-            let own = ContentMask { bounds: Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(120.0))), corner_radii: corners(family, 18.0, false), edge_fade: gpui::EdgeFade::default() };
+            let panel = ContentMask { bounds: Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(300.0))), corner_radii: Corners::all(px(24.0)) };
+            let own = ContentMask { bounds: Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(120.0))), corner_radii: corners(family, 18.0, false) };
             let card_mask = own.intersect(&panel);
             let outline = card_mask.outline_within(&panel);
             assert_eq!(outline.bounds, card_mask.bounds, "{family:?}: still inside the card");

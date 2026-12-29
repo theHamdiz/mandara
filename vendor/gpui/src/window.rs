@@ -8,13 +8,14 @@ use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
     Capslock, ClipPlane, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
-    DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
-    EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
-    Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
-    Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
-    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, PathHash,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Radians, Render,
+    DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, EdgeFadeId, Edges, Effect,
+    Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId,
+    GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext,
+    KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers,
+    ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
+    MouseUpEvent, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Primitive, Priority,
+    PromptButton, PromptLevel, Quad, Radians, Render,
     RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge,
     SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow,
     SharedString, Size, SpriteAnimation, SpriteAnimationId, StrikethroughStyle, Style,
@@ -1040,6 +1041,8 @@ pub(crate) struct DeferredDraw {
     element_id_stack: ElementIdStack,
     text_style_stack: Vec<TextStyleRefinement>,
     content_mask: Option<ContentMask<Pixels>>,
+    /// Mandara patch: scroll edge-fade chain captured alongside `content_mask`.
+    edge_fade: EdgeFadeChain<Pixels>,
     rem_size: Pixels,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
@@ -1610,6 +1613,12 @@ pub struct Window {
     /// Mandara patch 16: set by [`Window::with_sprite_geometry`].
     pub(crate) sprite_geometry: Option<SpriteGeometry>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
+    /// Mandara patch: stack of active scroll edge-fade chains, pruned whenever a tighter
+    /// content mask is pushed.
+    pub(crate) edge_fade_stack: Vec<EdgeFadeChain<Pixels>>,
+    /// Mandara patch: cached [`EdgeFadeId`] interned into `next_frame.scene` for the top of
+    /// `edge_fade_stack`, cleared on push/pop and frame reset.
+    current_scene_edge_fade: Option<EdgeFadeId>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
     /// window, so that only actual changes are forwarded (reconfiguring a live
@@ -2587,6 +2596,8 @@ impl Window {
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
+            edge_fade_stack: Vec::new(),
+            current_scene_edge_fade: None,
             element_opacity: 1.0,
             sprite_geometry: None,
             text_guard: None,
@@ -2716,18 +2727,24 @@ pub struct HalfPlane {
     pub normal: Point<f32>,
 }
 
-/// A 1D smooth alpha fade along either the vertical (top/bottom) or horizontal
-/// (left/right) edges of a content mask.
+/// Mandara patch: minimum hidden scroll distance (logical pixels) before an edge fade
+/// engages, absorbing sub-pixel float jitter at rest.
+const SCROLL_FADE_EPSILON_PX: f32 = 0.5;
+
+/// Mandara patch: maximum share of a scroll container's viewport span that a single edge
+/// fade may occupy, keeping at least half of the viewport fully opaque.
+const SCROLL_FADE_MAX_SHARE: f32 = 0.25;
+
+/// Mandara patch: a single 1D smooth alpha ramp anchored at the leading and/or trailing
+/// edge of a scroll container.
 ///
 /// Positive `start_len` / `end_len` encode a vertical fade (`y` axis); negative
 /// lengths encode a horizontal fade (`x` axis); both zero means no fade. Storing
 /// absolute edge coordinates (`start_pos`, `end_pos`) keeps the fade anchored to
-/// the scroll container even when a child (such as truncated text) intersects
-/// the mask with tighter bounds.
-// Mandara patch: edge-fade content masks (`edge_fade`); see vendor/gpui/MANDARA-PATCHES.md.
+/// the scroll container even when a child intersects the clip with tighter bounds.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
-pub struct EdgeFade<P: Clone + Debug + Default + PartialEq> {
+pub struct EdgeFadeBand<P: Clone + Debug + Default + PartialEq> {
     /// Coordinate of the leading edge (`top` for vertical, `left` for horizontal).
     pub start_pos: P,
     /// Width of the leading fade (positive for vertical, negative for horizontal, zero to disable).
@@ -2738,7 +2755,7 @@ pub struct EdgeFade<P: Clone + Debug + Default + PartialEq> {
     pub end_len: P,
 }
 
-impl<P: Clone + Debug + Default + PartialEq> EdgeFade<P> {
+impl<P: Clone + Debug + Default + PartialEq> EdgeFadeBand<P> {
     /// Returns `true` when neither edge fades.
     pub fn is_empty(&self) -> bool {
         let zero = P::default();
@@ -2746,7 +2763,7 @@ impl<P: Clone + Debug + Default + PartialEq> EdgeFade<P> {
     }
 }
 
-impl<P: Copy + Debug + Default + PartialEq + PartialOrd> EdgeFade<P> {
+impl<P: Copy + Debug + Default + PartialEq + PartialOrd> EdgeFadeBand<P> {
     /// Builds a vertical fade along `top` and `bottom` with widths `top_fade` and `bottom_fade`.
     pub fn vertical(top: P, top_fade: P, bottom: P, bottom_fade: P) -> Self {
         let zero = P::default();
@@ -2761,7 +2778,9 @@ impl<P: Copy + Debug + Default + PartialEq + PartialOrd> EdgeFade<P> {
     }
 }
 
-impl<P: Copy + Debug + Default + PartialEq + PartialOrd + std::ops::Sub<Output = P>> EdgeFade<P> {
+impl<P: Copy + Debug + Default + PartialEq + PartialOrd + std::ops::Sub<Output = P>>
+    EdgeFadeBand<P>
+{
     /// Builds a horizontal fade along `left` and `right` with widths `left_fade` and `right_fade`.
     pub fn horizontal(left: P, left_fade: P, right: P, right_fade: P) -> Self {
         let zero = P::default();
@@ -2776,21 +2795,135 @@ impl<P: Copy + Debug + Default + PartialEq + PartialOrd + std::ops::Sub<Output =
     }
 }
 
-impl EdgeFade<Pixels> {
+impl EdgeFadeBand<Pixels> {
     /// Scales the edge coordinates and fade widths into device pixels.
-    pub fn scale(&self, factor: f32) -> EdgeFade<ScaledPixels> {
-        EdgeFade {
+    pub fn scale(&self, factor: f32) -> EdgeFadeBand<ScaledPixels> {
+        EdgeFadeBand {
             start_pos: self.start_pos.scale(factor),
             start_len: self.start_len.scale(factor),
             end_pos: self.end_pos.scale(factor),
             end_len: self.end_len.scale(factor),
         }
     }
+
+    /// Computes a scroll edge-fade band along `[start_edge, end_edge]` given how much
+    /// content is hidden past the leading (`hidden_start`) and trailing (`hidden_end`)
+    /// edges. Shared by both `Div::scroll_fade` and `List::scroll_fade`.
+    pub fn from_scroll(
+        start_edge: Pixels,
+        end_edge: Pixels,
+        hidden_start: Pixels,
+        hidden_end: Pixels,
+        fade_px: Pixels,
+        vertical: bool,
+    ) -> Self {
+        if fade_px <= Pixels::ZERO {
+            return Self::default();
+        }
+        let span = (end_edge - start_edge).max(Pixels::ZERO);
+        let cap = fade_px.min(span * SCROLL_FADE_MAX_SHARE);
+        let eps = px(SCROLL_FADE_EPSILON_PX);
+        let ramp = |hidden: Pixels| {
+            if hidden <= eps {
+                Pixels::ZERO
+            } else {
+                hidden.min(cap)
+            }
+        };
+        let start_len = ramp(hidden_start.max(Pixels::ZERO));
+        let end_len = ramp(hidden_end.max(Pixels::ZERO));
+        if vertical {
+            Self::vertical(start_edge, start_len, end_edge, end_len)
+        } else {
+            Self::horizontal(start_edge, start_len, end_edge, end_len)
+        }
+    }
+
+    /// Mandara patch: returns `true` when any active fade zone of this band overlaps `bounds`.
+    pub fn overlaps_bounds(&self, bounds: &Bounds<Pixels>) -> bool {
+        if self.is_empty() || bounds.is_empty() {
+            return false;
+        }
+        let s_len = f32::from(self.start_len);
+        let e_len = f32::from(self.end_len);
+        let vertical = s_len > 0.0 || e_len > 0.0;
+        let (min_coord, max_coord) = if vertical {
+            (f32::from(bounds.top()), f32::from(bounds.bottom()))
+        } else {
+            (f32::from(bounds.left()), f32::from(bounds.right()))
+        };
+        let start_overlaps = s_len != 0.0 && min_coord < f32::from(self.start_pos) + s_len.abs();
+        let end_overlaps = e_len != 0.0 && max_coord > f32::from(self.end_pos) - e_len.abs();
+        start_overlaps || end_overlaps
+    }
+}
+
+impl EdgeFadeBand<ScaledPixels> {
+    /// Returns `[start_pos, start_len, end_pos, end_len]` in device pixels for the GPU table.
+    pub fn to_raw(&self) -> [f32; 4] {
+        [
+            self.start_pos.0,
+            self.start_len.0,
+            self.end_pos.0,
+            self.end_len.0,
+        ]
+    }
+}
+
+/// Mandara patch: ordered outermost-to-innermost chain of active [`EdgeFadeBand`]s.
+/// Uses inline storage for up to 2 bands (zero heap allocations for 0-, 1-, or 2-axis
+/// scroll containers) and implements `PartialEq` for `ViewElementCacheKey`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EdgeFadeChain<P: Clone + Debug + Default + PartialEq> {
+    bands: SmallVec<[EdgeFadeBand<P>; 2]>,
+}
+
+impl<P: Clone + Debug + Default + PartialEq> EdgeFadeChain<P> {
+    /// Returns `true` when no edge fades are active.
+    pub fn is_empty(&self) -> bool {
+        self.bands.is_empty()
+    }
+
+    /// Returns the number of active edge-fade bands in the chain.
+    pub fn len(&self) -> usize {
+        self.bands.len()
+    }
+
+    /// Returns the ordered slice of active edge-fade bands.
+    pub fn bands(&self) -> &[EdgeFadeBand<P>] {
+        &self.bands
+    }
+
+    /// Appends `band` to the chain if non-empty and not already present, preserving all
+    /// outer bands on both the same and orthogonal axes.
+    pub fn push_band(&mut self, band: EdgeFadeBand<P>) {
+        if !band.is_empty() && !self.bands.contains(&band) {
+            self.bands.push(band);
+        }
+    }
+}
+
+impl EdgeFadeChain<Pixels> {
+    /// Drops any band whose fade zones do not overlap `bounds`.
+    pub fn prune_to_bounds(&mut self, bounds: &Bounds<Pixels>) {
+        if bounds.is_empty() {
+            self.bands.clear();
+            return;
+        }
+        self.bands.retain(|band| band.overlaps_bounds(bounds));
+    }
+
+    /// Returns a copy of this chain pruned to `bounds`.
+    pub fn pruned_to_bounds(&self, bounds: &Bounds<Pixels>) -> Self {
+        let mut pruned = self.clone();
+        pruned.prune_to_bounds(bounds);
+        pruned
+    }
 }
 
 /// Indicates which region of the window is visible. Content falling outside of this mask will not be
-/// rendered. The mask is a rectangle, optionally with rounded corners and soft alpha edge fades.
-// Mandara patch: rounded and edge-fade content masks (`corner_radii`, `edge_fade`); see vendor/gpui/MANDARA-PATCHES.md.
+/// rendered. The mask is a rectangle, optionally with rounded corners.
+// Mandara patch: rounded content masks (`corner_radii`); see vendor/gpui/MANDARA-PATCHES.md.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
@@ -2799,98 +2932,6 @@ pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
     /// Mandara patch: the radii of the mask's corners. All zero (the default) for a
     /// rectangular mask; the renderer then skips the rounded-corner test.
     pub corner_radii: Corners<P>,
-    /// Mandara patch: smooth alpha fade along scrolled viewport edges.
-    pub edge_fade: EdgeFade<P>,
-}
-
-/// Mandara patch: prune ends of an edge fade that `bounds` cannot reach.
-fn prune_edge_fade<P>(
-    fade: EdgeFade<P>,
-    bounds: &Bounds<P>,
-    to_f32: &impl Fn(P) -> f32,
-) -> EdgeFade<P>
-where
-    P: Copy + Debug + Default + PartialEq + std::ops::Add<P, Output = P>,
-{
-    if fade.is_empty() {
-        return EdgeFade::default();
-    }
-    let zero = P::default();
-    let s_len = to_f32(fade.start_len);
-    let e_len = to_f32(fade.end_len);
-    let vertical = s_len > 0.0 || e_len > 0.0;
-    let (min_coord, max_coord) = if vertical {
-        (to_f32(bounds.top()), to_f32(bounds.bottom()))
-    } else {
-        (to_f32(bounds.left()), to_f32(bounds.right()))
-    };
-    let keep_start = s_len != 0.0 && min_coord < to_f32(fade.start_pos) + s_len.abs();
-    let keep_end = e_len != 0.0 && max_coord > to_f32(fade.end_pos) - e_len.abs();
-    EdgeFade {
-        start_pos: if keep_start { fade.start_pos } else { zero },
-        start_len: if keep_start { fade.start_len } else { zero },
-        end_pos: if keep_end { fade.end_pos } else { zero },
-        end_len: if keep_end { fade.end_len } else { zero },
-    }
-}
-
-/// Mandara patch: combine two edge fades within their intersected `bounds`.
-fn intersect_edge_fades<P>(
-    a: EdgeFade<P>,
-    b: EdgeFade<P>,
-    bounds: &Bounds<P>,
-    to_f32: &impl Fn(P) -> f32,
-) -> EdgeFade<P>
-where
-    P: Copy + Debug + Default + PartialEq + std::ops::Add<P, Output = P>,
-{
-    let a = prune_edge_fade(a, bounds, to_f32);
-    let b = prune_edge_fade(b, bounds, to_f32);
-    if a.is_empty() {
-        return b;
-    }
-    if b.is_empty() {
-        return a;
-    }
-    let a_vert = to_f32(a.start_len) > 0.0 || to_f32(a.end_len) > 0.0;
-    let b_vert = to_f32(b.start_len) > 0.0 || to_f32(b.end_len) > 0.0;
-    if a_vert != b_vert {
-        return a;
-    }
-    let (start_pos, start_len) = match (to_f32(a.start_len) != 0.0, to_f32(b.start_len) != 0.0) {
-        (true, true) => {
-            let a_full = to_f32(a.start_pos) + to_f32(a.start_len).abs();
-            let b_full = to_f32(b.start_pos) + to_f32(b.start_len).abs();
-            if a_full >= b_full {
-                (a.start_pos, a.start_len)
-            } else {
-                (b.start_pos, b.start_len)
-            }
-        }
-        (true, false) => (a.start_pos, a.start_len),
-        (false, true) => (b.start_pos, b.start_len),
-        (false, false) => (P::default(), P::default()),
-    };
-    let (end_pos, end_len) = match (to_f32(a.end_len) != 0.0, to_f32(b.end_len) != 0.0) {
-        (true, true) => {
-            let a_full = to_f32(a.end_pos) - to_f32(a.end_len).abs();
-            let b_full = to_f32(b.end_pos) - to_f32(b.end_len).abs();
-            if a_full <= b_full {
-                (a.end_pos, a.end_len)
-            } else {
-                (b.end_pos, b.end_len)
-            }
-        }
-        (true, false) => (a.end_pos, a.end_len),
-        (false, true) => (b.end_pos, b.end_len),
-        (false, false) => (P::default(), P::default()),
-    };
-    EdgeFade {
-        start_pos,
-        start_len,
-        end_pos,
-        end_len,
-    }
 }
 
 /// Mandara patch: two content-mask corners closer than this (logical pixels, on both
@@ -2927,7 +2968,6 @@ where
     if bounds.is_empty() {
         return ContentMask::rect(bounds);
     }
-    let edge_fade = intersect_edge_fades(a.edge_fade, b.edge_fade, &bounds, &to_f32);
     let zero = P::default();
     let rectangular = |corners: &Corners<P>| {
         corners.top_left == zero
@@ -2936,11 +2976,7 @@ where
             && corners.bottom_left == zero
     };
     if rectangular(&a.corner_radii) && rectangular(&b.corner_radii) {
-        return ContentMask {
-            bounds,
-            corner_radii: Corners::default(),
-            edge_fade,
-        };
+        return ContentMask::rect(bounds);
     }
 
     let same_corner = |p: Point<P>, q: Point<P>| {
@@ -2969,7 +3005,6 @@ where
     ContentMask {
         bounds,
         corner_radii,
-        edge_fade,
     }
 }
 
@@ -2979,7 +3014,6 @@ impl<P: Clone + Debug + Default + PartialEq> ContentMask<P> {
         ContentMask {
             bounds,
             corner_radii: Corners::default(),
-            edge_fade: EdgeFade::default(),
         }
     }
 
@@ -2991,17 +3025,6 @@ impl<P: Clone + Debug + Default + PartialEq> ContentMask<P> {
             || self.corner_radii.bottom_right != zero
             || self.corner_radii.bottom_left != zero
     }
-
-    /// Mandara patch: whether any edge of the mask fades to transparent.
-    pub fn has_edge_fade(&self) -> bool {
-        !self.edge_fade.is_empty()
-    }
-
-    /// Mandara patch: attach an edge fade to this mask.
-    pub fn with_edge_fade(mut self, edge_fade: EdgeFade<P>) -> Self {
-        self.edge_fade = edge_fade;
-        self
-    }
 }
 
 impl ContentMask<Pixels> {
@@ -3010,7 +3033,6 @@ impl ContentMask<Pixels> {
         ContentMask {
             bounds: self.bounds.scale(factor),
             corner_radii: self.corner_radii.scale(factor),
-            edge_fade: self.edge_fade.scale(factor),
         }
     }
 
@@ -4098,7 +4120,7 @@ impl Window {
         }
         let underline = self.underline(origin, width, style);
         if exclusions.is_empty() {
-            self.next_frame.scene.insert_primitive(underline);
+            self.insert_scene_primitive(underline);
             return;
         }
 
@@ -4116,22 +4138,26 @@ impl Window {
             })
             .collect::<SmallVec<[_; 4]>>();
         if exclusions.is_empty() {
-            self.next_frame.scene.insert_primitive(underline);
+            self.insert_scene_primitive(underline);
             return;
         }
         exclusions.sort_unstable_by_key(|span| span.start);
 
         // Mandara patch: intersect with the span so a rounded mask keeps its corners.
         let scale_factor = self.scale_factor();
+        let fade_id = self.current_scene_edge_fade_id();
         let mut paint_span = |start, end| {
             let span = ContentMask::rect(Bounds::from_corners(
                 point(start, bounds.top()),
                 point(end, bounds.bottom()),
             ));
-            self.next_frame.scene.insert_primitive(Underline {
-                content_mask: underline.content_mask.intersect(&span, scale_factor),
-                ..underline
-            });
+            self.next_frame.scene.insert_primitive_with_edge_fade(
+                Underline {
+                    content_mask: underline.content_mask.intersect(&span, scale_factor),
+                    ..underline
+                },
+                fade_id,
+            );
         };
         let mut start = bounds.left();
         for exclusion in exclusions {
@@ -4212,7 +4238,6 @@ impl Window {
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
         let mask = self.content_mask();
         let scale = self.scale_factor();
-        let edge_fade = mask.edge_fade.scale(scale);
         if mask.is_rounded() {
             // Mandara patch: a rounded mask clips to its container's painted shape, so
             // snap it the way `paint_quad` snaps that container's background (rounding)
@@ -4221,14 +4246,9 @@ impl Window {
             ContentMask {
                 bounds: self.snap_bounds(mask.bounds),
                 corner_radii: mask.corner_radii.scale(scale),
-                edge_fade,
             }
         } else {
-            ContentMask {
-                bounds: self.cover_bounds(mask.bounds),
-                corner_radii: Corners::default(),
-                edge_fade,
-            }
+            ContentMask::rect(self.cover_bounds(mask.bounds))
         }
     }
 
@@ -4456,6 +4476,7 @@ impl Window {
         self.scene_animation_interval
             .set(self.rendered_frame.scene.animation_frame_interval());
         self.next_frame.clear();
+        self.current_scene_edge_fade = None;
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
@@ -4689,6 +4710,7 @@ impl Window {
         #[cfg(feature = "profiler")]
         let paint_start = Instant::now();
         self.invalidator.set_phase(DrawPhase::Paint);
+        self.current_scene_edge_fade = None;
         root_element.paint(self, cx);
 
         #[cfg(any(feature = "inspector", debug_assertions))]
@@ -4862,13 +4884,21 @@ impl Window {
                 if let Some(mut element) = element {
                     let content_mask =
                         self.next_frame.deferred_draws[deferred_draw_ix].content_mask;
+                    // Mandara patch: restore captured scroll edge-fade chain for deferred prepaint.
+                    let edge_fade = self.next_frame.deferred_draws[deferred_draw_ix]
+                        .edge_fade
+                        .clone();
                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                         self.with_rendered_view(current_view, |window| {
                             window.with_rem_size(Some(rem_size), |window| {
                                 window.with_absolute_element_offset(absolute_offset, |window| {
-                                    window.with_content_mask(content_mask, |window| {
-                                        element.prepaint(window, cx);
-                                    });
+                                    window.with_content_mask_and_edge_fade(
+                                        content_mask,
+                                        edge_fade.bands(),
+                                        |window| {
+                                            element.prepaint(window, cx);
+                                        },
+                                    );
                                 });
                             });
                         });
@@ -4917,14 +4947,20 @@ impl Window {
 
             let paint_start = self.paint_index();
             let content_mask = deferred_draw.content_mask;
+            // Mandara patch: restore captured scroll edge-fade chain for deferred paint.
+            let edge_fade = deferred_draw.edge_fade.clone();
             if let Some(element) = deferred_draw.element.as_mut() {
                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_content_mask(content_mask, |window| {
-                            window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                element.paint(window, cx);
-                            });
-                        })
+                        window.with_content_mask_and_edge_fade(
+                            content_mask,
+                            edge_fade.bands(),
+                            |window| {
+                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                    element.paint(window, cx);
+                                });
+                            },
+                        )
                     })
                 });
                 deferred_draw.accessed_entities.extend(accessed_entities);
@@ -4997,6 +5033,7 @@ impl Window {
                     element_id_stack: deferred_draw.element_id_stack.clone(),
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     content_mask: deferred_draw.content_mask,
+                    edge_fade: deferred_draw.edge_fade.clone(),
                     rem_size: deferred_draw.rem_size,
                     priority: deferred_draw.priority,
                     element: None,
@@ -5140,12 +5177,72 @@ impl Window {
         if let Some(mask) = mask {
             let mask = mask.intersect(&self.content_mask());
             self.content_mask_stack.push(mask);
+            // Mandara patch: prune active scroll edge fades to the tighter clip bounds so
+            // children outside every fade band drop to an empty chain (`EdgeFadeId::NONE`).
+            let pushed_fade = if let Some(current) = self.edge_fade_stack.last()
+                && !current.is_empty()
+            {
+                let pruned = current.pruned_to_bounds(&mask.bounds);
+                self.edge_fade_stack.push(pruned);
+                self.current_scene_edge_fade = None;
+                true
+            } else {
+                false
+            };
             let result = f(self);
+            if pushed_fade {
+                self.edge_fade_stack.pop();
+                self.current_scene_edge_fade = None;
+            }
             self.content_mask_stack.pop();
             result
         } else {
             f(self)
         }
+    }
+
+    /// Mandara patch: appends any non-empty `bands` (overlapping the current content mask
+    /// bounds) onto the active [`EdgeFadeChain`] for the duration of `f`, preserving all
+    /// outer fades on both the same and orthogonal axes.
+    #[inline]
+    pub fn with_edge_fade<R>(
+        &mut self,
+        bands: &[EdgeFadeBand<Pixels>],
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        if bands.iter().all(EdgeFadeBand::is_empty) {
+            return f(self);
+        }
+        let mask_bounds = self.content_mask().bounds;
+        let mut chain = self.edge_fade_stack.last().cloned().unwrap_or_default();
+        let before = chain.len();
+        for &band in bands {
+            if band.overlaps_bounds(&mask_bounds) {
+                chain.push_band(band);
+            }
+        }
+        if chain.len() == before {
+            return f(self);
+        }
+        self.edge_fade_stack.push(chain);
+        self.current_scene_edge_fade = None;
+        let result = f(self);
+        self.edge_fade_stack.pop();
+        self.current_scene_edge_fade = None;
+        result
+    }
+
+    /// Mandara patch: pushes `mask` (intersected with the current content mask) and
+    /// appends any non-empty `bands` to the active [`EdgeFadeChain`] for `f`.
+    #[inline]
+    pub fn with_content_mask_and_edge_fade<R>(
+        &mut self,
+        mask: Option<ContentMask<Pixels>>,
+        bands: &[EdgeFadeBand<Pixels>],
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_content_mask(mask, |window| window.with_edge_fade(bands, f))
     }
 
     /// Mandara patch: runs `f` under [`ContentMask::outline_within`] of the innermost
@@ -5405,6 +5502,44 @@ impl Window {
             })
     }
 
+    /// Mandara patch: obtain the current scroll edge-fade chain during prepaint or paint.
+    pub fn edge_fade(&self) -> EdgeFadeChain<Pixels> {
+        self.invalidator.debug_assert_paint_or_prepaint();
+        self.edge_fade_stack.last().cloned().unwrap_or_default()
+    }
+
+    /// Mandara patch: returns the [`EdgeFadeId`] interned in `next_frame.scene` for the
+    /// active scroll edge-fade chain, lazily interning and caching it per stack level.
+    pub(crate) fn current_scene_edge_fade_id(&mut self) -> EdgeFadeId {
+        if let Some(id) = self.current_scene_edge_fade {
+            return id;
+        }
+        let id = match self.edge_fade_stack.last() {
+            Some(chain) if !chain.is_empty() => {
+                let scale = self.scale_factor();
+                let scaled: SmallVec<[EdgeFadeBand<ScaledPixels>; 2]> = chain
+                    .bands()
+                    .iter()
+                    .map(|band| band.scale(scale))
+                    .collect();
+                self.next_frame.scene.intern_edge_fade_chain(&scaled)
+            }
+            _ => EdgeFadeId::NONE,
+        };
+        self.current_scene_edge_fade = Some(id);
+        id
+    }
+
+    /// Mandara patch: stamps the active scroll edge-fade id onto `primitive` and inserts it
+    /// into `next_frame.scene`.
+    #[inline]
+    fn insert_scene_primitive(&mut self, primitive: impl Into<Primitive>) {
+        let fade_id = self.current_scene_edge_fade_id();
+        self.next_frame
+            .scene
+            .insert_primitive_with_edge_fade(primitive, fade_id);
+    }
+
     /// Provide elements in the called function with a new namespace in which their identifiers must be unique.
     /// This can be used within a custom element to distinguish multiple sets of child elements.
     pub fn with_element_namespace<R>(
@@ -5594,12 +5729,17 @@ impl Window {
     ) {
         self.invalidator.debug_assert_prepaint();
         let parent_node = self.next_frame.dispatch_tree.active_node_id().unwrap();
+        // Mandara patch: capture scroll edge-fade chain pruned to the deferred content mask.
+        let edge_fade = content_mask
+            .map(|mask| self.edge_fade().pruned_to_bounds(&mask.bounds))
+            .unwrap_or_default();
         self.next_frame.deferred_draws.push(DeferredDraw {
             current_view: self.current_view(),
             parent_node,
             element_id_stack: self.element_id_stack.clone(),
             text_style_stack: self.text_style_stack.clone(),
             content_mask,
+            edge_fade,
             rem_size: self.rem_size(),
             priority,
             element: Some(element),
@@ -5653,6 +5793,8 @@ impl Window {
         let opacity = self.element_opacity();
         let element_bounds = self.cover_bounds(bounds);
         let element_corner_radii = corner_radii.scale(scale_factor);
+        // Mandara patch: stamp the active scroll edge-fade id onto each drop shadow.
+        let fade_id = self.current_scene_edge_fade_id();
         for shadow in shadows {
             if shadow.inset {
                 continue;
@@ -5668,7 +5810,7 @@ impl Window {
                 element_bounds,
                 element_corner_radii,
                 inset: 0,
-                pad: 0,
+                pad: fade_id.0,
             });
         }
     }
@@ -5689,6 +5831,8 @@ impl Window {
         let opacity = self.element_opacity();
         let element_bounds = self.cover_bounds(bounds);
         let element_corner_radii = corner_radii.scale(scale_factor);
+        // Mandara patch: stamp the active scroll edge-fade id onto each inset shadow.
+        let fade_id = self.current_scene_edge_fade_id();
         for shadow in shadows {
             if !shadow.inset {
                 continue;
@@ -5713,7 +5857,7 @@ impl Window {
                 element_bounds,
                 element_corner_radii,
                 inset: 1,
-                pad: 0,
+                pad: fade_id.0,
             });
         }
     }
@@ -5778,11 +5922,15 @@ impl Window {
 
         let opacity = self.element_opacity();
         let snapped_border_widths = self.snap_border_widths(quad.border_widths);
+        // Mandara patch: stamp the active scroll edge-fade id into Background's pad slot.
+        let fade_id = self.current_scene_edge_fade_id();
+        let mut background = quad.background.opacity(opacity);
+        background.set_edge_fade_id(fade_id.0);
         let quad = Quad {
             order: 0,
             bounds,
             content_mask: self.snapped_content_mask(),
-            background: quad.background.opacity(opacity),
+            background,
             border_color: quad.border_color.opacity(opacity),
             corner_radii: quad.corner_radii.scale(self.scale_factor()),
             border_widths: snapped_border_widths,
@@ -5833,8 +5981,7 @@ impl Window {
             let content_mask_bounds = quad.content_mask.bounds.intersect(&strip);
             if !content_mask_bounds.is_empty() {
                 self.next_frame.scene.insert_primitive(Quad {
-                    content_mask: ContentMask::rect(content_mask_bounds)
-                        .with_edge_fade(quad.content_mask.edge_fade),
+                    content_mask: ContentMask::rect(content_mask_bounds),
                     ..quad
                 });
             }
@@ -5853,9 +6000,7 @@ impl Window {
         path.content_mask = content_mask;
         let color: Background = color.into();
         path.color = color.opacity(opacity);
-        self.next_frame
-            .scene
-            .insert_primitive(path.scale(scale_factor));
+        self.insert_scene_primitive(path.scale(scale_factor));
     }
 
     /// Paint an underline into the scene for the next frame at the current z-index.
@@ -5873,7 +6018,7 @@ impl Window {
             return;
         }
         let underline = self.underline(origin, width, style);
-        self.next_frame.scene.insert_primitive(underline);
+        self.insert_scene_primitive(underline);
     }
 
     /// Paint a strikethrough into the scene for the next frame at the current z-index.
@@ -5899,7 +6044,7 @@ impl Window {
         };
         let opacity = self.element_opacity();
 
-        self.next_frame.scene.insert_primitive(Underline {
+        self.insert_scene_primitive(Underline {
             order: 0,
             pad: 0,
             bounds,
@@ -5989,7 +6134,7 @@ impl Window {
             let content_mask = self.snapped_content_mask();
 
             if subpixel_rendering {
-                self.next_frame.scene.insert_primitive(SubpixelSprite {
+                self.insert_scene_primitive(SubpixelSprite {
                     order: 0,
                     pad: 0,
                     bounds,
@@ -6000,7 +6145,7 @@ impl Window {
                     transformation: self.sprite_transformation(),
                 });
             } else {
-                self.next_frame.scene.insert_primitive(MonochromeSprite {
+                self.insert_scene_primitive(MonochromeSprite {
                     order: 0,
                     animation: SpriteAnimationId::NONE,
                     bounds,
@@ -6086,7 +6231,7 @@ impl Window {
             let content_mask = self.snapped_content_mask();
             let opacity = self.element_opacity();
 
-            self.next_frame.scene.insert_primitive(PolychromeSprite {
+            self.insert_scene_primitive(PolychromeSprite {
                 order: 0,
                 pad: 0,
                 grayscale: false.into(),
@@ -6192,7 +6337,9 @@ impl Window {
             .map_size(|size| size.ceil());
 
         let turn = self.sprite_transformation();
-        let sprite = MonochromeSprite {
+        // Mandara patch: stamp the active scroll edge-fade id into `tile.padding`.
+        let fade_id = self.current_scene_edge_fade_id();
+        let mut sprite = MonochromeSprite {
             order: 0,
             animation: SpriteAnimationId::NONE,
             bounds: final_bounds,
@@ -6202,6 +6349,7 @@ impl Window {
             // Mandara patch 16: the element's own turn, then the window's.
             transformation: turn.compose(transformation),
         };
+        sprite.tile.padding = fade_id.0;
         match animation {
             Some(mut animation) => {
                 animation.resting = turn;
@@ -6324,7 +6472,7 @@ impl Window {
             .scale(self.scale_factor());
         let opacity = self.element_opacity();
 
-        self.next_frame.scene.insert_primitive(PolychromeSprite {
+        self.insert_scene_primitive(PolychromeSprite {
             order: 0,
             pad: 0,
             grayscale: grayscale.into(),
@@ -12679,9 +12827,9 @@ mod mandara_rounded_mask_tests {
     use std::{cell::RefCell, rc::Rc};
 
     use crate::{
-        AppContext as _, Bounds, ContentMask, Context, Corners, EdgeFade, IntoElement,
-        ParentElement as _, Pixels, Render, ScaledPixels, Styled as _, TestAppContext, Window,
-        canvas, div, fill, point, px, red, size,
+        AppContext as _, Bounds, ContentMask, Context, Corners, EdgeFadeBand, EdgeFadeChain,
+        IntoElement, ParentElement as _, Pixels, Render, ScaledPixels, Styled as _, TestAppContext,
+        Window, canvas, div, fill, point, px, red, size,
     };
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -12695,7 +12843,6 @@ mod mandara_rounded_mask_tests {
         ContentMask {
             bounds,
             corner_radii: Corners::all(px(radius)),
-            edge_fade: EdgeFade::default(),
         }
     }
 
@@ -12733,12 +12880,10 @@ mod mandara_rounded_mask_tests {
         let a = ContentMask {
             bounds: rect(0., 0., 100., 100.),
             corner_radii: radii(8., 20., 0., 4.),
-            edge_fade: EdgeFade::default(),
         };
         let b = ContentMask {
             bounds: rect(0., 0., 100., 100.),
             corner_radii: radii(16., 10., 6., 0.),
-            edge_fade: EdgeFade::default(),
         };
         assert_eq!(a.intersect(&b).corner_radii, radii(16., 20., 6., 4.));
         assert_eq!(a.intersect(&b), b.intersect(&a));
@@ -12789,7 +12934,6 @@ mod mandara_rounded_mask_tests {
         let mask = ContentMask {
             bounds: rect(10., 20., 30., 40.),
             corner_radii: radii(1., 2., 3., 4.),
-            edge_fade: EdgeFade::vertical(px(20.), px(6.), px(60.), px(12.)),
         };
         let scaled = mask.scale(1.5);
         assert_eq!(scaled.bounds, mask.bounds.scale(1.5));
@@ -12802,15 +12946,6 @@ mod mandara_rounded_mask_tests {
                 bottom_left: ScaledPixels(6.),
             }
         );
-        assert_eq!(
-            scaled.edge_fade,
-            EdgeFade::vertical(
-                ScaledPixels(30.),
-                ScaledPixels(9.),
-                ScaledPixels(90.),
-                ScaledPixels(18.),
-            )
-        );
         // Device-pixel intersection scales the shared-corner tolerance too.
         let parent = rounded(rect(0., 0., 100., 100.), 12.).scale(2.);
         let nearly = ContentMask::rect(rect(0.4, 0.4, 99.2, 99.2)).scale(2.);
@@ -12822,25 +12957,64 @@ mod mandara_rounded_mask_tests {
     }
 
     #[test]
-    fn edge_fade_survives_nested_clips_and_prunes_outside_fade_band() {
-        let scroller = ContentMask::rect(rect(0., 100., 300., 200.))
-            .with_edge_fade(EdgeFade::vertical(px(100.), px(20.), px(300.), px(22.)));
+    fn edge_fade_chain_prunes_outside_fade_bands_and_preserves_nested_fades() {
+        let outer_v = EdgeFadeBand::vertical(px(100.), px(20.), px(300.), px(22.));
+        let mut chain = EdgeFadeChain::default();
+        chain.push_band(outer_v);
 
-        let row_in_fade = ContentMask::rect(rect(16., 282., 200., 16.));
-        let intersected = scroller.intersect(&row_in_fade);
-        assert_eq!(intersected.bounds, row_in_fade.bounds);
+        // A child overlapping the bottom fade keeps the outer band.
+        let row_in_fade = rect(16., 282., 200., 16.);
+        assert_eq!(chain.pruned_to_bounds(&row_in_fade).bands(), &[outer_v]);
+
+        // A child in the clear middle drops to empty (`EdgeFadeId::NONE`).
+        let row_in_middle = rect(16., 150., 200., 16.);
+        assert!(chain.pruned_to_bounds(&row_in_middle).is_empty());
+
+        // Cross-axis nested fade: horizontal inside vertical inside the outer fade band
+        // preserves BOTH bands instead of dropping the outer fade.
+        let inner_h = EdgeFadeBand::horizontal(px(10.), px(18.), px(290.), px(18.));
+        let mut cross_axis = chain.pruned_to_bounds(&rect(10., 105., 280., 30.));
+        cross_axis.push_band(inner_h);
+        assert_eq!(cross_axis.bands(), &[outer_v, inner_h]);
+
+        // Same-axis nested fade: inner vertical inside outer vertical preserves BOTH bands.
+        let inner_v = EdgeFadeBand::vertical(px(105.), px(16.), px(250.), px(16.));
+        let mut same_axis = chain.pruned_to_bounds(&rect(10., 105., 280., 145.));
+        same_axis.push_band(inner_v);
+        assert_eq!(same_axis.bands(), &[outer_v, inner_v]);
+
+        // Pushing an identical band is a deduplicated no-op.
+        same_axis.push_band(inner_v);
+        assert_eq!(same_axis.bands(), &[outer_v, inner_v]);
+
+        // Pruning is commutative with bounds intersection: pruning with A then B equals
+        // pruning with A.intersect(B), and band evaluation is symmetric across order.
+        let mut a_then_b = EdgeFadeChain::default();
+        a_then_b.push_band(outer_v);
+        a_then_b.push_band(inner_h);
+        let box_a = rect(0., 100., 200., 200.);
+        let box_b = rect(50., 140., 200., 120.);
+        let mut ab = a_then_b.pruned_to_bounds(&box_a);
+        ab.prune_to_bounds(&box_b);
+        let mut ba = a_then_b.pruned_to_bounds(&box_b);
+        ba.prune_to_bounds(&box_a);
+        assert_eq!(ab, ba);
+        assert_eq!(ab, a_then_b.pruned_to_bounds(&box_a.intersect(&box_b)));
+        // Neither outer_v ([100..120], [278..300]) nor inner_h ([10..28], [272..290])
+        // overlaps [50..200] x [140..260], so both drop cleanly.
+        assert!(ab.is_empty());
+
+        // Scaling scales every band into device pixels.
+        let scaled = EdgeFadeBand::vertical(px(20.), px(6.), px(60.), px(12.)).scale(1.5);
         assert_eq!(
-            intersected.edge_fade,
-            EdgeFade::vertical(px(0.), px(0.), px(300.), px(22.))
+            scaled,
+            EdgeFadeBand::vertical(
+                ScaledPixels(30.),
+                ScaledPixels(9.),
+                ScaledPixels(90.),
+                ScaledPixels(18.),
+            )
         );
-        assert_eq!(row_in_fade.intersect(&scroller), intersected);
-
-        let row_in_middle = ContentMask::rect(rect(16., 150., 200., 16.));
-        assert!(!scroller.intersect(&row_in_middle).has_edge_fade());
-
-        let tabs = ContentMask::rect(rect(10., 140., 280., 30.))
-            .with_edge_fade(EdgeFade::horizontal(px(10.), px(18.), px(290.), px(18.)));
-        assert_eq!(scroller.intersect(&tabs).edge_fade, tabs.edge_fade);
     }
 
     /// The content mask seen by a child, the mask of a quad it paints, and the

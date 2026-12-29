@@ -163,7 +163,7 @@ impl Glass {
         if band.size.width <= px(0.0) || band.size.height <= px(0.0) {
             return;
         }
-        let mask = ContentMask::rect(band);
+        let mask = ContentMask { bounds: band, corner_radii: Corners::default() };
         window.with_content_mask(Some(mask), |window| match self.cut {
             Some(corner) => {
                 let ink = cut::Ink { fill: Some(fill.0), fill_end: fill.1, outline: None };
@@ -209,11 +209,7 @@ impl Glass {
         // the window's own corners.
         let (left, top, right, bottom) = (nav.left(), nav.top(), nav.right(), nav.bottom());
         let half = (nav.size.width.min(nav.size.height) / 2.0).max(px(0.0));
-        let window_mask = ContentMask {
-            bounds,
-            corner_radii: self.cut.map_or(self.corners, |cut| Corners::all(px(cut.inscribed_radius()))),
-            edge_fade: gpui::EdgeFade::default(),
-        };
+        let window_mask = ContentMask { bounds, corner_radii: self.cut.map_or(self.corners, |cut| Corners::all(px(cut.inscribed_radius()))) };
         for (r, x, y, center) in [
             (self.nav_corners.top_left, left, top, FlareCenter::BottomRight),
             (self.nav_corners.top_right, right, top, FlareCenter::BottomLeft),

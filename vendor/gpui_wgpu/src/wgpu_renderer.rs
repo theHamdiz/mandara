@@ -117,7 +117,6 @@ struct SurfaceParams {
     /// Mandara patch: matches WGSL `ContentMask` (surfaces are not drawn on this
     /// renderer, but the uniform's layout follows the shader).
     content_mask_corner_radii: [f32; 4],
-    content_mask_edge_fade: [f32; 4],
 }
 
 #[repr(C)]
@@ -435,6 +434,8 @@ struct WgpuRendererCore {
     path_texture_usage: PathTextureUsage,
     path_globals_offset: u64,
     gamma_offset: u64,
+    /// Mandara patch: offset of the 64-entry scroll edge-fade table inside `globals_buffer`.
+    edge_fades_offset: u64,
     instance_data_capacity: u64,
     max_instance_data_size: u64,
     instance_data_alignment: u64,
@@ -743,6 +744,20 @@ impl WgpuRendererCore {
                             has_dynamic_offset: false,
                             min_binding_size: NonZeroU64::new(
                                 std::mem::size_of::<GammaParams>() as u64
+                            ),
+                        },
+                        count: None,
+                    },
+                    // Mandara patch: per-frame parent-linked scroll edge-fade table.
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: NonZeroU64::new(
+                                (gpui::MAX_EDGE_FADES * std::mem::size_of::<gpui::EdgeFadeEntry>())
+                                    as u64,
                             ),
                         },
                         count: None,
@@ -1484,11 +1499,16 @@ impl WgpuRendererCore {
         let uniform_alignment = device.limits().min_uniform_buffer_offset_alignment as u64;
         let globals_size = std::mem::size_of::<GlobalParams>() as u64;
         let gamma_size = std::mem::size_of::<GammaParams>() as u64;
+        // Mandara patch: reserve uniform space for the 64-entry scroll edge-fade table.
+        let edge_fades_size =
+            (gpui::MAX_EDGE_FADES * std::mem::size_of::<gpui::EdgeFadeEntry>()) as u64;
         let path_globals_offset = globals_size.next_multiple_of(uniform_alignment);
         let gamma_offset = (path_globals_offset + globals_size).next_multiple_of(uniform_alignment);
+        let edge_fades_offset =
+            (gamma_offset + gamma_size).next_multiple_of(uniform_alignment);
         let globals_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals_buffer"),
-            size: gamma_offset + gamma_size,
+            size: edge_fades_offset + edge_fades_size,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1551,6 +1571,15 @@ impl WgpuRendererCore {
                         size: NonZeroU64::new(gamma_size),
                     }),
                 },
+                // Mandara patch: bind the scroll edge-fade uniform table.
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &globals_buffer,
+                        offset: edge_fades_offset,
+                        size: NonZeroU64::new(edge_fades_size),
+                    }),
+                },
             ],
         });
         let path_globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1571,6 +1600,15 @@ impl WgpuRendererCore {
                         buffer: &globals_buffer,
                         offset: gamma_offset,
                         size: NonZeroU64::new(gamma_size),
+                    }),
+                },
+                // Mandara patch: bind the scroll edge-fade uniform table.
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &globals_buffer,
+                        offset: edge_fades_offset,
+                        size: NonZeroU64::new(edge_fades_size),
                     }),
                 },
             ],
@@ -1599,6 +1637,7 @@ impl WgpuRendererCore {
             path_texture_usage: PathTextureUsage::default(),
             path_globals_offset,
             gamma_offset,
+            edge_fades_offset,
             instance_data_capacity,
             max_instance_data_size,
             instance_data_alignment,
@@ -1779,6 +1818,17 @@ impl WgpuRendererCore {
             self.gamma_offset,
             bytemuck::bytes_of(&gamma_params),
         );
+        // Mandara patch: upload the per-frame scroll edge-fade table only when fades are active.
+        let edge_fades = scene.edge_fades();
+        if !edge_fades.is_empty() {
+            let count = edge_fades.len().min(gpui::MAX_EDGE_FADES);
+            let bytes = unsafe { Self::instance_bytes(&edge_fades[..count]) };
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                self.edge_fades_offset,
+                bytes,
+            );
+        }
 
         self.record_frame(scene, target_view, clear_color, [size.width.0 as f32, size.height.0 as f32])
             .inspect_err(|_| {
@@ -2279,10 +2329,13 @@ impl WgpuRendererCore {
         let mut vertices = Vec::new();
         for path in paths {
             let bounds = path.clipped_bounds();
+            // Mandara patch: stamp the path's scroll edge-fade id into Background's pad slot.
+            let mut color = path.color;
+            color.set_edge_fade_id(path.edge_fade_id.0);
             vertices.extend(path.vertices.iter().map(|v| PathRasterizationVertex {
                 xy_position: v.xy_position,
                 st_position: v.st_position,
-                color: path.color,
+                color,
                 bounds,
                 content_mask: path.content_mask,
             }));
@@ -3388,7 +3441,6 @@ mod tests {
                 },
             },
             corner_radii: Corners::all(ScaledPixels(radius)),
-            edge_fade: gpui::EdgeFade::default(),
         }
     }
 
@@ -3459,28 +3511,26 @@ mod tests {
         let mut scene = Scene::default();
 
         // Vertical fade on a red quad: y in [16, 80], top fade 16 px, bottom fade 20 px.
+        let v_fade = scene.intern_edge_fade_chain(&[gpui::EdgeFadeBand::vertical(
+            ScaledPixels(16.0),
+            ScaledPixels(16.0),
+            ScaledPixels(80.0),
+            ScaledPixels(20.0),
+        )]);
         let mut quad = solid_quad(0.0, 0.0, 96.0, 96.0, gpui::red());
-        quad.content_mask = rounded_mask(16.0, 16.0, 64.0, 0.0).with_edge_fade(
-            gpui::EdgeFade::vertical(
-                ScaledPixels(16.0),
-                ScaledPixels(16.0),
-                ScaledPixels(80.0),
-                ScaledPixels(20.0),
-            ),
-        );
-        scene.insert_primitive(quad);
+        quad.content_mask = rounded_mask(16.0, 16.0, 64.0, 0.0);
+        scene.insert_primitive_with_edge_fade(quad, v_fade);
 
         // Horizontal fade on a blue path: x in [112, 176], left fade 16 px, right fade 16 px.
+        let h_fade = scene.intern_edge_fade_chain(&[gpui::EdgeFadeBand::horizontal(
+            ScaledPixels(112.0),
+            ScaledPixels(16.0),
+            ScaledPixels(176.0),
+            ScaledPixels(16.0),
+        )]);
         let mut path = rect_path(96.0, 0.0, 96.0, 96.0, gpui::blue().into());
-        path.content_mask = rounded_mask(112.0, 16.0, 64.0, 0.0).with_edge_fade(
-            gpui::EdgeFade::horizontal(
-                ScaledPixels(112.0),
-                ScaledPixels(16.0),
-                ScaledPixels(176.0),
-                ScaledPixels(16.0),
-            ),
-        );
-        scene.insert_primitive(path);
+        path.content_mask = rounded_mask(112.0, 16.0, 64.0, 0.0);
+        scene.insert_primitive_with_edge_fade(path, h_fade);
 
         scene.finish();
         let image = renderer.render_scene_to_image(&scene, frame)?;
@@ -3507,6 +3557,272 @@ mod tests {
         let right_edge = image.get_pixel(175, 48).0[2];
         assert!(left_edge < left_mid && left_mid < 250, "left fade should ramp up: {left_edge} -> {left_mid}");
         assert!(right_edge < right_mid && right_mid < 250, "right fade should ramp down: {right_mid} -> {right_edge}");
+        Ok(())
+    }
+
+    /// Mandara patch: every GPU primitive type (quads, shadows, paths, underlines,
+    /// monochrome sprites, polychrome sprites) respects the 0-byte-per-primitive
+    /// edge-fade table, including combined with rounded content-mask corners.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edge_fade_covers_all_primitive_types_and_rounded_corners() -> anyhow::Result<()> {
+        use gpui::{
+            AtlasKey, FontId, GlyphId, ImageId, PlatformAtlas, RenderGlyphParams,
+            RenderImageParams, TransformationMatrix, Underline, px,
+        };
+        use std::borrow::Cow;
+
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let frame = device_size(384, 96);
+        let mut scene = Scene::default();
+
+        // Shared vertical fade: y in [16, 80], top fade 20 px, bottom fade 20 px.
+        let v_fade = scene.intern_edge_fade_chain(&[gpui::EdgeFadeBand::vertical(
+            ScaledPixels(16.0),
+            ScaledPixels(20.0),
+            ScaledPixels(80.0),
+            ScaledPixels(20.0),
+        )]);
+        let col_mask = |x: f32, radius: f32| rounded_mask(x, 16.0, 64.0, radius);
+
+        // Column 0 (x=0..64): Quad with rounded corners + vertical fade.
+        let mut quad = solid_quad(0.0, 0.0, 64.0, 96.0, gpui::red());
+        quad.content_mask = col_mask(0.0, 14.0);
+        scene.insert_primitive_with_edge_fade(quad, v_fade);
+
+        // Column 1 (x=64..128): Shadow (blur = 0 for crisp predictable fill).
+        let shadow_bounds = solid_quad(64.0, 0.0, 64.0, 96.0, gpui::red()).bounds;
+        scene.insert_primitive_with_edge_fade(
+            Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(0.0),
+                bounds: shadow_bounds,
+                corner_radii: Corners::default(),
+                content_mask: col_mask(64.0, 0.0),
+                color: gpui::red(),
+                element_bounds: shadow_bounds,
+                element_corner_radii: Corners::default(),
+                inset: 0,
+                pad: 0,
+            },
+            v_fade,
+        );
+
+        // Column 2 (x=128..192): Path.
+        let mut path = rect_path(128.0, 0.0, 64.0, 96.0, gpui::red().into());
+        path.content_mask = col_mask(128.0, 0.0);
+        scene.insert_primitive_with_edge_fade(path, v_fade);
+
+        // Column 3 (x=192..256): Underline (solid vertical bar covering the fade zone).
+        let ul_bounds = solid_quad(192.0, 0.0, 64.0, 96.0, gpui::red()).bounds;
+        scene.insert_primitive_with_edge_fade(
+            Underline {
+                order: 0,
+                pad: 0,
+                bounds: ul_bounds,
+                content_mask: col_mask(192.0, 0.0),
+                color: gpui::red(),
+                thickness: ScaledPixels(96.0),
+                wavy: false.into(),
+            },
+            v_fade,
+        );
+
+        // Column 4 (x=256..320): MonochromeSprite.
+        let glyph_params = RenderGlyphParams {
+            font_id: FontId(91),
+            glyph_id: GlyphId(1),
+            font_size: px(16.0),
+            subpixel_variant: Default::default(),
+            scale_factor: 1.0,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let mono_cov = [255u8].repeat(16 * 16);
+        let mono_tile = renderer
+            .core
+            .atlas
+            .get_or_insert_with(AtlasKey::Glyph(glyph_params), &mut || {
+                Ok(Some((device_size(16, 16), Cow::Borrowed(&mono_cov))))
+            })?
+            .unwrap();
+        scene.insert_primitive_with_edge_fade(
+            MonochromeSprite {
+                order: 0,
+                animation: gpui::SpriteAnimationId::NONE,
+                tile: mono_tile,
+                bounds: solid_quad(256.0, 0.0, 64.0, 96.0, gpui::red()).bounds,
+                content_mask: col_mask(256.0, 0.0),
+                color: gpui::red(),
+                transformation: TransformationMatrix::unit(),
+            },
+            v_fade,
+        );
+
+        // Column 5 (x=320..384): PolychromeSprite (solid red BGRA = [0, 0, 255, 255]).
+        let poly_bytes = [0u8, 0, 255, 255].repeat(4 * 4);
+        let poly_tile = renderer
+            .core
+            .atlas
+            .get_or_insert_with(
+                AtlasKey::Image(RenderImageParams {
+                    image_id: ImageId(777),
+                    frame_index: 0,
+                }),
+                &mut || Ok(Some((device_size(4, 4), Cow::Borrowed(&poly_bytes)))),
+            )?
+            .unwrap();
+        scene.insert_primitive_with_edge_fade(
+            PolychromeSprite {
+                order: 0,
+                pad: 0,
+                tile: poly_tile,
+                grayscale: false.into(),
+                opacity: 1.0,
+                bounds: solid_quad(320.0, 0.0, 64.0, 96.0, gpui::red()).bounds,
+                content_mask: col_mask(320.0, 0.0),
+                corner_radii: Corners::default(),
+                transformation: TransformationMatrix::unit(),
+                clip_planes: Default::default(),
+            },
+            v_fade,
+        );
+
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, frame)?;
+
+        // Rounded corner on column 0 is still cut cleanly outside the arc.
+        assert_pixel(&image, 1, 17, BLACK);
+
+        // Every single primitive column has full red in the middle and ramps smoothly at
+        // both top (y=16..36) and bottom (y=60..80).
+        for (col, name) in [
+            (0u32, "quad+rounded"),
+            (1, "shadow"),
+            (2, "path"),
+            (3, "underline"),
+            (4, "mono_sprite"),
+            (5, "poly_sprite"),
+        ] {
+            let cx = col * 64 + 32;
+            let mid = image.get_pixel(cx, 48).0[0];
+            let top_edge = image.get_pixel(cx, 16).0[0];
+            let top_mid = image.get_pixel(cx, 26).0[0];
+            let bot_mid = image.get_pixel(cx, 70).0[0];
+            let bot_edge = image.get_pixel(cx, 79).0[0];
+            assert!(mid >= 250, "{name}: clear middle should be full red, was {mid}");
+            assert!(
+                top_edge < 25 && top_edge < top_mid && top_mid < 200,
+                "{name}: top fade should ramp smoothly: edge={top_edge}, mid={top_mid}"
+            );
+            assert!(
+                bot_edge < 25 && bot_edge < bot_mid && bot_mid < 200,
+                "{name}: bottom fade should ramp smoothly: mid={bot_mid}, edge={bot_edge}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Mandara patch: parent-linked edge-fade chains multiply cleanly for both
+    /// cross-axis nesting (horizontal inside vertical) and same-axis nesting
+    /// (inner vertical inside outer vertical, fading to 0 at the inner clip edge
+    /// instead of hard-cutting), independent of band ordering.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edge_fade_nested_cross_axis_and_same_axis_multiply_cleanly() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let frame = device_size(256, 96);
+        let mut scene = Scene::default();
+
+        // 1) Cross-axis: outer vertical [16..80] (20px fades) + inner horizontal [16..80] (20px fades).
+        let outer_v = gpui::EdgeFadeBand::vertical(
+            ScaledPixels(16.0),
+            ScaledPixels(20.0),
+            ScaledPixels(80.0),
+            ScaledPixels(20.0),
+        );
+        let inner_h = gpui::EdgeFadeBand::horizontal(
+            ScaledPixels(16.0),
+            ScaledPixels(20.0),
+            ScaledPixels(80.0),
+            ScaledPixels(20.0),
+        );
+        let cross_id = scene.intern_edge_fade_chain(&[outer_v, inner_h]);
+        let mut cross_quad = solid_quad(0.0, 0.0, 96.0, 96.0, gpui::red());
+        cross_quad.content_mask = rounded_mask(16.0, 16.0, 64.0, 0.0);
+        scene.insert_primitive_with_edge_fade(cross_quad, cross_id);
+
+        // 2) Same-axis: outer vertical [16..88] (24px top fade) + inner vertical [28..80] (20px top fade).
+        //    Inner clip starts at y=28 (halfway through the outer fade): pixel at y=28 must fade to
+        //    near-0 (inner band = 0 -> outer * inner = 0), NOT hard-cut at ~50% alpha!
+        let outer_same = gpui::EdgeFadeBand::vertical(
+            ScaledPixels(16.0),
+            ScaledPixels(24.0),
+            ScaledPixels(88.0),
+            ScaledPixels(0.0),
+        );
+        let inner_same = gpui::EdgeFadeBand::vertical(
+            ScaledPixels(28.0),
+            ScaledPixels(20.0),
+            ScaledPixels(80.0),
+            ScaledPixels(0.0),
+        );
+        let same_id = scene.intern_edge_fade_chain(&[outer_same, inner_same]);
+        let mut same_quad = solid_quad(96.0, 0.0, 80.0, 96.0, gpui::red());
+        same_quad.content_mask = ContentMask::rect(
+            solid_quad(104.0, 28.0, 64.0, 52.0, gpui::red()).bounds,
+        );
+        scene.insert_primitive_with_edge_fade(same_quad, same_id);
+
+        // 3) Reversed band order for same-axis nesting: proves commutativity on GPU.
+        let same_rev_id = scene.intern_edge_fade_chain(&[inner_same, outer_same]);
+        let mut same_rev_quad = solid_quad(176.0, 0.0, 80.0, 96.0, gpui::red());
+        same_rev_quad.content_mask = ContentMask::rect(
+            solid_quad(184.0, 28.0, 64.0, 52.0, gpui::red()).bounds,
+        );
+        scene.insert_primitive_with_edge_fade(same_rev_quad, same_rev_id);
+
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, frame)?;
+
+        // Cross-axis: clear center is full red; single-edge midpoints are ~0.5; corner where
+        // BOTH fades overlap is ~0.25 (product of both smoothsteps, strictly dimmer than either).
+        assert_pixel(&image, 48, 48, RED);
+        let top_only = image.get_pixel(48, 26).0[0];
+        let left_only = image.get_pixel(26, 48).0[0];
+        let corner_both = image.get_pixel(26, 26).0[0];
+        assert!((110..=145).contains(&top_only), "top-only midpoint ~128, was {top_only}");
+        assert!((110..=145).contains(&left_only), "left-only midpoint ~128, was {left_only}");
+        assert!(
+            (45..=85).contains(&corner_both) && corner_both < top_only && corner_both < left_only,
+            "cross-axis corner should multiply (~64): corner={corner_both}, top={top_only}, left={left_only}"
+        );
+
+        // Same-axis: pixel at inner clip edge y=28 fades to near-0 (NOT a ~128 hard cut!),
+        // midpoint y=38 is strictly dimmer than a single fade, and y=60 is full red.
+        let inner_edge = image.get_pixel(136, 28).0[0];
+        let inner_mid = image.get_pixel(136, 38).0[0];
+        let inner_full = image.get_pixel(136, 60).0[0];
+        assert!(
+            inner_edge <= 12,
+            "same-axis inner clip edge must fade to ~0 (not hard-cut), was {inner_edge}"
+        );
+        assert!(
+            inner_edge < inner_mid && inner_mid < 140,
+            "same-axis overlap should ramp smoothly: edge={inner_edge}, mid={inner_mid}"
+        );
+        assert!(inner_full >= 250, "clear interior should be full red, was {inner_full}");
+
+        // Commutativity: reversed chain order produces identical pixel values.
+        for y in [28u32, 34, 38, 44, 60] {
+            let a = image.get_pixel(136, y).0[0];
+            let b = image.get_pixel(216, y).0[0];
+            assert!(
+                a.abs_diff(b) <= 1,
+                "same-axis chain order must be commutative at y={y}: {a} vs {b}"
+            );
+        }
         Ok(())
     }
 
@@ -4147,15 +4463,18 @@ mod tests {
 
     #[test]
     fn webgl_record_sizes_match_shader_word_strides() {
-        // Mandara patch: every content mask gained 4 words of corner radii and 4 words of edge fade.
-        assert_eq!(std::mem::size_of::<Quad>(), 48 * 4);
-        assert_eq!(std::mem::size_of::<Shadow>(), 36 * 4);
-        assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 38 * 4);
+        // Mandara patch: every content mask gained 4 words of corner radii; edge fades
+        // use each primitive's existing padding word (0 bytes added per primitive).
+        assert_eq!(std::mem::size_of::<ContentMask<ScaledPixels>>(), 8 * 4);
+        assert_eq!(std::mem::size_of::<gpui::EdgeFadeEntry>(), 8 * 4);
+        assert_eq!(std::mem::size_of::<Quad>(), 44 * 4);
+        assert_eq!(std::mem::size_of::<Shadow>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 34 * 4);
         assert_eq!(std::mem::size_of::<PathSprite>(), 4 * 4);
-        assert_eq!(std::mem::size_of::<Underline>(), 24 * 4);
-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 36 * 4);
-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 36 * 4);
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 46 * 4);
+        assert_eq!(std::mem::size_of::<Underline>(), 20 * 4);
+        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 32 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 42 * 4);
     }
 
     #[test]
@@ -4189,12 +4508,6 @@ mod tests {
                     top_right: 10.0.into(),
                     bottom_right: 9.5.into(),
                     bottom_left: 10.5.into(),
-                },
-                edge_fade: gpui::EdgeFade {
-                    start_pos: 34.0.into(),
-                    start_len: 35.0.into(),
-                    end_pos: 36.0.into(),
-                    end_len: 37.0.into(),
                 },
             },
             background: linear_gradient(
@@ -4258,10 +4571,6 @@ mod tests {
                 10.0_f32.to_bits(),
                 9.5_f32.to_bits(),
                 10.5_f32.to_bits(),
-                34.0_f32.to_bits(),
-                35.0_f32.to_bits(),
-                36.0_f32.to_bits(),
-                37.0_f32.to_bits(),
                 1,
                 1,
                 0,

@@ -253,6 +253,7 @@ const STDERR_RULE_ALPHA: f32 = 0.7;
 const LOG_TEXT_ALPHA: f32 = 0.86;
 const NESTED_RADIUS_INSET_PX: f32 = 4.0;
 const MIN_NESTED_RADIUS_PX: f32 = 8.0;
+/// Footer glyph; column labels.
 const FOOTER_ICON_PX: f32 = 11.0;
 const COLUMN_LABEL_ALPHA: f32 = 0.85;
 /// Gap between the column labels and the list, and between controls and

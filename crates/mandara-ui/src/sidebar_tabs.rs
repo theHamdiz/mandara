@@ -199,6 +199,7 @@ const BADGE_PAD_PX: f32 = 5.0;
 const BADGE_TEXT_PX: f32 = 10.0;
 const BADGE_MAX: usize = 99;
 const RENAME_W_PX: f32 = 120.0;
+/// Edge fade width for tabs scrolled past the strip's edges.
 const STRIP_FADE_PX: f32 = 22.0;
 /// Room kept beside a tab scrolled into view (its neighbour peeks out).
 const SCROLL_MARGIN_PX: f32 = 18.0;
@@ -835,7 +836,6 @@ impl SidebarTabs {
         let pan_handle = handle.clone();
         let track = div()
             .id("sidebar-tabs-track")
-            .relative()
             .min_w(px(0.0))
             .p(px(STRIP_PAD_PX))
             .rounded_full()

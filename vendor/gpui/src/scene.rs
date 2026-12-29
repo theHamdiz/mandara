@@ -5,9 +5,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree, point,
+    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, EdgeFadeBand, Edges, Hsla,
+    Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation, bounds_tree::BoundsTree,
+    point,
 };
+use smallvec::SmallVec;
 use std::{
     fmt::Debug,
     iter::Peekable,
@@ -22,6 +24,33 @@ pub type PathVertex_ScaledPixels = PathVertex<ScaledPixels>;
 
 #[expect(missing_docs)]
 pub type DrawOrder = u32;
+
+/// Mandara patch: index into [`Scene::edge_fades`], packed into each GPU primitive's
+/// existing padding word (`0` = no scroll edge fade).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub struct EdgeFadeId(pub u32);
+
+impl EdgeFadeId {
+    /// Sentinel indicating no edge fade is active.
+    pub const NONE: Self = Self(0);
+}
+
+/// Mandara patch: capacity of the per-frame GPU scroll edge-fade table (`0` is reserved
+/// for [`EdgeFadeId::NONE`], leaving 63 distinct fade entries per frame).
+pub const MAX_EDGE_FADES: usize = 64;
+
+/// Mandara patch: one parent-linked GPU edge-fade band in the per-frame uniform table
+/// (32 bytes, 16-byte aligned for WGSL `var<uniform>` arrays).
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct EdgeFadeEntry {
+    /// `[start_pos, start_len, end_pos, end_len]` in device pixels (positive lengths fade
+    /// along Y; negative lengths fade along X).
+    pub band: [f32; 4],
+    /// `meta[0]` is the parent [`EdgeFadeId`] (`0` = none); `meta[1..4]` are zero padding.
+    pub meta: [u32; 4],
+}
 
 /// A boolean stored as a `u32` so that GPU-facing structs contain no
 /// compiler-inserted padding bytes, which would be undefined behavior to
@@ -55,6 +84,9 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     /// Mandara patch 7: full-surface image transitions ([`TransitionSprite`]).
     pub transitions: Vec<TransitionSprite>,
+    /// Mandara patch: per-frame parent-linked GPU scroll edge-fade table (empty when no
+    /// scroll fades are active in the frame).
+    edge_fades: Vec<EdgeFadeEntry>,
     sort_keys: Vec<(u64, u32)>,
     /// Mandara patch 25: quads outside their mask are kept too, so that the
     /// places of live quads don't depend on how far they reach just now.
@@ -77,6 +109,7 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.transitions.clear();
+        self.edge_fades.clear();
         self.animations.clear();
     }
 
@@ -142,6 +175,7 @@ impl Scene {
         self.polychrome_sprites.shrink_to_fit();
         self.surfaces.shrink_to_fit();
         self.transitions.shrink_to_fit();
+        self.edge_fades.shrink_to_fit();
         self.sort_keys = Vec::new();
         self.animations.shrink_to_fit();
     }
@@ -163,8 +197,97 @@ impl Scene {
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
+    /// Mandara patch: returns the per-frame scroll edge-fade uniform table (empty when
+    /// no fades were interned in this frame).
+    pub fn edge_fades(&self) -> &[EdgeFadeEntry] {
+        &self.edge_fades
+    }
+
+    /// Mandara patch: interns a single device-pixel edge-fade band chained onto `parent`,
+    /// deduplicating identical `(band, parent)` entries and saturating gracefully at
+    /// [`MAX_EDGE_FADES`].
+    pub fn intern_edge_fade_entry(
+        &mut self,
+        band: EdgeFadeBand<ScaledPixels>,
+        parent: EdgeFadeId,
+    ) -> EdgeFadeId {
+        if band.is_empty() {
+            return parent;
+        }
+        let raw = band.to_raw();
+        let raw_bits = raw.map(f32::to_bits);
+        for (index, entry) in self.edge_fades.iter().enumerate().skip(1) {
+            if entry.band.map(f32::to_bits) == raw_bits && entry.meta[0] == parent.0 {
+                return EdgeFadeId(index as u32);
+            }
+        }
+        if self.edge_fades.is_empty() {
+            self.edge_fades.push(EdgeFadeEntry::default());
+        }
+        if self.edge_fades.len() >= MAX_EDGE_FADES {
+            return parent;
+        }
+        let id = EdgeFadeId(self.edge_fades.len() as u32);
+        self.edge_fades.push(EdgeFadeEntry {
+            band: raw,
+            meta: [parent.0, 0, 0, 0],
+        });
+        id
+    }
+
+    /// Mandara patch: interns an ordered outermost-to-innermost slice of device-pixel
+    /// edge-fade bands into a parent-linked chain, returning [`EdgeFadeId::NONE`] when
+    /// empty (with zero allocations).
+    pub fn intern_edge_fade_chain(&mut self, chain: &[EdgeFadeBand<ScaledPixels>]) -> EdgeFadeId {
+        let mut id = EdgeFadeId::NONE;
+        for band in chain {
+            id = self.intern_edge_fade_entry(*band, id);
+        }
+        id
+    }
+
+    /// Mandara patch: remaps a fade id from `prev_scene` into `self` during [`Self::replay`]
+    /// and live quad updates (`window/live.rs`).
+    pub(crate) fn remap_edge_fade_id(
+        &mut self,
+        old_id: EdgeFadeId,
+        prev_scene: &Scene,
+    ) -> EdgeFadeId {
+        if old_id == EdgeFadeId::NONE {
+            return EdgeFadeId::NONE;
+        }
+        let mut bands = SmallVec::<[EdgeFadeBand<ScaledPixels>; 4]>::new();
+        let mut cursor = old_id.0 as usize;
+        for _ in 0..MAX_EDGE_FADES {
+            if cursor == 0 || cursor >= prev_scene.edge_fades.len() {
+                break;
+            }
+            let entry = prev_scene.edge_fades[cursor];
+            bands.push(EdgeFadeBand {
+                start_pos: ScaledPixels(entry.band[0]),
+                start_len: ScaledPixels(entry.band[1]),
+                end_pos: ScaledPixels(entry.band[2]),
+                end_len: ScaledPixels(entry.band[3]),
+            });
+            cursor = entry.meta[0] as usize;
+        }
+        bands.reverse();
+        self.intern_edge_fade_chain(&bands)
+    }
+
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         self.try_insert_primitive(primitive.into(), None);
+    }
+
+    /// Mandara patch: stamps `fade_id` into the primitive's padding slot and inserts it.
+    pub fn insert_primitive_with_edge_fade(
+        &mut self,
+        primitive: impl Into<Primitive>,
+        fade_id: EdgeFadeId,
+    ) {
+        let mut primitive = primitive.into();
+        primitive.set_edge_fade_id(fade_id);
+        self.try_insert_primitive(primitive, None);
     }
 
     /// Returns whether the primitive was kept, rather than clipped away. An
@@ -273,14 +396,21 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => {
+                    // Mandara patch: remap any scroll edge-fade chain into this scene's table.
+                    let mut primitive = primitive.clone();
+                    let old_fade_id = primitive.edge_fade_id();
+                    if old_fade_id != EdgeFadeId::NONE {
+                        let new_fade_id = self.remap_edge_fade_id(old_fade_id, prev_scene);
+                        primitive.set_edge_fade_id(new_fade_id);
+                    }
                     // Animation ids index the scene they were inserted into.
                     if let Primitive::MonochromeSprite(sprite) = primitive
                         && let Some(animation) =
                             prev_scene.animations.get(sprite.animation.0 as usize)
                     {
-                        self.insert_animated_sprite(*sprite, *animation);
+                        self.insert_animated_sprite(sprite, *animation);
                     } else {
-                        self.insert_primitive(primitive.clone());
+                        self.insert_primitive(primitive);
                     }
                 }
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
@@ -462,6 +592,34 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::Transition(transition) => &transition.content_mask,
+        }
+    }
+
+    /// Mandara patch: returns the packed scroll edge-fade table id for this primitive.
+    pub fn edge_fade_id(&self) -> EdgeFadeId {
+        match self {
+            Primitive::Shadow(shadow) => EdgeFadeId(shadow.pad),
+            Primitive::Quad(quad) => EdgeFadeId(quad.background.edge_fade_id()),
+            Primitive::Path(path) => path.edge_fade_id,
+            Primitive::Underline(underline) => EdgeFadeId(underline.pad),
+            Primitive::MonochromeSprite(sprite) => EdgeFadeId(sprite.tile.padding),
+            Primitive::SubpixelSprite(sprite) => EdgeFadeId(sprite.tile.padding),
+            Primitive::PolychromeSprite(sprite) => EdgeFadeId(sprite.pad),
+            Primitive::Surface(_) | Primitive::Transition(_) => EdgeFadeId::NONE,
+        }
+    }
+
+    /// Mandara patch: packs `fade_id` into this primitive's existing alignment padding slot.
+    pub fn set_edge_fade_id(&mut self, fade_id: EdgeFadeId) {
+        match self {
+            Primitive::Shadow(shadow) => shadow.pad = fade_id.0,
+            Primitive::Quad(quad) => quad.background.set_edge_fade_id(fade_id.0),
+            Primitive::Path(path) => path.edge_fade_id = fade_id,
+            Primitive::Underline(underline) => underline.pad = fade_id.0,
+            Primitive::MonochromeSprite(sprite) => sprite.tile.padding = fade_id.0,
+            Primitive::SubpixelSprite(sprite) => sprite.tile.padding = fade_id.0,
+            Primitive::PolychromeSprite(sprite) => sprite.pad = fade_id.0,
+            Primitive::Surface(_) | Primitive::Transition(_) => {}
         }
     }
 }
@@ -1258,6 +1416,9 @@ pub struct Path<P: Clone + Debug + Default + PartialEq> {
     pub content_mask: ContentMask<P>,
     pub vertices: Vec<PathVertex<P>>,
     pub color: Background,
+    /// Mandara patch: CPU-only scroll edge-fade table id, stamped into
+    /// `PathRasterizationVertex.color`'s padding word on upload.
+    pub edge_fade_id: EdgeFadeId,
     start: Point<P>,
     current: Point<P>,
     contour_count: usize,
@@ -1278,6 +1439,7 @@ impl Path<Pixels> {
             },
             content_mask: Default::default(),
             color: Default::default(),
+            edge_fade_id: EdgeFadeId::NONE,
             contour_count: 0,
         }
     }
@@ -1298,6 +1460,7 @@ impl Path<Pixels> {
             current: self.current.scale(factor),
             contour_count: self.contour_count,
             color: self.color,
+            edge_fade_id: self.edge_fade_id,
         }
     }
 
@@ -1703,7 +1866,7 @@ mod tests {
             order: 0,
             pad: 0,
             bounds,
-            content_mask: ContentMask::rect(bounds),
+            content_mask: ContentMask { bounds, corner_radii: Default::default() },
             from: tile,
             to: tile,
             aux: tile,
@@ -1788,5 +1951,261 @@ mod tests {
                 assert!((a - b).abs() < 0.01, "{moved:?}");
             }
         }
+    }
+
+    #[test]
+    fn edge_fade_table_interns_deduplicates_chains_and_saturates() {
+        let mut scene = Scene::default();
+        assert_eq!(scene.intern_edge_fade_chain(&[]), EdgeFadeId::NONE);
+        assert!(scene.edge_fades().is_empty(), "empty chain must not allocate");
+
+        let outer = EdgeFadeBand::vertical(
+            ScaledPixels(0.0),
+            ScaledPixels(16.0),
+            ScaledPixels(200.0),
+            ScaledPixels(16.0),
+        );
+        let inner = EdgeFadeBand::horizontal(
+            ScaledPixels(10.0),
+            ScaledPixels(12.0),
+            ScaledPixels(190.0),
+            ScaledPixels(12.0),
+        );
+
+        let id1 = scene.intern_edge_fade_chain(&[outer]);
+        let id1_dup = scene.intern_edge_fade_chain(&[outer]);
+        assert_eq!(id1, EdgeFadeId(1));
+        assert_eq!(id1, id1_dup);
+        assert_eq!(scene.edge_fades().len(), 2);
+
+        let chain_ab = scene.intern_edge_fade_chain(&[outer, inner]);
+        let chain_ab_dup = scene.intern_edge_fade_chain(&[outer, inner]);
+        assert_eq!(chain_ab, chain_ab_dup);
+        assert_eq!(scene.edge_fades()[chain_ab.0 as usize].meta[0], id1.0);
+        assert_eq!(scene.edge_fades()[id1.0 as usize].meta[0], 0);
+
+        // Background equality ignores the packed edge-fade pad slot.
+        let mut bg_a = Background::from(crate::red());
+        let mut bg_b = Background::from(crate::red());
+        bg_a.set_edge_fade_id(chain_ab.0);
+        bg_b.set_edge_fade_id(0);
+        assert_eq!(bg_a, bg_b);
+        assert_eq!(bg_a.edge_fade_id(), chain_ab.0);
+
+        // Saturate past MAX_EDGE_FADES without panicking.
+        let mut last = EdgeFadeId::NONE;
+        for i in 0..(MAX_EDGE_FADES + 16) {
+            let b = EdgeFadeBand::vertical(
+                ScaledPixels(i as f32),
+                ScaledPixels(10.0),
+                ScaledPixels(100.0 + i as f32),
+                ScaledPixels(10.0),
+            );
+            last = scene.intern_edge_fade_entry(b, EdgeFadeId::NONE);
+        }
+        assert_eq!(scene.edge_fades().len(), MAX_EDGE_FADES);
+        assert_eq!(last, EdgeFadeId::NONE, "overflowing root returns parent NONE");
+
+        scene.clear();
+        assert!(scene.edge_fades().is_empty());
+    }
+
+    #[test]
+    fn scene_replay_remaps_edge_fade_ids_across_scenes() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds {
+            origin: Point {
+                x: ScaledPixels(x),
+                y: ScaledPixels(y),
+            },
+            size: Size {
+                width: ScaledPixels(w),
+                height: ScaledPixels(h),
+            },
+        };
+        let screen = rect(0.0, 0.0, 200.0, 200.0);
+        let tile = AtlasTile {
+            texture_id: AtlasTextureId {
+                index: 0,
+                kind: AtlasTextureKind::Monochrome,
+            },
+            tile_id: TileId(1),
+            padding: 0,
+            bounds: Bounds::default(),
+        };
+
+        let decoy = EdgeFadeBand::vertical(
+            ScaledPixels(5.0),
+            ScaledPixels(5.0),
+            ScaledPixels(50.0),
+            ScaledPixels(5.0),
+        );
+        let outer = EdgeFadeBand::vertical(
+            ScaledPixels(10.0),
+            ScaledPixels(20.0),
+            ScaledPixels(190.0),
+            ScaledPixels(20.0),
+        );
+        let inner = EdgeFadeBand::horizontal(
+            ScaledPixels(15.0),
+            ScaledPixels(12.0),
+            ScaledPixels(185.0),
+            ScaledPixels(12.0),
+        );
+
+        let mut prev = Scene::default();
+        let _decoy_id = prev.intern_edge_fade_chain(&[decoy]);
+        let prev_chain_id = prev.intern_edge_fade_chain(&[outer, inner]);
+        assert_eq!(prev_chain_id, EdgeFadeId(3));
+
+        let replay_start = prev.len();
+        prev.insert_primitive_with_edge_fade(
+            Quad {
+                order: 0,
+                border_style: BorderStyle::Solid,
+                bounds: rect(20.0, 20.0, 40.0, 40.0),
+                content_mask: ContentMask::rect(screen),
+                background: crate::red().into(),
+                border_color: Hsla::default(),
+                corner_radii: Corners::default(),
+                border_widths: Edges::default(),
+            },
+            prev_chain_id,
+        );
+        prev.insert_primitive_with_edge_fade(
+            Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(4.0),
+                bounds: rect(20.0, 20.0, 40.0, 40.0),
+                corner_radii: Corners::default(),
+                content_mask: ContentMask::rect(screen),
+                color: crate::black(),
+                element_bounds: rect(20.0, 20.0, 40.0, 40.0),
+                element_corner_radii: Corners::default(),
+                inset: 0,
+                pad: 0,
+            },
+            prev_chain_id,
+        );
+        prev.insert_primitive_with_edge_fade(
+            Underline {
+                order: 0,
+                pad: 0,
+                bounds: rect(20.0, 20.0, 40.0, 2.0),
+                content_mask: ContentMask::rect(screen),
+                color: crate::blue(),
+                thickness: ScaledPixels(2.0),
+                wavy: false.into(),
+            },
+            prev_chain_id,
+        );
+        let mut path = Path::new(point(crate::px(20.0), crate::px(20.0)));
+        path.line_to(point(crate::px(60.0), crate::px(20.0)));
+        path.line_to(point(crate::px(60.0), crate::px(60.0)));
+        path.content_mask = ContentMask::rect(Bounds {
+            origin: point(crate::px(0.0), crate::px(0.0)),
+            size: crate::size(crate::px(200.0), crate::px(200.0)),
+        });
+        prev.insert_primitive_with_edge_fade(path.scale(1.0), prev_chain_id);
+        prev.insert_primitive_with_edge_fade(
+            MonochromeSprite {
+                order: 0,
+                animation: SpriteAnimationId::NONE,
+                tile,
+                bounds: rect(20.0, 20.0, 16.0, 16.0),
+                content_mask: ContentMask::rect(screen),
+                color: crate::white(),
+                transformation: TransformationMatrix::unit(),
+            },
+            prev_chain_id,
+        );
+        let mut anim_sprite = MonochromeSprite {
+            order: 0,
+            animation: SpriteAnimationId::NONE,
+            tile,
+            bounds: rect(40.0, 20.0, 16.0, 16.0),
+            content_mask: ContentMask::rect(screen),
+            color: crate::white(),
+            transformation: TransformationMatrix::unit(),
+        };
+        anim_sprite.tile.padding = prev_chain_id.0;
+        let anim = SpriteAnimation::new(
+            crate::TimedTransformation::new(Duration::from_secs(1)),
+            point(crate::px(48.0), crate::px(28.0)),
+            1.0,
+        );
+        prev.insert_animated_sprite(anim_sprite, anim);
+        prev.insert_primitive_with_edge_fade(
+            SubpixelSprite {
+                order: 0,
+                pad: 0,
+                tile,
+                bounds: rect(20.0, 20.0, 16.0, 16.0),
+                content_mask: ContentMask::rect(screen),
+                color: crate::white(),
+                transformation: TransformationMatrix::unit(),
+            },
+            prev_chain_id,
+        );
+        prev.insert_primitive_with_edge_fade(
+            PolychromeSprite {
+                order: 0,
+                pad: 0,
+                tile,
+                grayscale: false.into(),
+                opacity: 1.0,
+                bounds: rect(20.0, 20.0, 16.0, 16.0),
+                content_mask: ContentMask::rect(screen),
+                corner_radii: Corners::default(),
+                transformation: TransformationMatrix::unit(),
+                clip_planes: Default::default(),
+            },
+            prev_chain_id,
+        );
+        prev.insert_primitive(Quad {
+            order: 0,
+            border_style: BorderStyle::Solid,
+            bounds: rect(100.0, 100.0, 20.0, 20.0),
+            content_mask: ContentMask::rect(screen),
+            background: crate::green().into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        });
+        let replay_end = prev.len();
+
+        // Replay into a fresh scene that already has two unrelated fades, shifting indices.
+        let mut next = Scene::default();
+        let other_a = EdgeFadeBand::vertical(
+            ScaledPixels(1.0),
+            ScaledPixels(2.0),
+            ScaledPixels(30.0),
+            ScaledPixels(2.0),
+        );
+        let other_b = EdgeFadeBand::vertical(
+            ScaledPixels(2.0),
+            ScaledPixels(3.0),
+            ScaledPixels(40.0),
+            ScaledPixels(3.0),
+        );
+        next.intern_edge_fade_chain(&[other_a, other_b]);
+        next.replay(replay_start..replay_end, &prev);
+
+        // New chain lives at indices 3 (outer) -> 4 (inner), different from prev's 2 -> 3.
+        let expected_id = EdgeFadeId(4);
+        assert_eq!(next.edge_fades()[3].band, outer.to_raw());
+        assert_eq!(next.edge_fades()[3].meta[0], 0);
+        assert_eq!(next.edge_fades()[4].band, inner.to_raw());
+        assert_eq!(next.edge_fades()[4].meta[0], 3);
+
+        assert_eq!(next.quads[0].background.edge_fade_id(), expected_id.0);
+        assert_eq!(next.quads[1].background.edge_fade_id(), EdgeFadeId::NONE.0);
+        assert_eq!(next.shadows[0].pad, expected_id.0);
+        assert_eq!(next.underlines[0].pad, expected_id.0);
+        assert_eq!(next.paths[0].edge_fade_id, expected_id);
+        assert_eq!(next.monochrome_sprites[0].tile.padding, expected_id.0);
+        assert_eq!(next.monochrome_sprites[1].tile.padding, expected_id.0);
+        assert_eq!(next.monochrome_sprites[1].animation, SpriteAnimationId(0));
+        assert_eq!(next.subpixel_sprites[0].tile.padding, expected_id.0);
+        assert_eq!(next.polychrome_sprites[0].pad, expected_id.0);
     }
 }

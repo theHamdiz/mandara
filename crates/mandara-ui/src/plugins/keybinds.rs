@@ -88,6 +88,7 @@ const KEY_GAP_PX: f32 = 3.0;
 const KEY_TEXT_PX: f32 = 10.5;
 const KEY_EDGE: (f32, f32, f32) = (0.22, 1.5, 1.5);
 const KEY_EDGE_LIGHT: f32 = 0.6;
+/// Edge fade for rows continuing past the sheet's scrolled edges.
 const SCROLL_FADE_PX: f32 = 28.0;
 /// Bar chip glyph.
 const BAR_ICON_PX: f32 = 15.0;

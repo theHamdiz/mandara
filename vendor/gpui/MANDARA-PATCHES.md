@@ -833,33 +833,66 @@ pictures (the weather's sky) can fade each.
 the keyboard for a panel opened by a shortcut. The platform hook defaults to
 a no-op. See patch 13 in `gpui_linux` for the Wayland implementation.
 
-## 37. Edge-fade content masks (`window.rs`, `style.rs`, `elements/div.rs`, `elements/list.rs`)
+## 37. Scroll edge fades (`color.rs`, `scene.rs`, `view.rs`, `window.rs`, `window/live.rs`, `elements/div.rs`, `elements/list.rs`)
 
 Painting a scrollable list's fade-out cue as a gradient quad in the panel's
 background colour breaks on translucent glass surfaces: the opaque fill draws
 a solid strip over the blurred backdrop. Instead, the renderer attenuates each
-clipped primitive's own alpha along scrolled viewport edges (`gpui_wgpu`
-patch 31 is the GPU half).
+clipped primitive's own alpha along scrolled viewport edges through a
+per-frame, parent-linked fade table (`gpui_wgpu` patch 31 is the GPU half).
 
-* `ContentMask<P>` gains `edge_fade: EdgeFade<P>` (`#[repr(C)]`, 16 bytes,
-  four scalars: `start_pos`, `start_len`, `end_pos`, `end_len`; all zero by
-  default). Positive lengths encode a vertical fade (`y` axis), negative
-  lengths encode a horizontal fade (`x` axis). Storing absolute edge
-  coordinates keeps the fade anchored to the scroll container even when a
-  child (such as truncated text) intersects the mask with tighter bounds.
-* `ContentMask::intersect` preserves the outer fade for children that overlap
-  its fade band and prunes it back to empty for children in the clear middle,
-  so unaffected primitives stay on the renderer's fast path.
-* `StatefulInteractiveElement::scroll_fade(fade)` and `List::scroll_fade(fade)`
-  set the fade width on scrollable divs (vertical or horizontal) and virtualized
-  lists, ramping each edge's width smoothly from `0` to `min(fade, viewport / 4)`
-  according to how much content is scrolled off that edge. Both `prepaint` and
-  `paint` push the identical mask so cached views invalidate when scroll state
-  changes.
-* Because `ContentMask<ScaledPixels>` grows by 16 bytes, every scene primitive
-  embedding it grows by 16 bytes (`Quad` 176 → 192, `Shadow` / `MonochromeSprite`
-  / `SubpixelSprite` 128 → 144, `Underline` 80 → 96, `PolychromeSprite`
-  112 → 128). Tests: `edge_fade_survives_nested_clips_and_prunes_outside_fade_band`.
+* **Zero bytes added per primitive.** `ContentMask<P>` stays 32 bytes
+  (`bounds`, `corner_radii`), and every scene primitive keeps its exact size
+  (`Quad` 176 B, `Shadow` / `MonochromeSprite` / `SubpixelSprite` 128 B,
+  `Underline` 80 B, `PolychromeSprite` 168 B, `PathRasterizationVertex`
+  136 B). Instead of widening primitives, `EdgeFadeId` (`u32`,
+  `EdgeFadeId::NONE = 0`) is packed into each primitive's existing alignment
+  padding slot: `Quad.background.pad` (`Background::set_edge_fade_id` /
+  `edge_fade_id`, ignored by `Background`'s `PartialEq`), `Path.edge_fade_id`
+  (CPU-only, stamped into `PathRasterizationVertex.color.pad` on upload),
+  `Underline.pad`, `Shadow.pad`, `MonochromeSprite.tile.padding`,
+  `SubpixelSprite.tile.padding` (matching `MonochromeSprite` so the fallback to
+  the monochrome pipeline reads the same slot) and `PolychromeSprite.pad`.
+* **Per-frame parent-linked table.** `Scene::edge_fades` stores deduplicated
+  `EdgeFadeEntry` nodes (`#[repr(C)]`, 32 bytes: `[start_pos, start_len,
+  end_pos, end_len]` in device pixels with positive lengths for vertical / `y`
+  fades and negative lengths for horizontal / `x` fades, plus `meta[0]`
+  holding the parent `EdgeFadeId`). Capacity is `MAX_EDGE_FADES = 64` (slot 0
+  reserved for `NONE`, leaving 63 entries), and nothing is allocated when a
+  frame has no active fades. `Scene::intern_edge_fade_entry` /
+  `intern_edge_fade_chain` deduplicate `(band, parent)` pairs and saturate
+  gracefully at capacity; `Scene::replay` remaps fade chains into the new
+  scene's table (`remap_edge_fade_id`), and `clear` / `shrink_to_fit` reset
+  and release it.
+* **Window stack, pruning, caching and deferred draws.** `Window` tracks
+  `edge_fade_stack` (`EdgeFadeChain<Pixels>`, inline storage for up to 2
+  absolute-coordinate `EdgeFadeBand`s) with a lazily cached
+  `current_scene_edge_fade: Option<EdgeFadeId>`. `with_content_mask` prunes
+  bands that do not overlap tighter child clips (`prune_to_bounds`), dropping
+  unaffected primitives in the clear middle back to `EdgeFadeId::NONE`.
+  `with_edge_fade` and `with_content_mask_and_edge_fade` compose nested
+  same-axis and cross-axis fades (as well as 2D `overflow_scroll()`) without
+  dropping outer bands. `ViewElementCacheKey` carries `edge_fade` so cached
+  views replay when unchanged and invalidate when the fade changes, and
+  `DeferredDraw` captures and restores `edge_fade` alongside `content_mask`.
+  `Window::paint_live` / `move_live` (`window/live.rs`) likewise capture the
+  active `edge_fade` chain and remap quad fade ids into `rendered_frame.scene`
+  so live meters inside a scrolled edge keep their fade across refreshes.
+* **Scrollable divs and lists.** `StatefulInteractiveElement::scroll_fade`
+  (`Div`) and `List::scroll_fade` share `EdgeFadeBand::from_scroll`, ramping
+  each edge smoothly from `0` (past `SCROLL_FADE_EPSILON_PX` = 0.5 px) up to
+  `min(fade, viewport / 4)` according to how much content is hidden past that
+  edge—handling top/middle/end, 2D `overflow_scroll()`, exact item boundaries,
+  unmeasured leading items (after `scroll_to_end()` or width-resize
+  invalidation) and `ListAlignment::Bottom`. Both `prepaint` and `paint` push
+  the identical mask and fade bands.
+* Tests: `scene::tests::edge_fade_table_interns_deduplicates_chains_and_saturates`,
+  `scene::tests::scene_replay_remaps_edge_fade_ids_across_scenes`,
+  `window::mandara_rounded_mask_tests::edge_fade_chain_prunes_outside_fade_bands_and_preserves_nested_fades`,
+  `elements::div::tests::div_scroll_fade_top_middle_end_short_and_2d`,
+  `elements::div::tests::cached_view_replays_and_invalidates_when_edge_fade_changes`,
+  `elements::list::test::list_scroll_fade_top_middle_end_boundary_unmeasured_and_bottom_alignment`
+  and `window::live::tests::live_quads_keep_scroll_edge_fade_across_refreshes`.
 
 ## Packaging changes
 

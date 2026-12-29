@@ -8,7 +8,8 @@
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
 use crate::{
-    Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, EdgeFade,
+    Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase,
+    EdgeFadeBand,
     Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement,
@@ -236,8 +237,8 @@ struct ItemLayout {
 pub struct ListPrepaintState {
     hitbox: Hitbox,
     layout: LayoutItemsResponse,
-    /// Mandara patch: content mask (including any scroll edge fade) shared between prepaint and paint.
-    content_mask: ContentMask<Pixels>,
+    /// Mandara patch: vertical scroll edge-fade band shared between prepaint and paint.
+    edge_fade: EdgeFadeBand<Pixels>,
 }
 
 #[derive(Clone)]
@@ -1289,28 +1290,33 @@ impl StateInner {
         }
     }
 
-    /// Mandara patch: compute the list's content mask (including vertical edge
-    /// fades when `scroll_fade > 0`) from the just-laid-out visible items.
-    fn scroll_fade_mask(
+    /// Mandara patch: compute the list's vertical scroll edge-fade band from the
+    /// just-laid-out visible items, accounting for container padding, exact item boundaries,
+    /// unmeasured leading/trailing items (e.g. after `scroll_to_end()`, `ListAlignment::Bottom`,
+    /// or resize invalidation) and measured trailing heights.
+    fn scroll_fade_band(
         &self,
         bounds: Bounds<Pixels>,
         padding: Edges<Pixels>,
         layout: &LayoutItemsResponse,
         scroll_fade: Pixels,
-    ) -> ContentMask<Pixels> {
-        const SCROLL_FADE_EPSILON_PX: f32 = 0.5;
-        const SCROLL_FADE_MAX_SHARE: f32 = 0.25;
-
-        let mut mask = ContentMask::rect(bounds);
+    ) -> EdgeFadeBand<Pixels> {
         if scroll_fade <= Pixels::ZERO {
-            return mask;
+            return EdgeFadeBand::default();
         }
-        let eps = px(SCROLL_FADE_EPSILON_PX);
-        let cap = scroll_fade.min(bounds.size.height * SCROLL_FADE_MAX_SHARE);
-        let hidden_top = if layout.scroll_top.offset_in_item <= eps {
-            Pixels::ZERO
+        let hidden_top = if layout.scroll_top.item_ix == 0 {
+            (layout.scroll_top.offset_in_item - padding.top).max(Pixels::ZERO)
         } else {
-            self.scroll_top(&layout.scroll_top).max(Pixels::ZERO)
+            let (leading, ..) = self.items.find::<ListItemSummary, _>(
+                (),
+                &Count(layout.scroll_top.item_ix),
+                Bias::Right,
+            );
+            if leading.has_unknown_height {
+                scroll_fade
+            } else {
+                (leading.height + layout.scroll_top.offset_in_item - padding.top).max(Pixels::ZERO)
+            }
         };
         let total_items = self.items.summary().count;
         let mut expected_ix = layout.scroll_top.item_ix;
@@ -1323,22 +1329,25 @@ impl StateInner {
             expected_ix += 1;
         }
         let hidden_bottom = if expected_ix < total_items {
-            cap
+            let mut cursor = self.items.cursor::<ListItemSummary>(());
+            cursor.seek(&Count(expected_ix), Bias::Right);
+            let trailing: ListItemSummary = cursor.summary(&Count(total_items), Bias::Right);
+            if trailing.has_unknown_height {
+                scroll_fade
+            } else {
+                (content_bottom + trailing.height - bounds.size.height).max(Pixels::ZERO)
+            }
         } else {
-            (content_bottom + padding.bottom - bounds.size.height).max(Pixels::ZERO)
+            (content_bottom - bounds.size.height).max(Pixels::ZERO)
         };
-        let top = if hidden_top <= eps {
-            Pixels::ZERO
-        } else {
-            hidden_top.min(cap)
-        };
-        let bottom = if hidden_bottom <= eps {
-            Pixels::ZERO
-        } else {
-            hidden_bottom.min(cap)
-        };
-        mask.edge_fade = EdgeFade::vertical(bounds.top(), top, bounds.bottom(), bottom);
-        mask
+        EdgeFadeBand::from_scroll(
+            bounds.top(),
+            bounds.bottom(),
+            hidden_top,
+            hidden_bottom,
+            scroll_fade,
+            true,
+        )
     }
 
     fn prepaint_items(
@@ -1350,7 +1359,7 @@ impl StateInner {
         render_item: &mut RenderItemFn,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<(LayoutItemsResponse, ContentMask<Pixels>), ListOffset> {
+    ) -> Result<(LayoutItemsResponse, EdgeFadeBand<Pixels>), ListOffset> {
         let item_width = bounds.size.width - padding.along(Axis::Horizontal);
         window.transact(|window| {
             match self.measuring_behavior {
@@ -1372,16 +1381,21 @@ impl StateInner {
             // Avoid honoring autoscroll requests from elements other than our children.
             window.take_autoscroll();
 
-            let mask = self.scroll_fade_mask(bounds, padding, &layout_response, scroll_fade);
+            let mask = ContentMask::rect(bounds);
+            let edge_fade = self.scroll_fade_band(bounds, padding, &layout_response, scroll_fade);
 
             // Only paint the visible items, if there is actually any space for them (taking padding into account)
             if bounds.size.height > padding.top + padding.bottom {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
                 for item in &mut layout_response.item_layouts {
-                    window.with_content_mask(Some(mask), |window| {
-                        item.element.prepaint_at(item_origin, window, cx);
-                    });
+                    window.with_content_mask_and_edge_fade(
+                        Some(mask),
+                        &[edge_fade],
+                        |window| {
+                            item.element.prepaint_at(item_origin, window, cx);
+                        },
+                    );
 
                     if let Some(autoscroll_bounds) = window.take_autoscroll()
                         && autoscroll
@@ -1457,7 +1471,7 @@ impl StateInner {
                 layout_response.item_layouts.clear();
             }
 
-            Ok((layout_response, mask))
+            Ok((layout_response, edge_fade))
         })
     }
 
@@ -1661,7 +1675,7 @@ impl Element for List {
         }
 
         let mut autoscroll = true;
-        let (layout, content_mask) = loop {
+        let (layout, edge_fade) = loop {
             match state.prepaint_items(
                 bounds,
                 padding,
@@ -1684,7 +1698,7 @@ impl Element for List {
         ListPrepaintState {
             hitbox,
             layout,
-            content_mask,
+            edge_fade,
         }
     }
 
@@ -1731,11 +1745,16 @@ impl Element for List {
             }
         });
 
-        window.with_content_mask(Some(prepaint.content_mask), |window| {
-            for item in &mut prepaint.layout.item_layouts {
-                item.element.paint(window, cx);
-            }
-        });
+        // Mandara patch: apply the vertical scroll edge-fade band computed during prepaint.
+        window.with_content_mask_and_edge_fade(
+            Some(ContentMask::rect(bounds)),
+            &[prepaint.edge_fade],
+            |window| {
+                for item in &mut prepaint.layout.item_layouts {
+                    item.element.paint(window, cx);
+                }
+            },
+        );
     }
 }
 
@@ -3976,5 +3995,232 @@ mod test {
             .w_full()
             .h_full()
         }
+    }
+
+    #[gpui::test]
+    fn list_scroll_fade_top_middle_end_boundary_unmeasured_and_bottom_alignment(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::{EdgeFadeBand, EdgeFadeChain, ListAlignment, red};
+
+        struct FadeListView {
+            state: ListState,
+            observed: Rc<RefCell<EdgeFadeChain<Pixels>>>,
+        }
+
+        impl Render for FadeListView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let observed = self.observed.clone();
+                list(self.state.clone(), move |_, _, _| {
+                    let observed = observed.clone();
+                    div()
+                        .h(px(20.))
+                        .w_full()
+                        .bg(red())
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |_, _, window, _| {
+                                    *observed.borrow_mut() = window.edge_fade();
+                                },
+                            )
+                            .size_full(),
+                        )
+                        .into_any()
+                })
+                .scroll_fade(px(20.))
+                .w_full()
+                .h_full()
+            }
+        }
+
+        let draw_list_fade = |state: &ListState,
+                              viewport_w: f32,
+                              viewport_h: f32,
+                              cx: &mut VisualTestContext| {
+            let observed = Rc::new(RefCell::new(EdgeFadeChain::default()));
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(viewport_w), px(viewport_h)),
+                {
+                    let state = state.clone();
+                    let observed = observed.clone();
+                    move |_, cx| cx.new(|_| FadeListView { state, observed }).into_any_element()
+                },
+            );
+            observed.borrow().clone()
+        };
+
+        let (_, cx) = cx.add_window_view(|_, _| crate::EmptyView);
+
+        // 15 items * 20px = 300px inside a 100px viewport; overdraw = 0 so unmeasured
+        // leading items stay unmeasured when jumping directly to the end.
+        let state = ListState::new(15, ListAlignment::Top, px(0.));
+
+        // Top: only bottom edge fades.
+        let top = draw_list_fade(&state, 100., 100., cx);
+        assert_eq!(
+            top.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(20.))]
+        );
+
+        // Exact item boundary (item_ix = 2, offset_in_item = 0): BOTH top and bottom
+        // must fade (regression test for Bug 1: offset_in_item == 0 must not kill top fade).
+        state.scroll_to(list_offset(2, 0.));
+        let boundary = draw_list_fade(&state, 100., 100., cx);
+        assert_eq!(
+            boundary.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(20.))]
+        );
+
+        // Middle with partial item offset: both top and bottom fade.
+        state.scroll_to(list_offset(3, 7.));
+        let middle = draw_list_fade(&state, 100., 100., cx);
+        assert_eq!(
+            middle.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(20.))]
+        );
+
+        // Jump straight to end on a fresh list where items 0..10 were NEVER measured:
+        // top fade must still engage (regression test for Bug 2: unmeasured leading items).
+        let unmeasured_state = ListState::new(15, ListAlignment::Top, px(0.));
+        unmeasured_state.scroll_to_end();
+        let at_end = draw_list_fade(&unmeasured_state, 100., 100., cx);
+        assert_eq!(
+            at_end.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))]
+        );
+
+        // Resize width to force all cached item heights to reset to Unmeasured while
+        // anchored at item 10: top fade must stay active on the very next frame!
+        let after_resize = draw_list_fade(&unmeasured_state, 140., 100., cx);
+        assert_eq!(
+            after_resize.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))]
+        );
+
+        // ListAlignment::Bottom with tall content: starts at bottom -> top fade only.
+        let bottom_tall = ListState::new(15, ListAlignment::Bottom, px(0.));
+        let bottom_end = draw_list_fade(&bottom_tall, 100., 100., cx);
+        assert_eq!(
+            bottom_end.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))]
+        );
+
+        // ListAlignment::Bottom scrolled into the middle: both top and bottom fade.
+        bottom_tall.scroll_to(list_offset(4, 0.));
+        let bottom_mid = draw_list_fade(&bottom_tall, 100., 100., cx);
+        assert_eq!(
+            bottom_mid.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(20.))]
+        );
+
+        // ListAlignment::Bottom with short content (3 * 20px = 60px < 100px): no fades.
+        let bottom_short = ListState::new(3, ListAlignment::Bottom, px(0.));
+        let short_fade = draw_list_fade(&bottom_short, 100., 100., cx);
+        assert!(short_fade.is_empty());
+
+        // Padded list: scrolling within `padding.top` leaves item 0 fully visible -> no top fade;
+        // scrolling past `padding.top` ramps smoothly by `(offset_in_item - padding.top)`.
+        struct PaddedFadeListView {
+            state: ListState,
+            pad_top: Pixels,
+            item_heights: Rc<Vec<f32>>,
+            observed: Rc<RefCell<EdgeFadeChain<Pixels>>>,
+        }
+
+        impl Render for PaddedFadeListView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let observed = self.observed.clone();
+                let item_heights = self.item_heights.clone();
+                list(self.state.clone(), move |ix, _, _| {
+                    let observed = observed.clone();
+                    let h = item_heights.get(ix).copied().unwrap_or(20.);
+                    div()
+                        .h(px(h))
+                        .w_full()
+                        .bg(red())
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |_, _, window, _| {
+                                    *observed.borrow_mut() = window.edge_fade();
+                                },
+                            )
+                            .size_full(),
+                        )
+                        .into_any()
+                })
+                .pt(self.pad_top)
+                .scroll_fade(px(20.))
+                .w_full()
+                .h_full()
+            }
+        }
+
+        let draw_padded = |state: &ListState,
+                           pad_top: Pixels,
+                           heights: Vec<f32>,
+                           cx: &mut VisualTestContext| {
+            let observed = Rc::new(RefCell::new(EdgeFadeChain::default()));
+            let item_heights = Rc::new(heights);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(100.), px(100.)),
+                {
+                    let state = state.clone();
+                    let observed = observed.clone();
+                    move |_, cx| {
+                        cx.new(|_| PaddedFadeListView {
+                            state,
+                            pad_top,
+                            item_heights,
+                            observed,
+                        })
+                        .into_any_element()
+                    }
+                },
+            );
+            observed.borrow().clone()
+        };
+
+        let padded_state = ListState::new(10, ListAlignment::Top, px(0.));
+        padded_state.scroll_to(list_offset(0, 8.));
+        let within_pad = draw_padded(&padded_state, px(12.), vec![20.; 10], cx);
+        assert_eq!(
+            within_pad.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(20.))]
+        );
+
+        padded_state.scroll_to(list_offset(0, 22.));
+        let past_pad = draw_padded(&padded_state, px(12.), vec![20.; 10], cx);
+        assert_eq!(
+            past_pad.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(10.), px(100.), px(20.))]
+        );
+
+        // Trailing zero-height measured item past the exact viewport bottom (5 * 20px = 100px
+        // plus a 6th item of 0px measured via overdraw) must not trigger a bogus bottom fade.
+        let zero_tail_state = ListState::new(6, ListAlignment::Top, px(40.));
+        let zero_tail = draw_padded(
+            &zero_tail_state,
+            px(0.),
+            vec![20., 20., 20., 20., 20., 0.],
+            cx,
+        );
+        assert!(zero_tail.is_empty());
+
+        // Trailing small measured item (6px) past the exact viewport bottom ramps smoothly to 6px.
+        let small_tail_state = ListState::new(6, ListAlignment::Top, px(40.));
+        let small_tail = draw_padded(
+            &small_tail_state,
+            px(0.),
+            vec![20., 20., 20., 20., 20., 6.],
+            cx,
+        );
+        assert_eq!(
+            small_tail.bands(),
+            &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(6.))]
+        );
     }
 }

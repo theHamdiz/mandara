@@ -6,14 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The latest release is easier to spot on the website from a phone.
+Scrollable lists fade cleanly over translucent glass, and the latest release is
+easier to spot on the website from a phone.
 
 ### Fixed
 
-- Scrollable lists in panels, the sidebar tab strip, and Studio fade their
-  content directly to transparent instead of drawing a tinted strip over the
-  glass, so translucent panels stay clean at low opacity and only fade edges
-  with more content to scroll.
+- **Clean scroll fades on translucent glass.** Scrollable lists in panels, the
+  sidebar tab strip, and Studio now fade their content directly to transparent
+  instead of drawing a tinted strip on top, so glass panels stay clean at low
+  opacity and only fade edges with more content to scroll.
 - On phones, the website’s release badge keeps its dot round and uses a
   shorter description to fit on one line on narrow screens.
 

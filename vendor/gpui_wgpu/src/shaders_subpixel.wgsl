@@ -16,10 +16,10 @@ struct SubpixelSpriteOutput {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
-    // Mandara patch: the rounded and edge-faded content mask.
+    // Mandara patch: rounded content mask and scroll edge-fade id.
     @location(4) @interpolate(flat) mask_bounds: vec4<f32>,
     @location(5) @interpolate(flat) mask_radii: vec4<f32>,
-    @location(6) @interpolate(flat) mask_fades: vec4<f32>,
+    @location(6) @interpolate(flat) fade_id: u32,
 }
 
 struct SubpixelSpriteFragmentOutput {
@@ -39,7 +39,8 @@ fn vs_subpixel_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_i
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask.bounds, sprite.transformation);
     out.mask_bounds = pack_content_mask_bounds(sprite.content_mask);
     out.mask_radii = pack_content_mask_radii(sprite.content_mask);
-    out.mask_fades = pack_content_mask_fades(sprite.content_mask);
+    // Mandara patch: match `vs_mono_sprite` so the dual-source fallback reads the same slot.
+    out.fade_id = sprite.tile.padding;
     return out;
 }
 
@@ -58,9 +59,9 @@ fn fs_subpixel_sprite(input: SubpixelSpriteOutput) -> SubpixelSpriteFragmentOutp
 
     var out = SubpixelSpriteFragmentOutput();
     out.foreground = vec4<f32>(input.color.rgb, 1.0);
-    // Mandara patch: rounded and edge-faded content mask (scales every channel's coverage).
-    let mask = unpack_content_mask(input.mask_bounds, input.mask_radii, input.mask_fades);
-    let mask_alpha = content_mask_alpha(input.position.xy, mask);
+    // Mandara patch: rounded content mask and scroll edge-fade chain (scales every channel's coverage).
+    let mask = unpack_content_mask(input.mask_bounds, input.mask_radii);
+    let mask_alpha = content_mask_alpha(input.position.xy, mask, input.fade_id);
     out.alpha = vec4<f32>(input.color.a * alpha_corrected * mask_alpha, 1.0);
     return out;
 }

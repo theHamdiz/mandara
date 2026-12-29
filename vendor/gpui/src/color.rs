@@ -774,7 +774,7 @@ impl Display for ColorSpace {
 }
 
 /// A background color, which can be either a solid color or a linear gradient.
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[repr(C)]
 pub struct Background {
     pub(crate) tag: BackgroundTag,
@@ -783,7 +783,20 @@ pub struct Background {
     pub(crate) gradient_angle_or_pattern_height: f32,
     pub(crate) colors: [LinearColorStop; 2],
     /// Padding for alignment for repr(C) layout.
+    /// Mandara patch: also carries the scene's `EdgeFadeId` for GPU primitives
+    /// (`Quad` and `PathRasterizationVertex`), ignored by `PartialEq`.
     pad: u32,
+}
+
+// Mandara patch: ignore `pad` (the GPU edge-fade id slot) when comparing backgrounds.
+impl PartialEq for Background {
+    fn eq(&self, other: &Self) -> bool {
+        self.tag == other.tag
+            && self.color_space == other.color_space
+            && self.solid == other.solid
+            && self.gradient_angle_or_pattern_height == other.gradient_angle_or_pattern_height
+            && self.colors == other.colors
+    }
 }
 
 impl std::fmt::Debug for Background {
@@ -944,6 +957,17 @@ impl Background {
             BackgroundTag::PatternSlash => self.solid.is_transparent(),
             BackgroundTag::Checkerboard => self.solid.is_transparent(),
         }
+    }
+
+    /// Mandara patch: pack the scene's scroll edge-fade table index into `Background`'s
+    /// existing alignment padding word.
+    pub fn set_edge_fade_id(&mut self, id: u32) {
+        self.pad = id;
+    }
+
+    /// Mandara patch: read the packed scroll edge-fade table index (`0` = none).
+    pub fn edge_fade_id(&self) -> u32 {
+        self.pad
     }
 }
 

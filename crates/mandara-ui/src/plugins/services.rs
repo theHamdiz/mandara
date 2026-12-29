@@ -196,6 +196,7 @@ const TOAST_ICON_DISC_PX: f32 = 24.0;
 const TOAST_ICON_FILL_ALPHA: f32 = 0.16;
 /// The toast stays this many paddings narrower than the panel.
 const TOAST_SIDE_PADS: f32 = 4.0;
+/// Footer glyph.
 const FOOTER_ICON_PX: f32 = 11.0;
 /// Rows sit this far inside the card radius, never rounder than the min.
 const ROW_RADIUS_INSET_PX: f32 = 2.0;

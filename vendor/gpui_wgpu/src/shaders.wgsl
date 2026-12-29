@@ -95,8 +95,24 @@ struct GammaParams {
     pad: u32,
 }
 
+// Mandara patch: parent-linked scroll edge-fade band in the per-frame uniform table
+// (`gpui::EdgeFadeEntry`, 32 bytes, 16-byte aligned).
+struct EdgeFadeEntry {
+    band: vec4<f32>,
+    parent_meta: vec4<u32>,
+}
+
+// Mandara patch: scroll edge-fade uniform table bounds.
+const MAX_EDGE_FADES: u32 = 64u;
+const MAX_EDGE_FADE_HOPS: u32 = 8u;
+
+struct EdgeFadeTable {
+    entries: array<EdgeFadeEntry, MAX_EDGE_FADES>,
+}
+
 @group(0) @binding(0) var<uniform> globals: GlobalParams;
 @group(0) @binding(1) var<uniform> gamma_params: GammaParams;
+@group(0) @binding(2) var<uniform> edge_fades: EdgeFadeTable;
 @group(2) @binding(0) var t_sprite: texture_2d<f32>;
 @group(2) @binding(1) var s_sprite: sampler;
 
@@ -122,19 +138,10 @@ struct Edges {
     left: f32,
 }
 
-// Mandara patch: `gpui::EdgeFade`, a 1D smooth alpha ramp anchored at scroll edges.
-struct EdgeFade {
-    start_pos: f32,
-    start_len: f32,
-    end_pos: f32,
-    end_len: f32,
-}
-
-// Mandara patch: `gpui::ContentMask`, a clip rect with optional rounded corners and edge fades.
+// Mandara patch: `gpui::ContentMask`, a clip rect with optional rounded corners.
 struct ContentMask {
     bounds: Bounds,
     corner_radii: Corners,
-    edge_fade: EdgeFade,
 }
 
 struct Hsla {
@@ -384,38 +391,55 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
     }
 }
 
-// Mandara patch: smoothstep ramp in [0, 1] for content-mask edge fades.
+// Mandara patch: smoothstep ramp in [0, 1] for scroll edge fades.
 fn smooth_ramp(t: f32) -> f32 {
     let c = saturate(t);
     return c * c * (3.0 - 2.0 * c);
 }
 
-// Mandara patch: alpha factor from a content mask's 1D edge fade. Positive
-// lengths fade along Y (top/bottom); negative lengths fade along X (left/right).
-fn edge_fade_alpha(position: vec2<f32>, fade: EdgeFade) -> f32 {
-    if (fade.start_len == 0.0 && fade.end_len == 0.0) {
+// Mandara patch: alpha factor from one 1D scroll edge-fade band
+// (`[start_pos, start_len, end_pos, end_len]`). Positive lengths fade along Y
+// (top/bottom); negative lengths fade along X (left/right).
+fn edge_fade_band_alpha(position: vec2<f32>, band: vec4<f32>) -> f32 {
+    var alpha = 1.0;
+    let vertical = band.y > 0.0 || band.w > 0.0;
+    let coord = select(position.x, position.y, vertical);
+    let s_len = abs(band.y);
+    let e_len = abs(band.w);
+    if (s_len > 0.0) {
+        alpha *= smooth_ramp((coord - band.x) / s_len);
+    }
+    if (e_len > 0.0) {
+        alpha *= smooth_ramp((band.z - coord) / e_len);
+    }
+    return alpha;
+}
+
+// Mandara patch: evaluate a parent-linked chain of scroll edge fades from `edge_fades`.
+// Fast path returns 1.0 immediately for `fade_id == 0u` without touching the table.
+fn edge_fade_alpha(position: vec2<f32>, fade_id: u32) -> f32 {
+    if (fade_id == 0u) {
         return 1.0;
     }
     var alpha = 1.0;
-    let vertical = fade.start_len > 0.0 || fade.end_len > 0.0;
-    let coord = select(position.x, position.y, vertical);
-    let s_len = abs(fade.start_len);
-    let e_len = abs(fade.end_len);
-    if (s_len > 0.0) {
-        alpha *= smooth_ramp((coord - fade.start_pos) / s_len);
-    }
-    if (e_len > 0.0) {
-        alpha *= smooth_ramp((fade.end_pos - coord) / e_len);
+    var id = fade_id;
+    for (var step = 0u; step < MAX_EDGE_FADE_HOPS; step = step + 1u) {
+        if (id == 0u || id >= MAX_EDGE_FADES) {
+            break;
+        }
+        let entry = edge_fades.entries[id];
+        alpha *= edge_fade_band_alpha(position, entry.band);
+        id = entry.parent_meta.x;
     }
     return alpha;
 }
 
 // Mandara patch: coverage of a fragment by its content mask's rounded corners and
-// edge fades: 1 inside, 0 outside, antialiased across rounded arcs and smoothly
-// ramped across scrolled edges. The rectangular part of the mask is already
-// enforced by `clip_distances`, so plain rectangular masks return 1 immediately.
-fn content_mask_alpha(position: vec2<f32>, mask: ContentMask) -> f32 {
-    var alpha = edge_fade_alpha(position, mask.edge_fade);
+// scroll edge-fade chain: 1 inside, 0 outside, antialiased across rounded arcs and
+// smoothly ramped across scrolled edges. The rectangular part of the mask is already
+// enforced by `clip_distances`, so plain rectangular unfaded masks return 1 immediately.
+fn content_mask_alpha(position: vec2<f32>, mask: ContentMask, fade_id: u32) -> f32 {
+    var alpha = edge_fade_alpha(position, fade_id);
     let radii = mask.corner_radii;
     if (radii.top_left != 0.0 || radii.top_right != 0.0 ||
             radii.bottom_right != 0.0 || radii.bottom_left != 0.0) {
@@ -424,7 +448,7 @@ fn content_mask_alpha(position: vec2<f32>, mask: ContentMask) -> f32 {
     return alpha;
 }
 
-// Mandara patch: a content mask packed into three flat varyings, for sprites whose
+// Mandara patch: a content mask packed into two flat varyings, for sprites whose
 // fragment shader does not otherwise load its instance (glyphs).
 fn pack_content_mask_bounds(mask: ContentMask) -> vec4<f32> {
     return vec4<f32>(mask.bounds.origin, mask.bounds.size);
@@ -435,17 +459,8 @@ fn pack_content_mask_radii(mask: ContentMask) -> vec4<f32> {
     return vec4<f32>(radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left);
 }
 
-fn pack_content_mask_fades(mask: ContentMask) -> vec4<f32> {
-    let f = mask.edge_fade;
-    return vec4<f32>(f.start_pos, f.start_len, f.end_pos, f.end_len);
-}
-
-fn unpack_content_mask(bounds: vec4<f32>, radii: vec4<f32>, fades: vec4<f32>) -> ContentMask {
-    return ContentMask(
-        Bounds(bounds.xy, bounds.zw),
-        Corners(radii.x, radii.y, radii.z, radii.w),
-        EdgeFade(fades.x, fades.y, fades.z, fades.w),
-    );
+fn unpack_content_mask(bounds: vec4<f32>, radii: vec4<f32>) -> ContentMask {
+    return ContentMask(Bounds(bounds.xy, bounds.zw), Corners(radii.x, radii.y, radii.z, radii.w));
 }
 
 // Abstract away the final color transformation based on the
@@ -631,8 +646,8 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     }
 
     let quad = load_quad(input.quad_id);
-    // Mandara patch: rounded content mask.
-    let mask_alpha = content_mask_alpha(input.position.xy, quad.content_mask);
+    // Mandara patch: rounded content mask and scroll edge-fade chain.
+    let mask_alpha = content_mask_alpha(input.position.xy, quad.content_mask, quad.background.pad);
     if (mask_alpha <= 0.0) {
         return vec4<f32>(0.0);
     }
@@ -1171,8 +1186,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         alpha *= saturate(0.5 - element_distance);
     }
 
-    // Mandara patch: rounded content mask.
-    alpha *= content_mask_alpha(input.position.xy, shadow.content_mask);
+    // Mandara patch: rounded content mask and scroll edge-fade chain.
+    alpha *= content_mask_alpha(input.position.xy, shadow.content_mask, shadow.pad);
     return blend_color(input.color, alpha);
 }
 
@@ -1244,8 +1259,8 @@ fn fs_path_rasterization(input: PathRasterizationVarying) -> @location(0) vec4<f
     let frame_position = input.position.xy + globals.path_texture_origin;
     let color = gradient_color(background, frame_position, bounds,
         prepared_gradient.solid, prepared_gradient.color0, prepared_gradient.color1);
-    // Mandara patch: rounded content mask.
-    alpha *= content_mask_alpha(frame_position, v.content_mask);
+    // Mandara patch: rounded content mask and scroll edge-fade chain.
+    alpha *= content_mask_alpha(frame_position, v.content_mask, background.pad);
     return vec4<f32>(color.rgb * color.a * alpha, color.a * alpha);
 }
 
@@ -1329,8 +1344,8 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
     }
 
     let underline = load_underline(input.underline_id);
-    // Mandara patch: rounded content mask.
-    let mask_alpha = content_mask_alpha(input.position.xy, underline.content_mask);
+    // Mandara patch: rounded content mask and scroll edge-fade chain.
+    let mask_alpha = content_mask_alpha(input.position.xy, underline.content_mask, underline.pad);
     if (underline.wavy == 0u)
     {
         return blend_color(input.color, input.color.a * mask_alpha);
@@ -1370,10 +1385,10 @@ struct MonoSpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
-    // Mandara patch: the rounded and edge-faded content mask.
+    // Mandara patch: rounded content mask and scroll edge-fade id.
     @location(4) @interpolate(flat) mask_bounds: vec4<f32>,
     @location(5) @interpolate(flat) mask_radii: vec4<f32>,
-    @location(6) @interpolate(flat) mask_fades: vec4<f32>,
+    @location(6) @interpolate(flat) fade_id: u32,
 }
 
 @vertex
@@ -1389,7 +1404,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask.bounds, sprite.transformation);
     out.mask_bounds = pack_content_mask_bounds(sprite.content_mask);
     out.mask_radii = pack_content_mask_radii(sprite.content_mask);
-    out.mask_fades = pack_content_mask_fades(sprite.content_mask);
+    out.fade_id = sprite.tile.padding;
     return out;
 }
 
@@ -1403,9 +1418,9 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    // Mandara patch: rounded and edge-faded content mask.
-    let mask = unpack_content_mask(input.mask_bounds, input.mask_radii, input.mask_fades);
-    return blend_color(input.color, alpha_corrected * content_mask_alpha(input.position.xy, mask));
+    // Mandara patch: rounded content mask and scroll edge-fade chain.
+    let mask = unpack_content_mask(input.mask_bounds, input.mask_radii);
+    return blend_color(input.color, alpha_corrected * content_mask_alpha(input.position.xy, mask, input.fade_id));
 }
 
 // --- polychrome sprites --- //
@@ -1530,8 +1545,8 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
         let grayscale = dot(color.rgb, GRAYSCALE_FACTORS);
         color = vec4<f32>(vec3<f32>(grayscale), sample.a);
     }
-    // Mandara patch: rounded content mask.
-    let mask_alpha = content_mask_alpha(input.position.xy, sprite.content_mask);
+    // Mandara patch: rounded content mask and scroll edge-fade chain.
+    let mask_alpha = content_mask_alpha(input.position.xy, sprite.content_mask, sprite.pad);
     // Mandara patch 22: the cuts.
     let cut_alpha = clip_plane_alpha(input.position.xy, sprite.clip_a) * clip_plane_alpha(input.position.xy, sprite.clip_b);
     return blend_color(color, sprite.opacity * saturate(0.5 - distance) * mask_alpha * cut_alpha);

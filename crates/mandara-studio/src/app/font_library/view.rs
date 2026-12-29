@@ -36,6 +36,7 @@ const PREVIEW_MAX_W_PX: f32 = DIM_420_PX;
 const SPLIT_FROM_PX: f32 = 780.0;
 /// From this width the toolbar's pictures have their names beside them.
 const NAMES_FROM_PX: f32 = 960.0;
+/// Edge fade for text continuing past the pane's scrolled edges.
 const PANE_FADE_PX: f32 = SPACE_24_PX;
 /// About what fits one line of the details pane.
 const FACT_LINE_CHARS: usize = 40;
@@ -1130,7 +1131,7 @@ impl FontLibrary {
             .flex_col()
             .child(head)
             .child(div().h(px(BORDER_1_PX)).w_full().flex_none().bg(grouped::hairline(p)))
-            .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()))
+            .child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).flex_1().min_h(px(0.0)))
             .into_any_element()
     }
 
