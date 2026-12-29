@@ -6,13 +6,26 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Playhead, the Music app, shares no usage data unless you ask it to.
+Screenshots can show or hide the mouse pointer, and the Music app shares no
+usage data unless you ask it to.
+
+### New
+
+- **The pointer in your screenshots, or not.** The snipping toolbar has a button
+  for it (or press P): the picture changes right away, so you can decide after
+  the screen is frozen. Your choice stays for the next one. Thanks to
+  @pirate-boop.
 
 ### Improved
 
 - **The Music app keeps to itself.** The Playhead that Mandara installs shares
   no anonymous usage data unless you turn it on in its settings. Thanks to
   @edinabazi, who added this for Mandara.
+
+### Fixed
+
+- **A pinned panel stays open for a screenshot,** so you can take it together
+  with the desktop. Thanks to @pirate-boop.
 
 ## 0.74.0 — 2026-12-29
 

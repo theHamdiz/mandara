@@ -378,16 +378,26 @@ pub fn capture_all_with(cursor: bool) -> Result<Vec<Capture>> {
     Ok(captures)
 }
 
+/// Captures one output, with the pointer painted in when `cursor`.
+pub fn capture_output(output: &str, cursor: bool) -> Result<Capture> {
+    let mut capture = None;
+    capture_with(cursor, Some((output, None)), |image| capture = Some(image))?;
+    capture.context("capture output is off or no longer connected")
+}
+
 /// Capture only the panel's output-local rectangle, without allocating other outputs.
 pub fn capture_region(output: &str, rect: (i32, i32, i32, i32)) -> Result<Capture> {
     anyhow::ensure!(!output.is_empty() && rect.2 > 0 && rect.3 > 0, "invalid panel capture target");
     let mut capture = None;
-    capture_with(false, Some((output, rect)), |image| capture = Some(image))?;
+    capture_with(false, Some((output, Some(rect))), |image| capture = Some(image))?;
     capture.context("capture output is no longer connected")
 }
 
-/// Deliver owned frames sequentially, restricting panel requests to their output.
-fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut receive: impl FnMut(Capture)) -> Result<()> {
+/// Deliver owned frames sequentially: every output, one of them, or (for a
+/// panel) a rectangle of one.
+fn capture_with(cursor: bool, only: Option<(&str, Option<(i32, i32, i32, i32)>)>, mut receive: impl FnMut(Capture)) -> Result<()> {
+    let output = only.map(|(name, _)| name);
+    let target = only.and_then(|(name, rect)| Some((name, rect?)));
     let conn = Connection::connect_to_env().context("connecting to Wayland")?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let qh = queue.handle();
@@ -435,14 +445,14 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
             let info = state.outputs.iter().find(|(_, info)| info.name == name).map(|(_, info)| info).context("capture output is no longer connected")?;
             receive(kwin::capture_area(info, rect)?);
         } else {
-            let outputs: Vec<_> = state.outputs.iter().enumerate().filter(|(i, _)| !powered_off[*i]).map(|(_, (_, info))| info).collect();
+            let outputs: Vec<_> = state.outputs.iter().enumerate().filter(|(i, (_, info))| !powered_off[*i] && output.is_none_or(|name| info.name == name)).map(|(_, (_, info))| info).collect();
             for capture in fallback_result(kwin::capture(&outputs, cursor))? { receive(capture); }
         }
         return Ok(());
     };
 
     for i in 0..state.outputs.len() {
-        if target.is_some_and(|(name, _)| state.outputs[i].1.name != name) { continue; }
+        if output.is_some_and(|name| state.outputs[i].1.name != name) { continue; }
         if powered_off[i] { continue; }
         state.frame = FrameState { output: i, ..FrameState::default() };
         let output = state.outputs[i].0.clone();
