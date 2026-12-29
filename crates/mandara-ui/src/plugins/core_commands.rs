@@ -2235,6 +2235,40 @@ mod panel_tests {
 }
 
 #[cfg(test)]
+mod config_patch_tests {
+    use super::*;
+    use mandara_config::{ConfigStore, ShellConfig, outputs::DisplayProfile, patch::ConfigPatch};
+
+    /// Studio renames a profile to one the running shell saved before Studio
+    /// heard of it: the edit arrives as the words Studio sends.
+    #[test]
+    fn a_profile_renamed_in_studio_keeps_apart_from_one_saved_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        let cx = gpui::TestAppContext::single();
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::init_state(store, cx);
+            let profile = |name: &str| DisplayProfile::new(name.into(), Vec::new());
+            update_config(cx, |c| c.displays.profiles.push(profile("Home")));
+            let studio = config(cx).read(cx).get().clone();
+            let mut renamed: ShellConfig = studio.clone();
+            renamed.displays.profiles[0].name = "Desk".into();
+            update_config(cx, |c| c.displays.profiles.push(profile("Desk")));
+
+            let mut registry = PluginRegistry::default();
+            crate::plugins::register_builtin(&mut registry);
+            let edits = serde_json::to_string(&ConfigPatch::between(&studio, &renamed).unwrap()).unwrap();
+            let reply = registry.commands.execute(&["config".into(), "patch".into(), edits], cx).unwrap();
+            let Output::Value(reply) = reply else { panic!("an answer at once") };
+            assert_eq!(reply["applied"], json!(true), "{reply}");
+            let names: Vec<_> = config(cx).read(cx).get().displays.profiles.iter().map(|p| p.name.clone()).collect();
+            assert_eq!(names, ["Desk 2", "Desk"]);
+        });
+    }
+}
+
+#[cfg(test)]
 mod bar_style_choice_tests {
     use super::BAR_STYLE_CHOICES;
     use mandara_config::bar_styles::BarStyle;
