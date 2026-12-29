@@ -1464,7 +1464,6 @@ pub(crate) fn merge_edits(base: &ShellConfig, local: &ShellConfig, disk: &ShellC
         merged
     };
     follow_direction(&mut merged);
-    merged.displays.name_apart(&disk.displays.profiles);
     Ok(merged)
 }
 

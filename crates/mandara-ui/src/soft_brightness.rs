@@ -27,7 +27,7 @@ const PERCENT: f32 = 100.0;
 const SOFTWARE_RANGE_MULTIPLIER: f32 = 3.0;
 /// "No write of ours to expect."
 const UNSET: u32 = u32::MAX;
-static REQUEST: Mutex<Request> = Mutex::new(Request { level: None, adopted: false, before: None });
+static REQUEST: Mutex<Request> = Mutex::new(Request { level: None, adopted: false, restored: false, before: None });
 
 /// The brightness asked for.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -37,7 +37,10 @@ struct Request {
     /// It is a screen's own level, taken over as it was
     /// ([`follow_screen`]): no overlay until the next request.
     adopted: bool,
-    /// The level taken over that this one goes on from, until the screen
+    /// That level is back because the last request was turned away. An
+    /// older one may still be on its way to the screen.
+    restored: bool,
+    /// The screen's level that this request goes on from, until the screen
     /// took it.
     before: Option<f32>,
 }
@@ -49,16 +52,19 @@ fn request() -> MutexGuard<'static, Request> {
 impl Request {
     fn ask(&mut self, level: f32) {
         let before = if self.adopted { self.level } else { self.before };
-        *self = Self { level: Some(level.clamp(0.0, 1.0)), adopted: false, before };
+        *self = Self { level: Some(level.clamp(0.0, 1.0)), adopted: false, restored: false, before };
     }
 
-    /// The monitors took a write, or turned it away. Nothing changed on
-    /// them when that was the `latest`: a screen taken over is as it was.
-    fn write_ended(&mut self, ok: bool, latest: bool) {
-        if ok {
-            self.before = None;
-        } else if latest && let Some(level) = self.before {
-            *self = Self { level: Some(level), adopted: true, before: None };
+    /// The monitors took a write of `hardware`, or turned it away. A screen
+    /// taken over is at the last level it took when the `latest` one fails.
+    fn write_ended(&mut self, hardware: f32, ok: bool, latest: bool) {
+        match (ok, self.before) {
+            (true, Some(_)) => self.before = (!latest).then_some(hardware),
+            (true, None) if self.restored => self.level = Some(hardware),
+            (false, Some(level)) if latest => {
+                *self = Self { level: Some(level), adopted: true, restored: true, before: None };
+            }
+            _ => {}
         }
     }
 }
@@ -130,10 +136,10 @@ pub fn set_requested(level: f32) {
     request().ask(level);
 }
 
-/// A write to the external monitors, asked for by the slider or a key,
-/// ended. `latest`: no newer one was asked for since.
-pub fn write_ended(ok: bool, latest: bool) {
-    request().write_ended(ok, latest);
+/// A write of `hardware` to the external monitors, asked for by the slider
+/// or a key, ended. `latest`: no newer one was asked for since.
+pub fn write_ended(hardware: f32, ok: bool, latest: bool) {
+    request().write_ended(hardware, ok, latest);
 }
 
 /// Remembers the hardware level a slider write just asked for. The watcher
@@ -271,7 +277,7 @@ pub fn follow_screen(level: f32, cx: &App) -> bool {
     let hardware = if adopted { asked } else { hardware_for_request(asked, cx) };
     let follows = is_another_level(hardware, level);
     if follows {
-        *request() = Request { level: Some(level), adopted: true, before: None };
+        *request() = Request { level: Some(level), adopted: true, restored: false, before: None };
     }
     follows
 }
@@ -389,20 +395,39 @@ mod tests {
     /// one they took, or a newer one on its way, stands.
     #[test]
     fn a_screen_taken_over_stays_when_its_first_steps_fail() {
-        let taken = Request { level: Some(0.2), adopted: true, before: None };
+        let taken = Request { level: Some(0.2), adopted: true, restored: false, before: None };
         let mut r = taken;
         r.ask(0.25);
         assert!(!r.adopted);
         r.ask(0.3);
-        r.write_ended(false, false);
+        r.write_ended(0.27, false, false);
         assert_eq!(r.level, Some(0.3), "the newer step is on its way");
-        r.write_ended(false, true);
-        assert_eq!(r, taken);
+        r.write_ended(0.3, false, true);
+        assert_eq!((r.level, r.adopted), (Some(0.2), true));
         r.ask(0.25);
-        r.write_ended(true, true);
+        r.write_ended(0.27, true, true);
         r.ask(0.3);
-        r.write_ended(false, true);
+        r.write_ended(0.3, false, true);
         assert_eq!((r.level, r.adopted), (Some(0.3), false));
+    }
+
+    /// Two steps under way, the newer one turned away: the screen is where
+    /// the older one put it, whichever ends first.
+    #[test]
+    fn the_older_step_counts_when_the_newer_one_fails() {
+        for older_first in [true, false] {
+            let mut r = Request { level: Some(0.2), adopted: true, restored: false, before: None };
+            r.ask(0.25);
+            r.ask(0.3);
+            let mut ends = [(0.27, true, false), (0.3, false, true)];
+            if !older_first {
+                ends.reverse();
+            }
+            for (hardware, ok, latest) in ends {
+                r.write_ended(hardware, ok, latest);
+            }
+            assert_eq!((r.level, r.adopted), (Some(0.27), true), "older first: {older_first}");
+        }
     }
 
     #[test]
