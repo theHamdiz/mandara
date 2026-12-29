@@ -337,6 +337,12 @@ fn next_displays_off_after_removal(was_off: bool, remaining: impl IntoIterator<I
     was_off || aggregate_displays_off(remaining)
 }
 
+/// What the app hears about the displays right after the lock is confirmed:
+/// only that they are off already.
+fn power_at_lock(displays_off: bool) -> Vec<DisplayPower> {
+    if displays_off { vec![DisplayPower::Off] } else { Vec::new() }
+}
+
 #[derive(Default)]
 struct Keyboard {
     context: Option<xkb::Context>,
@@ -549,8 +555,18 @@ impl State {
             self.lock = None;
         }
         if next == LockPhase::Locked {
-            self.locked_notice = true;
+            self.note_locked();
         }
+    }
+
+    /// The lock took effect: the app is told in the loop's next pass. When
+    /// every display is already off by then (an idle timer powered them off
+    /// before locking), that goes ahead of any later change, so a display
+    /// that wakes before the app was told still counts as waking up. A lock
+    /// at the desk queues nothing.
+    fn note_locked(&mut self) {
+        self.locked_notice = true;
+        self.pending_display_power = power_at_lock(self.displays_off);
     }
 
     fn handle_key(&mut self, code: u32) {
@@ -753,7 +769,7 @@ fn drive(
     } else {
         // Demo: "locked" right away.
         state.phase = LockPhase::Locked;
-        state.locked_notice = true;
+        state.note_locked();
     }
     for i in 0..state.outputs.len() {
         state.ensure_surface(i);
@@ -769,13 +785,6 @@ fn drive(
         if state.locked_notice {
             state.locked_notice = false;
             app.locked();
-            // If every display was already powered off when the lock took
-            // effect (e.g. an idle timer ran DPMS off before locking), arm
-            // the app's wake detector immediately; normal desktop locks have
-            // `displays_off == false` and remain disarmed.
-            if state.displays_off {
-                app.display_power(DisplayPower::Off);
-            }
             // The app may paint something else now (the real look replaces
             // the plain backdrop shown while the lock was pending): repaint
             // every surface, not only the first the loop gets to.
@@ -1409,6 +1418,15 @@ mod tests {
         assert!(aggregate_displays_off([Some(false), Some(false)]));
         // One output failed/unreported while the reporting output is off.
         assert!(aggregate_displays_off([None, Some(false)]));
+    }
+
+    #[test]
+    fn displays_off_before_the_lock_are_reported_first() {
+        assert!(power_at_lock(false).is_empty());
+        // A display that wakes before the app was told is queued after it.
+        let mut queued = power_at_lock(true);
+        queued.push(DisplayPower::On);
+        assert_eq!(queued, [DisplayPower::Off, DisplayPower::On]);
     }
 
     #[test]

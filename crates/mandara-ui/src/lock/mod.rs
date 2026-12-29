@@ -336,18 +336,28 @@ impl SessionLocker {
     }
 }
 
+/// How long [`start_sleep_observer`] waits to be listening. The bus answers
+/// within a few milliseconds; the limit keeps a bus that doesn't from holding
+/// a suspend back.
+const SLEEP_OBSERVER_WAIT: Duration = Duration::from_millis(300);
+
 /// Starts observing logind/ConsoleKit `PrepareForSleep` signals on the shared
 /// service runtime and wakes the lock event loop through a [`wake::WakeFd`].
+/// Returns once it listens (or [`SLEEP_OBSERVER_WAIT`] passed), so the marker
+/// written next can't let a suspend slip by unseen.
 fn start_sleep_observer() -> (std::sync::mpsc::Receiver<SleepEvent>, Option<Arc<wake::WakeFd>>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let wake_fd = wake::WakeFd::new();
     let wake_for_cb = wake_fd.clone();
-    mandara_services::sleep::observe_sleep(move |event| {
+    let listening = mandara_services::sleep::observe_sleep(move |event| {
         let _ = tx.send(event);
         if let Some(waker) = &wake_for_cb {
             waker.wake();
         }
     });
+    if listening.recv_timeout(SLEEP_OBSERVER_WAIT).is_err() {
+        tracing::warn!("lock: not listening for suspend yet; the automatic unlock may miss the first one");
+    }
     (rx, wake_fd)
 }
 

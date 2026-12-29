@@ -35,9 +35,11 @@ const MAX_INCLUDE_DEPTH: usize = 8;
 /// unbounded memory use if a symlink points at a huge or special file.
 const MAX_PAM_FILE_BYTES: u64 = 64 * 1024;
 
-/// Maximum total PAM files inspected in one walk, bounding diamond include
-/// graphs against exponential re-reads.
+/// Maximum number of different PAM files inspected in one walk.
 const MAX_INCLUDED_FILES: usize = 64;
+
+/// Debian's form of an include, a line of its own.
+const INCLUDE_LINE: &str = "@include";
 
 /// Category of a detected biometric or passwordless PAM module.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -125,7 +127,12 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
         },
     };
     let Some(sys_path) = resolved else {
-        return LockPamReport { service, file: None, using_fallback, state: LockPamState::Missing };
+        let denied = denied_service(root, service);
+        let state = match denied {
+            Some(_) => LockPamState::Unreadable { error: Error::from(ErrorKind::PermissionDenied).to_string() },
+            None => LockPamState::Missing,
+        };
+        return LockPamReport { service, file: denied, using_fallback, state };
     };
     let host_path = join_under_root(root, &sys_path);
     let text = match read_pam_file(&host_path) {
@@ -143,7 +150,7 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
     walker.walk(&text, &sys_path, 0);
     let state = if !walker.modules.is_empty() {
         LockPamState::BiometricReady { modules: walker.modules }
-    } else if let Some(error) = walker.include_error {
+    } else if let Some(error) = walker.incomplete {
         LockPamState::Unreadable { error }
     } else {
         LockPamState::PasswordOnly
@@ -172,24 +179,26 @@ fn read_pam_file(path: &Path) -> std::io::Result<String> {
 }
 
 /// Resolves `service` in [`PAM_DIRS`], returning the system path when present.
-/// Matches [`super::pam::PamAuthenticator::system`] (`Path::exists`) on
-/// dangling symlinks so Studio and Mandara Lock agree on fallback to `login`,
-/// while still surfacing unreadable files (`chmod 000` or restricted dirs) as
-/// `Unreadable`.
+/// Decides with `Path::exists` like [`super::pam::PamAuthenticator::system`]
+/// (and libpam, which goes on to the next directory), so Studio and Mandara
+/// Lock always agree on which file is used.
 fn resolve_service(root: &Path, service: &str) -> Option<String> {
-    if service.is_empty() || service.contains('/') || service == "." || service == ".." {
-        return None;
-    }
-    for dir in PAM_DIRS {
-        let sys = format!("{dir}/{service}");
-        let host = join_under_root(root, &sys);
-        match std::fs::metadata(&host) {
-            Ok(_) => return Some(sys),
-            Err(err) if err.kind() == ErrorKind::PermissionDenied => return Some(sys),
-            Err(_) => {}
-        }
-    }
-    None
+    service_paths(service).find(|sys| join_under_root(root, sys).exists())
+}
+
+/// Where `service` may be but can't be looked up, for a service that
+/// [`resolve_service`] doesn't find: a missing file and a folder this user
+/// can't search are different answers.
+fn denied_service(root: &Path, service: &str) -> Option<String> {
+    service_paths(service)
+        .find(|sys| std::fs::metadata(join_under_root(root, sys)).is_err_and(|err| err.kind() == ErrorKind::PermissionDenied))
+}
+
+/// The system paths `service` may have, best first; none for a name that
+/// would leave the folders.
+fn service_paths(service: &str) -> impl Iterator<Item = String> {
+    let valid = !service.is_empty() && !service.contains('/') && service != "." && service != "..";
+    PAM_DIRS.into_iter().filter(move |_| valid).map(move |dir| format!("{dir}/{service}"))
 }
 
 /// One parsed line of a PAM service file.
@@ -198,8 +207,9 @@ struct Rule {
     /// `auth` / `account` / `password` / `session` (leading `-` stripped);
     /// `None` for Debian-style `@include`.
     stage: Option<String>,
-    /// Control keyword (`sufficient`, `required`, `include`, `substack`,
-    /// `@include`, or `[success=1 default=ignore]`).
+    /// Control keyword in lower case (`sufficient`, `required`, `include`,
+    /// `substack`, `@include`, or `[success=1 default=ignore]`): PAM reads the
+    /// keywords without regard to case.
     control: String,
     /// Module path or included service name.
     target: String,
@@ -209,32 +219,20 @@ struct Rule {
 }
 
 impl Rule {
+    /// Reads one of the [`logical_lines`].
     fn parse(line: &str) -> Option<Self> {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            return None;
-        }
-        if let Some(rest) = trimmed
-            .strip_prefix("@include")
-            .filter(|r| r.starts_with(char::is_whitespace))
-        {
-            let target = rest.split_whitespace().next()?;
-            return Some(Self {
-                stage: None,
-                control: "@include".into(),
-                target: target.into(),
-                args: Vec::new(),
-            });
-        }
-        let mut words = trimmed.split_whitespace();
+        let mut words = line.split_whitespace();
         let stage = words.next()?.trim_start_matches('-').to_ascii_lowercase();
-        let mut control = words.next()?.to_string();
+        if stage == INCLUDE_LINE {
+            return Some(Self { stage: None, control: stage, target: words.next()?.into(), args: Vec::new() });
+        }
+        let mut control = words.next()?.to_ascii_lowercase();
         // Bracketed controls like `[success=1 default=ignore]` span multiple tokens.
         if control.starts_with('[') {
             while !control.ends_with(']') {
                 let word = words.next()?;
                 control.push(' ');
-                control.push_str(word);
+                control.push_str(&word.to_ascii_lowercase());
             }
         }
         let target = words.next()?.to_string();
@@ -243,21 +241,19 @@ impl Rule {
     }
 }
 
-/// Joins backslash-continued lines the way `pam.d(5)` specifies, without
-/// letting a trailing backslash on a `#` comment swallow the next rule.
+/// The lines libpam acts on: comments (from a `#` to the end of the line) cut
+/// off, then backslash-continued lines joined the way `pam.d(5)` specifies. A
+/// backslash inside a comment continues nothing.
 fn logical_lines(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     for raw in text.lines() {
-        if current.is_empty() && raw.trim_start().starts_with('#') {
-            out.push(raw.to_string());
-            continue;
-        }
-        if let Some(prefix) = raw.strip_suffix('\\') {
+        let rule = raw.split('#').next().unwrap_or_default();
+        if let Some(prefix) = rule.strip_suffix('\\') {
             current.push_str(prefix);
             current.push(' ');
         } else {
-            current.push_str(raw);
+            current.push_str(rule);
             out.push(std::mem::take(&mut current));
         }
     }
@@ -268,7 +264,8 @@ fn logical_lines(text: &str) -> Vec<String> {
 }
 
 /// Matches a PAM module token (bare name or full path, with or without `.so`)
-/// against [`KNOWN_MODULES`], plus Howdy 2.x's `pam_python.so .../howdy/...`.
+/// against [`KNOWN_MODULES`], plus Howdy 2.x's `pam_python.so .../howdy/...`
+/// (the script `pam_python` runs is its first argument).
 fn classify_module(target: &str, args: &[String]) -> Option<(String, BiometricKind)> {
     let base = Path::new(target).file_name()?.to_str()?;
     let stem = base.strip_suffix(".so").unwrap_or(base);
@@ -276,7 +273,7 @@ fn classify_module(target: &str, args: &[String]) -> Option<(String, BiometricKi
         return Some((format!("{stem}.so"), *kind));
     }
     if stem == "pam_python"
-        && args.iter().any(|arg| arg.to_ascii_lowercase().contains("howdy"))
+        && args.first().is_some_and(|script| script.to_ascii_lowercase().contains("howdy"))
     {
         return Some(("pam_howdy (pam_python.so)".into(), BiometricKind::Face));
     }
@@ -286,53 +283,60 @@ fn classify_module(target: &str, args: &[String]) -> Option<(String, BiometricKi
 /// Stateful recursive walker for `auth` rules and includes across a PAM stack.
 struct Walker<'a> {
     root: &'a Path,
-    active_stack: HashSet<String>,
+    /// Every file read so far. Each is read once: again it could only name
+    /// the same modules, and a file that includes itself ends here too.
+    visited: HashSet<String>,
     seen_modules: HashSet<String>,
     modules: Vec<DetectedModule>,
-    include_error: Option<String>,
-    visited_files: usize,
+    /// Why part of the stack wasn't looked at (the first reason): without a
+    /// module found, nothing can be said about the whole stack then.
+    incomplete: Option<String>,
 }
 
 impl<'a> Walker<'a> {
     fn new(root: &'a Path, entry_file: &str) -> Self {
-        let mut active_stack = HashSet::new();
-        active_stack.insert(entry_file.to_string());
         Self {
             root,
-            active_stack,
+            visited: HashSet::from([entry_file.to_string()]),
             seen_modules: HashSet::new(),
             modules: Vec::new(),
-            include_error: None,
-            visited_files: 1,
+            incomplete: None,
         }
     }
 
-    fn walk(&mut self, text: &str, file: &str, depth: usize) {
-        if depth >= MAX_INCLUDE_DEPTH {
+    /// Reads the included `service`, unless it was read already.
+    fn include(&mut self, service: &str, depth: usize) {
+        let Some(file) = resolve_service(self.root, service) else {
+            if let Some(file) = denied_service(self.root, service) {
+                self.stopped(format!("{file}: {}", Error::from(ErrorKind::PermissionDenied)));
+            }
+            return;
+        };
+        if self.visited.contains(&file) {
             return;
         }
+        if self.visited.len() >= MAX_INCLUDED_FILES || depth >= MAX_INCLUDE_DEPTH {
+            self.stopped(mandara_i18n::t("too many included files").into());
+            return;
+        }
+        self.visited.insert(file.clone());
+        match read_pam_file(&join_under_root(self.root, &file)) {
+            Ok(text) => self.walk(&text, &file, depth),
+            Err(err) => self.stopped(format!("{file}: {err}")),
+        }
+    }
+
+    fn stopped(&mut self, reason: String) {
+        self.incomplete.get_or_insert(reason);
+    }
+
+    fn walk(&mut self, text: &str, file: &str, depth: usize) {
         for line in logical_lines(text) {
             let Some(rule) = Rule::parse(&line) else { continue };
-            let is_include = rule.control == "@include"
+            let is_include = rule.control == INCLUDE_LINE
                 || (rule.stage.as_deref() == Some("auth") && matches!(rule.control.as_str(), "include" | "substack"));
             if is_include {
-                if self.visited_files >= MAX_INCLUDED_FILES {
-                    continue;
-                }
-                let Some(inc_sys) = resolve_service(self.root, &rule.target) else { continue };
-                if !self.active_stack.insert(inc_sys.clone()) {
-                    // Break include cycles cleanly without panicking or looping.
-                    continue;
-                }
-                self.visited_files += 1;
-                match read_pam_file(&join_under_root(self.root, &inc_sys)) {
-                    Ok(inc_text) => self.walk(&inc_text, &inc_sys, depth + 1),
-                    Err(err) if self.include_error.is_none() => {
-                        self.include_error = Some(format!("{inc_sys}: {err}"));
-                    }
-                    Err(_) => {}
-                }
-                self.active_stack.remove(&inc_sys);
+                self.include(&rule.target, depth + 1);
                 continue;
             }
             if rule.stage.as_deref() != Some("auth") {
@@ -552,6 +556,71 @@ mod tests {
         assert!(report.using_fallback);
         assert_eq!(report.file.as_deref(), Some("/etc/pam.d/login"));
         assert_eq!(report.state, LockPamState::PasswordOnly);
+    }
+
+    #[test]
+    fn a_folder_that_cant_be_searched_is_skipped_like_the_locker_does() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", "auth sufficient pam_howdy.so\n");
+        let lock = |mode| std::fs::set_permissions(join_under_root(dir.path(), "/etc/pam.d"), std::fs::Permissions::from_mode(mode)).unwrap();
+        lock(0o000);
+        let alone = inspect_in(dir.path());
+        lock(0o755);
+        write_pam(dir.path(), &format!("{}/login", PAM_DIRS[1]), "auth required pam_unix.so\n");
+        lock(0o000);
+        let report = inspect_in(dir.path());
+        let service = crate::lock::pam::pam_service(|p| join_under_root(dir.path(), &p.to_string_lossy()).exists());
+        lock(0o755);
+        assert!(matches!(alone.state, LockPamState::Unreadable { .. }), "{alone:?}");
+        assert_eq!(report.service, service);
+        assert_eq!(report.file.as_deref(), Some(format!("{}/login", PAM_DIRS[1]).as_str()));
+        assert_eq!(report.state, LockPamState::PasswordOnly);
+    }
+
+    #[test]
+    fn comments_after_a_rule_name_no_module_and_keywords_ignore_case() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(
+            dir.path(),
+            "/etc/pam.d/mandara-lock",
+            "auth sufficient pam_python.so /lib/security/custom/pam.py # not howdy\n\
+             auth sufficient pam_python.so /lib/security/custom/pam.py howdy\n\
+             auth required pam_unix.so # pam_fprintd.so \\\nAUTH INCLUDE keys\n",
+        );
+        let inspect = || inspect_in(dir.path()).state;
+        write_pam(dir.path(), "/etc/pam.d/keys", "auth required pam_unix.so\n");
+        assert_eq!(inspect(), LockPamState::PasswordOnly);
+        write_pam(dir.path(), "/etc/pam.d/keys", "@Include more\n");
+        write_pam(dir.path(), "/etc/pam.d/more", "Auth Sufficient pam_u2f.so\n");
+        assert!(matches!(inspect(), LockPamState::BiometricReady { modules } if modules[0].kind == BiometricKind::SecurityKey));
+    }
+
+    #[test]
+    fn a_stack_too_large_to_read_whole_is_never_called_password_only() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(dir.path(), "/etc/pam.d/password", "auth required pam_unix.so\n");
+        write_pam(dir.path(), "/etc/pam.d/biometric", "auth sufficient pam_fprintd.so\n");
+        // The same file over and over counts once.
+        let repeated = "auth include password\n".repeat(MAX_INCLUDED_FILES * 2);
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", &format!("{repeated}auth include biometric\n"));
+        assert!(matches!(inspect_in(dir.path()).state, LockPamState::BiometricReady { .. }));
+        // Too many different files, and files nested too deep.
+        let mut many = String::new();
+        for i in 0..MAX_INCLUDED_FILES {
+            write_pam(dir.path(), &format!("/etc/pam.d/part{i}"), "auth required pam_unix.so\n");
+            many.push_str(&format!("auth include part{i}\n"));
+        }
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", &many);
+        assert!(matches!(inspect_in(dir.path()).state, LockPamState::Unreadable { .. }));
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", "auth include part0\n");
+        for i in 0..MAX_INCLUDE_DEPTH {
+            write_pam(dir.path(), &format!("/etc/pam.d/part{i}"), &format!("auth include part{}\n", i + 1));
+        }
+        assert!(matches!(inspect_in(dir.path()).state, LockPamState::Unreadable { .. }));
     }
 
     #[test]

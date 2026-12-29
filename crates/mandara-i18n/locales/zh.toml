@@ -12788,3 +12788,4 @@
 "Turn off Keep the wallpaper still first" = "请先关闭“保持壁纸不动”"
 "The bar chip is hidden" = "状态栏项目已隐藏"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "在 Studio → 栏 → 状态栏中点按“{name}”的眼睛图标即可重新显示；屏幕提示在两种情况下都可使用。"
+"too many included files" = "包含的文件过多"

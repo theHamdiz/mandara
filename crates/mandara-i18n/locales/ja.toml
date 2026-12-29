@@ -12794,3 +12794,4 @@
 "Turn off Keep the wallpaper still first" = "先に「壁紙を固定する」をオフにしてください"
 "The bar chip is hidden" = "バーの項目は非表示です"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "もう一度表示するには、Studio → バー → バーで「{name}」の目のアイコンを押してください。オンスクリーン表示はどちらでも機能します。"
+"too many included files" = "読み込まれるファイルが多すぎます"

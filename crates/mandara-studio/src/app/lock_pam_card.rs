@@ -196,7 +196,7 @@ impl LockPamCard {
         use mandara_ui::components::buttons::{Ink, designed};
         let ink = Ink { bg: Some(p.surface_container_high), hover: p.surface_container, outline: None };
         let id = gpui::ElementId::from("lock-pam-refresh");
-        let el = div().id(id.clone()).h(px(DIM_32_PX)).px(px(SPACE_12_PX)).flex_none();
+        let el = super::keyboard::key_target(div().id(id.clone()), p).h(px(DIM_32_PX)).px(px(SPACE_12_PX)).flex_none();
         designed(el, id, DIM_32_PX, false, ink, Some(p), |el| {
             el.rounded(px(RADIUS_11_PX))
                 .bg(p.surface_container_high.hsla())
