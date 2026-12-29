@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use super::model_view as fn_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, scroll_list,
     glow, header, meter, partner, readable, redraw_in, sparkline,
 };
 use crate::bidi::Bidi as _;
@@ -253,8 +253,6 @@ const STDERR_RULE_ALPHA: f32 = 0.7;
 const LOG_TEXT_ALPHA: f32 = 0.86;
 const NESTED_RADIUS_INSET_PX: f32 = 4.0;
 const MIN_NESTED_RADIUS_PX: f32 = 8.0;
-/// Fade over a clipped list's last row; footer glyph; column labels.
-const LIST_FADE_H_PX: f32 = 22.0;
 const FOOTER_ICON_PX: f32 = 11.0;
 const COLUMN_LABEL_ALPHA: f32 = 0.85;
 /// Gap between the column labels and the list, and between controls and
@@ -1790,14 +1788,7 @@ impl View {
                 empty_state("pause", t("Nothing is running"), tf("{count} stopped containers — show All to start one", &[("count", &snap.containers.len())]), EMPTY_H, palette).into_any_element()
             }
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = list_h >= LIST_MAX_H - SIZE_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("ctr-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_H_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element()
+            scroll_list("ctr-list", list_h, ROW_GAP, rows)
         };
 
         div()

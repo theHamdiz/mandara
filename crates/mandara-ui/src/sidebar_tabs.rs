@@ -199,10 +199,7 @@ const BADGE_PAD_PX: f32 = 5.0;
 const BADGE_TEXT_PX: f32 = 10.0;
 const BADGE_MAX: usize = 99;
 const RENAME_W_PX: f32 = 120.0;
-/// Edge fades over tabs scrolled out of the strip.
 const STRIP_FADE_PX: f32 = 22.0;
-/// A left-to-right gradient (CSS degrees).
-const FADE_ANGLE_DEG: f32 = 90.0;
 /// Room kept beside a tab scrolled into view (its neighbour peeks out).
 const SCROLL_MARGIN_PX: f32 = 18.0;
 /// Scroll differences below this are none.
@@ -825,18 +822,6 @@ impl SidebarTabs {
             }
         }
         let overflows = max > SCROLL_EPSILON_PX;
-        let edge = crate::shell::frame_color(palette).mix(palette.on_surface, TRACK_ALPHA);
-        let fade = |left: bool| {
-            let (from, to) = if left { (edge, edge.with_alpha(0.0)) } else { (edge.with_alpha(0.0), edge) };
-            div()
-                .absolute()
-                .top(px(STRIP_PAD_PX))
-                .bottom(px(STRIP_PAD_PX))
-                .w(px(STRIP_FADE_PX))
-                .when(left, |el| el.left(px(STRIP_PAD_PX)))
-                .when(!left, |el| el.right(px(STRIP_PAD_PX)))
-                .bg(gpui::linear_gradient(FADE_ANGLE_DEG, gpui::linear_color_stop(from.hsla(), 0.0), gpui::linear_color_stop(to.hsla(), 1.0)))
-        };
         let scroller = div()
             .id("sidebar-tabs")
             .min_w(px(0.0))
@@ -844,6 +829,7 @@ impl SidebarTabs {
             .items_center()
             .gap(px(TAB_GAP_PX))
             .overflow_x_scroll()
+            .scroll_fade(px(STRIP_FADE_PX))
             .track_scroll(&handle)
             .children(items);
         let pan_handle = handle.clone();
@@ -856,8 +842,6 @@ impl SidebarTabs {
             .bg(palette.on_surface.with_alpha(TRACK_ALPHA).hsla())
             .flex()
             .child(scroller)
-            .when(overflows && pos > SCROLL_EPSILON_PX, |el| el.child(fade(true)))
-            .when(overflows && pos < max - SCROLL_EPSILON_PX, |el| el.child(fade(false)))
             // The tabs' own scroll maps the wheel sideways; while they
             // overflow, the wheel stays here instead of also scrolling the
             // cards under the header.

@@ -36,9 +36,7 @@ const PREVIEW_MAX_W_PX: f32 = DIM_420_PX;
 const SPLIT_FROM_PX: f32 = 780.0;
 /// From this width the toolbar's pictures have their names beside them.
 const NAMES_FROM_PX: f32 = 960.0;
-/// The fade over text that goes on below the pane's edge.
 const PANE_FADE_PX: f32 = SPACE_24_PX;
-const FADE_DOWN_DEG: f32 = 180.0;
 /// About what fits one line of the details pane.
 const FACT_LINE_CHARS: usize = 40;
 /// The row the pointer rests on.
@@ -1116,27 +1114,7 @@ impl FontLibrary {
             .items_center()
             .child(div().flex_1().min_w(px(0.0)).clamp_text(2).text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(icon_button("font-pane-close", "close", t("Close"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_pane(Pane::None, cx))));
-        let content = div().id("font-pane").size_full().overflow_y_scroll().track_scroll(&scroll.0).child(div().w_full().pb(px(SPACE_12_PX)).child(body));
-        let stops = [p.surface_container.with_alpha(0.0), p.surface_container].map(|c| c.hsla());
-        let fade = {
-            let handle = scroll.0.clone();
-            // How far it goes on is known once the content is placed.
-            canvas(
-                move |_, _, _| handle.max_offset().y + handle.offset().y > px(BORDER_1_PX),
-                move |bounds, more, window, _| {
-                    if more {
-                        let corner = px(grouped::radius());
-                        let fade = gpui::linear_gradient(FADE_DOWN_DEG, gpui::linear_color_stop(stops[0], 0.0), gpui::linear_color_stop(stops[1], 1.0));
-                        window.paint_quad(gpui::fill(bounds, fade).corner_radii(gpui::Corners { bottom_left: corner, bottom_right: corner, ..Default::default() }));
-                    }
-                },
-            )
-            .absolute()
-            .bottom_0()
-            .left(px(BORDER_1_PX))
-            .right(px(BORDER_1_PX))
-            .h(px(PANE_FADE_PX))
-        };
+        let content = div().id("font-pane").size_full().overflow_y_scroll().scroll_fade(px(PANE_FADE_PX)).track_scroll(&scroll.0).child(div().w_full().pb(px(SPACE_12_PX)).child(body));
         div()
             .size_full()
             .min_h(px(0.0))
@@ -1152,7 +1130,7 @@ impl FontLibrary {
             .flex_col()
             .child(head)
             .child(div().h(px(BORDER_1_PX)).w_full().flex_none().bg(grouped::hairline(p)))
-            .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()).child(fade))
+            .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()))
             .into_any_element()
     }
 

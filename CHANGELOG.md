@@ -10,6 +10,10 @@ The latest release is easier to spot on the website from a phone.
 
 ### Fixed
 
+- Scrollable lists in panels, the sidebar tab strip, and Studio fade their
+  content directly to transparent instead of drawing a tinted strip over the
+  glass, so translucent panels stay clean at low opacity and only fade edges
+  with more content to scroll.
 - On phones, the website’s release badge keeps its dot round and uses a
   shorter description to fit on one line on narrow screens.
 

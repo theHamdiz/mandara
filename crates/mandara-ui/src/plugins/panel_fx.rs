@@ -18,8 +18,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AsyncApp, BoxShadow, Div, EntityId, FontWeight, ParentElement, SharedString,
-    Styled, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AsyncApp, BoxShadow, Div, ElementId, EntityId, FontWeight,
+    InteractiveElement as _, IntoElement as _, ParentElement, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui, glass_rim, oklab_gradient};
 use mandara_i18n::tf;
@@ -68,6 +69,26 @@ const PILL_TEXT_PX: f32 = text::LABEL + 0.5;
 pub const LINK_H_PX: f32 = 20.0;
 /// Horizontal padding of a text link pill.
 pub const LINK_PAD_X_PX: f32 = 7.0;
+pub const LIST_FADE_PX: f32 = 22.0;
+
+pub fn scroll_list(
+    id: impl Into<ElementId>,
+    height: f32,
+    gap: f32,
+    children: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .h(px(height))
+        .overflow_y_scroll()
+        .scroll_fade(px(LIST_FADE_PX))
+        .flex()
+        .flex_col()
+        .gap(px(gap))
+        .children(children)
+        .into_any_element()
+}
 
 /// Faint ink washes over the surface: `(dark, light)` alphas.
 pub const WASH_FAINT: (f32, f32) = (0.035, 0.04);

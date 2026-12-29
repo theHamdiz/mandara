@@ -28,7 +28,7 @@ use gpui::{
     AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div,
     prelude::FluentBuilder as _, px, size,
 };
-use mandara_core::{ToGpui, oklab_gradient};
+use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::ci::{self as svc, AuthSource, Fetch, Phase, Run};
@@ -37,7 +37,7 @@ use serde_json::json;
 
 use super::extras::caption;
 use super::model_view as fn_view;
-use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, glass_card, glow, header, readable, redraw_in};
+use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, glass_card, glow, header, readable, redraw_in, scroll_list};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -80,7 +80,6 @@ const PILL_FILL: (f32, f32) = (0.14, 0.1);
 const DOT_GLOW: (f32, f32) = (0.5, 6.0);
 /// Cards visible before the list scrolls.
 const CARDS_MAX_H: f32 = 560.0;
-const LIST_FADE_PX: f32 = 22.0;
 const EMPTY_H: f32 = 170.0;
 const FOOTER_H: f32 = 16.0;
 const REFRESH_BTN_PX: f32 = 30.0;
@@ -650,13 +649,7 @@ impl View {
             }
             let total = total - CARD_GAP;
             let shown = total.min(CARDS_MAX_H);
-            let fill = crate::shell::frame_color(palette);
-            let el = div()
-                .relative()
-                .h(px(shown))
-                .child(div().id("ci-cards").size_full().overflow_y_scroll().flex().flex_col().gap(px(CARD_GAP)).children(cards))
-                .when(total > CARDS_MAX_H + SIZE_EPSILON_PX, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element();
+            let el = scroll_list("ci-cards", shown, CARD_GAP, cards);
             (el, shown)
         };
         let auth_line = match mb.auth {

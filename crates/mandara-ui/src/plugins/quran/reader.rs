@@ -299,7 +299,6 @@ impl Reader {
             rows: c.ui.borrow().reader.rows.clone(),
             laid: c.ui.borrow().reader.laid.clone(),
         });
-        let cue = list_state.clone();
         let here = {
             let ui = c.ui.borrow();
             let r = &ui.reader;
@@ -322,10 +321,9 @@ impl Reader {
             let lang = mandara_i18n::language();
             move |ix, window, cx| mandara_i18n::with_language(Some(lang), || row(&rc, ix, window, cx))
         })
-        .size_full();
-        // The panel around the text, for the fade over what is out of sight.
-        let ground = crate::shell::frame_color(c.palette);
-        let body = div().relative().w_full().flex_1().min_h(px(0.0)).child(body).child(super::super::reading::list_cue(&cue, ground));
+        .size_full()
+        .scroll_fade(px(super::super::reading::FADE_PX));
+        let body = div().relative().w_full().flex_1().min_h(px(0.0)).child(body);
         div()
             .relative()
             .h(px(height))
