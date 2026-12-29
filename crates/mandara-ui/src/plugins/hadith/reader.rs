@@ -264,7 +264,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
         .flex_col()
         .gap(px(BLOCK_GAP))
         .child(top)
-        .child(reading::view(view_id, &page, view_max, (a, b), palette, div().flex().flex_col().gap(px(BLOCK_GAP)).child(headpiece).child(body)))
+        .child(reading::view(view_id, &page, view_max, palette, div().flex().flex_col().gap(px(BLOCK_GAP)).child(headpiece).child(body)))
         .child(actions(c, s, &mode));
     div()
         .relative()

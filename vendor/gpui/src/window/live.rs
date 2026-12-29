@@ -17,7 +17,7 @@ use std::{
 use collections::FxHashSet;
 
 use super::{Frame, Window};
-use crate::{App, Bounds, ContentMask, DrawPhase, EntityId, Pixels, ScaledPixels, Scene, scene::{PaintOperation, Primitive}};
+use crate::{App, Bounds, ContentMask, DrawPhase, EdgeFadeChain, EdgeFadeId, EntityId, Pixels, ScaledPixels, Scene, scene::{PaintOperation, Primitive}};
 
 /// Paints the quads inside the bounds it is given. `false` once they stand
 /// still: their view is then drawn again as usual.
@@ -73,6 +73,8 @@ pub(crate) struct LiveQuads {
     view: EntityId,
     bounds: Bounds<Pixels>,
     mask: ContentMask<Pixels>,
+    /// Mandara patch: scroll edge-fade chain active when the live quads were painted.
+    edge_fade: EdgeFadeChain<Pixels>,
     opacity: f32,
     every: Duration,
     /// Refreshes since they were painted.
@@ -103,7 +105,7 @@ impl Window {
     /// or returns false, its view is drawn again. Nothing is called while
     /// `bounds` are scrolled out of view.
     pub fn paint_live(&mut self, bounds: Bounds<Pixels>, every: Duration, paint: LivePaint, cx: &mut App) {
-        let (mask, opacity, view) = (self.content_mask(), self.element_opacity(), self.current_view());
+        let (mask, edge_fade, opacity, view) = (self.content_mask(), self.edge_fade(), self.element_opacity(), self.current_view());
         if bounds.intersect(&mask.bounds).is_empty() {
             return;
         }
@@ -113,7 +115,7 @@ impl Window {
             let moves = paint(bounds, window, cx);
             window.next_frame.scene.keep_clipped = false;
             let operations = start..window.next_frame.scene.len();
-            (moves && window.next_frame.scene.only_quads(operations.clone())).then(|| LiveQuads { paint: Some(paint), view, bounds, mask, opacity, every, waited: 0, operations, first })
+            (moves && window.next_frame.scene.only_quads(operations.clone())).then(|| LiveQuads { paint: Some(paint), view, bounds, mask, edge_fade, opacity, every, waited: 0, operations, first })
         });
         if let Some(live) = live {
             self.next_frame.live.push(live);
@@ -167,7 +169,8 @@ impl Window {
             live.waited = 0;
             debug_assert_eq!(self.next_frame.scene.len(), 0);
             self.invalidator.set_phase(DrawPhase::Paint);
-            let moves = self.with_content_mask(Some(live.mask.clone()), |window| {
+            // Mandara patch: restore the scroll edge-fade chain alongside the content mask.
+            let moves = self.with_content_mask_and_edge_fade(Some(live.mask.clone()), live.edge_fade.bands(), |window| {
                 window.with_element_opacity(Some(live.opacity), |window| {
                     window.next_frame.scene.push_layer(Bounds::default());
                     window.next_frame.scene.keep_clipped = true;
@@ -179,13 +182,14 @@ impl Window {
             self.invalidator.set_phase(DrawPhase::None);
             let scene = &mut self.next_frame.scene;
             if moves && scene.only_quads(1..scene.len()) && scene.quads.len() <= live.operations.len() {
-                self.rendered_frame.scene.put_quads(live.first, live.operations.clone(), &scene.quads);
+                self.rendered_frame.scene.put_quads(live.first, live.operations.clone(), scene);
                 painted = true;
             } else {
                 live.paint = None;
                 ended.insert(live.view);
             }
             scene.clear();
+            self.current_scene_edge_fade = None;
         }
         self.rendered_frame.live = all;
         for view in ended {
@@ -224,12 +228,32 @@ impl Scene {
     }
 
     /// Replaces the quads from `first` on, and their `operations`, with
-    /// `quads`. The ones left over take no room.
-    fn put_quads(&mut self, first: usize, operations: Range<usize>, quads: &[crate::Quad]) {
+    /// `from_scene.quads`, remapping any scroll edge-fade ids into `self`.
+    /// The ones left over take no room.
+    fn put_quads(&mut self, first: usize, operations: Range<usize>, from_scene: &Scene) {
+        // Mandara patch: remap fade ids from `from_scene` into `self` (deduplicated).
+        let mut remapped_fades: smallvec::SmallVec<[EdgeFadeId; 8]> = from_scene
+            .quads
+            .iter()
+            .map(|quad| {
+                let old_id = EdgeFadeId(quad.background.edge_fade_id());
+                if old_id == EdgeFadeId::NONE {
+                    EdgeFadeId::NONE
+                } else {
+                    self.remap_edge_fade_id(old_id, from_scene)
+                }
+            })
+            .collect();
         let places = self.quads[first..].iter_mut().zip(&mut self.paint_operations[operations]);
         for (i, (place, operation)) in places.enumerate() {
-            let quad = match quads.get(i) {
-                Some(quad) => crate::Quad { order: place.order, ..*quad },
+            let quad = match from_scene.quads.get(i) {
+                Some(quad) => {
+                    let mut quad = crate::Quad { order: place.order, ..*quad };
+                    if let Some(fade_id) = remapped_fades.get_mut(i) {
+                        quad.background.set_edge_fade_id(fade_id.0);
+                    }
+                    quad
+                }
                 None => crate::Quad { bounds: Bounds::<ScaledPixels>::default(), ..*place },
             };
             *place = quad;
@@ -427,5 +451,73 @@ mod tests {
         METER.set((33.0, 3, true));
         assert_eq!(window.update(cx, |_, window, cx| window.simulate_next_frame(cx)).unwrap(), 1);
         assert_eq!(window.update(cx, |_, window, _| bars(window)).unwrap(), [33.0; 3]);
+    }
+
+    #[crate::test]
+    fn live_quads_keep_scroll_edge_fade_across_refreshes(cx: &mut TestAppContext) {
+        use crate::EdgeFadeBand;
+
+        struct FadedMeter;
+
+        impl Render for FadedMeter {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().relative().size_full().child(
+                    canvas(
+                        |_, _, _| {},
+                        |bounds, _, window, cx| {
+                            let mask = ContentMask::rect(bounds);
+                            let fade = EdgeFadeBand::vertical(bounds.top(), px(12.0), bounds.bottom(), px(12.0));
+                            let paint: LivePaint = Rc::new(|bounds, window, _| {
+                                let (h, n, moves) = METER.get();
+                                for i in 0..n {
+                                    window.paint_quad(fill(Bounds::new(point(bounds.left() + px(10.0 * i as f32), bounds.top()), size(px(8.0), px(h))), red()));
+                                }
+                                moves
+                            });
+                            window.with_content_mask_and_edge_fade(Some(mask), &[fade], |window| {
+                                window.paint_live(bounds, Duration::ZERO, paint, cx);
+                            });
+                        },
+                    )
+                    .w(px(40.0))
+                    .h(px(40.0)),
+                )
+            }
+        }
+
+        METER.set((8.0, 2, true));
+        let window: AnyWindowHandle = cx.add_window(|_, _| FadedMeter).into();
+        window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+
+        let (initial_fade_id, initial_table_len) = window
+            .update(cx, |_, window, _| {
+                let scene = &window.rendered_frame.scene;
+                let live = &window.rendered_frame.live[0];
+                let ids: Vec<u32> = scene.quads[live.first..live.first + live.operations.len()]
+                    .iter()
+                    .map(|q| q.background.edge_fade_id())
+                    .collect();
+                assert_eq!(ids.len(), 2);
+                assert_ne!(ids[0], EdgeFadeId::NONE.0);
+                assert_eq!(ids[0], ids[1]);
+                (ids[0], scene.edge_fades().len())
+            })
+            .unwrap();
+
+        for h in [14.0, 26.0, 10.0] {
+            METER.set((h, 2, true));
+            window.update(cx, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |_, window, _| {
+                    let scene = &window.rendered_frame.scene;
+                    let live = &window.rendered_frame.live[0];
+                    for quad in &scene.quads[live.first..live.first + live.operations.len()] {
+                        assert_eq!(quad.background.edge_fade_id(), initial_fade_id);
+                    }
+                    assert_eq!(scene.edge_fades().len(), initial_table_len);
+                })
+                .unwrap();
+        }
     }
 }
