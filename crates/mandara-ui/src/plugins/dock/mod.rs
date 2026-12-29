@@ -702,6 +702,8 @@ pub struct DockView {
     media_cover: Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>,
     /// Last seen [`atlas::generation`] — redraw when a background bake finishes.
     atlas_gen: u64,
+    /// Whether this dock fell back above the bar because the inline gap was too narrow.
+    inline_fallback: bool,
 }
 
 impl DockView {
@@ -812,6 +814,7 @@ impl DockView {
             surface: (0.0, 0.0),
             media_cover: Rc::default(),
             atlas_gen: atlas::generation(),
+            inline_fallback: false,
         }
     }
 
@@ -1283,12 +1286,66 @@ impl Render for DockView {
         let extent = if horizontal { surface.0 } else { surface.1 };
         // Everything drawn lands on the device pixel grid.
         let scale = window.scale_factor();
-        let base = cfg.icon_size.max(MIN_ICON_PX);
+        let list = self.list.clone();
+        let shell_cfg = config(cx).read(cx).snapshot();
+        let inline_span = horizontal
+            .then(|| crate::bar::gaps::inline_span(&self.monitor, cx))
+            .flatten()
+            .filter(|s| s.center_empty && shell_cfg.dock_can_share_bar_edge(Some(&self.monitor)));
+        let (base, effective_magnify, inline_active) = if let Some(span) = inline_span {
+            let mut icon_units = 0.0f32;
+            let mut fixed_px = cfg.padding * 2.0 - cfg.spacing;
+            for it in list.iter() {
+                match it.kind {
+                    Kind::Separator => fixed_px += cfg.spacing * 2.0 + SEPARATOR_PX,
+                    Kind::Media => {
+                        icon_units += MEDIA_CHIP_SLOTS;
+                        fixed_px += cfg.spacing;
+                    }
+                    _ => {
+                        icon_units += 1.0;
+                        fixed_px += cfg.spacing;
+                    }
+                }
+            }
+            let natural = cfg.icon_size.max(MIN_ICON_PX);
+            let max_len = span.symmetric_budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX);
+            let fit = model::fit_inline(
+                natural,
+                mandara_config::dock::ranges::ICON_SIZE.min.max(MIN_ICON_PX),
+                cfg.padding,
+                icon_units,
+                fixed_px,
+                max_len,
+                if cfg.magnification { cfg.magnify } else { 1.0 },
+                cfg.magnify_spread,
+                self.inline_fallback,
+            );
+            if fit.fallback != self.inline_fallback {
+                self.inline_fallback = fit.fallback;
+                let monitor = self.monitor.clone();
+                let fallback = fit.fallback;
+                cx.defer(move |cx| {
+                    set_inline_fallback(&monitor, fallback, cx);
+                    reconcile(cx);
+                });
+            }
+            (fit.icon_size.max(MIN_ICON_PX), fit.max_magnify, !fit.fallback)
+        } else {
+            if self.inline_fallback {
+                self.inline_fallback = false;
+                let monitor = self.monitor.clone();
+                cx.defer(move |cx| {
+                    set_inline_fallback(&monitor, false, cx);
+                    reconcile(cx);
+                });
+            }
+            (cfg.icon_size.max(MIN_ICON_PX), if cfg.magnification { cfg.magnify } else { 1.0 }, false)
+        };
         // App icons decode once at the largest size magnification reaches
         // (crate::icon_raster): a size that springs never waits on a decode.
-        let decode_px = base * if cfg.magnification { cfg.magnify.max(1.0) } else { 1.0 };
+        let decode_px = base * effective_magnify.max(1.0);
         let thickness = base + cfg.padding * 2.0;
-        let list = self.list.clone();
         if !cx.has_active_drag() {
             self.install_hover = false;
         }
@@ -1427,10 +1484,14 @@ impl Render for DockView {
             _ => base + cfg.spacing,
         };
         let rest_len: f32 = (list.iter().zip(&frames).map(|(i, f)| slot(&i.kind) * f.slot).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
-        let rest_start = match cfg.alignment {
-            DockAlignment::Start => cfg.margin.max(cfg.padding),
-            DockAlignment::Center => (extent - rest_len) / 2.0,
-            DockAlignment::End => extent - rest_len - cfg.margin.max(cfg.padding),
+        let rest_start = if inline_active {
+            (extent - rest_len) / 2.0
+        } else {
+            match cfg.alignment {
+                DockAlignment::Start => cfg.margin.max(cfg.padding),
+                DockAlignment::Center => (extent - rest_len) / 2.0,
+                DockAlignment::End => extent - rest_len - cfg.margin.max(cfg.padding),
+            }
         };
         // Pointer distance is measured against resting centres (so icons
         // don't chase the pointer as they grow).
@@ -1445,8 +1506,8 @@ impl Render for DockView {
         let dragging = self.drag.as_ref().filter(|d| d.active).map(|d| d.key.clone());
         let hovered_key = self.hovered.clone();
         let pointer = self.pointer;
-        let magnify_on = cfg.magnification;
-        let (magnify, magnify_spread) = (cfg.magnify, cfg.magnify_spread);
+        let magnify_on = cfg.magnification && effective_magnify > 1.0;
+        let (magnify, magnify_spread) = (effective_magnify, cfg.magnify_spread);
         for ((it, c), f) in list.iter().zip(&centres).zip(frames.iter_mut()) {
             let target = match (pointer, magnify_on, &it.kind) {
                 (Some(p), true, k) if !matches!(k, Kind::Separator | Kind::Media) && dragging.is_none() => magnification((p - c) / base, magnify, magnify_spread),
@@ -1474,10 +1535,14 @@ impl Render for DockView {
         }
         let len: f32 = (list.iter().zip(&frames).map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * f.scale + cfg.spacing }).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
         // Grow symmetrically around the resting centre (start-aligned docks grow away from the start).
-        let start = match cfg.alignment {
-            DockAlignment::Start => rest_start,
-            DockAlignment::Center => (extent - len) / 2.0,
-            DockAlignment::End => rest_start + rest_len - len,
+        let start = if inline_active {
+            (extent - len) / 2.0
+        } else {
+            match cfg.alignment {
+                DockAlignment::Start => rest_start,
+                DockAlignment::Center => (extent - len) / 2.0,
+                DockAlignment::End => rest_start + rest_len - len,
+            }
         };
 
         // Visibility.
@@ -2300,6 +2365,8 @@ struct SurfaceKey {
     position: DockPosition,
     overlay: bool,
     exclusive: Option<i32>,
+    /// True while sharing the bottom bar's row (`exclusive_zone = -1`).
+    inline_active: bool,
     thickness: i32,
     /// Output display handle and logical surface span `(w, h)` so a
     /// re-added `wl_output` or mode/scale change reopens the surface.
@@ -2318,6 +2385,7 @@ fn surface_layout(d: &DockConfig, output: &mandara_core::OutputGeometry, thickne
 fn surface_key(
     d: &DockConfig,
     exclusive: Option<i32>,
+    inline_active: bool,
     thickness: f32,
     output: &mandara_core::OutputGeometry,
     display: Option<gpui::DisplayId>,
@@ -2327,6 +2395,7 @@ fn surface_key(
         position: d.position,
         overlay: d.overlay,
         exclusive,
+        inline_active,
         thickness: thickness as i32,
         display,
         size: (sz.0.round() as i32, sz.1.round() as i32),
@@ -2346,6 +2415,7 @@ fn classify_existing_surface(
     target: Option<(&mandara_core::OutputGeometry, Option<gpui::DisplayId>)>,
     d: &DockConfig,
     exclusive: Option<i32>,
+    inline_active: bool,
     thickness: f32,
 ) -> Option<ExistingSurfaceAction> {
     if !alive {
@@ -2354,12 +2424,48 @@ fn classify_existing_surface(
     let Some((output, display)) = target.filter(|(o, _)| o.has_size()) else {
         return Some(ExistingSurfaceAction::Close);
     };
-    let (_, _, want_key) = surface_key(d, exclusive, thickness, output, display);
+    let (_, _, want_key) = surface_key(d, exclusive, inline_active, thickness, output, display);
     if want_key == *current_key {
         Some(ExistingSurfaceAction::Keep { origin: (output.x as f32, output.y as f32) })
     } else {
         Some(ExistingSurfaceAction::Close)
     }
+}
+
+/// Outputs where an inline dock is currently in fallback mode above the bar.
+#[derive(Default)]
+struct InlineFallbacks(std::collections::BTreeSet<String>);
+impl Global for InlineFallbacks {}
+
+fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
+    cx.try_global::<InlineFallbacks>().is_some_and(|f| f.0.contains(monitor))
+}
+
+fn set_inline_fallback(monitor: &str, fallback: bool, cx: &mut App) {
+    let set = &mut cx.default_global::<InlineFallbacks>().0;
+    if fallback {
+        set.insert(monitor.to_string());
+    } else {
+        set.remove(monitor);
+    }
+}
+
+fn inline_active_for(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> bool {
+    cfg.dock_can_share_bar_edge(Some(monitor))
+        && crate::bar::gaps::inline_span(monitor, cx).is_some_and(|s| s.center_empty)
+        && !is_inline_fallback(monitor, cx)
+}
+
+/// Called by the bar when an output's pill gap changes so the dock re-fits or
+/// reopens between the pills without waiting for another event.
+pub fn notify_inline_span(monitor: &str, cx: &mut App) {
+    if let Some(docks) = cx.try_global::<Docks>() {
+        let handles: Vec<_> = docks.0.iter().filter(|(n, ..)| n == monitor).map(|(_, _, h)| *h).collect();
+        for h in handles {
+            let _ = h.update(cx, |_, _, cx| cx.notify());
+        }
+    }
+    reconcile(cx);
 }
 
 #[derive(Default)]
@@ -2398,7 +2504,8 @@ fn reconcile(cx: &mut App) {
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);
     docks.retain(|(name, k, h)| {
         let target = all.iter().find(|o| o.name == *name).map(|o| (o, crate::outputs::display_for(&o.name, cx)));
-        match classify_existing_surface(alive(h, cx), k, target, &d, exclusive, thickness) {
+        let inline_active = inline_active_for(&cfg, name, cx);
+        match classify_existing_surface(alive(h, cx), k, target, &d, exclusive, inline_active, thickness) {
             Some(ExistingSurfaceAction::Keep { origin }) => {
                 let _ = h.update(cx, |v, _, cx| {
                     if v.origin != origin {
@@ -2427,10 +2534,17 @@ fn reconcile(cx: &mut App) {
     for name in to_open {
         let Some(o) = all.iter().find(|o| o.name == name) else { continue };
         let display = crate::outputs::display_for(&o.name, cx);
-        let (anchor, sz, key) = surface_key(&d, exclusive, thickness, o, display);
+        let inline_active = inline_active_for(&cfg, &o.name, cx);
+        let (anchor, sz, key) = surface_key(&d, exclusive, inline_active, thickness, o, display);
         let layer = if d.overlay { Layer::Overlay } else { Layer::Top };
-        // A zone of 0 keeps clear of other surfaces' zones (a bottom bar).
-        let options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(exclusive.map(|z| z as f32).unwrap_or(0.0)), KeyboardInteractivity::None, display);
+        // Sharing the bottom bar's row ignores its exclusion strip (-1); otherwise
+        // a zone of 0 keeps clear of other surfaces' zones (a bottom bar).
+        let zone = if inline_active {
+            crate::desktop_menu::IGNORE_ZONES
+        } else {
+            exclusive.map(|z| z as f32).unwrap_or(0.0)
+        };
+        let options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(zone), KeyboardInteractivity::None, display);
         let n = o.name.clone();
         let origin = (o.x as f32, o.y as f32);
         match cx.open_window(options, move |_, cx| cx.new(|cx| DockView::new(n, origin, true, cx))) {
@@ -2977,40 +3091,46 @@ mod tests {
         let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080, mode: None };
         let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152, mode: None };
 
-        let (_, _, key_hdmi1) = surface_key(&d, exclusive, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
-        let (_, _, key_hdmi2) = surface_key(&d, exclusive, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
+        let (_, _, key_hdmi1) = surface_key(&d, exclusive, false, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
+        let (_, _, key_hdmi2) = surface_key(&d, exclusive, false, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
         assert_ne!(key_hdmi1, key_hdmi2);
 
         // Kept output whose global origin shifted keeps the surface and returns the new origin.
         let shifted_hdmi2 = mandara_core::OutputGeometry { x: 0, ..hdmi2.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, exclusive, false, thickness),
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
+        );
+
+        // Toggling inline mode reopens the surface with the new exclusive zone.
+        assert_eq!(
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, true, thickness),
+            Some(ExistingSurfaceAction::Close),
         );
 
         // Recreated wl_output (new DisplayId) with identical geometry forces a reopen even before Closed lands.
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, exclusive, false, thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Logical size / fractional scale change on the bottom edge forces a reopen; height-only does not.
         let taller_hdmi1 = mandara_core::OutputGeometry { height: 1200, ..hdmi1.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness),
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
         let wider_hdmi1 = mandara_core::OutputGeometry { width: 2560, ..hdmi1.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Disconnected or zero-sized output closes cleanly; already-closed window is dropped without remove_window.
         let zero_hdmi1 = mandara_core::OutputGeometry { width: 0, height: 0, ..hdmi1 };
-        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, exclusive, thickness), Some(ExistingSurfaceAction::Close));
-        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness), Some(ExistingSurfaceAction::Close));
-        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness), None);
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, exclusive, false, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness), None);
 
         // Multi-output delayed arrival + DPMS cycle planning.
         let cfg = mandara_config::ShellConfig::default();

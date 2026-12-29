@@ -1661,6 +1661,7 @@ Clear finished
 Clear notes automatically
 Clear rule
 Clear sky
+Clear the bottom bar's center zone first
 Clear the current chat and start a new server session
 Clear the field without setting off a mine, from beginner to expert or a size of your own
 Clear them
@@ -5331,6 +5332,7 @@ Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
 Needs Super, Ctrl or Alt
+Needs a Floating pills bar on the bottom edge
 Needs a terminal (Studio → Applications)
 Needs a tray material
 Needs attention
@@ -6519,6 +6521,7 @@ Place clock
 Place in the bar
 Place name
 Place the clock
+Place the dock on the bottom edge first
 Placed by the interface language: left, or right for right-to-left languages.
 Placeholder
 Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {MM} {year} {greeting} {daypart} {hijri}
@@ -7875,6 +7878,7 @@ Share a piece of text as a page with a copy button
 Share any file from a terminal:
 Share of the transition spent drawing the lines; the rest fills the image in
 Share one file (never a folder)
+Share the edge with the bar
 Share the host's IPC namespace
 Share the newest screenshot
 Share this computer's connection over Wi-Fi
@@ -8083,6 +8087,7 @@ Simplify, simplify.
 Simulate
 Since the link came up
 Sinhala
+Sit centered between the pills of a bottom Floating pills bar whose center zone is empty (shrinks icons to fit, falls back above the bar if still too narrow)
 Six
 Size
 Size & placement
@@ -9786,6 +9791,7 @@ Turn it on to fade, lock, turn the screens off and sleep after the times below. 
 Turn it on to see nearby networks
 Turn off
 Turn off Keep the wallpaper still first
+Turn off auto-hide on the bottom bar first
 Turn off for now
 Turn on
 Turn on Apply Mandara fonts to the desktop first

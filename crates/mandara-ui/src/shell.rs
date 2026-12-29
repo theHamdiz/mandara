@@ -169,6 +169,9 @@ pub struct ShellView {
     pill_radius: SpringValue<Pixels>,
     backdrop: SpringValue<Bounds<Pixels>>,
     applied: Option<LayoutKey>,
+    /// Free gap between the left and right pills of a bottom `FloatingPills`
+    /// bar, published to the dock so it can share the edge without overlapping.
+    inline_span: Option<crate::bar::gaps::InlineSpan>,
 
     panel: SpringValue<Bounds<Pixels>>,
     /// The panel's size when it set out for its present target.
@@ -855,6 +858,7 @@ impl ShellView {
             pill_radius: SpringValue::new(px(INITIAL_PILL_RADIUS_PX), spring),
             backdrop: SpringValue::new(zero, spring),
             applied: None,
+            inline_span: None,
             panel: SpringValue::new(zero, PANEL_SPRING),
             panel_from: zero.size,
             panel_slot: None,
@@ -1262,9 +1266,21 @@ impl ShellView {
         };
         let geo: BarGeometry = layout::compute(&self.metrics, along, widths);
         let surface = self.surface;
-        for (s, t) in self.groups.iter_mut().zip(geo.pills) {
-            s.set_target(layout::orient(pos, t, surface));
+        let oriented = geo.pills.map(|t| layout::orient(pos, t, surface));
+        for (s, t) in self.groups.iter_mut().zip(oriented) {
+            s.set_target(t);
         }
+        let bar = cfg.bar();
+        let center_empty = bar.center.iter().all(|id| id.trim().is_empty());
+        let auto_hides = !crate::bar::autohide::reserves(bar);
+        self.inline_span = crate::bar::gaps::compute_inline_span(
+            oriented,
+            surface.0,
+            pos,
+            self.metrics.layout,
+            center_empty,
+            auto_hides,
+        );
         self.backdrop
             .set_target(layout::orient(pos, geo.backdrop, surface));
         self.pill_radius.set_target(geo.pill_radius);
@@ -2801,6 +2817,9 @@ impl Render for ShellView {
         // span and the LayoutKey depend on the extras above and below it.
         self.update_extras(&cfg);
         self.update_targets(&cfg);
+        if crate::bar::gaps::publish_inline_span(&self.monitor, self.inline_span, cx) {
+            crate::plugins::dock::notify_inline_span(&self.monitor, cx);
+        }
         self.update_sides(&cfg);
         self.soft_dim
             .set_target(crate::soft_brightness::alpha(cx).clamp(0.0, 1.0));
@@ -5601,6 +5620,15 @@ impl ExclusionView {
         }
         if position.is_vertical() {
             zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
+        }
+        if position == BarPosition::Bottom
+            && cfg.dock_enabled()
+            && cfg.dock_can_share_bar_edge(Some(monitor))
+        {
+            let dock = cfg.dock_sanitized();
+            if dock.reserve_space && dock.auto_hide == mandara_config::dock::DockAutoHide::Never {
+                zone = zone.max(dock.band().round());
+            }
         }
         zone
     }

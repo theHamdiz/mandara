@@ -169,6 +169,20 @@ pub struct ShellConfig {
 /// forecast ([`ShellConfig::shows_weather`]).
 pub const WEATHER_PLUGIN: &str = "weather";
 
+/// Reason [`ShellConfig::dock_inline_blocker`] prevents the dock from sharing
+/// the bottom bar's edge.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DockInlineBlocker {
+    /// The dock is placed on the left or right edge instead of the bottom.
+    DockNotBottom,
+    /// There is no enabled `FloatingPills` bar on the bottom edge.
+    NoBottomFloatingPillsBar,
+    /// The bottom bar hides automatically, so there is no fixed row to share.
+    BarAutoHides,
+    /// The bottom bar's center zone still holds items.
+    CenterNotEmpty,
+}
+
 impl ShellConfig {
     /// `true` when the sidebar sits on the right edge (and the session dock
     /// therefore on the left).
@@ -180,7 +194,7 @@ impl ShellConfig {
         }
     }
 
-    /// The dock's settings as drawn: sanitized, and moved to the bottom
+        /// The dock's settings as drawn: sanitized, and moved to the bottom
     /// edge while a side bar holds its edge (the two can't share one).
     pub fn dock_sanitized(&self) -> crate::dock::DockConfig {
         use crate::dock::DockPosition;
@@ -201,6 +215,47 @@ impl ShellConfig {
             d.position = DockPosition::Bottom;
         }
         d
+    }
+
+    /// Why the dock cannot share the bottom bar's edge right now (on `monitor`,
+    /// or across enabled bars when `monitor` is `None`), if anything blocks it.
+    pub fn dock_inline_blocker(&self, monitor: Option<&str>) -> Option<DockInlineBlocker> {
+        use crate::desktop::AutoHideMode;
+        use crate::dock::DockPosition;
+
+        if self.dock_sanitized().position != DockPosition::Bottom {
+            return Some(DockInlineBlocker::DockNotBottom);
+        }
+        let bar = match monitor {
+            Some(name) => self
+                .bars_on_output(name)
+                .map(|(_, b)| b)
+                .find(|b| b.position == BarPosition::Bottom),
+            None => self
+                .bars
+                .in_order()
+                .map(|(_, b)| b)
+                .find(|b| b.enabled && b.position == BarPosition::Bottom),
+        };
+        let Some(bar) = bar else {
+            return Some(DockInlineBlocker::NoBottomFloatingPillsBar);
+        };
+        if bar.layout != BarLayout::FloatingPills {
+            return Some(DockInlineBlocker::NoBottomFloatingPillsBar);
+        }
+        if bar.auto_hide.mode != AutoHideMode::Never {
+            return Some(DockInlineBlocker::BarAutoHides);
+        }
+        if bar.center.iter().any(|id| !id.trim().is_empty()) {
+            return Some(DockInlineBlocker::CenterNotEmpty);
+        }
+        None
+    }
+
+    /// Whether the dock is allowed to sit inline between the bottom bar's pills
+    /// on `monitor`.
+    pub fn dock_can_share_bar_edge(&self, monitor: Option<&str>) -> bool {
+        self.dock.share_bar_edge && self.dock_inline_blocker(monitor).is_none()
     }
 
     /// The compositor settings as emitted: `look.gaps_follow_bar` resolved
@@ -3011,5 +3066,81 @@ mod desktop_colors_tests {
         assert!(!off.theme.desktop_colors);
         let saved: ShellConfig = toml::from_str(&toml::to_string(&off).unwrap()).unwrap();
         assert!(!saved.theme.desktop_colors);
+    }
+}
+
+#[cfg(test)]
+mod dock_inline_tests {
+    use super::*;
+    use crate::desktop::AutoHideMode;
+    use crate::dock::DockPosition;
+
+    fn eligible_cfg() -> ShellConfig {
+        let mut cfg = ShellConfig::default();
+        cfg.dock.position = DockPosition::Bottom;
+        cfg.dock.share_bar_edge = true;
+        let bar = cfg.bar_mut();
+        bar.enabled = true;
+        bar.position = BarPosition::Bottom;
+        bar.layout = BarLayout::FloatingPills;
+        bar.auto_hide.mode = AutoHideMode::Never;
+        bar.center.clear();
+        cfg
+    }
+
+    #[test]
+    fn share_bar_edge_defaults_false_and_round_trips() {
+        assert!(!ShellConfig::default().dock.share_bar_edge);
+        let old: ShellConfig = toml::from_str("[dock]\nicon_size = 48.0\n").unwrap();
+        assert!(!old.dock.share_bar_edge);
+        let on = eligible_cfg();
+        let saved: ShellConfig = toml::from_str(&toml::to_string(&on).unwrap()).unwrap();
+        assert!(saved.dock.share_bar_edge);
+    }
+
+    #[test]
+    fn dock_inline_blocker_checks_every_requirement() {
+        let cfg = eligible_cfg();
+        assert_eq!(cfg.dock_inline_blocker(None), None);
+        assert!(cfg.dock_can_share_bar_edge(None));
+
+        let mut off = cfg.clone();
+        off.dock.share_bar_edge = false;
+        assert!(!off.dock_can_share_bar_edge(None));
+
+        let mut side = cfg.clone();
+        side.dock.position = DockPosition::Left;
+        assert_eq!(
+            side.dock_inline_blocker(None),
+            Some(DockInlineBlocker::DockNotBottom)
+        );
+
+        let mut top_bar = cfg.clone();
+        top_bar.bar_mut().position = BarPosition::Top;
+        assert_eq!(
+            top_bar.dock_inline_blocker(None),
+            Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+        );
+
+        let mut full_bar = cfg.clone();
+        full_bar.bar_mut().layout = BarLayout::MinimalEdge;
+        assert_eq!(
+            full_bar.dock_inline_blocker(None),
+            Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+        );
+
+        let mut hiding = cfg.clone();
+        hiding.bar_mut().auto_hide.mode = AutoHideMode::Overlap;
+        assert_eq!(
+            hiding.dock_inline_blocker(None),
+            Some(DockInlineBlocker::BarAutoHides)
+        );
+
+        let mut busy = cfg.clone();
+        busy.bar_mut().center.push("clock".into());
+        assert_eq!(
+            busy.dock_inline_blocker(None),
+            Some(DockInlineBlocker::CenterNotEmpty)
+        );
     }
 }
