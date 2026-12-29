@@ -1027,6 +1027,15 @@ pub fn dot_ring(
 
 // ── Shared panel components ──────────────────────────────────────────────
 
+/// The fill alpha behind a small status icon: none in the flat style.
+pub fn badge_fill(alpha: f32) -> f32 {
+    if mandara_core::material::liquid_glass() {
+        alpha
+    } else {
+        0.0
+    }
+}
+
 /// A panel's head glyph: the icon alone, centred in a `side` square. No
 /// tinted tile behind it.
 pub fn icon_chip(icon_name: &'static str, accent: Color, side: f32) -> Div {

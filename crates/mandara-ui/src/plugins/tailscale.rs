@@ -483,7 +483,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
                     .px(px(BADGE_PAD_X_PX))
                     .flex_none()
                     .rounded_full()
-                    .bg(tint.with_alpha(BADGE_FILL_ALPHA).hsla())
+                    .bg(tint.with_alpha(crate::plugins::panel_fx::badge_fill(BADGE_FILL_ALPHA)).hsla())
                     .row()
                     .items_center()
                     .text_size(px(BADGE_TEXT_PX))

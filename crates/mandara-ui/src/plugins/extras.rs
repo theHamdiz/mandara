@@ -274,7 +274,7 @@ pub fn toast(ok: bool, msg: impl Into<SharedString>, pad: f32, palette: &Mandara
                         .size(px(TOAST_BADGE_PX))
                         .flex_none()
                         .rounded_full()
-                        .bg(tint.with_alpha(TOAST_BADGE_ALPHA).hsla())
+                        .bg(tint.with_alpha(crate::plugins::panel_fx::badge_fill(TOAST_BADGE_ALPHA)).hsla())
                         .flex()
                         .items_center()
                         .justify_center()

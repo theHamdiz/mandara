@@ -1173,7 +1173,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                         .size(px(TOAST_ICON_DISC_PX))
                         .flex_none()
                         .rounded_full()
-                        .bg(tint.with_alpha(TOAST_ICON_FILL_ALPHA).hsla())
+                        .bg(tint.with_alpha(crate::plugins::panel_fx::badge_fill(TOAST_ICON_FILL_ALPHA)).hsla())
                         .row()
                         .items_center()
                         .justify_center()

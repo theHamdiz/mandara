@@ -748,7 +748,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
                 .size(px(IFACE_BADGE_PX))
                 .flex_none()
                 .rounded(px(crate::style::radius(IFACE_BADGE_RADIUS_PX)))
-                .bg(tint.with_alpha(IFACE_BADGE_ALPHA).hsla())
+                .bg(tint.with_alpha(crate::plugins::panel_fx::badge_fill(IFACE_BADGE_ALPHA)).hsla())
                 .flex()
                 .items_center()
                 .justify_center()

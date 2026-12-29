@@ -1298,7 +1298,7 @@ fn toast(ok: bool, msg: SharedString, width: f32, palette: &MandaraPalette) -> A
                         .size(px(TOAST_BADGE_PX))
                         .flex_none()
                         .rounded_full()
-                        .bg(tint.with_alpha(TOAST_BADGE_ALPHA).hsla())
+                        .bg(tint.with_alpha(crate::plugins::panel_fx::badge_fill(TOAST_BADGE_ALPHA)).hsla())
                         .flex()
                         .items_center()
                         .justify_center()
