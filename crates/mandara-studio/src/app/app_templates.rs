@@ -82,8 +82,8 @@ pub(super) async fn request_shell_export(
 }
 
 /// Waits for the edits made just now to reach the running shell, which
-/// applies its own settings. `None` when it turned one down: Studio then
-/// exports with the settings it has, as it does when no shell runs.
+/// applies its own settings. `None` once it has turned one down: Studio
+/// then exports with the settings it has, as it does when no shell runs.
 pub(super) async fn shell_with_edits(query: Option<crate::perf::ShellQuery>, cx: &mut gpui::AsyncApp) -> Option<crate::perf::ShellQuery> {
     let taken = cx.update(mandara_ui::state::edits_delivered).await;
     query.filter(|_| taken)

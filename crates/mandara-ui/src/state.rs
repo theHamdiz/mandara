@@ -335,11 +335,20 @@ pub enum Delivery {
     Failed,
 }
 
+impl Delivery {
+    /// The other process has all of the change.
+    fn whole(&self) -> bool {
+        matches!(self, Self::Applied(_))
+    }
+}
+
 /// Changes on their way to the other process, and who waits for them.
 #[derive(Default)]
 struct Delivering {
     pending: usize,
-    /// It turned one down, or part of one, that isn't saved here yet.
+    /// It turned one down, or part of one. It reads that from the file at
+    /// some point after it is saved here, or never (a shell older than this
+    /// Studio), and tells nobody: this stays for the session.
     refused: bool,
     waiting: Vec<async_channel::Sender<()>>,
 }
@@ -357,9 +366,9 @@ impl Delivering {
 }
 
 /// Resolves once every change handed to [`ConfigMirror`] was answered, with
-/// whether a command sent now finds them all in the other process. `false`:
-/// it turned one down that isn't saved here yet, so only this process has
-/// the settings as they are.
+/// whether a command sent now is sure to find them in the other process.
+/// `false`: it turned one down, so only this process surely has the
+/// settings as they are.
 pub fn edits_delivered(cx: &mut App) -> gpui::Task<bool> {
     let delivering = cx.default_global::<Delivering>();
     if delivering.pending == 0 {
@@ -457,10 +466,6 @@ fn waiting_tickets(cx: &App) -> Vec<u64> {
 /// goes on the notice, and a later failing save is news again.
 fn on_saved(tickets: &[u64], cx: &mut App) {
     SAVE_FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
-    // The other process reads what it turned down from the file.
-    if cx.try_global::<Delivering>().is_some_and(|delivering| delivering.refused) && !config(cx).read(cx).is_dirty() {
-        cx.global_mut::<Delivering>().refused = false;
-    }
     if tickets.is_empty() {
         return;
     }
@@ -634,7 +639,7 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         cx.spawn(async move |cx| {
             let delivery = reply.recv().await;
             // (A closed reply: a newer change took this one along.)
-            let taken = matches!(delivery, Ok(Delivery::Applied(_)) | Err(_));
+            let taken = delivery.as_ref().map_or(true, Delivery::whole);
             cx.update(|cx| cx.default_global::<Delivering>().answered(taken));
             match delivery {
                 Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
@@ -1259,14 +1264,15 @@ mod tests {
         assert!(arrived.get());
     }
 
-    /// The running shell turned an edit down: until it is saved here, a
-    /// command sent there would work with the settings from before it.
+    /// The running shell turned an edit down: a command sent there may work
+    /// with the settings from before it, also once it is saved here, as the
+    /// shell reads the file a moment later.
     #[gpui::test]
-    async fn a_refused_edit_is_not_delivered_until_it_is_saved(cx: &mut gpui::TestAppContext) {
+    async fn after_a_refused_edit_the_shell_is_not_sure_to_be_up_to_date(cx: &mut gpui::TestAppContext) {
         let dir = std::env::temp_dir().join(format!("mandara-refused-edit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = ConfigStore::open(dir.join("config.toml")).unwrap();
-        let answers = std::rc::Rc::new(std::cell::RefCell::new(vec![Delivery::Failed, Delivery::Applied(Vec::new())]));
+        let answers = std::cell::RefCell::new(vec![Delivery::Applied(Vec::new()), Delivery::Failed, Delivery::Applied(Vec::new())]);
         cx.update(|cx| {
             init_state(store, cx);
             cx.set_global(ConfigMirror(std::rc::Rc::new(move |_, _| {
@@ -1283,10 +1289,12 @@ mod tests {
         };
         assert!(edit(301, cx).await, "taken");
         assert!(!edit(302, cx).await, "turned down");
-        assert!(!cx.update(edits_delivered).await, "not saved yet");
         cx.update(|cx| flush_config(cx).unwrap());
-        assert!(cx.update(edits_delivered).await, "the shell reads it from the file");
+        assert!(!cx.update(edits_delivered).await, "saved, but perhaps not read there yet");
+        assert!(!edit(303, cx).await, "a later one says nothing about it");
         std::fs::remove_dir_all(dir).unwrap();
+        // Turning a part of it down is no different.
+        assert!(!Delivery::Partial { applied: vec!["bar".into()], declined: vec!["theme".into()] }.whole());
     }
 
     /// #22: a panel or the sidebar opened on one monitor shows on that
