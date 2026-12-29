@@ -5590,7 +5590,7 @@ pub fn set(cfg: &ShellConfig, setting: &Setting, value: Value) -> Result<ShellCo
 
 /// Text settings holding a `#rrggbb` color (anything else would silently
 /// fall back to black).
-const HEX_COLOR_PATHS: &[&str] = &["/wallpaper/fill_color"];
+const HEX_COLOR_PATHS: &[&str] = &["/wallpaper/fill_color", "/dock/border_custom"];
 
 /// The Material You scheme of wallpaper themes.
 pub const WALLPAPER_SCHEME_PATH: &str = "/theme/source/variant";

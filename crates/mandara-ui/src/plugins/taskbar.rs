@@ -697,6 +697,7 @@ pub fn register(r: &mut PluginRegistry) {
                         tint: d.tint,
                         gloss: d.gloss,
                         refraction: d.refraction,
+                        border: None,
                         rim: true,
                         // The bar casts its own shadow.
                         shadow: false,

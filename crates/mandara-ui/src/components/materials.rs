@@ -17,7 +17,7 @@
 //!    a halo, so nothing reaches far past the edge.
 
 use gpui::{AnyWindowHandle, App, BoxShadow, Corners, ParentElement, Styled, div, point, px};
-use mandara_config::dock::{DockConfig, DockMaterial};
+use mandara_config::dock::{DockBorderColor, DockConfig, DockMaterial};
 use mandara_config::grain::Grain;
 use mandara_core::{ToGpui as _, oklab_gradient};
 use mandara_theme::{Color, MandaraPalette};
@@ -60,6 +60,47 @@ const LIQUID_INSET_MIN_PX: f32 = 1.5;
 const LIQUID_CONTACT: (f32, f32, f32, f32, f32) = (0.30, 0.10, 1.0, 3.0, 0.0);
 const LIQUID_AMBIENT: (f32, f32, f32, f32, f32) = (0.22, 0.08, 4.0, 12.0, -4.0);
 
+/// A line around a surface.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Border {
+    /// Logical px.
+    pub width: f32,
+    pub color: BorderColor,
+    /// 0–1.
+    pub opacity: f32,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum BorderColor {
+    Accent,
+    Neutral,
+    Custom(Color),
+}
+
+impl Border {
+    /// The dock's border, if it has one (`cfg` already sanitized).
+    fn dock(cfg: &DockConfig) -> Option<Self> {
+        (cfg.border_width > 0.0).then(|| Self {
+            width: cfg.border_width,
+            color: match cfg.border_color {
+                DockBorderColor::Accent => BorderColor::Accent,
+                DockBorderColor::Neutral => BorderColor::Neutral,
+                DockBorderColor::Custom => Color::from_hex(cfg.border_custom.trim()).map_or(BorderColor::Accent, BorderColor::Custom),
+            },
+            opacity: cfg.border_opacity,
+        })
+    }
+
+    fn color(&self, palette: &MandaraPalette) -> Color {
+        match self.color {
+            BorderColor::Accent => palette.primary,
+            BorderColor::Neutral => palette.on_surface,
+            BorderColor::Custom(color) => color,
+        }
+        .with_alpha(self.opacity)
+    }
+}
+
 /// A surface's material, resolved from its settings.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Material {
@@ -73,6 +114,8 @@ pub struct Material {
     pub refraction: f32,
     /// The specular rim (classic) or edges (liquid).
     pub rim: bool,
+    /// Over the rim and the grain, at the surface's very edge.
+    pub border: Option<Border>,
     pub shadow: bool,
     /// Grain over the surface (off by default).
     pub grain: Grain,
@@ -88,6 +131,7 @@ impl Material {
             gloss: cfg.gloss,
             refraction: cfg.refraction,
             rim: cfg.rim,
+            border: Border::dock(cfg),
             shadow: cfg.shadow,
             grain: cfg.grain,
         }
@@ -159,8 +203,8 @@ pub fn shadows(m: &Material, h: f32, palette: &MandaraPalette) -> Vec<BoxShadow>
 pub fn dress<E: Styled + ParentElement>(el: E, m: &Material, h: f32, r: f32, palette: &MandaraPalette, scale_factor: f32, redraw: Option<AnyWindowHandle>, cx: &mut App) -> E {
     let base = m.base(palette);
     let el = el.rounded(px(r)).shadow(shadows(m, h, palette));
-    // Inked (`[style.ink]`): an ink outline.
-    let ink = crate::style::ink_outline();
+    // Inked (`[style.ink]`): an ink outline, unless it has a border itself.
+    let ink = if m.border.is_some() { 0.0 } else { crate::style::ink_outline() };
     let el = if ink > 0.0 { el.border(px(ink)).border_color(crate::plugins::panel_fx::ink(palette).hsla()) } else { el };
     let el = match m.kind {
         DockMaterial::Classic => el.bg(base.with_alpha(m.opacity).hsla()),
@@ -170,8 +214,13 @@ pub fn dress<E: Styled + ParentElement>(el: E, m: &Material, h: f32, r: f32, pal
             liquid_layers(el, m, h, r, palette)
         }
     };
-    match super::grain::overlay_with(&m.grain, Corners::all(px(r)), palette, scale_factor, redraw, cx) {
+    let el = match super::grain::overlay_with(&m.grain, Corners::all(px(r)), palette, scale_factor, redraw, cx) {
         Some(layer) => el.child(layer),
+        None => el,
+    };
+    // (A layer of its own: the inner layers keep their place.)
+    match m.border {
+        Some(border) => el.child(div().absolute().inset_0().rounded(px(r)).border(px(border.width)).border_color(border.color(palette).hsla())),
         None => el,
     }
 }
@@ -224,6 +273,24 @@ mod tests {
         assert_eq!(shadows(&classic, 64.0, &palette), expected);
         let glossy = Material { gloss: 1.0, refraction: 1.0, ..classic };
         assert_eq!(shadows(&glossy, 64.0, &palette), expected, "gloss and refraction are liquid-only");
+    }
+
+    /// No border unless asked for; a color that can't be read is the accent.
+    #[test]
+    fn a_border_takes_its_width_color_and_opacity_from_the_dock() {
+        let palette = mandara_theme::engine::default_palette(true);
+        let dock = DockConfig::default();
+        assert_eq!(Material::dock(&dock).border, None);
+        let color = |border_color, border_custom: &str| {
+            let dock = DockConfig { border_width: 2.0, border_opacity: 0.5, border_color, border_custom: border_custom.into(), ..dock.clone() };
+            let border = Material::dock(&dock).border.unwrap();
+            assert_eq!(border.width, 2.0);
+            border.color(&palette)
+        };
+        assert_eq!(color(DockBorderColor::Accent, "#ff0000"), palette.primary.with_alpha(0.5));
+        assert_eq!(color(DockBorderColor::Neutral, "#ff0000"), palette.on_surface.with_alpha(0.5));
+        assert_eq!(color(DockBorderColor::Custom, " #ff0000 "), Color::hex("#ff0000").with_alpha(0.5));
+        assert_eq!(color(DockBorderColor::Custom, "red"), palette.primary.with_alpha(0.5));
     }
 
     /// Liquid glass draws its edges inside the surface and keeps its outer

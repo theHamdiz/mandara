@@ -66,6 +66,7 @@ const INDICATORS: &[(&str, &str)] = &[("dot", tk("One dot")), ("dots", tk("A dot
 /// The dock's material, separators and name labels, in their enums' order.
 const DOCK_MATERIALS: &[(&str, &str)] = &[("classic", tk("Classic glass")), ("liquid", tk("Liquid glass"))];
 const SEPARATOR_STYLES: &[(&str, &str)] = &[("line", tk("Hairline")), ("space", tk("Space only"))];
+const BORDER_COLORS: &[(&str, &str)] = &[("accent", tk("Accent")), ("neutral", tk("Neutral")), ("custom", tk("Custom"))];
 const TOOLTIP_STYLES: &[(&str, &str)] = &[("pill", tk("Pill")), ("material", tk("Dock material"))];
 const SPRING_FEELS: &[(&str, &str)] = &[("crisp", tk("Crisp")), ("fluid", tk("Fluid")), ("taut", tk("Taut")), ("off", tk("Off"))];
 const CLICK_BEHAVIORS: &[(&str, &str)] = &[("focus-cycle", tk("Focus / cycle windows")), ("minimize-restore", tk("Minimize / restore"))];
@@ -88,6 +89,8 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         "/launcher/file_engine/start" if !files.file_engine.enabled => Some(tk("Turn on Files from skwird first")),
         "/dock/gloss" | "/dock/refraction" if d.material != mandara_config::dock::DockMaterial::Liquid => Some(tk("For Liquid glass")),
         "/dock/grain/amount" | "/dock/grain/scale" | "/dock/grain/contrast" | "/dock/grain/tint" if d.grain.style == mandara_config::grain::GrainStyle::None => Some(tk("Pick a grain style first")),
+        "/dock/border_color" | "/dock/border_custom" | "/dock/border_opacity" if d.border_width <= 0.0 => Some(tk("Set a border width first")),
+        "/dock/border_custom" if d.border_color != mandara_config::dock::DockBorderColor::Custom => Some(tk("Pick Custom as the border color first")),
         "/dock/separator_style" if !d.separator => Some(tk("Turn on Separators first")),
         "/dock/hover_lift" if d.motion.hover != mandara_config::dock::HoverMotion::Lift => Some(tk("For the Lift hover (Motion → Dock)")),
         "/dock/tooltip_style" | "/dock/tooltip_delay_ms" if !d.tooltips => Some(tk("Turn on Show names on hover first")),
@@ -257,6 +260,10 @@ pub fn entries() -> Vec<Setting> {
         s(Dock, DOCK_LOOK, "/dock/margin", tk("Distance from the edge"), tk("Gap between the dock and the screen edge"), span(dock_ranges::MARGIN, " px")),
         s(Dock, DOCK_LOOK, "/dock/shadow", tk("Shadow"), tk("Soft elevation under the dock"), Toggle),
         s(Dock, DOCK_LOOK, "/dock/rim", tk("Specular rim"), tk("1 px glass edge highlight"), Toggle),
+        s(Dock, DOCK_LOOK, "/dock/border_width", tk("Border width"), tk("A line around the dock; 0 draws none"), span(dock_ranges::BORDER_WIDTH, " px")),
+        s(Dock, DOCK_LOOK, "/dock/border_color", tk("Border color"), tk("Follows your theme, or a color you pick"), Choice(BORDER_COLORS)),
+        s(Dock, DOCK_LOOK, "/dock/border_custom", tk("Custom color"), tk("Hex, like #1e1e2e"), Text { placeholder: "#ffffff" }),
+        s(Dock, DOCK_LOOK, "/dock/border_opacity", tk("Border opacity"), tk("Lower lets what is behind it show through"), span(dock_ranges::BORDER_OPACITY, "")),
         s(Dock, DOCK_LOOK, "/dock/separator", tk("Separators"), tk("Hairlines between apps, recent apps and the right side"), Toggle),
         s(Dock, DOCK_LOOK, "/dock/separator_style", tk("Separator style"), tk("A hairline, or only the gap"), Choice(SEPARATOR_STYLES)),
         s(Dock, DOCK_LOOK, "/dock/inactive_opacity", tk("Not-running opacity"), tk("Apps that aren't running fade to this"), span(dock_ranges::INACTIVE_OPACITY, "")),
