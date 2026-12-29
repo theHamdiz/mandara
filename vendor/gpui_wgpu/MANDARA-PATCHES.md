@@ -738,7 +738,7 @@ text runs ask for, so every line in one style shares a baseline.
   transition tests, that path texture changes keep the transition resources
   (patch 21) and that `release_idle_resources` frees them without a frame
   (patch 20).
-* All crate tests pass (97 with patch 31), including naga validation of every shader variant
+* All crate tests pass (97 with patch 32), including naga validation of every shader variant
   and the updated WebGL record strides and fixed quad decoder.
   The cosmic-text tests `include_bytes!` Zed's `assets/`, so run them from a
   copy laid out like Zed's tree:

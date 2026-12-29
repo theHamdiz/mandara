@@ -1586,7 +1586,7 @@ impl CosmicTextSystemState {
         }
     }
 
-    /// Mandara patch 31: a line's ascent and descent come from the fonts that
+    /// Mandara patch 32: a line's ascent and descent come from the fonts that
     /// were asked for, not from the fallbacks some of its letters needed.
     /// Arabic beside Latin then rests on the same baseline, down to the pixel.
     fn line_extent(&self, font_runs: &[FontRun], font_size: f32) -> (f32, f32) {
@@ -2337,7 +2337,7 @@ mod tests {
         let latin = state.layout_line("Latin", gpui::px(14.0), &[FontRun { len: 5, font_id: primary }]);
         for text in ["नमस्ते", "मराठी", "क्षेत्र"] {
             let layout = state.layout_line_no_separators(text, gpui::px(14.0), &[FontRun { len: text.len(), font_id: primary }]);
-            // Mandara patch 31.
+            // Mandara patch 32.
             assert_eq!((layout.ascent, layout.descent), (latin.ascent, latin.descent), "{text}: on the Latin baseline");
             assert!(layout.width > Pixels::ZERO);
             assert!(!layout.runs.is_empty());
