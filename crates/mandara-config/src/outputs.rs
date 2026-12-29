@@ -706,14 +706,18 @@ pub enum SurfaceKind {
     /// Surfaces opened on demand over the desktop: the launcher, the window
     /// switcher, the clipboard and the password and pairing prompts.
     Overlays,
+    /// The screen edge that opens the sidebar when the pointer rests on it
+    /// (`sidebar.hover_reveal`); buttons and commands open it anywhere.
+    SidebarHover,
 }
 
 impl SurfaceKind {
-    pub const ALL: [SurfaceKind; 6] = [
+    pub const ALL: [SurfaceKind; 7] = [
         SurfaceKind::Bar,
         SurfaceKind::Dock,
         SurfaceKind::Osd,
         SurfaceKind::Overlays,
+        SurfaceKind::SidebarHover,
         SurfaceKind::Notifications,
         SurfaceKind::Wallpaper,
     ];
@@ -726,6 +730,7 @@ impl SurfaceKind {
             "wallpaper" => Some(Self::Wallpaper),
             "dock" => Some(Self::Dock),
             "overlays" => Some(Self::Overlays),
+            "sidebar-hover" => Some(Self::SidebarHover),
             _ => None,
         }
     }
@@ -738,6 +743,7 @@ impl SurfaceKind {
             Self::Wallpaper => "wallpaper",
             Self::Dock => "dock",
             Self::Overlays => "overlays",
+            Self::SidebarHover => "sidebar-hover",
         }
     }
 }
@@ -758,7 +764,8 @@ pub enum ScreenChoice {
 #[serde(default)]
 pub struct ScreenSet {
     pub show_on: ScreenChoice,
-    /// Connector names (or `make model serial`) for [`ScreenChoice::Selected`].
+    /// Connector names for [`ScreenChoice::Selected`]. The wallpaper takes
+    /// `make model serial` too; every other surface only knows its connector.
     pub outputs: Vec<String>,
 }
 
@@ -777,6 +784,7 @@ pub struct SurfaceAssignment {
     /// The launcher, window switcher and prompts; follows `osd` until set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overlays: Option<ScreenSet>,
+    pub sidebar_hover: ScreenSet,
 }
 
 impl SurfaceAssignment {
@@ -788,6 +796,7 @@ impl SurfaceAssignment {
             SurfaceKind::Wallpaper => &self.wallpaper,
             SurfaceKind::Dock => &self.dock,
             SurfaceKind::Overlays => self.overlays.as_ref().unwrap_or(&self.osd),
+            SurfaceKind::SidebarHover => &self.sidebar_hover,
         }
     }
 
@@ -801,6 +810,7 @@ impl SurfaceAssignment {
             SurfaceKind::Wallpaper => &mut self.wallpaper,
             SurfaceKind::Dock => &mut self.dock,
             SurfaceKind::Overlays => self.overlays.get_or_insert_with(|| self.osd.clone()),
+            SurfaceKind::SidebarHover => &mut self.sidebar_hover,
         }
     }
 }
