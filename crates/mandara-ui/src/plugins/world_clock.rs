@@ -100,6 +100,9 @@ const RESULT_ADDED_OPACITY: f32 = 0.55;
 const BAR_GAP_PX: f32 = 10.0;
 const BAR_CITY_GAP_PX: f32 = 5.0;
 const BAR_CODE_PX: f32 = 10.5;
+/// The line both the city and its clock are centered on, × the bar's text
+/// size. Lines of their own are rounded apart, which left the city higher.
+const BAR_LINE: f32 = 1.6;
 const BAR_ICON_PX: f32 = 15.0;
 /// Panel size changes smaller than this are ignored.
 const SIZE_EPSILON_PX: f32 = 0.5;
@@ -1010,6 +1013,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
         .flex()
         .items_center()
         .gap(px(BAR_GAP_PX))
+        .line_height(px((crate::shell::bar_text_px(&cfg) * BAR_LINE).round()))
         .font_features(tabular_nums())
         .children(list.iter().take(n).map(|p| {
             let lt = p.time(now);
