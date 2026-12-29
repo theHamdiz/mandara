@@ -15,7 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Background, Bounds, ColorSpace, InteractiveElement, IntoElement, MouseButton,
@@ -552,7 +552,15 @@ pub fn focus_step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<()
             let (stepped, monitor) = cx.background_executor().spawn(async move { (backend.focus_window_step(&monitor, forward), monitor) }).await;
             match stepped {
                 Ok(true) => {}
-                Ok(false) => cx.update(|cx| focus_listed(&monitor, forward, cx)),
+                Ok(false) => {
+                    if let Some(id) = cx.update(|cx| focus_listed(&monitor, forward, cx))
+                        && !focus_arrives(id, cx).await
+                    {
+                        // The window won't take the focus: neither would the
+                        // steps after it lead anywhere.
+                        FOCUS_STEPS.with_borrow_mut(|steps| steps.as_mut().map(VecDeque::clear));
+                    }
+                }
                 Err(err) => tracing::warn!("scrolling through windows: {err:#}"),
             }
         }
@@ -572,8 +580,36 @@ fn next_focus_step() -> Option<(String, bool)> {
     })
 }
 
-/// [`focus_step`] by the window list.
-fn focus_listed(monitor: &str, forward: bool, cx: &mut gpui::App) {
+/// How long a window asked for may take to get the focus.
+const FOCUS_ANSWER: Duration = Duration::from_millis(300);
+
+/// Waits until window `id` has the focus, so the next step goes on from it;
+/// `false` when it doesn't get it in time.
+async fn focus_arrives(id: u64, cx: &mut gpui::AsyncApp) -> bool {
+    let (tx, rx) = async_channel::bounded(1);
+    let late = tx.clone();
+    let _watch = cx.update(|cx| {
+        let windows = crate::windows::windows(cx)?;
+        let focused = move |windows: &crate::windows::Windows| windows.list().iter().any(|w| w.id == id && w.activated);
+        if focused(windows.read(cx)) {
+            let _ = tx.try_send(true);
+        }
+        Some(cx.observe(&windows, move |windows, cx| {
+            if focused(windows.read(cx)) {
+                let _ = tx.try_send(true);
+            }
+        }))
+    });
+    let timer = cx.background_executor().timer(FOCUS_ANSWER);
+    let _late = cx.background_executor().spawn(async move {
+        timer.await;
+        let _ = late.try_send(false);
+    });
+    rx.recv().await.unwrap_or(false)
+}
+
+/// [`focus_step`] by the window list. Returns the window asked for.
+fn focus_listed(monitor: &str, forward: bool, cx: &mut gpui::App) -> Option<u64> {
     let next = crate::windows::windows(cx).and_then(|windows| {
         let here = windows_here(windows.read(cx).list(), monitor, hub(cx).read(cx));
         super::dock::model::focus_cycle_target(&here, forward).filter(|w| !w.activated).map(|w| w.id)
@@ -581,6 +617,7 @@ fn focus_listed(monitor: &str, forward: bool, cx: &mut gpui::App) {
     if let Some(id) = next {
         crate::windows::activate(id, cx);
     }
+    next
 }
 
 /// The windows on `monitor`'s active workspace, without minimized ones.
@@ -1724,6 +1761,20 @@ mod tests {
         assert_eq!(pill_step("DP-1", true, 0.75), None);
         assert_eq!(pill_step("DP-1", false, 0.25), None, "travel towards a window is none towards a workspace");
         assert_eq!(pill_step("DP-1", true, 0.25), Some(true));
+    }
+
+    #[gpui::test]
+    async fn a_step_waits_for_the_window_before_it(cx: &mut gpui::TestAppContext) {
+        let list = [1, 2].map(|id| Toplevel { id, activated: id == 1, ..Default::default() });
+        let windows = cx.update(|cx| crate::windows::init_for_test(list.to_vec(), cx));
+        let waiting = cx.spawn(async |mut cx| focus_arrives(2, &mut cx).await);
+        cx.run_until_parked();
+        assert!(!waiting.is_ready());
+        windows.update(cx, |w, cx| w.focus_for_test(2, cx));
+        assert!(waiting.await);
+        let refused = cx.spawn(async |mut cx| focus_arrives(1, &mut cx).await);
+        cx.executor().advance_clock(FOCUS_ANSWER);
+        assert!(!refused.await);
     }
 
     #[test]
