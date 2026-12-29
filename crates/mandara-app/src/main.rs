@@ -565,15 +565,21 @@ fn run_shell() -> Result<()> {
     alloc::start_upkeep();
     tracing::info!("open-file limit: {:?} → {:?}", files.from, files.to);
     mandara_services::fd_limit::watch();
-    // A new Studio icon reaches installs the updater only swapped the binary of.
+    // A new Studio icon and menu entry reach installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return;
             };
-        let icon = mandara_install::files::Paths::new(None, &home, |k| std::env::var(k).ok()).icon();
+        let installed = mandara_install::files::Paths::new(None, &home, |k| std::env::var(k).ok());
+        let (icon, entry) = (installed.icon(), installed.desktop_entry());
         match mandara_install::files::refresh_installed_icon(&icon) {
             Ok(true) => tracing::info!("updated the Studio icon at {}", icon.display()),
             Ok(false) => {}
             Err(e) => tracing::debug!("Studio icon at {}: {e}", icon.display()),
+        }
+        match mandara_install::files::refresh_installed_entry(&entry) {
+            Ok(true) => tracing::info!("updated the Studio menu entry at {}", entry.display()),
+            Ok(false) => {}
+            Err(e) => tracing::debug!("Studio menu entry at {}: {e}", entry.display()),
         }
     });
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;

@@ -77,7 +77,7 @@ impl Record {
     }
 }
 
-fn record_path(locations: &Locations) -> PathBuf {
+pub fn record_path(locations: &Locations) -> PathBuf {
     locations
         .config
         .join("mandara/generated/app-theme-preferences.json")

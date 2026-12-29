@@ -90,6 +90,7 @@ pub mod outputs;
 pub mod phone_connect;
 mod pipe;
 pub mod plasma_lock;
+pub mod plasma_osd;
 pub mod plugin_files;
 pub mod plugin_net;
 pub mod polkit;

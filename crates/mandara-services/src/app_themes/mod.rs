@@ -14,6 +14,6 @@ pub mod manifest;
 pub mod paths;
 mod post_action;
 mod post_hooks;
-mod preferences;
+pub(crate) mod preferences;
 pub(crate) mod process;
 pub mod worker;
