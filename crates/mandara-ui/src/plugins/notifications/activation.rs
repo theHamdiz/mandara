@@ -113,6 +113,8 @@ fn show(notification: &Source, destination: Destination<'_>, cx: &mut App) {
 /// fallback off the UI thread when the sender did not supply a default action.
 pub(super) fn open(notification: Source, cx: &mut App) {
     if notification.default_action {
+        // Asked for while the surface that was clicked is still there.
+        super::offer_focus(notification.id, cx);
         close_center(cx);
         // The shell answers its own notifications itself.
         super::shell_action(notification.id, "default", cx);

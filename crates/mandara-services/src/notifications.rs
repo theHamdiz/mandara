@@ -203,8 +203,11 @@ impl NotificationsState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum NotificationCommand {
+    /// The compositor's leave for the sender of `id` to take the focus, sent
+    /// right before the [`Self::Invoke`] it is for: commands run in order.
+    Token { id: u32, token: futures::channel::oneshot::Receiver<String> },
     Dismiss(u32),
     DismissApp(String),
     DismissAll,
@@ -642,6 +645,10 @@ impl Server {
     #[zbus(signal)]
     async fn notification_closed(emitter: &SignalEmitter<'_>, id: u32, reason: u32) -> zbus::Result<()>;
 
+    /// Sent before `ActionInvoked`, as the specification asks.
+    #[zbus(signal)]
+    async fn activation_token(emitter: &SignalEmitter<'_>, id: u32, activation_token: &str) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, action_key: &str) -> zbus::Result<()>;
 
@@ -897,6 +904,13 @@ pub fn spawn_notification_service() -> NotificationService {
                     let _ = house_tx.try_send(());
                     Ok("configured".into())
                 }
+                NotificationCommand::Token { id, token } => {
+                    if let (Some(em), Some(token)) = (&emitter, crate::actor::focus_token(token).await) {
+                        let _ = Server::activation_token(em, id, &token).await;
+                    }
+                    reply(&r, Ok("ok".into()));
+                    continue;
+                }
                 NotificationCommand::Post { app, icon, summary, body } => {
                     let n = Notification {
                         app_name: app,
@@ -1031,7 +1045,7 @@ pub fn spawn_notification_service() -> NotificationService {
                             closed.push((id, EXPIRED));
                             Ok("expired".into())
                         }
-                        NotificationCommand::Post { .. } | NotificationCommand::PostActions { .. } | NotificationCommand::PostUrgent { .. } | NotificationCommand::Configure(_) => unreachable!("handled above"),
+                        NotificationCommand::Post { .. } | NotificationCommand::PostActions { .. } | NotificationCommand::PostUrgent { .. } | NotificationCommand::Configure(_) | NotificationCommand::Token { .. } => unreachable!("handled above"),
                     }
                 }
             };

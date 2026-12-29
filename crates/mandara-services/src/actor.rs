@@ -59,6 +59,16 @@ pub fn reply(reply: &Option<Reply>, result: Result<String, String>) {
     }
 }
 
+/// How long the compositor gets to hand out a focus token. It normally takes
+/// one frame; without it the click goes ahead as before.
+const TOKEN_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The token that lets another app bring its window to the front, once the
+/// compositor has answered (`None`: it gives none, or not in time).
+pub async fn focus_token(token: futures::channel::oneshot::Receiver<String>) -> Option<String> {
+    crate::runtime::timeout(TOKEN_TIMEOUT, token).await?.ok()
+}
+
 /// An uncached dynamic proxy (we poll / re-read deliberately).
 pub async fn proxy<'a>(conn: &Connection, dest: &'a str, path: &'a str, iface: &'a str) -> zbus::Result<zbus::Proxy<'a>> {
     Builder::<zbus::Proxy<'a>>::new(conn)

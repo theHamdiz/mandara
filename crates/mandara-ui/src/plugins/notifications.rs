@@ -174,6 +174,14 @@ const BANNER_ICON_PX: f32 = 15.0;
 // Bar item (its unread count: `crate::bar::badge`).
 const BAR_ICON_PX: f32 = 15.0;
 
+/// Hands the sender of `id` the token that lets it bring its window to the
+/// front, for the action that follows.
+fn offer_focus(id: u32, cx: &mut App) {
+    if let Some(token) = cx.activation_token() {
+        send(cx, NotificationCommand::Token { id, token });
+    }
+}
+
 pub fn send(cx: &mut App, command: NotificationCommand) {
     let _ = try_send(cx, command);
 }
@@ -578,6 +586,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     shell_action(id, &key, cx);
+                    offer_focus(id, cx);
                     send(cx, NotificationCommand::Invoke { id, action: key.clone() })
                 }),
         );

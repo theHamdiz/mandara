@@ -80,8 +80,8 @@ on less memory.
 - **The login screen says what it waits for.** If your computer asks for a
   fingerprint, "Place your finger on the reader" shows up right then, not
   after. Thanks to @TheDifferentOne.
-- **Apps in the tray come to the front when you click them,** if they support
-  it. Thanks to @kadheerk49.
+- **Apps come to the front when you click their tray icon or notification,** if
+  they support it. Thanks to @kadheerk49.
 
 ## 0.73.0 — 2026-12-29
 

@@ -27,9 +27,6 @@ use crate::actor::{Envelope, Reply, ServiceHandle, proxy, reply};
 /// How long one tray app gets to answer a D-Bus call; a hung app must not
 /// freeze every other item, menu and registration.
 const ITEM_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the compositor gets to hand out a focus token. It normally takes
-/// one frame; without it the click goes ahead as before.
-const TOKEN_TIMEOUT: Duration = Duration::from_millis(250);
 /// Times an item whose first read timed out is read again (a busy app
 /// starting up) before it is left out.
 const ITEM_READ_RETRIES: u32 = 3;
@@ -942,7 +939,7 @@ impl Actor {
 /// Many apps don't have the method, so nobody waits for an answer: calls on
 /// one connection arrive in order, and the app's reply says nothing useful.
 async fn offer_token(conn: &Connection, item: &TrayItem, token: oneshot::Receiver<String>) {
-    let Some(Ok(token)) = crate::runtime::timeout(TOKEN_TIMEOUT, token).await else { return };
+    let Some(token) = crate::actor::focus_token(token).await else { return };
     let sent = async { proxy(conn, &item.owner, &item.path, item.iface).await?.call_noreply("ProvideXdgActivationToken", &(token,)).await };
     if let Err(err) = sent.await {
         tracing::debug!("tray: no focus token for {}: {err}", item.display_name());
