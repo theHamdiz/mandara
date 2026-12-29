@@ -337,6 +337,65 @@ fn every_release_reaches_the_nix_cache() {
     assert!(read("docs/install.md").contains("github:theHamdiz/mandara/nix-cached"));
 }
 
+/// Runs the workflow's own step against a throwaway repository: the branch
+/// takes each newer version, without `.github`, and stays when an older
+/// version's job is run again.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_nix_branch_never_goes_back_to_an_older_version() {
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/nix-cache.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    let steps = workflow["jobs"]["ready"]["steps"].as_sequence().unwrap();
+    let script = steps.iter().find_map(|step| step["run"].as_str().filter(|run| run.contains("git push"))).expect("a step moves the branch");
+
+    let dir = std::env::temp_dir().join(format!("mandara-nix-branch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let work = dir.join("work");
+    std::fs::create_dir_all(work.join(".github")).unwrap();
+    let run = |program: &str, args: &[&str], tag: &str| {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .current_dir(&work)
+            .env("TAG", tag)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|key| (key, "Test")))
+            .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|key| (key, "test@example.com")))
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let git = |args: &[&str]| run("git", args, "");
+    let remote = dir.join("remote.git");
+    let remote = remote.to_str().unwrap();
+    git(&["init", "-q", "--bare", remote]);
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", remote]);
+    for version in ["v0.72.2", "v0.72.10"] {
+        std::fs::write(work.join("version"), version).unwrap();
+        std::fs::write(work.join(".github/ci.yml"), version).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", version]);
+        git(&["tag", version]);
+    }
+    let publish = |tag: &str| {
+        git(&["checkout", "-qf", tag]);
+        run("bash", &["-e", "-o", "pipefail", "-c", script], tag);
+        (git(&["--git-dir", remote, "show", "nix-cached:version"]), git(&["--git-dir", remote, "rev-list", "--count", "nix-cached"]))
+    };
+    let at = |version: &str, commits: &str| (version.to_owned(), commits.to_owned());
+    assert_eq!(publish("v0.72.2"), at("v0.72.2", "1"));
+    assert_eq!(publish("v0.72.10"), at("v0.72.10", "2"), "a newer version moves the branch");
+    assert_eq!(publish("v0.72.2"), at("v0.72.10", "2"), "an older one run again leaves it");
+    assert_eq!(publish("v0.72.10"), at("v0.72.10", "2"), "nor does the same one add a commit");
+    assert_eq!(git(&["--git-dir", remote, "ls-tree", "--name-only", "nix-cached"]), "version", "without .github");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The Nix jobs GitHub starts for `event`: the `(channel, archive)` pairs of
 /// the matrix's `include`, which is either a plain list or one
 /// `fromJSON(github.event_name == 'pull_request' && '<json>' || '<json>')`.
