@@ -260,6 +260,10 @@ fn log_outcome(outcome: LockOutcome) {
 /// custom look) and draws the default look.
 fn build_screen(demo: bool, deadline: Option<Instant>, minimal: bool) -> LockScreen {
     let cfg = mandara_config::ConfigStore::open_default().map(|s| s.snapshot()).unwrap_or_default();
+    build_screen_with_config(demo, deadline, minimal, &cfg)
+}
+
+fn build_screen_with_config(demo: bool, deadline: Option<Instant>, minimal: bool, cfg: &mandara_config::ShellConfig) -> LockScreen {
     mandara_i18n::set_language(cfg.general.locale.lang());
     // Date language (Studio → Date, time & location): this process never
     // runs `style::init`, so set it here too.
@@ -300,7 +304,7 @@ fn build_screen(demo: bool, deadline: Option<Instant>, minimal: bool) -> LockScr
     }
     if !minimal {
         screen.avatar = load_avatar(&screen.user, AVATAR_PX);
-        let look = look::LockLook::from_config(&cfg);
+        let look = look::LockLook::from_config(cfg);
         let wallpaper = mandara_config::desktop::effective_wallpaper(cfg.wallpaper.path.as_ref(), &cfg.wallpaper.variants, None, dark)
             .map(|p| mandara_config::paths::expand_tilde(&p.to_string_lossy()));
         let background = look.background_image(wallpaper);
@@ -349,13 +353,21 @@ fn start_sleep_observer() -> (std::sync::mpsc::Receiver<SleepEvent>, Option<Arc<
 
 impl LockApp for SessionLocker {
     fn locked(&mut self) {
-        // First, the marker: the shell holds a suspend back until it exists.
-        write_marker();
         if self.screen.is_none() {
-            let mut screen = build_screen(false, None, self.minimal);
+            let cfg = mandara_config::ConfigStore::open_default().map(|s| s.snapshot()).unwrap_or_default();
+            // Start observing logind/ConsoleKit `PrepareForSleep` before
+            // `write_marker()` releases any sleep inhibitor, so locks started
+            // outside `lock_before_sleep()` (lid close, `loginctl lock-session`,
+            // external idle daemons) do not miss a fast suspend while the look
+            // loads. Only spawned when wake mode is active so `Off` / `OnEnter`
+            // / `minimal` keep zero background worker threads.
+            let sleep_observer = (!self.minimal && cfg.lock.biometric_trigger.allows_wake()).then(start_sleep_observer);
+            // Next, the marker: the shell holds a suspend back until it exists,
+            // and theme/wallpaper/avatar loading below must not delay it.
+            write_marker();
+            let mut screen = build_screen_with_config(false, None, self.minimal, &cfg);
             screen.grace = grace::Grace::from_env();
-            if !self.minimal && screen.look.cfg.biometric_trigger.allows_wake() {
-                let (sleep_rx, wake_fd) = start_sleep_observer();
+            if let Some((sleep_rx, wake_fd)) = sleep_observer {
                 screen.attach_sleep_observer(sleep_rx, wake_fd);
                 if self.before_sleep {
                     screen.wake.on_event(wake::WakeEvent::Suspend, Instant::now());
@@ -365,6 +377,8 @@ impl LockApp for SessionLocker {
                 screen.keyboard(state);
             }
             self.screen = Some(screen);
+        } else {
+            write_marker();
         }
         if let Some(screen) = &mut self.screen {
             screen.locked();
@@ -1920,6 +1934,9 @@ struct Children {
     /// A lock was asked for while the running locker was already unlocking:
     /// the session is locked again once it is gone.
     relock: bool,
+    /// Whether the queued relock was requested by `lock_before_sleep()`, so
+    /// the replacement locker still receives [`BEFORE_SLEEP_ENV`].
+    relock_before_sleep: bool,
     /// The pid of the real locker this shell started last, so that a claim
     /// tells whose it is.
     pid: Option<u32>,
@@ -1930,7 +1947,14 @@ struct Children {
     demo: Option<u32>,
 }
 
-static CHILDREN: Mutex<Children> = Mutex::new(Children { real: false, relock: false, pid: None, refused: false, demo: None });
+static CHILDREN: Mutex<Children> = Mutex::new(Children {
+    real: false,
+    relock: false,
+    relock_before_sleep: false,
+    pid: None,
+    refused: false,
+    demo: None,
+});
 
 /// `$XDG_RUNTIME_DIR/mandara/relock`: exists while [`Children::relock`] is
 /// set, so a shell that restarts before the unlocking locker is gone still
@@ -1940,8 +1964,13 @@ fn relock_flag() -> PathBuf {
 }
 
 /// Sets [`Children::relock`] and its flag on disk.
-fn set_relock(children: &mut Children, relock: bool) {
+fn set_relock(children: &mut Children, relock: bool, before_sleep: bool) {
     children.relock = relock;
+    if relock {
+        children.relock_before_sleep |= before_sleep;
+    } else {
+        children.relock_before_sleep = false;
+    }
     let flag = relock_flag();
     if !relock {
         let _ = std::fs::remove_file(flag);
@@ -2062,6 +2091,9 @@ fn locker_command(demo: bool, kind: LockerKind) -> std::process::Command {
     if kind == LockerKind::Minimal {
         cmd.env(MINIMAL_ENV, "1");
     }
+    // Never inherit a stale before-sleep hint from the environment; only
+    // `lock_before_sleep()` explicitly sets it on the command it spawns.
+    cmd.env_remove(BEFORE_SLEEP_ENV);
     // The lock screen is a separate process; give it the current software
     // dimming so the overlay covers it too.
     cmd.env(SOFT_ALPHA_ENV, crate::soft_brightness::current_alpha().to_string());
@@ -2143,7 +2175,7 @@ fn supervise(mut child: std::process::Child, mut relaunch: impl FnMut(LockerKind
 /// the listeners, and lock again if that was asked for too late to stop it
 /// unlocking.
 fn locker_gone(own: bool) {
-    let (relock, newer) = CHILDREN.lock().map_or((false, false), |mut c| {
+    let (relock, relock_before_sleep, newer) = CHILDREN.lock().map_or((false, false, false), |mut c| {
         if own {
             c.real = false;
             c.refused = false;
@@ -2153,7 +2185,7 @@ fn locker_gone(own: bool) {
         // next locker: the session never stopped being locked.
         let newer = c.real || ADOPTED_LOCKER.load(Ordering::Relaxed);
         if newer {
-            return (false, true);
+            return (false, false, true);
         }
         // It was refused when another one runs (a `mandara lock` that was
         // waiting for the unlock, say), and the marker is that one's: the
@@ -2171,9 +2203,9 @@ fn locker_gone(own: bool) {
             }
             if adopt::watch(pid) {
                 if !unlocking {
-                    set_relock(&mut c, false);
+                    set_relock(&mut c, false, false);
                 }
-                return (false, true);
+                return (false, false, true);
             }
         } else {
             grace::clear();
@@ -2182,14 +2214,14 @@ fn locker_gone(own: bool) {
         // Its flag stays until the next locker runs (see [`relock_now`]), and
         // one left by a locker that couldn't be supervised stays for the next
         // shell: only a locker that runs removes it.
-        (std::mem::take(&mut c.relock), false)
+        (std::mem::take(&mut c.relock), std::mem::take(&mut c.relock_before_sleep), false)
     });
     if newer {
         return;
     }
     announce(false);
     if relock {
-        relock_now();
+        relock_now(relock_before_sleep);
     }
 }
 
@@ -2197,8 +2229,8 @@ fn locker_gone(own: bool) {
 /// until a new locker runs, or another one holds the lock, so a shell that
 /// restarts before then still locks. When the locker can't be started it
 /// stays too, and the next shell tries again.
-fn relock_now() {
-    match lock_now() {
+fn relock_now(before_sleep: bool) {
+    match lock_inner(None, before_sleep) {
         // Held while the flag goes, or a relock asked for in between would
         // lose its own.
         Ok(_) => {
@@ -2241,7 +2273,7 @@ fn lock_inner(grace: Option<Duration>, before_sleep: bool) -> Result<bool, Strin
         // On disk before the marker goes: a shell that restarts in between
         // finds one or the other.
         if ours || outgoing.is_some_and(adopt::watch) {
-            set_relock(&mut children, true);
+            set_relock(&mut children, true, before_sleep);
             let _ = std::fs::remove_file(locked_marker());
             return Ok(true);
         }
@@ -2249,6 +2281,7 @@ fn lock_inner(grace: Option<Duration>, before_sleep: bool) -> Result<bool, Strin
     // A lock already follows the one that is unlocking; a second locker now
     // would only be refused, or take that lock for itself.
     if children.relock && (children.real || ADOPTED_LOCKER.load(Ordering::Relaxed)) {
+        children.relock_before_sleep |= before_sleep;
         return Ok(true);
     }
     // This shell's locker was refused, and the one holding the session
@@ -2256,7 +2289,7 @@ fn lock_inner(grace: Option<Duration>, before_sleep: bool) -> Result<bool, Strin
     // from that one or from a new one (see [`locker_gone`]), instead of being
     // taken for already answered.
     if children.real && children.refused {
-        set_relock(&mut children, true);
+        set_relock(&mut children, true, before_sleep);
         return Ok(true);
     }
     if children.real {
@@ -2287,6 +2320,7 @@ fn lock_inner(grace: Option<Duration>, before_sleep: bool) -> Result<bool, Strin
     children.pid = Some(child.id());
     // A relock this lock answers is forgotten on disk only once its
     // supervisor runs (below): until then a restart must still lock.
+    children.relock_before_sleep = false;
     let relock_pending = std::mem::take(&mut children.relock) || relock_flag().exists();
     drop(children);
     announce(true);
@@ -2302,7 +2336,7 @@ fn lock_inner(grace: Option<Duration>, before_sleep: bool) -> Result<bool, Strin
                 // It crashed instead of unlocking; the next one has no grace.
                 let mut c = CHILDREN.lock().ok();
                 if let Some(c) = c.as_mut() {
-                    set_relock(c, false);
+                    set_relock(c, false, false);
                     grace::clear();
                 }
                 let next = locker_command(false, kind).spawn();
@@ -2373,7 +2407,7 @@ pub fn recover() {
     // Asked again: the locker is watched if it still runs, and the session
     // is locked if it doesn't.
     if relock_flag().exists() {
-        relock_now();
+        relock_now(false);
     }
 }
 

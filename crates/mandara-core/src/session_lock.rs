@@ -329,6 +329,14 @@ fn aggregate_displays_off(power_states: impl IntoIterator<Item = Option<bool>>) 
     count == 0 || (reported > 0 && !any_on)
 }
 
+/// Computes the aggregate display-off state after an output is removed.
+/// Removing an output can turn the aggregate state off (when zero outputs
+/// remain), never on: dropping a sleeping output while another output has an
+/// unknown power mode (`None`) must not fire a spurious `DisplayPower::On`.
+fn next_displays_off_after_removal(was_off: bool, remaining: impl IntoIterator<Item = Option<bool>>) -> bool {
+    was_off || aggregate_displays_off(remaining)
+}
+
 #[derive(Default)]
 struct Keyboard {
     context: Option<xkb::Context>,
@@ -448,6 +456,19 @@ impl State {
     /// during connect update `displays_off` silently without queueing).
     fn sync_display_power(&mut self) {
         let now_off = aggregate_displays_off(self.outputs.iter().map(|o| o.power_on));
+        self.apply_displays_off(now_off);
+    }
+
+    /// Recomputes aggregate display power after an output disappears. Output
+    /// removal can turn the aggregate state off (when the last output
+    /// disappears), never on: removing a powered-off monitor while another
+    /// monitor's power mode is unknown (`None`) must not fire a spurious wake.
+    fn sync_display_power_after_removal(&mut self) {
+        let now_off = next_displays_off_after_removal(self.displays_off, self.outputs.iter().map(|o| o.power_on));
+        self.apply_displays_off(now_off);
+    }
+
+    fn apply_displays_off(&mut self, now_off: bool) {
         if now_off == self.displays_off {
             return;
         }
@@ -959,7 +980,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                     if state.focus == Some(name) {
                         state.focus = None;
                     }
-                    state.sync_display_power();
+                    state.sync_display_power_after_removal();
                 }
             }
             _ => {}
@@ -1182,16 +1203,23 @@ impl Dispatch<zwlr_output_power_v1::ZwlrOutputPowerV1, u32> for State {
                 state.sync_display_power();
             }
             zwlr_output_power_v1::Event::Failed => {
+                let had_mode = state.output_mut(*global).is_some_and(|out| out.power_on.is_some());
                 if let Some(out) = state.output_mut(*global) {
                     out.power = None;
                     out.power_on = None;
                 }
                 power.destroy();
-                // Do not call `sync_display_power()` here: wlroots emits
-                // `Failed` right before `GlobalRemove` when a sleeping
-                // DisplayPort output drops HPD, and clearing `power_on` while
-                // the output is still listed would flip `displays_off` back to
-                // `false` and fire a spurious `DisplayPower::On`.
+                // When `Failed` arrives for an output that already reported a
+                // mode (wlroots emits `Failed` right before `GlobalRemove`
+                // when a sleeping DisplayPort output drops HPD), keep
+                // `displays_off` intact so clearing `power_on` while the
+                // output is still listed does not fire a spurious
+                // `DisplayPower::On`. When a newly hotplugged output fails
+                // before ever reporting a `Mode`, sync so an empty-output
+                // `displays_off == true` state can recover.
+                if !had_mode {
+                    state.sync_display_power();
+                }
             }
             _ => {}
         }
@@ -1381,5 +1409,18 @@ mod tests {
         assert!(aggregate_displays_off([Some(false), Some(false)]));
         // One output failed/unreported while the reporting output is off.
         assert!(aggregate_displays_off([None, Some(false)]));
+    }
+
+    #[test]
+    fn output_removal_never_transitions_displays_off_to_on() {
+        // Removing a sleeping output while another output's power mode is
+        // unknown (`None`, e.g. after `Failed` or awaiting initial `Mode`)
+        // must keep `displays_off == true` so no spurious wake fires.
+        assert!(next_displays_off_after_removal(true, [None]));
+        assert!(next_displays_off_after_removal(true, [Some(true)]));
+        // Removing the last output turns displays off.
+        assert!(next_displays_off_after_removal(false, []));
+        // Removing one on output while another stays on keeps displays on.
+        assert!(!next_displays_off_after_removal(false, [Some(true)]));
     }
 }

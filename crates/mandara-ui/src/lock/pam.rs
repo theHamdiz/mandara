@@ -787,8 +787,10 @@ mod tests {
 
     #[test]
     fn service_prefers_the_mandara_file() {
-        assert_eq!(pam_service(|p| p == Path::new("/etc/pam.d/mandara-lock")), "mandara-lock");
-        assert_eq!(pam_service(|p| p == Path::new("/usr/lib/pam.d/mandara-lock")), "mandara-lock");
+        let etc = Path::new(crate::lock::pam_inspect::PAM_DIRS[0]).join(crate::lock::pam_inspect::LOCK_SERVICE);
+        let vendor = Path::new(crate::lock::pam_inspect::PAM_DIRS[1]).join(crate::lock::pam_inspect::LOCK_SERVICE);
+        assert_eq!(pam_service(|p| p == etc), "mandara-lock");
+        assert_eq!(pam_service(|p| p == vendor), "mandara-lock");
         assert_eq!(pam_service(|_| false), "login");
     }
 

@@ -129,24 +129,11 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
             };
         }
     };
-    let mut modules = Vec::new();
-    let mut seen_modules = HashSet::new();
-    let mut stack = HashSet::new();
-    let mut include_error = None;
-    stack.insert(sys_path.clone());
-    collect_auth_modules(
-        root,
-        &text,
-        &sys_path,
-        0,
-        &mut stack,
-        &mut seen_modules,
-        &mut modules,
-        &mut include_error,
-    );
-    let state = if !modules.is_empty() {
-        LockPamState::BiometricReady { modules }
-    } else if let Some(error) = include_error {
+    let mut walker = Walker::new(root, &sys_path);
+    walker.walk(&text, &sys_path, 0);
+    let state = if !walker.modules.is_empty() {
+        LockPamState::BiometricReady { modules: walker.modules }
+    } else if let Some(error) = walker.include_error {
         LockPamState::Unreadable { error }
     } else {
         LockPamState::PasswordOnly
@@ -169,9 +156,10 @@ fn resolve_service(root: &Path, service: &str) -> Option<String> {
     for dir in PAM_DIRS {
         let sys = format!("{dir}/{service}");
         let host = join_under_root(root, &sys);
-        // `symlink_metadata` / `exists`: treat any existing entry (even
-        // mode 0000) as present so `inspect_in` reports `Unreadable`.
-        if std::fs::metadata(&host).is_ok() {
+        // `symlink_metadata`: treat any existing entry (including mode 0000
+        // or a dangling symlink) as present so `inspect_in` reports
+        // `Unreadable` rather than silently falling back to `login`.
+        if std::fs::symlink_metadata(&host).is_ok() {
             return Some(sys);
         }
     }
@@ -269,55 +257,60 @@ fn classify_module(target: &str, args: &[String]) -> Option<(String, BiometricKi
     None
 }
 
-fn collect_auth_modules(
-    root: &Path,
-    text: &str,
-    file: &str,
-    depth: usize,
-    active_stack: &mut HashSet<String>,
-    seen_modules: &mut HashSet<String>,
-    out: &mut Vec<DetectedModule>,
-    include_error: &mut Option<String>,
-) {
-    if depth >= MAX_INCLUDE_DEPTH {
-        return;
+/// Stateful recursive walker for `auth` rules and includes across a PAM stack.
+struct Walker<'a> {
+    root: &'a Path,
+    active_stack: HashSet<String>,
+    seen_modules: HashSet<String>,
+    modules: Vec<DetectedModule>,
+    include_error: Option<String>,
+}
+
+impl<'a> Walker<'a> {
+    fn new(root: &'a Path, entry_file: &str) -> Self {
+        let mut active_stack = HashSet::new();
+        active_stack.insert(entry_file.to_string());
+        Self {
+            root,
+            active_stack,
+            seen_modules: HashSet::new(),
+            modules: Vec::new(),
+            include_error: None,
+        }
     }
-    for line in logical_lines(text) {
-        let Some(rule) = Rule::parse(&line) else { continue };
-        let is_include = rule.control == "@include"
-            || (rule.stage.as_deref() == Some("auth") && matches!(rule.control.as_str(), "include" | "substack"));
-        if is_include {
-            let Some(inc_sys) = resolve_service(root, &rule.target) else { continue };
-            if !active_stack.insert(inc_sys.clone()) {
-                // Break include cycles cleanly without panicking or looping.
+
+    fn walk(&mut self, text: &str, file: &str, depth: usize) {
+        if depth >= MAX_INCLUDE_DEPTH {
+            return;
+        }
+        for line in logical_lines(text) {
+            let Some(rule) = Rule::parse(&line) else { continue };
+            let is_include = rule.control == "@include"
+                || (rule.stage.as_deref() == Some("auth") && matches!(rule.control.as_str(), "include" | "substack"));
+            if is_include {
+                let Some(inc_sys) = resolve_service(self.root, &rule.target) else { continue };
+                if !self.active_stack.insert(inc_sys.clone()) {
+                    // Break include cycles cleanly without panicking or looping.
+                    continue;
+                }
+                match std::fs::read_to_string(join_under_root(self.root, &inc_sys)) {
+                    Ok(inc_text) => self.walk(&inc_text, &inc_sys, depth + 1),
+                    Err(err) if self.include_error.is_none() => {
+                        self.include_error = Some(format!("{inc_sys}: {err}"));
+                    }
+                    Err(_) => {}
+                }
+                self.active_stack.remove(&inc_sys);
                 continue;
             }
-            match std::fs::read_to_string(join_under_root(root, &inc_sys)) {
-                Ok(inc_text) => collect_auth_modules(
-                    root,
-                    &inc_text,
-                    &inc_sys,
-                    depth + 1,
-                    active_stack,
-                    seen_modules,
-                    out,
-                    include_error,
-                ),
-                Err(err) if include_error.is_none() => {
-                    *include_error = Some(format!("{inc_sys}: {err}"));
-                }
-                Err(_) => {}
+            if rule.stage.as_deref() != Some("auth") {
+                continue;
             }
-            active_stack.remove(&inc_sys);
-            continue;
-        }
-        if rule.stage.as_deref() != Some("auth") {
-            continue;
-        }
-        if let Some((module, kind)) = classify_module(&rule.target, &rule.args)
-            && seen_modules.insert(module.clone())
-        {
-            out.push(DetectedModule { module, kind, file: file.to_string() });
+            if let Some((module, kind)) = classify_module(&rule.target, &rule.args)
+                && self.seen_modules.insert(module.clone())
+            {
+                self.modules.push(DetectedModule { module, kind, file: file.to_string() });
+            }
         }
     }
 }
@@ -514,5 +507,17 @@ mod tests {
         } else {
             assert!(matches!(report.state, LockPamState::Unreadable { .. }));
         }
+    }
+
+    #[test]
+    fn dangling_symlink_reports_unreadable_instead_of_falling_back() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(dir.path(), "/etc/pam.d/login", "auth required pam_unix.so\n");
+        let link = join_under_root(dir.path(), "/etc/pam.d/mandara-lock");
+        std::os::unix::fs::symlink("/nonexistent/mandara-lock", &link).unwrap();
+        let report = inspect_in(dir.path());
+        assert_eq!(report.service, LOCK_SERVICE);
+        assert!(!report.using_fallback);
+        assert!(matches!(report.state, LockPamState::Unreadable { .. }));
     }
 }

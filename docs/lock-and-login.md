@@ -137,11 +137,12 @@ changes; an empty collection starts no painter or weather service.
     retry). Starting to type always cancels an in-progress scan without losing
     keystrokes, and an in-progress password or active PAM prompt is never
     interrupted.
-  - Mandara Lock uses `/etc/pam.d/mandara-lock` (or `/usr/lib/pam.d/mandara-lock`)
-    when present, falling back to `login`. Studio → Login & Lock Screens → Lock
-    includes a read-only **Lock PAM stack** card showing which service file is
-    active and whether a biometric or passwordless module was detected; Mandara
-    never modifies `/etc/pam.d/`.
+  - Mandara Lock uses `/etc/pam.d/mandara-lock` (or `/usr/lib/pam.d/mandara-lock`
+    on Linux, `/usr/local/etc/pam.d/mandara-lock` on FreeBSD) when present,
+    falling back to `login`. Studio → Login & Lock Screens → Lock includes a
+    read-only **Lock PAM stack** card showing which service file is active and
+    whether a biometric or passwordless module was detected; Mandara never
+    modifies `/etc/pam.d/`.
 - **Password symbols**: on both screens each typed character defaults to
   popping in as one of ten small soft shapes after Material 3's expressive
   shape set (circle, rounded square, triangle, diamond, pentagon, arch,
