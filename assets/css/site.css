@@ -862,6 +862,12 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .eyebrow { font-size: 13px; gap: 8px; padding-right: 6px; letter-spacing: normal; }
   .eyebrow-version { margin-right: 0; padding-inline: 8px; }
 }
+@media (max-width: 411px) {
+  .eyebrow-detail { display: none; }
+}
+@media (max-width: 359px) {
+  .eyebrow { font-size: 12px; gap: 6px; }
+}
 /* Small phones: the logo stands for the name once the two would meet. */
 @media (max-width: 374px) {
   .brand { gap: 7px; }

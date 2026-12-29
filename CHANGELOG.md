@@ -10,8 +10,8 @@ The latest release is easier to spot on the website from a phone.
 
 ### Fixed
 
-- On phones, the website’s release badge keeps its dot round and wraps the
-  description evenly when space is tight.
+- On phones, the website’s release badge keeps its dot round and uses a
+  shorter description to fit on one line on narrow screens.
 
 ## 0.72.1 — 2026-12-29
 
