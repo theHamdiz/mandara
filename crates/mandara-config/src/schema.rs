@@ -2023,6 +2023,10 @@ pub struct WallpaperConfig {
     /// then drops the key; your own masks always win now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub depth_mask: Option<DepthMask>,
+    /// On Niri, one wallpaper stays in place behind see-through workspaces
+    /// (in the Overview, and while switching), instead of a copy on each.
+    /// The depth effect rests meanwhile.
+    pub still_on_niri: bool,
     pub crossfade_ms: u64,
     /// Before 0.2: browse Wallhaven in the picker. Wallhaven is now the
     /// opt-in `wallhaven` plugin; [`crate::upgrade`] turns a `true` here
@@ -2077,6 +2081,7 @@ impl Default for WallpaperConfig {
             audio_ring: true,
             depth: WallpaperDepth::default(),
             depth_mask: None,
+            still_on_niri: false,
             crossfade_ms: defaults::WALLPAPER_CROSSFADE_MS,
             wallhaven: None,
             wallhaven_query: String::new(),

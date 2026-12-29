@@ -49,6 +49,37 @@ pub fn match_targets(targets: &[Target], listed: &[(String, String)]) -> Vec<Opt
         .collect()
 }
 
+/// Which listed window each of `wanted` (indices into `windows`, all that
+/// are open) is, where that is certain: `(window, listed)`. Two windows of
+/// one app with the same title can't be told apart, so neither is matched. A
+/// title that changed between the two lists is no obstacle while only one
+/// window of its app is left over in both.
+pub fn match_known(windows: &[Target], wanted: &[usize], listed: &[(String, String)]) -> Vec<(usize, usize)> {
+    let same = |t: &Target, (app_id, title): &(String, String)| t.app_id == *app_id && t.title == *title;
+    let exact = |t: &Target| listed.iter().any(|l| same(t, l));
+    let stale = |l: &(String, String)| !windows.iter().any(|t| same(t, l));
+    let only = |mut found: Box<dyn Iterator<Item = usize> + '_>| found.next().filter(|_| found.next().is_none());
+    wanted
+        .iter()
+        .filter_map(|&w| {
+            let t = windows.get(w)?;
+            let (mine, theirs): (Box<dyn Iterator<Item = usize>>, Box<dyn Iterator<Item = usize>>) = if exact(t) {
+                (
+                    Box::new(windows.iter().enumerate().filter(|(_, o)| *o == t).map(|(i, _)| i)),
+                    Box::new(listed.iter().enumerate().filter(|(_, l)| same(t, l)).map(|(i, _)| i)),
+                )
+            } else {
+                (
+                    Box::new(windows.iter().enumerate().filter(|(_, o)| o.app_id == t.app_id && !exact(o)).map(|(i, _)| i)),
+                    Box::new(listed.iter().enumerate().filter(|(_, l)| l.0 == t.app_id && stale(l)).map(|(i, _)| i)),
+                )
+            };
+            only(mine)?;
+            Some((w, only(theirs)?))
+        })
+        .collect()
+}
+
 /// Largest size that fits in `max_w × max_h` keeping the aspect ratio.
 pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     if w == 0 || h == 0 {
@@ -236,7 +267,23 @@ fn fit_image(full: image::RgbaImage, max: (u32, u32)) -> image::RgbaImage {
 /// The batch stops early, starting no further capture and copying no
 /// further pixels, once `cancel` is set (checked before each window) or
 /// `on_ready` returns `false` (nobody takes the frames any more).
-pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, cancel: &AtomicBool, mut on_ready: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<()> {
+pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, cancel: &AtomicBool, on_ready: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<()> {
+    if targets.is_empty() {
+        return Ok(());
+    }
+    let matches = |listed: &[(String, String)]| match_targets(targets, listed).into_iter().enumerate().filter_map(|(t, m)| m.map(|i| (t, i))).collect();
+    capture(matches, max, paint_cursor, cancel, on_ready)
+}
+
+/// Like [`capture_windows`] for `wanted` of all the open `windows`, leaving
+/// out the ones that can't be told from another ([`match_known`]). `on_ready`
+/// gets the index in `windows`.
+pub fn capture_known(windows: &[Target], wanted: &[usize], max: (u32, u32), cancel: &AtomicBool, on_ready: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<()> {
+    capture(|listed| match_known(windows, wanted, listed), max, false, cancel, on_ready)
+}
+
+/// `matches`: which of the listed windows to capture, each as what.
+fn capture(matches: impl FnOnce(&[(String, String)]) -> Vec<(usize, usize)>, max: (u32, u32), paint_cursor: bool, cancel: &AtomicBool, mut on_ready: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<()> {
     let cancelled = || cancel.load(Ordering::Acquire);
     if cancelled() {
         return Ok(());
@@ -253,11 +300,10 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
     queue.roundtrip(&mut state)?;
     queue.roundtrip(&mut state)?;
     let listed: Vec<(String, String)> = state.listed.iter().map(|(_, w)| (w.app_id.clone(), w.title.clone())).collect();
-    let matches = match_targets(targets, &listed);
+    // Processed in small waves so only a few full-size buffers exist at once.
+    let wanted = matches(&listed);
     let options = if paint_cursor { copy_manager::Options::PaintCursors } else { copy_manager::Options::empty() };
     let deadline = Instant::now() + BATCH_TIMEOUT;
-    // Process in small waves so only a few full-size buffers exist at once.
-    let wanted: Vec<(usize, usize)> = matches.iter().enumerate().filter_map(|(t, m)| m.map(|i| (t, i))).collect();
     let mut stopped = false;
     for wave in wanted.chunks(CONCURRENT) {
         let mut sessions = Vec::new();
@@ -320,7 +366,7 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
     }
     list.stop();
     let _ = conn.flush();
-    if !targets.is_empty() && wanted.is_empty() {
+    if wanted.is_empty() {
         bail!("no listed window matched");
     }
     Ok(())
@@ -332,6 +378,18 @@ mod tests {
 
     fn target(a: &str, ti: &str) -> Target {
         Target { app_id: a.into(), title: ti.into() }
+    }
+
+    /// A picture is only ever shown for the window it is of.
+    #[test]
+    fn a_window_that_could_be_another_is_not_matched() {
+        let all = [target("term", "~"), target("term", "~"), target("term", "log"), target("web", "old title"), target("note", "gone")];
+        let listed = [("web", "new title"), ("term", "~"), ("term", "log"), ("term", "~")].map(|(a, t)| (a.to_string(), t.to_string()));
+        assert_eq!(match_known(&all, &[1], &listed), [], "either terminal");
+        assert_eq!(match_known(&all, &[2, 0, 3, 4, 9], &listed), [(2, 2), (3, 0)]);
+        // Two titles changed at once: no telling which is which.
+        let moved = [("term", "a"), ("term", "b"), ("term", "log")].map(|(a, t)| (a.to_string(), t.to_string()));
+        assert_eq!(match_known(&all[..3], &[0, 1, 2], &moved), [(2, 2)]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, Task};
 use mandara_config::{ConfigStore, ReloadOutcome, ShellConfig};
 use mandara_i18n::{t, tf};
 use mandara_theme::{ThemeEngine, ThemeSource};
@@ -17,6 +17,13 @@ pub struct ShellState {
     /// Horizontal anchor (surface x) for panels opened at the pointer, like
     /// the main menu.
     pub panel_anchor: Option<f32>,
+    /// The part of its bar item the open panel belongs to (one app's button
+    /// in the taskbar), in the bar surface's coordinates: the panel comes
+    /// out of it instead of the whole item.
+    panel_item: Option<Bounds<Pixels>>,
+    /// The panel was opened by resting the pointer on that part (see
+    /// [`crate::peek`]).
+    panel_peek: bool,
     /// The open panel is pinned: dismissals leave it open (see
     /// [`crate::floating::dock`]).
     pub panel_pinned: bool,
@@ -25,8 +32,9 @@ pub struct ShellState {
     pub panel_close_at_once: bool,
     /// The output whose bar shows the open panel (`None`: every bar).
     panel_output: Option<String>,
-    /// The opener is known only while the command runs, before bars redraw.
-    panel_origin: crate::dismiss::Origin,
+    /// The open panel was asked for with the keyboard (a shortcut), so it is
+    /// typed into without a click ([`Self::panel_types_on`]).
+    panel_keys: bool,
     /// The output the sidebar was revealed on (`None`: every output).
     sidebar_output: Option<String>,
     /// The output whose click opened the launcher, session menu or
@@ -58,8 +66,15 @@ impl ShellState {
         let (out, effect) = f(&mut d);
         if d.open.is_some() && d.open != before.open {
             self.panel_output = self.opening_output(cx);
-            self.panel_origin = crate::dismiss::origin(cx);
+            // Known only while the command runs, before the bars redraw.
+            self.panel_keys = crate::dismiss::origin(cx) == crate::dismiss::Origin::External;
             self.panel_close_at_once = false;
+            self.panel_item = None;
+            self.panel_peek = false;
+        }
+        if d.pinned {
+            self.panel_peek = false;
+            self.panel_keys = false;
         }
         if d != before {
             self.snap_open = None;
@@ -93,6 +108,52 @@ impl ShellState {
                 let floating = crate::floating::is_floating(&id, cx);
                 self.dock(cx, |d| ((), d.open(&id, floating)))
             }
+        }
+    }
+
+    /// Opens `id`'s panel at `item`, one part of its bar item, or moves the
+    /// open one there. `peek`: the pointer resting on the part opened it, so
+    /// it closes once the pointer has left both (one already open stays as
+    /// it is).
+    pub fn open_panel_at(&mut self, id: &str, item: Bounds<Pixels>, peek: bool, cx: &mut Context<Self>) {
+        let was_open = self.panel.as_deref() == Some(id);
+        self.set_panel(Some(id.to_string()), cx);
+        if self.panel.as_deref() != Some(id) {
+            return;
+        }
+        // Open on another display: it moves to the part's own.
+        let output = self.opening_output(cx);
+        if was_open && self.panel_output != output {
+            self.panel_output = output;
+            cx.notify();
+        }
+        if !was_open {
+            self.panel_peek = peek;
+        } else if !peek {
+            self.keep_peek(cx);
+        }
+        if self.panel_item != Some(item) {
+            self.panel_item = Some(item);
+            cx.notify();
+        }
+    }
+
+    /// The part of its bar item the open panel comes out of.
+    pub fn panel_item(&self) -> Option<Bounds<Pixels>> {
+        self.panel.as_ref().and(self.panel_item)
+    }
+
+    /// The open panel is a peek: it leaves with the pointer and never keeps
+    /// a click from the window under it.
+    pub fn panel_peeks(&self) -> bool {
+        self.panel.is_some() && self.panel_peek && !self.panel_pinned
+    }
+
+    /// Something in a peek was pressed: it stays now, like a panel opened by
+    /// a click.
+    pub fn keep_peek(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.panel_peek) {
+            cx.notify();
         }
     }
 
@@ -159,13 +220,27 @@ impl ShellState {
     /// A shortcut has no pointer press to focus the bar. Only one bar may
     /// take the keyboard, even when an unknown output mirrors the panel.
     /// Pinned panels let the user keep working in another window.
-    pub(crate) fn clipboard_keyboard_on(&self, output: &str) -> bool {
-        self.panel_origin == crate::dismiss::Origin::External
+    pub(crate) fn panel_types_on(&self, output: &str) -> bool {
+        self.panel_keys
             && !self.panel_pinned
-            && self.panel.as_deref() == Some(crate::plugins::clipboard::ID)
+            && self.panel.is_some()
             && self.panel_output.as_ref()
                 .or_else(|| self.bars.first())
-                .is_some_and(|owner| owner.eq_ignore_ascii_case(output))
+                // (Two displays may both have no name yet.)
+                .is_some_and(|owner| !owner.is_empty() && owner.eq_ignore_ascii_case(output))
+    }
+
+    /// A command asked for the open panel, which may have been open already:
+    /// it is typed into from now on. (After a click the compositor gives the
+    /// bar the keyboard by itself.)
+    pub fn type_into_panel(&mut self, cx: &mut Context<Self>) {
+        if self.panel.is_some() && !self.panel_pinned && self.click_output.is_none() {
+            // One that was a peek stays: the pointer may be anywhere.
+            let peeked = std::mem::take(&mut self.panel_peek);
+            if !std::mem::replace(&mut self.panel_keys, true) || peeked {
+                cx.notify();
+            }
+        }
     }
 
     /// Whether the sidebar shows on `output` (a pinned one, which config
@@ -1004,6 +1079,83 @@ fn init_language_with_font(cx: &mut App, typography: fn(&ShellConfig) -> &mandar
 mod tests {
     use super::*;
 
+    /// A part of the bar at `x`.
+    fn part(x: f32) -> Bounds<Pixels> {
+        Bounds { origin: gpui::point(gpui::px(x), gpui::px(0.0)), size: gpui::size(gpui::px(30.0), gpui::px(30.0)) }
+    }
+
+    /// A panel opened by a command holds the keyboard on its own display
+    /// until it closes or is pinned; one the pointer opened never does.
+    #[gpui::test]
+    fn a_panel_opened_by_shortcut_is_typed_into(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into(), "DP-2".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            s.type_into_panel(cx);
+            assert!(!s.panel_types_on("DP-1"), "nothing is open");
+            s.click_output = Some("DP-1".into());
+            s.set_panel(Some("clipboard".into()), cx);
+            s.type_into_panel(cx);
+            assert!(!s.panel_types_on("DP-1"), "the click gives it the keyboard");
+            s.click_output = None;
+            s.type_into_panel(cx);
+            assert!(s.panel_types_on("DP-1") && !s.panel_types_on("DP-2"));
+            s.set_panel(None, cx);
+            assert!(!s.panel_types_on("DP-1"));
+            s.click_output = Some("DP-2".into());
+            s.set_panel(Some("clipboard".into()), cx);
+            s.click_output = None;
+            assert!(!s.panel_types_on("DP-2"), "each opening asks again");
+            s.type_into_panel(cx);
+            s.pin_panel("clipboard", cx);
+            assert!(!s.panel_types_on("DP-2"), "pinned, your windows have it");
+        });
+    }
+
+    /// A panel at a part of the bar goes where the pointer rests, on that
+    /// part's display; pressed, a peek stays.
+    #[gpui::test]
+    fn a_peek_follows_the_pointer_between_displays(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into(), "DP-2".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            s.click_output = Some("DP-1".into());
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(s.panel_peeks() && s.panel_on("DP-1").is_some());
+            s.click_output = Some("DP-2".into());
+            s.open_panel_at("taskbar", part(40.0), true, cx);
+            assert_eq!((s.panel_on("DP-1"), s.panel_on("DP-2")), (None, Some("taskbar")));
+            assert_eq!(s.panel_item(), Some(part(40.0)));
+            assert!(s.panel_peeks());
+            s.keep_peek(cx);
+            assert!(!s.panel_peeks());
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(!s.panel_peeks(), "resting on another part does not make it leave again");
+            s.set_panel(None, cx);
+            s.click_output = None;
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(s.panel_peeks());
+            s.type_into_panel(cx);
+            assert!(!s.panel_peeks(), "typed into, it stays");
+        });
+    }
+
+    /// Pressing the part a peek came out of makes it stay, and everyone
+    /// drawing it hears of it: a click outside closes it from then on.
+    #[gpui::test]
+    fn pressing_the_part_of_a_peek_tells_the_bar(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| s.open_panel_at("taskbar", part(10.0), true, cx));
+        cx.run_until_parked();
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = told.clone();
+        let _watch = cx.update(|cx| cx.observe(&shell, move |_, _| count.set(count.get() + 1)));
+        shell.update(cx, |s, cx| {
+            s.open_panel_at("taskbar", part(10.0), false, cx);
+            assert!(!s.panel_peeks());
+        });
+        cx.run_until_parked();
+        assert_eq!(told.get(), 1);
+    }
+
     /// The notice forgets a setting once the shell applies it (a restarted,
     /// newer shell, or a value the old one knows), or applies the whole list
     /// or section around it; a neighbouring setting doesn't count.
@@ -1194,7 +1346,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn clipboard_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
+    fn a_panel_opened_by_a_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
         use crate::dismiss::{Origin, with_origin};
         use crate::plugins::clipboard::ID;
 
@@ -1207,13 +1359,13 @@ mod tests {
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
             });
-            assert!(shell.read(cx).clipboard_keyboard_on("eDP-1"));
-            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            assert!(shell.read(cx).panel_types_on("eDP-1"));
+            assert!(!shell.read(cx).panel_types_on("DP-1"));
             shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
 
             shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"), "mouse opens stay on demand");
+            assert!(!shell.read(cx).panel_types_on("eDP-1"), "mouse opens stay on demand");
             shell.update(cx, |s, cx| s.set_panel(None, cx));
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| {
@@ -1222,15 +1374,22 @@ mod tests {
                     s.click_output = None;
                 });
             });
-            assert!(shell.read(cx).clipboard_keyboard_on("dp-1"));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(shell.read(cx).panel_types_on("dp-1"));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
             shell.update(cx, |s, cx| s.pin_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            assert!(!shell.read(cx).panel_types_on("DP-1"));
             shell.update(cx, |s, cx| s.set_panel(None, cx));
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| s.toggle_panel("media", cx));
             });
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(shell.read(cx).panel_types_on("eDP-1"), "every panel, not only the clipboard");
+            shell.update(cx, |s, cx| s.set_panel(None, cx));
+            shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
+            shell.update(cx, |s, cx| s.type_into_panel(cx));
+            assert!(shell.read(cx).panel_types_on("eDP-1"), "asked for again, now with the keyboard");
+            shell.update(cx, |s, _| s.bars = vec![String::new()]);
+            assert!(!shell.read(cx).panel_types_on(""), "displays without a name can't be told apart");
         });
     }
 

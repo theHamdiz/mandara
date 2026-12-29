@@ -150,6 +150,7 @@ const OWNED: &[&str] = &[
     "motion.damping",
     "motion.mass",
     "motion.speed",
+    "motion.choreography",
     "launcher.look",
     "notifications.position",
     "hot_corners.enabled",
@@ -515,6 +516,26 @@ impl UserLook {
     }
 }
 
+/// `name` as a Look can have it (`None`: nothing is left of it).
+pub(crate) fn clean_name(name: &str) -> Option<String> {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(MAX_NAME_CHARS).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// `name` as it is saved, or with the next number when a Look among `taken`
+/// has it.
+pub fn free_name(name: &str, taken: &[String]) -> String {
+    let name = &clean_name(name).unwrap_or_default();
+    let used = |name: &str| taken.iter().any(|t| t.to_lowercase() == name.to_lowercase()) || looks::LOOKS.iter().any(|l| l.name.eq_ignore_ascii_case(name));
+    let numbered = |n: u32| {
+        let ending = format!(" {n}");
+        let kept: String = name.chars().take(MAX_NAME_CHARS - ending.len()).collect();
+        format!("{}{ending}", kept.trim_end())
+    };
+    std::iter::once(name.to_string()).chain((2..).map(numbered)).find(|n| !used(n)).unwrap_or_default()
+}
+
 /// A file-name-safe id from `name`, unlike the built-in ids and `taken`.
 pub fn unique_id(name: &str, taken: &[String]) -> String {
     let base: String = crate::profiles::slug(name)
@@ -552,6 +573,11 @@ pub fn valid_id(id: &str) -> bool {
 fn portable_widget(mut w: DesktopWidget) -> DesktopWidget {
     w.place.displays.clear();
     w
+}
+
+/// The widgets on `cfg`'s desktop that a Look carries, in order.
+pub(crate) fn portable_widgets(cfg: &mut ShellConfig) -> impl Iterator<Item = &mut DesktopWidget> {
+    cfg.desktop.widgets.items.iter_mut().filter(|w| portable_kind(&w.kind))
 }
 
 /// Widget kinds a Look may carry (no images, no personal data). Applying
@@ -608,8 +634,9 @@ pub fn sanitize(look: &mut UserLook) {
     drop_forbidden(&mut look.settings);
     let mut leaves = Vec::new();
     looks::leaves(&look.settings, "", &mut leaves);
-    for (path, _) in leaves {
-        if !owned(&path) {
+    for (path, value) in leaves {
+        // (Reading the file refuses a corner that runs a command.)
+        if !owned(&path) || runs_command(&path, &value) {
             crate::profiles::set_path(&mut look.settings, &path, None);
         }
     }
@@ -828,6 +855,39 @@ fn whole_source(settings: &mut Table, full: &Table) {
     }
 }
 
+/// Writes what `cfg` has in the Look-owned `sections` into `delta`, whether
+/// the parent has it too or not. A parent that leaves a section as you have
+/// it never makes a difference there, so nothing else would hold it.
+pub(crate) fn hold(delta: &mut Delta, cfg: &ShellConfig, sections: &[&str]) {
+    let full = projection(cfg);
+    for section in sections {
+        if let Some(value) = crate::profiles::get_path(&full, section) {
+            crate::profiles::set_path(&mut delta.settings, section, Some(value.clone()));
+        }
+    }
+}
+
+/// All of `cfg` as a Look over `parent`, with what the parent would leave as
+/// it finds it.
+pub fn whole_setup(parent: &'static LookDef, cfg: &ShellConfig, taken: &[String], created: &str) -> UserLook {
+    let mut delta = delta_over(parent, cfg);
+    hold(&mut delta, cfg, &parent.leaves_alone());
+    let mut look = UserLook::child(parent, Delta::default(), taken, created);
+    look.take(delta, cfg);
+    look
+}
+
+/// What `cfg` changes on `parent`, with what only `active` holds (the parent
+/// leaves it as it finds it) as it is now. A made Look being tried on has no
+/// file to say so: the motion you see is part of it.
+pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Option<&UserLook>) -> Delta {
+    let mut delta = delta_over(parent, cfg);
+    let trial = crate::look_maker::trying(cfg).is_some();
+    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s)) || (trial && *s == "motion")).collect();
+    hold(&mut delta, cfg, &held);
+    delta
+}
+
 /// The spring fields of `[motion]` a Look owns.
 const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
 
@@ -1037,15 +1097,47 @@ pub fn save(look: &UserLook) -> Result<PathBuf> {
     save_in(&looks_dir(), look)
 }
 
+/// Saves `look`, a new one, under an id of its own, made of its name.
+pub fn save_new(look: &mut UserLook) -> Result<PathBuf> {
+    save_new_in(&looks_dir(), look)
+}
+
+/// [`save_new`] into `dir`. The file is made before it is written: of two
+/// saves at once, each gets its own.
+fn save_new_in(dir: &Path, look: &mut UserLook) -> Result<PathBuf> {
+    *look = save_made_in(dir, || UserLook { id: unique_id(&look.name, &taken_ids_in(dir)), ..look.clone() })?;
+    file_in(dir, &look.id)
+}
+
+/// Saves the Look `make` gives, whose id is free as it is made, in a file of
+/// its own: `make` is asked again when another save took the id meanwhile.
+fn save_made_in(dir: &Path, make: impl Fn() -> UserLook) -> Result<UserLook> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    loop {
+        let look = make();
+        let path = file_in(dir, &look.id)?;
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {}
+            // Taken since the list was read (which failing would never end).
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && taken_ids_in(dir).contains(&look.id) => continue,
+            Err(err) => return Err(err).with_context(|| format!("creating {}", path.display())),
+        }
+        let saved = save_in(dir, &look);
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        return saved.map(|_| look);
+    }
+}
+
 pub fn delete(id: &str) -> Result<()> {
     delete_in(&looks_dir(), id)
 }
 
 /// Imports `text` into `dir` (checked, given its own id): the saved Look.
 pub fn import_in(dir: &Path, text: &str) -> Result<UserLook> {
-    let look = adopt(parse(text)?, &list_in(dir), &taken_ids_in(dir));
-    save_in(dir, &look)?;
-    Ok(look)
+    let look = parse(text)?;
+    save_made_in(dir, || adopt(look.clone(), &list_in(dir), &taken_ids_in(dir)))
 }
 
 /// Renames `id` (its id, and so its file, stays).
@@ -1060,16 +1152,11 @@ pub fn rename_in(dir: &Path, id: &str, name: &str) -> Result<UserLook> {
 /// A copy of `id` under a new name and id.
 pub fn duplicate_in(dir: &Path, id: &str) -> Result<UserLook> {
     let source = find_in(dir, id).with_context(|| format!("no look {id:?}"))?;
-    let copy = adopt(
-        UserLook {
-            name: format!("{} copy", source.name),
-            ..source
-        },
-        &list_in(dir),
-        &taken_ids_in(dir),
-    );
-    save_in(dir, &copy)?;
-    Ok(copy)
+    let copy = UserLook {
+        name: format!("{} copy", source.name),
+        ..source
+    };
+    save_made_in(dir, || adopt(copy.clone(), &list_in(dir), &taken_ids_in(dir)))
 }
 
 /// The text to export for `id`: one of yours, or a built-in Look.
@@ -1116,7 +1203,7 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
     let Some(parent) = parent else {
         return Customized::No;
     };
-    let delta = delta_over(parent, cfg);
+    let delta = delta_with_held(parent, cfg, active);
     let current = active.map(UserLook::delta).unwrap_or_default();
     let palette = active.is_none_or(|look| look.wallpaper_colors == wallpaper_palette(cfg));
     if palette && same_delta(&delta, &current) {
