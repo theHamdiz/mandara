@@ -575,12 +575,12 @@ pub fn autostart_dirs() -> (PathBuf, Vec<PathBuf>) {
 }
 
 fn only_show_in(text: &str) -> Vec<String> {
-    desktop_list(text, "OnlyShowIn=")
+    desktop_list(text, "OnlyShowIn")
 }
 
 /// A `;`-separated key of the `[Desktop Entry]` group.
 fn desktop_list(text: &str, key: &str) -> Vec<String> {
-    text.lines().find_map(|l| l.trim().strip_prefix(key)).map(|v| v.split(';').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
+    main_key(text, key).map(|v| v.split(';').filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
 }
 
 impl AutostartEntry {
@@ -632,8 +632,8 @@ pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEnt
                 origin,
                 mandara: text.contains(MANDARA_CREATED),
                 only_show_in: only_show_in(&text),
-                not_show_in: desktop_list(&text, "NotShowIn="),
-                try_exec: text.lines().find_map(|l| l.trim().strip_prefix("TryExec=")).unwrap_or_default().trim().to_string(),
+                not_show_in: desktop_list(&text, "NotShowIn"),
+                try_exec: main_key(&text, "TryExec").unwrap_or_default().to_string(),
             };
             let entry = match out.remove(&id) {
                 // Still "System": it can't be removed, only turned off. The
@@ -716,26 +716,25 @@ fn set_key(text: &str, key: &str, value: &str) -> String {
 pub fn set_autostart_enabled_in(user: &Path, system: &[PathBuf], id: &str, enabled: bool) -> Result<()> {
     check_autostart_id(id)?;
     let target = user.join(id);
-    let read = |path: &Path| std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()));
-    let provided = system.iter().map(|d| d.join(id)).find(|p| p.is_file());
-    let text = match (target.is_file(), provided) {
-        (true, provided) => {
-            let mut own = read(&target)?;
-            // One without a command gets the system's, and what else an
-            // entry needs for the other programs that start these.
-            if let Some(provided) = provided.filter(|_| enabled && main_key(&own, "Exec").is_none()) {
-                let provided = read(&provided)?;
-                for key in ["Type", "Name", "Exec", "TryExec"] {
-                    if let (None, Some(value)) = (main_key(&own, key), main_key(&provided, key)) {
-                        own = set_key(&own, key, value);
-                    }
+    // (The list leaves out a file that can't be read, and so does this.)
+    let mut provided = system.iter().filter_map(|d| std::fs::read_to_string(d.join(id)).ok());
+    let mut text = match target.is_file() {
+        true => std::fs::read_to_string(&target).with_context(|| format!("reading {}", target.display()))?,
+        false => provided.next().with_context(|| format!("no autostart entry {id}"))?,
+    };
+    // One without a command gets the one the list shows (see
+    // `autostart_entries_in`), and what else an entry needs for the other
+    // programs that start these.
+    if enabled && main_key(&text, "Exec").is_none() {
+        for lower in provided {
+            let command: &[&str] = if main_key(&text, "Exec").is_none() { &["TryExec", "Exec"] } else { &[] };
+            for key in ["Type", "Name"].iter().chain(command) {
+                if let (None, Some(value)) = (main_key(&text, key), main_key(&lower, key)) {
+                    text = set_key(&text, key, value);
                 }
             }
-            own
         }
-        (false, Some(provided)) => read(&provided)?,
-        (false, None) => bail!("no autostart entry {id}"),
-    };
+    }
     let mut updated = set_key(&text, "Hidden", if enabled { "false" } else { "true" });
     if text.lines().any(|l| l.trim().starts_with("X-GNOME-Autostart-enabled=")) {
         updated = set_key(&updated, "X-GNOME-Autostart-enabled", if enabled { "true" } else { "false" });
@@ -1043,6 +1042,37 @@ mod tests {
         set_autostart_enabled_in(&user, &systems, "agent.desktop", true).unwrap();
         let text = std::fs::read_to_string(user.join("agent.desktop")).unwrap();
         assert_eq!(["Type", "Name", "Exec", "Hidden"].map(|k| main_key(&text, k)), [Some("Application"), Some("Agent"), Some("agent --new"), Some("false")]);
+        // The first folder's leaves out the command as well: the next one's
+        // it is, as listed, whether you have a file of your own or not.
+        write(&first, "sync.desktop", "Name=Sync\nTryExec=/first/sync\n");
+        write(&second, "sync.desktop", "Name=Old sync\nExec=sync --run\nTryExec=/second/sync\n");
+        for own in [Some("[Desktop Entry]\nHidden=true\n"), None] {
+            let file = user.join("sync.desktop");
+            own.map_or_else(|| std::fs::remove_file(&file), |own| std::fs::write(&file, own)).unwrap();
+            let listed = entry("sync.desktop");
+            set_autostart_enabled_in(&user, &systems, "sync.desktop", true).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let written = ["Type", "Name", "Exec", "TryExec"].map(|k| main_key(&text, k).unwrap_or_default());
+            assert_eq!(written, ["Application", "Sync", "sync --run", "/first/sync"]);
+            assert_eq!(written[1..], [listed.name.as_str(), &listed.exec, &listed.try_exec]);
+        }
+        // A file that can't be read is left out of the list, and never in the
+        // way of the switch.
+        for (broken, good) in [(&first, &second), (&second, &first)] {
+            let id = "tray.desktop";
+            write(good, id, "Name=Tray\nExec=tray\n");
+            std::fs::write(broken.join(id), b"[Desktop Entry]\nName=\xff\nExec=broken\n").unwrap();
+            for own in [true, false] {
+                let file = user.join(id);
+                if own { std::fs::write(&file, "[Desktop Entry]\nHidden=true\n").unwrap() } else { std::fs::remove_file(&file).unwrap() }
+                set_autostart_enabled_in(&user, &systems, id, true).unwrap();
+                assert!(entry(id).enabled && entry(id).exec == "tray");
+            }
+        }
+        // Only the entry's own rules count, not those of its actions.
+        write(&user, "ime.desktop", "Name=My input\nExec=ime\n\n[Desktop Action x]\nExec=other\nTryExec=/nonexistent\nOnlyShowIn=KDE;\nNotShowIn=Hyprland;\n");
+        assert_eq!(autostart_to_run(&[entry("ime.desktop")], &["Hyprland".into()], |_| false).len(), 1);
+        write(&user, "ime.desktop", "Name=My input\nExec=ime --disable cloud\n");
         // Yours keeps its command through the switch.
         set_autostart_enabled_in(&user, &systems, "ime.desktop", false).unwrap();
         set_autostart_enabled_in(&user, &systems, "ime.desktop", true).unwrap();

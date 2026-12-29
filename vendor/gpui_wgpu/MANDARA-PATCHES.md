@@ -673,6 +673,44 @@ From GPUI 0.3.0 (patch 32 of `vendor/gpui`):
 * **#67655**: running out of GPU memory while a surface is set up is an error,
   not a panic.
 
+## 31. Scroll edge fades (`shaders.wgsl`, `shaders_subpixel.wgsl`, `wgpu_renderer.rs`)
+
+The renderer half of `vendor/gpui` patch 37:
+
+* **Per-frame uniform table.** `@group(0) @binding(2) var<uniform> edge_fades:
+  EdgeFadeTable` (`array<EdgeFadeEntry, 64>`, 64 × 32 B = 2048 B) lives at
+  `edge_fades_offset` inside `globals_buffer` and is bound on both
+  `globals_bind_group` and `path_globals_bind_group` (fragment stage). When
+  `scene.edge_fades().is_empty()`, the `write_buffer` upload is skipped
+  entirely.
+* **Zero primitive-layout growth (`shaders_webgl.wgsl` untouched).**
+  `ContentMask` stays 32 bytes and every primitive keeps its existing stride;
+  `shaders_webgl.wgsl` needs zero changes because its WebGL instance decoders
+  already read every padding word at the unchanged strides. `Path.edge_fade_id`
+  is stamped into `PathRasterizationVertex.color.pad` on upload, and all seven
+  faded primitive paths read their `fade_id` from their existing padding slot:
+  quads (`quad.background.pad`), shadows (`shadow.pad`), paths
+  (`background.pad` in `fs_path_rasterization`), underlines (`underline.pad`),
+  monochrome sprites (`sprite.tile.padding`), subpixel sprites
+  (`sprite.tile.padding`, matching monochrome sprites for the dual-source
+  fallback) and polychrome sprites (`sprite.pad`). Surfaces (`fs_surface`) are not faded.
+* **Sprite varyings and chain evaluation.** `MonoSpriteVarying` and
+  `SubpixelSpriteOutput` pass `@location(6) @interpolate(flat) fade_id: u32`.
+  `edge_fade_alpha(position, fade_id)` returns `1.0` immediately on the
+  `fade_id == 0u` fast path without touching the uniform table; otherwise it
+  walks the whole parent-linked chain, multiplying each band's
+  smoothstep ramp (`c * c * (3 - 2 * c)` along `y` for positive lengths or `x`
+  for negative lengths). `content_mask_alpha(position, mask, fade_id)`
+  multiplies this by the rounded-corner SDF coverage so all seven primitive
+  paths fade cleanly to transparent.
+* Tests: `edge_fade_content_masks_fade_smoothly_to_transparent`,
+  `edge_fade_covers_all_primitive_types_and_rounded_corners`,
+  `edge_fade_nested_cross_axis_and_same_axis_multiply_cleanly`,
+  `edge_fade_chain_applies_every_band` (headless GPU
+  pixel tests), plus `webgl_record_sizes_match_shader_word_strides` asserting
+  32-byte `ContentMask` and `EdgeFadeEntry` alongside unchanged primitive
+  strides.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
@@ -691,7 +729,7 @@ From GPUI 0.3.0 (patch 32 of `vendor/gpui`):
   transition tests, that path texture changes keep the transition resources
   (patch 21) and that `release_idle_resources` frees them without a frame
   (patch 20).
-* All crate tests pass (93 with patch 30), including naga validation of every shader variant
+* All crate tests pass (97 with patch 31), including naga validation of every shader variant
   and the updated WebGL record strides and fixed quad decoder.
   The cosmic-text tests `include_bytes!` Zed's `assets/`, so run them from a
   copy laid out like Zed's tree:
