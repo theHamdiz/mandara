@@ -17,6 +17,32 @@ fn read(path: &Path) -> Result<String> {
     crate::app_themes::apply::read_text(path)
 }
 
+fn fragment_unchanged(target: Target, kind: Kind, path: &Path, generated: &Path, body: &str) -> bool {
+    fragment_unchanged_with(target, kind, path, generated, body, compositor::include_installed(target))
+}
+
+fn fragment_unchanged_with(
+    target: Target,
+    kind: Kind,
+    path: &Path,
+    generated: &Path,
+    body: &str,
+    include_installed: bool,
+) -> bool {
+    if !include_installed
+        || std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+        || std::fs::symlink_metadata(generated).is_ok_and(|meta| meta.file_type().is_symlink())
+        || !read(path).is_ok_and(|previous| previous == body)
+    {
+        return false;
+    }
+    let Ok(old) = read(generated) else {
+        return false;
+    };
+    compositor_theme::compose_with_previous(target, kind, &old, path, true, Some(body))
+        .is_ok_and(|composed| composed == old)
+}
+
 /// Validate the exact fragment before attaching it to the managed include.
 /// The supplied writer records any file ownership needed by its caller.
 pub fn set(
@@ -30,6 +56,15 @@ pub fn set(
         "this compositor keeps these settings in its own configuration"
     );
     let _lock = compositor_theme::lock()?;
+    let path = compositor_theme::file(target, kind);
+    let generated = target.generated_file();
+    if fragment_unchanged(target, kind, &path, &generated, body) {
+        let _fragment_lock = WriteLock::new(&path)?;
+        if fragment_unchanged(target, kind, &path, &generated, body) {
+            write(&path)?;
+            return Ok(vec![path, generated]);
+        }
+    }
     crate::outputs::reload_preserving(&[], true, crate::outputs::current_revision(), || {
         set_unlocked(target, kind, body, write).map_err(|error| format!("{error:#}"))
     })
@@ -113,7 +148,7 @@ fn set_unlocked(
                 "the compositor rejected the include; previous settings were restored"
             );
         }
-        reload(target)?;
+        reload(target, kind)?;
         Ok(vec![path.clone(), generated.clone()])
     })();
     if let Err(error) = result {
@@ -121,7 +156,7 @@ fn set_unlocked(
             ("restoring the primary compositor include", match primary_backup { Some(backup) => fix::restore(&backup).map(|_| ()), None => Ok(()) }),
             ("restoring the managed compositor include", previous_generated.restore(&generated, written_generated.borrow().as_ref())),
             ("restoring the previous compositor fragment", previous.restore(&path, written_fragment.as_ref())),
-            ("reloading the restored compositor configuration", reload(target)),
+            ("reloading the restored compositor configuration", reload(target, kind)),
         ]));
     }
     result
@@ -136,24 +171,24 @@ fn rollback(mut error: anyhow::Error, steps: [(&str, Result<()>); 4]) -> anyhow:
 
 pub fn detach(target: Target, kind: Kind) -> Result<()> {
     let _lock = compositor_theme::lock()?;
+    let generated = target.generated_file();
+    if !generated.exists() {
+        return Ok(());
+    }
+    let body = read(&generated)?;
+    let updated = compositor_theme::compose(
+        target,
+        kind,
+        &body,
+        &compositor_theme::file(target, kind),
+        false,
+    )?;
+    if updated == body {
+        return Ok(());
+    }
     crate::outputs::reload_preserving(&[], true, crate::outputs::current_revision(), || {
         let result = (|| {
-            let generated = target.generated_file();
-            if !generated.exists() {
-                return Ok(());
-            }
             let before = doctor::check(target);
-            let body = read(&generated)?;
-            let updated = compositor_theme::compose(
-                target,
-                kind,
-                &body,
-                &compositor_theme::file(target, kind),
-                false,
-            )?;
-            if updated == body {
-                return Ok(());
-            }
             let result = fix::guarded_write(&before, &CheckEnv::default(), &|| {
                 mandara_config::store::write_atomic(&generated, updated.as_bytes())
             })?;
@@ -161,18 +196,21 @@ pub fn detach(target: Target, kind: Kind) -> Result<()> {
                 !result.rolled_back,
                 "the compositor rejected removing its fragment include"
             );
-            reload(target)
+            reload(target, kind)
         })();
         result.map_err(|error: anyhow::Error| format!("{error:#}"))
     })
     .map_err(anyhow::Error::msg)
 }
 
-fn reload(target: Target) -> Result<()> {
+fn reload(target: Target, kind: Kind) -> Result<()> {
     if let Some(backend) =
         mandara_compositor::connect().filter(|backend| backend.target() == target)
     {
-        backend.reload_config()?;
+        match kind {
+            Kind::AppColors => backend.reload_config_only()?,
+            Kind::Displays => backend.reload_config()?,
+        }
     }
     Ok(())
 }
@@ -276,5 +314,60 @@ mod tests {
             ).unwrap();
             assert_eq!(without_colors, included);
         }
+    }
+
+    #[test]
+    fn fragment_unchanged_requires_matching_fragment_and_attached_include() {
+        let root = tempfile::tempdir().unwrap();
+        let fragment = root.path().join("app-theme-sway.conf");
+        let generated = root.path().join("sway.conf");
+        let body = "client.focused #112233 #112233 #ffffff\n";
+        assert!(!fragment_unchanged_with(Target::Sway, Kind::AppColors, &fragment, &generated, body, true));
+        std::fs::write(&fragment, body).unwrap();
+        let attached = compositor_theme::compose(Target::Sway, Kind::AppColors, "", &fragment, true).unwrap();
+        std::fs::write(&generated, &attached).unwrap();
+        assert!(fragment_unchanged_with(Target::Sway, Kind::AppColors, &fragment, &generated, body, true));
+        assert!(!fragment_unchanged_with(Target::Sway, Kind::AppColors, &fragment, &generated, body, false));
+        assert!(!fragment_unchanged_with(
+            Target::Sway,
+            Kind::AppColors,
+            &fragment,
+            &generated,
+            "client.focused #445566 #445566 #ffffff\n",
+            true
+        ));
+        std::fs::write(&generated, "").unwrap();
+        assert!(!fragment_unchanged_with(Target::Sway, Kind::AppColors, &fragment, &generated, body, true));
+
+        for target in [
+            Target::Mango,
+            Target::Niri,
+            Target::Hyprland,
+            Target::Umbriel,
+            Target::Sway,
+            Target::Scroll,
+        ] {
+            let colors = root.path().join(format!("app-theme-{}.conf", target.name()));
+            let displays = root.path().join(format!("outputs-{}.conf", target.name()));
+            let main_gen = root.path().join(format!("gen-{}.conf", target.name()));
+            std::fs::write(&colors, body).unwrap();
+            std::fs::write(&displays, "").unwrap();
+            let with_colors = compositor_theme::compose(target, Kind::AppColors, "", &colors, true).unwrap();
+            let with_both = compositor_theme::compose(target, Kind::Displays, &with_colors, &displays, true).unwrap();
+            std::fs::write(&main_gen, &with_both).unwrap();
+            assert!(
+                fragment_unchanged_with(target, Kind::AppColors, &colors, &main_gen, body, true),
+                "{target:?}"
+            );
+            assert!(
+                fragment_unchanged_with(target, Kind::Displays, &displays, &main_gen, "", true),
+                "{target:?}"
+            );
+        }
+
+        let linked_gen = root.path().join("linked-generated.conf");
+        std::fs::write(&generated, &attached).unwrap();
+        std::os::unix::fs::symlink(&generated, &linked_gen).unwrap();
+        assert!(!fragment_unchanged_with(Target::Sway, Kind::AppColors, &fragment, &linked_gen, body, true));
     }
 }

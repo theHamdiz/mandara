@@ -86,6 +86,69 @@ pub fn compose(target: Target, kind: Kind, body: &str, path: &Path, enabled: boo
     compose_with_previous(target, kind, body, path, enabled, None)
 }
 
+fn has_exact_managed_block(body: &str, prefix: &str, start: &str, include: &str, end: &str) -> bool {
+    if !body.ends_with('\n') {
+        return false;
+    }
+    let managed_start = format!("{prefix} Mandara Shell ");
+    let managed_end_prefix = format!("{prefix} End Mandara Shell ");
+    enum State {
+        Before,
+        ExpectInclude,
+        ExpectEnd,
+        After,
+        OtherBlock(String),
+    }
+    let mut state = State::Before;
+    for line in body.lines() {
+        state = match state {
+            State::Before => {
+                if line == start {
+                    State::ExpectInclude
+                } else {
+                    State::Before
+                }
+            }
+            State::ExpectInclude => {
+                if line == include {
+                    State::ExpectEnd
+                } else {
+                    return false;
+                }
+            }
+            State::ExpectEnd => {
+                if line == end {
+                    State::After
+                } else {
+                    return false;
+                }
+            }
+            State::After => {
+                if line == start {
+                    return false;
+                }
+                if line.trim().is_empty() {
+                    State::After
+                } else if let Some(label) = line.strip_prefix(&managed_start).filter(|label| !label.is_empty()) {
+                    State::OtherBlock(format!("{managed_end_prefix}{label}"))
+                } else {
+                    return false;
+                }
+            }
+            State::OtherBlock(other_end) => {
+                if line == start {
+                    return false;
+                } else if line == other_end {
+                    State::After
+                } else {
+                    State::OtherBlock(other_end)
+                }
+            }
+        };
+    }
+    matches!(state, State::After)
+}
+
 /// The prior fragment identifies legacy rules after the new file is published.
 pub fn compose_with_previous(target: Target, kind: Kind, body: &str, path: &Path, enabled: bool, previous_displays: Option<&str>) -> anyhow::Result<String> {
     let inline;
@@ -106,6 +169,15 @@ pub fn compose_with_previous(target: Target, kind: Kind, body: &str, path: &Path
     };
     let start = format!("{prefix} Mandara Shell {}", kind.label());
     let end = format!("{prefix} End Mandara Shell {}", kind.label());
+    let include_line = if enabled && supported(target) {
+        let line = include(target, kind, path);
+        if has_exact_managed_block(body, prefix, &start, &line, &end) {
+            return Ok(body.to_string());
+        }
+        Some(line)
+    } else {
+        None
+    };
     let mut inside = false;
     let mut result = String::with_capacity(body.len());
     for line in body.lines() {
@@ -122,10 +194,10 @@ pub fn compose_with_previous(target: Target, kind: Kind, body: &str, path: &Path
         result.push_str(line);
         result.push('\n');
     }
-    if enabled && supported(target) {
+    if let Some(include_line) = include_line {
         result.push_str(&start);
         result.push('\n');
-        result.push_str(&include(target,kind, path));
+        result.push_str(&include_line);
         result.push('\n');
         result.push_str(&end);
         result.push('\n');
@@ -195,6 +267,45 @@ mod tests {
                 "# user's generated settings\n"
             );
         }
+    }
+
+    #[test]
+    fn existing_managed_blocks_stay_stable_regardless_of_order() {
+        let root = tempfile::tempdir().unwrap();
+        let colors_path = root.path().join("colors.conf");
+        let displays_path = root.path().join("outputs.conf");
+        std::fs::write(&colors_path, "").unwrap();
+        std::fs::write(&displays_path, "").unwrap();
+        for target in [
+            Target::Mango,
+            Target::Niri,
+            Target::Hyprland,
+            Target::Umbriel,
+            Target::Sway,
+            Target::Scroll,
+        ] {
+            let with_colors = compose(target, Kind::AppColors, "", &colors_path, true).unwrap();
+            let colors_then_displays =
+                compose(target, Kind::Displays, &with_colors, &displays_path, true).unwrap();
+            assert_eq!(
+                compose(target, Kind::AppColors, &colors_then_displays, &colors_path, true).unwrap(),
+                colors_then_displays,
+                "{target:?}"
+            );
+            assert_eq!(
+                compose(target, Kind::Displays, &colors_then_displays, &displays_path, true).unwrap(),
+                colors_then_displays,
+                "{target:?}"
+            );
+        }
+        let trailing_user_line = format!(
+            "{}set $mod Mod4\n",
+            compose(Target::Scroll, Kind::AppColors, "", &colors_path, true).unwrap()
+        );
+        let normalized =
+            compose(Target::Scroll, Kind::AppColors, &trailing_user_line, &colors_path, true).unwrap();
+        assert_ne!(normalized, trailing_user_line);
+        assert!(normalized.starts_with("set $mod Mod4\n"));
     }
 }
 

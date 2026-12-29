@@ -335,6 +335,53 @@ pub enum Delivery {
     Failed,
 }
 
+impl Delivery {
+    /// The other process has all of the change.
+    fn whole(&self) -> bool {
+        matches!(self, Self::Applied(_))
+    }
+}
+
+/// Changes on their way to the other process, and who waits for them.
+#[derive(Default)]
+struct Delivering {
+    pending: usize,
+    /// It turned one down, or part of one. It reads that from the file at
+    /// some point after it is saved here, or never (a shell older than this
+    /// Studio), and tells nobody: this stays for the session.
+    refused: bool,
+    waiting: Vec<async_channel::Sender<()>>,
+}
+impl Global for Delivering {}
+
+impl Delivering {
+    fn answered(&mut self, taken: bool) {
+        self.pending = self.pending.saturating_sub(1);
+        self.refused |= !taken;
+        if self.pending == 0 {
+            // Closed channels wake their receivers.
+            self.waiting.clear();
+        }
+    }
+}
+
+/// Resolves once every change handed to [`ConfigMirror`] was answered, with
+/// whether a command sent now is sure to find them in the other process.
+/// `false`: it turned one down, so only this process surely has the
+/// settings as they are.
+pub fn edits_delivered(cx: &mut App) -> gpui::Task<bool> {
+    let delivering = cx.default_global::<Delivering>();
+    if delivering.pending == 0 {
+        return gpui::Task::ready(!delivering.refused);
+    }
+    let (waiting, delivered) = async_channel::bounded(1);
+    delivering.waiting.push(waiting);
+    cx.spawn(async move |cx| {
+        let _ = delivered.recv().await;
+        cx.update(|cx| !cx.default_global::<Delivering>().refused)
+    })
+}
+
 /// Settings the running shell couldn't apply this session (see
 /// [`Delivery::Partial`]), until it restarts from Studio or later applies
 /// them (a newer shell, or a value it knows). Studio shows them.
@@ -588,23 +635,30 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         // edit must not discard an earlier failed delivery's local save.
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
-        cx.spawn(async move |cx| match reply.recv().await {
-            Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
-            Err(_) => {}
-            Ok(Delivery::Failed) => cx.update(schedule_flush),
-            // The shell kept its own values for these: save the change
-            // here, so the file has it for the shell's next start. Studio
-            // says so once the file has it.
-            Ok(Delivery::Partial { applied, declined }) => {
-                cx.update(|cx| {
-                    shell_applied(&applied, cx);
-                    cx.default_global::<DeclinedWaiting>().hold(declined);
-                });
-                // The notice names them once a save has them: this one, or
-                // a retry, and you hear if saving keeps failing.
-                if let Err(error) = cx.update(save_now).await {
-                    tracing::warn!("saving what the running shell couldn't apply: {error}");
-                    cx.update(schedule_flush);
+        cx.default_global::<Delivering>().pending += 1;
+        cx.spawn(async move |cx| {
+            let delivery = reply.recv().await;
+            // (A closed reply: a newer change took this one along.)
+            let taken = delivery.as_ref().map_or(true, Delivery::whole);
+            cx.update(|cx| cx.default_global::<Delivering>().answered(taken));
+            match delivery {
+                Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
+                Err(_) => {}
+                Ok(Delivery::Failed) => cx.update(schedule_flush),
+                // The shell kept its own values for these: save the change
+                // here, so the file has it for the shell's next start. Studio
+                // says so once the file has it.
+                Ok(Delivery::Partial { applied, declined }) => {
+                    cx.update(|cx| {
+                        shell_applied(&applied, cx);
+                        cx.default_global::<DeclinedWaiting>().hold(declined);
+                    });
+                    // The notice names them once a save has them: this one, or
+                    // a retry, and you hear if saving keeps failing.
+                    if let Err(error) = cx.update(save_now).await {
+                        tracing::warn!("saving what the running shell couldn't apply: {error}");
+                        cx.update(schedule_flush);
+                    }
                 }
             }
         })
@@ -845,7 +899,7 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
 mod app_themes;
 pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
-    export_app_themes_disabling, init_app_theme_sync, palette_exports, stop_app_theme_exports,
+    export_app_themes_disabling, init_app_theme_sync, palette_exports, refresh_app_themes, stop_app_theme_exports,
     PaletteExports,
     };
 mod desktop_colors;
@@ -1178,6 +1232,69 @@ mod tests {
             });
             assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
         });
+    }
+
+    /// Studio's Apply asks the shell to export: the edit made just before it
+    /// has to be there.
+    #[gpui::test]
+    fn a_command_can_wait_for_the_edits_before_it(cx: &mut gpui::TestAppContext) {
+        let arrived = std::rc::Rc::new(std::cell::Cell::new(false));
+        let wait = |cx: &mut gpui::TestAppContext| {
+            arrived.set(false);
+            let arrived = arrived.clone();
+            cx.update(|cx| {
+                let delivered = edits_delivered(cx);
+                cx.spawn(async move |_| {
+                    delivered.await;
+                    arrived.set(true);
+                })
+                .detach();
+            });
+            cx.run_until_parked();
+        };
+        wait(cx);
+        assert!(arrived.get(), "nothing is on its way");
+        cx.update(|cx| cx.default_global::<Delivering>().pending = 2);
+        wait(cx);
+        cx.update(|cx| cx.default_global::<Delivering>().answered(true));
+        cx.run_until_parked();
+        assert!(!arrived.get(), "one edit is still on its way");
+        cx.update(|cx| cx.default_global::<Delivering>().answered(true));
+        cx.run_until_parked();
+        assert!(arrived.get());
+    }
+
+    /// The running shell turned an edit down: a command sent there may work
+    /// with the settings from before it, also once it is saved here, as the
+    /// shell reads the file a moment later.
+    #[gpui::test]
+    async fn after_a_refused_edit_the_shell_is_not_sure_to_be_up_to_date(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("mandara-refused-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ConfigStore::open(dir.join("config.toml")).unwrap();
+        let answers = std::cell::RefCell::new(vec![Delivery::Applied(Vec::new()), Delivery::Failed, Delivery::Applied(Vec::new())]);
+        cx.update(|cx| {
+            init_state(store, cx);
+            cx.set_global(ConfigMirror(std::rc::Rc::new(move |_, _| {
+                let (answer, reply) = async_channel::bounded(1);
+                answer.try_send(answers.borrow_mut().pop()?).ok()?;
+                Some(Queued { reply, offline: false })
+            })));
+        });
+        let edit = |ms: u64, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                update_config(cx, |config| config.theme.transition_ms = ms);
+                edits_delivered(cx)
+            })
+        };
+        assert!(edit(301, cx).await, "taken");
+        assert!(!edit(302, cx).await, "turned down");
+        cx.update(|cx| flush_config(cx).unwrap());
+        assert!(!cx.update(edits_delivered).await, "saved, but perhaps not read there yet");
+        assert!(!edit(303, cx).await, "a later one says nothing about it");
+        std::fs::remove_dir_all(dir).unwrap();
+        // Turning a part of it down is no different.
+        assert!(!Delivery::Partial { applied: vec!["bar".into()], declined: vec!["theme".into()] }.whole());
     }
 
     /// #22: a panel or the sidebar opened on one monitor shows on that
