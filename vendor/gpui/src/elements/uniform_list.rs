@@ -11,12 +11,7 @@ use crate::{
     StyleRefinement, Styled, Window, point, px, size,
 };
 use smallvec::SmallVec;
-use std::{
-    cell::{Cell, RefCell},
-    cmp,
-    ops::Range,
-    rc::Rc,
-};
+use std::{cell::RefCell, cmp, ops::Range, rc::Rc};
 
 use super::ListHorizontalSizingBehavior;
 
@@ -374,8 +369,6 @@ impl Element for UniformList {
         };
 
         let shared_scroll_offset = self.interactivity.scroll_offset.clone().unwrap();
-        // Mandara patch: where the items really went, for the edge fades.
-        let placed_scroll = Cell::new(None);
         let item_height = longest_item_size.height;
         let shared_scroll_to_item = self.scroll_handle.as_mut().and_then(|handle| {
             let mut handle = handle.0.borrow_mut();
@@ -385,8 +378,25 @@ impl Element for UniformList {
             });
             handle.deferred_scroll_to_item.take()
         });
+        // Mandara patch: settled before the container's own prepaint, so its
+        // edge fades (deferred draws keep a copy) match where the items go.
+        if let Some(request) = shared_scroll_to_item.filter(|_| self.item_count > 0) {
+            let y_flipped = self
+                .scroll_handle
+                .as_ref()
+                .is_some_and(|handle| handle.0.borrow().y_flipped);
+            let mut offset = shared_scroll_offset.borrow_mut();
+            offset.y = scrolled_to_item(
+                request,
+                offset.y,
+                y_flipped,
+                self.item_count,
+                item_height,
+                padded_bounds.size.height,
+            );
+        }
 
-        let hitbox = self.interactivity.prepaint(
+        self.interactivity.prepaint(
             global_id,
             inspector_id,
             bounds,
@@ -420,65 +430,6 @@ impl Element for UniformList {
                         scroll_offset.x = Pixels::ZERO;
                     }
 
-                    if let Some(DeferredScrollToItem {
-                        mut item_index,
-                        mut strategy,
-                        offset,
-                        scroll_strict,
-                    }) = shared_scroll_to_item
-                    {
-                        if y_flipped {
-                            item_index = self.item_count.saturating_sub(item_index + 1);
-                        }
-                        let list_height = padded_bounds.size.height;
-                        let mut updated_scroll_offset = shared_scroll_offset.borrow_mut();
-                        let item_top = item_height * item_index;
-                        let item_bottom = item_top + item_height;
-                        let scroll_top = -updated_scroll_offset.y;
-                        let offset_pixels = item_height * offset;
-
-                        // is the selected item above/below currently visible items
-                        let is_above = item_top < scroll_top + offset_pixels;
-                        let is_below = item_bottom > scroll_top + list_height;
-
-                        if scroll_strict || is_above || is_below {
-                            if strategy == ScrollStrategy::Nearest {
-                                if is_above {
-                                    strategy = ScrollStrategy::Top;
-                                } else if is_below {
-                                    strategy = ScrollStrategy::Bottom;
-                                }
-                            }
-
-                            let max_scroll_offset =
-                                (content_height - list_height).max(Pixels::ZERO);
-                            match strategy {
-                                ScrollStrategy::Top => {
-                                    updated_scroll_offset.y = -(item_top - offset_pixels)
-                                        .clamp(Pixels::ZERO, max_scroll_offset);
-                                }
-                                ScrollStrategy::Center => {
-                                    let item_center = item_top + item_height / 2.0;
-
-                                    let viewport_height = list_height - offset_pixels;
-                                    let viewport_center = offset_pixels + viewport_height / 2.0;
-                                    let target_scroll_top = item_center - viewport_center;
-                                    updated_scroll_offset.y =
-                                        -target_scroll_top.clamp(Pixels::ZERO, max_scroll_offset);
-                                }
-                                ScrollStrategy::Bottom => {
-                                    updated_scroll_offset.y = -(item_bottom - list_height)
-                                        .clamp(Pixels::ZERO, max_scroll_offset);
-                                }
-                                ScrollStrategy::Nearest => {
-                                    // Nearest, but the item is visible -> no scroll is required
-                                }
-                            }
-                        }
-                        scroll_offset = *updated_scroll_offset
-                    }
-
-                    placed_scroll.set(Some(scroll_offset));
                     let scroll_top = -scroll_offset.y.to_f64();
                     let item_height_f64 = item_height.to_f64();
                     let first_visible_element_ix =
@@ -547,11 +498,7 @@ impl Element for UniformList {
 
                 hitbox
             },
-        );
-        if let Some(placed) = placed_scroll.get() {
-            self.interactivity.placed_scroll.set(placed);
-        }
-        hitbox
+        )
     }
 
     fn paint(
@@ -733,6 +680,48 @@ impl InteractiveElement for UniformList {
     }
 }
 
+/// Mandara patch: the vertical offset that answers a scroll request, from a
+/// list scrolled to `offset`.
+fn scrolled_to_item(
+    request: DeferredScrollToItem,
+    offset: Pixels,
+    y_flipped: bool,
+    item_count: usize,
+    item_height: Pixels,
+    list_height: Pixels,
+) -> Pixels {
+    let max_scroll = (item_height * item_count - list_height).max(Pixels::ZERO);
+    let scroll_top = (-offset).clamp(Pixels::ZERO, max_scroll);
+    let item_index = if y_flipped {
+        item_count.saturating_sub(request.item_index + 1)
+    } else {
+        request.item_index
+    };
+    let item_top = item_height * item_index;
+    let item_bottom = item_top + item_height;
+    let offset_pixels = item_height * request.offset;
+
+    // is the selected item above/below currently visible items
+    let is_above = item_top < scroll_top + offset_pixels;
+    let is_below = item_bottom > scroll_top + list_height;
+    if !(request.scroll_strict || is_above || is_below) {
+        return -scroll_top;
+    }
+    let target = match request.strategy {
+        ScrollStrategy::Nearest if is_above => item_top - offset_pixels,
+        ScrollStrategy::Nearest if is_below => item_bottom - list_height,
+        // Nearest, but the item is visible -> no scroll is required
+        ScrollStrategy::Nearest => scroll_top,
+        ScrollStrategy::Top => item_top - offset_pixels,
+        ScrollStrategy::Center => {
+            let viewport_height = list_height - offset_pixels;
+            item_top + item_height / 2.0 - (offset_pixels + viewport_height / 2.0)
+        }
+        ScrollStrategy::Bottom => item_bottom - list_height,
+    };
+    -target.clamp(Pixels::ZERO, max_scroll)
+}
+
 #[cfg(test)]
 mod test {
     use crate::TestAppContext;
@@ -876,6 +865,60 @@ mod test {
                 assert_eq!(view.index, ix);
                 assert_eq!(view.visible_range, ix..ix + 10);
             })
+        }
+    }
+
+    /// The items of a list sent to its end see the end's fade from their own
+    /// prepaint on, which is what a deferred draw keeps.
+    #[gpui::test]
+    fn a_scroll_request_settles_before_the_edge_fade(cx: &mut TestAppContext) {
+        use crate::{
+            Context, EdgeFadeBand, EdgeFadeChain, Pixels, ScrollStrategy, UniformListScrollHandle,
+            Window, canvas, prelude::*, px, uniform_list,
+        };
+        use std::{cell::RefCell, rc::Rc};
+
+        struct TestView {
+            scroll_handle: UniformListScrollHandle,
+            seen: Rc<RefCell<Vec<EdgeFadeChain<Pixels>>>>,
+        }
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let seen = self.seen.clone();
+                let mut list = uniform_list("entries", 15, move |range, _, _| {
+                    range
+                        .map(|_| {
+                            let (seen, painted) = (seen.clone(), seen.clone());
+                            canvas(
+                                move |_, window, _| seen.borrow_mut().push(window.edge_fade()),
+                                move |_, _, window, _| painted.borrow_mut().push(window.edge_fade()),
+                            )
+                            .h(px(20.))
+                            .w_full()
+                        })
+                        .collect()
+                })
+                .track_scroll(&self.scroll_handle)
+                .w(px(100.))
+                .h(px(100.));
+                list.interactivity().scroll_fade = px(20.);
+                list
+            }
+        }
+
+        let (scroll_handle, seen) = (UniformListScrollHandle::new(), Rc::new(RefCell::new(Vec::new())));
+        let window = cx.add_window({
+            let (scroll_handle, seen) = (scroll_handle.clone(), seen.clone());
+            move |_, _| TestView { scroll_handle, seen }
+        });
+        scroll_handle.scroll_to_item(14, ScrollStrategy::Bottom);
+        seen.borrow_mut().clear();
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        let end = [EdgeFadeBand::vertical(px(0.), px(20.), px(100.), px(0.))];
+        assert!(!seen.borrow().is_empty());
+        for fade in seen.borrow().iter() {
+            assert_eq!(fade.bands(), &end);
         }
     }
 
