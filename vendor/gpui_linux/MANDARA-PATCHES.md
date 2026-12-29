@@ -253,6 +253,12 @@ upstream's display bounds kept the width and height of the unturned panel, and
 turning it was no display change at all. The output's transform now swaps
 them: windows sized for the display fit it, and observers hear of the turn.
 
+## 15. Activation tokens for other apps (`wayland/client.rs`, `display_connection.rs`, `platform.rs`)
+
+The Wayland half of GPUI patch 38. The token is requested like the one for
+`open_url` (the latest press and its surface) and handed to the caller
+instead of a program Mandara starts.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

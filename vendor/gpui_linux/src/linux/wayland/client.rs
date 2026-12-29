@@ -797,6 +797,9 @@ pub(crate) enum PendingActivation {
     Path(PathBuf),
     /// A window from ourselves to raise.
     Window(ObjectId),
+    /// Mandara patch 15: a token another app raises its window with. Taken by
+    /// the one `done` event.
+    Token(std::sync::Mutex<Option<futures::channel::oneshot::Sender<String>>>),
 }
 
 impl WaylandClientState {
@@ -1762,6 +1765,22 @@ impl WaylandConnection {
         }
     }
 
+    /// Mandara patch 15: see `Platform::activation_token`.
+    pub(crate) fn activation_token(&self) -> Option<futures::channel::oneshot::Receiver<String>> {
+        let state = self.0.borrow();
+        let activation = state.globals.activation.clone()?;
+        let context = state.serial_tracker.activation_context()?;
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let token = activation.get_activation_token(
+            &state.globals.qh,
+            PendingActivation::Token(std::sync::Mutex::new(Some(sender))),
+        );
+        token.set_serial(context.serial.as_raw(), &state.wl_seat);
+        token.set_surface(&context.requesting_surface);
+        token.commit();
+        Some(receiver)
+    }
+
     pub(crate) fn write_to_primary(&self, item: gpui::ClipboardItem) {
         let mut state = self.0.borrow_mut();
         let (Some(primary_selection_manager), Some(primary_selection)) = (
@@ -2370,6 +2389,12 @@ impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, PendingActivation>
                 }
                 PendingActivation::Path(path) => {
                     reveal_path_internal(executor, path.clone(), Some(token), environment)
+                }
+                PendingActivation::Token(sender) => {
+                    if let Some(sender) = sender.lock().ok().and_then(|mut sender| sender.take()) {
+                        // Whoever asked may have stopped waiting.
+                        let _ = sender.send(token);
+                    }
                 }
                 PendingActivation::Window(window) => {
                     let activation = state.globals.activation.clone();

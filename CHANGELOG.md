@@ -77,6 +77,11 @@ on less memory.
   location no longer warns on every command. Thanks to @tachy001 for the report.
 - **Click a search field where you like.** On Studio's About and GPUI Universe
   pages the whole field now takes the click, not only its text.
+- **The login screen says what it waits for.** If your computer asks for a
+  fingerprint, "Place your finger on the reader" shows up right then, not
+  after. Thanks to @TheDifferentOne.
+- **Apps in the tray come to the front when you click them,** if they support
+  it. Thanks to @kadheerk49.
 
 ## 0.73.0 — 2026-12-29
 

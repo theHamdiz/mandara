@@ -57,7 +57,8 @@ The rest of what's built in.
 - **System tray**: Mandara is the StatusNotifierWatcher (or a host of an
   existing one); app icons sit in the bar and their menus open as styled
   panels with submenus, check and radio items. Left-click activates,
-  middle-click is the secondary action, the wheel scrolls.
+  middle-click is the secondary action, the wheel scrolls. A click also
+  gives the app the compositor's token to bring its window to the front.
 - **On-screen displays** for volume, microphone, output device, brightness,
   keyboard backlight, layout, Caps / Num / Scroll Lock, power mode, do not
   disturb, night light, now playing, privacy and your own scripts
