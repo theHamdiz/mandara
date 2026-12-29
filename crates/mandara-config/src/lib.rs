@@ -9,6 +9,7 @@ pub mod auth_design;
 pub mod bar_display;
 pub mod bar_items;
 pub mod bar_menu;
+pub mod bar_overrides;
 pub mod bar_styles;
 pub mod bar_widgets;
 pub mod bars;

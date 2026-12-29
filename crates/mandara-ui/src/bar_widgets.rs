@@ -93,7 +93,9 @@ impl Render for Chip {
             return div().into_any_element();
         };
         let palette = mandara_core::frame_palette(window, cx);
-        let labelled = widget.kind != WidgetKind::Action
+        let own = cfg.bar_overrides.get(&self.id).cloned().unwrap_or_default();
+        let labelled = own.show_label
+            && widget.kind != WidgetKind::Action
             && !widget.label.is_empty()
             && !cfg.bar().position.is_vertical();
         let hovers = widget.open_on_hover;
@@ -111,12 +113,15 @@ impl Render for Chip {
                         activate(&this.id, &this.monitor, true, window, cx)
                     });
                 }));
-            }))
-            .child(crate::icons::any_icon(
+            }));
+        // With nothing else to show the icon stays, so the chip never vanishes.
+        if own.show_icon || !labelled {
+            chip = chip.child(crate::icons::any_icon(
                 &widget.icon,
                 crate::style::bar_icon(ICON_PX),
                 palette.on_surface,
             ));
+        }
         if labelled {
             chip = chip.child(
                 div()

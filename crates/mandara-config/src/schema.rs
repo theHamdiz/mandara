@@ -141,6 +141,9 @@ pub struct ShellConfig {
     /// Menus a bar widget opens.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub menus: crate::bar_widgets::NamedMenus,
+    /// Per-widget bar overrides.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bar_overrides: crate::bar_overrides::BarOverrides,
     /// Interface style: radii, shadows, borders.
     pub style: crate::desktop::StyleConfig,
     /// A selected Studio Look; absent means the existing shell-following style.
@@ -1644,6 +1647,9 @@ pub struct BarConfig {
     pub capsule_strength: f32,
     /// A hairline outline around each capsule.
     pub capsule_outline: bool,
+    /// Bar style presets change shapes and layout but leave your colours
+    /// (capsule and icon fills, strength, tint).
+    pub keep_colors: bool,
     /// Extra space the bar keeps between itself and windows (added to its
     /// reserved zone).
     pub window_gap: f32,
@@ -1854,6 +1860,7 @@ impl Default for BarConfig {
             capsule_fill: crate::surfaces::BarCapsuleFill::default(),
             capsule_strength: 1.0,
             capsule_outline: false,
+            keep_colors: false,
             window_gap: 0.0,
             scroll: crate::surfaces::BarScrollAction::default(),
             middle_click: crate::desktop::Corner::default(),

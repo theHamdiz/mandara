@@ -253,6 +253,10 @@ pub(super) struct ZoneLook {
     pub item_capsules: bool,
     /// Plugin ids that wear a capsule when [`Self::item_capsules`] is off.
     pub capsule_ids: Vec<String>,
+    /// Items whose override draws no capsule.
+    pub bare_ids: Vec<String>,
+    /// Capsule colours of items that override the bar's.
+    pub own_fills: Vec<(String, Color)>,
     pub fill: Color,
     pub edge: Option<Color>,
     pub accent: Color,
@@ -496,6 +500,8 @@ impl ShellView {
             group_capsule: items.chips == SideBarChips::Island,
             item_capsules: items.chips == SideBarChips::Pills,
             capsule_ids: Vec::new(),
+            bare_ids: super::bare_ids(cfg),
+            own_fills: super::own_fills(cfg, cfg.bar(), palette),
             fill: accent.with_alpha(CHIP_WASH_ALPHA * sb.chip_fill()),
             edge: None,
             accent,
@@ -840,7 +846,10 @@ impl ShellView {
                 .map(|m| (m.id.clone(), registry.is_enabled(&m.id, &cfg.plugins)))
                 .collect()
         };
-        let enabled = |id: &str| registry_ids.iter().any(|(i, e)| i == id && *e);
+        let enabled = |id: &str| match registry_ids.iter().find(|(i, _)| i == id) {
+            Some((_, on)) => *on,
+            None => cfg.bar_widgets.get(id).is_some_and(|w| w.enabled),
+        };
         let base_cx = PanelCx::for_monitor(&self.monitor);
         for extra in &mut self.extras {
             let vertical = extra.bar.position.is_vertical();
@@ -861,6 +870,7 @@ impl ShellView {
                 // Keep the live plugins; still push a scale-only edit.
                 Self::refresh_icon_scales(
                     extra.zones.iter_mut().flatten(),
+                    &cfg.bar_overrides,
                     extra.bar.icon_scale(),
                     cx,
                 );
@@ -870,7 +880,7 @@ impl ShellView {
             for (g, ids) in wanted.iter().enumerate() {
                 extra.zones[g] = ids
                     .iter()
-                    .filter_map(|id| Self::slot_for(id, vertical, extra.bar.icon_scale(), &mut pool, &base_cx, window, cx))
+                    .filter_map(|id| Self::slot_for(id, vertical, mandara_config::bar_overrides::icon_scale(&cfg.bar_overrides, id, extra.bar.icon_scale()), &mut pool, &base_cx, window, cx))
                     .collect();
             }
         }
@@ -1128,6 +1138,8 @@ impl ShellView {
                     .any(|slot| b.item_has_capsule(&slot.id)),
             item_capsules: b.item_capsules,
             capsule_ids: b.item_capsule.clone(),
+            bare_ids: super::bare_ids(cfg),
+            own_fills: super::own_fills(cfg, b, palette),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(palette))

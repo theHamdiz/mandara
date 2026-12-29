@@ -1056,6 +1056,7 @@ Bar and sidebar
 Bar app icons
 Bar count
 Bar date format
+Bar default
 Bar essentials
 Bar grain
 Bar icons relative to their designed size
@@ -1064,10 +1065,12 @@ Bar label
 Bar position
 Bar presets
 Bar radius
+Bar style presets change shapes and layout, not your colours
 Bar text relative to the interface text size
 Bar thickness
 Bar time format
 Bar visualizer
+Bar widgets
 Bar, dock, launcher and popups
 Bare icons
 Bare icons, every item on its own pill, or each group on one island
@@ -4239,6 +4242,7 @@ Keep in Dock on / off for an app
 Keep it
 Keep it visible
 Keep low-urgency ones
+Keep my colours
 Keep my component designs when changing looks
 Keep old articles for
 Keep open
@@ -4328,6 +4332,7 @@ LAYERS
 LED meter
 LIVE
 LUKS passphrase (visible in the process list — prefer the panel)
+Label
 Labels
 Landscape
 Landscapes
@@ -8003,6 +8008,7 @@ Size of the capture toolbar and its hints
 Size of the floating card in the middle of the screen
 Size of the tabs and buttons
 Size unavailable
+Size, capsule and what each widget on this bar shows.
 Sketch transition
 Sketch: the outline is drawn first, then the image fills in
 Skill

@@ -1876,6 +1876,23 @@ as the first tab, Overview, and the next save writes the `tabs` shape. The
 tab shown last is state, not config: `$XDG_STATE_HOME/mandara/sidebar.toml`
 (`last_tab = "focus"`).
 
+## Per-widget overrides (`[bar_overrides.<id>]`)
+
+One table per plugin or custom widget id, applied on every bar. Studio → Bars
+edits them for the widgets on the selected bar.
+
+```toml
+[bar_overrides.clock]
+icon_scale = 1.2    # 0.5 to 2.0, times the bar's icon_scale
+bare = true         # no capsule behind it
+fill = "accent"     # soft | container | accent; leave out to follow the bar
+show_icon = true    # custom widgets only
+show_label = false  # custom widgets only
+```
+
+`bar.keep_colors = true` keeps capsule and icon fills, capsule strength and
+tint when you switch bar styles.
+
 ## Hover panels (`[hover_panels.<id>]`)
 
 Panels that open when the pointer rests on a screen edge or corner. None

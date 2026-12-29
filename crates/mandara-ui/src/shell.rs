@@ -904,6 +904,7 @@ impl ShellView {
             // move — refresh retained hosts without rebuilding plugins.
             Self::refresh_icon_scales(
                 self.zones.iter_mut().flatten(),
+                &cfg.bar_overrides,
                 cfg.bar().icon_scale(),
                 cx,
             );
@@ -931,7 +932,7 @@ impl ShellView {
             self.zones[zi] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
+                .filter_map(|id| Self::slot_for(id, vertical, mandara_config::bar_overrides::icon_scale(&cfg.bar_overrides, id, cfg.bar().icon_scale()), &mut pool, &base_cx, window, cx))
                 .collect();
         }
         // Side bar items always take their column form.
@@ -939,7 +940,7 @@ impl ShellView {
             self.sides[k / 3].zones[k % 3] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, true, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
+                .filter_map(|id| Self::slot_for(id, true, mandara_config::bar_overrides::icon_scale(&cfg.bar_overrides, id, cfg.bar().icon_scale()), &mut pool, &base_cx, window, cx))
                 .collect();
         }
         let notif_id = crate::plugins::notifications::ID;
@@ -1024,10 +1025,12 @@ impl ShellView {
     /// Updates retained chip hosts when only the bar's icon scale changed.
     fn refresh_icon_scales<'a>(
         slots: impl Iterator<Item = &'a mut Slot>,
-        scale: f32,
+        overrides: &mandara_config::bar_overrides::BarOverrides,
+        bar_scale: f32,
         cx: &mut Context<Self>,
     ) {
         for slot in slots {
+            let scale = mandara_config::bar_overrides::icon_scale(overrides, &slot.id, bar_scale);
             if (slot.icon_scale - scale).abs() < f32::EPSILON {
                 continue;
             }
@@ -2475,6 +2478,23 @@ fn capsule_colors(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> 
             .outline
             .with_alpha((CAPSULE_OUTLINE_ALPHA * k).min(1.0)),
     )
+}
+
+/// The items whose override draws no capsule.
+fn bare_ids(cfg: &mandara_config::ShellConfig) -> Vec<String> {
+    let bare = cfg.bar_overrides.iter().filter(|(_, o)| o.bare);
+    bare.map(|(id, _)| id.clone()).collect()
+}
+
+/// The capsule colours of items that override `bar`'s.
+fn own_fills(cfg: &mandara_config::ShellConfig, bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> Vec<(String, Color)> {
+    let own = cfg.bar_overrides.iter().filter_map(|(id, o)| Some((id, o.fill?)));
+    own.map(|(id, fill)| {
+        let mut bar = bar.clone();
+        bar.capsule_fill = fill;
+        (id.clone(), capsule_colors(&bar, palette).0)
+    })
+    .collect()
 }
 
 /// The outline width of a bar item's tile or capsule: the ink's when
@@ -4076,6 +4096,8 @@ impl Render for ShellView {
                 && !Self::placed_capsule(cfg.bar(), self.zones.iter().flatten()),
             item_capsules: cfg.bar().item_capsules,
             capsule_ids: cfg.bar().item_capsule.clone(),
+            bare_ids: bare_ids(&cfg),
+            own_fills: own_fills(&cfg, cfg.bar(), &palette),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -4181,8 +4203,9 @@ impl Render for ShellView {
                         let id = slots.and_then(|s| s.get(i)).map(|s| s.id.as_str());
                         visible.push(i);
                         on.push(
-                            look.item_capsules
-                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)),
+                            (look.item_capsules
+                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)))
+                                && !id.is_some_and(|id| look.bare_ids.iter().any(|b| b == id)),
                         );
                     }
                     rects
@@ -4197,11 +4220,18 @@ impl Render for ShellView {
                 } else {
                     smallvec::SmallVec::new()
                 };
-            for placed in tiles.iter().flatten() {
-                let color = if placed.icon {
-                    look.icon_fill
-                } else {
-                    look.fill
+            for (i, placed) in tiles.iter().enumerate() {
+                let Some(placed) = placed else {
+                    continue;
+                };
+                let own = self
+                    .zone(z)
+                    .and_then(|s| s.get(i))
+                    .and_then(|s| look.own_fills.iter().find(|(id, _)| *id == s.id));
+                let color = match own {
+                    Some((_, color)) => *color,
+                    None if placed.icon => look.icon_fill,
+                    None => look.fill,
                 };
                 root = root.child(item_tile(placed, color, look.under, look.edge));
             }

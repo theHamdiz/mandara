@@ -20,6 +20,7 @@ use crate::tokens::*;
 
 mod hover_panels;
 mod menus;
+mod overrides;
 mod sidebars;
 
 impl page_tabs::PageTab for BarsTab {
@@ -145,6 +146,7 @@ impl StudioView {
                     .child(designer)
                     .child(rows)
                     .child(displays)
+                    .child(self.bar_override_editor(view, p, cx))
                     .child(self.bar_menu_editor(view, p, cx))
                     .into_any_element()
             }

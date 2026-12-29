@@ -191,6 +191,14 @@ pub fn entries() -> Vec<Setting> {
         s(
             Bars,
             CAPSULES,
+            "/bar/keep_colors",
+            tk("Keep my colours"),
+            tk("Bar style presets change shapes and layout, not your colours"),
+            Toggle,
+        ),
+        s(
+            Bars,
+            CAPSULES,
             "/bar/item_shape",
             tk("Item shape"),
             tk(

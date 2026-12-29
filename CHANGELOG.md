@@ -10,6 +10,11 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 
 ### Improved
 
+- Each widget on a bar can have its own icon size, capsule colour or no capsule
+  at all, and custom widgets can show just the icon or just the label (Studio →
+  Bars).
+- Keep your bar colours while trying bar styles (**Keep my colours**).
+
 - Mandara now looks flat: solid surfaces with no glass edges or blur. Liquid glass is still there, in Studio → Themes, off until you turn it on.
 - `cargo quick` builds an optimized shell without link-time optimization, for much shorter rebuilds.
 - Hover panels: rest the pointer on a screen edge or corner to slide out a volume drawer, a control centre or a clock. Add one with `mandara msg hoverpanels add volume`, or set them up in Studio → Bars → Edges.

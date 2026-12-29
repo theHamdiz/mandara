@@ -24,6 +24,33 @@ use crate::side_bars::SideBarChips;
 use crate::surfaces::{BarCapsuleFill, BarIconFill, BarIconShape, BarItemShape};
 use crate::{BarConfig, BarLayout, BarPosition, ShellConfig};
 
+/// A bar's colour choices, held across a style while `keep_colors` is on.
+#[derive(Copy, Clone)]
+struct Colors {
+    icon_fill: BarIconFill,
+    capsule_fill: BarCapsuleFill,
+    capsule_strength: f32,
+    tint: f32,
+}
+
+impl Colors {
+    fn kept(bar: &BarConfig) -> Option<Self> {
+        bar.keep_colors.then_some(Self {
+            icon_fill: bar.icon_fill,
+            capsule_fill: bar.capsule_fill,
+            capsule_strength: bar.capsule_strength,
+            tint: bar.tint,
+        })
+    }
+
+    fn restore(self, bar: &mut BarConfig) {
+        bar.icon_fill = self.icon_fill;
+        bar.capsule_fill = self.capsule_fill;
+        bar.capsule_strength = self.capsule_strength;
+        bar.tint = self.tint;
+    }
+}
+
 /// A bar style preset.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -856,6 +883,7 @@ impl BarStyle {
     /// to the caller (a Look, or a preset that replaces the items, lays
     /// them out itself: [`crate::bar_items::lay_out`]).
     pub fn apply_look(self, cfg: &mut ShellConfig) {
+        let kept = Colors::kept(cfg.bar());
         clear(cfg);
         let l = self.look();
         let bar = cfg.bar_mut();
@@ -890,6 +918,9 @@ impl BarStyle {
         // moves the sides in.
         let side_gap_was = l.side_gap.map(|gap| std::mem::replace(&mut bar.side_gap, gap));
         bar.style = Some(self);
+        if let Some(colors) = kept {
+            colors.restore(bar);
+        }
         if l.mono {
             cfg.typography
                 .bar_font
@@ -1167,6 +1198,7 @@ pub fn clear(cfg: &mut ShellConfig) {
     // Read before the style is forgotten: the gap is only the style's to
     // give back while it still owns it.
     let side_gap_was = owned_side_gap(cfg.bar());
+    let kept = Colors::kept(cfg.bar());
     let Some(style) = cfg.bar_mut().style.take() else {
         return;
     };
@@ -1232,6 +1264,9 @@ pub fn clear(cfg: &mut ShellConfig) {
         sb.chip_spacing = d.chip_spacing;
         sb.chip_fill = d.chip_fill;
         sb.right.enabled = d.right.enabled;
+    }
+    if let Some(colors) = kept {
+        colors.restore(cfg.bar_mut());
     }
 }
 
