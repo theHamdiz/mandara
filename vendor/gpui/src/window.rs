@@ -2716,9 +2716,81 @@ pub struct HalfPlane {
     pub normal: Point<f32>,
 }
 
+/// A 1D smooth alpha fade along either the vertical (top/bottom) or horizontal
+/// (left/right) edges of a content mask.
+///
+/// Positive `start_len` / `end_len` encode a vertical fade (`y` axis); negative
+/// lengths encode a horizontal fade (`x` axis); both zero means no fade. Storing
+/// absolute edge coordinates (`start_pos`, `end_pos`) keeps the fade anchored to
+/// the scroll container even when a child (such as truncated text) intersects
+/// the mask with tighter bounds.
+// Mandara patch: edge-fade content masks (`edge_fade`); see vendor/gpui/MANDARA-PATCHES.md.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct EdgeFade<P: Clone + Debug + Default + PartialEq> {
+    /// Coordinate of the leading edge (`top` for vertical, `left` for horizontal).
+    pub start_pos: P,
+    /// Width of the leading fade (positive for vertical, negative for horizontal, zero to disable).
+    pub start_len: P,
+    /// Coordinate of the trailing edge (`bottom` for vertical, `right` for horizontal).
+    pub end_pos: P,
+    /// Width of the trailing fade (positive for vertical, negative for horizontal, zero to disable).
+    pub end_len: P,
+}
+
+impl<P: Clone + Debug + Default + PartialEq> EdgeFade<P> {
+    /// Returns `true` when neither edge fades.
+    pub fn is_empty(&self) -> bool {
+        let zero = P::default();
+        self.start_len == zero && self.end_len == zero
+    }
+}
+
+impl<P: Copy + Debug + Default + PartialEq + PartialOrd> EdgeFade<P> {
+    /// Builds a vertical fade along `top` and `bottom` with widths `top_fade` and `bottom_fade`.
+    pub fn vertical(top: P, top_fade: P, bottom: P, bottom_fade: P) -> Self {
+        let zero = P::default();
+        let start_len = if top_fade > zero { top_fade } else { zero };
+        let end_len = if bottom_fade > zero { bottom_fade } else { zero };
+        Self {
+            start_pos: if start_len > zero { top } else { zero },
+            start_len,
+            end_pos: if end_len > zero { bottom } else { zero },
+            end_len,
+        }
+    }
+}
+
+impl<P: Copy + Debug + Default + PartialEq + PartialOrd + std::ops::Sub<Output = P>> EdgeFade<P> {
+    /// Builds a horizontal fade along `left` and `right` with widths `left_fade` and `right_fade`.
+    pub fn horizontal(left: P, left_fade: P, right: P, right_fade: P) -> Self {
+        let zero = P::default();
+        let start_len = if left_fade > zero { left_fade } else { zero };
+        let end_len = if right_fade > zero { right_fade } else { zero };
+        Self {
+            start_pos: if start_len > zero { left } else { zero },
+            start_len: zero - start_len,
+            end_pos: if end_len > zero { right } else { zero },
+            end_len: zero - end_len,
+        }
+    }
+}
+
+impl EdgeFade<Pixels> {
+    /// Scales the edge coordinates and fade widths into device pixels.
+    pub fn scale(&self, factor: f32) -> EdgeFade<ScaledPixels> {
+        EdgeFade {
+            start_pos: self.start_pos.scale(factor),
+            start_len: self.start_len.scale(factor),
+            end_pos: self.end_pos.scale(factor),
+            end_len: self.end_len.scale(factor),
+        }
+    }
+}
+
 /// Indicates which region of the window is visible. Content falling outside of this mask will not be
-/// rendered. The mask is a rectangle, optionally with rounded corners.
-// Mandara patch: rounded content masks (`corner_radii`); see vendor/gpui/MANDARA-PATCHES.md.
+/// rendered. The mask is a rectangle, optionally with rounded corners and soft alpha edge fades.
+// Mandara patch: rounded and edge-fade content masks (`corner_radii`, `edge_fade`); see vendor/gpui/MANDARA-PATCHES.md.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
@@ -2727,6 +2799,98 @@ pub struct ContentMask<P: Clone + Debug + Default + PartialEq> {
     /// Mandara patch: the radii of the mask's corners. All zero (the default) for a
     /// rectangular mask; the renderer then skips the rounded-corner test.
     pub corner_radii: Corners<P>,
+    /// Mandara patch: smooth alpha fade along scrolled viewport edges.
+    pub edge_fade: EdgeFade<P>,
+}
+
+/// Mandara patch: prune ends of an edge fade that `bounds` cannot reach.
+fn prune_edge_fade<P>(
+    fade: EdgeFade<P>,
+    bounds: &Bounds<P>,
+    to_f32: &impl Fn(P) -> f32,
+) -> EdgeFade<P>
+where
+    P: Copy + Debug + Default + PartialEq + std::ops::Add<P, Output = P>,
+{
+    if fade.is_empty() {
+        return EdgeFade::default();
+    }
+    let zero = P::default();
+    let s_len = to_f32(fade.start_len);
+    let e_len = to_f32(fade.end_len);
+    let vertical = s_len > 0.0 || e_len > 0.0;
+    let (min_coord, max_coord) = if vertical {
+        (to_f32(bounds.top()), to_f32(bounds.bottom()))
+    } else {
+        (to_f32(bounds.left()), to_f32(bounds.right()))
+    };
+    let keep_start = s_len != 0.0 && min_coord < to_f32(fade.start_pos) + s_len.abs();
+    let keep_end = e_len != 0.0 && max_coord > to_f32(fade.end_pos) - e_len.abs();
+    EdgeFade {
+        start_pos: if keep_start { fade.start_pos } else { zero },
+        start_len: if keep_start { fade.start_len } else { zero },
+        end_pos: if keep_end { fade.end_pos } else { zero },
+        end_len: if keep_end { fade.end_len } else { zero },
+    }
+}
+
+/// Mandara patch: combine two edge fades within their intersected `bounds`.
+fn intersect_edge_fades<P>(
+    a: EdgeFade<P>,
+    b: EdgeFade<P>,
+    bounds: &Bounds<P>,
+    to_f32: &impl Fn(P) -> f32,
+) -> EdgeFade<P>
+where
+    P: Copy + Debug + Default + PartialEq + std::ops::Add<P, Output = P>,
+{
+    let a = prune_edge_fade(a, bounds, to_f32);
+    let b = prune_edge_fade(b, bounds, to_f32);
+    if a.is_empty() {
+        return b;
+    }
+    if b.is_empty() {
+        return a;
+    }
+    let a_vert = to_f32(a.start_len) > 0.0 || to_f32(a.end_len) > 0.0;
+    let b_vert = to_f32(b.start_len) > 0.0 || to_f32(b.end_len) > 0.0;
+    if a_vert != b_vert {
+        return a;
+    }
+    let (start_pos, start_len) = match (to_f32(a.start_len) != 0.0, to_f32(b.start_len) != 0.0) {
+        (true, true) => {
+            let a_full = to_f32(a.start_pos) + to_f32(a.start_len).abs();
+            let b_full = to_f32(b.start_pos) + to_f32(b.start_len).abs();
+            if a_full >= b_full {
+                (a.start_pos, a.start_len)
+            } else {
+                (b.start_pos, b.start_len)
+            }
+        }
+        (true, false) => (a.start_pos, a.start_len),
+        (false, true) => (b.start_pos, b.start_len),
+        (false, false) => (P::default(), P::default()),
+    };
+    let (end_pos, end_len) = match (to_f32(a.end_len) != 0.0, to_f32(b.end_len) != 0.0) {
+        (true, true) => {
+            let a_full = to_f32(a.end_pos) - to_f32(a.end_len).abs();
+            let b_full = to_f32(b.end_pos) - to_f32(b.end_len).abs();
+            if a_full <= b_full {
+                (a.end_pos, a.end_len)
+            } else {
+                (b.end_pos, b.end_len)
+            }
+        }
+        (true, false) => (a.end_pos, a.end_len),
+        (false, true) => (b.end_pos, b.end_len),
+        (false, false) => (P::default(), P::default()),
+    };
+    EdgeFade {
+        start_pos,
+        start_len,
+        end_pos,
+        end_len,
+    }
 }
 
 /// Mandara patch: two content-mask corners closer than this (logical pixels, on both
@@ -2760,6 +2924,10 @@ where
         + std::ops::Sub<Output = P>,
 {
     let bounds = a.bounds.intersect(&b.bounds);
+    if bounds.is_empty() {
+        return ContentMask::rect(bounds);
+    }
+    let edge_fade = intersect_edge_fades(a.edge_fade, b.edge_fade, &bounds, &to_f32);
     let zero = P::default();
     let rectangular = |corners: &Corners<P>| {
         corners.top_left == zero
@@ -2767,10 +2935,11 @@ where
             && corners.bottom_right == zero
             && corners.bottom_left == zero
     };
-    if bounds.is_empty() || (rectangular(&a.corner_radii) && rectangular(&b.corner_radii)) {
+    if rectangular(&a.corner_radii) && rectangular(&b.corner_radii) {
         return ContentMask {
             bounds,
             corner_radii: Corners::default(),
+            edge_fade,
         };
     }
 
@@ -2800,6 +2969,7 @@ where
     ContentMask {
         bounds,
         corner_radii,
+        edge_fade,
     }
 }
 
@@ -2809,6 +2979,7 @@ impl<P: Clone + Debug + Default + PartialEq> ContentMask<P> {
         ContentMask {
             bounds,
             corner_radii: Corners::default(),
+            edge_fade: EdgeFade::default(),
         }
     }
 
@@ -2820,6 +2991,17 @@ impl<P: Clone + Debug + Default + PartialEq> ContentMask<P> {
             || self.corner_radii.bottom_right != zero
             || self.corner_radii.bottom_left != zero
     }
+
+    /// Mandara patch: whether any edge of the mask fades to transparent.
+    pub fn has_edge_fade(&self) -> bool {
+        !self.edge_fade.is_empty()
+    }
+
+    /// Mandara patch: attach an edge fade to this mask.
+    pub fn with_edge_fade(mut self, edge_fade: EdgeFade<P>) -> Self {
+        self.edge_fade = edge_fade;
+        self
+    }
 }
 
 impl ContentMask<Pixels> {
@@ -2828,6 +3010,7 @@ impl ContentMask<Pixels> {
         ContentMask {
             bounds: self.bounds.scale(factor),
             corner_radii: self.corner_radii.scale(factor),
+            edge_fade: self.edge_fade.scale(factor),
         }
     }
 
@@ -4028,6 +4211,8 @@ impl Window {
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
         let mask = self.content_mask();
+        let scale = self.scale_factor();
+        let edge_fade = mask.edge_fade.scale(scale);
         if mask.is_rounded() {
             // Mandara patch: a rounded mask clips to its container's painted shape, so
             // snap it the way `paint_quad` snaps that container's background (rounding)
@@ -4035,10 +4220,15 @@ impl Window {
             // child content outside the container's antialiased edge.
             ContentMask {
                 bounds: self.snap_bounds(mask.bounds),
-                corner_radii: mask.corner_radii.scale(self.scale_factor()),
+                corner_radii: mask.corner_radii.scale(scale),
+                edge_fade,
             }
         } else {
-            ContentMask::rect(self.cover_bounds(mask.bounds))
+            ContentMask {
+                bounds: self.cover_bounds(mask.bounds),
+                corner_radii: Corners::default(),
+                edge_fade,
+            }
         }
     }
 
@@ -5643,7 +5833,8 @@ impl Window {
             let content_mask_bounds = quad.content_mask.bounds.intersect(&strip);
             if !content_mask_bounds.is_empty() {
                 self.next_frame.scene.insert_primitive(Quad {
-                    content_mask: ContentMask::rect(content_mask_bounds),
+                    content_mask: ContentMask::rect(content_mask_bounds)
+                        .with_edge_fade(quad.content_mask.edge_fade),
                     ..quad
                 });
             }
@@ -12488,10 +12679,9 @@ mod mandara_rounded_mask_tests {
     use std::{cell::RefCell, rc::Rc};
 
     use crate::{
-        AppContext as _, Bounds, ContentMask, Context, Corners, IntoElement, ParentElement as _,
-        Pixels, Render,
-        ScaledPixels, Styled as _, TestAppContext, Window, canvas, div, fill, point, px, red,
-        size,
+        AppContext as _, Bounds, ContentMask, Context, Corners, EdgeFade, IntoElement,
+        ParentElement as _, Pixels, Render, ScaledPixels, Styled as _, TestAppContext, Window,
+        canvas, div, fill, point, px, red, size,
     };
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
@@ -12505,6 +12695,7 @@ mod mandara_rounded_mask_tests {
         ContentMask {
             bounds,
             corner_radii: Corners::all(px(radius)),
+            edge_fade: EdgeFade::default(),
         }
     }
 
@@ -12542,10 +12733,12 @@ mod mandara_rounded_mask_tests {
         let a = ContentMask {
             bounds: rect(0., 0., 100., 100.),
             corner_radii: radii(8., 20., 0., 4.),
+            edge_fade: EdgeFade::default(),
         };
         let b = ContentMask {
             bounds: rect(0., 0., 100., 100.),
             corner_radii: radii(16., 10., 6., 0.),
+            edge_fade: EdgeFade::default(),
         };
         assert_eq!(a.intersect(&b).corner_radii, radii(16., 20., 6., 4.));
         assert_eq!(a.intersect(&b), b.intersect(&a));
@@ -12596,6 +12789,7 @@ mod mandara_rounded_mask_tests {
         let mask = ContentMask {
             bounds: rect(10., 20., 30., 40.),
             corner_radii: radii(1., 2., 3., 4.),
+            edge_fade: EdgeFade::vertical(px(20.), px(6.), px(60.), px(12.)),
         };
         let scaled = mask.scale(1.5);
         assert_eq!(scaled.bounds, mask.bounds.scale(1.5));
@@ -12608,6 +12802,15 @@ mod mandara_rounded_mask_tests {
                 bottom_left: ScaledPixels(6.),
             }
         );
+        assert_eq!(
+            scaled.edge_fade,
+            EdgeFade::vertical(
+                ScaledPixels(30.),
+                ScaledPixels(9.),
+                ScaledPixels(90.),
+                ScaledPixels(18.),
+            )
+        );
         // Device-pixel intersection scales the shared-corner tolerance too.
         let parent = rounded(rect(0., 0., 100., 100.), 12.).scale(2.);
         let nearly = ContentMask::rect(rect(0.4, 0.4, 99.2, 99.2)).scale(2.);
@@ -12616,6 +12819,28 @@ mod mandara_rounded_mask_tests {
             Corners::all(ScaledPixels(24.))
         );
         assert!(!parent.intersect(&nearly, 1.).is_rounded());
+    }
+
+    #[test]
+    fn edge_fade_survives_nested_clips_and_prunes_outside_fade_band() {
+        let scroller = ContentMask::rect(rect(0., 100., 300., 200.))
+            .with_edge_fade(EdgeFade::vertical(px(100.), px(20.), px(300.), px(22.)));
+
+        let row_in_fade = ContentMask::rect(rect(16., 282., 200., 16.));
+        let intersected = scroller.intersect(&row_in_fade);
+        assert_eq!(intersected.bounds, row_in_fade.bounds);
+        assert_eq!(
+            intersected.edge_fade,
+            EdgeFade::vertical(px(0.), px(0.), px(300.), px(22.))
+        );
+        assert_eq!(row_in_fade.intersect(&scroller), intersected);
+
+        let row_in_middle = ContentMask::rect(rect(16., 150., 200., 16.));
+        assert!(!scroller.intersect(&row_in_middle).has_edge_fade());
+
+        let tabs = ContentMask::rect(rect(10., 140., 280., 30.))
+            .with_edge_fade(EdgeFade::horizontal(px(10.), px(18.), px(290.), px(18.)));
+        assert_eq!(scroller.intersect(&tabs).edge_fade, tabs.edge_fade);
     }
 
     /// The content mask seen by a child, the mask of a quad it paints, and the

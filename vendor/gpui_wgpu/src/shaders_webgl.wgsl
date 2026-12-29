@@ -83,9 +83,18 @@ fn read_corners(cursor: ptr<function, InstanceCursor>) -> Corners {
     );
 }
 
-// Mandara patch: `ContentMask` gained `corner_radii` after its bounds.
+// Mandara patch: `ContentMask` gained `corner_radii` and `edge_fade` after its bounds.
+fn read_edge_fade(cursor: ptr<function, InstanceCursor>) -> EdgeFade {
+    return EdgeFade(
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+        read_f32(cursor),
+    );
+}
+
 fn read_content_mask(cursor: ptr<function, InstanceCursor>) -> ContentMask {
-    return ContentMask(read_bounds(cursor), read_corners(cursor));
+    return ContentMask(read_bounds(cursor), read_corners(cursor), read_edge_fade(cursor));
 }
 
 fn read_edges(cursor: ptr<function, InstanceCursor>) -> Edges {
@@ -143,9 +152,9 @@ fn read_transformation(cursor: ptr<function, InstanceCursor>) -> TransformationM
 fn load_quad(instance_id: u32) -> Quad {
     // Keep this fixed-layout decoder explicit. Some WebGL shader compilers fail
     // to optimize the cursor's branches and dynamic vector indexing for quads.
-    // Mandara patch: 11 texels (was 10): the content mask's corner radii follow
-    // its bounds.
-    let first_texel_index = instance_id * 11u;
+    // Mandara patch: 12 texels (was 10): the content mask's corner radii and
+    // edge fade follow its bounds.
+    let first_texel_index = instance_id * 12u;
     let width = textureDimensions(t_instances).x;
     let texel0 = fetch_instance_texel(first_texel_index, width);
     let texel1 = fetch_instance_texel(first_texel_index + 1u, width);
@@ -158,6 +167,7 @@ fn load_quad(instance_id: u32) -> Quad {
     let texel8 = fetch_instance_texel(first_texel_index + 8u, width);
     let texel9 = fetch_instance_texel(first_texel_index + 9u, width);
     let texel10 = fetch_instance_texel(first_texel_index + 10u, width);
+    let texel11 = fetch_instance_texel(first_texel_index + 11u, width);
 
     let values0 = bitcast<vec4<f32>>(texel0);
     let values1 = bitcast<vec4<f32>>(texel1);
@@ -170,6 +180,7 @@ fn load_quad(instance_id: u32) -> Quad {
     let values8 = bitcast<vec4<f32>>(texel8);
     let values9 = bitcast<vec4<f32>>(texel9);
     let values10 = bitcast<vec4<f32>>(texel10);
+    let values11 = bitcast<vec4<f32>>(texel11);
 
     return Quad(
         texel0.x,
@@ -178,32 +189,33 @@ fn load_quad(instance_id: u32) -> Quad {
         ContentMask(
             Bounds(values1.zw, values2.xy),
             Corners(values2.z, values2.w, values3.x, values3.y),
+            EdgeFade(values3.z, values3.w, values4.x, values4.y),
         ),
         Background(
-            texel3.z,
-            texel3.w,
-            Hsla(values4.x, values4.y, values4.z, values4.w),
-            values5.x,
+            texel4.z,
+            texel4.w,
+            Hsla(values5.x, values5.y, values5.z, values5.w),
+            values6.x,
             array<LinearColorStop, 2>(
                 LinearColorStop(
-                    Hsla(values5.y, values5.z, values5.w, values6.x),
-                    values6.y,
+                    Hsla(values6.y, values6.z, values6.w, values7.x),
+                    values7.y,
                 ),
                 LinearColorStop(
-                    Hsla(values6.z, values6.w, values7.x, values7.y),
-                    values7.z,
+                    Hsla(values7.z, values7.w, values8.x, values8.y),
+                    values8.z,
                 ),
             ),
-            texel7.w,
+            texel8.w,
         ),
-        Hsla(values8.x, values8.y, values8.z, values8.w),
-        Corners(values9.x, values9.y, values9.z, values9.w),
-        Edges(values10.x, values10.y, values10.z, values10.w),
+        Hsla(values9.x, values9.y, values9.z, values9.w),
+        Corners(values10.x, values10.y, values10.z, values10.w),
+        Edges(values11.x, values11.y, values11.z, values11.w),
     );
 }
 
 fn load_shadow(instance_id: u32) -> Shadow {
-    var cursor = instance_cursor(instance_id * 32u);
+    var cursor = instance_cursor(instance_id * 36u);
     return Shadow(
         read_word(&cursor),
         read_f32(&cursor),
@@ -219,7 +231,7 @@ fn load_shadow(instance_id: u32) -> Shadow {
 }
 
 fn load_path_vertex(vertex_id: u32) -> PathRasterizationVertex {
-    var cursor = instance_cursor(vertex_id * 34u);
+    var cursor = instance_cursor(vertex_id * 38u);
     return PathRasterizationVertex(
         read_vec2_f32(&cursor),
         read_vec2_f32(&cursor),
@@ -235,7 +247,7 @@ fn load_path_sprite(instance_id: u32) -> PathSprite {
 }
 
 fn load_underline(instance_id: u32) -> Underline {
-    var cursor = instance_cursor(instance_id * 20u);
+    var cursor = instance_cursor(instance_id * 24u);
     return Underline(
         read_word(&cursor),
         read_word(&cursor),
@@ -248,7 +260,7 @@ fn load_underline(instance_id: u32) -> Underline {
 }
 
 fn load_mono_sprite(instance_id: u32) -> MonochromeSprite {
-    var cursor = instance_cursor(instance_id * 32u);
+    var cursor = instance_cursor(instance_id * 36u);
     return MonochromeSprite(
         read_word(&cursor),
         read_word(&cursor),
@@ -267,7 +279,7 @@ fn read_clip_plane(cursor: ptr<function, InstanceCursor>) -> ClipPlane {
 
 // Mandara patch 22: the transformation and two cuts follow the corners.
 fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
-    var cursor = instance_cursor(instance_id * 42u);
+    var cursor = instance_cursor(instance_id * 46u);
     return PolychromeSprite(
         read_word(&cursor),
         read_word(&cursor),

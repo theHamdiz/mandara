@@ -206,7 +206,7 @@ fn notched_ring(ink: Color, t: f32, r: f32, notch: Rc<Cell<Option<(Pixels, Pixel
             None => window.paint_quad(ring),
             Some(span) => {
                 for mask in notch_masks(bounds, span, t) {
-                    window.with_content_mask(Some(ContentMask { bounds: mask, corner_radii: Corners::default() }), |window| window.paint_quad(ring.clone()));
+                    window.with_content_mask(Some(ContentMask::rect(mask)), |window| window.paint_quad(ring.clone()));
                 }
             }
         }

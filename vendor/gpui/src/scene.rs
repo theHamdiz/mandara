@@ -1703,7 +1703,7 @@ mod tests {
             order: 0,
             pad: 0,
             bounds,
-            content_mask: ContentMask { bounds, corner_radii: Default::default() },
+            content_mask: ContentMask::rect(bounds),
             from: tile,
             to: tile,
             aux: tile,

@@ -122,10 +122,19 @@ struct Edges {
     left: f32,
 }
 
-// Mandara patch: `gpui::ContentMask`, a clip rect with optional rounded corners.
+// Mandara patch: `gpui::EdgeFade`, a 1D smooth alpha ramp anchored at scroll edges.
+struct EdgeFade {
+    start_pos: f32,
+    start_len: f32,
+    end_pos: f32,
+    end_len: f32,
+}
+
+// Mandara patch: `gpui::ContentMask`, a clip rect with optional rounded corners and edge fades.
 struct ContentMask {
     bounds: Bounds,
     corner_radii: Corners,
+    edge_fade: EdgeFade,
 }
 
 struct Hsla {
@@ -375,21 +384,47 @@ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
     }
 }
 
-// Mandara patch: coverage of a fragment by its content mask's rounded corners: 1
-// inside, 0 outside, antialiased across the arc exactly like quad corners
-// (`saturate(0.5 - distance)`, about one device pixel wide). The rectangular part
-// of the mask is already enforced by `clip_distances`, so rectangular masks (the
-// common case) return 1 without evaluating the SDF.
-fn content_mask_alpha(position: vec2<f32>, mask: ContentMask) -> f32 {
-    let radii = mask.corner_radii;
-    if (radii.top_left == 0.0 && radii.top_right == 0.0 &&
-            radii.bottom_right == 0.0 && radii.bottom_left == 0.0) {
-        return 1.0;
-    }
-    return saturate(0.5 - quad_sdf(position, mask.bounds, radii));
+// Mandara patch: smoothstep ramp in [0, 1] for content-mask edge fades.
+fn smooth_ramp(t: f32) -> f32 {
+    let c = saturate(t);
+    return c * c * (3.0 - 2.0 * c);
 }
 
-// Mandara patch: a content mask packed into two flat varyings, for sprites whose
+// Mandara patch: alpha factor from a content mask's 1D edge fade. Positive
+// lengths fade along Y (top/bottom); negative lengths fade along X (left/right).
+fn edge_fade_alpha(position: vec2<f32>, fade: EdgeFade) -> f32 {
+    if (fade.start_len == 0.0 && fade.end_len == 0.0) {
+        return 1.0;
+    }
+    var alpha = 1.0;
+    let vertical = fade.start_len > 0.0 || fade.end_len > 0.0;
+    let coord = select(position.x, position.y, vertical);
+    let s_len = abs(fade.start_len);
+    let e_len = abs(fade.end_len);
+    if (s_len > 0.0) {
+        alpha *= smooth_ramp((coord - fade.start_pos) / s_len);
+    }
+    if (e_len > 0.0) {
+        alpha *= smooth_ramp((fade.end_pos - coord) / e_len);
+    }
+    return alpha;
+}
+
+// Mandara patch: coverage of a fragment by its content mask's rounded corners and
+// edge fades: 1 inside, 0 outside, antialiased across rounded arcs and smoothly
+// ramped across scrolled edges. The rectangular part of the mask is already
+// enforced by `clip_distances`, so plain rectangular masks return 1 immediately.
+fn content_mask_alpha(position: vec2<f32>, mask: ContentMask) -> f32 {
+    var alpha = edge_fade_alpha(position, mask.edge_fade);
+    let radii = mask.corner_radii;
+    if (radii.top_left != 0.0 || radii.top_right != 0.0 ||
+            radii.bottom_right != 0.0 || radii.bottom_left != 0.0) {
+        alpha *= saturate(0.5 - quad_sdf(position, mask.bounds, radii));
+    }
+    return alpha;
+}
+
+// Mandara patch: a content mask packed into three flat varyings, for sprites whose
 // fragment shader does not otherwise load its instance (glyphs).
 fn pack_content_mask_bounds(mask: ContentMask) -> vec4<f32> {
     return vec4<f32>(mask.bounds.origin, mask.bounds.size);
@@ -400,8 +435,17 @@ fn pack_content_mask_radii(mask: ContentMask) -> vec4<f32> {
     return vec4<f32>(radii.top_left, radii.top_right, radii.bottom_right, radii.bottom_left);
 }
 
-fn unpack_content_mask(bounds: vec4<f32>, radii: vec4<f32>) -> ContentMask {
-    return ContentMask(Bounds(bounds.xy, bounds.zw), Corners(radii.x, radii.y, radii.z, radii.w));
+fn pack_content_mask_fades(mask: ContentMask) -> vec4<f32> {
+    let f = mask.edge_fade;
+    return vec4<f32>(f.start_pos, f.start_len, f.end_pos, f.end_len);
+}
+
+fn unpack_content_mask(bounds: vec4<f32>, radii: vec4<f32>, fades: vec4<f32>) -> ContentMask {
+    return ContentMask(
+        Bounds(bounds.xy, bounds.zw),
+        Corners(radii.x, radii.y, radii.z, radii.w),
+        EdgeFade(fades.x, fades.y, fades.z, fades.w),
+    );
 }
 
 // Abstract away the final color transformation based on the
@@ -1326,9 +1370,10 @@ struct MonoSpriteVarying {
     @location(0) tile_position: vec2<f32>,
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(3) clip_distances: vec4<f32>,
-    // Mandara patch: the rounded content mask.
+    // Mandara patch: the rounded and edge-faded content mask.
     @location(4) @interpolate(flat) mask_bounds: vec4<f32>,
     @location(5) @interpolate(flat) mask_radii: vec4<f32>,
+    @location(6) @interpolate(flat) mask_fades: vec4<f32>,
 }
 
 @vertex
@@ -1344,6 +1389,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask.bounds, sprite.transformation);
     out.mask_bounds = pack_content_mask_bounds(sprite.content_mask);
     out.mask_radii = pack_content_mask_radii(sprite.content_mask);
+    out.mask_fades = pack_content_mask_fades(sprite.content_mask);
     return out;
 }
 
@@ -1357,8 +1403,8 @@ fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    // Mandara patch: rounded content mask.
-    let mask = unpack_content_mask(input.mask_bounds, input.mask_radii);
+    // Mandara patch: rounded and edge-faded content mask.
+    let mask = unpack_content_mask(input.mask_bounds, input.mask_radii, input.mask_fades);
     return blend_color(input.color, alpha_corrected * content_mask_alpha(input.position.xy, mask));
 }
 

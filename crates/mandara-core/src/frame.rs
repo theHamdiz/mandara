@@ -251,7 +251,7 @@ pub fn paint_concave_flare(window: &mut Window, square: Bounds<Pixels>, center: 
     };
     let arc = point(square.origin.x + arc.0, square.origin.y + arc.1);
     let circle = Bounds { origin: point(arc.x - outer, arc.y - outer), size: size(outer * 2.0, outer * 2.0) };
-    let mask = ContentMask { bounds: square, corner_radii: Corners::default() };
+    let mask = ContentMask::rect(square);
     window.with_content_mask(Some(mask), |window| {
         window.paint_quad(outline(circle, color, gpui::BorderStyle::Solid).corner_radii(outer).border_widths(ring));
     });

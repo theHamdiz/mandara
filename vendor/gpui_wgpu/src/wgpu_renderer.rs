@@ -117,6 +117,7 @@ struct SurfaceParams {
     /// Mandara patch: matches WGSL `ContentMask` (surfaces are not drawn on this
     /// renderer, but the uniform's layout follows the shader).
     content_mask_corner_radii: [f32; 4],
+    content_mask_edge_fade: [f32; 4],
 }
 
 #[repr(C)]
@@ -3387,6 +3388,7 @@ mod tests {
                 },
             },
             corner_radii: Corners::all(ScaledPixels(radius)),
+            edge_fade: gpui::EdgeFade::default(),
         }
     }
 
@@ -3443,6 +3445,68 @@ mod tests {
         assert_pixel(&image, 79, 79, RED);
         assert_pixel(&image, 15, 16, BLACK);
         assert_pixel(&image, 80, 79, BLACK);
+        Ok(())
+    }
+
+    /// Mandara patch: edge-fade content masks smoothly fade children's own alpha
+    /// to transparent at scrolled edges (vertical and horizontal, quads and paths)
+    /// with zero darkened band over translucent backgrounds.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn edge_fade_content_masks_fade_smoothly_to_transparent() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let frame = device_size(224, 96);
+        let mut scene = Scene::default();
+
+        // Vertical fade on a red quad: y in [16, 80], top fade 16 px, bottom fade 20 px.
+        let mut quad = solid_quad(0.0, 0.0, 96.0, 96.0, gpui::red());
+        quad.content_mask = rounded_mask(16.0, 16.0, 64.0, 0.0).with_edge_fade(
+            gpui::EdgeFade::vertical(
+                ScaledPixels(16.0),
+                ScaledPixels(16.0),
+                ScaledPixels(80.0),
+                ScaledPixels(20.0),
+            ),
+        );
+        scene.insert_primitive(quad);
+
+        // Horizontal fade on a blue path: x in [112, 176], left fade 16 px, right fade 16 px.
+        let mut path = rect_path(96.0, 0.0, 96.0, 96.0, gpui::blue().into());
+        path.content_mask = rounded_mask(112.0, 16.0, 64.0, 0.0).with_edge_fade(
+            gpui::EdgeFade::horizontal(
+                ScaledPixels(112.0),
+                ScaledPixels(16.0),
+                ScaledPixels(176.0),
+                ScaledPixels(16.0),
+            ),
+        );
+        scene.insert_primitive(path);
+
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, frame)?;
+
+        // Clear middle of the red quad stays full red.
+        assert_pixel(&image, 48, 48, RED);
+        // Outside the clip stays black.
+        assert_pixel(&image, 48, 15, BLACK);
+        assert_pixel(&image, 48, 80, BLACK);
+        // Inside the top fade (y=16..32) and bottom fade (y=60..80), red ramps monotonically.
+        let top_edge = image.get_pixel(48, 16).0[0];
+        let top_mid = image.get_pixel(48, 24).0[0];
+        let bot_mid = image.get_pixel(48, 70).0[0];
+        let bot_edge = image.get_pixel(48, 79).0[0];
+        assert!(top_edge < top_mid && top_mid < 250, "top fade should ramp up: {top_edge} -> {top_mid}");
+        assert!(bot_edge < bot_mid && bot_mid < 250, "bottom fade should ramp down: {bot_mid} -> {bot_edge}");
+        assert!((110..=145).contains(&bot_mid), "bottom midpoint near half alpha, was {bot_mid}");
+
+        // Horizontal fade on the blue path: full in middle, fading on both left and right.
+        assert_pixel(&image, 144, 48, BLUE);
+        let left_edge = image.get_pixel(112, 48).0[2];
+        let left_mid = image.get_pixel(120, 48).0[2];
+        let right_mid = image.get_pixel(168, 48).0[2];
+        let right_edge = image.get_pixel(175, 48).0[2];
+        assert!(left_edge < left_mid && left_mid < 250, "left fade should ramp up: {left_edge} -> {left_mid}");
+        assert!(right_edge < right_mid && right_mid < 250, "right fade should ramp down: {right_mid} -> {right_edge}");
         Ok(())
     }
 
@@ -4083,15 +4147,15 @@ mod tests {
 
     #[test]
     fn webgl_record_sizes_match_shader_word_strides() {
-        // Mandara patch: every content mask gained 4 words of corner radii.
-        assert_eq!(std::mem::size_of::<Quad>(), 44 * 4);
-        assert_eq!(std::mem::size_of::<Shadow>(), 32 * 4);
-        assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 34 * 4);
+        // Mandara patch: every content mask gained 4 words of corner radii and 4 words of edge fade.
+        assert_eq!(std::mem::size_of::<Quad>(), 48 * 4);
+        assert_eq!(std::mem::size_of::<Shadow>(), 36 * 4);
+        assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 38 * 4);
         assert_eq!(std::mem::size_of::<PathSprite>(), 4 * 4);
-        assert_eq!(std::mem::size_of::<Underline>(), 20 * 4);
-        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 32 * 4);
-        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 32 * 4);
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 42 * 4);
+        assert_eq!(std::mem::size_of::<Underline>(), 24 * 4);
+        assert_eq!(std::mem::size_of::<MonochromeSprite>(), 36 * 4);
+        assert_eq!(std::mem::size_of::<SubpixelSprite>(), 36 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 46 * 4);
     }
 
     #[test]
@@ -4125,6 +4189,12 @@ mod tests {
                     top_right: 10.0.into(),
                     bottom_right: 9.5.into(),
                     bottom_left: 10.5.into(),
+                },
+                edge_fade: gpui::EdgeFade {
+                    start_pos: 34.0.into(),
+                    start_len: 35.0.into(),
+                    end_pos: 36.0.into(),
+                    end_len: 37.0.into(),
                 },
             },
             background: linear_gradient(
@@ -4188,6 +4258,10 @@ mod tests {
                 10.0_f32.to_bits(),
                 9.5_f32.to_bits(),
                 10.5_f32.to_bits(),
+                34.0_f32.to_bits(),
+                35.0_f32.to_bits(),
+                36.0_f32.to_bits(),
+                37.0_f32.to_bits(),
                 1,
                 1,
                 0,

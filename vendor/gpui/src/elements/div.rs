@@ -17,7 +17,8 @@
 
 use crate::{
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
-    DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
+    ContentMask, DispatchPhase, Display, EdgeFade, Element, ElementId, Entity, EntityId,
+    ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
     HitboxBehavior, HitboxId, InspectorElementId, IntoElement, IsZero, KeyContext, KeyDownEvent,
     KeyUpEvent, KeyboardButton, KeyboardClickEvent, LayoutId, LongPressEvent,
@@ -1607,6 +1608,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Mandara patch: smoothly fade scrolled children to transparent over `fade`
+    /// logical pixels along whichever edges hide more content.
+    fn scroll_fade(mut self, fade: Pixels) -> Self {
+        self.interactivity().scroll_fade = fade.max(Pixels::ZERO);
+        self
+    }
+
     /// Track the scroll state of this element with the given handle.
     fn anchor_scroll(mut self, scroll_anchor: Option<ScrollAnchor>) -> Self {
         self.interactivity().scroll_anchor = scroll_anchor;
@@ -2254,6 +2262,8 @@ pub struct Interactivity {
     /// Mandara patch: how far this container can scroll, from the last
     /// layout.
     pub(crate) scroll_max: Cell<Point<Pixels>>,
+    /// Mandara patch: fade width for scrolled edges (zero disables).
+    pub(crate) scroll_fade: Pixels,
     /// Mandara patch: see [`InteractiveElement::scrolls_by_touch`].
     pub(crate) scrolls_by_touch: bool,
     pub(crate) key_context: Option<KeyContext>,
@@ -2505,8 +2515,9 @@ impl Interactivity {
                 }
 
                 window.with_text_style(style.text_style().cloned(), |window| {
+                    let scroll_offset = self.clamp_scroll_position(bounds, &style, window, cx);
                     window.with_content_mask(
-                        style.content_mask(bounds, window),
+                        self.content_mask(&style, bounds, window),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(&style, window, cx) {
                                 Some(window.insert_hitbox(bounds, self.hitbox_behavior))
@@ -2527,8 +2538,6 @@ impl Interactivity {
                                     .set(hitbox.bounds.intersect(&hitbox.content_mask.bounds));
                             }
 
-                            let scroll_offset =
-                                self.clamp_scroll_position(bounds, &style, window, cx);
                             let result = window.with_element_opacity(style.opacity, |window| {
                                 f(&style, scroll_offset, hitbox, window, cx)
                             });
@@ -2538,6 +2547,54 @@ impl Interactivity {
                 })
             },
         )
+    }
+
+    /// Mandara patch: `style.content_mask` with scroll edge fades applied along
+    /// whichever scrolled edges currently hide more content.
+    fn content_mask(
+        &self,
+        style: &Style,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+    ) -> Option<ContentMask<Pixels>> {
+        const SCROLL_FADE_EPSILON_PX: f32 = 0.5;
+        const SCROLL_FADE_MAX_SHARE: f32 = 0.25;
+
+        let mut mask = style.content_mask(bounds, window)?;
+        if self.scroll_fade <= Pixels::ZERO {
+            return Some(mask);
+        }
+        let scroll_max = self.scroll_max.get();
+        let offset = self
+            .scroll_offset
+            .as_ref()
+            .map(|o| *o.borrow())
+            .unwrap_or_default();
+        let eps = px(SCROLL_FADE_EPSILON_PX);
+        let ramp = |hidden: Pixels, cap: Pixels| {
+            if hidden <= eps {
+                Pixels::ZERO
+            } else {
+                hidden.min(cap)
+            }
+        };
+        if style.overflow.y == Overflow::Scroll && scroll_max.y > eps {
+            let cap = self
+                .scroll_fade
+                .min(mask.bounds.size.height * SCROLL_FADE_MAX_SHARE);
+            let top = ramp((-offset.y).max(Pixels::ZERO), cap);
+            let bottom = ramp((scroll_max.y + offset.y).max(Pixels::ZERO), cap);
+            mask.edge_fade = EdgeFade::vertical(mask.bounds.top(), top, mask.bounds.bottom(), bottom);
+        } else if style.overflow.x == Overflow::Scroll && scroll_max.x > eps {
+            let cap = self
+                .scroll_fade
+                .min(mask.bounds.size.width * SCROLL_FADE_MAX_SHARE);
+            let left = ramp((-offset.x).max(Pixels::ZERO), cap);
+            let right = ramp((scroll_max.x + offset.x).max(Pixels::ZERO), cap);
+            mask.edge_fade =
+                EdgeFade::horizontal(mask.bounds.left(), left, mask.bounds.right(), right);
+        }
+        Some(mask)
     }
 
     fn should_insert_hitbox(&self, style: &Style, window: &Window, cx: &App) -> bool {
@@ -2683,7 +2740,7 @@ impl Interactivity {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         window.with_text_style(style.text_style().cloned(), |window| {
                             window.with_content_mask(
-                                style.content_mask(bounds, window),
+                                self.content_mask(&style, bounds, window),
                                 |window| {
                                     window.with_tab_group(tab_group, |window| {
                                         // Register the container's own focus handle *inside* its

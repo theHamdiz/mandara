@@ -833,6 +833,34 @@ pictures (the weather's sky) can fade each.
 the keyboard for a panel opened by a shortcut. The platform hook defaults to
 a no-op. See patch 13 in `gpui_linux` for the Wayland implementation.
 
+## 37. Edge-fade content masks (`window.rs`, `style.rs`, `elements/div.rs`, `elements/list.rs`)
+
+Painting a scrollable list's fade-out cue as a gradient quad in the panel's
+background colour breaks on translucent glass surfaces: the opaque fill draws
+a solid strip over the blurred backdrop. Instead, the renderer attenuates each
+clipped primitive's own alpha along scrolled viewport edges (`gpui_wgpu`
+patch 31 is the GPU half).
+
+* `ContentMask<P>` gains `edge_fade: EdgeFade<P>` (`#[repr(C)]`, 16 bytes,
+  four scalars: `start_pos`, `start_len`, `end_pos`, `end_len`; all zero by
+  default). Positive lengths encode a vertical fade (`y` axis), negative
+  lengths encode a horizontal fade (`x` axis). Storing absolute edge
+  coordinates keeps the fade anchored to the scroll container even when a
+  child (such as truncated text) intersects the mask with tighter bounds.
+* `ContentMask::intersect` preserves the outer fade for children that overlap
+  its fade band and prunes it back to empty for children in the clear middle,
+  so unaffected primitives stay on the renderer's fast path.
+* `StatefulInteractiveElement::scroll_fade(fade)` and `List::scroll_fade(fade)`
+  set the fade width on scrollable divs (vertical or horizontal) and virtualized
+  lists, ramping each edge's width smoothly from `0` to `min(fade, viewport / 4)`
+  according to how much content is scrolled off that edge. Both `prepaint` and
+  `paint` push the identical mask so cached views invalidate when scroll state
+  changes.
+* Because `ContentMask<ScaledPixels>` grows by 16 bytes, every scene primitive
+  embedding it grows by 16 bytes (`Quad` 176 → 192, `Shadow` / `MonochromeSprite`
+  / `SubpixelSprite` 128 → 144, `Underline` 80 → 96, `PolychromeSprite`
+  112 → 128). Tests: `edge_fade_survives_nested_clips_and_prunes_outside_fade_band`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

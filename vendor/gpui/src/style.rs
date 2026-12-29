@@ -698,6 +698,7 @@ impl Style {
                                 bottom_right: inner(outer.bottom_right, inset.bottom, inset.right),
                                 bottom_left: inner(outer.bottom_left, inset.bottom, inset.left),
                             },
+                            edge_fade: crate::EdgeFade::default(),
                         });
                     }
                 };
@@ -1375,7 +1376,10 @@ const LETTER_ROOM_EM: f32 = 0.35;
 fn with_letter_room(mask: ContentMask<Pixels>, bounds: Bounds<Pixels>, font_size: Pixels) -> ContentMask<Pixels> {
     // The mask's size went through its corners and is a hair off the
     // element's; its origin moves only with a border.
-    if mask.bounds.origin != bounds.origin || mask.corner_radii != Corners::default() {
+    if mask.bounds.origin != bounds.origin
+        || mask.corner_radii != Corners::default()
+        || mask.has_edge_fade()
+    {
         return mask;
     }
     let room = point(Pixels::ZERO, font_size * LETTER_ROOM_EM);

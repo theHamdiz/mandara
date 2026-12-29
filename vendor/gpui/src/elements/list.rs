@@ -8,7 +8,8 @@
 //! If all of your elements are the same height, see [`crate::UniformList`] for a simpler API
 
 use crate::{
-    Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, Edges,
+    Along as _, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, DispatchPhase, EdgeFade,
+    Edges,
     Element, EntityId, FocusHandle, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId,
     IntoElement, Overflow, Pixels, Point, ScrollDelta, ScrollEvent, Size, Style, StyleRefinement,
     Styled, Window, point, px, size,
@@ -30,6 +31,7 @@ pub fn list(
         render_item: Box::new(render_item),
         style: StyleRefinement::default(),
         sizing_behavior: ListSizingBehavior::default(),
+        scroll_fade: Pixels::ZERO,
     }
 }
 
@@ -39,12 +41,21 @@ pub struct List {
     render_item: Box<RenderItemFn>,
     style: StyleRefinement,
     sizing_behavior: ListSizingBehavior,
+    /// Mandara patch: fade width for scrolled top/bottom edges (zero disables).
+    scroll_fade: Pixels,
 }
 
 impl List {
     /// Set the sizing behavior for the list.
     pub fn with_sizing_behavior(mut self, behavior: ListSizingBehavior) -> Self {
         self.sizing_behavior = behavior;
+        self
+    }
+
+    /// Mandara patch: smoothly fade scrolled items to transparent over `fade`
+    /// logical pixels along whichever edges hide more items.
+    pub fn scroll_fade(mut self, fade: Pixels) -> Self {
+        self.scroll_fade = fade.max(Pixels::ZERO);
         self
     }
 }
@@ -225,6 +236,8 @@ struct ItemLayout {
 pub struct ListPrepaintState {
     hitbox: Hitbox,
     layout: LayoutItemsResponse,
+    /// Mandara patch: content mask (including any scroll edge fade) shared between prepaint and paint.
+    content_mask: ContentMask<Pixels>,
 }
 
 #[derive(Clone)]
@@ -1276,15 +1289,68 @@ impl StateInner {
         }
     }
 
+    /// Mandara patch: compute the list's content mask (including vertical edge
+    /// fades when `scroll_fade > 0`) from the just-laid-out visible items.
+    fn scroll_fade_mask(
+        &self,
+        bounds: Bounds<Pixels>,
+        padding: Edges<Pixels>,
+        layout: &LayoutItemsResponse,
+        scroll_fade: Pixels,
+    ) -> ContentMask<Pixels> {
+        const SCROLL_FADE_EPSILON_PX: f32 = 0.5;
+        const SCROLL_FADE_MAX_SHARE: f32 = 0.25;
+
+        let mut mask = ContentMask::rect(bounds);
+        if scroll_fade <= Pixels::ZERO {
+            return mask;
+        }
+        let eps = px(SCROLL_FADE_EPSILON_PX);
+        let cap = scroll_fade.min(bounds.size.height * SCROLL_FADE_MAX_SHARE);
+        let hidden_top = if layout.scroll_top.offset_in_item <= eps {
+            Pixels::ZERO
+        } else {
+            self.scroll_top(&layout.scroll_top).max(Pixels::ZERO)
+        };
+        let total_items = self.items.summary().count;
+        let mut expected_ix = layout.scroll_top.item_ix;
+        let mut content_bottom = padding.top - layout.scroll_top.offset_in_item;
+        for item in &layout.item_layouts {
+            if item.index != expected_ix {
+                break;
+            }
+            content_bottom += item.size.height;
+            expected_ix += 1;
+        }
+        let hidden_bottom = if expected_ix < total_items {
+            cap
+        } else {
+            (content_bottom + padding.bottom - bounds.size.height).max(Pixels::ZERO)
+        };
+        let top = if hidden_top <= eps {
+            Pixels::ZERO
+        } else {
+            hidden_top.min(cap)
+        };
+        let bottom = if hidden_bottom <= eps {
+            Pixels::ZERO
+        } else {
+            hidden_bottom.min(cap)
+        };
+        mask.edge_fade = EdgeFade::vertical(bounds.top(), top, bounds.bottom(), bottom);
+        mask
+    }
+
     fn prepaint_items(
         &mut self,
         bounds: Bounds<Pixels>,
         padding: Edges<Pixels>,
         autoscroll: bool,
+        scroll_fade: Pixels,
         render_item: &mut RenderItemFn,
         window: &mut Window,
         cx: &mut App,
-    ) -> Result<LayoutItemsResponse, ListOffset> {
+    ) -> Result<(LayoutItemsResponse, ContentMask<Pixels>), ListOffset> {
         let item_width = bounds.size.width - padding.along(Axis::Horizontal);
         window.transact(|window| {
             match self.measuring_behavior {
@@ -1306,12 +1372,14 @@ impl StateInner {
             // Avoid honoring autoscroll requests from elements other than our children.
             window.take_autoscroll();
 
+            let mask = self.scroll_fade_mask(bounds, padding, &layout_response, scroll_fade);
+
             // Only paint the visible items, if there is actually any space for them (taking padding into account)
             if bounds.size.height > padding.top + padding.bottom {
                 let mut item_origin = bounds.origin + Point::new(padding.left, padding.top);
                 item_origin.y -= layout_response.scroll_top.offset_in_item;
                 for item in &mut layout_response.item_layouts {
-                    window.with_content_mask(Some(ContentMask::rect(bounds)), |window| {
+                    window.with_content_mask(Some(mask), |window| {
                         item.element.prepaint_at(item_origin, window, cx);
                     });
 
@@ -1389,7 +1457,7 @@ impl StateInner {
                 layout_response.item_layouts.clear();
             }
 
-            Ok(layout_response)
+            Ok((layout_response, mask))
         })
     }
 
@@ -1593,16 +1661,17 @@ impl Element for List {
         }
 
         let mut autoscroll = true;
-        let layout = loop {
+        let (layout, content_mask) = loop {
             match state.prepaint_items(
                 bounds,
                 padding,
                 autoscroll,
+                self.scroll_fade,
                 &mut self.render_item,
                 window,
                 cx,
             ) {
-                Ok(layout) => break layout,
+                Ok(result) => break result,
                 Err(autoscroll_request) => {
                     state.set_scroll_anchor(Some(autoscroll_request));
                     autoscroll = false;
@@ -1612,7 +1681,11 @@ impl Element for List {
 
         state.last_layout_bounds = Some(bounds);
         state.last_padding = Some(padding);
-        ListPrepaintState { hitbox, layout }
+        ListPrepaintState {
+            hitbox,
+            layout,
+            content_mask,
+        }
     }
 
     fn paint(
@@ -1658,7 +1731,7 @@ impl Element for List {
             }
         });
 
-        window.with_content_mask(Some(ContentMask::rect(bounds)), |window| {
+        window.with_content_mask(Some(prepaint.content_mask), |window| {
             for item in &mut prepaint.layout.item_layouts {
                 item.element.paint(window, cx);
             }

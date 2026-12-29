@@ -673,6 +673,27 @@ From GPUI 0.3.0 (patch 32 of `vendor/gpui`):
 * **#67655**: running out of GPU memory while a surface is set up is an error,
   not a panic.
 
+## 31. Edge-fade content masks (`shaders.wgsl`, `shaders_subpixel.wgsl`, `shaders_webgl.wgsl`, `wgpu_renderer.rs`)
+
+The renderer half of `vendor/gpui` patch 37:
+
+* `ContentMask` in `shaders.wgsl` gains `edge_fade: EdgeFade` (`vec4`-sized,
+  16 bytes), matching the Rust `#[repr(C)]` layout. `SurfaceParams` gains
+  `content_mask_edge_fade: [f32; 4]`.
+* `edge_fade_alpha(position, edge_fade)` evaluates a smoothstep ramp
+  (`t * t * (3 - 2 * t)`) over the leading and trailing fade bands and returns
+  `1.0` immediately when both lengths are zero. `content_mask_alpha` multiplies
+  the rounded-corner alpha by `edge_fade_alpha`, so quads, shadows, paths,
+  underlines, monochrome/subpixel/polychrome sprites and surfaces all fade to
+  transparent uniformly.
+* `MonoSpriteVarying` and `SubpixelSpriteOutput` carry the packed
+  `mask_fades: vec4<f32>` in `@location(6) @interpolate(flat)`.
+* `shaders_webgl.wgsl` decodes `edge_fade` in `read_content_mask`, updates the
+  fixed quad loader (11 → 12 texels), and bumps every primitive record stride
+  by 4 words.
+* Tests: `edge_fade_content_masks_fade_smoothly_to_transparent` (headless GPU
+  pixel test) plus the updated WebGL stride and fixed-decoder checks.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
