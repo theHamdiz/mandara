@@ -717,25 +717,25 @@ pub fn set_autostart_enabled_in(user: &Path, system: &[PathBuf], id: &str, enabl
     check_autostart_id(id)?;
     let target = user.join(id);
     let read = |path: &Path| std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()));
-    let provided = system.iter().map(|d| d.join(id)).find(|p| p.is_file());
-    let text = match (target.is_file(), provided) {
-        (true, provided) => {
-            let mut own = read(&target)?;
-            // One without a command gets the system's, and what else an
-            // entry needs for the other programs that start these.
-            if let Some(provided) = provided.filter(|_| enabled && main_key(&own, "Exec").is_none()) {
-                let provided = read(&provided)?;
-                for key in ["Type", "Name", "Exec", "TryExec"] {
-                    if let (None, Some(value)) = (main_key(&own, key), main_key(&provided, key)) {
-                        own = set_key(&own, key, value);
-                    }
+    let mut provided = system.iter().map(|d| d.join(id)).filter(|p| p.is_file());
+    let mut text = match target.is_file() {
+        true => read(&target)?,
+        false => read(&provided.next().with_context(|| format!("no autostart entry {id}"))?)?,
+    };
+    // One without a command gets the one the list shows (see
+    // `autostart_entries_in`), and what else an entry needs for the other
+    // programs that start these.
+    if enabled && main_key(&text, "Exec").is_none() {
+        for file in provided {
+            let lower = read(&file)?;
+            let command: &[&str] = if main_key(&text, "Exec").is_none() { &["TryExec", "Exec"] } else { &[] };
+            for key in ["Type", "Name"].iter().chain(command) {
+                if let (None, Some(value)) = (main_key(&text, key), main_key(&lower, key)) {
+                    text = set_key(&text, key, value);
                 }
             }
-            own
         }
-        (false, Some(provided)) => read(&provided)?,
-        (false, None) => bail!("no autostart entry {id}"),
-    };
+    }
     let mut updated = set_key(&text, "Hidden", if enabled { "false" } else { "true" });
     if text.lines().any(|l| l.trim().starts_with("X-GNOME-Autostart-enabled=")) {
         updated = set_key(&updated, "X-GNOME-Autostart-enabled", if enabled { "true" } else { "false" });
@@ -1043,6 +1043,20 @@ mod tests {
         set_autostart_enabled_in(&user, &systems, "agent.desktop", true).unwrap();
         let text = std::fs::read_to_string(user.join("agent.desktop")).unwrap();
         assert_eq!(["Type", "Name", "Exec", "Hidden"].map(|k| main_key(&text, k)), [Some("Application"), Some("Agent"), Some("agent --new"), Some("false")]);
+        // The first folder's leaves out the command as well: the next one's
+        // it is, as listed, whether you have a file of your own or not.
+        write(&first, "sync.desktop", "Name=Sync\nTryExec=/first/sync\n");
+        write(&second, "sync.desktop", "Name=Old sync\nExec=sync --run\nTryExec=/second/sync\n");
+        for own in [Some("[Desktop Entry]\nHidden=true\n"), None] {
+            let file = user.join("sync.desktop");
+            own.map_or_else(|| std::fs::remove_file(&file), |own| std::fs::write(&file, own)).unwrap();
+            let listed = entry("sync.desktop");
+            set_autostart_enabled_in(&user, &systems, "sync.desktop", true).unwrap();
+            let text = std::fs::read_to_string(&file).unwrap();
+            let written = ["Type", "Name", "Exec", "TryExec"].map(|k| main_key(&text, k).unwrap_or_default());
+            assert_eq!(written, ["Application", "Sync", "sync --run", "/first/sync"]);
+            assert_eq!(written[1..], [listed.name.as_str(), &listed.exec, &listed.try_exec]);
+        }
         // Yours keeps its command through the switch.
         set_autostart_enabled_in(&user, &systems, "ime.desktop", false).unwrap();
         set_autostart_enabled_in(&user, &systems, "ime.desktop", true).unwrap();

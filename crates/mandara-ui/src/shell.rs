@@ -5164,7 +5164,7 @@ impl Render for ShellView {
             }
         }
         for (i, menu) in cfg.edges.menus.iter().enumerate() {
-            if !menu.enabled {
+            if !cfg.edge_menu_on(menu, &self.monitor) {
                 continue;
             }
             let (left, top, w, h) = match menu.edge {
