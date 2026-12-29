@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Switch app templates on without waiting for all the others.
+Switch app templates on without waiting for all the others, and on NixOS,
+download released versions of Mandara instead of compiling them.
 
 ### Improved
 
@@ -20,8 +21,10 @@ Switch app templates on without waiting for all the others.
 
 ### Fixed
 
-- On phones, the website’s release badge keeps its dot round and uses a
-  shorter description to fit on one line on narrow screens.
+- **NixOS downloads Mandara again.** Every released version is now prebuilt in the binary cache, and changes to the website or the guides no longer make your system compile it from source. For small laptops there's a new `nix-cached` branch that only ever offers a version that's ready to download; the install guide has the few lines to copy.
+- **A tidy website on phones.** The release badge keeps its dot round and uses
+  a shorter description to fit on one line on narrow screens. Thanks to
+  @wey-gu.
 
 ## 0.72.1 — 2026-12-29
 
