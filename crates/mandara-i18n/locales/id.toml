@@ -12566,3 +12566,8 @@
 "Needs a Floating pills bar on the bottom edge" = "Memerlukan bilah pil mengambang di tepi bawah"
 "Turn off auto-hide on the bottom bar first" = "Matikan sembunyi otomatis pada bilah bawah terlebih dahulu"
 "Clear the bottom bar's center zone first" = "Kosongkan bagian tengah bilah bawah terlebih dahulu"
+"Pill rows" = "Baris pil"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "Biarkan pil mengambang dalam satu baris, bagi menjadi dua baris seimbang, atau bagi otomatis saat ruang sempit"
+"One row" = "Satu baris"
+"Two rows" = "Dua baris"
+"For a horizontal Floating pills bar" = "Untuk bilah pil mengambang horizontal"

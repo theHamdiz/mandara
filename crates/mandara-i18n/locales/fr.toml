@@ -12806,3 +12806,8 @@
 "Needs a Floating pills bar on the bottom edge" = "Nécessite une barre à pilules flottantes sur le bord inférieur"
 "Turn off auto-hide on the bottom bar first" = "Désactivez d'abord le masquage automatique de la barre inférieure"
 "Clear the bottom bar's center zone first" = "Videz d'abord la zone centrale de la barre inférieure"
+"Pill rows" = "Lignes de pilules"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "Garder les pilules flottantes sur une ligne, les répartir sur deux lignes équilibrées ou automatiquement si la place manque"
+"One row" = "Une ligne"
+"Two rows" = "Deux lignes"
+"For a horizontal Floating pills bar" = "Pour une barre horizontale à pilules flottantes"

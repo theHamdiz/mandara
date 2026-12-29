@@ -3213,6 +3213,7 @@ Fonts in use
 Fonts left to do: {count}
 Food
 For Liquid glass
+For a horizontal Floating pills bar
 For developers
 For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
@@ -4261,6 +4262,7 @@ KeePassXC hasn't opened a database yet. Open one in KeePassXC once; after that M
 KeePassXC isn't running. Start it, then unlock your database here.
 KeePassXC unlock dialog
 Keep
+Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight
 Keep a history
 Keep a message under 8 KiB
 Keep a translation under 5,000 characters
@@ -6060,6 +6062,7 @@ One of your settings as JSON: the user's value, or the declared default.
 One outlined group with fine dividers; the chosen option is tinted
 One path with its evidence
 One reminder each morning
+One row
 One switch for talks and screen sharing: quiet, awake and tidy
 One tiny pill at the top
 One-bit dither
@@ -6486,6 +6489,7 @@ Pictures, text and data kept by closed shelves are removed oldest first beyond t
 Pieces
 Pill
 Pill labels
+Pill rows
 Pills
 Pin a plugin's panel open in the bar: outside clicks, focus changes and the launcher leave it open (its chip, Esc or panel close still close it). A floating panel docks back pinned
 Pin a side bar (it stays and windows tile beside it) or let it slide away until the pointer touches its edge
@@ -9855,6 +9859,7 @@ Two
 Two fingers
 Two graphics cards have a monitor named {name}; set each one in Studio → Displays
 Two round corners and two small ones, rounding out as you press
+Two rows
 Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.

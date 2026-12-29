@@ -12808,3 +12808,8 @@
 "Needs a Floating pills bar on the bottom edge" = "निचले किनारे पर फ़्लोटिंग पिल्स बार आवश्यक है"
 "Turn off auto-hide on the bottom bar first" = "पहले निचले बार का ऑटो-हाइड बंद करें"
 "Clear the bottom bar's center zone first" = "पहले निचले बार का मध्य क्षेत्र खाली करें"
+"Pill rows" = "पिल की पंक्तियाँ"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "फ़्लोटिंग पिल्स को एक पंक्ति में रखें, दो संतुलित पंक्तियों में बाँटें, या जगह कम होने पर अपने-आप बाँटें"
+"One row" = "एक पंक्ति"
+"Two rows" = "दो पंक्तियाँ"
+"For a horizontal Floating pills bar" = "क्षैतिज फ़्लोटिंग पिल्स बार के लिए"

@@ -12465,3 +12465,8 @@
 "Needs a Floating pills bar on the bottom edge" = "तळाच्या कडेवर फ्लोटिंग पिल्स बार आवश्यक आहे"
 "Turn off auto-hide on the bottom bar first" = "आधी तळाच्या बारचे ऑटो-हाइड बंद करा"
 "Clear the bottom bar's center zone first" = "आधी तळाच्या बारचा मध्यभाग रिकामा करा"
+"Pill rows" = "पिल्सच्या ओळी"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "फ्लोटिंग पिल्स एका ओळीत ठेवा, दोन संतुलित ओळींमध्ये विभागा, किंवा जागा कमी पडल्यास आपोआप विभागा"
+"One row" = "एक ओळ"
+"Two rows" = "दोन ओळी"
+"For a horizontal Floating pills bar" = "आडव्या फ्लोटिंग पिल्स बारसाठी"

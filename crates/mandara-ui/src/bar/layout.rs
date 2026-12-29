@@ -115,6 +115,10 @@ pub struct Metrics {
     /// That first item's length along the bar ([`Self::corner_length`]; 0
     /// until it is measured).
     pub corner_item: f32,
+    /// Row mode for horizontal `FloatingPills` pills (`bar.pill_rows`).
+    pub pill_rows: mandara_config::BarPillRows,
+    /// Resolved row count (1 or 2) for each main bar zone (start, center, end).
+    pub zone_rows: [u8; 3],
 }
 
 impl Metrics {
@@ -243,6 +247,8 @@ impl Metrics {
                 0.0
             },
             corner_item: 0.0,
+            pill_rows: bar.pill_rows,
+            zone_rows: [1, 1, 1],
         }
     }
 
@@ -407,8 +413,125 @@ impl Metrics {
         if self.attached() && !self.floating_frame {
             self.height
         } else {
-            self.edge_gap + self.height
+            self.edge_gap + self.pill_height(self.max_zone_rows())
         }
+    }
+
+    /// Whether this bar supports two-row pills (horizontal `FloatingPills`).
+    pub fn supports_two_row_pills(&self) -> bool {
+        !self.vertical && self.layout == BarLayout::FloatingPills
+    }
+
+    /// Tallest row count across the three zones of this bar (1 or 2).
+    pub fn max_zone_rows(&self) -> u8 {
+        if self.supports_two_row_pills() {
+            self.zone_rows.iter().copied().max().unwrap_or(1).max(1)
+        } else {
+            1
+        }
+    }
+
+    /// Height of one row of items inside a pill (shared with a single-row bar).
+    pub fn row_height(&self) -> f32 {
+        (self.height - self.pill_inset() * 2.0).max(0.0)
+    }
+
+    /// Total pill height for `rows` stacked rows inside a `FloatingPills` pill.
+    pub fn pill_height(&self, rows: u8) -> f32 {
+        if rows >= 2 && self.supports_two_row_pills() {
+            self.row_height() * 2.0 + ROW_GAP_PX + self.pill_inset() * 2.0
+        } else {
+            self.height
+        }
+    }
+}
+
+/// Vertical gap between the two rows of a double-row pill, logical px.
+pub const ROW_GAP_PX: f32 = 4.0;
+
+/// Balanced two-row partition of a pill's items preserving reading order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowPlan {
+    /// Row index (`0` or `1`) for each slot in the zone (`None` if hidden).
+    pub row_of: Vec<Option<u8>>,
+    /// Content width of each row.
+    pub widths: [f32; 2],
+    /// Width needed by the wider row (the pill's content width).
+    pub max_width: f32,
+    /// Actual row count used (`1` when fewer than two items are visible).
+    pub row_count: u8,
+}
+
+/// Splits a zone's visible items into two balanced prefix rows (`0..k`, `k..n`)
+/// minimizing the width of the wider row.
+pub fn split_two_rows(slot_widths: &[f32], capsules: &[bool], m: &Metrics) -> RowPlan {
+    let mut visible: Vec<(usize, f32)> = Vec::with_capacity(slot_widths.len());
+    let mut row_of = vec![None; slot_widths.len()];
+    for (i, w) in slot_widths.iter().copied().enumerate() {
+        if w < 1.0 {
+            continue;
+        }
+        visible.push((
+            i,
+            m.chip_length_for(w, capsules.get(i).copied().unwrap_or(false)),
+        ));
+    }
+    if visible.is_empty() {
+        return RowPlan {
+            row_of,
+            widths: [0.0, 0.0],
+            max_width: 0.0,
+            row_count: 1,
+        };
+    }
+    if visible.len() == 1 {
+        row_of[visible[0].0] = Some(0);
+        return RowPlan {
+            row_of,
+            widths: [visible[0].1, 0.0],
+            max_width: visible[0].1,
+            row_count: 1,
+        };
+    }
+    let row_len = |slice: &[(usize, f32)]| -> f32 {
+        if slice.is_empty() {
+            0.0
+        } else {
+            slice.iter().map(|(_, w)| *w).sum::<f32>() + m.chip_gap * (slice.len() - 1) as f32
+        }
+    };
+    let mut best_k = 1usize;
+    let mut best_pair = (row_len(&visible[..1]), row_len(&visible[1..]));
+    let mut best_max = best_pair.0.max(best_pair.1);
+    for k in 2..visible.len() {
+        let pair = (row_len(&visible[..k]), row_len(&visible[k..]));
+        let max_w = pair.0.max(pair.1);
+        if max_w < best_max {
+            best_max = max_w;
+            best_pair = pair;
+            best_k = k;
+        }
+    }
+    for (i, _) in &visible[..best_k] {
+        row_of[*i] = Some(0);
+    }
+    for (i, _) in &visible[best_k..] {
+        row_of[*i] = Some(1);
+    }
+    RowPlan {
+        row_of,
+        widths: [best_pair.0, best_pair.1],
+        max_width: best_max,
+        row_count: 2,
+    }
+}
+
+/// Content width of a zone when laid out on `rows` rows (1 or 2).
+pub fn zone_width_for_rows(slot_widths: &[f32], capsules: &[bool], m: &Metrics, rows: u8) -> f32 {
+    if rows >= 2 && m.supports_two_row_pills() {
+        split_two_rows(slot_widths, capsules, m).max_width
+    } else {
+        zone_width_for(slot_widths, capsules, m)
     }
 }
 
@@ -793,9 +916,10 @@ fn solve(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
                     0.0
                 }
             };
+            let pill_h = |i: usize| m.pill_height(m.zone_rows[i]);
             let y = m.edge_gap;
-            let left = rect(m.side_gap, y, pill_w(0), h);
-            let right = rect(surface_width - m.side_gap - pill_w(2), y, pill_w(2), h);
+            let left = rect(m.side_gap, y, pill_w(0), pill_h(0));
+            let right = rect(surface_width - m.side_gap - pill_w(2), y, pill_w(2), pill_h(2));
             let cx = center_x(
                 m.center,
                 surface_width,
@@ -804,7 +928,7 @@ fn solve(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
                 pill_w(1),
                 false,
             );
-            let center = rect(cx, y, pill_w(1), h);
+            let center = rect(cx, y, pill_w(1), pill_h(1));
             BarGeometry {
                 pills: [left, center, right],
                 backdrop: union(&[left, center, right]),
@@ -2880,5 +3004,27 @@ mod tests {
             framed.frame_strips > 0.0 && !framed.floating_frame,
             "the frame wins over floating, as beside a side bar"
         );
+    }
+
+    #[test]
+    fn two_row_pills_split_in_order_and_grow_pill_height() {
+        let mut pill_m = m(BarLayout::FloatingPills);
+        pill_m.pill_rows = mandara_config::BarPillRows::Double;
+        // 0 or 1 item stays single row.
+        assert_eq!(split_two_rows(&[], &[], &pill_m).row_count, 1);
+        assert_eq!(split_two_rows(&[40.0], &[], &pill_m).row_count, 1);
+        // 4 items split into two balanced prefix rows preserving order.
+        let plan = split_two_rows(&[60.0, 40.0, 50.0, 50.0], &[], &pill_m);
+        assert_eq!(plan.row_count, 2);
+        assert_eq!(plan.row_of, vec![Some(0), Some(0), Some(1), Some(1)]);
+        assert!(plan.max_width < zone_width(&[60.0, 40.0, 50.0, 50.0], &pill_m));
+
+        // Height and exclusive_zone grow for two-row pills and keep top-aligned bounds.
+        pill_m.zone_rows = [1, 1, 2];
+        let g = compute(&pill_m, 1920.0, [100.0, 0.0, plan.max_width]);
+        assert_eq!(f32::from(g.pills[0].size.height), pill_m.height);
+        let expected_h = pill_m.row_height() * 2.0 + ROW_GAP_PX + pill_m.pill_inset() * 2.0;
+        assert!((f32::from(g.pills[2].size.height) - expected_h).abs() < 0.01);
+        assert!((exclusive_zone(&pill_m) - (pill_m.edge_gap + expected_h)).abs() < 0.01);
     }
 }

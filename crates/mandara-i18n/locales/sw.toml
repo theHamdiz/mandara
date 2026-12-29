@@ -12464,3 +12464,8 @@
 "Needs a Floating pills bar on the bottom edge" = "Inahitaji upau wa vidonge vinavyoelea kwenye ukingo wa chini"
 "Turn off auto-hide on the bottom bar first" = "Zima uficho wa kiotomatiki kwenye upau wa chini kwanza"
 "Clear the bottom bar's center zone first" = "Safisha sehemu ya kati ya upau wa chini kwanza"
+"Pill rows" = "Safu za vidonge"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "Weka vidonge vinavyoelea katika safu moja, gawanya katika safu mbili zilizosawazishwa, au gawanya kiotomatiki nafasi ikibana"
+"One row" = "Safu moja"
+"Two rows" = "Safu mbili"
+"For a horizontal Floating pills bar" = "Kwa upau mlalo wa vidonge vinavyoelea"

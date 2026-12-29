@@ -73,6 +73,8 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         // The corner belongs to the main bar.
         corner: 0.0,
         corner_item: 0.0,
+        pill_rows: mandara_config::BarPillRows::Single,
+        zone_rows: [1, 1, 1],
         ..base
     }
 }

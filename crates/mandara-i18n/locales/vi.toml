@@ -12464,3 +12464,8 @@
 "Needs a Floating pills bar on the bottom edge" = "Cần thanh viên thuốc nổi ở cạnh dưới"
 "Turn off auto-hide on the bottom bar first" = "Hãy tắt tự động ẩn của thanh phía dưới trước"
 "Clear the bottom bar's center zone first" = "Hãy xóa vùng giữa của thanh phía dưới trước"
+"Pill rows" = "Hàng viên thuốc"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "Giữ các viên thuốc nổi trên một hàng, chia thành hai hàng cân đối hoặc tự động chia khi thiếu chỗ"
+"One row" = "Một hàng"
+"Two rows" = "Hai hàng"
+"For a horizontal Floating pills bar" = "Dành cho thanh viên thuốc nổi nằm ngang"

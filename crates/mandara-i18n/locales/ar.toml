@@ -12892,3 +12892,8 @@
 "Needs a Floating pills bar on the bottom edge" = "يتطلب شريط كبسولات عائمة على الحافة السفلية"
 "Turn off auto-hide on the bottom bar first" = "أوقف الإخفاء التلقائي للشريط السفلي أولاً"
 "Clear the bottom bar's center zone first" = "أفرغ المنطقة الوسطى للشريط السفلي أولاً"
+"Pill rows" = "صفوف الكبسولات"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "إبقاء الكبسولات العائمة في صف واحد، أو لفّها في صفّين متوازنين، أو تلقائياً عند ضيق المساحة"
+"One row" = "صف واحد"
+"Two rows" = "صفّان"
+"For a horizontal Floating pills bar" = "لشريط كبسولات عائمة أفقي"

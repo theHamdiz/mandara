@@ -65,6 +65,11 @@ const BAR_WEIGHTS: &[(&str, &str)] = &[
     ("700", tk("Bold")),
 ];
 
+const PILL_ROWS: &[(&str, &str)] = &[
+    ("single", tk("One row")),
+    ("double", tk("Two rows")),
+    ("auto", tk("Automatic")),
+];
 const CENTER_ALIGN: &[(&str, &str)] = &[
     ("screen", tk("Screen center")),
     ("between", tk("Between the sides")),
@@ -267,6 +272,14 @@ pub fn entries() -> Vec<Setting> {
             tk("Center group"),
             tk("Where the middle group sits"),
             Choice(CENTER_ALIGN),
+        ),
+        s(
+            Bars,
+            LAYOUT,
+            "/bar/pill_rows",
+            tk("Pill rows"),
+            tk("Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight"),
+            Choice(PILL_ROWS),
         ),
         s(
             Bars,
@@ -681,6 +694,9 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
         "/bar/shadow_strength" if !cfg.bar().shadow => Some(tk("Turn on Shadow first")),
         "/bar/center_align" if cfg.bar().layout == BarLayout::ContiguousIsland => {
             Some(ISLAND_TOGETHER)
+        }
+        "/bar/pill_rows" if vertical || cfg.bar().layout != BarLayout::FloatingPills => {
+            Some(tk("For a horizontal Floating pills bar"))
         }
         "/panels/gap" if attached => Some(HANGS_FROM_BAR),
         "/sidebar/look/attach" if bar_floats => Some(tk(

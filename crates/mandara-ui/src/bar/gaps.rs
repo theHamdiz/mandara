@@ -83,6 +83,35 @@ impl InlineSpan {
 struct BarInlineSpans(BTreeMap<String, InlineSpan>);
 impl Global for BarInlineSpans {}
 
+/// Natural (unshrunk) horizontal width requested by an inline dock per output,
+/// so `BarPillRows::Auto` can wrap side pills onto two rows before the dock
+/// has to shrink.
+#[derive(Default)]
+struct DockNaturalWidths(BTreeMap<String, f32>);
+impl Global for DockNaturalWidths {}
+
+/// Publishes the inline dock's natural width for `monitor`. Returns `true`
+/// when it changed significantly (avoiding per-frame churn).
+pub fn publish_dock_natural_width(monitor: &str, width: Option<f32>, cx: &mut App) -> bool {
+    let map = &mut cx.default_global::<DockNaturalWidths>().0;
+    match width {
+        Some(w) => {
+            let changed = map.get(monitor).is_none_or(|old| (*old - w).abs() > 0.5);
+            if changed {
+                map.insert(monitor.to_string(), w);
+            }
+            changed
+        }
+        None => map.remove(monitor).is_some(),
+    }
+}
+
+/// Last published natural width of the inline dock on `monitor`, if any.
+pub fn dock_natural_width(monitor: &str, cx: &App) -> Option<f32> {
+    cx.try_global::<DockNaturalWidths>()
+        .and_then(|m| m.0.get(monitor).copied())
+}
+
 /// Computes the inline gap for a horizontal bar from its oriented pill rects.
 /// Returns `None` unless the bar is a non-hiding bottom `FloatingPills` bar.
 ///

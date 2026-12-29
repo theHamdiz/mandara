@@ -1141,9 +1141,13 @@ impl ShellView {
                 .collect::<smallvec::SmallVec<[bool; 16]>>()
         };
         [
-            layout::start_zone_width_for(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m),
-            layout::zone_width_for(&extents(&self.zones[1]), &capsules(&self.zones[1]), &m),
-            layout::zone_width_for(&extents(&self.zones[2]), &capsules(&self.zones[2]), &m),
+            if m.supports_two_row_pills() && m.zone_rows[0] >= 2 {
+                layout::zone_width_for_rows(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m, m.zone_rows[0])
+            } else {
+                layout::start_zone_width_for(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m)
+            },
+            layout::zone_width_for_rows(&extents(&self.zones[1]), &capsules(&self.zones[1]), &m, m.zone_rows[1]),
+            layout::zone_width_for_rows(&extents(&self.zones[2]), &capsules(&self.zones[2]), &m, m.zone_rows[2]),
         ]
     }
 
@@ -1153,7 +1157,7 @@ impl ShellView {
     /// #21). Sets every slot's limit for this frame. The notch first grows
     /// to hold its items ([`layout::notch_fit`]), so they're only squeezed
     /// once it reaches the edge.
-    fn fit_zones(&mut self) {
+    fn fit_zones(&mut self, inline_dock_width: Option<f32>) {
         let along = if self.metrics.vertical {
             self.main_along
         } else {
@@ -1188,21 +1192,95 @@ impl ShellView {
                     }
                 });
         }
+        let mut zone_rows = [1u8; 3];
+        if self.metrics.supports_two_row_pills() {
+            let visible = |z: usize| lengths[z].iter().filter(|w| **w >= 1.0).count();
+            match self.metrics.pill_rows {
+                mandara_config::BarPillRows::Single => {}
+                mandara_config::BarPillRows::Double => {
+                    for (z, rows) in zone_rows.iter_mut().enumerate() {
+                        if visible(z) >= 2 {
+                            *rows = 2;
+                        }
+                    }
+                }
+                mandara_config::BarPillRows::Auto => {
+                    let single_wanted: [f32; 3] = std::array::from_fn(|z| {
+                        layout::zone_width_for(&lengths[z], &capsules[z], &self.metrics)
+                    });
+                    let non_empty = single_wanted.iter().filter(|w| **w > 0.0).count();
+                    let pad = self.metrics.pill_inset() * 2.0 * non_empty as f32;
+                    let gaps = layout::ZONE_GAP * non_empty.saturating_sub(1) as f32;
+                    let available = (along - self.metrics.side_gap * 2.0 - pad - gaps).max(0.0);
+                    let mut cur = single_wanted;
+                    // First wrap the widest eligible pill whenever the bar alone overflows.
+                    while cur.iter().sum::<f32>() > available {
+                        let pick = (0..3)
+                            .filter(|&z| zone_rows[z] == 1 && visible(z) >= 2)
+                            .max_by(|&a, &b| cur[a].total_cmp(&cur[b]));
+                        let Some(z) = pick else { break };
+                        zone_rows[z] = 2;
+                        cur[z] = layout::split_two_rows(&lengths[z], &capsules[z], &self.metrics).max_width;
+                    }
+                    // Also wrap side pills (start/end) before an inline bottom dock
+                    // has to shrink, keeping the dock centered and full-size.
+                    if let Some(dock_w) = inline_dock_width
+                        && self.metrics.position == BarPosition::Bottom
+                        && visible(1) == 0
+                    {
+                        let pill_pad = self.metrics.pill_inset() * 2.0;
+                        let gap = mandara_config::dock::defaults::DOCK_INLINE_GAP_PX;
+                        let half = along / 2.0;
+                        let side_room = |cur: &[f32; 3]| -> (f32, f32) {
+                            let lp = if cur[0] > 0.0 { cur[0] + pill_pad } else { 0.0 };
+                            let rp = if cur[2] > 0.0 { cur[2] + pill_pad } else { 0.0 };
+                            (half - self.metrics.side_gap - lp - gap, half - self.metrics.side_gap - rp - gap)
+                        };
+                        while {
+                            let (lr, rr) = side_room(&cur);
+                            dock_w > (lr.min(rr) * 2.0).max(0.0)
+                        } {
+                            let (lr, rr) = side_room(&cur);
+                            // Prefer wrapping the tighter side first (the one
+                            // constraining the symmetric budget).
+                            let mut order = if lr <= rr { [0, 2] } else { [2, 0] };
+                            if zone_rows[order[0]] >= 2 || visible(order[0]) < 2 {
+                                order.swap(0, 1);
+                            }
+                            let z = order[0];
+                            if zone_rows[z] >= 2 || visible(z) < 2 {
+                                break;
+                            }
+                            zone_rows[z] = 2;
+                            cur[z] = layout::split_two_rows(&lengths[z], &capsules[z], &self.metrics).max_width;
+                        }
+                    }
+                }
+            }
+        }
+        self.metrics.zone_rows = zone_rows;
         let m = &self.metrics;
         let wanted: [f32; 3] = std::array::from_fn(|z| {
-            if z == 0 {
+            if z == 0 && m.zone_rows[0] < 2 {
                 layout::start_zone_width_for(&lengths[z], &capsules[z], m)
             } else {
-                layout::zone_width_for(&lengths[z], &capsules[z], m)
+                layout::zone_width_for_rows(&lengths[z], &capsules[z], m, m.zone_rows[z])
             }
         });
         let limits = layout::zone_limits(m, along, wanted);
         for (z, zone) in self.zones.iter().enumerate() {
             // The corner's extra room comes out of the start zone's share.
-            let limit = if z == 0 {
+            let base_limit = if z == 0 {
                 (limits[z] - m.corner_gap()).max(0.0)
             } else {
                 limits[z]
+            };
+            // A two-row pill splits its content across two rows, so each item
+            // gets roughly twice the single-row horizontal budget before hiding.
+            let limit = if m.supports_two_row_pills() && m.zone_rows[z] >= 2 {
+                base_limit * 2.0
+            } else {
+                base_limit
             };
             let fit = layout::fit_slots_for(
                 &lengths[z],
@@ -1237,8 +1315,8 @@ impl ShellView {
         self.metrics.capsule_min > 0.0 && self.capsule_ids.iter().any(|id| id == &slot.id)
     }
 
-    fn update_targets(&mut self, cfg: &ShellConfig) {
-        self.fit_zones();
+    fn update_targets(&mut self, cfg: &ShellConfig, inline_dock_width: Option<f32>) {
+        self.fit_zones(inline_dock_width);
         let widths = self.zone_widths();
         // Items that have no length yet keep the shape that is there; a bar
         // without any (the last one was hidden) lets it go.
@@ -1362,6 +1440,29 @@ impl ShellView {
         }
         let floating = !m.attached();
         let inset = if floating { m.pill_inset() } else { 0.0 };
+        if floating && m.supports_two_row_pills() && m.zone_rows[zone] >= 2 {
+            let extents: smallvec::SmallVec<[f32; 16]> =
+                self.zones[zone].iter().map(|s| self.slot_extent(s)).collect();
+            let capsules: smallvec::SmallVec<[bool; 16]> =
+                self.zones[zone].iter().map(|s| self.slot_capsule(s)).collect();
+            let plan = layout::split_two_rows(&extents, &capsules, m);
+            let row_h = m.row_height();
+            let y0 = f32::from(g.origin.y) + inset + self.bar_shift;
+            let mut row_x = [inset, inset];
+            return self.zones[zone]
+                .iter()
+                .enumerate()
+                .map(|(i, _slot)| {
+                    let row = plan.row_of[i]?;
+                    let w = extents[i];
+                    let chip_w = m.chip_length_for(w, capsules[i]);
+                    let y = y0 + f32::from(row) * (row_h + layout::ROW_GAP_PX);
+                    let r = m.slot_rect(&g, row_x[usize::from(row)], y, chip_w, row_h);
+                    row_x[usize::from(row)] += chip_w + m.chip_gap;
+                    Some(r)
+                })
+                .collect();
+        }
         let (y, h) = if floating {
             (
                 f32::from(g.origin.y) + m.pill_inset() + self.bar_shift,
@@ -2830,7 +2931,11 @@ impl Render for ShellView {
         // Stack depths before primary layout: a vertical bar's available
         // span and the LayoutKey depend on the extras above and below it.
         self.update_extras(&cfg);
-        self.update_targets(&cfg);
+        let inline_dock_width = cfg
+            .dock_can_share_bar_edge(Some(&self.monitor))
+            .then(|| crate::bar::gaps::dock_natural_width(&self.monitor, cx))
+            .flatten();
+        self.update_targets(&cfg, inline_dock_width);
         if crate::bar::gaps::publish_inline_span(&self.monitor, self.inline_span, cx) {
             crate::plugins::dock::notify_inline_span(&self.monitor, cx);
         }
@@ -4422,6 +4527,14 @@ impl Render for ShellView {
                 let mut prev: Option<Bounds<Pixels>> = None;
                 for r in rects.iter().flatten() {
                     if let Some(p) = prev {
+                        // In a two-row pill, never draw a separator between the
+                        // end of row 0 and the start of row 1.
+                        let same_row = zone_vertical
+                            || (f32::from(p.origin.y) - f32::from(r.origin.y)).abs() < 1.0;
+                        if !same_row {
+                            prev = Some(*r);
+                            continue;
+                        }
                         // Centred in the gap along the bar (x, or y beside a side bar).
                         let (gap_mid, mid_y, w, h) = if zone_vertical {
                             let mid_x = f32::from(r.origin.x) + f32::from(r.size.width) / 2.0;

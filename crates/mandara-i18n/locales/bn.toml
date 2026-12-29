@@ -12567,3 +12567,8 @@
 "Needs a Floating pills bar on the bottom edge" = "নিচের প্রান্তে একটি ভাসমান পিল বার প্রয়োজন"
 "Turn off auto-hide on the bottom bar first" = "প্রথমে নিচের বারের অটো-হাইড বন্ধ করুন"
 "Clear the bottom bar's center zone first" = "প্রথমে নিচের বারের মাঝখানের অংশ খালি করুন"
+"Pill rows" = "পিলের সারি"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "ভাসমান পিল এক সারিতে রাখুন, দুটি ভারসাম্যপূর্ণ সারিতে ভাগ করুন, অথবা জায়গা কম হলে স্বয়ংক্রিয়ভাবে ভাগ করুন"
+"One row" = "এক সারি"
+"Two rows" = "দুই সারি"
+"For a horizontal Floating pills bar" = "অনুভূমিক ভাসমান পিল বারের জন্য"

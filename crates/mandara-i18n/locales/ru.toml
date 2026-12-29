@@ -12840,3 +12840,8 @@
 "Needs a Floating pills bar on the bottom edge" = "Требуется панель с плавающими капсулами у нижнего края"
 "Turn off auto-hide on the bottom bar first" = "Сначала отключите автоскрытие нижней панели"
 "Clear the bottom bar's center zone first" = "Сначала очистите центральную зону нижней панели"
+"Pill rows" = "Ряды капсул"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "Оставлять плавающие капсулы в один ряд, переносить на два сбалансированных ряда или делать это автоматически при нехватке места"
+"One row" = "Один ряд"
+"Two rows" = "Два ряда"
+"For a horizontal Floating pills bar" = "Для горизонтальной панели с плавающими капсулами"

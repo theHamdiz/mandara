@@ -12565,3 +12565,8 @@
 "Needs a Floating pills bar on the bottom edge" = "하단 가장자리에 플로팅 필 바가 필요합니다"
 "Turn off auto-hide on the bottom bar first" = "먼저 하단 바의 자동 숨기기를 끄세요"
 "Clear the bottom bar's center zone first" = "먼저 하단 바의 가운데 영역을 비우세요"
+"Pill rows" = "필 줄 수"
+"Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight" = "플로팅 필을 한 줄로 유지하거나 균형 잡힌 두 줄로 나누거나 공간이 부족하면 자동으로 나눕니다"
+"One row" = "한 줄"
+"Two rows" = "두 줄"
+"For a horizontal Floating pills bar" = "가로형 플로팅 필 바 전용"
