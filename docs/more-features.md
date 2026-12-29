@@ -171,6 +171,9 @@ the plugin off stops its watcher even when nothing is being copied.
   it too), so you can open a bar panel first, then pick **Capture now** or
   **Capture in 3 s** (a countdown that is never in the frame; Esc cancels
   the countdown back to the compact toolbar even when `escape = "close"`).
+  The toolbar's pointer button (or P) puts the mouse pointer in the picture or
+  takes it out, right where it was when the tool opened, and it stays that way
+  for the next one.
   The toolbar moves between the top and bottom edge with one click (or M),
   and `mandara msg screenshot region --delay 3` runs the same countdown
   from a keybind (Esc cancels and closes it).
