@@ -6,8 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item without losing its place, see networks and Bluetooth devices
-as their panels open, and capture rotated monitors the right way up.
+Mandara settles on less memory, a bar item hides without losing its place,
+networks and Bluetooth devices show as their panels open, and rotated monitors
+are captured the right way up.
 
 ### New
 
@@ -27,6 +28,8 @@ as their panels open, and capture rotated monitors the right way up.
   codes or a password after a biometric check — hand control straight to the
   field. Password-only setups keep their existing behaviour. Thanks to
   @Nasrullaunais.
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
 - **Nearby networks and devices, without asking.** Opening the Network panel
   looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
   devices when none is connected, and a search you start there ends when the
