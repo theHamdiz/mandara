@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Screenshots, the color picker and recordings follow a rotated monitor.
+
+### Fixed
+
+- **Snip on a rotated monitor.** With a screen turned on its side, upside down
+  or mirrored, the snipping tool now shows it upright and takes exactly the
+  part you select. The color picker, panel pictures and screen recordings
+  follow it too. Thanks to @arcesannemannmartin for the report.
+- **Turn a monitor and the bar turns with it.** Rotate a screen while Mandara
+  is running and its bar takes the new width and edge right away.
+- **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
+  one row, it now takes two.
+
 ## 0.73.0 — 2026-12-29
 
 Make as many new Looks as you like, see your windows from the taskbar, and
