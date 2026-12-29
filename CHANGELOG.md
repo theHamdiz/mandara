@@ -6,8 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Screenshots, the color picker and recordings follow a rotated monitor, and
-logging out works on newer Hyprland.
+The sidebar opens on hover only where you want it, and captures follow a
+rotated monitor.
+
+### Improved
+
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
 
 ### Fixed
 

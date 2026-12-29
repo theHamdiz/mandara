@@ -8028,6 +8028,7 @@ Side pill
 Sidebar
 Sidebar card community
 Sidebar inset
+Sidebar on hover
 Sidebar opacity
 Sidebar panel
 Sidebar tabs
