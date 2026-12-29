@@ -579,6 +579,7 @@ mandara msg icons remove papirus/dark   # only what Mandara installed; folders a
 mandara msg icons import https://example.org/Some-icons.tar.xz --unverified  # your own: an archive, a folder, or a link (no checksum: needs --unverified)
 mandara msg icons reload             # use the icons on disk now, after installing some outside the shell (works with the plugin off)
 mandara msg calendar add webcal://example.com/holidays.ics Holidays  # calendar [days], sources, remove <n>, refresh
+mandara msg calendar add ~/contacts.vcf Birthdays  # the birthdays in a contacts file (Google Contacts → Export → vCard), every year
 mandara msg calendar open            # open the shell calendar without a calendar source
 mandara msg calendar goto 2026-12     # open the clock panel's calendar there: today, next, prev, +N / -N days, YYYY-MM, YYYY-MM-DD
 mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, day of the year and Hijri date

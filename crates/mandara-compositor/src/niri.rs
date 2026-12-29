@@ -371,6 +371,11 @@ pub fn switch_layout_action() -> Value {
     json!({ "SwitchLayout": { "layout": "Next" } })
 }
 
+/// The same action for one layout, counted from 0.
+fn select_layout_action(index: usize) -> Value {
+    json!({ "SwitchLayout": { "layout": { "Index": index } } })
+}
+
 /// `(major, minor)` from a niri version string such as `26.04 (abc123)`.
 /// Niri's `ScreenshotWindow` action with a `path`, and its
 /// `ScreenshotCaptured` event, came in 25.11 (`show_pointer` in 26.04;
@@ -555,6 +560,10 @@ impl CompositorBackend for NiriDriver {
 
     fn switch_keyboard_layout(&self) -> Result<()> {
         self.action(switch_layout_action())
+    }
+
+    fn select_keyboard_layout(&self, index: usize, _ahead: Option<usize>) -> Result<()> {
+        self.action(select_layout_action(index))
     }
 
     fn overview(&self, step: OverviewStep) -> Result<()> {

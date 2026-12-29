@@ -4,6 +4,7 @@
 //! yearly, `INTERVAL`, `COUNT`, `UNTIL`, `EXDATE`, `RECURRENCE-ID`
 //! overrides) and loading from `https://` / `webcal://` subscriptions or
 //! local `.ics` files (fetched subscriptions are cached for offline use).
+//! Contacts files (`.vcf`) give the birthdays in them ([`contacts`]).
 //!
 //! Not supported (rare in practice): `BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`,
 //! hourly / minutely frequencies, `RDATE`, `VTODO`.
@@ -13,6 +14,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
+
+mod contacts;
 
 /// Hard cap on expanded instances per event (guards absurd rules).
 const MAX_INSTANCES: usize = 5000;
@@ -95,6 +98,9 @@ pub struct RRule {
     pub by_day: Vec<Weekday>,
     /// Monthly `BYMONTHDAY` (positive days only).
     pub by_month_day: Vec<u32>,
+    /// Yearly from 29 February: on the 28th in the years without one (a
+    /// birthday) instead of skipping them.
+    pub every_year: bool,
 }
 
 /// One parsed `VEVENT`.
@@ -263,7 +269,7 @@ fn parse_weekday(s: &str) -> Option<Weekday> {
 }
 
 fn parse_rrule(value: &str) -> Option<RRule> {
-    let mut rule = RRule { freq: Freq::Daily, interval: 1, count: None, until: None, by_day: Vec::new(), by_month_day: Vec::new() };
+    let mut rule = RRule { freq: Freq::Daily, interval: 1, count: None, until: None, by_day: Vec::new(), by_month_day: Vec::new(), every_year: false };
     let mut freq = None;
     for part in value.split(';') {
         let (k, v) = part.split_once('=')?;
@@ -289,8 +295,16 @@ fn parse_rrule(value: &str) -> Option<RRule> {
     Some(rule)
 }
 
+/// The events of a calendar and the birthdays of a contacts file, whichever
+/// `text` holds (a folder's text holds both).
+pub fn parse(text: &str) -> Vec<Event> {
+    let mut events = parse_ics(text);
+    events.extend(contacts::birthdays(text));
+    events
+}
+
 /// Parses every non-cancelled `VEVENT` of an iCalendar document.
-pub fn parse_ics(text: &str) -> Vec<Event> {
+fn parse_ics(text: &str) -> Vec<Event> {
     let mut events = Vec::new();
     let mut current: Option<EventBuilder> = None;
     let mut in_alarm = false;
@@ -472,7 +486,7 @@ fn instances(event: &Event, to: DateTime<Local>) -> Vec<When> {
                 // Monthly / yearly from the original start (31st → skip
                 // short months rather than drift).
                 let Some(w) = event.start.shift(step) else { break };
-                let drifted = matches!(freq, Freq::Monthly | Freq::Yearly) && w.local().day() != event.start.local().day();
+                let drifted = !rule.every_year && matches!(freq, Freq::Monthly | Freq::Yearly) && w.local().day() != event.start.local().day();
                 if !drifted && !push(w, &mut out) {
                     break;
                 }
@@ -610,7 +624,7 @@ pub fn load_cached(location: &str) -> Option<String> {
 
 /// Reads one calendar: downloads a subscription (falling back to the last
 /// cached copy when offline) or reads a local file (a folder is read as a
-/// vdir: every `.ics` inside).
+/// vdir: every `.ics` and `.vcf` inside).
 pub fn load(location: &str) -> Result<String, String> {
     let location = location.trim();
     if is_remote(location) {
@@ -638,7 +652,7 @@ pub fn load(location: &str) -> Result<String, String> {
         let entries = std::fs::read_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics")) {
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics") || e.eq_ignore_ascii_case("vcf")) {
                 text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
                 text.push('\n');
             }

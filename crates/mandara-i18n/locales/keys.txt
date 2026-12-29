@@ -2779,7 +2779,6 @@ Event hooks: every event with its rules (JSON)
 Event reminders
 Events
 Events come from Studio → Calendar.
-Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]
 Every
 Every app
 Every app as a large icon in a card in the middle of the screen, with category chips
@@ -8413,7 +8412,6 @@ Subject of online photos
 Subscribe in Feeds: {site}
 Subscribe to a feed, or to the feed a website offers (turns Feeds on)
 Subscribe to a site or pick from tested starter feeds
-Subscribe to an ICS calendar (https / webcal URL, .ics file or folder)
 Subscribed to {feed}
 Subtle
 Success
@@ -8786,7 +8784,6 @@ The Trash: count its items, or empty it (asks for --yes)
 The XCursor theme name, e.g. Bibata-Modern-Ice; pick one from the gallery above
 The XDG folder is disabled or not configured on this system.
 The accounts on this computer and their pictures
-The active keyboard layout; click to switch
 The address has no server name
 The adhan for {prayer} is playing
 The adhan is playing
@@ -11985,3 +11982,7 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
+The active keyboard layout; click to switch, right-click to pick one
+Subscribe to an ICS calendar (https / webcal URL, .ics file or folder) or show the birthdays in a contacts file (.vcf)
+Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays
+{name}'s birthday

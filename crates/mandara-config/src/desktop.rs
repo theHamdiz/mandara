@@ -220,7 +220,7 @@ impl Weekend {
 // ── Calendar ─────────────────────────────────────────────────────────────
 
 /// One calendar: an `https://` / `webcal://` ICS subscription or a local
-/// `.ics` file (`~` allowed).
+/// `.ics` file (`~` allowed), or a contacts file (`.vcf`) for its birthdays.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CalendarSource {

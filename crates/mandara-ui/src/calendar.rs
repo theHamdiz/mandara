@@ -102,7 +102,7 @@ impl CalendarStore {
                 let offline = calendar::is_remote(&s.location) && mandara_services::offline::is_offline();
                 let text = if offline { calendar::load_cached(&s.location).ok_or_else(mandara_services::offline::blocked) } else { calendar::load(&s.location) };
                 match text {
-                    Ok(text) => events.extend(calendar::parse_ics(&text).into_iter().map(|e| (i, e))),
+                    Ok(text) => events.extend(calendar::parse(&text).into_iter().map(|e| (i, e))),
                     Err(err) => errors.push((i, err)),
                 }
             }
@@ -290,7 +290,7 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         owner,
-        CommandSpec::new("calendar add", tk("Subscribe to an ICS calendar (https / webcal URL, .ics file or folder)"), |a, cx| {
+        CommandSpec::new("calendar add", tk("Subscribe to an ICS calendar (https / webcal URL, .ics file or folder) or show the birthdays in a contacts file (.vcf)"), |a, cx| {
             let location = a.str(0)?.to_string();
             let name = a.rest(1);
             let entry = CalendarSource { name, location, color: String::new(), enabled: true };
@@ -305,7 +305,8 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("location", ArgKind::String, tk("URL or path")))
         .arg(ArgSpec::optional("name", ArgKind::String, tk("Display name")))
         .example("calendar add webcal://example.com/holidays.ics Holidays")
-        .example("calendar add ~/Documents/work.ics Work"),
+        .example("calendar add ~/Documents/work.ics Work")
+        .example("calendar add ~/Documents/contacts.vcf Birthdays"),
     );
     r.command(
         owner,

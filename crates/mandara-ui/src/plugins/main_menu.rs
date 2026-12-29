@@ -893,6 +893,7 @@ fn home(
         .flex_none()
         .child(super::quick_settings::tiles_with(
             palette,
+            p.monitor(),
             cx,
             |tile, key, active| {
                 card_decoration::toggle(
@@ -1753,10 +1754,17 @@ pub fn register(r: &mut PluginRegistry) {
             let clear = themes.clone();
             let cover = Rc::new(RefCell::new(super::media::CoverSlot::default()));
             let release = cover.clone();
+            let output = p.clone();
+            let mut open = false;
             let panel = fn_view_observing(
                 None,
                 move |cx| {
                     Some(cx.observe(&shell(cx), move |_, state, cx| {
+                        let opened = state.read(cx).panel_on(output.monitor()) == Some(ID);
+                        if opened && !open {
+                            crate::display_brightness::look(output.monitor(), cx);
+                        }
+                        open = opened;
                         if state.read(cx).panel.as_deref() != Some(ID) {
                             clear.borrow_mut().clear();
                             release_pictures(&release, cx);

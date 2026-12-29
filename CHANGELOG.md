@@ -16,9 +16,18 @@ hide the mouse pointer.
   for it (or press P): the picture changes right away, so you can decide after
   the screen is frozen. Your choice stays for the next one. Thanks to
   @pirate-boop.
+- **Birthdays in your calendar.** Add a contacts file (.vcf) and everyone's
+  birthday shows up each year in the clock panel. Google Contacts writes one
+  with Export → vCard, so Mandara needs no access to your account. Thanks to
+  @TheDifferentOne.
 
 ### Improved
 
+- **Pick your keyboard layout from a list.** Right-click the layout in the bar;
+  a click still goes to the next one. Thanks to @pirate-boop.
+- **The brightness slider belongs to its display.** With several displays, the
+  slider in the sidebar and main menu changes the monitor you opened it on.
+  Thanks to @TheDifferentOne.
 - **The Music app keeps to itself.** The Playhead that Mandara installs shares
   no anonymous usage data unless you turn it on in its settings. Thanks to
   @edinabazi, who added this for Mandara.

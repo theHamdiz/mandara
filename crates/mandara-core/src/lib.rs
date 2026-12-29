@@ -9,6 +9,7 @@ pub mod drm_usage;
 pub mod finger;
 pub mod frame;
 pub mod input_mask;
+pub mod keymap;
 pub mod layer;
 pub mod legible;
 pub mod liquid;

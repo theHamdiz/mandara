@@ -287,7 +287,8 @@ fn matching_bus<const N: usize>(edid: &[u8; N], buses: &[u32], read: impl Fn(u32
 }
 
 /// Whether `connector` (`eDP-1`) is a laptop's own screen.
-pub(crate) fn is_panel(connector: &str) -> bool {
+/// Whether a connector is a laptop's own screen (it uses the backlight).
+pub fn is_panel(connector: &str) -> bool {
     ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p))
 }
 
@@ -342,6 +343,17 @@ fn bus_for(place: &str) -> Option<(u32, u16, u16)> {
 /// brightness. Blocks (≈ 50–150 ms per monitor).
 pub fn monitors() -> Vec<DdcMonitor> {
     external_connectors().into_iter().filter_map(|(connector, place)| bus_for(&place).map(|(bus, brightness, max)| DdcMonitor { connector, place, bus, brightness, max })).collect()
+}
+
+/// The connected external monitor named `connector`, if it answers DDC/CI
+/// and no other graphics card has one of that name. Blocks like
+/// [`monitors`], for that monitor only.
+pub fn monitor(connector: &str) -> Option<DdcMonitor> {
+    let answers = external_connectors().into_iter().filter(|(name, _)| name == connector).map(|(connector, place)| {
+        let (bus, brightness, max) = bus_for(&place)?;
+        Some(DdcMonitor { connector, place, bus, brightness, max })
+    });
+    the_one(answers).ok().flatten()
 }
 
 /// `percent` within `min_percent..=100`. Never panics: a floor above 100

@@ -75,7 +75,8 @@ The rest of what's built in.
   line under the track gives the software range. That range is three times
   the hardware floor: with a 1% floor the backlight stops at 1% but the
   slider reaches dark gradually through 0–3%.
-- **Language switcher & keyboard layout** in the bar.
+- **Language switcher & keyboard layout** in the bar. Click the layout to go to
+  the next one, right-click it to pick one from the list.
 
 Main menu theme cards preview each theme’s surfaces and accents. Home cards
 share the menu’s pattern, surface and shadow choices with action tiles;
@@ -223,6 +224,10 @@ displays at negative layout coordinates.
   colour and in the clock panel's agenda, with **reminders** as
   notifications (the events' own alarms or a lead time). Pure-Rust RFC 5545
   parser with recurring events.
+- **Birthdays**: add a contacts file (`.vcf`, or a folder of them) the same way
+  and everyone's birthday shows up each year. Google Contacts writes one with
+  Export → vCard; no account or sign-in in Mandara is involved. A folder kept
+  up to date by a sync tool is read again at every refresh.
 - **Date & time formats**: custom strftime patterns for the bar and lock
   screen, leading zeros, ISO week numbers, a separate date-name locale.
 - **One location** for weather and prayer times: typed, looked up by city
