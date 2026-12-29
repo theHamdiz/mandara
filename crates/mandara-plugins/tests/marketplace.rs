@@ -257,6 +257,13 @@ fn marketplace_search_install_load_uninstall() {
     assert_eq!((many.items.len(), many.total), (MANY_TOTAL, MANY_TOTAL as u64));
     assert_eq!(marketplace::search_with_policy("mass 149", &FixturePolicy).unwrap().items.len(), 1);
     assert_eq!(requests(&log) - before, 2, "two pages of the list");
+    // Cancelled on the way, it finds nothing, even what is known already.
+    let mut asked = 0;
+    let cancelled = marketplace::search_with_policy_while("mass 149", &FixturePolicy, || {
+        asked += 1;
+        asked == 1
+    });
+    assert_eq!(cancelled, Err("Search cancelled.".to_string()));
     MODE.store(0, Ordering::Relaxed);
     marketplace::clear_cache();
 

@@ -58,6 +58,11 @@ impl Request {
         *self = Self { id: self.id + 1, level: Some(level.clamp(0.0, 1.0)), adopted: false, restored: false, before };
     }
 
+    /// No write under way changes this request any more.
+    fn forget_writes(&mut self) {
+        (self.restored, self.before) = (false, None);
+    }
+
     /// The level the overlay dims to, if any: a screen nobody asked to change
     /// stays as it is, however dark it is itself.
     fn dims_to(&self) -> Option<f32> {
@@ -300,6 +305,15 @@ pub fn follow_screen(level: f32, cx: &App) -> bool {
     follows
 }
 
+/// The laptop's own screen, at `level`, is the one to change from now on
+/// ([`follow_screen`]). Writes still on their way to the monitors say
+/// nothing about it, however they end.
+pub fn take_over(level: f32, cx: &App) {
+    if !follow_screen(level, cx) {
+        request().forget_writes();
+    }
+}
+
 /// Whether a screen at `level` is not at `hardware`, which was asked for.
 fn is_another_level(hardware: f32, level: f32) -> bool {
     (hardware - level).abs() > OWN_WRITE_TOLERANCE
@@ -458,6 +472,27 @@ mod tests {
         r.ask(0.1);
         r.write_ended(asked, 0.27, false, true);
         assert_eq!((r.level, r.adopted), (Some(0.1), false));
+    }
+
+    /// The laptop's screen came back at the very level asked for: how the
+    /// writes to the monitors end no longer counts.
+    #[test]
+    fn a_screen_that_takes_over_keeps_its_level() {
+        let taken = Request { level: Some(0.2), adopted: true, ..Default::default() };
+        // The older of two steps lands after the newer one was turned away.
+        let mut r = taken;
+        r.ask(0.25);
+        r.ask(0.3);
+        r.write_ended(2, 0.3, false, true);
+        r.forget_writes();
+        r.write_ended(1, 0.27, true, false);
+        assert_eq!((r.level, r.adopted), (Some(0.2), true));
+        // A step the laptop is at already, turned away by the monitors.
+        let mut r = taken;
+        r.ask(0.25);
+        r.forget_writes();
+        r.write_ended(1, 0.27, false, true);
+        assert_eq!((r.level, r.adopted), (Some(0.25), false));
     }
 
     #[test]

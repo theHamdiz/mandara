@@ -201,6 +201,9 @@ struct DdcRequest {
     /// Counts [`prime_ddc_level`]: of two reads under way, only the one
     /// asked for last says what the level is.
     reads: u64,
+    /// A read was asked for while a write was under way: it follows once
+    /// they have all ended.
+    unread: bool,
 }
 impl Global for DdcRequest {}
 
@@ -286,6 +289,9 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
             // monitors: it says nothing about whether they answer.
             if tried.load(Ordering::Acquire) {
                 cx.default_global::<DdcCapable>().0 = result.as_ref().is_ok_and(|(_, capable, _)| *capable);
+            }
+            if read_is_due(cx) {
+                prime_ddc_level(cx);
             }
             // soft_brightness::alpha reads DdcCapable; force a redraw so an
             // overlay that was software-only clears once hardware confirms.
@@ -382,12 +388,22 @@ pub fn prime_ddc_level(cx: &mut App) {
 fn begin_ddc_read(cx: &mut App) -> Option<(u64, u64)> {
     let requests = cx.default_global::<DdcRequest>();
     requests.reads += 1;
-    (requests.open == 0).then_some((requests.latest, requests.reads))
+    requests.unread = requests.open > 0;
+    (!requests.unread).then_some((requests.latest, requests.reads))
+}
+
+/// Whether to read the monitors now that a write has ended: their level was
+/// asked for meanwhile (another one may have been connected).
+fn read_is_due(cx: &mut App) -> bool {
+    let requests = cx.default_global::<DdcRequest>();
+    requests.open == 0 && std::mem::take(&mut requests.unread)
 }
 
 /// No read under way counts any more.
 fn drop_ddc_reads(cx: &mut App) {
-    cx.default_global::<DdcRequest>().reads += 1;
+    let requests = cx.default_global::<DdcRequest>();
+    requests.reads += 1;
+    requests.unread = false;
 }
 
 /// The monitors answered the read `asked` with `level`. A level set, or
@@ -800,6 +816,9 @@ pub fn register(r: &mut PluginRegistry) {
                     if tried.load(Ordering::Acquire) {
                         cx.default_global::<DdcCapable>().0 = took;
                     }
+                    if read_is_due(cx) {
+                        prime_ddc_level(cx);
+                    }
                     // Nothing observes DdcLevel: repaint so the bar shows the
                     // settled level, not a rejected one.
                     cx.refresh_windows();
@@ -837,6 +856,27 @@ mod tests {
             drop_ddc_reads(cx);
             end_ddc_read(off, Some(0.9), cx);
             assert_eq!(ddc_level(cx), Some(0.5), "switched off meanwhile");
+        });
+    }
+
+    /// Another monitor came while brightness steps were still on their way:
+    /// its level is read once the last of them has ended.
+    #[gpui::test]
+    fn a_read_asked_for_during_writes_follows_them(cx: &mut gpui::TestAppContext) {
+        use super::{begin_ddc_read, begin_ddc_write, drop_ddc_reads, end_ddc_write, read_is_due};
+        cx.update(|cx| {
+            let (first, second) = (begin_ddc_write(0.5, cx), begin_ddc_write(0.6, cx));
+            assert!(begin_ddc_read(cx).is_none());
+            end_ddc_write(first, 0.5, true, cx);
+            assert!(!read_is_due(cx), "one is still on its way");
+            end_ddc_write(second, 0.6, false, cx);
+            assert!(read_is_due(cx));
+            assert!(!read_is_due(cx), "once is enough");
+            let write = begin_ddc_write(0.7, cx);
+            assert!(begin_ddc_read(cx).is_none());
+            drop_ddc_reads(cx);
+            end_ddc_write(write, 0.7, true, cx);
+            assert!(!read_is_due(cx), "switched off meanwhile");
         });
     }
 
