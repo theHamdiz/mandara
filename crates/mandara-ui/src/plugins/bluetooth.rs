@@ -26,7 +26,7 @@ use super::panel_fx::{
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::bidi::Bidi as _;
 use crate::hub::Domains;
-use super::{domain_view, json};
+use super::{domain_view, domain_view_observing, json, on_panel_shown};
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::{icon, ring};
@@ -240,7 +240,32 @@ fn device_row(key: &'static str, i: usize, d: &BluetoothDevice, palette: &Mandar
         .into_any_element()
 }
 
-fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
+/// Whether opening the panel starts a search by itself: only with nothing
+/// connected, because searching makes a connected headset stutter.
+fn searches_on_open(s: &BluetoothState) -> bool {
+    s.powered && !s.discovering && !s.devices.iter().any(|d| d.connected)
+}
+
+/// The panel opened or closed. `searching`: the search running was started
+/// by the panel, which ends it as it closes; another program's, or one
+/// started by a command, goes on.
+fn panel_shown(open: bool, searching: &Cell<bool>, cx: &mut App) {
+    if open {
+        if searches_on_open(&hub(cx).read(cx).bluetooth) {
+            search(true, searching, cx);
+        }
+    } else if searching.get() {
+        search(false, searching, cx);
+    }
+}
+
+/// Starts or stops a search from the panel.
+fn search(on: bool, searching: &Cell<bool>, cx: &mut App) {
+    searching.set(on);
+    send(cx, BluetoothCommand::SetDiscovery(on));
+}
+
+fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, searching: Rc<Cell<bool>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     move |palette, _, cx| {
         let shape = PanelShape::of(cx);
         let levels = battery_levels(cx);
@@ -260,8 +285,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             .when(s.powered, |el| {
                 let fill = s.discovering.then(|| accent.with_alpha(SCANNING_FILL_ALPHA));
                 el.child(icon_button("bt-scan", "refresh", SCAN_BUTTON_PX, if s.discovering { accent } else { palette.on_surface_variant }, fill, {
-                    let on = s.discovering;
-                    move |_, cx| send(cx, BluetoothCommand::SetDiscovery(!on))
+                    let (on, searching) = (s.discovering, searching.clone());
+                    move |_, cx| search(!on, &searching, cx)
                 }))
             })
             .when(s.available, |el| {
@@ -293,7 +318,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             h += GAP + EMPTY_H;
             let mut block = div().flex().flex_col().items_center().child(empty_state("bluetooth", t("No devices yet"), t("Put a device in pairing mode, then search"), EMPTY_H - EMPTY_ACTION_H, palette));
             if !s.discovering {
-                block = block.child(pill_button("bt-search", Some("search"), t("Search"), accent, palette, |_, cx| send(cx, BluetoothCommand::SetDiscovery(true))));
+                let searching = searching.clone();
+                block = block.child(pill_button("bt-search", Some("search"), t("Search"), accent, palette, move |_, cx| search(true, &searching, cx)));
             }
             col = col.child(div().h(px(GAP))).child(reveal(&p, 1, block));
         } else {
@@ -448,7 +474,9 @@ pub fn register(r: &mut PluginRegistry) {
         let text_slot = RefCell::new(BarText::default());
         let bar = domain_view(Domains::BLUETOOTH, None, move |palette, _, cx| bar_view(&text_slot, palette, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
-        let panel = domain_view(Domains::BLUETOOTH, None, panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
+        let searching = Rc::new(Cell::new(false));
+        let shown = searching.clone();
+        let panel = domain_view_observing(Domains::BLUETOOTH, None, move |cx| on_panel_shown(ID, cx, move |open, cx| panel_shown(open, &shown, cx)), panel_view(panel_cx.clone(), size_cell.clone(), searching), window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),

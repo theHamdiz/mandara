@@ -1250,6 +1250,7 @@ impl StudioView {
             }
             WidgetKind::Fetch(x) => {
                 rows.push(choice_row(t("Layout"), &id, "flayout", x.layout, &[(dw::FetchLayout::Terminal, tk("Terminal")), (dw::FetchLayout::Rows, tk("Rows")), (dw::FetchLayout::Grid, tk("Grid"))], fetch_set(|x, v| x.layout = v), p, cx));
+                rows.push(row(p, t("Details"), fetch_lines(&id, &x.rows, p, cx)));
                 rows.push(toggle_row(p, t("Logo"), &id, "flogo", x.logo, fetch_set(|x, v| x.logo = v), cx));
                 rows.push(toggle_row(p, t("Colour row"), &id, "fcolors", x.colors, fetch_set(|x, v| x.colors = v), cx));
             }
@@ -2280,6 +2281,33 @@ fn monitor_rows(id: &str, rows: &[MonitorRow], p: &MandaraPalette, cx: &mut Cont
         .collect();
     let notes = reasons.into_iter().map(|why| hint(&tr(why), p));
     div().flex().flex_col().gap(px(SPACE_6_PX)).child(div().row().flex_wrap().gap(px(SPACE_4_PX)).children(chips)).children(notes).into_any_element()
+}
+
+/// One chip per line of the machine card, switched on or off.
+fn fetch_lines(id: &str, rows: &[dw::FetchRow], p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+    let chips = dw::FetchRow::ALL.into_iter().map(|r| {
+        let (on, wid) = (rows.contains(&r), id.to_string());
+        div()
+            .id(SharedString::from(format!("dw-f-{r:?}-{id}")))
+            .px(px(SPACE_10_PX))
+            .h(px(DIM_28_PX))
+            .rounded_full()
+            .row()
+            .items_center()
+            .text_size(px(TEXT_12_PX))
+            .when(on, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()))
+            .when(!on, |el| el.bg(p.surface_container_high.hsla()).text_color(p.on_surface_variant.hsla()))
+            .child(tr(mandara_ui::backdrop::widgets::info::fetch_label(r)).to_string())
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                edit(cx, &wid, move |w| {
+                    if let WidgetKind::Fetch(f) = &mut w.kind {
+                        r.toggle_in(&mut f.rows);
+                    }
+                });
+            }))
+    });
+    div().row().flex_wrap().gap(px(SPACE_4_PX)).children(chips).into_any_element()
 }
 
 /// Fit the painter’s visible bounds and render at the display’s pixel density.

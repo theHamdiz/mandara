@@ -6,11 +6,27 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Logging out works on newer Hyprland, and Mandara builds from source on Arch
-again.
+The network and Bluetooth panels look for what is nearby as they open, and
+logging out works on newer Hyprland.
+
+### Improved
+
+- **Nearby networks and devices, without asking.** Opening the Network panel
+  looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
+  devices when none is connected, and a search you start there ends when the
+  panel closes. Thanks to @tachy001 for the idea.
+- **The machine card names your real screen.** The desktop widget shows the
+  display's own resolution, refresh rate and scale, such as 2256×1504 @ 60 Hz
+  (1.5×), and Studio lets you pick which lines it shows. Thanks to @tachy001.
 
 ### Fixed
 
+- **The Dock's menus open beside the Dock** on every edge of the screen, also
+  where the Dock or the bar keeps windows away. Thanks to @JiangZichuanl for the
+  report.
+- **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
+  only to pick from another tool's list is left alone, and an old `auto`
+  location no longer warns on every command. Thanks to @tachy001 for the report.
 - **The Arch packages build from source again,** with their own tests on.
   Thanks to @THMonster for the report.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57

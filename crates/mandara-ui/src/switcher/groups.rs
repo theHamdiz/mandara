@@ -329,7 +329,7 @@ mod tests {
     }
 
     fn geometry(name: &str, x: i32) -> OutputGeometry {
-        OutputGeometry { name: name.into(), x, y: 0, width: 1920, height: 1080 }
+        OutputGeometry { name: name.into(), x, y: 0, width: 1920, height: 1080, mode: None }
     }
 
     fn ids(list: &[Toplevel]) -> Vec<u64> {

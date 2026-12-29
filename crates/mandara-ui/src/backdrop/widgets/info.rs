@@ -4,7 +4,7 @@
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 use chrono::{DateTime, Local, NaiveTime, Timelike as _};
-use mandara_config::desktop_widgets::{FetchLayout, FetchWidget, GlanceWidget, PrayerLayout, PrayerWidget, ScreenTimeWidget, SearchWidget};
+use mandara_config::desktop_widgets::{FetchLayout, FetchRow, FetchWidget, GlanceWidget, PrayerLayout, PrayerWidget, ScreenTimeWidget, SearchWidget};
 use mandara_config::widget_kinds::{count, ranges};
 use mandara_core::shape::Shape;
 use mandara_i18n::tk;
@@ -82,30 +82,48 @@ pub(super) fn fetch_head(f: &FetchInfo) -> Option<String> {
 /// The machine card's rows `(icon, key, value)`: only what is known. An
 /// uptime under a minute (not read yet) and an unknown memory size are
 /// left out rather than shown as zero.
-pub(super) fn fetch_rows(f: &FetchInfo, l: &Lingo) -> Vec<(&'static str, &'static str, String)> {
+pub(super) fn fetch_rows(w: &FetchWidget, f: &FetchInfo, l: &Lingo) -> Vec<(&'static str, &'static str, String)> {
     let up_min = (f.uptime_s / SECS_PER_MINUTE.unsigned_abs()) as i64;
     let uptime = if up_min > 0 { span(up_min, l) } else { String::new() };
     let mem = if f.memory.1 > 0 { format!("{} / {}", crate::widgets::system::format_bytes(f.memory.0), crate::widgets::system::format_bytes(f.memory.1)) } else { String::new() };
+    // A tile only has room for the resolution.
+    let screen = if w.layout == FetchLayout::Grid || f.screen_full.is_empty() { &f.screen } else { &f.screen_full };
     [
-        ("monitor", tk("OS"), f.os.clone()),
-        ("terminal", tk("Kernel"), f.kernel.clone()),
-        ("window", tk("Compositor"), f.desktop.clone()),
-        ("cpu", tk("CPU"), f.cpu.clone()),
-        ("gauge", tk("GPU"), f.gpu.clone()),
-        ("memory", tk("Memory"), mem),
-        ("timer", tk("Uptime"), uptime),
-        ("terminal", tk("Shell"), f.shell.clone()),
-        ("maximize", tk("Screen"), f.screen.clone()),
+        (FetchRow::Os, "monitor", f.os.clone()),
+        (FetchRow::Kernel, "terminal", f.kernel.clone()),
+        (FetchRow::Compositor, "window", f.desktop.clone()),
+        (FetchRow::Cpu, "cpu", f.cpu.clone()),
+        (FetchRow::Gpu, "gauge", f.gpu.clone()),
+        (FetchRow::Memory, "memory", mem),
+        (FetchRow::Uptime, "timer", uptime),
+        (FetchRow::Shell, "terminal", f.shell.clone()),
+        (FetchRow::Screen, "maximize", screen.clone()),
     ]
     .into_iter()
-    .filter(|(_, _, v)| !v.trim().is_empty())
+    .filter(|(row, _, v)| w.rows.contains(row) && !v.trim().is_empty())
+    .map(|(row, icon, v)| (icon, fetch_label(row), v))
     .collect()
+}
+
+/// The name of a machine card line (catalog key).
+pub fn fetch_label(row: FetchRow) -> &'static str {
+    match row {
+        FetchRow::Os => tk("OS"),
+        FetchRow::Kernel => tk("Kernel"),
+        FetchRow::Compositor => tk("Compositor"),
+        FetchRow::Cpu => tk("CPU"),
+        FetchRow::Gpu => tk("GPU"),
+        FetchRow::Memory => tk("Memory"),
+        FetchRow::Uptime => tk("Uptime"),
+        FetchRow::Shell => tk("Shell"),
+        FetchRow::Screen => tk("Screen"),
+    }
 }
 
 /// The machine card.
 pub fn fetch(w: &FetchWidget, f: &FetchInfo, palette: &[(String, u32)], l: &Lingo, k: f32, m: &mut dyn Measure) -> Composition {
     let px = |v: f32| v * k;
-    let rows = fetch_rows(f, l);
+    let rows = fetch_rows(w, f, l);
     let mut marks = Vec::new();
     let mono = w.layout == FetchLayout::Terminal;
     let font = if mono { mandara_config::desktop_widgets::FontRole::Mono } else { w.look.font };
@@ -485,7 +503,7 @@ mod tests {
     #[test]
     fn info_widgets_lay_out() {
         let now = Local.with_ymd_and_hms(2026, 3, 4, 13, 0, 0).unwrap();
-        let f = FetchInfo { user: "demo".into(), host: "mandara-demo".into(), os: "Arch Linux".into(), kernel: "6.1".into(), desktop: "MangoWM".into(), cpu: "Ryzen".into(), gpu: "Radeon".into(), memory: (1 << 30, 1 << 34), uptime_s: 7200, shell: "fish".into(), screen: "1920×1080".into(), logo: None };
+        let f = FetchInfo { user: "demo".into(), host: "mandara-demo".into(), os: "Arch Linux".into(), kernel: "6.1".into(), desktop: "MangoWM".into(), cpu: "Ryzen".into(), gpu: "Radeon".into(), memory: (1 << 30, 1 << 34), uptime_s: 7200, shell: "fish".into(), screen: "1920×1080".into(), screen_full: "1920×1080 @ 60 Hz".into(), logo: None };
         for layout in [FetchLayout::Terminal, FetchLayout::Rows, FetchLayout::Grid] {
             let c = fetch(&FetchWidget { layout, ..Default::default() }, &f, &[("Primary".into(), 0x123456)], &l(), 1.0, &mut Fixed);
             assert!(c.size.0 > 100.0, "{layout:?}");
@@ -531,10 +549,10 @@ mod tests {
     fn the_machine_card_never_shows_an_empty_login_or_a_zero_uptime() {
         let mut f = FetchInfo { user: "demo".into(), host: "mandara-demo".into(), os: "Arch Linux".into(), uptime_s: 59, ..Default::default() };
         assert_eq!(fetch_head(&f).as_deref(), Some("demo@mandara-demo"));
-        assert!(fetch_rows(&f, &l()).iter().all(|(_, key, _)| *key != tk("Uptime")), "under a minute is not shown as 0 min");
+        assert!(fetch_rows(&FetchWidget::default(), &f, &l()).iter().all(|(_, key, _)| *key != tk("Uptime")), "under a minute is not shown as 0 min");
         f.uptime_s = 3 * 3600 + 25 * 60;
-        assert!(fetch_rows(&f, &l()).iter().any(|(_, key, value)| *key == tk("Uptime") && value == "3 h 25 min"));
-        assert!(fetch_rows(&f, &l()).iter().all(|(_, key, _)| *key != tk("Memory")), "an unknown memory size is left out");
+        assert!(fetch_rows(&FetchWidget::default(), &f, &l()).iter().any(|(_, key, value)| *key == tk("Uptime") && value == "3 h 25 min"));
+        assert!(fetch_rows(&FetchWidget::default(), &f, &l()).iter().all(|(_, key, _)| *key != tk("Memory")), "an unknown memory size is left out");
         f.host.clear();
         assert_eq!(fetch_head(&f).as_deref(), Some("demo"));
         f.user.clear();
@@ -542,6 +560,18 @@ mod tests {
         let c = fetch(&FetchWidget::default(), &f, &[], &l(), 1.0, &mut Fixed);
         let shown = texts(&c);
         assert!(shown.iter().all(|t| t != "@" && !t.contains("0 min") && !t.starts_with('─')), "{shown:?}");
+    }
+
+    #[test]
+    fn the_machine_card_shows_the_lines_picked_and_the_tile_its_short_screen() {
+        let f = FetchInfo { os: "Arch Linux".into(), kernel: "6.12.4".into(), shell: "fish".into(), screen: "2256×1504".into(), screen_full: "2256×1504 @ 60 Hz (1.5×)".into(), ..Default::default() };
+        let rows = |w: &FetchWidget| fetch_rows(w, &f, &l()).into_iter().map(|(_, key, value)| (key, value)).collect::<Vec<_>>();
+        let mut w = FetchWidget { rows: vec![FetchRow::Kernel, FetchRow::Screen], ..Default::default() };
+        assert_eq!(rows(&w), [(tk("Kernel"), "6.12.4".to_string()), (tk("Screen"), f.screen_full.clone())]);
+        FetchRow::Kernel.toggle_in(&mut w.rows);
+        FetchRow::Os.toggle_in(&mut w.rows);
+        w.layout = FetchLayout::Grid;
+        assert_eq!(rows(&w), [(tk("OS"), "Arch Linux".to_string()), (tk("Screen"), f.screen.clone())]);
     }
 
     #[test]

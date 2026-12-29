@@ -226,8 +226,61 @@ fn programs_in(command: &str) -> Vec<String> {
                 || c == ','
         })
         .filter(|w| !w.is_empty() && !w.starts_with('-'))
-        .map(|w| w.rsplit('/').next().unwrap_or(w).to_string())
+        .map(|w| base_name(w).to_string())
         .collect()
+}
+
+/// `command` without its environment assignments (`MENU='fuzzel -d' tool`
+/// runs `tool`). Only upper-case names count, so a compositor's own
+/// `bind=…` or `title="…"` stays.
+fn without_env(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    let mut at_word = true;
+    while let Some(c) = rest.chars().next() {
+        if at_word && let Some(value) = env_value(rest) {
+            // A quoted value ends at the same quote, escaped or not.
+            let quote = ["\\\"", "\"", "\\'", "'"].into_iter().find(|q| value.starts_with(q));
+            rest = match quote {
+                Some(q) => value[q.len()..].split_once(q).map_or("", |(_, after)| after),
+                None => &value[value.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '&' | '|')).unwrap_or(value.len())..],
+            };
+            continue;
+        }
+        at_word = !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | '$'));
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// What follows `NAME=` where `s` starts with an environment assignment.
+fn env_value(s: &str) -> Option<&str> {
+    let (name, value) = s.split_once('=')?;
+    let upper = |c: char| c.is_ascii_uppercase() || c == '_';
+    (name.starts_with(upper) && name.chars().all(|c| upper(c) || c.is_ascii_digit())).then_some(value)
+}
+
+/// The launcher among `known` that `bind` opens to start apps: not one that
+/// only shows another tool's choices (`fuzzel --dmenu`) or is being closed.
+fn launcher_in(bind: &str, known: &[&str]) -> Option<String> {
+    const CLOSERS: &[&str] = &["pkill", "killall", "pgrep", "pidof"];
+    without_env(bind).split([';', '&', '|']).find_map(|step| {
+        let words: Vec<&str> = step.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '(' | ')' | '[' | ']' | '{' | '}' | ',')).filter(|w| !w.is_empty()).collect();
+        let at = words.iter().position(|w| known.contains(&base_name(w)))?;
+        let tool = base_name(words[at]);
+        let chooser = words[at + 1..].iter().any(|arg| match *arg {
+            "--dmenu" | "-dmenu" | "dmenu" | "--show=dmenu" | "--from-stdin" => true,
+            "-d" => matches!(tool, "fuzzel" | "wofi" | "walker"),
+            _ => false,
+        });
+        (!chooser && !words[..at].iter().any(|w| CLOSERS.contains(&base_name(w)))).then(|| tool.to_string())
+    })
+}
+
+/// A program's name without its folder.
+fn base_name(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
 }
 
 /// The command started by an autostart line, if it is one.
@@ -539,14 +592,14 @@ fn replaced_tool(mandara_action: &str, bind: &str) -> Option<String> {
     ];
     const SESSION: &[&str] = &["wlogout", "wleave", "nwg-bar", "nwgbar"];
     const CLIPBOARD: &[&str] = &["cliphist", "clipman"];
-    let words = programs_in(bind);
+    let words = programs_in(&without_env(bind));
     let has = |list: &[&str]| words.iter().find(|w| list.contains(&w.as_str())).cloned();
     if let Some(shell) = has(SHELLS) {
         return Some(shell);
     }
     let a = mandara_action;
     if a.starts_with("launcher") {
-        return has(LAUNCHERS);
+        return launcher_in(bind, LAUNCHERS);
     }
     if a.starts_with("wallpaper") {
         return words
@@ -561,7 +614,7 @@ fn replaced_tool(mandara_action: &str, bind: &str) -> Option<String> {
         return has(SESSION);
     }
     if a.contains("clipboard") {
-        return has(CLIPBOARD).or_else(|| has(LAUNCHERS));
+        return has(CLIPBOARD).or_else(|| launcher_in(bind, LAUNCHERS));
     }
     None
 }
@@ -1773,6 +1826,36 @@ mod tests {
             matches!(validate_file(Target::Sway, &d.join("broken")), Validation::Invalid { report, .. } if report.contains("frobnicate"))
         );
         std::fs::remove_dir_all(d).ok();
+    }
+
+    /// A launcher showing another tool's choices isn't an app launcher, and
+    /// neither is one named in a variable handed to a script (issue 530).
+    #[test]
+    fn a_launcher_that_shows_choices_is_not_a_launcher_key() {
+        let opens = |bind: &str| takeover_action(bind).map(|(tool, _)| tool);
+        for launcher in [
+            "Mod+D { spawn \"fuzzel\"; }",
+            "Mod+D { spawn-sh \"pkill fuzzel || fuzzel --width 40\"; }",
+            "Mod+D hotkey-overlay-title=\"Apps\" { spawn \"/usr/bin/fuzzel\" \"--lines\" \"4\"; }",
+            "bind=SUPER,d,spawn,fuzzel",
+            "bind = SUPER, D, exec, GDK_BACKEND=wayland fuzzel",
+        ] {
+            assert_eq!(opens(launcher).as_deref(), Some("fuzzel"), "{launcher}");
+        }
+        assert_eq!(opens("bind = SUPER, D, exec, rofi -show drun").as_deref(), Some("rofi"));
+        assert_eq!(opens("bind = SUPER, V, exec, cliphist list | fuzzel -d | cliphist decode | wl-copy").as_deref(), Some("cliphist"));
+        for chooser in [
+            "Mod+Alt+S hotkey-overlay-title=\"Scrolling Screenshot\" {\n    spawn-sh \"WL_LONGSHOT_BIN=$HOME/.local/bin/wl-longshot-accent WL_LONGSHOT_MENU='fuzzel -d --anchor top --lines 4' exec wl-longshot-menu\";\n}",
+            "Mod+S { spawn-sh \"MENU=\\\"fuzzel -d\\\" pick\"; }",
+            "Mod+S { spawn-sh \"MENU=fuzzel pick\"; }",
+            "Mod+S { spawn \"fuzzel\" \"--dmenu\"; }",
+            "bind=SUPER,s,spawn_shell,list | fuzzel -d",
+            "bind = SUPER, S, exec, list | rofi -dmenu",
+            "bind = SUPER, S, exec, list | wofi --show dmenu",
+            "bind = SUPER, S, exec, pkill fuzzel",
+        ] {
+            assert_eq!(opens(chooser), None, "{chooser}");
+        }
     }
 
     #[test]

@@ -203,6 +203,18 @@ pub fn on_panel_open(id: &'static str, cx: &mut Context<FnView>, f: impl Fn(&App
     }))
 }
 
+/// Runs `f` with whether the panel `id` is open now, each time it opens or
+/// closes (dropped down or floating): for work that only its open panel needs.
+pub fn on_panel_shown(id: &'static str, cx: &mut Context<FnView>, f: impl Fn(bool, &mut App) + 'static) -> Option<Subscription> {
+    let mut open = false;
+    Some(cx.observe(&crate::state::shell(cx), move |_, _, cx| {
+        let shows = crate::games::attention::panel_open(id, cx);
+        if std::mem::replace(&mut open, shows) != shows {
+            f(shows, cx);
+        }
+    }))
+}
+
 /// Whether a panel that was `open` (or not) opens now that it `shows`.
 fn opens(open: &mut bool, shows: bool) -> bool {
     !std::mem::replace(open, shows) && shows
