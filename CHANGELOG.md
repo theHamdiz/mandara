@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The latest release is easier to spot on the website from a phone.
+
 ### Fixed
 
 - On phones, the website’s release badge keeps its dot round and wraps the
