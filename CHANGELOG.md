@@ -6,9 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Apps come to the front from the tray and notifications, the login screen shows
-its messages, sound works on more HDMI receivers, and screenshots can show or
-hide the mouse pointer.
+Scroll over the bar to change workspaces or windows, apps come to the front
+from the tray and notifications, the login screen shows its messages, and
+screenshots can show or hide the mouse pointer.
 
 ### New
 
@@ -20,6 +20,9 @@ hide the mouse pointer.
   birthday shows up each year in the clock panel. Google Contacts writes one
   with Export → vCard, so Mandara needs no access to your account. Thanks to
   @TheDifferentOne.
+- **Scroll through workspaces and windows on the bar.** The wheel over the
+  workspace pills switches workspaces, over the active window's title it goes
+  through the windows. Thanks to @fmitesh007.
 
 ### Improved
 

@@ -11,11 +11,11 @@
 //! `toggleview`), middle-click toggles the focused window onto the tag.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Background, Bounds, ColorSpace, InteractiveElement, IntoElement, MouseButton,
@@ -28,6 +28,7 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_plugins::{
     ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone,
 };
+use mandara_services::toplevels::Toplevel;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 use smallvec::SmallVec;
@@ -522,6 +523,160 @@ pub fn step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), Stri
     match next {
         Some(id) => dispatch(cx, |b| b.select_primary(monitor, id)),
         None => Ok(()),
+    }
+}
+
+thread_local! {
+    /// Focus steps the compositor hasn't been asked for yet, oldest first;
+    /// `None` while nothing is asking.
+    static FOCUS_STEPS: RefCell<Option<VecDeque<(String, bool)>>> = const { RefCell::new(None) };
+}
+
+/// Focuses the next (`forward`) or previous window on `monitor`'s active
+/// workspace, cycling around at the ends. The compositor is asked off the UI
+/// thread, one step after the other.
+pub fn focus_step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
+    let backend = hub(cx).read(cx).compositor.clone().ok_or("no supported compositor is running")?;
+    let step = (monitor.to_string(), forward);
+    let asking = FOCUS_STEPS.with_borrow_mut(|steps| {
+        let asking = steps.is_some();
+        steps.get_or_insert_default().push_back(step);
+        asking
+    });
+    if asking {
+        return Ok(());
+    }
+    cx.spawn(async move |cx| {
+        while let Some((monitor, forward)) = next_focus_step() {
+            let backend = backend.clone();
+            let (stepped, monitor) = cx.background_executor().spawn(async move { (backend.focus_window_step(&monitor, forward), monitor) }).await;
+            match stepped {
+                Ok(true) => {}
+                Ok(false) => {
+                    if let Some(id) = cx.update(|cx| focus_listed(&monitor, forward, cx))
+                        && !focus_arrives(id, cx).await
+                    {
+                        // The window won't take the focus: neither would the
+                        // steps after it lead anywhere.
+                        FOCUS_STEPS.with_borrow_mut(|steps| steps.as_mut().map(VecDeque::clear));
+                    }
+                }
+                Err(err) => tracing::warn!("scrolling through windows: {err:#}"),
+            }
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+/// The oldest step left; with none left, the next one starts asking again.
+fn next_focus_step() -> Option<(String, bool)> {
+    FOCUS_STEPS.with_borrow_mut(|steps| {
+        let step = steps.as_mut()?.pop_front();
+        if step.is_none() {
+            *steps = None;
+        }
+        step
+    })
+}
+
+/// How long a window asked for may take to get the focus.
+const FOCUS_ANSWER: Duration = Duration::from_millis(300);
+
+/// Waits until window `id` has the focus, so the next step goes on from it;
+/// `false` when it doesn't get it in time.
+async fn focus_arrives(id: u64, cx: &mut gpui::AsyncApp) -> bool {
+    let (tx, rx) = async_channel::bounded(1);
+    let late = tx.clone();
+    let _watch = cx.update(|cx| {
+        let windows = crate::windows::windows(cx)?;
+        let focused = move |windows: &crate::windows::Windows| windows.list().iter().any(|w| w.id == id && w.activated);
+        if focused(windows.read(cx)) {
+            let _ = tx.try_send(true);
+        }
+        Some(cx.observe(&windows, move |windows, cx| {
+            if focused(windows.read(cx)) {
+                let _ = tx.try_send(true);
+            }
+        }))
+    });
+    let timer = cx.background_executor().timer(FOCUS_ANSWER);
+    let _late = cx.background_executor().spawn(async move {
+        timer.await;
+        let _ = late.try_send(false);
+    });
+    rx.recv().await.unwrap_or(false)
+}
+
+/// [`focus_step`] by the window list. Returns the window asked for.
+fn focus_listed(monitor: &str, forward: bool, cx: &mut gpui::App) -> Option<u64> {
+    let next = crate::windows::windows(cx).and_then(|windows| {
+        let here = windows_here(windows.read(cx).list(), monitor, hub(cx).read(cx));
+        super::dock::model::focus_cycle_target(&here, forward).filter(|w| !w.activated).map(|w| w.id)
+    });
+    if let Some(id) = next {
+        crate::windows::activate(id, cx);
+    }
+    next
+}
+
+/// The windows on `monitor`'s active workspace, without minimized ones.
+fn windows_here(list: &[Toplevel], monitor: &str, hub: &crate::hub::Hub) -> Vec<Toplevel> {
+    // Windows are known by app and title only: one with a twin on another
+    // workspace may be that twin, so it counts only while it has the focus.
+    let surely_here = |w: &Toplevel| hub.clients.iter().filter(|c| c.app_id == w.app_id && c.title == w.title).all(|c| crate::switcher::client_visible(c, hub));
+    list.iter()
+        .filter(|w| !w.minimized && !crate::windows::is_shell(&w.app_id))
+        .filter(|w| w.outputs.is_empty() || w.outputs.iter().any(|o| o == monitor))
+        .filter(|w| w.activated || surely_here(w))
+        .cloned()
+        .collect()
+}
+
+thread_local! {
+    /// Wheel travel over a pill or title not yet turned into a step, per
+    /// monitor (touchpads send many small scrolls per swipe) and apart for
+    /// workspaces and windows.
+    static PILL_SCROLL: RefCell<HashMap<(String, bool), f32>> = RefCell::new(HashMap::new());
+}
+
+/// The step (`true`: up) that `notches` more over `monitor`'s pills or title
+/// complete, for its `windows` or its workspaces.
+fn pill_step(monitor: &str, windows: bool, notches: f32) -> Option<bool> {
+    PILL_SCROLL.with_borrow_mut(|m| crate::shell::take_scroll_step(m.entry((monitor.to_string(), windows)).or_default(), notches))
+}
+
+/// Wheel travel over a pill. Only Shift reads the sideways axis, where
+/// Shift+wheel arrives on Wayland: a plain sideways swipe is no step.
+fn pill_notches(e: &gpui::ScrollEvent, shift: bool) -> f32 {
+    let notches = crate::shell::scroll_notches(e);
+    if notches != 0.0 || !shift {
+        return notches;
+    }
+    match e.delta {
+        gpui::ScrollDelta::Lines(l) => l.x,
+        gpui::ScrollDelta::Pixels(p) => f32::from(p.x) / crate::plugins::audio::SCROLL_PX_PER_LINE,
+    }
+}
+
+/// Scrolling over a pill or the active window's title: steps workspaces, or
+/// the focus through the `windows` of the workspace. Accumulates through the
+/// same threshold as `bar_scroll`.
+///
+/// Many compositors tell only the focused window that Shift is held, so
+/// Shift+wheel over a pill is the shortcut and the title the way that always
+/// works.
+pub(super) fn wheel(e: &gpui::ScrollEvent, monitor: &str, windows: bool, cx: &mut gpui::App) {
+    let Some(up) = pill_step(monitor, windows, pill_notches(e, e.modifiers.shift)) else {
+        return;
+    };
+    let result = if windows {
+        focus_step(monitor, !up, cx)
+    } else {
+        step(monitor, !up, cx)
+    };
+    if let Err(err) = result {
+        tracing::warn!("scrolling on the bar: {err}");
     }
 }
 
@@ -1048,13 +1203,14 @@ fn overflow(extra: usize, fg: Color) -> AnyElement {
 }
 
 /// A tag's clicks: left views it, right toggles it into the composite
-/// view, middle toggles the focused window onto it.
+/// view, middle toggles the focused window onto it. Scrolling over it
+/// steps workspaces (plain wheel) or window focus (Shift+wheel).
 fn tag_actions(
     el: gpui::Stateful<gpui::Div>,
     monitor: &SharedString,
     id: u32,
 ) -> gpui::Stateful<gpui::Div> {
-    let (m1, m2) = (monitor.clone(), monitor.clone());
+    let (m1, m2, m3) = (monitor.clone(), monitor.clone(), monitor.clone());
     el.on_click(move |_, _, cx| {
         let _ = dispatch(cx, |b| b.select_primary(&m1, id));
     })
@@ -1065,6 +1221,10 @@ fn tag_actions(
     .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
         cx.stop_propagation();
         let _ = dispatch(cx, |b| b.toggle_client_tag(None, id));
+    })
+    .on_scroll(move |e: &gpui::ScrollEvent, _, cx| {
+        cx.stop_propagation();
+        wheel(e, &m3, e.modifiers.shift, cx);
     })
 }
 
@@ -1588,6 +1748,56 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_steps_once_and_sideways_only_with_shift() {
+        let line = crate::plugins::audio::SCROLL_PX_PER_LINE;
+        let swipe = |x: f32, y: f32| gpui::ScrollEvent { delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(x), gpui::px(y))), ..Default::default() };
+        assert_eq!(pill_notches(&swipe(line, 0.0), false), 0.0);
+        assert_eq!(pill_notches(&swipe(line, 0.0), true), 1.0);
+        assert_eq!(pill_notches(&swipe(0.0, -line), false), -1.0);
+        let steps: Vec<_> = (0..4).filter_map(|_| pill_step("DP-1", false, pill_notches(&swipe(0.0, -line / 4.0), false))).collect();
+        assert_eq!(steps, [false], "four quarter notches are one step");
+        assert_eq!(pill_step("DP-1", true, 0.75), None);
+        assert_eq!(pill_step("DP-1", false, 0.25), None, "travel towards a window is none towards a workspace");
+        assert_eq!(pill_step("DP-1", true, 0.25), Some(true));
+    }
+
+    #[gpui::test]
+    async fn a_step_waits_for_the_window_before_it(cx: &mut gpui::TestAppContext) {
+        let list = [1, 2].map(|id| Toplevel { id, activated: id == 1, ..Default::default() });
+        let windows = cx.update(|cx| crate::windows::init_for_test(list.to_vec(), cx));
+        let waiting = cx.spawn(async |mut cx| focus_arrives(2, &mut cx).await);
+        cx.run_until_parked();
+        assert!(!waiting.is_ready());
+        windows.update(cx, |w, cx| w.focus_for_test(2, cx));
+        assert!(waiting.await);
+        let refused = cx.spawn(async |mut cx| focus_arrives(1, &mut cx).await);
+        cx.executor().advance_clock(FOCUS_ANSWER);
+        assert!(!refused.await);
+    }
+
+    #[test]
+    fn the_wheel_visits_this_workspaces_windows_only() {
+        let window = |id: u64, output: &str| Toplevel { id, app_id: format!("app{id}"), title: format!("{id}"), outputs: vec![output.into()], ..Default::default() };
+        let client = |id: u64, tag: u32| ClientInfo { id, app_id: format!("app{id}"), title: format!("{id}"), monitor: "DP-1".into(), tags: vec![tag], ..Default::default() };
+        let mut hub = crate::hub::Hub::default();
+        hub.clients = vec![client(1, 1), client(2, 2), client(3, 1), client(4, 1)];
+        hub.navigation.insert(
+            "DP-1".into(),
+            NavigationModel::Workspaces { workspaces: [1, 2].map(|id| mandara_compositor::WorkspaceStatus { id, name: id.to_string(), active: id == 1, occupied: true, urgent: false, layout: String::new() }).into() },
+        );
+        let list = [window(4, "DP-1"), window(1, "DP-1"), window(2, "DP-1"), Toplevel { minimized: true, ..window(3, "DP-1") }, window(5, "DP-2")];
+        let here = windows_here(&list, "DP-1", &hub);
+        assert_eq!(here.iter().map(|w| w.id).collect::<Vec<_>>(), [4, 1]);
+
+        // Window 1 and one on the other workspace look the same: either may
+        // be the one there, unless it has the focus.
+        hub.clients.push(ClientInfo { tags: vec![2], ..client(1, 2) });
+        let twins = [window(4, "DP-1"), Toplevel { activated: true, ..window(1, "DP-1") }, window(1, "DP-1")];
+        let here = windows_here(&twins, "DP-1", &hub);
+        assert_eq!(here.iter().map(|w| (w.id, w.activated)).collect::<Vec<_>>(), [(4, false), (1, true)]);
+    }
 
     #[test]
     fn app_icons_are_looked_up_again_after_icons_were_installed() {

@@ -28,7 +28,11 @@ The rest of what's built in.
   that stretches as it travels. Neighbouring tags viewed together on MangoWM
   (right-click, `toggleview`) melt into one shape with a soft waist (a
   smooth minimum of their distance fields), and one Oklab gradient runs
-  across them all (River's, Pinnacle's and dwl's tags work the same way). Next to them, MangoWM
+  across them all (River's, Pinnacle's and dwl's tags work the same way).
+  Scrolling over them switches workspaces. Scrolling over the active
+  window's title moves the focus through the windows of the workspace; so
+  does Shift with the wheel over the pills, where the compositor tells the
+  bar that Shift is held. Next to them, MangoWM
   shows the tag's layout, Umbriel the active workspace's own layout, Sway
   its container layout, scroll whether new windows open side by side or one
   above another, dwl its layout symbol and River its layout generator (click to cycle),
