@@ -700,8 +700,9 @@ impl FetchRow {
 
     /// Switches `self` in `rows` on or off, keeping the display order.
     pub fn toggle_in(self, rows: &mut Vec<FetchRow>) {
-        if let Some(i) = rows.iter().position(|r| *r == self) {
-            rows.remove(i);
+        if rows.contains(&self) {
+            // (A file edited by hand may name it twice.)
+            rows.retain(|r| *r != self);
         } else {
             rows.push(self);
             rows.sort_by_key(|r| Self::ALL.iter().position(|a| a == r));

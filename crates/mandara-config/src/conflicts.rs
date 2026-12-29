@@ -267,14 +267,20 @@ fn launcher_in(bind: &str, known: &[&str]) -> Option<String> {
     const CLOSERS: &[&str] = &["pkill", "killall", "pgrep", "pidof"];
     without_env(bind).split([';', '&', '|']).find_map(|step| {
         let words: Vec<&str> = step.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '(' | ')' | '[' | ']' | '{' | '}' | ',')).filter(|w| !w.is_empty()).collect();
-        let at = words.iter().position(|w| known.contains(&base_name(w)))?;
-        let tool = base_name(words[at]);
-        let chooser = words[at + 1..].iter().any(|arg| match *arg {
-            "--dmenu" | "-dmenu" | "dmenu" | "--show=dmenu" | "--from-stdin" => true,
-            "-d" => matches!(tool, "fuzzel" | "wofi" | "walker"),
-            _ => false,
-        });
-        (!chooser && !words[..at].iter().any(|w| CLOSERS.contains(&base_name(w)))).then(|| tool.to_string())
+        // Sway runs several commands from one key: `exec a, exec b`.
+        words.split(|w| *w == "exec").find_map(|words| {
+            let at = words.iter().position(|w| known.contains(&base_name(w)))?;
+            let tool = base_name(words[at]);
+            let args = &words[at + 1..];
+            let chooser = args.iter().enumerate().any(|(i, arg)| match *arg {
+                "--dmenu" | "-dmenu" | "--show=dmenu" | "--from-stdin" => true,
+                // The mode's name, not any text (`--prompt dmenu`).
+                "dmenu" => i > 0 && matches!(args[i - 1], "--show" | "-show" | "-S"),
+                "-d" => matches!(tool, "fuzzel" | "wofi" | "walker"),
+                _ => false,
+            });
+            (!chooser && !words[..at].iter().any(|w| CLOSERS.contains(&base_name(w)))).then(|| tool.to_string())
+        })
     })
 }
 
@@ -1839,6 +1845,8 @@ mod tests {
             "Mod+D hotkey-overlay-title=\"Apps\" { spawn \"/usr/bin/fuzzel\" \"--lines\" \"4\"; }",
             "bind=SUPER,d,spawn,fuzzel",
             "bind = SUPER, D, exec, GDK_BACKEND=wayland fuzzel",
+            "bind = SUPER, D, exec, fuzzel --prompt dmenu",
+            "bindsym Mod4+d exec pkill fuzzel, exec fuzzel",
         ] {
             assert_eq!(opens(launcher).as_deref(), Some("fuzzel"), "{launcher}");
         }
@@ -1853,6 +1861,7 @@ mod tests {
             "bind = SUPER, S, exec, list | rofi -dmenu",
             "bind = SUPER, S, exec, list | wofi --show dmenu",
             "bind = SUPER, S, exec, pkill fuzzel",
+            "bindsym Mod4+s exec pkill fuzzel, exec list | fuzzel -d",
         ] {
             assert_eq!(opens(chooser), None, "{chooser}");
         }

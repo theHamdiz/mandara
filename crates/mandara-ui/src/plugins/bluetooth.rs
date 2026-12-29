@@ -246,26 +246,38 @@ fn searches_on_open(s: &BluetoothState) -> bool {
     s.powered && !s.discovering && !s.devices.iter().any(|d| d.connected)
 }
 
-/// The panel opened or closed. `searching`: the search running was started
-/// by the panel, which ends it as it closes; another program's, or one
-/// started by a command, goes on.
-fn panel_shown(open: bool, searching: &Cell<bool>, cx: &mut App) {
-    if open {
-        if searches_on_open(&hub(cx).read(cx).bluetooth) {
-            search(true, searching, cx);
-        }
-    } else if searching.get() {
-        search(false, searching, cx);
+/// Whether the search running was started by a panel, which ends it as it
+/// closes; another program's, or one started by a command, goes on. One
+/// answer for the panels of every bar, kept while a bar is rebuilt.
+#[derive(Default)]
+struct PanelSearch(bool);
+
+impl gpui::Global for PanelSearch {}
+
+/// The panel opened or closed.
+fn panel_shown(open: bool, cx: &mut App) {
+    let searching = cx.default_global::<PanelSearch>().0;
+    if let Some(on) = search_change(open, searching, &hub(cx).read(cx).bluetooth) {
+        search(on, cx);
+    }
+}
+
+/// Whether a panel that opened (`open`) or closed starts or stops a search.
+fn search_change(open: bool, searching: bool, s: &BluetoothState) -> Option<bool> {
+    match (open, searching) {
+        (true, false) => searches_on_open(s).then_some(true),
+        (false, true) => Some(false),
+        _ => None,
     }
 }
 
 /// Starts or stops a search from the panel.
-fn search(on: bool, searching: &Cell<bool>, cx: &mut App) {
-    searching.set(on);
+fn search(on: bool, cx: &mut App) {
+    cx.set_global(PanelSearch(on));
     send(cx, BluetoothCommand::SetDiscovery(on));
 }
 
-fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, searching: Rc<Cell<bool>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
+fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     move |palette, _, cx| {
         let shape = PanelShape::of(cx);
         let levels = battery_levels(cx);
@@ -285,8 +297,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, searchi
             .when(s.powered, |el| {
                 let fill = s.discovering.then(|| accent.with_alpha(SCANNING_FILL_ALPHA));
                 el.child(icon_button("bt-scan", "refresh", SCAN_BUTTON_PX, if s.discovering { accent } else { palette.on_surface_variant }, fill, {
-                    let (on, searching) = (s.discovering, searching.clone());
-                    move |_, cx| search(!on, &searching, cx)
+                    let on = s.discovering;
+                    move |_, cx| search(!on, cx)
                 }))
             })
             .when(s.available, |el| {
@@ -318,8 +330,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, searchi
             h += GAP + EMPTY_H;
             let mut block = div().flex().flex_col().items_center().child(empty_state("bluetooth", t("No devices yet"), t("Put a device in pairing mode, then search"), EMPTY_H - EMPTY_ACTION_H, palette));
             if !s.discovering {
-                let searching = searching.clone();
-                block = block.child(pill_button("bt-search", Some("search"), t("Search"), accent, palette, move |_, cx| search(true, &searching, cx)));
+                block = block.child(pill_button("bt-search", Some("search"), t("Search"), accent, palette, move |_, cx| search(true, cx)));
             }
             col = col.child(div().h(px(GAP))).child(reveal(&p, 1, block));
         } else {
@@ -474,9 +485,7 @@ pub fn register(r: &mut PluginRegistry) {
         let text_slot = RefCell::new(BarText::default());
         let bar = domain_view(Domains::BLUETOOTH, None, move |palette, _, cx| bar_view(&text_slot, palette, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
-        let searching = Rc::new(Cell::new(false));
-        let shown = searching.clone();
-        let panel = domain_view_observing(Domains::BLUETOOTH, None, move |cx| on_panel_shown(ID, cx, move |open, cx| panel_shown(open, &shown, cx)), panel_view(panel_cx.clone(), size_cell.clone(), searching), window, cx);
+        let panel = domain_view_observing(Domains::BLUETOOTH, None, move |cx| on_panel_shown(ID, cx, panel_shown), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),
@@ -497,7 +506,12 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("bluetooth scan", tk("Start or stop discovery"), |a, cx| request(cx, BluetoothCommand::SetDiscovery(a.bool(0)?)))
+        CommandSpec::new_output("bluetooth scan", tk("Start or stop discovery"), |a, cx| {
+            let on = a.bool(0)?;
+            // The command's search now, which no closing panel ends.
+            cx.set_global(PanelSearch(false));
+            request(cx, BluetoothCommand::SetDiscovery(on))
+        })
             .arg(ArgSpec::required("state", ArgKind::Bool, tk("on / off"))),
     );
     r.command(
@@ -542,6 +556,19 @@ mod tests {
         s.devices.push(device("Mouse", true));
         s.devices.push(device("Pad", true));
         assert_eq!(shown(&s), Shown::Several(3));
+    }
+
+    /// Every bar's panel hears of an opening and a closing; one search
+    /// starts, and only the panel's own is stopped.
+    #[test]
+    fn panels_start_one_search_and_stop_only_their_own() {
+        let s = BluetoothState { available: true, powered: true, ..Default::default() };
+        assert_eq!(search_change(true, false, &s), Some(true));
+        assert_eq!(search_change(true, true, &s), None, "a second bar's panel");
+        assert_eq!(search_change(false, true, &s), Some(false));
+        assert_eq!(search_change(false, false, &s), None, "a command's search goes on");
+        assert_eq!(search_change(true, false, &BluetoothState { discovering: true, ..s.clone() }), None);
+        assert_eq!(search_change(true, false, &BluetoothState { powered: false, ..s }), None);
     }
 
     #[test]

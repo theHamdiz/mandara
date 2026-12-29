@@ -568,6 +568,7 @@ mod tests {
         let rows = |w: &FetchWidget| fetch_rows(w, &f, &l()).into_iter().map(|(_, key, value)| (key, value)).collect::<Vec<_>>();
         let mut w = FetchWidget { rows: vec![FetchRow::Kernel, FetchRow::Screen], ..Default::default() };
         assert_eq!(rows(&w), [(tk("Kernel"), "6.12.4".to_string()), (tk("Screen"), f.screen_full.clone())]);
+        w.rows.insert(0, FetchRow::Kernel); // a file that names it twice
         FetchRow::Kernel.toggle_in(&mut w.rows);
         FetchRow::Os.toggle_in(&mut w.rows);
         w.layout = FetchLayout::Grid;

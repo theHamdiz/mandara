@@ -2287,8 +2287,10 @@ fn monitor_rows(id: &str, rows: &[MonitorRow], p: &MandaraPalette, cx: &mut Cont
 fn fetch_lines(id: &str, rows: &[dw::FetchRow], p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
     let chips = dw::FetchRow::ALL.into_iter().map(|r| {
         let (on, wid) = (rows.contains(&r), id.to_string());
-        div()
-            .id(SharedString::from(format!("dw-f-{r:?}-{id}")))
+        let label = tr(mandara_ui::backdrop::widgets::info::fetch_label(r)).to_string();
+        let el = div().id(SharedString::from(format!("dw-f-{r:?}-{id}")));
+        let el = super::keyboard::key_target_in(el, if on { p.on_primary } else { p.primary });
+        super::keyboard::switch_role(el, label.clone(), on)
             .px(px(SPACE_10_PX))
             .h(px(DIM_28_PX))
             .rounded_full()
@@ -2297,7 +2299,7 @@ fn fetch_lines(id: &str, rows: &[dw::FetchRow], p: &MandaraPalette, cx: &mut Con
             .text_size(px(TEXT_12_PX))
             .when(on, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()))
             .when(!on, |el| el.bg(p.surface_container_high.hsla()).text_color(p.on_surface_variant.hsla()))
-            .child(tr(mandara_ui::backdrop::widgets::info::fetch_label(r)).to_string())
+            .child(label)
             .cursor_pointer()
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 edit(cx, &wid, move |w| {

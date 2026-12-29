@@ -137,6 +137,22 @@ fn request(cx: &mut App, command: NetworkCommand) -> Result<Output, String> {
 }
 
 /// Whether opening the panel looks for networks again.
+/// When a Network panel last looked for networks: one time for the panels of
+/// every bar, which all hear of an opening.
+#[derive(Default)]
+struct LastScan(Option<Instant>);
+
+impl gpui::Global for LastScan {}
+
+/// The panel opened or closed: opening it looks for networks.
+fn panel_shown(open: bool, cx: &mut App) {
+    let now = Instant::now();
+    if open && hub(cx).read(cx).network.wifi_enabled && scan_due(cx.default_global::<LastScan>().0, now) {
+        cx.set_global(LastScan(Some(now)));
+        send(cx, NetworkCommand::Scan);
+    }
+}
+
 fn scan_due(last: Option<Instant>, now: Instant) -> bool {
     last.is_none_or(|last| now.saturating_duration_since(last) >= SCAN_COOLDOWN)
 }
@@ -709,14 +725,7 @@ pub fn register(r: &mut PluginRegistry) {
         let name = RefCell::new(bar_chip::TextSlot::default());
         let bar = domain_view(Domains::NETWORK, None, move |palette, _, cx| bar_view(&name, palette, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
-        let scanned = Cell::new(None::<Instant>);
-        let scan = move |open: bool, cx: &mut App| {
-            if open && hub(cx).read(cx).network.wifi_enabled && scan_due(scanned.get(), Instant::now()) {
-                scanned.set(Some(Instant::now()));
-                send(cx, NetworkCommand::Scan);
-            }
-        };
-        let panel = domain_view_observing(Domains::NETWORK, None, move |cx| on_panel_shown(ID, cx, scan), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
+        let panel = domain_view_observing(Domains::NETWORK, None, move |cx| on_panel_shown(ID, cx, panel_shown), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),
