@@ -25,21 +25,34 @@ impl Focus {
     /// Chooses the active output even on an empty workspace. Call this
     /// from a worker because the native driver may make an IPC request.
     pub(crate) fn select<'a>(&self, captures: &'a [Capture]) -> Option<&'a Capture> {
+        self.select_on(captures, self.monitor().as_deref())
+    }
+
+    /// [`Self::select`] with the active output already asked for.
+    pub(crate) fn select_on<'a>(&self, captures: &'a [Capture], monitor: Option<&str>) -> Option<&'a Capture> {
+        select(captures, monitor, self.window_geometry())
+    }
+
+    /// The active output's name. Call this from a worker, like
+    /// [`Self::select`].
+    pub(crate) fn monitor(&self) -> Option<String> {
         let active = self
             .compositor
             .as_ref()
             .and_then(|c| c.get_monitors().ok())
             .and_then(|monitors| monitors.into_iter().find(|m| m.active).map(|m| m.name));
-        let monitor = active
-            .as_deref()
-            .or_else(|| self.window.as_ref().map(|c| c.monitor.as_str()));
-        select(captures, monitor, self.window_geometry())
+        active.or_else(|| self.window.as_ref().map(|c| c.monitor.clone()))
     }
 
     /// Moves the chosen frame out of its batch without cloning its pixels.
     /// Reference identity also keeps unnamed outputs distinct.
-    pub(crate) fn take(&self, mut captures: Vec<Capture>) -> Option<Capture> {
-        let selected = self.select(&captures)?;
+    pub(crate) fn take(&self, captures: Vec<Capture>) -> Option<Capture> {
+        self.take_on(captures, self.monitor().as_deref())
+    }
+
+    /// [`Self::take`] with the active output already asked for.
+    pub(crate) fn take_on(&self, mut captures: Vec<Capture>, monitor: Option<&str>) -> Option<Capture> {
+        let selected = self.select_on(&captures, monitor)?;
         let index = captures
             .iter()
             .position(|capture| std::ptr::eq(capture, selected))?;

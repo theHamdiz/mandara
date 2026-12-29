@@ -152,6 +152,18 @@ pub(super) fn capture_in(cx: &mut App) {
 /// Moves the capture toolbar to the other screen edge (saved to
 /// `screenshot.toolbar_position`) and returns the new edge. The idle
 /// toolbar is reopened there (a layer surface cannot change its anchor).
+/// Whether the tool records a video instead of taking a picture.
+pub(super) fn records(cx: &App) -> bool {
+    cx.try_global::<Session>().is_some_and(|s| s.record)
+}
+
+/// Saves whether pictures include the pointer (Studio's setting too).
+pub(super) fn set_pointer(on: bool, cx: &mut App) {
+    crate::state::update_config(cx, |c| {
+        c.plugins.settings.entry(crate::plugins::screenshot::ID.to_string()).or_default().insert("cursor".into(), toml::Value::Boolean(on));
+    });
+}
+
 pub(super) fn flip_position(cx: &mut App) -> ToolbarPosition {
     let next = settings(cx).flipped_position();
     let value = toml::Value::try_from(next).unwrap_or_else(|_| toml::Value::String("top".into()));
@@ -341,16 +353,26 @@ fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipV
             return;
         }
         let task = cx.background_executor().spawn(async move {
-            let captures = mandara_plugins::guard("screen capture", || {
-                mandara_services::screencopy::capture_all_with(cursor).map_err(|e| format!("{e:#}"))
-            })
-            .unwrap_or_else(|| Err(t("internal error while capturing (logged)").into()))?;
+            use mandara_services::screencopy;
+            let monitor = focus.monitor();
+            // The same moment with the pointer the other way, for the
+            // toolbar's pointer button.
+            let (captures, other) = std::thread::scope(|scope| {
+                let other = monitor.as_deref().filter(|_| !record).map(|name| scope.spawn(move || screencopy::capture_output(name, !cursor)));
+                let captures = mandara_plugins::guard("screen capture", || screencopy::capture_all_with(cursor).map_err(|e| format!("{e:#}")))
+                    .unwrap_or_else(|| Err(t("internal error while capturing (logged)").into()));
+                (captures, other.and_then(|other| other.join().ok()?.ok()))
+            });
             let mut capture = focus
-                .take(captures)
+                .take_on(captures?, monitor.as_deref())
                 .ok_or_else(|| t("no outputs to capture").to_string())?;
             let frozen = crate::capture_pixels::freeze(&mut capture)
                 .ok_or_else(|| t("the compositor returned an unexpected frame size").to_string())?;
-            Ok::<_, String>((capture, frozen))
+            let pointer = other.filter(|other| other.output == capture.output).map(|other| super::Pointer {
+                drawn: cursor,
+                other: crate::capture_pixels::Patch::between(&capture, frozen.as_bytes(0).unwrap_or_default(), &other),
+            });
+            Ok::<_, String>((capture, frozen, pointer))
         });
         let captures = task.await;
         cx.update(|cx| {
@@ -361,7 +383,7 @@ fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipV
                 report(Err(err), cx);
                 apply(Input::Close, cx);
             };
-            let (capture, frozen) = match captures {
+            let (capture, frozen, pointer) = match captures {
                 Ok(c) => c,
                 Err(err) => {
                     return fail(
@@ -370,7 +392,7 @@ fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipV
                     );
                 }
             };
-            open_overlay(capture, frozen, cx);
+            open_overlay(capture, frozen, pointer, cx);
         });
     })
     .detach();
@@ -380,6 +402,7 @@ fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipV
 fn open_overlay(
     capture: mandara_services::screencopy::Capture,
     frozen: std::sync::Arc<gpui::RenderImage>,
+    pointer: Option<super::Pointer>,
     cx: &mut App,
 ) {
     let (mode, record, preselect) = {
@@ -392,7 +415,7 @@ fn open_overlay(
     };
     let spec = crate::capture_output::overlay(&capture, cx);
     match cx.open_window(spec.window_options(), move |window, cx| {
-        cx.new(|cx| SnipView::new(capture, frozen, mode, record, preselect, window, cx))
+        cx.new(|cx| SnipView::new(capture, frozen, pointer, mode, record, preselect, window, cx))
     }) {
         Ok(handle) => {
             let reply = {

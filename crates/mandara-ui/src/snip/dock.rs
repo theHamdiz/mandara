@@ -159,6 +159,27 @@ pub(super) fn icon_button(id: &'static str, glyph: &'static str, hint: impl Into
         .tooltip(tip(hint, palette))
 }
 
+/// The button that puts the pointer in pictures, lit while it is in.
+pub(super) fn pointer_button(id: &'static str, on: bool, palette: &MandaraPalette, ts: f32) -> Stateful<Div> {
+    let (glyph, ink) = if on { ("pointer-shown", palette.primary) } else { ("pointer-hidden", palette.on_surface) };
+    let hint = format!("{} · P", t("Include the pointer"));
+    let (side, hover) = (bar::BUTTON * ts, palette.on_surface.with_alpha(alpha::HOVER_FILLED));
+    let bg = on.then(|| palette.primary.with_alpha(alpha::HOVER_FILLED));
+    let el = div().id(id).size(px(side)).flex_none();
+    designed(el, id, side, true, Ink { bg, hover: bg.unwrap_or(hover), outline: None }, Some(palette), |el| {
+        el.rounded(px(crate::style::radius(bar::BUTTON_RADIUS) * ts)).when_some(bg, |el, bg| el.bg(bg.hsla())).hover(move |s| s.bg(bg.unwrap_or(hover).hsla()))
+    })
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .role(gpui::Role::Switch)
+        .aria_label(t("Include the pointer"))
+        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+        .child(icon(glyph, bar::ICON * ts, ink))
+        .tooltip(tip(hint, palette))
+}
+
 /// An icon + label button; `primary` is filled with the accent.
 fn text_button(id: &'static str, glyph: &'static str, label: impl Into<SharedString>, hint: impl Into<SharedString>, primary: bool, palette: &MandaraPalette, ts: f32) -> Stateful<Div> {
     let (bg, fg) = if primary { (palette.primary, palette.on_primary) } else { (palette.on_surface.with_alpha(alpha::HOVER), palette.on_surface) };
@@ -245,6 +266,7 @@ impl DockView {
             "m" => {
                 session::flip_position(cx);
             }
+            "p" if !session::records(cx) => session::set_pointer(!self.shot.cursor, cx),
             "r" => self.set_mode(SnipMode::Region, cx),
             "w" => self.set_mode(SnipMode::Window, cx),
             "s" => self.set_mode(SnipMode::Screen, cx),
@@ -320,6 +342,10 @@ impl Render for DockView {
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| session::capture_in(cx))),
             )
             .child(separator(&palette, ts))
+            .children((!session::records(cx)).then(|| {
+                let on = self.shot.cursor;
+                pointer_button("dock-pointer", on, &palette, ts).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| session::set_pointer(!on, cx)))
+            }))
             .child(icon_button("dock-move", move_glyph(position), move_hint(position), &palette, ts).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                 session::flip_position(cx);
             })))

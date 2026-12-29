@@ -190,9 +190,28 @@ enum Phase {
     Failed(String),
 }
 
+/// The frozen screen with and without the pointer.
+#[derive(Clone)]
+struct Pointer {
+    /// The frozen picture has the pointer.
+    drawn: bool,
+    /// What differs in the other picture (`None`: nothing, the pointer was
+    /// on another screen).
+    other: Option<crate::capture_pixels::Patch>,
+}
+
+impl Pointer {
+    /// The patch that makes the frozen picture have the pointer or not.
+    fn patch(&self, shown: bool) -> Option<&crate::capture_pixels::Patch> {
+        self.other.as_ref().filter(|_| shown != self.drawn)
+    }
+}
+
 pub struct SnipView {
     capture: Arc<Capture>,
     frozen: Arc<RenderImage>,
+    /// The toolbar's pointer button (`None`: no second picture to change to).
+    with_pointer: Option<Pointer>,
     /// Window rects in this output's logical coordinates.
     windows: Vec<(String, Rect)>,
     picks: picks::Picks,
@@ -253,7 +272,7 @@ pub fn report(result: Result<String, String>, cx: &mut App) {
 }
 
 impl SnipView {
-    fn new(capture: Capture, frozen: Arc<RenderImage>, mode: SnipMode, record: bool, preselect: Preselect, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(capture: Capture, frozen: Arc<RenderImage>, with_pointer: Option<Pointer>, mode: SnipMode, record: bool, preselect: Preselect, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (ox, oy) = (capture.logical.0 as f32, capture.logical.1 as f32);
         let hub = crate::hub::hub(cx).read(cx);
         let canvas = hub.compositor.as_ref().is_some_and(|c| c.kind() == mandara_compositor::CompositorKind::DriftWM);
@@ -293,6 +312,7 @@ impl SnipView {
         focus.focus(window, cx);
         Self {
             frozen,
+            with_pointer,
             capture: Arc::new(capture),
             windows,
             mode,
@@ -514,6 +534,7 @@ impl SnipView {
         let capture = self.capture.clone();
         let frozen = self.frozen.clone();
         let shot = self.shot.clone();
+        let pointer = self.pointer_patch().cloned();
         // Annotations move into the cropped image's pixel space.
         let scale = capture.scale();
         let shapes: Vec<Annotation> = if self.mode == SnipMode::Region {
@@ -535,6 +556,10 @@ impl SnipView {
         let task = cx.background_executor().spawn(async move {
             mandara_plugins::guard("screenshot encode", || {
                 let mut image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                if let Some(pointer) = &pointer {
+                    let (x, y, ..) = crate::capture_pixels::crop_bounds(&capture, (r.x, r.y, r.w, r.h));
+                    pointer.lay_over(&mut image, (x, y));
+                }
                 picks::mask(&mut image, r, scale, &gaps);
                 annotate(&mut image, &shapes);
                 let delivered = deliver_with(&image, &shot, save, copy).map(|res| describe(&res));
@@ -582,6 +607,8 @@ impl SnipView {
         let frozen = self.frozen.clone();
         let script = mandara_services::ocr::Script::parse(&crate::state::config(cx).read(cx).snapshot().plugins.setting(crate::plugins::screenshot::ID, "ocr_language", String::from("auto")));
         let fetching = self.fetching.clone();
+        // The pointer never hides a letter.
+        let pointer = self.with_pointer.as_ref().and_then(|p| p.patch(false)).cloned();
         let task = cx.background_executor().spawn(async move {
             mandara_plugins::guard("screenshot text", || -> Result<String, String> {
                 use std::sync::atomic::Ordering;
@@ -591,6 +618,10 @@ impl SnipView {
                 }
                 fetching.store(u32::MAX, Ordering::Relaxed);
                 let mut image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                if let Some(pointer) = &pointer {
+                    let (x, y, ..) = crate::capture_pixels::crop_bounds(&capture, (r.x, r.y, r.w, r.h));
+                    pointer.lay_over(&mut image, (x, y));
+                }
                 picks::mask(&mut image, r, capture.scale(), &gaps);
                 let text = mandara_services::ocr::recognize(&image, script)?;
                 mandara_services::clipboard::serve(text.clone().into_bytes(), None)?;
@@ -656,6 +687,22 @@ impl SnipView {
         if !self.closing {
             session::set_mode(self.mode, cx);
             session::capture_in(cx);
+        }
+    }
+
+    /// What to lay over the frozen screen so it has the pointer, or not, as
+    /// the setting says.
+    fn pointer_patch(&self) -> Option<&crate::capture_pixels::Patch> {
+        self.with_pointer.as_ref()?.patch(self.shot.cursor)
+    }
+
+    /// Puts the pointer in the picture or takes it out (saved to the
+    /// settings).
+    fn flip_pointer(&mut self, cx: &mut Context<Self>) {
+        if self.with_pointer.is_some() && !self.closing {
+            self.shot.cursor = !self.shot.cursor;
+            session::set_pointer(self.shot.cursor, cx);
+            cx.notify();
         }
     }
 
@@ -838,6 +885,7 @@ impl Render for SnipView {
                 "t" if e.keystroke.modifiers.control => this.act(Action::Text, cx),
                 "t" => this.delay(cx),
                 "m" => this.flip_toolbar(cx),
+                "p" => this.flip_pointer(cx),
                 "z" if e.keystroke.modifiers.control => {
                     this.shapes.pop();
                     cx.notify();
@@ -855,6 +903,10 @@ impl Render for SnipView {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.press(pos(e.position), false, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.pause(this.escape_input(), cx)))
             .child(img(ImageSource::Render(self.frozen.clone())).absolute().top_0().left_0().size_full().object_fit(ObjectFit::Fill))
+            .children(self.pointer_patch().map(|patch| {
+                let (image, [x, y, w, h]) = patch.placed(self.capture.scale());
+                img(ImageSource::Render(image)).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill)
+            }))
             .child(drag_listeners(cx.entity()));
         for (x, y, w, h) in bands {
             if w > 0.0 && h > 0.0 {
@@ -1130,6 +1182,7 @@ impl Render for SnipView {
         let leave = group()
             // Leave snipping (timer, pause), move the toolbar, close.
             .children((!stacked).then(|| dock::separator(&palette, ts)))
+            .children(self.with_pointer.is_some().then(|| dock::pointer_button("snip-pointer", self.shot.cursor, &palette, ts).keep_inside().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.flip_pointer(cx)))))
             .child(dock::icon_button("snip-delay", "timer", dock::delay_hint(self.shot.countdown_secs()), &palette, ts).keep_inside().on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.delay(cx))))
             .child(
                 dock::icon_button(
