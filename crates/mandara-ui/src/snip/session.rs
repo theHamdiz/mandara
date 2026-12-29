@@ -149,9 +149,6 @@ pub(super) fn capture_in(cx: &mut App) {
     send(Input::Delay(u32::try_from(secs).unwrap_or(u32::MAX)), cx);
 }
 
-/// Moves the capture toolbar to the other screen edge (saved to
-/// `screenshot.toolbar_position`) and returns the new edge. The idle
-/// toolbar is reopened there (a layer surface cannot change its anchor).
 /// Whether the tool records a video instead of taking a picture.
 pub(super) fn records(cx: &App) -> bool {
     cx.try_global::<Session>().is_some_and(|s| s.record)
@@ -164,6 +161,9 @@ pub(super) fn set_pointer(on: bool, cx: &mut App) {
     });
 }
 
+/// Moves the capture toolbar to the other screen edge (saved to
+/// `screenshot.toolbar_position`) and returns the new edge. The idle
+/// toolbar is reopened there (a layer surface cannot change its anchor).
 pub(super) fn flip_position(cx: &mut App) -> ToolbarPosition {
     let next = settings(cx).flipped_position();
     let value = toml::Value::try_from(next).unwrap_or_else(|_| toml::Value::String("top".into()));
