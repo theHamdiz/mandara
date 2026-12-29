@@ -11985,3 +11985,4 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
+Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.

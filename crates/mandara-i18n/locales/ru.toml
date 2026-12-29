@@ -12802,3 +12802,4 @@
 "Plasma only" = "Только для Plasma"
 "The bar chip is hidden" = "Элемент панели скрыт"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Нажмите на глаз у «{name}» в Studio → Панели → Панель, чтобы снова показать его; экранные индикаторы работают в любом случае."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Не удалось снова включить индикаторы громкости и яркости Plasma ({error}). Mandara всё ещё установлена: запустите удаление ещё раз."

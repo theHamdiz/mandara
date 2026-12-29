@@ -12854,3 +12854,4 @@
 "Plasma only" = "لـ Plasma فقط"
 "The bar chip is hidden" = "عنصر الشريط مخفي"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "اضغط على العين بجانب «{name}» في الستوديو ← الأشرطة ← الشريط لإظهاره من جديد؛ المؤشرات على الشاشة تعمل في الحالتين."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "تعذّر إرجاع مؤشرات الصوت والسطوع الخاصة بـ Plasma ({error}). ما زالت المندرة مثبّتة: أعد تشغيل أمر الإزالة."

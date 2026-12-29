@@ -12529,3 +12529,4 @@
 "Plasma only" = "শুধু Plasma-র জন্য"
 "The bar chip is hidden" = "বারের আইটেমটি লুকানো"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "আবার দেখাতে স্টুডিও → বারসমূহ → বার-এ “{name}”-এর চোখ চিহ্নে চাপুন; অন-স্ক্রিন ডিসপ্লে উভয় ক্ষেত্রেই কাজ করে।"
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasma-র নিজস্ব ভলিউম ও উজ্জ্বলতার সূচক আবার চালু করা যায়নি ({error})। Mandara এখনও ইনস্টল আছে: আনইনস্টল আবার চালান।"

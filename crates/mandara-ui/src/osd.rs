@@ -681,20 +681,59 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
     }
 }
 
+/// What Plasma's own pills should be, and are. Changes are made one at a
+/// time, each for what was asked last.
+struct PlasmaPills {
+    /// Off (`true`) or Plasma's to show; `None` before the first request.
+    asked: Option<bool>,
+    done: Option<bool>,
+    /// What didn't work: tried again at the next request.
+    failed: Option<bool>,
+    busy: bool,
+}
+
+impl PlasmaPills {
+    const NEW: Self = Self { asked: None, done: None, failed: None, busy: false };
+
+    /// Asks for `off`; whether somebody has to start on it.
+    fn ask(&mut self, off: bool) -> bool {
+        self.asked = Some(off);
+        self.failed = None;
+        let start = !self.busy && self.done != self.asked;
+        self.busy |= start;
+        start
+    }
+
+    /// The next change to make, until there is none.
+    fn next(&mut self) -> Option<bool> {
+        let next = self.asked.filter(|off| self.done != Some(*off) && self.failed != Some(*off));
+        self.busy = next.is_some();
+        next
+    }
+
+    fn ended(&mut self, off: bool, ok: bool) {
+        (self.done, self.failed) = if ok { (Some(off), None) } else { (None, Some(off)) };
+    }
+}
+
 /// On Plasma, keeps its own pills off while `alone`, and gives them back.
 fn follow_plasma(alone: bool, cx: &App) {
-    /// What Plasma was asked for last: 0 nothing yet, else 1 + `alone`.
-    static ASKED: AtomicU32 = AtomicU32::new(0);
-    let ask = 1 + u32::from(alone);
-    if mandara_compositor::detected() != Some(mandara_compositor::CompositorKind::KWin) || ASKED.swap(ask, Ordering::Relaxed) == ask {
+    static PILLS: std::sync::Mutex<PlasmaPills> = std::sync::Mutex::new(PlasmaPills::NEW);
+    fn pills() -> std::sync::MutexGuard<'static, PlasmaPills> {
+        PILLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    if mandara_compositor::detected() != Some(mandara_compositor::CompositorKind::KWin) || !pills().ask(alone) {
         return;
     }
-    cx.background_spawn(async move {
-        // One at a time, each for what was asked last.
-        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Err(err) = mandara_services::plasma_osd::sync(ASKED.load(Ordering::Relaxed) > 1) {
-            tracing::warn!("Plasma's own pills: {err:#}");
+    cx.background_spawn(async {
+        loop {
+            // The lock is not held while Plasma's setting is written.
+            let Some(off) = pills().next() else { return };
+            let done = mandara_services::plasma_osd::sync(off);
+            if let Err(err) = &done {
+                tracing::warn!("Plasma's own pills: {err:#}");
+            }
+            pills().ended(off, done.is_ok());
         }
     })
     .detach();
@@ -1450,6 +1489,31 @@ pub fn register(r: &mut PluginRegistry) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plasmas_pills_follow_the_last_request_and_try_again() {
+        let mut pills = PlasmaPills::NEW;
+        assert!(pills.ask(true));
+        assert_eq!(pills.next(), Some(true));
+        // Changed again meanwhile: the same worker makes that change next.
+        assert!(!pills.ask(false));
+        pills.ended(true, true);
+        assert_eq!(pills.next(), Some(false));
+        pills.ended(false, true);
+        assert_eq!(pills.next(), None);
+        assert!(!pills.ask(false));
+        // One that failed isn't tried in a circle, but at the next request.
+        assert!(pills.ask(true));
+        assert_eq!(pills.next(), Some(true));
+        pills.ended(true, false);
+        assert_eq!(pills.next(), None);
+        assert!(pills.ask(true));
+        assert_eq!(pills.next(), Some(true));
+        // What an older failure leaves behind doesn't hold up a newer one.
+        assert!(!pills.ask(false));
+        pills.ended(true, false);
+        assert_eq!(pills.next(), Some(false));
+    }
+
     #[test]
     fn a_backlight_write_with_ddc_monitors_ends_when_both_answer() {
         use std::time::Duration;

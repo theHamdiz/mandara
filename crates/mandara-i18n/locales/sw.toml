@@ -12426,3 +12426,4 @@
 "Plasma only" = "Kwa Plasma pekee"
 "The bar chip is hidden" = "Kipengee cha upau kimefichwa"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Bonyeza jicho la “{name}” katika Studio → Pau → Upau ili kukionyesha tena; maonyesho ya skrini hufanya kazi vyovyote."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Viashiria vya sauti na mwangaza vya Plasma havikuweza kuwashwa tena ({error}). Mandara bado imesakinishwa: endesha uondoaji tena."

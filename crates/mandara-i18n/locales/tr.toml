@@ -12767,3 +12767,4 @@
 "Plasma only" = "Yalnızca Plasma için"
 "The bar chip is hidden" = "Çubuk öğesi gizli"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Yeniden göstermek için Studio → Çubuklar → Çubuk içinde “{name}” öğesinin gözüne basın; ekran göstergeleri her iki durumda da çalışır."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasma'nın kendi ses ve parlaklık göstergeleri yeniden açılamadı ({error}). Mandara hâlâ kurulu: kaldırma işlemini yeniden çalıştırın."

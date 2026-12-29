@@ -12425,3 +12425,4 @@
 "Plasma only" = "Somente no Plasma"
 "The bar chip is hidden" = "O item da barra está oculto"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Pressione o olho de “{name}” em Studio → Barras → Barra para mostrá-lo de novo; os avisos na tela funcionam dos dois jeitos."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Não foi possível reativar os indicadores de volume e brilho do Plasma ({error}). O Mandara continua instalado: execute a desinstalação novamente."

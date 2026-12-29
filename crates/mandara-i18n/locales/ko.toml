@@ -12527,3 +12527,4 @@
 "Plasma only" = "Plasma 전용"
 "The bar chip is hidden" = "바 항목이 숨겨져 있습니다"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "다시 표시하려면 Studio → 바 → 바에서 “{name}”의 눈 아이콘을 누르세요. 화면 표시(OSD)는 어느 쪽이든 동작합니다."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasma의 볼륨 및 밝기 표시를 다시 켜지 못했습니다({error}). Mandara는 아직 설치되어 있습니다. 제거를 다시 실행하세요."

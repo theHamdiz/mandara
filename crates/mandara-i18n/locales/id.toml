@@ -12528,3 +12528,4 @@
 "Plasma only" = "Hanya untuk Plasma"
 "The bar chip is hidden" = "Item bilah disembunyikan"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Tekan ikon mata pada “{name}” di Studio → Bilah → Bilah untuk menampilkannya lagi; tampilan di layar tetap berfungsi."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Indikator volume dan kecerahan bawaan Plasma tidak dapat diaktifkan lagi ({error}). Mandara masih terpasang: jalankan pencopotan sekali lagi."

@@ -166,6 +166,10 @@ pub trait LoginProbe {
     /// FreeBSD: what `greeter power-rule --apply` would change, when
     /// anything (`Err`: why it can't, such as polkit missing).
     fn power_rule_plan(&self) -> Result<Option<String>, String>;
+    /// Puts back what Mandara changed in the desktop it ran on (Plasma's own
+    /// pills), once the shell, asked to quit, is gone. Nothing when it
+    /// changed nothing.
+    fn restore_desktop(&self) -> Result<(), String>;
 }
 
 /// What was detected about the system.
@@ -2448,6 +2452,11 @@ impl<'a> Installer<'a> {
             } else {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
+        }
+        // While Mandara is still here to try again: one that can't be put
+        // back stops the uninstall.
+        if !self.dry() {
+            self.probe.restore_desktop()?;
         }
         // Companions first, each with its rollback copy: one that can't be
         // removed stops here, with the shell still in place to run the

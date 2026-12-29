@@ -12766,3 +12766,4 @@
 "Plasma only" = "Nur für Plasma"
 "The bar chip is hidden" = "Der Leisten-Chip ist ausgeblendet"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Drücke in Studio → Leisten → Leiste auf das Auge bei „{name}“, um ihn wieder anzuzeigen; Bildschirmanzeigen funktionieren in jedem Fall."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "Plasmas eigene Einblendungen für Lautstärke und Helligkeit konnten nicht wieder eingeschaltet werden ({error}). Mandara ist noch installiert: Starte die Deinstallation erneut."

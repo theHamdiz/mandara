@@ -12528,3 +12528,4 @@
 "Plasma only" = "فقط برای Plasma"
 "The bar chip is hidden" = "آیتم نوار پنهان است"
 "Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "برای نمایش دوباره، چشم کنار «{name}» را در استودیو ← نوارها ← نوار بزنید؛ نمایش‌های روی صفحه در هر حال کار می‌کنند."
+"Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again." = "نشانگرهای صدا و روشنایی خود Plasma دوباره روشن نشدند ({error}). ماندارا هنوز نصب است: حذف نصب را دوباره اجرا کنید."
