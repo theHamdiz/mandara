@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use gpui::{IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
 use mandara_plugins::{CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use serde_json::json;
@@ -83,7 +83,8 @@ impl Show {
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Active window"), mandara_i18n::tk("Focused window title"),Some(Zone::Left)), |window, cx, _| {
+    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Active window"), mandara_i18n::tk("Focused window title"),Some(Zone::Left)), |window, cx, panel_cx| {
+        let monitor: SharedString = panel_cx.monitor().to_string().into();
         let labels = RefCell::new(Labels::default());
         let bar = domain_view(Domains::FOCUS,
             None,
@@ -101,6 +102,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let show = Show::of(&cfg);
                 let max_w = cfg.plugins.setting(ID, "max_width", f64::from(MAX_W_PX)).clamp(MAX_W_RANGE.0, MAX_W_RANGE.1) as f32;
                 let (app, title) = show.parts(&l.app, &l.shown_title);
+                let monitor = monitor.clone();
                 div()
                     .row()
                     .items_center()
@@ -111,6 +113,11 @@ pub fn register(r: &mut PluginRegistry) {
                     .min_w(px(0.0))
                     .when_some(app, |el, app| el.child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(app)))
                     .when_some(title, |el, title| el.child(div().min_w(px(0.0)).truncate().text_color(palette.on_surface_variant.hsla()).child(title)))
+                    // The next or previous window of the workspace.
+                    .on_scroll(move |e, _, cx| {
+                        cx.stop_propagation();
+                        super::workspaces::wheel(e, &monitor, true, cx);
+                    })
                     .into_any_element()
             },
             window,

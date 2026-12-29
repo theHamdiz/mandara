@@ -28,6 +28,7 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_plugins::{
     ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone,
 };
+use mandara_services::toplevels::Toplevel;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 use smallvec::SmallVec;
@@ -527,33 +528,60 @@ pub fn step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), Stri
 
 /// Focuses the next (`forward`) or previous window on `monitor`'s active
 /// workspace, cycling around at the ends.
-pub fn focus_step(_monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
-    dispatch(cx, |b| b.focus_window_step(forward))
+pub fn focus_step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
+    let mut stepped = false;
+    dispatch(cx, |b| {
+        stepped = b.focus_window_step(forward)?;
+        Ok(())
+    })?;
+    let next = (!stepped).then(|| crate::windows::windows(cx)).flatten().and_then(|windows| {
+        let here = windows_here(windows.read(cx).list(), monitor, hub(cx).read(cx));
+        super::dock::model::focus_cycle_target(&here, forward).filter(|w| !w.activated).map(|w| w.id)
+    });
+    if let Some(id) = next {
+        crate::windows::activate(id, cx);
+    }
+    Ok(())
+}
+
+/// The windows on `monitor`'s active workspace, without minimized ones.
+fn windows_here(list: &[Toplevel], monitor: &str, hub: &crate::hub::Hub) -> Vec<Toplevel> {
+    list.iter()
+        .filter(|w| !w.minimized && !crate::windows::is_shell(&w.app_id))
+        .filter(|w| w.outputs.is_empty() || w.outputs.iter().any(|o| o == monitor))
+        .filter(|w| crate::switcher::on_current_workspace(w, hub))
+        .cloned()
+        .collect()
 }
 
 thread_local! {
-    /// Wheel travel over a workspace pill not yet turned into a step, per
+    /// Wheel travel over a pill or title not yet turned into a step, per
     /// monitor (touchpads send many small scrolls per swipe).
     static PILL_SCROLL: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
 }
 
-/// Scrolling over a pill: plain wheel steps workspaces, Shift+wheel steps
-/// window focus. Accumulates through the same threshold as `bar_scroll`.
-fn pill_scroll(e: &gpui::ScrollEvent, monitor: &str, shift: bool, cx: &mut gpui::App) {
-    let notches = {
-        let n = crate::shell::scroll_notches(e);
-        if n != 0.0 || !shift {
-            n
-        } else {
-            // Shift+wheel arrives as horizontal scroll on Wayland.
-            match e.delta {
-                gpui::ScrollDelta::Lines(l) => l.x,
-                gpui::ScrollDelta::Pixels(p) => {
-                    f32::from(p.x) / crate::plugins::audio::SCROLL_PX_PER_LINE
-                }
-            }
-        }
-    };
+/// Wheel travel over a pill. Only Shift reads the sideways axis, where
+/// Shift+wheel arrives on Wayland: a plain sideways swipe is no step.
+fn pill_notches(e: &gpui::ScrollEvent, shift: bool) -> f32 {
+    let notches = crate::shell::scroll_notches(e);
+    if notches != 0.0 || !shift {
+        return notches;
+    }
+    match e.delta {
+        gpui::ScrollDelta::Lines(l) => l.x,
+        gpui::ScrollDelta::Pixels(p) => f32::from(p.x) / crate::plugins::audio::SCROLL_PX_PER_LINE,
+    }
+}
+
+/// Scrolling over a pill or the active window's title: steps workspaces, or
+/// the focus through the `windows` of the workspace. Accumulates through the
+/// same threshold as `bar_scroll`.
+///
+/// Many compositors tell only the focused window that Shift is held, so
+/// Shift+wheel over a pill is the shortcut and the title the way that always
+/// works.
+pub(super) fn wheel(e: &gpui::ScrollEvent, monitor: &str, windows: bool, cx: &mut gpui::App) {
+    let notches = pill_notches(e, e.modifiers.shift);
     let stepped = PILL_SCROLL.with(|m| {
         let mut map = m.borrow_mut();
         let acc = map.entry(monitor.to_string()).or_insert(0.0);
@@ -562,13 +590,13 @@ fn pill_scroll(e: &gpui::ScrollEvent, monitor: &str, shift: bool, cx: &mut gpui:
     let Some(up) = stepped else {
         return;
     };
-    let result = if shift {
+    let result = if windows {
         focus_step(monitor, !up, cx)
     } else {
         step(monitor, !up, cx)
     };
     if let Err(err) = result {
-        tracing::warn!("pill scroll: {err}");
+        tracing::warn!("scrolling on the bar: {err}");
     }
 }
 
@@ -1116,7 +1144,7 @@ fn tag_actions(
     })
     .on_scroll(move |e: &gpui::ScrollEvent, _, cx| {
         cx.stop_propagation();
-        pill_scroll(e, &m3, e.modifiers.shift, cx);
+        wheel(e, &m3, e.modifiers.shift, cx);
     })
 }
 
@@ -1640,6 +1668,33 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_steps_once_and_sideways_only_with_shift() {
+        let line = crate::plugins::audio::SCROLL_PX_PER_LINE;
+        let swipe = |x: f32, y: f32| gpui::ScrollEvent { delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(x), gpui::px(y))), ..Default::default() };
+        assert_eq!(pill_notches(&swipe(line, 0.0), false), 0.0);
+        assert_eq!(pill_notches(&swipe(line, 0.0), true), 1.0);
+        assert_eq!(pill_notches(&swipe(0.0, -line), false), -1.0);
+        let mut travelled = 0.0;
+        let steps: Vec<_> = (0..4).filter_map(|_| crate::shell::take_scroll_step(&mut travelled, pill_notches(&swipe(0.0, -line / 4.0), false))).collect();
+        assert_eq!(steps, [false], "four quarter notches are one step");
+    }
+
+    #[test]
+    fn the_wheel_visits_this_workspaces_windows_only() {
+        let window = |id: u64, output: &str| Toplevel { id, app_id: format!("app{id}"), title: format!("{id}"), outputs: vec![output.into()], ..Default::default() };
+        let client = |id: u64, tag: u32| ClientInfo { id, app_id: format!("app{id}"), title: format!("{id}"), monitor: "DP-1".into(), tags: vec![tag], ..Default::default() };
+        let mut hub = crate::hub::Hub::default();
+        hub.clients = vec![client(1, 1), client(2, 2), client(3, 1), client(4, 1)];
+        hub.navigation.insert(
+            "DP-1".into(),
+            NavigationModel::Workspaces { workspaces: [1, 2].map(|id| mandara_compositor::WorkspaceStatus { id, name: id.to_string(), active: id == 1, occupied: true, urgent: false, layout: String::new() }).into() },
+        );
+        let list = [window(4, "DP-1"), window(1, "DP-1"), window(2, "DP-1"), Toplevel { minimized: true, ..window(3, "DP-1") }, window(5, "DP-2")];
+        let here = windows_here(&list, "DP-1", &hub);
+        assert_eq!(here.iter().map(|w| w.id).collect::<Vec<_>>(), [4, 1]);
+    }
 
     #[test]
     fn app_icons_are_looked_up_again_after_icons_were_installed() {

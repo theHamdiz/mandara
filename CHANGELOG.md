@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Scroll through your workspaces and windows on the bar.
+
+### New
+
+- **Scroll through workspaces and windows on the bar.** The wheel over the
+  workspace pills switches workspaces, over the active window's title it goes
+  through the windows. Thanks to @fmitesh007.
+
 ## 0.74.0 — 2026-12-29
 
 The bar turns around in Arabic and other right-to-left languages, Studio shows
@@ -51,10 +59,6 @@ on less memory.
 - **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
   as the Latin text and numbers beside it, and Arabic dates spell the day and
   month in full (الثلاثاء 29 ديسمبر).
-
-### New
-
-- Scrolling over the workspace pills switches workspaces; Shift+scroll cycles window focus. Thanks to @fmitesh007.
 
 ### Fixed
 

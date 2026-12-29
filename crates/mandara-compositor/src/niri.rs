@@ -513,12 +513,9 @@ impl CompositorBackend for NiriDriver {
         self.move_client_to(client_id, tag)
     }
 
-    fn focus_window_step(&self, forward: bool) -> Result<()> {
-        if forward {
-            self.action(json!({ "FocusColumnRightOrFirst": {} }))
-        } else {
-            self.action(json!({ "FocusColumnLeftOrLast": {} }))
-        }
+    fn focus_window_step(&self, forward: bool) -> Result<bool> {
+        self.action(if forward { json!({ "FocusColumnRightOrFirst": {} }) } else { json!({ "FocusColumnLeftOrLast": {} }) })?;
+        Ok(true)
     }
 
     fn cycle_layout(&self, _monitor: &str) -> Result<()> {
