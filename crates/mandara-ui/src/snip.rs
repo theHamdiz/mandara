@@ -55,6 +55,22 @@ pub enum SnipMode {
     Screen,
 }
 
+/// The modes whose toolbar didn't fit in one row, each with the room it was
+/// measured in (in toolbar units): another mode's buttons, or more room, are
+/// measured again.
+#[derive(Default)]
+struct Stacked([Option<f32>; 3]);
+
+impl Stacked {
+    fn at(&self, mode: SnipMode, room: f32) -> bool {
+        self.0[mode as usize].is_some_and(|tried| room <= tried)
+    }
+
+    fn add(&mut self, mode: SnipMode, room: f32) {
+        self.0[mode as usize] = Some(room);
+    }
+}
+
 /// What a drag inside the selection does.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum Tool {
@@ -242,8 +258,8 @@ pub struct SnipView {
     busy: Option<(Action, Phase)>,
     /// Model download progress (per mille) while OCR models are fetched.
     fetching: Arc<std::sync::atomic::AtomicU32>,
-    /// The toolbar in one row is wider than this screen: it takes two.
-    stacked: bool,
+    /// The modes whose toolbar is too wide for one row, and takes two.
+    stacked: Stacked,
     focus: FocusHandle,
     fade: SpringValue<f32>,
     clock: FrameClock,
@@ -332,7 +348,7 @@ impl SnipView {
             shot,
             busy: None,
             fetching: Arc::new(std::sync::atomic::AtomicU32::new(u32::MAX)),
-            stacked: false,
+            stacked: Stacked::default(),
             focus,
             fade: SpringValue::new(0.0, SpringConfig::new(300.0, 30.0, 1.0)),
             clock: FrameClock::new(),
@@ -1148,7 +1164,8 @@ impl Render for SnipView {
                         })),
                 )
         });
-        let stacked = self.stacked;
+        let (mode, room) = (self.mode, sw / ts - bar::PAD * 2.0);
+        let stacked = self.stacked.at(mode, room);
         let group = || div().row().items_center().gap(z(bar::GAP));
         let choose = group()
             .child(mode_btn("snip-region", SnipMode::Region, cx))
@@ -1224,14 +1241,13 @@ impl Render for SnipView {
         let toolbar = if stacked {
             toolbar.h(z(bar::STACKED_H)).flex_col().justify_center().gap(z(bar::PAD)).child(choose).child(div().w_full().row().items_center().justify_between().child(take).child(leave))
         } else {
-            let room = sw - bar::PAD * ts * 2.0;
             toolbar.relative().child(choose).child(take).child(leave).child(
                 canvas(
                     move |bounds, _, cx| {
-                        if f32::from(bounds.size.width) > room {
+                        if f32::from(bounds.size.width) > room * ts {
                             cx.defer(move |cx| {
                                 let _ = this.update(cx, |this, cx| {
-                                    this.stacked = true;
+                                    this.stacked.add(mode, room);
                                     cx.notify();
                                 });
                             });
@@ -1388,6 +1404,16 @@ fn pickable(c: &mandara_compositor::ClientInfo, hub: &crate::hub::Hub, canvas: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_toolbar_takes_two_rows_only_where_its_mode_does_not_fit() {
+        let mut stacked = Stacked::default();
+        assert!(!stacked.at(SnipMode::Region, 700.0));
+        stacked.add(SnipMode::Region, 700.0);
+        assert!(stacked.at(SnipMode::Region, 700.0));
+        assert!(!stacked.at(SnipMode::Screen, 700.0), "another mode has fewer buttons");
+        assert!(!stacked.at(SnipMode::Region, 900.0), "more room is measured again");
+    }
 
     #[test]
     fn only_windows_on_screen_can_be_picked() {
