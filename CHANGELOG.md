@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.72.2 — 2026-12-29
+
 Switch app templates on without waiting for all the others, and on NixOS,
 download released versions of Mandara instead of compiling them.
 
