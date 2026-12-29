@@ -63,6 +63,17 @@ struct ActiveMonitor {
 }
 impl gpui::Global for ActiveMonitor {}
 
+impl ActiveMonitor {
+    /// Takes the compositor's answer to the refresh `generation`. No name
+    /// leaves what is known: the compositor may just have named the monitor
+    /// itself.
+    fn answered(&mut self, generation: u64, name: Option<String>) {
+        if self.generation == generation && name.is_some() {
+            self.name = name;
+        }
+    }
+}
+
 /// Keeps the focused monitor current. What the compositor says of its own
 /// accord counts at once; it is also asked, off the UI thread, whenever
 /// navigation or focus changes, so [`focused_monitor`] never has to block on
@@ -90,10 +101,7 @@ pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) 
         cx.spawn(async move |cx| {
             let name = cx.background_executor().spawn(async move { backend.get_monitors().ok().and_then(|list| list.into_iter().find(|m| m.active).map(|m| m.name)) }).await;
             cx.update(|cx| {
-                let state = cx.global_mut::<ActiveMonitor>();
-                if state.generation == generation {
-                    state.name = name;
-                }
+                cx.global_mut::<ActiveMonitor>().answered(generation, name);
             });
         })
         .detach();
@@ -210,6 +218,17 @@ mod tests {
 
     fn names(o: Option<&OutputGeometry>) -> Option<&str> {
         o.map(|o| o.name.as_str())
+    }
+
+    #[test]
+    fn a_failed_question_keeps_the_known_display() {
+        let mut state = ActiveMonitor { name: Some("DP-2".into()), generation: 2 };
+        state.answered(2, None);
+        assert_eq!(state.name.as_deref(), Some("DP-2"));
+        state.answered(1, Some("DP-1".into()));
+        assert_eq!(state.name.as_deref(), Some("DP-2"), "an older answer");
+        state.answered(2, Some("DP-1".into()));
+        assert_eq!(state.name.as_deref(), Some("DP-1"));
     }
 
     #[test]
