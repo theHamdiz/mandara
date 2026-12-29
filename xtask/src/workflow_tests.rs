@@ -247,7 +247,7 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
     assert_eq!(action["runs"]["steps"][0]["uses"].as_str(), Some("dtolnay/rust-toolchain@stable"));
     assert_eq!(setup["run"].as_str().unwrap().trim(), "cargo run --locked --quiet --package xtask -- nix-runner prepare");
     assert_eq!(setup["env"]["CACHIX_AUTH_TOKEN"].as_str(), Some(""));
-    for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache")] {
+    for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache"), ("nix-cache.yml", "cache-main")] {
         let workflow = std::fs::read_to_string(crate::root().join(".github/workflows").join(file)).unwrap();
         let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
         nix_build_boundary(&workflow, job).unwrap();
@@ -289,13 +289,16 @@ fn every_release_reaches_the_nix_cache() {
 
     let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read(".github/workflows/nix-cache.yml")).unwrap();
     assert_eq!(workflow["concurrency"]["cancel-in-progress"].as_bool(), Some(false), "releases follow each other faster than a build takes");
-    let steps = workflow["jobs"]["cache"]["steps"].as_sequence().unwrap();
-    let at = |name: &str| steps.iter().position(|step| step["name"].as_str() == Some(name)).unwrap_or_else(|| panic!("nix-cache.yml: no step `{name}`"));
-    assert!(at("Build") < at("Upload") && at("Upload") < at("Build main") && at("Build main") < at("Upload main"), "a version is uploaded before main is built");
-    assert_eq!(steps[at("Build")]["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.release }}"));
-    assert_eq!(steps[at("Build main")]["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.main }}"));
+    let (release, main) = (&workflow["jobs"]["cache"], &workflow["jobs"]["cache-main"]);
+    assert_eq!(release["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.release }}"));
+    assert_eq!(main["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.main }}"));
+    for part in ["steps", "strategy"] {
+        assert!(!release[part].is_null() && release[part] == main[part], "main is cached exactly as a version is: {part}");
+    }
+    assert!(main["needs"].as_sequence().unwrap().iter().any(|job| job.as_str() == Some("cache")), "the version comes first");
     let ready = &workflow["jobs"]["ready"];
-    assert!(ready["needs"].as_sequence().unwrap().iter().any(|job| job.as_str() == Some("cache")), "nix-cached moves only once every channel is uploaded");
+    let needs: Vec<_> = ready["needs"].as_sequence().unwrap().iter().filter_map(|job| job.as_str()).collect();
+    assert_eq!(needs, ["commits", "cache"], "nix-cached moves once every channel has the version, whatever happens to main");
     assert!(ready["if"].is_null(), "a failed channel must leave nix-cached where it is");
     assert_eq!(ready["permissions"]["contents"].as_str(), Some("write"));
     assert_eq!(workflow["permissions"]["contents"].as_str(), Some("read"), "only the job that moves the branch may write");
