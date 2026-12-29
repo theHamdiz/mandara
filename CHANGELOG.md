@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.72.1 — 2026-12-29
+
+The changes in this release, taken from its commit history.
+
+### Changes
+
+- Focus clipboard history when opened by a shortcut.
+
 ## 0.72.0 — 2026-12-28
 
 Keep your own Looks in order, with every change saved in place, and see
