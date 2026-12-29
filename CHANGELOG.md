@@ -6,11 +6,27 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The network and Bluetooth panels look for what is nearby as they open, and
-logging out works on newer Hyprland.
+Hide a bar item without losing its place, see networks and Bluetooth devices
+as their panels open, and capture rotated monitors the right way up.
+
+### New
+
+- **Hide a bar item for now.** In Studio → Bars, every item in the layout
+  designer has an eye button: press it and the item leaves the bar but keeps
+  its place, press it again and it is back where it was. Works on the side bars
+  too. Thanks to @pirate-boop.
 
 ### Improved
 
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
 - **Nearby networks and devices, without asking.** Opening the Network panel
   looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
   devices when none is connected, and a search you start there ends when the
@@ -21,17 +37,29 @@ logging out works on newer Hyprland.
 
 ### Fixed
 
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
+- **Snip on a rotated monitor.** With a screen turned on its side, upside down
+  or mirrored, the snipping tool now shows it upright and takes exactly the
+  part you select. The color picker, panel pictures and screen recordings
+  follow it too. Thanks to @arcesannemannmartin for the report.
+- **Turn a monitor and the bar turns with it.** Rotate a screen while Mandara
+  is running and its bar takes the new width and edge right away.
+- **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
+  one row, it now takes two.
+- **No tinted bar at the edge of translucent lists.** Lists in panels, the
+  sidebar tab strip and Studio now fade out into the glass behind them instead
+  of painting a solid strip on top, and each edge fades only while there is
+  more to scroll. Thanks to @Nasrullaunais.
 - **The Dock's menus open beside the Dock** on every edge of the screen, also
   where the Dock or the bar keeps windows away. Thanks to @JiangZichuanl for the
   report.
 - **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
   only to pick from another tool's list is left alone, and an old `auto`
   location no longer warns on every command. Thanks to @tachy001 for the report.
-- **The Arch packages build from source again,** with their own tests on.
-  Thanks to @THMonster for the report.
-- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
-  reads, Mandara now asks it to exit the way it expects. Older versions log out
-  as before. Thanks to @haooodev for the fix.
 
 ## 0.73.0 — 2026-12-29
 

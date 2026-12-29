@@ -30,7 +30,7 @@ use serde_json::json;
 
 use super::fn_view;
 use super::panel_fx::{
-    ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state,
+    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state, scroll_list,
     glass_card, glow, header, icon_chip, partner, percent_text, readable, redraw_in, section,
 };
 use crate::bidi::{Bidi as _, ltr_isolate};
@@ -177,8 +177,6 @@ const TOAST_SIDE_PADS: f32 = 4.0;
 
 // Panel.
 const REFRESH_BUTTON_PX: f32 = 30.0;
-/// Height of the fade over a clipped list's bottom edge.
-const LIST_FADE_PX: f32 = 22.0;
 /// Size changes smaller than this don't resize the panel.
 const RESIZE_EPSILON_PX: f32 = 0.5;
 
@@ -1120,7 +1118,6 @@ impl View {
             }
             list_h -= SECTION_GAP;
         }
-        let clipped = list_h > LIST_MAX_H;
         let list_h = list_h.min(LIST_MAX_H);
 
         let sheet = mb.unlock.as_ref().map(|s| unlock_card(s, &self.field, m, palette, card_r));
@@ -1131,12 +1128,7 @@ impl View {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
 
-        let fill = crate::shell::frame_color(palette);
-        let list = div()
-            .relative()
-            .h(px(list_h))
-            .child(div().id("drv-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(SECTION_GAP)).children(blocks))
-            .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))));
+        let list = scroll_list("drv-list", list_h, SECTION_GAP, blocks);
 
         let p = &self.p;
         div()

@@ -33,7 +33,7 @@ use serde_json::json;
 
 use super::fn_view;
 use super::panel_fx::{
-    ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card,
+    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, scroll_list,
     glow, header, meter, partner, percent_text, readable, redraw_in, sparkline,
 };
 use super::resources::demo;
@@ -227,10 +227,6 @@ const COLUMNS_GAP_PX: f32 = 4.0;
 const GROUP_TOGGLE_HOVER_ALPHA: f32 = 0.1;
 const GROUP_TOGGLE_OFF_ALPHA: f32 = 0.06;
 
-// List chrome.
-const LIST_FADE_PX: f32 = 22.0;
-/// The list counts as clipped within this of its maximum height.
-const CLIP_EPSILON_PX: f32 = 0.5;
 /// Size changes smaller than this don't resize the panel.
 const RESIZE_EPSILON_PX: f32 = 0.5;
 /// The footer line is this much shorter than its slot.
@@ -1291,17 +1287,7 @@ impl View {
                 empty_state("search", tf("No process matches \u{201c}{query}\u{201d}", &[("query", &q)]), t("Try a name, part of a command line or a PID"), EMPTY_H, palette).into_any_element()
             }
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = list_h >= LIST_MAX_H - CLIP_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("proc-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                // Soft fade where the list scrolls under the panel edge.
-                .when(clipped, |el| {
-                    el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill)))
-                })
-                .into_any_element()
+            scroll_list("proc-list", list_h, ROW_GAP, rows)
         };
 
         let p = &self.p;

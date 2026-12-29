@@ -30,12 +30,35 @@ impl Packing {
     pub const RGB: Self = Self { bytes: 3, bgr: false };
 }
 
-/// Converts a raw frame (as `packing` says) to BT.709
+/// How a raw frame lies against the upright picture: a rotated monitor's
+/// frames come in the monitor's own orientation. `swap` turns the axes over
+/// first, then the flips count within the raw frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Orientation {
+    /// Upright columns are raw rows.
+    pub swap: bool,
+    /// Raw columns run backwards.
+    pub flip_x: bool,
+    /// Raw rows run backwards.
+    pub flip_y: bool,
+}
+
+impl Orientation {
+    /// The raw frame is the picture.
+    pub const UPRIGHT: Self = Self { swap: false, flip_x: false, flip_y: false };
+
+    /// The upright picture's size, from the raw one (and back).
+    pub const fn size(self, width: u32, height: u32) -> (u32, u32) {
+        if self.swap { (height, width) } else { (width, height) }
+    }
+}
+
+/// Converts a raw frame (as `packing` says) to upright BT.709
 /// limited-range YUV 4:2:0 at `dw × dh` (`dw`, `dh` even), averaging a 2×2
 /// sample of each source box when shrinking. One pass, split into bands of
 /// two luma rows across all cores.
 #[allow(clippy::too_many_arguments)]
-pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, packing: Packing, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, packing: Packing, orientation: Orientation, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let (sw, sh, stride, dw, dh) = (sw as usize, sh as usize, stride as usize, dw as usize, dh as usize);
     let (cw, ch) = (dw / 2, dh / 2);
     let (ri, bi) = if packing.bgr { (2, 0) } else { (0, 2) };
@@ -43,20 +66,25 @@ pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, packing: Packing, y
     let mut yp = vec![0u8; dw * dh];
     let mut up = vec![0u8; cw * ch];
     let mut vp = vec![0u8; cw * ch];
-    // Source column offsets for each destination column (two taps).
+    // One step along a raw column or row, in bytes. A byte offset is one of
+    // each, so an upright column or row alone decides its part of it.
+    let along_x = |i: usize| (if orientation.flip_x { sw - 1 - i } else { i }) * bpp;
+    let along_y = |i: usize| (if orientation.flip_y { sh - 1 - i } else { i }) * stride;
+    let (uw, uh) = if orientation.swap { (sh, sw) } else { (sw, sh) };
+    let col_at = |x: usize| if orientation.swap { along_y(x) } else { along_x(x) };
+    let row_at = |y: usize| if orientation.swap { along_x(y) } else { along_y(y) };
+    // Source offsets for each destination column (two taps).
     let cols: Vec<(usize, usize)> = (0..dw)
         .map(|x| {
-            let a = x * sw / dw;
-            let b = ((x + 1) * sw / dw).max(a + 1).min(sw);
-            (a * bpp, ((a + b) / 2).min(sw - 1) * bpp)
+            let a = x * uw / dw;
+            let b = ((x + 1) * uw / dw).max(a + 1).min(uw);
+            (col_at(a), col_at(((a + b) / 2).min(uw - 1)))
         })
         .collect();
     let row_of = |y: usize| -> (usize, usize) {
-        let a = y * sh / dh;
-        let b = ((y + 1) * sh / dh).max(a + 1).min(sh);
-        let m = ((a + b) / 2).min(sh - 1);
-        let flip = |r: usize| if y_invert { sh - 1 - r } else { r };
-        (flip(a) * stride, flip(m) * stride)
+        let a = y * uh / dh;
+        let b = ((y + 1) * uh / dh).max(a + 1).min(uh);
+        (row_at(a), row_at(((a + b) / 2).min(uh - 1)))
     };
     let px = |row: usize, col: usize| -> (u32, u32, u32) {
         let i = row + col;
@@ -296,7 +324,7 @@ impl VideoSink {
     /// Pushes a packed RGB frame (`width × height × 3` bytes, sRGB).
     pub fn push_rgb(&mut self, rgb: &[u8], at: Duration) -> Result<(), String> {
         let (w, h) = (self.width, self.height);
-        let (y, u, v) = to_yuv420(rgb, w, h, w * 3, Packing::RGB, false, w, h);
+        let (y, u, v) = to_yuv420(rgb, w, h, w * 3, Packing::RGB, Orientation::UPRIGHT, w, h);
         self.push_yuv420(&y, &u, &v, at)
     }
 
@@ -498,10 +526,33 @@ mod tests {
         assert_eq!(vint(300), vec![0x41, 0x2C]);
     }
 
+    /// A rotated or mirrored monitor's frame encodes exactly like the
+    /// upright picture, at full size and when shrinking.
+    #[test]
+    fn a_frame_that_lies_another_way_encodes_upright() {
+        let (w, h) = (6u32, 10u32);
+        let pixel = |x: u32, y: u32| [(x * 40) as u8, (y * 25) as u8, (x * y * 4) as u8, 0];
+        let upright: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| pixel(x, y))).collect();
+        for bits in 0..8 {
+            let orientation = Orientation { swap: bits & 1 != 0, flip_x: bits & 2 != 0, flip_y: bits & 4 != 0 };
+            let (sw, sh) = orientation.size(w, h);
+            let raw: Vec<u8> = (0..sh)
+                .flat_map(|sy| (0..sw).flat_map(move |sx| {
+                    let (a, b) = (if orientation.flip_x { sw - 1 - sx } else { sx }, if orientation.flip_y { sh - 1 - sy } else { sy });
+                    if orientation.swap { pixel(b, a) } else { pixel(a, b) }
+                }))
+                .collect();
+            for (dw, dh) in [(w, h), (4, 6)] {
+                let expected = to_yuv420(&upright, w, h, w * 4, Packing::BGRX, Orientation::UPRIGHT, dw, dh);
+                assert_eq!(to_yuv420(&raw, sw, sh, sw * 4, Packing::BGRX, orientation, dw, dh), expected, "{orientation:?} {dw}x{dh}");
+            }
+        }
+    }
+
     #[test]
     fn yuv_of_gray_is_neutral() {
         let data = vec![128u8; 4 * 4 * 4];
-        let (y, u, v) = to_yuv420(&data, 4, 4, 16, Packing::BGRX, false, 4, 4);
+        let (y, u, v) = to_yuv420(&data, 4, 4, 16, Packing::BGRX, Orientation::UPRIGHT, 4, 4);
         assert!(y.iter().all(|&l| (l as i32 - 126).abs() <= 2), "{y:?}");
         assert!(u.iter().chain(&v).all(|&c| (c as i32 - 128).abs() <= 1));
     }
@@ -515,7 +566,7 @@ mod tests {
         let mut mux = WebmWriter::create(&path, w, h, &ctx.container_sequence_header()).unwrap();
         for i in 0..10u8 {
             let data = vec![i * 20; (w * h * 4) as usize];
-            let (y, u, v) = to_yuv420(&data, w, h, w * 4, Packing::BGRX, false, w, h);
+            let (y, u, v) = to_yuv420(&data, w, h, w * 4, Packing::BGRX, Orientation::UPRIGHT, w, h);
             let mut f = ctx.new_frame();
             f.planes[0].copy_from_raw_u8(&y, w as usize, 1);
             f.planes[1].copy_from_raw_u8(&u, (w / 2) as usize, 1);

@@ -30,7 +30,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
     prelude::FluentBuilder as _, px,
 };
 use mandara_core::ToGpui as _;
@@ -44,11 +44,8 @@ use crate::scrollbar::{ScrollbarState, overlay_scrollbar};
 
 /// Room at either side of the text for the scroll bar's thumb.
 pub(crate) const GUTTER_PX: f32 = 10.0;
-/// How tall the fade at an edge is, at most this share of the view.
-const FADE_PX: f32 = 36.0;
-const FADE_SHARE: f32 = 0.25;
-/// The fade grows with what is hidden behind it, so it never pops in.
-const FADE_FULL_AFTER_PX: f32 = 24.0;
+/// Height of the edge fade when more text lies beyond a scrolled edge.
+pub(crate) const FADE_PX: f32 = 36.0;
 /// Less than this left to scroll counts as arrived.
 const REST_PX: f32 = 1.0;
 /// Arrow keys move this far; Page Up / Down leave this much in sight.
@@ -171,11 +168,11 @@ fn reach(whole: f32, max_h: f32, next: (f32, f32)) -> f32 {
 
 /// `content` whole, in a view at most `max_h` tall (a little more when that
 /// is all it takes, or to show that a meaning follows) on surface `id`; its
-/// words fade into `ground` (its colour at the top and at the bottom of the
-/// view) while there is more that way. The view reaches
-/// [`GUTTER_PX`] past its place on both sides (the scroll bar's room) and
-/// sets the content back in, so it lines up with what is around it.
-pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Color), palette: &MandaraPalette, content: Div) -> AnyElement {
+/// words fade out at the top and bottom edges while there is more that way.
+/// The view reaches [`GUTTER_PX`] past its place on both sides (the scroll
+/// bar's room) and sets the content back in, so it lines up with what is
+/// around it.
+pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraPalette, content: Div) -> AnyElement {
     let (wheel, keys, cue) = (page.handle.clone(), page.handle.clone(), page.handle.clone());
     let (from, painted) = (page.rest.clone(), page.rest.clone());
     let (whole, next) = (page.whole.clone(), page.next.clone());
@@ -185,6 +182,7 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Co
         .w_full()
         .max_h(px(given))
         .overflow_y_scroll()
+        .scroll_fade(px(FADE_PX))
         .track_scroll(&page.handle)
         .tab_index(0)
         // GPUI scrolls every scroller under the pointer; the wheel belongs
@@ -211,28 +209,24 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Co
             }
         })
         .child(content.w_full().px(px(GUTTER_PX)));
-    let fades = canvas(
+    let measure = canvas(
         // After the scroller, so it reads this very frame's position.
         |_, _, _| {},
         move |bounds, (), window, _| {
             let max = f32::from(cue.max_offset().y);
             let scrolled = -f32::from(cue.offset().y);
             painted.set(-scrolled);
+            whole.set(f32::from(bounds.size.height) + max);
             // Known only once it is laid out: the next frame gives it the
             // little more it needs.
-            whole.set(f32::from(bounds.size.height) + max);
             if reach(whole.get(), max_h, next.get()) != given {
                 window.on_next_frame(|window, _| window.refresh());
             }
-            paint_cues(bounds, (scrolled, max - scrolled), ground, window);
         },
     )
     .absolute()
-    .top_0()
-    .bottom_0()
-    .left(px(GUTTER_PX))
-    .right(px(GUTTER_PX));
-    div().relative().flex_none().mx(px(-GUTTER_PX)).child(scroller).child(fades).child(overlay_scrollbar(&page.handle, &page.bar, palette)).into_any_element()
+    .inset_0();
+    div().relative().flex_none().mx(px(-GUTTER_PX)).child(scroller).child(measure).child(overlay_scrollbar(&page.handle, &page.bar, palette)).into_any_element()
 }
 
 /// The tallest a text is on a small surface (a sidebar card, the step's
@@ -244,7 +238,7 @@ const COMPACT_MAX_PX: f32 = 220.0;
 /// by `end`; `open` (the way into the reader) stays under it, beside what is
 /// left out here (`aside`, see [`chain_note`]).
 #[expect(clippy::too_many_arguments, reason = "a surface needs its id, its item, its look and its way on; bundling them would only rename the list")]
-pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Item = (Div, String)>, end: &'static str, tint: Color, ground: Color, aside: bool, open: AnyElement, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Item = (Div, String)>, end: &'static str, tint: Color, aside: bool, open: AnyElement, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let page = page(id, item, window, cx);
     let content = div().flex().flex_col().gap(px(tokens::XS)).children(texts.into_iter().enumerate().map(|(n, (style, words))| {
         let text = style.w_full().child(page.paragraph(&words));
@@ -255,7 +249,7 @@ pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Ite
         .flex()
         .flex_col()
         .gap(px(tokens::XS))
-        .child(view(id, &page, COMPACT_MAX_PX, (ground, ground), palette, content))
+        .child(view(id, &page, COMPACT_MAX_PX, palette, content))
         .child(div().w_full().row().items_center().justify_end().gap(px(tokens::SM)).when(aside, |el| el.child(div().flex_1().min_w(px(0.0)).child(chain_note(palette)))).child(div().flex_none().child(open)))
         .into_any_element()
 }
@@ -321,63 +315,6 @@ fn key_target(key: &str, now: f32, seen: f32, max: f32) -> Option<f32> {
     };
     let to = to.clamp(0.0, max.max(0.0));
     ((to - now).abs() > REST_PX).then_some(to)
-}
-
-/// The same cue over a virtualized list (the Qur'an's reader): its edges
-/// fade into `ground` while there is more that way. Lay it over the list.
-/// A row that starts right at the top is whole, so nothing dims its first
-/// line (a verse just opened).
-pub(crate) fn list_cue(list: &gpui::ListState, ground: Color) -> impl IntoElement + use<> {
-    let list = list.clone();
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
-            let max = f32::from(list.max_offset_for_scrollbar().y);
-            let scrolled = -f32::from(list.scroll_px_offset_for_scrollbar().y);
-            let above = if f32::from(list.logical_scroll_top().offset_in_item) <= REST_PX { 0.0 } else { scrolled };
-            paint_cues(bounds, (above, max - scrolled), (ground, ground), window);
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// The fades of a view with `hidden` px of text above and below what is in
-/// sight.
-fn paint_cues(bounds: Bounds<Pixels>, hidden: (f32, f32), ground: (Color, Color), window: &mut Window) {
-    let h = FADE_PX.min(f32::from(bounds.size.height) * FADE_SHARE);
-    for (bottom, hidden, ground) in [(false, hidden.0, ground.0), (true, hidden.1, ground.1)] {
-        let strength = cue_strength(hidden);
-        if strength > 0.0 {
-            paint_fade(bounds, h, bottom, ground.with_alpha(ground.alpha() * strength), window);
-        }
-    }
-}
-
-/// How strong the fade over `hidden` px of text is (0: nothing there).
-fn cue_strength(hidden: f32) -> f32 {
-    if hidden <= REST_PX { 0.0 } else { (hidden / FADE_FULL_AFTER_PX).min(1.0) }
-}
-
-/// Where a fade `h` tall lies at the top or bottom edge of `bounds`. A clip
-/// shows every device pixel it touches while a fill rounds to the nearest, so
-/// the fade reaches to the end of the pixel its edge falls in: a view
-/// scrolled to between two pixels would show a row of its words under it.
-fn fade_area(bounds: Bounds<Pixels>, h: f32, bottom: bool, scale: f32) -> Bounds<Pixels> {
-    let (top, end) = if bottom {
-        (bounds.bottom() - px(h), px((f32::from(bounds.bottom()) * scale).ceil() / scale))
-    } else {
-        (px((f32::from(bounds.top()) * scale).floor() / scale), bounds.top() + px(h))
-    };
-    Bounds::from_corners(point(bounds.left(), top), point(bounds.right(), end))
-}
-
-/// A fade `h` tall at the top or bottom edge of `bounds`, from nothing to
-/// `ground` at the edge.
-fn paint_fade(bounds: Bounds<Pixels>, h: f32, bottom: bool, ground: Color, window: &mut Window) {
-    let area = fade_area(bounds, h, bottom, window.scale_factor());
-    let (from, to) = if bottom { (ground.with_alpha(0.0), ground) } else { (ground, ground.with_alpha(0.0)) };
-    window.paint_quad(fill(area, linear_gradient(180.0, linear_color_stop(from.hsla(), 0.0), linear_color_stop(to.hsla(), 1.0))));
 }
 
 /// Where a text ends: `label` ("End of the hadith") between two rules.
@@ -483,7 +420,6 @@ pub(super) fn list_line(text: &str, font: &SharedString, size: f32, trim: (f32, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::size;
 
     #[test]
     fn another_text_starts_at_its_top() {
@@ -515,29 +451,6 @@ mod tests {
         assert_eq!(key_target("up", 0.0, 400.0, 900.0), None);
         assert_eq!(key_target("end", 0.0, 400.0, 0.0), None, "nothing to scroll");
         assert_eq!(key_target("a", 0.0, 400.0, 900.0), None);
-    }
-
-    #[test]
-    fn the_fade_shows_only_where_words_are_hidden() {
-        assert_eq!(cue_strength(0.0), 0.0);
-        assert_eq!(cue_strength(0.5), 0.0);
-        assert!(cue_strength(12.0) > 0.0 && cue_strength(12.0) < 1.0);
-        assert_eq!(cue_strength(500.0), 1.0);
-    }
-
-    /// The words show in every device pixel the view touches; so must the
-    /// fade over them, wherever the view stands.
-    #[test]
-    fn no_row_of_words_shows_past_the_fade() {
-        for scale in [1.0, 1.25, 1.5, 1.75, 2.0_f32] {
-            for step in 0..40_u8 {
-                let bounds = Bounds::new(point(px(10.0), px(80.0 + f32::from(step) * 0.17)), size(px(300.0), px(220.3)));
-                let (top, bottom) = (f32::from(bounds.top()) * scale, f32::from(bounds.bottom()) * scale);
-                let above = f32::from(fade_area(bounds, 36.0, false, scale).top()) * scale;
-                let below = f32::from(fade_area(bounds, 36.0, true, scale).bottom()) * scale;
-                assert_eq!((above.round(), below.round()), (top.floor(), bottom.ceil()), "at {step}, scale {scale}");
-            }
-        }
     }
 
     #[test]
