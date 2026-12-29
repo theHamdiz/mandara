@@ -64,6 +64,15 @@ pub trait CompositorBackend: Send + Sync {
         self.dispatch_raw("switch_keyboard_layout", &[])
     }
 
+    /// Switches to keyboard layout `index` (from 0, in switching order),
+    /// `ahead` switches after the active one; `None` when it isn't known
+    /// which one is active. A compositor without a request for one layout
+    /// is taken there switch by switch.
+    fn select_keyboard_layout(&self, index: usize, ahead: Option<usize>) -> Result<()> {
+        let Some(ahead) = ahead else { anyhow::bail!("layout {index}: the active layout isn't known") };
+        (0..ahead).try_for_each(|_| self.switch_keyboard_layout())
+    }
+
     /// The shortcuts the running compositor holds, where its config can't be
     /// read as a file. Asks the compositor: call it off the UI thread.
     fn live_binds(&self) -> Result<Vec<LiveBind>> {

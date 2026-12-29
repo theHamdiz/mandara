@@ -483,7 +483,7 @@ pub(crate) fn plugin_line(id: &str) -> String {
         crate::plugins::input_devices::ID => "studio input".into(),
         crate::plugins::default_apps::ID => "studio applications/defaults".into(),
         "quick-settings" => "sidebar open".into(),
-        "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
+        "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
     }
 }

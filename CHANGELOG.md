@@ -6,9 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Unlock with a fingerprint, your face or a security key, scroll over the bar to
-change workspaces or windows, apps come to the front from the tray and
-notifications, and screenshots can show or hide the mouse pointer.
+Unlock with a fingerprint, your face or a security key, see birthdays in your
+calendar, pick a keyboard layout from a list, and scroll over the bar to change
+workspaces or windows. Plasma gets one volume pill and shortcuts that work.
 
 ### New
 
@@ -21,12 +21,21 @@ notifications, and screenshots can show or hide the mouse pointer.
   for it (or press P): the picture changes right away, so you can decide after
   the screen is frozen. Your choice stays for the next one. Thanks to
   @pirate-boop.
+- **Birthdays in your calendar.** Add a contacts file (.vcf) and everyone's
+  birthday shows up each year in the clock panel. Google Contacts writes one
+  with Export → vCard, so Mandara needs no access to your account. Thanks to
+  @TheDifferentOne.
 - **Scroll through workspaces and windows on the bar.** The wheel over the
   workspace pills switches workspaces, over the active window's title it goes
   through the windows. Thanks to @fmitesh007.
 
 ### Improved
 
+- **Pick your keyboard layout from a list.** Right-click the layout in the bar;
+  a click still goes to the next one. Thanks to @pirate-boop.
+- **The brightness slider belongs to its display.** With several displays, the
+  slider in the sidebar and main menu changes the monitor you opened it on.
+  Thanks to @TheDifferentOne.
 - **One volume pill on Plasma.** Turn on *Hide Plasma's own pills* in Studio →
   On-Screen Displays and only Mandara's show for volume and brightness. Plasma's
   come back when you turn it off or uninstall Mandara.

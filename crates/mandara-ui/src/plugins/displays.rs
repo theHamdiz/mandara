@@ -293,6 +293,9 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
             if read_is_due(cx) {
                 prime_ddc_level(cx);
             }
+            if let Ok((value, ..)) = &result {
+                tell_monitors(value, cx);
+            }
             // soft_brightness::alpha reads DdcCapable; force a redraw so an
             // overlay that was software-only clears once hardware confirms.
             cx.refresh_windows();
@@ -309,6 +312,13 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
     })
     .detach();
     Some(Output::Pending(rx))
+}
+
+/// The sliders on single monitors follow a write to all of them.
+fn tell_monitors(reply: &serde_json::Value, cx: &mut App) {
+    if let Some(set) = reply["brightness"].as_object() {
+        crate::display_brightness::all_set(set, cx);
+    }
 }
 
 /// Starts a write of `level` to every DDC monitor: the brightness keys
@@ -821,6 +831,9 @@ pub fn register(r: &mut PluginRegistry) {
                     }
                     if read_is_due(cx) {
                         prime_ddc_level(cx);
+                    }
+                    if let Ok(value) = &result {
+                        tell_monitors(value, cx);
                     }
                     // Nothing observes DdcLevel: repaint so the bar shows the
                     // settled level, not a rejected one.

@@ -1,5 +1,5 @@
 //! Keyboard layout plugin: the active layout as a short code (EN, AR, …)
-//! in the bar; click switches to the next layout (MangoWM).
+//! in the bar; click switches to the next layout, right-click lists them all.
 
 use std::cell::RefCell;
 
@@ -37,11 +37,12 @@ const BADGE_RADIUS_PX: f32 = 6.0;
 const BADGE_ALPHA: f32 = 0.08;
 const BADGE_TEXT_PX: f32 = 10.5;
 mod label;
+mod picker;
 pub use label::short_code;
 use label::{CustomLabel, LayoutLabel};
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Keyboard layout"), mandara_i18n::tk("The active keyboard layout; click to switch"), Some(Zone::Right)), |window, cx, _| {
+    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Keyboard layout"), mandara_i18n::tk("The active keyboard layout; click to switch, right-click to pick one"), Some(Zone::Right)), |window, cx, panel_cx| {
         // (layout name, its short code), derived once per layout change.
         let code: RefCell<LayoutLabel> = RefCell::default();
         let custom: std::rc::Rc<RefCell<CustomLabel>> = std::rc::Rc::default();
@@ -78,12 +79,14 @@ pub fn register(r: &mut PluginRegistry) {
         );
         PluginInstance {
             bar: Some(bar),
+            panel: Some(picker::panel(&panel_cx, window, cx)),
             on_click: Some(std::rc::Rc::new(|_, cx| {
                 if let Some(b) = hub(cx).read(cx).compositor.clone()
                     && let Err(err) = b.switch_keyboard_layout() {
                         tracing::warn!("switch keyboard layout: {err:#}");
                     }
             })),
+            on_secondary_click: Some(std::rc::Rc::new(|_, cx| crate::state::shell(cx).update(cx, |s, cx| s.toggle_panel(ID, cx)))),
             ..PluginInstance::empty()
         }
     });

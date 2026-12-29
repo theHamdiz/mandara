@@ -30,6 +30,7 @@ pub mod desktop_menu;
 pub mod desktop_text;
 pub mod desktop_plugins;
 pub mod dismiss;
+pub mod display_brightness;
 pub mod first_frame;
 pub mod floating;
 pub mod font_library;

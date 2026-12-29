@@ -16,6 +16,7 @@ use serde_json::json;
 
 use super::fn_view;
 use crate::bidi::Bidi as _;
+use crate::display_brightness::Own;
 use crate::hub::hub;
 use crate::fonts::tabular_nums;
 use crate::kit::{text, toggle_tile, tokens};
@@ -100,14 +101,16 @@ fn decorated_toggle(
 /// The toggle tiles (Wi-Fi, Bluetooth, appearance, keep awake, night
 /// light, mute all, presentation, KeePassXC) and the brightness slider: the sidebar card,
 /// and the main menu's home page.
-pub fn tiles(palette: &MandaraPalette, cx: &mut App) -> gpui::AnyElement {
-    tiles_with(palette, cx, |tile, _, _| tile)
+/// `output` is the display they are on, which the brightness slider changes.
+pub fn tiles(palette: &MandaraPalette, output: &str, cx: &mut App) -> gpui::AnyElement {
+    tiles_with(palette, output, cx, |tile, _, _| tile)
 }
 
 /// Reuse the same controls with the containing surface's card decoration.
 /// Sidebar callers retain the ordinary quick-toggle appearance.
 pub(super) fn tiles_with(
     palette: &MandaraPalette,
+    output: &str,
     cx: &mut App,
     decorate: impl Fn(gpui::Stateful<gpui::Div>, &'static str, bool) -> gpui::Stateful<gpui::Div>,
 ) -> gpui::AnyElement {
@@ -255,7 +258,8 @@ pub(super) fn tiles_with(
                 });
                 let row4 = (presentation.is_some() || keepass.is_some()).then(|| div().row().gap(px(tokens::SM)).children(presentation).children(keepass));
                 // Screen brightness, when this machine can change it.
-                let brightness = crate::osd::brightness_level(cx).map(|level| {
+                let own = crate::display_brightness::own(output, cx).map(|own| own_brightness(own, output, palette));
+                let brightness = own.or_else(|| crate::osd::brightness_level(cx).map(|level| {
                     let held = crate::slider_model::held(&BRIGHTNESS_SLIDER.into());
                     let shown = held.unwrap_or(level);
                     let soft = crate::soft_brightness::software(cx);
@@ -292,20 +296,43 @@ pub(super) fn tiles_with(
                         .flex()
                         .flex_col()
                         .gap(px(BRIGHTNESS_ROW_GAP_PX))
-                        .child(
-                            div()
-                                .row()
-                                .items_center()
-                                .gap(px(tokens::SM))
-                                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
-                                .children(chip.map(|amount| div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), amount))))
-                                .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))),
-                        )
+                        .child(brightness_head(chip, Some(shown), palette))
                         .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)).children(marker))
                         .children(zone.map(|z| div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(format!("{} 0–{}%", mandara_i18n::t("Software dimming"), (z * PERCENT).round()))))
                         .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
-                });
+                }));
                 div().flex().flex_col().gap(px(tokens::SM)).child(row1).child(row2).child(row3).children(row4).children(brightness).into_any_element()
+}
+
+/// The line over a brightness slider: its name, how much of the dimming is
+/// software and the level (none while the monitor is still being asked).
+fn brightness_head(software: Option<u32>, shown: Option<f32>, palette: &MandaraPalette) -> gpui::Div {
+    div()
+        .row()
+        .items_center()
+        .gap(px(tokens::SM))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
+        .children(software.map(|amount| div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), amount))))
+        .children(shown.map(|shown| div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))))
+}
+
+/// The slider of the external monitor `output` alone.
+fn own_brightness(own: Own, output: &str, palette: &MandaraPalette) -> gpui::Div {
+    // By monitor, so a drag on one never shows on another's slider.
+    let id = gpui::ElementId::from((gpui::ElementId::from(BRIGHTNESS_SLIDER), output.to_owned()));
+    let level = match own {
+        Own::Asking => None,
+        Own::Level(level) => Some(level),
+    };
+    let shown = crate::slider_model::held(&id).or(level);
+    let output = output.to_owned();
+    div()
+        .pt(px(tokens::XS))
+        .flex()
+        .flex_col()
+        .gap(px(BRIGHTNESS_ROW_GAP_PX))
+        .child(brightness_head(None, shown, palette))
+        .child(super::panel_fx::big_slider(id, level.unwrap_or_default(), "sun", false, palette, move |v, _, cx| crate::display_brightness::set(&output, v, cx)))
 }
 
 /// The bar chip's readout, kept pure for the test.
@@ -349,11 +376,15 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Quick settings"), mandara_i18n::tk("Toggles for the sidebar"),None), |window, cx, _| {
+    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Quick settings"), mandara_i18n::tk("Toggles for the sidebar"),None), |window, cx, panel_cx| {
         // The bar view reads only statics and the config snapshot; `set_level`
         // refreshes windows, so no timer is needed to keep it current.
         let bar = fn_view(None, |palette, _, cx| brightness_chip(palette, cx), window, cx);
-        let sidebar = fn_view(None, |palette, _, cx| tiles(palette, cx), window, cx);
+        // A card is built each time the sidebar opens on its display.
+        if panel_cx.is_card() {
+            crate::display_brightness::look(panel_cx.monitor(), cx);
+        }
+        let sidebar = fn_view(None, move |palette, _, cx| tiles(palette, panel_cx.monitor(), cx), window, cx);
         PluginInstance {
             bar: Some(bar),
             sidebar: Some(sidebar),
