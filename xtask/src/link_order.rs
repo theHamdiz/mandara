@@ -15,7 +15,7 @@
 //! rustc calls [`link`] as its linker: only there are the names of this
 //! very build known.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -138,36 +138,16 @@ fn ordering(args: &[OsString]) -> Result<Option<PathBuf>> {
     Ok(Some(list))
 }
 
-/// `ids` as the file holds them, each at its first place.
-fn order_bytes(ids: impl IntoIterator<Item = u32>) -> Vec<u8> {
-    let mut seen = HashSet::new();
-    ids.into_iter().filter(|id| seen.insert(*id)).flat_map(u32::to_le_bytes).collect()
-}
-
-/// `recorded` first, then what the list had before and `program` still has.
-fn merged(recorded: &[u8], before: &[u8], program: &HashSet<u32>) -> Vec<u8> {
-    let ids = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().map(|id| u32::from_le_bytes(*id)).collect::<Vec<_>>();
-    order_bytes(ids(recorded).into_iter().chain(ids(before).into_iter().filter(|id| program.contains(id))))
-}
-
 /// `link-order record --out FILE PROGRAM ARGS…` runs a program and lists
 /// the functions it calls; `link-order merge FILE PROGRAM` puts such a list
 /// in front of the one release builds use.
-pub fn run(args: &[String]) -> Result<()> {
-    const USAGE: &str = "usage: link-order record --out FILE PROGRAM ARGS… | link-order merge FILE PROGRAM";
-    match args {
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        [verb, flag, out, program @ ..] if verb == "record" && flag == "--out" && !program.is_empty() => record::record(Path::new(out), program),
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        [verb, file, program] if verb == "merge" => {
-            let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
-            let order = crate::root().join(ORDER);
-            let all = merged(&read(Path::new(file))?, &read(&order)?, &record::known(Path::new(program))?);
-            println!("{} functions", all.len() / size_of::<u32>());
-            std::fs::write(&order, all).map_err(|e| format!("{}: {e}", order.display()))
-        }
-        _ => Err(USAGE.into()),
-    }
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use record::run;
+
+/// Recording needs Linux on x86_64.
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+pub fn run(_: &[String]) -> Result<()> {
+    Err("link-order needs Linux on x86_64".into())
 }
 
 #[cfg(test)]
@@ -189,12 +169,6 @@ mod tests {
         }
         let args = |out: &str| ["a.o", "-o", out].map(OsString::from).to_vec();
         assert_eq!(ordering(&args("/t/mandara-0a")), Ok(None), "not linked by LLD");
-    }
-
-    #[test]
-    fn a_new_recording_goes_in_front_and_the_gone_drop_out() {
-        let bytes = |ids: &[u32]| ids.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
-        assert_eq!(merged(&bytes(&[3, 1, 3]), &bytes(&[1, 2, 4]), &HashSet::from([1, 2, 3])), bytes(&[3, 1, 2]));
     }
 
     #[test]

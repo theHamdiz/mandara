@@ -60,7 +60,7 @@ fn functions(program: &Path) -> Result<Vec<Function>> {
 }
 
 /// The names in `program`, as ids.
-pub fn known(program: &Path) -> Result<HashSet<u32>> {
+fn known(program: &Path) -> Result<HashSet<u32>> {
     Ok(functions(program)?.into_iter().map(|f| f.id).collect())
 }
 
@@ -160,7 +160,7 @@ fn wait(pid: libc::pid_t, flags: libc::c_int) -> Option<(libc::pid_t, libc::c_in
 
 /// `record --out FILE PROGRAM ARGS…`: runs the program and lists what it
 /// called: at rest, then in use, then only to start.
-pub fn record(out: &Path, args: &[String]) -> Result<()> {
+fn record(out: &Path, args: &[String]) -> Result<()> {
     let mut program = Watched::start(args)?;
     let begun = Instant::now();
     let mut part = Part::Start;
@@ -216,7 +216,34 @@ fn write(out: &Path, called: &[(Part, u64, u32)]) -> Result<()> {
         list.extend(some.into_iter().map(|(_, id)| id));
     }
     let partial: PathBuf = out.with_extension("partial");
-    std::fs::write(&partial, super::order_bytes(list)).and_then(|()| std::fs::rename(&partial, out)).map_err(|e| format!("{}: {e}", out.display()))
+    std::fs::write(&partial, order_bytes(list)).and_then(|()| std::fs::rename(&partial, out)).map_err(|e| format!("{}: {e}", out.display()))
+}
+
+/// `ids` as the file holds them, each at its first place.
+fn order_bytes(ids: impl IntoIterator<Item = u32>) -> Vec<u8> {
+    let mut seen = HashSet::new();
+    ids.into_iter().filter(|id| seen.insert(*id)).flat_map(u32::to_le_bytes).collect()
+}
+
+/// `recorded` first, then what the list had before and `program` still has.
+fn merged(recorded: &[u8], before: &[u8], program: &HashSet<u32>) -> Vec<u8> {
+    let ids = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().map(|id| u32::from_le_bytes(*id)).collect::<Vec<_>>();
+    order_bytes(ids(recorded).into_iter().chain(ids(before).into_iter().filter(|id| program.contains(id))))
+}
+
+/// `link-order record …` and `link-order merge …`.
+pub fn run(args: &[String]) -> Result<()> {
+    match args {
+        [verb, flag, out, program @ ..] if verb == "record" && flag == "--out" && !program.is_empty() => record(Path::new(out), program),
+        [verb, file, program] if verb == "merge" => {
+            let read = |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+            let order = crate::root().join(super::ORDER);
+            let all = merged(&read(Path::new(file))?, &read(&order)?, &known(Path::new(program))?);
+            println!("{} functions", all.len() / size_of::<u32>());
+            std::fs::write(&order, all).map_err(|e| format!("{}: {e}", order.display()))
+        }
+        _ => Err("usage: link-order record --out FILE PROGRAM ARGS… | link-order merge FILE PROGRAM".into()),
+    }
 }
 
 #[cfg(test)]
@@ -235,5 +262,11 @@ mod tests {
         assert!(!list.is_empty() && list.len() < known.len(), "{} of {}", list.len(), known.len());
         assert!(list.contains_key(&super::super::id("main")));
         assert!(list.keys().all(|id| known.contains(id)));
+    }
+
+    #[test]
+    fn a_new_recording_goes_in_front_and_the_gone_drop_out() {
+        let bytes = |ids: &[u32]| ids.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+        assert_eq!(merged(&bytes(&[3, 1, 3]), &bytes(&[1, 2, 4]), &HashSet::from([1, 2, 3])), bytes(&[3, 1, 2]));
     }
 }
