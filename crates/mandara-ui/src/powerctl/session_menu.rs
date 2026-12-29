@@ -1686,6 +1686,7 @@ mod tests {
                 y: 0,
                 width: 1920,
                 height: 1080,
+                mode: None,
             })
             .collect();
         let mut cfg = mandara_config::ShellConfig::default();
@@ -1719,6 +1720,7 @@ mod tests {
             y: 0,
             width: 2560,
             height: 1440,
+            mode: None,
         };
         let side = OutputGeometry {
             name: "HDMI-A-1".into(),
@@ -1726,6 +1728,7 @@ mod tests {
             y: 0,
             width: 1536,
             height: 864,
+            mode: None,
         };
         let displays = DisplaysConfig::default();
         // Either listing order: the menu waits for the display it opens on.

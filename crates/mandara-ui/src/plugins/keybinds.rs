@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{
     AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_compositor::CompositorKind;
 use mandara_config::ShellConfig;
@@ -88,9 +88,8 @@ const KEY_GAP_PX: f32 = 3.0;
 const KEY_TEXT_PX: f32 = 10.5;
 const KEY_EDGE: (f32, f32, f32) = (0.22, 1.5, 1.5);
 const KEY_EDGE_LIGHT: f32 = 0.6;
-/// Rows running on past the sheet's edge fade into the card there.
+/// Edge fade for rows continuing past the sheet's scrolled edges.
 const SCROLL_FADE_PX: f32 = 28.0;
-const SCROLL_EPSILON_PX: f32 = 0.5;
 /// Bar chip glyph.
 const BAR_ICON_PX: f32 = 15.0;
 
@@ -349,26 +348,6 @@ fn bind_row(e: &Entry, palette: &MandaraPalette) -> AnyElement {
         .into_any_element()
 }
 
-/// The card's colour over the rows at the sheet's top or bottom edge.
-fn scroll_fade(top: bool, palette: &MandaraPalette) -> AnyElement {
-    let card = palette.surface_container_low;
-    let angle = if top { 0.0 } else { 180.0 };
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .h(px(SCROLL_FADE_PX))
-        .map(|el| if top { el.top_0() } else { el.bottom_0() })
-        .bg(linear_gradient(angle, linear_color_stop(card.with_alpha(0.0).hsla(), 0.0), linear_color_stop(card.hsla(), 1.0)))
-        .into_any_element()
-}
-
-/// Which edges of a sheet `content` px tall, `shown` px of it visible and
-/// scrolled down by `scrolled`, have more rows past them.
-fn more_rows(content: f32, shown: f32, scrolled: f32) -> (bool, bool) {
-    (scrolled > SCROLL_EPSILON_PX, content - shown - scrolled > SCROLL_EPSILON_PX)
-}
-
 /// The loaded sheet.
 struct Sheet {
     entries: Rc<[Entry]>,
@@ -385,8 +364,6 @@ struct Laid {
     entries: Rc<[Entry]>,
     cols: Rc<[Vec<Slot>]>,
     shown: usize,
-    /// The tallest column.
-    height: f32,
 }
 
 fn sheet_height(cols: &[Vec<Slot>]) -> f32 {
@@ -444,7 +421,7 @@ impl SheetView {
         let groups = kb::grouped(&entries, query);
         let shown = groups.iter().map(|(_, l)| l.len()).sum();
         let cols = columns(&groups, COLUMNS);
-        let laid = Laid { query: query.to_string(), entries, height: sheet_height(&cols), cols: cols.into(), shown };
+        let laid = Laid { query: query.to_string(), entries, cols: cols.into(), shown };
         // Another search starts at its first rows.
         self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.laid = Some(laid.clone());
@@ -465,7 +442,7 @@ impl Render for SheetView {
         }
         let eased = p * p * (3.0 - 2.0 * p);
         let query = self.field.read(cx).value.trim().to_string();
-        let Laid { entries, cols, shown, height: content_h, .. } = self.laid(&query);
+        let Laid { entries, cols, shown, .. } = self.laid(&query);
         let (kind, height) = self.sheet.as_ref().map_or((compositor(cx), EMPTY_H), |s| (s.compositor, s.height));
         let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle | CompositorKind::Dwl));
         let accent = readable(palette.primary, &palette);
@@ -484,13 +461,12 @@ impl Render for SheetView {
         } else if shown == 0 {
             empty_state("search", t("Nothing matches"), tf("No shortcut matches \u{201c}{query}\u{201d}", &[("query", &query)]), sheet_h, &palette).into_any_element()
         } else {
-            let (above, below) = more_rows(content_h, sheet_h, -f32::from(self.scroll.offset().y));
-            let rows = div()
+            div()
                 .id("keybinds-sheet")
                 .h(px(sheet_h))
                 .overflow_y_scroll()
+                .scroll_fade(px(SCROLL_FADE_PX))
                 .track_scroll(&self.scroll)
-                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                 .row()
                 .items_start()
                 .gap(px(COLUMN_GAP_PX))
@@ -501,12 +477,7 @@ impl Render for SheetView {
                     }))
                 }))
                 // Fewer columns than the layout holds keep their width.
-                .children((cols.len()..COLUMNS).map(|_| div().flex_1()));
-            div()
-                .relative()
-                .child(rows)
-                .when(above, |el| el.child(scroll_fade(true, &palette)))
-                .when(below, |el| el.child(scroll_fade(false, &palette)))
+                .children((cols.len()..COLUMNS).map(|_| div().flex_1()))
                 .into_any_element()
         };
         let card = div()
@@ -621,14 +592,6 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rows_fade_only_at_an_edge_that_hides_more() {
-        assert_eq!(more_rows(500.0, 560.0, 0.0), (false, false), "everything shows");
-        assert_eq!(more_rows(900.0, 560.0, 0.0), (false, true));
-        assert_eq!(more_rows(900.0, 560.0, 100.0), (true, true));
-        assert_eq!(more_rows(900.0, 560.0, 340.0), (true, false), "scrolled to the end");
-    }
 
     #[test]
     fn mandaras_shortcuts_are_listed_only_where_it_writes_them() {

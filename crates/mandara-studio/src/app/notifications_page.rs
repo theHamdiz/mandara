@@ -527,9 +527,7 @@ impl StudioView {
             let screen = (!screen.is_empty()).then(|| grouped::group(screen, true, p));
             return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).children(outdated).child(gate).children(screen).child(offline).into_any_element();
         }
-        let placed = [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
-            .iter()
-            .any(|z| z.iter().any(|id| id == privacy::ID));
+        let (placed, hidden) = chip_place(cfg, privacy::ID);
         // What shows what Privacy center finds: the indicators plugin (its
         // chip and the privacy pill), and where the chip sits. One group
         // instead of a separate notice card.
@@ -545,9 +543,14 @@ impl StudioView {
             .render(stack, mono.clone(), p)];
         if chip_on && !placed && cfg.privacy.indicators {
             let open = button("privacy-open-bars", Section::Bars.icon(), Section::Bars.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Bars, cx)));
+            let (title, caption) = if hidden {
+                (t("The bar chip is hidden"), tf("Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+            } else {
+                (t("The bar chip isn't placed"), tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+            };
             shown.push(
-                grouped::row(Some("info"), t("The bar chip isn't placed"))
-                    .caption(tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+                grouped::row(Some("info"), title)
+                    .caption(caption)
                     .wrap()
                     .trailing(open)
                     .render(stack, mono.clone(), p),
@@ -718,6 +721,18 @@ impl StudioView {
         })
         .detach();
     }
+}
+
+/// Whether an item shows on some bar and, if not, whether it sits hidden on
+/// one, where its eye brings it back (an item on no bar has none).
+fn chip_place(cfg: &ShellConfig, id: &str) -> (bool, bool) {
+    let bars = || cfg.bars.in_order().map(|(_, bar)| bar).filter(|bar| bar.enabled);
+    let sides = || [false, true].into_iter().filter(|right| cfg.side_bar_shows_somewhere(*right)).map(|right| cfg.side_bars.side(right));
+    if bars().any(|bar| bar.shows_item(id)) || sides().any(|side| side.shows_item(id)) {
+        return (true, false);
+    }
+    let on = |zone: &[String]| zone.iter().any(|x| x == id);
+    (false, bars().any(|bar| [&bar.left, &bar.center, &bar.right].into_iter().any(|zone| on(zone))) || sides().any(|side| side.zones().into_iter().any(|zone| on(zone))))
 }
 
 /// The indicators row's caption: whether the indicators plugin is on and
@@ -906,6 +921,28 @@ mod tests {
     use super::super::switcher_page::{switcher_gate, switcher_shell_notice};
     use super::super::motion_page::motion_shell_notice;
     use super::*;
+
+    /// The Privacy page's notice about the bar chip knows every bar.
+    #[test]
+    fn the_chip_is_looked_for_on_every_bar() {
+        let id = "privacy";
+        let ids = || vec![id.to_string()];
+        let mut c = ShellConfig::default();
+        c.take_plugin_places(id);
+        assert_eq!(chip_place(&c, id), (false, false));
+        c.bar_mut().hidden_items = ids();
+        assert_eq!(chip_place(&c, id), (false, false), "on no bar there is no eye to press");
+        c.bar_mut().right.push(id.into());
+        assert_eq!(chip_place(&c, id), (false, true));
+        c.side_bars.right.top = ids();
+        assert_eq!(chip_place(&c, id), (false, true), "that side bar is off");
+        c.side_bars.enabled = true;
+        c.side_bars.right.enabled = true;
+        assert_eq!(chip_place(&c, id), (true, false), "a shown copy wins");
+        c.side_bars.right.hidden_items = ids();
+        c.bar_mut().right.retain(|x| x != id);
+        assert_eq!(chip_place(&c, id), (false, true), "hidden on the side bar");
+    }
 
     #[test]
     fn the_indicators_caption_follows_what_is_watched() {

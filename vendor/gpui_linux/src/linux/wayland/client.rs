@@ -331,14 +331,36 @@ pub struct InProgressOutput {
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
+    // Mandara patch: the output is turned on its side, so `size` (its mode)
+    // is the other way round on the desktop.
+    sideways: bool,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
+}
+
+/// Mandara patch: whether an output with this transform shows its mode's
+/// width as height.
+fn is_sideways(transform: wl_output::Transform) -> bool {
+    use wl_output::Transform;
+    matches!(
+        transform,
+        Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+    )
 }
 
 impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
             let scale = self.scale.unwrap_or(1);
+            // Mandara patch: a turned output's mode swaps its sides.
+            let size = if self.sideways {
+                Size {
+                    width: size.height,
+                    height: size.width,
+                }
+            } else {
+                size
+            };
             Some(Output {
                 name: self.name.clone(),
                 scale,
@@ -2167,8 +2189,18 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Scale { factor } => {
                 in_progress_output.scale = Some(factor);
             }
-            wl_output::Event::Geometry { x, y, subpixel, .. } => {
+            wl_output::Event::Geometry {
+                x,
+                y,
+                subpixel,
+                transform,
+                ..
+            } => {
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
+                // Mandara patch: remember whether the output lies on its side.
+                if let WEnum::Value(transform) = transform {
+                    in_progress_output.sideways = is_sideways(transform);
+                }
                 if let WEnum::Value(subpixel) = subpixel {
                     in_progress_output.subpixel = Some(subpixel);
                 }
@@ -3799,6 +3831,36 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    /// Mandara patch: turning a display on its side changes its bounds.
+    #[test]
+    fn a_display_on_its_side_is_as_high_as_its_mode_is_wide() {
+        use wl_output::Transform;
+        let mut output = InProgressOutput {
+            position: Some(point(DevicePixels(1920), DevicePixels(0))),
+            size: Some(size(DevicePixels(3840), DevicePixels(2160))),
+            ..Default::default()
+        };
+        for (transform, width, height) in [
+            (Transform::Normal, 3840, 2160),
+            (Transform::_90, 2160, 3840),
+            (Transform::_180, 3840, 2160),
+            (Transform::_270, 2160, 3840),
+            (Transform::Flipped, 3840, 2160),
+            (Transform::Flipped90, 2160, 3840),
+            (Transform::Flipped180, 3840, 2160),
+            (Transform::Flipped270, 2160, 3840),
+        ] {
+            output.sideways = is_sideways(transform);
+            let bounds = output.complete().unwrap().bounds;
+            assert_eq!(
+                bounds.size,
+                size(DevicePixels(width), DevicePixels(height)),
+                "{transform:?}"
+            );
+            assert_eq!(bounds.origin.x, DevicePixels(1920));
+        }
+    }
 
     #[test]
     fn ascii_ranges_map_one_to_one() {

@@ -332,6 +332,8 @@ struct ViewElementState {
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
     content_mask: ContentMask<Pixels>,
+    /// Mandara patch: scroll edge-fade chain active when this view was drawn.
+    edge_fade: crate::EdgeFadeChain<Pixels>,
     text_style: TextStyle,
     opacity: f32,
     /// Mandara patch 34.
@@ -546,6 +548,7 @@ fn prepaint_view(
             global_id.unwrap(),
             |element_state, window| {
                 let content_mask = window.content_mask();
+                let edge_fade = window.edge_fade();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
 
@@ -554,6 +557,7 @@ fn prepaint_view(
                 if let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
                     && element_state.cache_key.content_mask == content_mask
+                    && element_state.cache_key.edge_fade == edge_fade
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && element_state.cache_key.text_guard == window.text_guard
@@ -591,6 +595,7 @@ fn prepaint_view(
                         cache_key: ViewElementCacheKey {
                             bounds,
                             content_mask,
+                            edge_fade,
                             text_style,
                             opacity,
                             text_guard: window.text_guard,
@@ -634,11 +639,12 @@ fn paint_view(
 
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
+                    let edge_fade = window.edge_fade();
 
-                    // Prepaint can only predict the opacity paint applies: an ancestor's
+                    // Prepaint can only predict the opacity and scroll fades paint applies: an ancestor's
                     // hover or drag-over style depends on this frame's hit test, which
                     // isn't known until prepaint finishes. The key records what was
-                    // actually painted, and output replayed under a different opacity is
+                    // actually painted, and output replayed under different ones is
                     // redrawn on the next frame.
                     if let Some(element) = element {
                         let refreshing = mem::replace(&mut window.refreshing, true);
@@ -647,9 +653,12 @@ fn paint_view(
                         element_state.accessed_entities.extend(accessed_entities);
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;
+                        element_state.cache_key.edge_fade = edge_fade;
                     } else {
                         window.reuse_paint(element_state.paint_range.clone());
-                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits() {
+                        if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
+                            || element_state.cache_key.edge_fade != edge_fade
+                        {
                             window.request_animation_frame();
                         }
                     }

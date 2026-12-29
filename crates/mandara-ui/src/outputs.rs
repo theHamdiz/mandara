@@ -191,7 +191,7 @@ mod tests {
     use mandara_config::outputs::ScreenChoice;
 
     fn out(name: &str) -> OutputGeometry {
-        OutputGeometry { name: name.into(), x: 0, y: 0, width: 2560, height: 1440 }
+        OutputGeometry { name: name.into(), x: 0, y: 0, width: 2560, height: 1440, mode: None }
     }
 
     fn names(o: Option<&OutputGeometry>) -> Option<&str> {

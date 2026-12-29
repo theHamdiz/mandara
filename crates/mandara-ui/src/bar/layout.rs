@@ -80,6 +80,10 @@ pub struct Metrics {
     /// A left / right bar: geometry is solved along the bar ("bar space",
     /// main axis = x) and transposed onto the screen by [`orient`].
     pub vertical: bool,
+    /// A top or bottom bar in a right-to-left language: its start is on the
+    /// right. Lengths along the bar are solved from its start all the same,
+    /// then mirrored ([`compute`], [`Metrics::slot_rect`]).
+    pub rtl: bool,
     /// Screen frame thickness around a side bar's display (0 = none).
     pub screen_frame: f32,
     /// Hairline: a 1 px accent line along the bar's inner edge.
@@ -102,7 +106,8 @@ pub struct Metrics {
     /// The screen frame of a flush top or bottom edge frame: the thin
     /// border on the edges the bar doesn't cover (0 = none).
     pub frame_strips: f32,
-    /// The corner where a joined, pinned left rail meets a top or bottom
+    /// The corner where a joined, pinned rail on the bar's start side (the
+    /// left; the right in right-to-left languages) meets a top or bottom
     /// bar: a square as wide as the rail (0 = no rail there). The start
     /// zone's first item (the launcher in every preset) sits in its middle
     /// when it fits; the start zone's other items begin clear of the rail.
@@ -117,6 +122,19 @@ impl Metrics {
     /// `radius_scale` (the many consumers that mean "the bar").
     pub fn of(cfg: &ShellConfig, radius_scale: f32) -> Self {
         Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join(), radius_scale)
+    }
+
+    /// The rect of an item `w` long that starts `x` into its zone `g` (both
+    /// along the reading direction), `h` across from `y`.
+    pub fn slot_rect(&self, g: &Bounds<Pixels>, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        let x = if self.rtl { x_of(g) + w_of(g) - x - w } else { x_of(g) + x };
+        rect(x, y, w, h)
+    }
+
+    /// The place on screen, left to right, of the item that reads `index`th
+    /// of `count`.
+    pub fn screen_index(&self, index: usize, count: usize) -> usize {
+        if self.rtl { count.saturating_sub(index + 1) } else { index }
     }
 
     /// Resolves one bar's settings. `joined` draws it as the edge frame
@@ -135,6 +153,7 @@ impl Metrics {
             bar.effective_layout()
         };
         let vertical = bar.position.is_vertical();
+        let rtl = !vertical && crate::bidi::rtl();
         let frame = bar.frame_thickness();
         // A side bar frames the display (`screen_frame`); a flush,
         // full-width top or bottom bar draws thin strips on the other
@@ -186,6 +205,7 @@ impl Metrics {
             panel_max_height: cfg.panels.max_height(),
             anchor: cfg.panels.anchor,
             vertical,
+            rtl,
             screen_frame,
             accent_line: layout == BarLayout::Hairline && bar.accent_line,
             notch_width: bar.notch_width(),
@@ -217,7 +237,7 @@ impl Metrics {
                 0.0
             },
             frame_strips,
-            corner: if !vertical && joined && cfg.side_bar_on(false) && cfg.side_bars.left.pinned {
+            corner: if !vertical && joined && cfg.side_bar_on(rtl) && cfg.side_bars.side(rtl).pinned {
                 cfg.side_bars.width()
             } else {
                 0.0
@@ -724,8 +744,19 @@ fn center_x(
 }
 
 /// Computes resting geometry. `content` holds each zone's width (see
-/// [`zone_width`]); `surface_width` is the layer surface width.
+/// [`zone_width`]); `surface_width` is the layer surface width. In a
+/// right-to-left language the start zone comes out on the right.
 pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
+    let mut g = solve(m, surface_width, content);
+    if m.rtl {
+        g.pills = g.pills.map(|pill| mirror_x(pill, surface_width));
+        g.backdrop = mirror_x(g.backdrop, surface_width);
+    }
+    g
+}
+
+/// [`compute`] along the reading direction (the bar's start at 0).
+fn solve(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
     let h = m.height;
     let inset_y = m.chip_inset();
     match m.layout {
@@ -781,26 +812,35 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
                 pill_radius: px(m.radius.min(h / 2.0)),
             }
         }
+        // An island without items is no island.
+        BarLayout::ContiguousIsland | BarLayout::Micro if content.iter().all(|w| *w <= 0.0) => {
+            let none = rect(surface_width / 2.0, m.edge_gap, 0.0, h);
+            BarGeometry {
+                pills: [none; 3],
+                backdrop: none,
+                separate_pills: false,
+                pill_radius: px(m.radius.min(h / 2.0)),
+            }
+        }
         BarLayout::ContiguousIsland | BarLayout::Micro => {
             let y = m.edge_gap;
-            // The micro pill: tighter group gaps; empty groups take none.
+            // The micro pill has tighter group gaps. Empty groups take none,
+            // and neither does an outer group with nothing beside it: what is
+            // left sits in the middle of the island.
             let (gap, inset) = island_spacing(m);
-            let g = |i: usize| {
-                if m.layout == BarLayout::Micro && content[i] <= 0.0 {
-                    0.0
-                } else {
-                    gap
-                }
-            };
-            let total = content.iter().sum::<f32>() + g(0) / 2.0 + g(1) + g(2) / 2.0 + inset * 2.0;
+            let some = |i: usize| content[i] > 0.0;
+            let before = if some(0) && (some(1) || some(2)) { gap / 2.0 } else { 0.0 };
+            let middle = if some(1) { gap } else { 0.0 };
+            let after = if some(2) && (some(0) || some(1)) { gap / 2.0 } else { 0.0 };
+            let total = content.iter().sum::<f32>() + before + middle + after + inset * 2.0;
             let total = total.min(surface_width - m.side_gap * 2.0);
             let x0 = (surface_width - total) / 2.0;
-            let left = rect(x0, y, content[0] + inset + g(0) / 2.0, h);
-            let center = rect(x_of(&left) + w_of(&left), y, content[1] + g(1), h);
+            let left = rect(x0, y, content[0] + inset + before, h);
+            let center = rect(x_of(&left) + w_of(&left), y, content[1] + middle, h);
             let right = rect(
                 x_of(&center) + w_of(&center),
                 y,
-                content[2] + inset + g(2) / 2.0,
+                content[2] + inset + after,
                 h,
             );
             BarGeometry {
@@ -1513,6 +1553,47 @@ mod tests {
     }
 
     #[test]
+    fn a_right_to_left_language_mirrors_every_layout() {
+        use mandara_i18n::{Lang, with_language};
+        let content = [320.0, 180.0, 240.0];
+        for position in [BarPosition::Top, BarPosition::Bottom] {
+            for layout in BarLayout::ALL {
+                let at = |lang| with_language(Some(lang), || Metrics::default_for(layout, position));
+                let (en, ar) = (at(Lang::En), at(Lang::Ar));
+                assert!(!en.rtl && ar.rtl);
+                let (left, right) = (compute(&en, 1920.0, content), compute(&ar, 1920.0, content));
+                assert_eq!(right.pills, left.pills.map(|b| mirror_x(b, 1920.0)), "{layout:?}");
+                assert_eq!(right.backdrop, mirror_x(left.backdrop, 1920.0), "{layout:?}");
+                // An item keeps its distance from the zone's start.
+                for (l, r) in left.pills.iter().zip(&right.pills) {
+                    let (a, b) = (en.slot_rect(l, 12.0, 3.0, 40.0, 22.0), ar.slot_rect(r, 12.0, 3.0, 40.0, 22.0));
+                    assert_eq!(b, mirror_x(a, 1920.0), "{layout:?}");
+                }
+                assert_eq!((en.screen_index(0, 4), ar.screen_index(0, 4), ar.screen_index(3, 4)), (0, 3, 0));
+            }
+        }
+        // A bar down a side of the screen has no reading direction.
+        let side = with_language(Some(Lang::Ar), || Metrics::default_for(BarLayout::MinimalEdge, BarPosition::Left));
+        assert!(!side.rtl);
+    }
+
+    #[test]
+    fn a_rail_on_the_starting_side_gets_the_first_item_in_its_corner() {
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = true;
+        for right in [false, true] {
+            cfg.side_bars.left.enabled = !right;
+            cfg.side_bars.right.enabled = right;
+            for (lang, start) in [(Lang::En, false), (Lang::Ar, true)] {
+                let m = with_language(Some(lang), || Metrics::of(&cfg, 1.0));
+                assert_eq!(m.corner > 0.0, right == start, "{lang:?}, rail on the right: {right}");
+            }
+        }
+    }
+
+    #[test]
     fn defaults_are_slim_edge_frame() {
         let c = edge();
         assert!(c.height <= 32.0, "Mandara bars are slim");
@@ -1539,6 +1620,32 @@ mod tests {
         let r = g.pills[2];
         assert!((x_of(&r) + w_of(&r) - 1912.0).abs() < 0.01);
         assert!(g.separate_pills);
+    }
+
+    /// A bar whose last item was hidden: the pills and the island go, the
+    /// frame along the edge stays.
+    #[test]
+    fn a_group_alone_sits_in_the_middle_of_the_island() {
+        for layout in [BarLayout::ContiguousIsland, BarLayout::Micro] {
+            let m = m(layout);
+            let (gap, inset) = island_spacing(&m);
+            for content in [[180.0, 0.0, 0.0], [0.0, 0.0, 180.0]] {
+                assert_eq!(w_of(&compute(&m, 1920.0, content).backdrop), 180.0 + inset * 2.0, "{layout:?} {content:?}");
+            }
+            let two = compute(&m, 1920.0, [180.0, 0.0, 90.0]);
+            assert_eq!(w_of(&two.backdrop), 270.0 + gap + inset * 2.0, "{layout:?}: one gap between two groups");
+        }
+    }
+
+    #[test]
+    fn a_bar_without_items_has_no_pills_and_no_island() {
+        for layout in [BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Micro] {
+            let g = compute(&m(layout), 1920.0, [0.0; 3]);
+            assert!(g.pills.iter().all(|p| w_of(p) == 0.0), "{layout:?}");
+            assert!(g.separate_pills || w_of(&g.backdrop) == 0.0, "{layout:?}");
+        }
+        let c = edge();
+        assert_eq!(w_of(&compute(&c, 1920.0, [0.0; 3]).backdrop), 1920.0);
     }
 
     #[test]

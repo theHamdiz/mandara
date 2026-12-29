@@ -30,7 +30,7 @@ use super::super::fn_view;
 use super::super::jannah::art as jart;
 use super::super::jannah::panel::{ARCH_ALPHA, ARCH_INNER_SHARE, ARCH_INSET, DAWN_GLOW, DAWN_H, DAWN_TOP_SHARE, DAWN_W, HERO_ANGLE_DEG, HERO_DARK, HERO_LIGHT, HERO_PRIMARY_SHARE, LATTICE_ALPHA, tone};
 use super::super::reading;
-use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash};
+use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash};
 use super::reader::Reader;
 use super::{ARABIC_LINE_EM, Book, Data, Open, Shared, arabic_ui, ayah_mark, book, changed, continue_at, copy_text, digits, ensure, gold, model, play, play_from, settings, toggle_bookmark};
 use crate::bidi::Bidi as _;
@@ -705,7 +705,6 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) ->
     let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui());
     let reference = c.book.reference(g);
     let page = reading::page("quran-next-text", &reference, window, cx);
-    let ground = glass_card_top(palette);
     let words = div()
         .flex()
         .flex_col()
@@ -732,7 +731,7 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) ->
             .flex_col()
             .gap(px(tokens::XS))
             .child(caption(reference, palette).font_features(tabular_nums()))
-            .child(reading::view("quran-next-text", &page, NEXT_TEXT_MAX, (ground, ground), palette, words))
+            .child(reading::view("quran-next-text", &page, NEXT_TEXT_MAX, palette, words))
             .into_any_element(),
     )
 }
@@ -915,7 +914,7 @@ fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> 
         .flex_col()
         .gap(px(BLOCK_GAP))
         .child(kicker(heading, palette).text_center())
-        .child(reading::view("quran-today-text", &page, TODAY_TEXT_MAX, share_ground(palette), palette, words))
+        .child(reading::view("quran-today-text", &page, TODAY_TEXT_MAX, palette, words))
         .child(actions);
     Some(
         div()

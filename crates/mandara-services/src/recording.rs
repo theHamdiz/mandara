@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use mandara_i18n::t;
 
-use crate::screencopy::{FrameSource, PixelLayout};
+use crate::screencopy::{FrameSource, Orientation, PixelLayout};
 
 /// The shared AV1 + WebM sink (also used by the wallpaper generator).
 pub use mandara_av1::{MAX_FPS, MIN_FPS, RECORD_MIN_QUANTIZER, RECORD_QUANTIZER, SinkOptions, VideoSink, WebmWriter, rgb16_to_yuv420_10};
@@ -167,12 +167,12 @@ pub fn encode_size_within(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) 
 }
 
 /// Converts a raw screencopy frame (32-bit BGRx / RGBx or packed 24-bit
-/// BGR / RGB, as `layout` says) to BT.709 limited-range YUV 4:2:0 at
+/// BGR / RGB, as `layout` says) to upright BT.709 limited-range YUV 4:2:0 at
 /// `dw × dh` (`dw`, `dh` even): [`mandara_av1::to_yuv420`].
 #[allow(clippy::too_many_arguments)]
-pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, layout: PixelLayout, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, layout: PixelLayout, orientation: Orientation, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let packing = mandara_av1::Packing { bytes: layout.bytes, bgr: layout.bgr };
-    mandara_av1::to_yuv420(data, sw, sh, stride, packing, y_invert, dw, dh)
+    mandara_av1::to_yuv420(data, sw, sh, stride, packing, orientation, dw, dh)
 }
 
 /// Starts recording on two threads (capture → encode).
@@ -208,7 +208,7 @@ fn run(opts: RecordOptions, stop: Arc<AtomicBool>, gate: Arc<Gate>, frames: Arc<
         let mut source = FrameSource::new(&opts.output, opts.region).map_err(|e| format!("{e:#}"))?.with_cursor(true);
         let (w, h) = {
             let first = source.next_frame().map_err(|e| format!("{e:#}"))?;
-            (first.width, first.height)
+            first.size()
         };
         Ok((source, w, h))
     })();
@@ -254,7 +254,7 @@ fn run(opts: RecordOptions, stop: Arc<AtomicBool>, gate: Arc<Gate>, frames: Arc<
             }
             next += interval;
             let Ok(f) = source.next_frame() else { break };
-            let (y, u, v) = to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.y_invert, dw, dh);
+            let (y, u, v) = to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.orientation, dw, dh);
             match tx.try_send(Yuv { y, u, v, at: t0.elapsed().saturating_sub(paused) }) {
                 Ok(()) => {}
                 Err(std::sync::mpsc::TrySendError::Full(_)) => {
@@ -329,11 +329,12 @@ mod tests {
         let bgr888 = PixelLayout::of(wayland_client::protocol::wl_shm::Format::Bgr888).unwrap();
         assert_eq!((rgb888.bytes, rgb888.bgr, bgr888), (3, true, PixelLayout::RGB));
         for invert in [false, true] {
+            let orientation = Orientation { flip_y: invert, ..Orientation::UPRIGHT };
             for (dw, dh) in [(w, h), (4, 2)] {
-                let expected = to_yuv420(&bgrx, w, h, stride32, PixelLayout::BGRX, invert, dw, dh);
+                let expected = to_yuv420(&bgrx, w, h, stride32, PixelLayout::BGRX, orientation, dw, dh);
                 for (data, layout) in [(&bgr, rgb888), (&rgb, bgr888)] {
-                    let f = crate::screencopy::RawFrame { data, width: w, height: h, stride: stride24, layout, y_invert: invert };
-                    assert_eq!(to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.y_invert, dw, dh), expected, "{layout:?} invert={invert} {dw}x{dh}");
+                    let f = crate::screencopy::RawFrame { data, width: w, height: h, stride: stride24, layout, orientation };
+                    assert_eq!(to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.orientation, dw, dh), expected, "{layout:?} invert={invert} {dw}x{dh}");
                 }
             }
         }
