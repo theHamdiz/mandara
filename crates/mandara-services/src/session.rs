@@ -308,13 +308,27 @@ fn niri_reply_error(reply: &str) -> Option<String> {
     })
 }
 
-/// `dispatch exit` on Hyprland's `.socket.sock`.
+/// Asks Hyprland to exit through its `.socket.sock`. With a Lua config (the
+/// only kind from 0.57 on) a dispatch is a Lua call. With a hyprlang config
+/// that call is no known dispatcher, so nothing happened yet and the old name
+/// follows.
 fn hyprland_exit(sock: impl AsRef<std::path::Path>) -> Result<(), CompositorQuit> {
-    use std::io::{Read as _, Write as _};
     let sock = sock.as_ref();
+    match hyprland_dispatch(sock, "hl.dsp.exit()") {
+        Err(CompositorQuit::Refused { error, .. }) if error == HYPRLAND_UNKNOWN_DISPATCHER => hyprland_dispatch(sock, "exit"),
+        result => result,
+    }
+}
+
+/// What a hyprlang Hyprland answers to a dispatcher it doesn't know.
+const HYPRLAND_UNKNOWN_DISPATCHER: &str = "Invalid dispatcher";
+
+/// `dispatch <call>` on Hyprland's `.socket.sock`.
+fn hyprland_dispatch(sock: &std::path::Path, call: &str) -> Result<(), CompositorQuit> {
+    use std::io::{Read as _, Write as _};
     let mut stream = std::os::unix::net::UnixStream::connect(sock).map_err(|e| CompositorQuit::Unreachable(format!("Hyprland socket: {e}")))?;
     let _ = stream.set_read_timeout(Some(QUIT_REPLY_TIMEOUT));
-    stream.write_all(b"dispatch exit").map_err(|e| CompositorQuit::Unreachable(format!("Hyprland socket: {e}")))?;
+    stream.write_all(format!("dispatch {call}").as_bytes()).map_err(|e| CompositorQuit::Unreachable(format!("Hyprland socket: {e}")))?;
     let mut reply = String::new();
     match stream.read_to_string(&mut reply) {
         Ok(0) => Ok(()),
@@ -323,7 +337,7 @@ fn hyprland_exit(sock: impl AsRef<std::path::Path>) -> Result<(), CompositorQuit
             if trimmed.is_empty() || trimmed == "ok" || trimmed.starts_with("ok\n") {
                 Ok(())
             } else {
-                Err(CompositorQuit::Refused { call: "hyprland dispatch exit".into(), error: trimmed.to_string() })
+                Err(CompositorQuit::Refused { call: format!("hyprland dispatch {call}"), error: trimmed.to_string() })
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut => {
@@ -550,21 +564,44 @@ mod tests {
         assert_eq!(niri_reply_error(r#"{"Ok":{"Handled":null}}"#), None);
     }
 
-    #[test]
-    fn logout_asks_hyprland_to_exit() {
+    /// Logs out of a Hyprland that gives `replies`, one for each call.
+    /// Returns the result and the calls it got.
+    fn hyprland_logout(replies: &'static [&'static str]) -> (Result<(), CompositorQuit>, Vec<String>) {
         use std::io::{Read as _, Write as _};
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("hypr.sock");
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = vec![0u8; 64];
-            let n = stream.read(&mut buf).unwrap();
-            stream.write_all(b"ok").unwrap();
-            String::from_utf8_lossy(&buf[..n]).into_owned()
+            let answer = |reply: &&str| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = vec![0u8; 64];
+                let n = stream.read(&mut buf).unwrap();
+                stream.write_all(reply.as_bytes()).unwrap();
+                String::from_utf8_lossy(&buf[..n]).into_owned()
+            };
+            replies.iter().map(answer).collect()
         });
-        assert_eq!(hyprland_exit(&sock), Ok(()));
-        assert_eq!(server.join().unwrap(), "dispatch exit");
+        let result = hyprland_exit(&sock);
+        (result, server.join().unwrap())
+    }
+
+    #[test]
+    fn logout_asks_hyprland_to_exit_in_lua() {
+        assert_eq!(hyprland_logout(&["ok"]), (Ok(()), vec!["dispatch hl.dsp.exit()".to_string()]));
+    }
+
+    #[test]
+    fn logout_falls_back_to_the_hyprlang_exit() {
+        let (result, calls) = hyprland_logout(&["Invalid dispatcher", "ok"]);
+        assert_eq!(result, Ok(()));
+        assert_eq!(calls, ["dispatch hl.dsp.exit()", "dispatch exit"]);
+    }
+
+    #[test]
+    fn a_lua_error_at_logout_is_reported_as_it_is() {
+        let (result, calls) = hyprland_logout(&["error: busy"]);
+        assert_eq!(result, Err(CompositorQuit::Refused { call: "hyprland dispatch hl.dsp.exit()".into(), error: "error: busy".into() }));
+        assert_eq!(calls.len(), 1);
     }
 
     #[test]

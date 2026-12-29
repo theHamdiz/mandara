@@ -77,6 +77,25 @@ small page faults, none of them a read from disk. That code is the system's
 file cache: it is counted for Mandara, and the system can take it back whenever
 another program needs the room.
 
+Since 2026-12-29 the functions a running shell calls also lie side by side in
+the program ([how](releasing.md)), so the neighbourhood the kernel maps is
+mostly code that is needed. The same code linked both ways, installed on a
+compressed Btrfs drive, at 3840 × 2160, scale 1.5, four runs each, MiB:
+
+| | Before | Now |
+|---|---|---|
+| Fair share, a minute after the start | 61 to 70 | 48 to 53 |
+| Fair share after opening nine panels | 86 to 89 | 62 to 64 |
+| Resident memory (RSS), a minute after the start | 84 to 94 | 71 to 77 |
+| Resident memory after opening nine panels | 110 to 113 | 86 to 88 |
+| Mandara's own code in memory after that | 39 to 41 | 15 to 16 |
+
+Speed did not change: 0.48 s to a running shell, frames built in 0.03 ms
+(95 % within 0.1 ms) and shown every 16.1 ms while panels opened, the same
+processor time, and a few thousand fewer page faults. A desktop with more on it
+adds what its settings, pictures and widgets need. This holds for the x86-64
+downloads with glibc; the others keep their linker's order.
+
 The first launcher, sidebar and media panel opened right afterwards at 4K were
 as quick as before, over six rounds each: 95 % of frames within 16.6 ms on the
 60 Hz display (16.8 before) and built within 0.24 ms (0.26 before).

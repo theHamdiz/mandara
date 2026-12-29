@@ -246,6 +246,13 @@ The hook from GPUI patch 36 uses the same keyboard mode mapping as surface
 creation. Commit the change immediately so closing a panel can return the
 keyboard even when there is no further frame to draw.
 
+## 14. The size of a rotated display (`wayland/client.rs`)
+
+A `wl_output` mode stays the same when the display is turned on its side, so
+upstream's display bounds kept the width and height of the unturned panel, and
+turning it was no display change at all. The output's transform now swaps
+them: windows sized for the display fit it, and observers hear of the turn.
+
 ## Tests
 
 `linux::wayland::client::tests`: a data drag enters and drops without

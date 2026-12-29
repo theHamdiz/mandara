@@ -477,6 +477,7 @@ fn surface_icon(k: SurfaceKind) -> &'static str {
         SurfaceKind::Wallpaper => "image",
         SurfaceKind::Dock => "box",
         SurfaceKind::Overlays => "search",
+        SurfaceKind::SidebarHover => "sidebar",
     }
 }
 
@@ -488,6 +489,7 @@ fn surface_label(k: SurfaceKind) -> &'static str {
         SurfaceKind::Wallpaper => tk("Wallpaper"),
         SurfaceKind::Dock => tk("Dock"),
         SurfaceKind::Overlays => tk("Launcher & pop-ups"),
+        SurfaceKind::SidebarHover => tk("Sidebar on hover"),
     }
 }
 

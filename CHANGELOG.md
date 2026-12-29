@@ -6,29 +6,54 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Unlock the lock screen with biometrics or security keys on empty Enter or when
-waking from sleep, see live PAM messages and follow-up prompts directly in the
-field, and check your active lock PAM stack right in Studio.
+Mandara settles on less memory, a bar item hides without losing its place, and
+rotated monitors are captured the right way up.
 
 ### New
 
-- **Biometric and passwordless unlock triggers on the lock screen.** Choose
-  between **Off** (the default — no change for existing setups), **On Enter**
-  (empty Enter starts a passwordless PAM check) and **On wake** (runs one
-  automatic check after waking from suspend or display power-off, never right
-  when you lock at your desk, and typing always wins) in Studio → Login & Lock
-  Screens → Lock (`lock.biometric_trigger`). A new read-only **Lock PAM stack**
-  card shows whether `/etc/pam.d/mandara-lock` or the `login` fallback is in
-  use and lists detected biometric modules without changing `/etc/pam.d/`.
-  Thanks to @Nasrullaunais.
+- **Unlock with a fingerprint, face, or security key.** Press Enter on an empty
+  lock screen or wake your computer to unlock without typing a password — and
+  start typing at any time to use your password instead. Off by default; turn it
+  on and see what sign-in methods your system has ready in Studio → Login & Lock
+  Screens → Lock. Thanks to @Nasrullaunais.
+- **Hide a bar item for now.** In Studio → Bars, every item in the layout
+  designer has an eye button: press it and the item leaves the bar but keeps
+  its place, press it again and it is back where it was. Works on the side bars
+  too. Thanks to @pirate-boop.
 
 ### Improved
 
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
 - **The lock screen can ask for more than a password.** Live messages from PAM
   modules now appear while checking, and multi-step prompts — such as one-time
   codes or a password after a biometric check — hand control straight to the
   field. Password-only setups keep their existing behaviour. Thanks to
   @Nasrullaunais.
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
+
+### Fixed
+
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
+- **Snip on a rotated monitor.** With a screen turned on its side, upside down
+  or mirrored, the snipping tool now shows it upright and takes exactly the
+  part you select. The color picker, panel pictures and screen recordings
+  follow it too. Thanks to @arcesannemannmartin for the report.
+- **Turn a monitor and the bar turns with it.** Rotate a screen while Mandara
+  is running and its bar takes the new width and edge right away.
+- **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
+  one row, it now takes two.
+- **No tinted bar at the edge of translucent lists.** Lists in panels, the
+  sidebar tab strip and Studio now fade out into the glass behind them instead
+  of painting a solid strip on top, and each edge fades only while there is
+  more to scroll. Thanks to @Nasrullaunais.
 
 ## 0.73.0 — 2026-12-29
 
@@ -93,6 +118,10 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
 
 ## 0.72.2 — 2026-12-29
 

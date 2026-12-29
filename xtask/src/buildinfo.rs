@@ -294,6 +294,7 @@ pub fn build(args: &[String]) -> Result<()> {
     if !requested.is_empty() {
         cmd.args(["--features", &requested.join(",")]);
     }
+    crate::link_order::through(&mut cmd, &target)?;
     run(&mut cmd)?;
 
     let target_dir = std::env::var("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|_| root.join("target"));

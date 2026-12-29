@@ -242,13 +242,14 @@ impl ShellConfig {
             .then(|| self.bar().side_gap.max(0.0).round() as u32)
     }
 
-    /// Whether the weather is shown somewhere (the weather plugin in a bar
-    /// or the sidebar, the depth clock's date line with weather, or a
+    /// Whether the weather is shown somewhere (the weather plugin in a bar,
+    /// a side bar or the sidebar, the depth clock's date line with weather, or a
     /// desktop widget that shows it): with weather on, that starts the
     /// forecast requests for your location.
     pub fn shows_weather(&self) -> bool {
         let placed = |list: &[String]| list.iter().any(|p| p == WEATHER_PLUGIN);
-        self.bars.in_order().any(|(_, bar)| placed(&bar.left) || placed(&bar.center) || placed(&bar.right))
+        self.bars.in_order().any(|(_, bar)| bar.shows_item(WEATHER_PLUGIN))
+            || [false, true].into_iter().any(|right| self.side_bar_shows_somewhere(right) && self.side_bars.side(right).shows_item(WEATHER_PLUGIN))
             || self.sidebar.tabs.iter().any(|tab| placed(&tab.cards))
             || (self.wallpaper.desktop_clock && self.wallpaper.show_date && self.wallpaper.show_weather)
             || self.desktop.widgets.painted().any(|w| w.kind.uses_weather())
@@ -373,6 +374,10 @@ impl ShellConfig {
             bar.left.retain(|p| p != id);
             bar.center.retain(|p| p != id);
             bar.right.retain(|p| p != id);
+            bar.hidden_items.retain(|p| p != id);
+        }
+        for right in [false, true] {
+            self.side_bars.side_mut(right).hidden_items.retain(|p| p != id);
         }
         for tab in &mut self.sidebar.tabs {
             tab.cards.retain(|p| p != id);
@@ -1673,9 +1678,22 @@ pub struct BarConfig {
     /// shipped items): never counted as yours, never taken away.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub preset_kept: Vec<String>,
+    /// Items that don't show for now: they stay in their zone, so showing
+    /// one again puts it back where it was.
+    pub hidden_items: Vec<String>,
 }
 
 impl BarConfig {
+    /// The items of `zone` (one of this bar's) that show, in order.
+    pub fn shown<'a>(&'a self, zone: &'a [String]) -> impl Iterator<Item = &'a String> {
+        shown_items(zone, &self.hidden_items)
+    }
+
+    /// Whether `id` sits on this bar and shows.
+    pub fn shows_item(&self, id: &str) -> bool {
+        [&self.left, &self.center, &self.right].into_iter().any(|zone| self.shown(zone).any(|x| x == id))
+    }
+
     /// Corner radius of the bar's own shape for its style, before the
     /// global roundness: the pills or the island, the hover chips of the
     /// edge frame (capped at half their height), the floating frame.
@@ -1857,8 +1875,14 @@ impl Default for BarConfig {
             layout_items: None,
             yours: Vec::new(),
             preset_kept: Vec::new(),
+            hidden_items: Vec::new(),
         }
     }
+}
+
+/// The items of a bar's `zone` that aren't among its `hidden` ones.
+pub(crate) fn shown_items<'a>(zone: &'a [String], hidden: &'a [String]) -> impl Iterator<Item = &'a String> {
+    zone.iter().filter(move |id| !hidden.contains(id))
 }
 
 fn ids(list: &[&str]) -> Vec<String> {

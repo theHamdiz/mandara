@@ -1187,7 +1187,14 @@ impl LockApp for LockScreen {
             return;
         }
         if self.active_prompt.is_some() {
-            self.prompt_deadline = Some(Instant::now() + PROMPT_IDLE_TIMEOUT);
+            let now = Instant::now();
+            // Keys can arrive before the update that notices the deadline: a
+            // prompt that ran out is over, and a key doesn't bring it back.
+            if self.prompt_deadline.is_some_and(|deadline| now >= deadline) {
+                self.abandon_attempt(None);
+                return;
+            }
+            self.prompt_deadline = Some(now + PROMPT_IDLE_TIMEOUT);
         }
         self.dirty = true;
         match key.keysym {
@@ -1520,19 +1527,19 @@ impl LockScreen {
         let font = Font { family: &ui, size: text_px, weight: 400, tabular: false, tracking: 0.0 };
         let room = (right - left).max(0.0);
         let text = self.password.as_str();
-        let shown = if self.text.measure(text, &font).0 <= room {
+        let shown = if self.text.measure_once(text, &font).0 <= room {
             text
         } else {
             let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
-            let pos = starts.partition_point(|&idx| self.text.measure(&text[idx..], &font).0 > room);
+            let pos = starts.partition_point(|&idx| self.text.measure_once(&text[idx..], &font).0 > room);
             starts.get(pos).map_or("", |&idx| &text[idx..])
         };
         if shown.is_empty() {
             return;
         }
-        let (tw, th) = self.text.measure(shown, &font);
+        let (tw, th) = self.text.measure_once(shown, &font);
         let x = if self.rtl { right - tw } else { left };
-        self.text.draw(pm, shown, &font, x, cy - th / 2.0, p.on_surface, alpha);
+        self.text.draw_once(pm, shown, &font, x, cy - th / 2.0, p.on_surface, alpha);
     }
 
     /// Renders masked password characters in the field, shared across all
@@ -3066,6 +3073,17 @@ mod tests {
         type_text(&mut s, "1");
         let refreshed = s.prompt_deadline.expect("typing keeps the prompt deadline set");
         assert!(refreshed > Instant::now() + PROMPT_IDLE_TIMEOUT - Duration::from_secs(5));
+
+        // A key that arrives after the deadline, before the update that
+        // notices it, ends the prompt instead of reviving it.
+        s.prompt_deadline = Some(Instant::now());
+        type_text(&mut s, "2");
+        assert!(s.active_prompt.is_none() && s.prompt_deadline.is_none());
+        assert!(s.password.is_empty(), "the late key answers nothing");
+        s.start_passwordless();
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        type_text(&mut s, "1");
+        let refreshed = s.prompt_deadline.expect("typing keeps the prompt deadline set");
 
         // Two minutes without a key press abandons the prompt, wipes input and
         // returns to the normal password field.
