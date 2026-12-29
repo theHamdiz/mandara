@@ -46,8 +46,6 @@ pub const SECTION_H_PX: f32 = 18.0;
 pub const HEADER_H: f32 = 38.0;
 /// Side of the gradient icon chip in a panel [`header`].
 pub const HEADER_CHIP_PX: f32 = 36.0;
-/// Header icon chip corner radius as a fraction of its side.
-const ICON_CHIP_RADIUS_FRAC: f32 = 0.34;
 /// Header icon glyph size as a fraction of its chip.
 const ICON_CHIP_GLYPH_FRAC: f32 = 0.53;
 /// Header gap between the icon chip and the titles.
@@ -403,6 +401,10 @@ fn partner_uncached(c: Color) -> Color {
 
 /// The accent roles repeat across bars and frames; memoise the hue rotation.
 pub fn partner(c: Color) -> Color {
+    // Flat style: one colour, no two-hue gradients.
+    if !mandara_core::material::liquid_glass() {
+        return c;
+    }
     thread_local! {
         static CACHE: RefCell<Vec<(Color, Color)>> = const { RefCell::new(Vec::new()) };
     }
@@ -429,7 +431,8 @@ const RIM_LIGHT: (f32, f32) = (0.7, 0.06);
 /// without borders (`style.borders`).
 pub fn rim(palette: &MandaraPalette) -> Vec<BoxShadow> {
     // Ink outlines replace the glass rim.
-    if crate::style::ink_outline() > 0.0 || !crate::style::borders() {
+    // Flat style has no specular rim either.
+    if !mandara_core::material::liquid_glass() || crate::style::ink_outline() > 0.0 || !crate::style::borders() {
         return Vec::new();
     }
     if palette.is_dark {
@@ -667,7 +670,11 @@ pub fn glass_card(palette: &MandaraPalette) -> Div {
     use crate::components::surfaces::{CardSurface as _, Fill};
     div().clipped_card_surface(
         crate::style::radius(CARD_RADIUS_PX),
-        Fill(base.lighten(top), Some(base.lighten(bottom))),
+        if mandara_core::material::liquid_glass() {
+            Fill(base.lighten(top), Some(base.lighten(bottom)))
+        } else {
+            Fill(base, None)
+        },
         rim(palette),
         palette,
     )
@@ -675,6 +682,12 @@ pub fn glass_card(palette: &MandaraPalette) -> Div {
 
 /// A soft coloured glow behind an element (SDF shadow, no hard edge).
 pub fn glow(color: Color, blur: f32, spread: f32, dy: f32) -> BoxShadow {
+    // Flat style draws no coloured glows.
+    let color = if mandara_core::material::liquid_glass() {
+        color
+    } else {
+        color.with_alpha(0.0)
+    };
     BoxShadow {
         color: color.hsla(),
         offset: point(px(0.0), px(dy)),
@@ -1014,20 +1027,12 @@ pub fn dot_ring(
 
 // ── Shared panel components ──────────────────────────────────────────────
 
-/// Icon chip gradient alphas `(accent, partner)`.
-const ICON_CHIP_FILL: (f32, f32) = (0.22, 0.12);
-
-/// Gradient icon chip used at the head of every dashboard panel.
+/// A panel's head glyph: the icon alone, centred in a `side` square. No
+/// tinted tile behind it.
 pub fn icon_chip(icon_name: &'static str, accent: Color, side: f32) -> Div {
     div()
         .size(px(side))
         .flex_none()
-        .rounded(px(crate::style::radius(side * ICON_CHIP_RADIUS_FRAC)))
-        .bg(oklab_gradient(
-            ANGLE_DIAGONAL_DEG,
-            accent.with_alpha(ICON_CHIP_FILL.0),
-            partner(accent).with_alpha(ICON_CHIP_FILL.1),
-        ))
         .flex()
         .items_center()
         .justify_center()
@@ -1244,7 +1249,8 @@ pub fn pill_button_as(
 /// alphas, the glyph size and the gap above the title.
 const EMPTY_RINGS_PX: f32 = 76.0;
 const EMPTY_RING_D_PX: [f32; 3] = [76.0, 56.0, 38.0];
-const EMPTY_RING_ALPHA: [f32; 3] = [0.05, 0.08, 0.14];
+// Only the inner disc shows: stacked rings read as decoration.
+const EMPTY_RING_ALPHA: [f32; 3] = [0.0, 0.0, 0.08];
 const EMPTY_ICON_PX: f32 = 19.0;
 const EMPTY_GAP_PX: f32 = 4.0;
 const EMPTY_TITLE_GAP_PX: f32 = 8.0;
