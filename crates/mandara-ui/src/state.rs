@@ -168,6 +168,12 @@ impl ShellState {
         open
     }
 
+    /// Whether a panel is open only for now: a pinned one is part of the
+    /// desktop, so tools don't step aside for it.
+    pub fn passing_panel(&self) -> bool {
+        self.panel.is_some() && !self.panel_pinned
+    }
+
     /// Clears the way for a screenshot: closes the open panel at once, but a
     /// pinned one stays and is in the picture. `tool` is the screenshot
     /// tool's own panel, which always goes. Returns whether one closed.
@@ -1099,9 +1105,12 @@ mod tests {
         shell.update(cx, |s, cx| {
             assert!(!s.close_panel_for_shot("screenshot", cx), "nothing is open");
             s.set_panel(Some("weather".into()), cx);
+            assert!(s.passing_panel());
             assert!(s.close_panel_for_shot("screenshot", cx));
             assert_eq!(s.panel, None);
+            assert!(!s.passing_panel());
             s.pin_panel("weather", cx);
+            assert!(!s.passing_panel(), "the capture toolbar stays beside a pinned panel");
             assert!(!s.close_panel_for_shot("screenshot", cx));
             assert!(s.is_pinned("weather"));
             s.panel = Some("screenshot".into());

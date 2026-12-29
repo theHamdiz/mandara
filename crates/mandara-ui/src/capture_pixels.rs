@@ -48,8 +48,15 @@ pub(crate) fn crop(capture: &Capture, bgra: &[u8], rect: (f32, f32, f32, f32)) -
     result
 }
 
+/// Whether `other` has the size of `bgra`, the frozen pixels of `capture`.
+pub(crate) fn comparable(capture: &Capture, bgra: &[u8], other: &Capture) -> bool {
+    (capture.width, capture.height) == (other.width, other.height) && other.rgba.len() == bgra.len()
+}
+
 /// The part of a frozen screen that another frame of the same moment draws
-/// differently: the pointer, when only one of the two has it.
+/// differently: the pointer, when only one of the two has it. A video that
+/// moved on in between is in it as well, and all of it: the patch over the
+/// frozen screen is always the whole other frame, never a mix of the two.
 #[derive(Clone)]
 pub(crate) struct Patch {
     /// Its place in the frame, in physical pixels.
@@ -63,7 +70,7 @@ impl Patch {
     /// `capture`; `None` when nothing is or the two can't be compared. Call
     /// off the UI thread. Only that part is kept, not the whole frame.
     pub(crate) fn between(capture: &Capture, bgra: &[u8], other: &Capture) -> Option<Self> {
-        if (capture.width, capture.height) != (other.width, other.height) || other.rgba.len() != bgra.len() {
+        if !comparable(capture, bgra, other) {
             return None;
         }
         let stride = capture.width as usize * CHANNELS;
@@ -154,6 +161,10 @@ mod tests {
             let span = |pick: fn(&(usize, usize)) -> usize| (changed.iter().map(pick).min().unwrap() as f32, changed.iter().map(pick).max().unwrap() as f32);
             let ((left, right), (top, bottom)) = (span(|c| c.0), span(|c| c.1));
             assert_eq!(patch.placed(2.0).1, [left / 2.0, top / 2.0, (right - left + 1.0) / 2.0, (bottom - top + 1.0) / 2.0], "{changed:?}");
+            // Over the whole screen it is the other frame, pixel for pixel.
+            let mut whole = crop(&plain, bgra, (0.0, 0.0, 20.0, 15.0));
+            patch.lay_over(&mut whole, (0, 0));
+            assert_eq!(whole.as_raw(), &with.rgba, "{changed:?}");
             for rect in [(0.0, 0.0, 20.0, 15.0), (5.5, 3.5, 4.0, 3.0), (0.0, 0.0, 6.0, 4.0)] {
                 let mut selected = crop(&plain, bgra, rect);
                 let (x, y, ..) = crop_bounds(&plain, rect);
@@ -164,6 +175,8 @@ mod tests {
         let mut other = frame(&[(1, 1)]);
         other.width = 30;
         assert!(Patch::between(&plain, bgra, &other).is_none(), "another size");
+        assert!(!comparable(&plain, bgra, &other), "so the button isn't offered");
+        assert!(comparable(&plain, bgra, &frame(&[])), "a hidden pointer changes nothing, and the button stays");
     }
 
     /// Reject malformed frame lengths without taking ownership of the caller's pixels.

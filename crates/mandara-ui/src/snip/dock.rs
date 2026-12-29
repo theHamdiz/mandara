@@ -303,7 +303,7 @@ impl Render for DockView {
             self.sizing_frames += 1;
         }
         let shell = crate::state::shell(cx).read(cx);
-        let tucked = shell.panel.is_some() || shell.sidebar_open;
+        let tucked = shell.passing_panel() || shell.sidebar_open;
         self.fade.set_target(if sized && !tucked { 1.0 } else { 0.0 });
         let dt = self.clock.tick(Instant::now());
         if self.fade.step(dt) || !sized {

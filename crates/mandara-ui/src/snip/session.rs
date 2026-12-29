@@ -368,9 +368,12 @@ fn capture(generation: u64, settle: Duration, overlay: Option<WindowHandle<SnipV
                 .ok_or_else(|| t("no outputs to capture").to_string())?;
             let frozen = crate::capture_pixels::freeze(&mut capture)
                 .ok_or_else(|| t("the compositor returned an unexpected frame size").to_string())?;
-            let pointer = other.filter(|other| other.output == capture.output).map(|other| super::Pointer {
+            let bgra = frozen.as_bytes(0).unwrap_or_default();
+            // No button for a pair that can't be compared (the display
+            // changed its resolution in between): it would do nothing.
+            let pointer = other.filter(|other| other.output == capture.output && crate::capture_pixels::comparable(&capture, bgra, other)).map(|other| super::Pointer {
                 drawn: cursor,
-                other: crate::capture_pixels::Patch::between(&capture, frozen.as_bytes(0).unwrap_or_default(), &other),
+                other: crate::capture_pixels::Patch::between(&capture, bgra, &other),
             });
             Ok::<_, String>((capture, frozen, pointer))
         });
