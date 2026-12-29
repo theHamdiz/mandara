@@ -34,20 +34,41 @@
 
       # The `mandara` binary's version (crates/mandara-app/Cargo.toml).
       version = (lib.importTOML ./crates/mandara-app/Cargo.toml).package.version;
-      rev = self.rev or (lib.removeSuffix "-dirty" (self.dirtyRev or "unknown"));
-      # What the build reads: everything but the docs, CI and these Nix
-      # files, so editing those in a checkout doesn't rebuild Mandara.
+      # The version and its date, not the commit: a commit's own hash in the
+      # package would make every commit a different build, and the binary
+      # cache would only ever hold the few commits it built.
+      releaseUnix = import ./nix/release-date.nix {
+        inherit lib version;
+        changelog = builtins.readFile ./CHANGELOG.md;
+      };
+      websiteAssets = lib.fileset.unions [
+        ./assets/cards
+        ./assets/css
+        ./assets/donate
+        ./assets/js
+        ./assets/video
+      ];
+      # Only what the build reads (the changelog is part of the shell). The
+      # website, the guides and the Arch recipes change between releases
+      # without changing Mandara, so they must not change the package either.
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.difference ./. (
-          lib.fileset.unions [
-            ./docs
-            ./.github
-            ./nix
-            ./flake.nix
-            ./flake.lock
-          ]
-        );
+        fileset = lib.fileset.unions [
+          ./.cargo
+          ./CHANGELOG.md
+          ./Cargo.lock
+          ./Cargo.toml
+          (lib.fileset.difference ./assets websiteAssets)
+          ./crates
+          ./packaging/org.mandara.studio.desktop
+          ./packaging/org.mandara.studio.svg
+          ./packaging/pam
+          ./plugins
+          ./tools
+          ./vendor
+          ./versions.toml
+          ./xtask
+        ];
       };
       # Keep Rust's stdarch and LLVM from the same distributed toolchain;
       # mismatched AVX-512 VNNI signatures break the CPU inference kernels.
@@ -55,12 +76,11 @@
       mandaraFor =
         pkgs:
         pkgs.callPackage ./nix/package.nix {
-          inherit src version rev;
+          inherit src version releaseUnix;
           rustPlatform = pkgs.makeRustPlatform {
             cargo = rustFor pkgs;
             rustc = rustFor pkgs;
           };
-          inherit (self) lastModified;
         };
     in
     {
