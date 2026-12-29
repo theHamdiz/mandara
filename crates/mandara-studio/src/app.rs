@@ -91,6 +91,7 @@ mod keyboard;
 mod launcher_data;
 mod launcher_page;
 mod launcher_placement;
+mod look_maker_page;
 pub mod looks_page;
 mod looks_yours;
 mod own_group;
@@ -300,6 +301,7 @@ pub struct StudioView {
     /// The Themes page's tab.
     themes_tab: looks_page::ThemesTab,
     studio_looks: studio_looks::Gallery,
+    look_maker: look_maker_page::Maker,
     /// The Desktop page's tab (Widgets when entering the page).
     desktop_tab: desktop_page::DesktopTab,
     /// Stash's edge catchers: the edge being resolved, and a change waiting
@@ -483,6 +485,7 @@ impl StudioView {
             components: Default::default(),
             themes_tab: Default::default(),
             studio_looks: Default::default(),
+            look_maker: Default::default(),
             desktop_tab: Default::default(),
             stash_edges: Default::default(),
             times_held: None,
@@ -541,6 +544,7 @@ impl StudioView {
                 self.enter_templates(cx);
             }
             self.studio_looks.release();
+            self.look_maker.release(cx);
             self.native_shortcuts.release();
             self.leave_fonts(section, cx);
             keybind_conflicts::release(cx);
@@ -2953,6 +2957,7 @@ impl Render for StudioView {
             self.motion_preview = None;
             self.app_templates = Default::default();
             self.studio_looks.release();
+            self.look_maker.release(cx);
             self.native_shortcuts.release();
             self.hide_font_library(cx);
             keybind_conflicts::release(cx);

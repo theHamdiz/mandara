@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement, Styled, Window, div, px};
 use mandara_core::ToGpui;
 use mandara_i18n::tk;
 use mandara_theme::{Color, MandaraPalette};
@@ -79,6 +79,18 @@ pub(super) fn fill(key: &str, text: &str, cx: &mut App) {
     }
     if let Some(entry) = cx.default_global::<Inputs>().fields.get_mut(key) {
         entry.1 = text.to_string();
+    }
+}
+
+/// Moves the keyboard to input `key` with its text selected.
+pub(super) fn type_over(key: &str, window: &mut Window, cx: &mut App) {
+    let field = cx.try_global::<Inputs>().and_then(|i| i.fields.get(key)).map(|(f, _)| f.clone());
+    if let Some(field) = field {
+        field.update(cx, |f, cx| {
+            f.select_all();
+            f.focus(window, cx);
+            cx.notify();
+        });
     }
 }
 

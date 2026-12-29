@@ -23,6 +23,10 @@ pub mod defaults {
     pub const SPACING_PX: f32 = 2.0;
     /// Widest an app label grows, logical px.
     pub const LABEL_WIDTH_PX: f32 = 140.0;
+    /// A window preview's width, logical px.
+    pub const PREVIEW_WIDTH_PX: f32 = 216.0;
+    /// Window previews side by side before they turn into a list.
+    pub const PREVIEW_COUNT: f32 = 4.0;
 }
 
 /// Named bounds of the taskbar's numbers (logical px). Icons stay small
@@ -33,6 +37,8 @@ pub mod ranges {
     pub const ICON_SIZE: Span = Span::new(14.0, 24.0, 1.0);
     pub const SPACING: Span = Span::new(0.0, 12.0, 1.0);
     pub const LABEL_WIDTH: Span = Span::new(48.0, 240.0, 4.0);
+    pub const PREVIEW_WIDTH: Span = Span::new(160.0, 320.0, 8.0);
+    pub const PREVIEW_COUNT: Span = Span::new(1.0, 8.0, 1.0);
 }
 
 /// What the buttons sit on.
@@ -92,6 +98,31 @@ pub enum TaskbarLabels {
     Running,
 }
 
+/// When an app's window previews show.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskbarPreviews {
+    /// Never (as it always was).
+    #[default]
+    Off,
+    /// On a right click.
+    Click,
+    /// When the pointer rests on the app, and on a right click.
+    Hover,
+}
+
+/// How an app's windows lay out once there are more than
+/// [`TaskbarSettings::preview_count`].
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PreviewScroll {
+    /// A compact list that scrolls up and down.
+    #[default]
+    Vertical,
+    /// The same pictures in a row that scrolls sideways.
+    Horizontal,
+}
+
 /// `[plugins.settings.taskbar]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -112,6 +143,12 @@ pub struct TaskbarSettings {
     pub urgent: bool,
     pub icon_size: f32,
     pub spacing: f32,
+    /// Pictures of an app's windows.
+    pub previews: TaskbarPreviews,
+    /// Pictures side by side; an app with more windows scrolls.
+    pub preview_count: f32,
+    pub preview_scroll: PreviewScroll,
+    pub preview_width: f32,
 }
 
 impl Default for TaskbarSettings {
@@ -129,6 +166,10 @@ impl Default for TaskbarSettings {
             urgent: true,
             icon_size: defaults::ICON_PX,
             spacing: defaults::SPACING_PX,
+            previews: TaskbarPreviews::Off,
+            preview_count: defaults::PREVIEW_COUNT,
+            preview_scroll: PreviewScroll::Vertical,
+            preview_width: defaults::PREVIEW_WIDTH_PX,
         }
     }
 }
@@ -160,6 +201,8 @@ impl TaskbarSettings {
             label_width: ranges::LABEL_WIDTH.clamp(self.label_width, d.label_width),
             icon_size: ranges::ICON_SIZE.clamp(self.icon_size, d.icon_size),
             spacing: ranges::SPACING.clamp(self.spacing, d.spacing),
+            preview_count: ranges::PREVIEW_COUNT.clamp(self.preview_count, d.preview_count).round(),
+            preview_width: ranges::PREVIEW_WIDTH.clamp(self.preview_width, d.preview_width),
             ..self.clone()
         }
     }
@@ -186,6 +229,7 @@ mod tests {
         let d = TaskbarSettings::default();
         assert_eq!((d.material, d.indicator, d.focus_style, d.labels), (TaskbarMaterial::None, TaskbarIndicator::Line, FocusStyle::Tint, TaskbarLabels::None));
         assert!(d.group_windows && !d.window_count);
+        assert_eq!(d.previews, TaskbarPreviews::Off);
         assert_eq!(d.icon_size, defaults::ICON_PX);
         assert!(!d.grain().is_on());
         assert_eq!(d.sanitized(), d);
@@ -197,6 +241,9 @@ mod tests {
         assert_eq!((s.material, s.labels), (TaskbarMaterial::Liquid, TaskbarLabels::Running));
         assert_eq!(s.indicator, TaskbarIndicator::Line, "a bad value falls back alone");
         assert_eq!((s.icon_size, s.spacing), (ranges::ICON_SIZE.max, ranges::SPACING.min));
+        let s2 = with("previews = \"hover\"\npreview_count = 40\npreview_width = 10\npreview_scroll = \"horizontal\"\n");
+        assert_eq!((s2.previews, s2.preview_scroll), (TaskbarPreviews::Hover, PreviewScroll::Horizontal));
+        assert_eq!((s2.preview_count, s2.preview_width), (ranges::PREVIEW_COUNT.max, ranges::PREVIEW_WIDTH.min));
         assert!(s.grain().is_on() && s.grain().amount() <= crate::grain::ranges::AMOUNT.max);
     }
 
@@ -204,9 +251,9 @@ mod tests {
     #[test]
     fn keys_are_the_studio_paths() {
         let keys: Vec<String> = toml::Table::try_from(TaskbarSettings::default()).unwrap().keys().cloned().collect();
-        for k in ["material", "grain", "grain_amount", "indicator", "focus_style", "labels", "label_width", "group_windows", "window_count", "urgent", "icon_size", "spacing"] {
+        for k in ["material", "grain", "grain_amount", "indicator", "focus_style", "labels", "label_width", "group_windows", "window_count", "urgent", "icon_size", "spacing", "previews", "preview_count", "preview_scroll", "preview_width"] {
             assert!(keys.iter().any(|x| x == k), "{k}");
         }
-        assert_eq!(keys.len(), 12);
+        assert_eq!(keys.len(), 16);
     }
 }
