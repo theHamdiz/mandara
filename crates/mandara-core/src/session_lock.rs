@@ -301,9 +301,44 @@ struct Output {
     scale: i32,
     surface: Option<LockSurface>,
     power: Option<zwlr_output_power_v1::ZwlrOutputPowerV1>,
+    watch: PowerWatch,
+}
+
+/// The wait before a display-power watcher that failed is asked for again,
+/// doubled with every failure in a row up to the longest.
+const POWER_RETRY: Duration = Duration::from_secs(5);
+const POWER_RETRY_MAX: Duration = Duration::from_secs(300);
+
+/// What is known about one output's power.
+#[derive(Default)]
+struct PowerWatch {
     /// Last power state reported by `zwlr_output_power_v1` (`None` if the
-    /// compositor lacks the protocol or has not reported a mode yet).
-    power_on: Option<bool>,
+    /// compositor lacks the protocol or has not reported a mode yet). A
+    /// watcher that fails leaves it: the display is still what it was.
+    on: Option<bool>,
+    /// Failures since a mode was last reported.
+    failures: u32,
+    /// When a failed watcher is asked for again.
+    retry: Option<Instant>,
+}
+
+impl PowerWatch {
+    fn mode(&mut self, on: bool) {
+        *self = Self { on: Some(on), ..Self::default() };
+    }
+
+    /// The compositor dropped the watcher: the output is going away, or
+    /// another program controls its power for now.
+    fn failed(&mut self, now: Instant) {
+        let wait = POWER_RETRY.saturating_mul(1 << self.failures.min(u32::BITS - 1)).min(POWER_RETRY_MAX);
+        self.failures += 1;
+        self.retry = Some(now + wait);
+    }
+
+    /// Whether to ask again now (answered once per failure).
+    fn due(&mut self, now: Instant) -> bool {
+        self.retry.take_if(|at| *at <= now).is_some()
+    }
 }
 
 /// Computes whether the aggregate display set is currently off from each
@@ -457,11 +492,20 @@ impl State {
         }
     }
 
+    /// Asks again for the watchers whose wait is over.
+    fn retry_output_power(&mut self, now: Instant) {
+        for i in 0..self.outputs.len() {
+            if self.outputs[i].watch.due(now) {
+                self.attach_output_power(i);
+            }
+        }
+    }
+
     /// Recomputes aggregate display power and queues a [`DisplayPower`] event
     /// on transitions that occur while the lock is active (initial modes sent
     /// during connect update `displays_off` silently without queueing).
     fn sync_display_power(&mut self) {
-        let now_off = aggregate_displays_off(self.outputs.iter().map(|o| o.power_on));
+        let now_off = aggregate_displays_off(self.outputs.iter().map(|o| o.watch.on));
         self.apply_displays_off(now_off);
     }
 
@@ -470,7 +514,7 @@ impl State {
     /// disappears), never on: removing a powered-off monitor while another
     /// monitor's power mode is unknown (`None`) must not fire a spurious wake.
     fn sync_display_power_after_removal(&mut self) {
-        let now_off = next_displays_off_after_removal(self.displays_off, self.outputs.iter().map(|o| o.power_on));
+        let now_off = next_displays_off_after_removal(self.displays_off, self.outputs.iter().map(|o| o.watch.on));
         self.apply_displays_off(now_off);
     }
 
@@ -735,7 +779,7 @@ fn connect(
             match g.interface.as_str() {
                 "wl_output" => {
                     let output = globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, g.version.min(4), &qh, g.name);
-                    state.outputs.push(Output { global: g.name, output, name: String::new(), scale: 1, surface: None, power: None, power_on: None });
+                    state.outputs.push(Output { global: g.name, output, name: String::new(), scale: 1, surface: None, power: None, watch: PowerWatch::default() });
                 }
                 "wl_seat" => {
                     let seat = globals.registry().bind::<wl_seat::WlSeat, _, _>(g.name, g.version.min(7), &qh, ());
@@ -751,7 +795,7 @@ fn connect(
     // Output names / scales, shm formats and initial output power modes
     // before the first surface.
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
-    state.displays_off = aggregate_displays_off(state.outputs.iter().map(|o| o.power_on));
+    state.displays_off = aggregate_displays_off(state.outputs.iter().map(|o| o.watch.on));
     Ok((conn, queue, state, manager))
 }
 
@@ -816,6 +860,8 @@ fn drive(
         for power in std::mem::take(&mut state.pending_display_power) {
             app.display_power(power);
         }
+
+        state.retry_output_power(now);
 
         match app.update(now) {
             AppControl::Continue => {}
@@ -897,6 +943,9 @@ fn drive(
         if let Some((_, at)) = state.kb.repeat {
             timeout = timeout.min(at.saturating_duration_since(Instant::now()));
         }
+        if let Some(at) = state.outputs.iter().filter_map(|out| out.watch.retry).min() {
+            timeout = timeout.min(at.saturating_duration_since(Instant::now()));
+        }
         if let Some(guard) = queue.prepare_read() {
             let fd = guard.connection_fd();
             let wake = app.wake_fd();
@@ -956,7 +1005,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
             wl_registry::Event::Global { name, interface, version } if interface == "wl_output" => {
                 let output = registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
                 let idx = state.outputs.len();
-                state.outputs.push(Output { global: name, output, name: String::new(), scale: 1, surface: None, power: None, power_on: None });
+                state.outputs.push(Output { global: name, output, name: String::new(), scale: 1, surface: None, power: None, watch: PowerWatch::default() });
                 state.attach_output_power(idx);
                 // When the compositor exposes wlr-output-power, wait for this
                 // output's initial `Mode` event so a powered-off hotplug does
@@ -1207,28 +1256,23 @@ impl Dispatch<zwlr_output_power_v1::ZwlrOutputPowerV1, u32> for State {
         match event {
             zwlr_output_power_v1::Event::Mode { mode: WEnum::Value(mode) } => {
                 if let Some(out) = state.output_mut(*global) {
-                    out.power_on = Some(mode == zwlr_output_power_v1::Mode::On);
+                    out.watch.mode(mode == zwlr_output_power_v1::Mode::On);
                 }
                 state.sync_display_power();
             }
             zwlr_output_power_v1::Event::Failed => {
-                let had_mode = state.output_mut(*global).is_some_and(|out| out.power_on.is_some());
                 if let Some(out) = state.output_mut(*global) {
                     out.power = None;
-                    out.power_on = None;
+                    out.watch.failed(Instant::now());
                 }
                 power.destroy();
-                // When `Failed` arrives for an output that already reported a
-                // mode (wlroots emits `Failed` right before `GlobalRemove`
-                // when a sleeping DisplayPort output drops HPD), keep
-                // `displays_off` intact so clearing `power_on` while the
-                // output is still listed does not fire a spurious
-                // `DisplayPower::On`. When a newly hotplugged output fails
-                // before ever reporting a `Mode`, sync so an empty-output
-                // `displays_off == true` state can recover.
-                if !had_mode {
-                    state.sync_display_power();
-                }
+                // An output that already reported a mode keeps it, so this
+                // changes nothing for it: no false `DisplayPower::On` when
+                // wlroots sends `Failed` right before `GlobalRemove` (a
+                // sleeping DisplayPort output drops HPD), and no false `Off`
+                // while another display sleeps. A newly plugged-in output
+                // that fails before any mode counts as on.
+                state.sync_display_power();
             }
             _ => {}
         }
@@ -1418,6 +1462,42 @@ mod tests {
         assert!(aggregate_displays_off([Some(false), Some(false)]));
         // One output failed/unreported while the reporting output is off.
         assert!(aggregate_displays_off([None, Some(false)]));
+    }
+
+    #[test]
+    fn a_failed_power_watcher_keeps_its_state_and_is_asked_for_again() {
+        let start = Instant::now();
+        for (was, other, off) in [(true, false, false), (true, true, false), (false, true, false), (false, false, true)] {
+            let (mut failing, mut second) = (PowerWatch::default(), PowerWatch::default());
+            failing.mode(was);
+            second.mode(other);
+            let displays_off = |a: &PowerWatch, b: &PowerWatch| aggregate_displays_off([a.on, b.on]);
+            let before = displays_off(&failing, &second);
+            failing.failed(start);
+            assert_eq!(displays_off(&failing, &second), before);
+            // The other display's next report is weighed with this one's.
+            second.mode(other);
+            assert_eq!(displays_off(&failing, &second), off);
+            // Asked once per failure, when the wait is over.
+            assert!(!failing.due(start));
+            assert!(failing.due(start + POWER_RETRY) && !failing.due(start + POWER_RETRY));
+            // It reports what happened in between.
+            failing.mode(!was);
+            assert_eq!(displays_off(&failing, &second), was && !other);
+        }
+        // Each failure in a row waits longer, up to the longest wait.
+        let mut watch = PowerWatch::default();
+        let mut last = Duration::ZERO;
+        for _ in 0..40 {
+            watch.failed(start);
+            let wait = watch.retry.unwrap() - start;
+            assert!(wait > last || wait == POWER_RETRY_MAX, "{wait:?}");
+            last = wait;
+        }
+        assert_eq!(last, POWER_RETRY_MAX);
+        watch.mode(true);
+        watch.failed(start);
+        assert_eq!(watch.retry, Some(start + POWER_RETRY));
     }
 
     #[test]

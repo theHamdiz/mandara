@@ -33,6 +33,8 @@ notifications, and screenshots can show or hide the mouse pointer.
 
 ### Fixed
 
+- **Long lines in Studio's status cards stay inside them,** in Arabic, Persian
+  and Urdu too.
 - **A pinned panel stays open for a screenshot,** so you can take it together
   with the desktop. Thanks to @pirate-boop.
 - **The login screen says what it waits for.** If your computer asks for a

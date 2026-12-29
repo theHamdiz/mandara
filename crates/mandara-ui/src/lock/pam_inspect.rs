@@ -304,12 +304,16 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Reads the included `service`, unless it was read already.
+    /// Reads the included `service`, unless it was read already. One given
+    /// as a whole path (`/etc/pam.d/keys`) is that file, as libpam opens it.
     fn include(&mut self, service: &str, depth: usize) {
-        let Some(file) = resolve_service(self.root, service) else {
-            if let Some(file) = denied_service(self.root, service) {
-                self.stopped(format!("{file}: {}", Error::from(ErrorKind::PermissionDenied)));
-            }
+        let whole = service.starts_with('/') && !service.split('/').any(|part| part == "..");
+        let found = if whole { Some(service.to_string()) } else { resolve_service(self.root, service) };
+        let Some(file) = found else {
+            self.stopped(match denied_service(self.root, service) {
+                Some(file) => format!("{file}: {}", Error::from(ErrorKind::PermissionDenied)),
+                None => mandara_i18n::tf("No such file: {path}", &[("path", &service)]),
+            });
             return;
         };
         if self.visited.contains(&file) {
@@ -597,6 +601,26 @@ mod tests {
         write_pam(dir.path(), "/etc/pam.d/keys", "@Include more\n");
         write_pam(dir.path(), "/etc/pam.d/more", "Auth Sufficient pam_u2f.so\n");
         assert!(matches!(inspect(), LockPamState::BiometricReady { modules } if modules[0].kind == BiometricKind::SecurityKey));
+    }
+
+    #[test]
+    fn whole_paths_are_followed_and_missing_includes_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let inspect = |rule: &str| {
+            write_pam(dir.path(), "/etc/pam.d/mandara-lock", &format!("{rule}\nauth required pam_unix.so\n"));
+            inspect_in(dir.path()).state
+        };
+        for missing in ["biometric", "/etc/security/biometric", "/etc/pam.d/../biometric", "../biometric"] {
+            let LockPamState::Unreadable { error } = inspect(&format!("auth include {missing}")) else { panic!("{missing}") };
+            assert!(error.contains(missing), "{error}");
+        }
+        write_pam(dir.path(), "/etc/security/biometric", "auth sufficient pam_fprintd.so\n");
+        for include in ["auth include", "auth substack", "@include"] {
+            assert!(matches!(inspect(&format!("{include} /etc/security/biometric")), LockPamState::BiometricReady { .. }), "{include}");
+        }
+        // Named by its path and by its service: the same file.
+        write_pam(dir.path(), "/etc/pam.d/keys", "auth required pam_unix.so\n");
+        assert_eq!(inspect("auth include /etc/pam.d/keys\nauth include keys"), LockPamState::PasswordOnly);
     }
 
     #[test]
