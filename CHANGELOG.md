@@ -6,8 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Logging out works on newer Hyprland, and Mandara builds from source on Arch
-again.
+The lock screen takes one-time codes and other extra steps, logging out works
+on newer Hyprland, and Mandara builds from source on Arch again.
+
+### Improved
+
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
 
 ### Fixed
 
@@ -62,11 +70,6 @@ start typing in any panel you open with a shortcut.
 
 ### Improved
 
-- **The lock screen can ask for more than a password.** Live messages from PAM
-  modules now appear while checking, and multi-step prompts — such as one-time
-  codes or a password after a biometric check — hand control straight to the
-  field. Password-only setups keep their existing behaviour. Thanks to
-  @Nasrullaunais.
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
 
