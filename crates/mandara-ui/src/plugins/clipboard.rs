@@ -1057,6 +1057,9 @@ struct View {
     p: PanelCx,
     ui: Shared,
     search: Entity<TextField>,
+    /// The panel just opened: what is typed first starts a search of its
+    /// own, whatever the field still says from before.
+    fresh: Rc<Cell<bool>>,
     name: Entity<TextField>,
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
     /// The panel's own focus, taken when it opens so the arrows work
@@ -1124,6 +1127,9 @@ impl View {
         // without a click; clicking a field takes focus from here.
         if self.p.progress() > 0.0 && self.opened.replace(self.p.opening()) != self.p.opening() {
             self.focus.focus(window, cx);
+            self.fresh.set(true);
+        } else if self.search.read(cx).is_focused(window) {
+            self.fresh.set(false);
         }
         let look = Look::of(&crate::state::config(cx).read(cx).get().clipboard);
         let query = self.search.read(cx).value.clone();
@@ -1293,7 +1299,7 @@ impl View {
             .on_key_down({
                 let ui = ui.clone();
                 let focus = self.focus.clone();
-                let search = self.search.clone();
+                let (search, fresh) = (self.search.clone(), self.fresh.clone());
                 move |e: &KeyDownEvent, window, cx| {
                     let m = &e.keystroke.modifiers;
                     let text = (!m.control && !m.alt && !m.platform && !m.function).then_some(e.keystroke.key_char.as_deref()).flatten();
@@ -1302,7 +1308,7 @@ impl View {
                         cx.stop_propagation();
                         let text = text.to_string();
                         search.update(cx, |field, cx| {
-                            let value = format!("{}{text}", field.value);
+                            let value = if fresh.take() { text } else { format!("{}{text}", field.value) };
                             field.set(&value);
                             field.focus(window, cx);
                             cx.notify();
@@ -1436,7 +1442,7 @@ pub fn register(r: &mut PluginRegistry) {
             p.push((Rc::downgrade(&ui), search.clone()));
         });
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_H))));
-        let view = View { p: panel_cx.clone(), ui, search, name, size_cell: size_cell.clone(), focus: cx.focus_handle(), opened: Cell::new(0) };
+        let view = View { p: panel_cx.clone(), ui, search, fresh: Rc::default(), name, size_cell: size_cell.clone(), focus: cx.focus_handle(), opened: Cell::new(0) };
         let panel = domain_view(Domains::CLIPBOARD, None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });

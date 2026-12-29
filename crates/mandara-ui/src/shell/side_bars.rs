@@ -447,7 +447,7 @@ impl ShellView {
             return None;
         };
         let bar = &self.sides[s];
-        let chip = self.side_slot_rects(z).get(i).copied().flatten()?;
+        let chip = self.panel_chip((z, i))?;
         Some(side::panel_rects(
             &bar.metrics,
             s == 1,

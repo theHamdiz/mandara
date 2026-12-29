@@ -286,6 +286,11 @@ fn matching_bus<const N: usize>(edid: &[u8; N], buses: &[u32], read: impl Fn(u32
     matches.next().is_none().then_some(bus)
 }
 
+/// Whether `connector` (`eDP-1`) is a laptop's own screen.
+pub(crate) fn is_panel(connector: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p))
+}
+
 /// Connected external connectors (`HDMI-A-2`), each with its place under
 /// [`DRM_ROOT`] (`card1-HDMI-A-2`); laptop panels (eDP / LVDS / DSI) use the
 /// backlight instead.
@@ -294,7 +299,7 @@ fn external_connectors() -> Vec<(String, String)> {
     for e in std::fs::read_dir(DRM_ROOT).into_iter().flatten().flatten() {
         let file = e.file_name().to_string_lossy().to_string();
         let Some((card, connector)) = file.split_once('-') else { continue };
-        if !card.starts_with("card") || ["eDP", "LVDS", "DSI", "Writeback"].iter().any(|p| connector.starts_with(p)) {
+        if !card.starts_with("card") || is_panel(connector) || connector.starts_with("Writeback") {
             continue;
         }
         if std::fs::read_to_string(e.path().join("status")).is_ok_and(|s| s.trim() == "connected") {

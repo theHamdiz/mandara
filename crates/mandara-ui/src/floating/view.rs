@@ -72,6 +72,8 @@ const HIDDEN_EPSILON: f32 = 0.002;
 /// Frames a docked card stays drawn after the bar took over (the shell
 /// surface needs one to draw the panel underneath).
 const HANDOFF_FRAMES: u8 = 2;
+/// Frames a card opened with the keyboard gets to focus what it types into.
+const TYPING_FRAMES: u32 = 30;
 /// Card fade and controls reveal.
 const APPEAR_SPRING: SpringConfig = SpringConfig::new(320.0, 30.0, 1.0);
 const HOVER_SPRING: SpringConfig = SpringConfig::SNAPPY;
@@ -109,6 +111,9 @@ struct Card {
     /// Focused by presses on the card itself (not on a text field), so the
     /// keyboard bridge knows nothing wants keys.
     focus: FocusHandle,
+    /// What was typed into last, and what it focuses by itself as it opens.
+    typed: Option<gpui::WeakFocusHandle>,
+    first_typed: Option<gpui::WeakFocusHandle>,
     /// The card's rect, animated.
     bounds: SpringValue<Bounds<Pixels>>,
     /// Its resting top-left.
@@ -294,6 +299,8 @@ impl FloatingView {
             spec,
             panel_cx,
             focus: cx.focus_handle(),
+            typed: None,
+            first_typed: None,
             bounds,
             origin,
             content,
@@ -456,12 +463,44 @@ impl FloatingView {
         let wants = window
             .focused(cx)
             .is_some_and(|f| f != self.root_focus && !self.cards.iter().any(|c| c.focus == f));
+        // Kept as it goes: Esc takes the focus away before typing ends.
+        if wants
+            && let Some(focused) = window.focused(cx)
+            && let Some(card) = self.cards.iter_mut().find(|c| c.focus.contains_focused(window, cx))
+        {
+            card.typed = Some(focused.downgrade());
+            card.first_typed.get_or_insert_with(|| focused.downgrade());
+        }
         if wants != self.keyboard {
             self.keyboard = wants;
             let output = self.output.clone();
             cx.defer(move |cx| super::set_keyboard(&output, wants, cx));
             cx.notify();
         }
+    }
+
+    /// Types into `id`'s card: into what was typed into last if it is still
+    /// there (a name field goes once it is named), else into what the card
+    /// focuses by itself as it opens.
+    pub fn type_into(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.card(id).and_then(|c| [&c.typed, &c.first_typed].into_iter().flatten().filter_map(|f| f.upgrade()).find(|f| c.focus.contains(f, window)));
+        if let Some(focus) = last {
+            focus.focus(window, cx);
+        }
+        self.typing_starts(id.to_string(), TYPING_FRAMES, window, cx);
+    }
+
+    /// Looks for `frames` frames whether `id`'s card has the focus, and
+    /// opens the bridge once it does.
+    fn typing_starts(&self, id: String, frames: u32, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, move |this, window, cx| {
+            let Some(card) = this.card(&id).filter(|c| c.leaving.is_none()) else { return };
+            if !card.focus.is_focused(window) && card.focus.contains_focused(window, cx) {
+                this.sync_keyboard(window, cx);
+            } else if frames > 0 {
+                this.typing_starts(id, frames - 1, window, cx);
+            }
+        });
     }
 
     /// Stops typing: focus goes back to the surface, the bridge closes.

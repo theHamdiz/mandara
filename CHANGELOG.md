@@ -6,8 +6,46 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The lock screen can ask for more than a password, showing live PAM messages and
-handling follow-up prompts such as one-time codes directly in the field.
+Make as many new Looks as you like, see your windows from the taskbar, and
+start typing in any panel you open with a shortcut.
+
+### New
+
+- **A new Look whenever you want one.** Studio → Themes → Looks makes them for
+  you, without end: answer a few friendly questions, or set the colors, bar,
+  clock, motion and more yourself, and leave the rest to surprise you. Try one
+  on, put your desktop back with one click, and press *Save* only for the ones
+  you want to keep. Nothing is saved before that.
+- **Every new Look brings its own bar.** The launcher, workspaces, clock, sound,
+  notifications and power button are always on it; everything else turns up by
+  chance, the most useful items most often. Studio's Style tab sets how many
+  there are or draws them again, and items you placed yourself stay.
+- **Save your desktop as a Look at any time,** with or without a Look on. It gets
+  a two-word name that suits its colors, ready to type over, and you can rename
+  a saved Look whenever you like.
+- **Looks have a tab of their own** in Studio → Themes, right after Colors &
+  style.
+- **Window previews in the taskbar.** Rest the pointer on an app, or
+  right-click it, to see its windows: click one to switch to it, or close it
+  right there. Apps with many windows get a list that scrolls. Pin the panel
+  or pop it out to keep it. Turn it on in Studio → Plugins → Taskbar →
+  Window previews. Thanks to @pirate-boop for the idea.
+- **Name your display profiles.** Studio → Displays lets you type a name as you
+  save a profile, or change it later with the pencil. Keep several for the same
+  monitors: the one you used last comes back on its own. The round arrow on a
+  profile saves the current arrangement in it. Thanks to @TheDifferentOne for
+  the idea.
+- **A wallpaper that stays put on Niri.** Turn on *Keep the wallpaper still*
+  in Studio → Wallpaper and one wallpaper stays in place behind your
+  workspaces, in the Overview too, while windows and widgets move. Transitions
+  and video wallpapers play as before. Thanks to @Asanilo for the idea.
+- **A border for the dock.** Studio → Dock → Appearance draws a line around it,
+  as wide and as see-through as you like, in your theme's accent, a neutral
+  tone or a color of your own. Thanks to @TheDifferentOne for the idea.
+- **Plugins can build a taskbar of their own:** app icons, hover and right
+  clicks on any part of a bar item, a panel that opens right at that part,
+  and, with your permission, live window pictures they show but never get.
+  PLUGINS.md has the details.
 
 ### Improved
 
@@ -16,6 +54,24 @@ handling follow-up prompts such as one-time codes directly in the field.
   codes or a password after a biometric check — hand control straight to the
   field. Password-only setups keep their existing behaviour. Thanks to
   @Nasrullaunais.
+- **The plugin store asks GitHub once.** Every community plugin now arrives
+  in a single request, kept for six hours, and searching it is instant.
+
+### Fixed
+
+- **Panels are ready for typing.** Open clipboard history or any other panel
+  with a shortcut and start searching or use the arrow keys without clicking
+  first, also on Niri and popped out of the bar. What you type first in the
+  clipboard starts a new search. Thanks to @Asanilo.
+- **Brightness follows the screen you use.** With the laptop's own screen off,
+  the sidebar's slider and the brightness keys now change the monitor that is
+  on, starting from its real level. Thanks to @TheDifferentOne for the report.
+- **World clocks sit straight on the bar.** A city's short name and its time now
+  share one line. Thanks to @TheDifferentOne for the report.
+- **One press of Enter is one press.** Buttons, switches and cards in plugins
+  no longer react twice when you use the keyboard.
+- **Your motion comes back too.** Leaving one of your own Looks also gives back
+  the motion, launcher look and hot corners you had before it.
 
 ## 0.72.2 — 2026-12-29
 

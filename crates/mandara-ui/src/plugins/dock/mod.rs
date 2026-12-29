@@ -1899,7 +1899,7 @@ impl Render for DockView {
             let tip = match cfg.tooltip_style {
                 TooltipStyle::Pill => tip.rounded_full().bg(crate::shell::frame_color(&palette).hsla()).shadow(rim(&palette)),
                 // The dock's own glass and texture, on a pill.
-                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material::dock(cfg), h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
+                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material { border: None, ..crate::components::materials::Material::dock(cfg) }, h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
             };
             children.push(tip.child(label).into_any_element());
         }
