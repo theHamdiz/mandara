@@ -847,17 +847,10 @@ impl Made {
             user_looks::hold(&mut delta, &applied, &["motion"]);
         }
         let mut look = UserLook::child(self.parent, delta, &[], created);
-        look.name = clean_name(name).unwrap_or_else(|| self.name.clone());
+        look.name = user_looks::clean_name(name).unwrap_or_else(|| self.name.clone());
         look.id = TRIAL_ID.into();
         look
     }
-}
-
-/// `name` as a Look can have it (`None`: nothing is left of it).
-fn clean_name(name: &str) -> Option<String> {
-    let name: String = name.chars().filter(|c| !c.is_control()).take(user_looks::MAX_NAME_CHARS).collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
 }
 
 // ── Trying one on ───────────────────────────────────────────────────────

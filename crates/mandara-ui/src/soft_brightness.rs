@@ -220,8 +220,9 @@ pub fn external_change(level: f32, cx: &App) {
 }
 
 /// Brightness is now about another screen, which is at `level`: a request
-/// made for the one before gives way to it. One that already comes out at
-/// `level` stays. Returns whether the request changed.
+/// made for the one before gives way to it, without dimming it further: how
+/// dark it looks stays as it is. One that already comes out at `level`
+/// stays. Returns whether the request changed.
 pub fn follow_screen(level: f32, cx: &App) -> bool {
     let Some(request) = stored() else { return false };
     let floor = effective_floor(cx);
@@ -233,8 +234,10 @@ pub fn follow_screen(level: f32, cx: &App) -> bool {
 }
 
 /// The request for a screen at `level`, unless `request` asks for that.
+/// Nobody asked to dim this screen by software, so it is never below the
+/// ceiling, where the overlay begins.
 fn request_on_screen(request: f32, level: f32, floor: f32, ceiling: f32) -> Option<f32> {
-    ((hardware_for(request, floor, ceiling) - level).abs() > OWN_WRITE_TOLERANCE).then(|| request_for_hardware(level, floor, ceiling))
+    ((hardware_for(request, floor, ceiling) - level).abs() > OWN_WRITE_TOLERANCE).then(|| request_for_hardware(level, floor, ceiling).max(ceiling))
 }
 
 /// Reply for `brightness status`.
@@ -330,8 +333,11 @@ mod tests {
         assert_eq!(request_on_screen(0.805, 0.8, 0.01, 0.03), None);
         // Dimmed below what the screen itself can do: it stays that dark.
         assert_eq!(request_on_screen(0.0, 0.01, 0.01, 0.03), None);
-        // Never past the floor.
-        assert_eq!(request_on_screen(0.8, 0.1, 0.1, 0.3), Some(0.0));
+        // A monitor at its lowest is not made black.
+        for level in [0.1, 0.2] {
+            let request = request_on_screen(0.8, level, 0.1, 0.3).unwrap();
+            assert_eq!(alpha_for(request, 0.1, 0.3), 0.0, "{level}");
+        }
     }
 
     #[test]
