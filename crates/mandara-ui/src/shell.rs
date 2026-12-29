@@ -1970,19 +1970,10 @@ impl ShellView {
         if action == BarScrollAction::None {
             return;
         }
-        let notches = match e.delta {
-            gpui::ScrollDelta::Lines(l) => l.y,
-            gpui::ScrollDelta::Pixels(p) => {
-                f32::from(p.y) / crate::plugins::audio::SCROLL_PX_PER_LINE
-            }
-        };
-        self.empty_scroll += notches;
-        if self.empty_scroll.abs() < 1.0 {
-            return;
-        }
         // Up: the previous workspace / louder.
-        let up = self.empty_scroll > 0.0;
-        self.empty_scroll = 0.0;
+        let Some(up) = take_scroll_step(&mut self.empty_scroll, scroll_notches(e)) else {
+            return;
+        };
         match action {
             BarScrollAction::Workspaces => {
                 if let Err(err) = crate::plugins::workspaces::step(&self.monitor, !up, cx) {
@@ -2541,6 +2532,30 @@ fn between(item: Bounds<Pixels>, panel: Bounds<Pixels>) -> Bounds<Pixels> {
 /// Rounds the auto-hide shift to device pixels (no blurry bar edges).
 fn px_snap_shift(shift: f32, scale: f32) -> f32 {
     mandara_core::snap(shift, scale)
+}
+
+/// Wheel travel of a scroll event in notches (lines; pixels divided by
+/// the line height).
+pub(crate) fn scroll_notches(e: &gpui::ScrollEvent) -> f32 {
+    match e.delta {
+        gpui::ScrollDelta::Lines(l) => l.y,
+        gpui::ScrollDelta::Pixels(p) => {
+            f32::from(p.y) / crate::plugins::audio::SCROLL_PX_PER_LINE
+        }
+    }
+}
+
+/// Adds `notches` to `acc`. Returns `Some(up)` only when a whole notch
+/// has accumulated (and resets `acc`); `None` while still short, so a
+/// touchpad's many small steps move one workspace, not ten.
+pub(crate) fn take_scroll_step(acc: &mut f32, notches: f32) -> Option<bool> {
+    *acc += notches;
+    if acc.abs() < 1.0 {
+        return None;
+    }
+    let up = *acc > 0.0;
+    *acc = 0.0;
+    Some(up)
 }
 
 /// A bounds as a [`crate::dismiss::Rect`] (logical pixels).

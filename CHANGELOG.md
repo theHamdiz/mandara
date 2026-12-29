@@ -9,6 +9,10 @@ About → What's new shows it too.
 Logging out works on newer Hyprland, and Mandara builds from source on Arch
 again.
 
+### New
+
+- Scrolling over the workspace pills switches workspaces; Shift+scroll cycles window focus. Thanks to @fmitesh007.
+
 ### Fixed
 
 - **The Arch packages build from source again,** with their own tests on.

@@ -27,6 +27,12 @@ pub trait CompositorBackend: Send + Sync {
 
     /// Focus a workspace, or view a single MangoWM tag.
     fn select_primary(&self, monitor: &str, id: u32) -> Result<()>;
+
+    /// Moves window focus to the next (`forward`) or previous window on the
+    /// active workspace.
+    fn focus_window_step(&self, _forward: bool) -> Result<()> {
+        anyhow::bail!("this compositor doesn't step window focus")
+    }
     /// MangoWM `toggleview` (composite views); focus elsewhere.
     fn toggle_secondary(&self, monitor: &str, id: u32) -> Result<()>;
     fn move_client_to(&self, client_id: Option<u64>, id: u32) -> Result<()>;

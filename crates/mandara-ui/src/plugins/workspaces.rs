@@ -520,6 +520,53 @@ pub fn step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), Stri
     }
 }
 
+/// Focuses the next (`forward`) or previous window on `monitor`'s active
+/// workspace, cycling around at the ends.
+pub fn focus_step(_monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
+    dispatch(cx, |b| b.focus_window_step(forward))
+}
+
+thread_local! {
+    /// Wheel travel over a workspace pill not yet turned into a step, per
+    /// monitor (touchpads send many small scrolls per swipe).
+    static PILL_SCROLL: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+}
+
+/// Scrolling over a pill: plain wheel steps workspaces, Shift+wheel steps
+/// window focus. Accumulates through the same threshold as `bar_scroll`.
+fn pill_scroll(e: &gpui::ScrollEvent, monitor: &str, shift: bool, cx: &mut gpui::App) {
+    let notches = {
+        let n = crate::shell::scroll_notches(e);
+        if n != 0.0 || !shift {
+            n
+        } else {
+            // Shift+wheel arrives as horizontal scroll on Wayland.
+            match e.delta {
+                gpui::ScrollDelta::Lines(l) => l.x,
+                gpui::ScrollDelta::Pixels(p) => {
+                    f32::from(p.x) / crate::plugins::audio::SCROLL_PX_PER_LINE
+                }
+            }
+        }
+    };
+    let stepped = PILL_SCROLL.with(|m| {
+        let mut map = m.borrow_mut();
+        let acc = map.entry(monitor.to_string()).or_insert(0.0);
+        crate::shell::take_scroll_step(acc, notches)
+    });
+    let Some(up) = stepped else {
+        return;
+    };
+    let result = if shift {
+        focus_step(monitor, !up, cx)
+    } else {
+        step(monitor, !up, cx)
+    };
+    if let Err(err) = result {
+        tracing::warn!("pill scroll: {err}");
+    }
+}
+
 /// Tag-number labels, formatted once per thread.
 fn number_label(id: u32) -> SharedString {
     thread_local! {
@@ -1043,13 +1090,14 @@ fn overflow(extra: usize, fg: Color) -> AnyElement {
 }
 
 /// A tag's clicks: left views it, right toggles it into the composite
-/// view, middle toggles the focused window onto it.
+/// view, middle toggles the focused window onto it. Scrolling over it
+/// steps workspaces (plain wheel) or window focus (Shift+wheel).
 fn tag_actions(
     el: gpui::Stateful<gpui::Div>,
     monitor: &SharedString,
     id: u32,
 ) -> gpui::Stateful<gpui::Div> {
-    let (m1, m2) = (monitor.clone(), monitor.clone());
+    let (m1, m2, m3) = (monitor.clone(), monitor.clone(), monitor.clone());
     el.on_click(move |_, _, cx| {
         let _ = dispatch(cx, |b| b.select_primary(&m1, id));
     })
@@ -1060,6 +1108,10 @@ fn tag_actions(
     .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
         cx.stop_propagation();
         let _ = dispatch(cx, |b| b.toggle_client_tag(None, id));
+    })
+    .on_scroll(move |e: &gpui::ScrollEvent, _, cx| {
+        cx.stop_propagation();
+        pill_scroll(e, &m3, e.modifiers.shift, cx);
     })
 }
 
