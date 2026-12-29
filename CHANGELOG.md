@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara builds from source on Arch again.
+
 ### Fixed
 
 - **The Arch packages build from source again,** with their own tests on.
