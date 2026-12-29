@@ -133,6 +133,7 @@ pub fn unwrap_reply(reply: &Value, kind: &str) -> Result<Value> {
 pub struct NiriState {
     pub workspaces: Vec<NiriWorkspace>,
     pub windows: Vec<NiriWindow>,
+    focused_output: Option<String>,
     keyboard: keyboard::Layouts,
 }
 
@@ -233,6 +234,12 @@ impl NiriState {
             out.push(CompositorEvent::Clients(self.windows.iter().map(|w| w.client(&self.workspaces)).collect()));
         }
         if nav {
+            // Two empty workspaces look the same whichever has the focus.
+            let output = self.workspaces.iter().find(|w| w.is_focused).and_then(|w| w.output.clone());
+            if output.is_some() && output != self.focused_output {
+                self.focused_output.clone_from(&output);
+                out.extend(output.map(CompositorEvent::FocusedMonitor));
+            }
             out.extend(navigation(&self.workspaces, &self.windows).into_iter().map(|(monitor, model)| CompositorEvent::Navigation { monitor, model }));
         }
         Ok(out)
@@ -716,6 +723,7 @@ mod tests {
             CompositorEvent::FocusedClient(_) => 'f',
             CompositorEvent::Clients(_) => 'c',
             CompositorEvent::Navigation { .. } => 'n',
+            CompositorEvent::FocusedMonitor(_) => 'm',
             _ => '?',
         }).collect::<String>();
         // The same window again: nothing.
@@ -729,8 +737,22 @@ mod tests {
         // A new window takes focus from the old one.
         assert_eq!(kinds(&st.apply(win(13, 5, "three", true)).unwrap()), "fcn");
         assert_eq!(st.windows.iter().filter(|w| w.is_focused).count(), 1);
-        // Workspace-only events leave the window list alone.
-        assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":5,"focused":true}})).unwrap()), "n");
+        // Workspace-only events leave the window list alone. The first one
+        // with the focus also says which monitor has it.
+        assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":5,"focused":true}})).unwrap()), "mn");
+        assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":4,"focused":true}})).unwrap()), "n");
+    }
+
+    #[test]
+    fn moving_between_empty_displays_is_heard() {
+        let mut st = NiriState::default();
+        let ws = |id: u64, output: &str, focused: bool| json!({"id":id,"idx":1,"name":null,"output":output,"is_urgent":false,"is_active":true,"is_focused":focused,"active_window_id":null});
+        let first = st.apply(json!({"WorkspacesChanged":{"workspaces":[ws(1, "DP-1", false), ws(2, "DP-2", true)]}})).unwrap();
+        assert!(first.contains(&CompositorEvent::FocusedMonitor("DP-2".into())), "{first:?}");
+        let moved = st.apply(json!({"WorkspaceActivated":{"id":1,"focused":true}})).unwrap();
+        assert!(moved.contains(&CompositorEvent::FocusedMonitor("DP-1".into())), "{moved:?}");
+        let again = st.apply(json!({"WorkspaceActivated":{"id":1,"focused":true}})).unwrap();
+        assert!(!again.iter().any(|e| matches!(e, CompositorEvent::FocusedMonitor(_))), "{again:?}");
     }
 
     #[test]

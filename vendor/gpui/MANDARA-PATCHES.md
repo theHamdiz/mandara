@@ -903,6 +903,13 @@ per-frame, parent-linked fade table (`gpui_wgpu` patch 31 is the GPU half).
   `elements::uniform_list::test::the_last_item_clears_the_border`
   and `window::live::tests::live_quads_keep_scroll_edge_fade_across_refreshes`.
 
+## 38. Activation tokens for other apps (`app.rs`, `platform.rs`)
+
+`App::activation_token` asks the compositor for an `xdg_activation_v1` token
+for the latest press. A tray app gets it before `Activate`, so the window it
+opens may take the focus. Other platforms return `None`. See patch 15 in
+`gpui_linux`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

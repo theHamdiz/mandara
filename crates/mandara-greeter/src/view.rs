@@ -43,7 +43,7 @@ use mandara_core::avatar_shape;
 use mandara_ui::components::motion::Feel;
 use mandara_ui::components::tonal::Tonal;
 use mandara_ui::components::{ButtonDesign, InputDesign, buttons, inputs};
-use crate::greetd::{Notes, Step, wipe};
+use crate::greetd::{Note, Notes, Step, wipe};
 use crate::i18n::{tl, tlf};
 use crate::power::PowerAction;
 use crate::sessions::{GreeterState, Session, SessionKind, list_sessions, state_path};
@@ -1301,6 +1301,13 @@ impl GreeterView {
             notes.errors.last().map(|e| Status::Error(e.clone())).or_else(|| notes.info.last().map(|i| Status::Info(i.clone())))
         };
         match ev {
+            AuthEvent::Waiting(note) => {
+                self.status = match note {
+                    Some(Note::Info(line)) => Status::Info(line),
+                    Some(Note::Error(line)) => Status::Error(line),
+                    None => Status::None,
+                }
+            }
             AuthEvent::Step(Step::Authenticated, notes) => {
                 if let Some(s) = notes_status(&notes) {
                     self.status = s;

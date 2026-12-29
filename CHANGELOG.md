@@ -6,8 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Screenshots can show or hide the mouse pointer, and the Music app shares no
-usage data unless you ask it to.
+Apps come to the front from the tray and notifications, the login screen shows
+its messages, sound works on more HDMI receivers, and screenshots can show or
+hide the mouse pointer.
 
 ### New
 
@@ -26,6 +27,17 @@ usage data unless you ask it to.
 
 - **A pinned panel stays open for a screenshot,** so you can take it together
   with the desktop. Thanks to @pirate-boop.
+- **The login screen says what it waits for.** If your computer asks for a
+  fingerprint, "Place your finger on the reader" shows up right then, not
+  after. Updating asks for your password once to renew the login screen.
+  Thanks to @TheDifferentOne.
+- **Apps come to the front when you click their tray icon or notification,** if
+  they support it. Thanks to @kadheerk49.
+- **The recorder's "Focused display" is the one you're on,** also with the panel
+  open or no window there. Pop-up notifications follow the same rule. Thanks to
+  @TheDifferentOne.
+- **Sound works with every HDMI output,** those that offer Dolby TrueHD or
+  DTS-HD included. Thanks to @therealdealsuae-a11y.
 
 ## 0.74.0 — 2026-12-29
 
