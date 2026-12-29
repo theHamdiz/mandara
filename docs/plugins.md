@@ -832,7 +832,8 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   sliders, segmented controls, grouped sections, grids, virtual lists,
   images and charts. Rows and grids turn around by themselves in
   right-to-left languages, on the bar too, so list their children in
-  reading order.
+  reading order. What always reads left to right, such as a time, goes in
+  one text (`12:34`), not in a row of pieces.
 - **Deeply integrated, on your terms.** Plugins can add tabs to
   Studio's Themes, Bars, Desktop and Wallpaper pages, and up to two whole
   pages of their own (listed under Extend in Studio's sidebar while the

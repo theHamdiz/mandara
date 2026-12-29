@@ -2334,7 +2334,7 @@ mod tests {
         let mut state = system.0.write();
         let fallback = state.load_chain_face("Noto Sans Devanagari").expect("script fallback");
         state.default_chain = Arc::from([(fallback, SharedString::from("Noto Sans Devanagari"))]);
-        let latin = state.layout_line("Latin", gpui::px(14.0), &[FontRun { len: 5, font_id: primary }]);
+        let latin = state.layout_line_no_separators("Latin", gpui::px(14.0), &[FontRun { len: 5, font_id: primary }]);
         for text in ["नमस्ते", "मराठी", "क्षेत्र"] {
             let layout = state.layout_line_no_separators(text, gpui::px(14.0), &[FontRun { len: text.len(), font_id: primary }]);
             // Mandara patch 32.

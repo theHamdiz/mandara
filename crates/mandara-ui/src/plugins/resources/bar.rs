@@ -230,7 +230,8 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
             let track = palette.on_surface.with_alpha(SPARK_TRACK_ALPHA);
             let (cpu_trail, mem_trail) = chip.borrow().trails;
             let graph = |trail: Trail, color: Color, value: f32, ink: Color| {
-                div().row().items_center().gap(px(bar_chip::GLYPH_GAP_PX)).child(bar_chip::sparkline(trail, color, track)).child(figure(value, ink))
+                // The figure stays beside the newest reading, which charts draw on the right.
+                div().ltr_row().items_center().gap(px(bar_chip::GLYPH_GAP_PX)).child(bar_chip::sparkline(trail, color, track)).child(figure(value, ink))
             };
             let hot = |v: f32, at: f32, c: Color| if v >= at { readable(palette.warning_amber, palette) } else { readable(c, palette) };
             bar_chip::row(bar_chip::PART_GAP_PX)
@@ -251,8 +252,9 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
                 (Some(c), m) => (Some(c), m),
                 (None, m) => (m, None),
             };
+            // The figures stay beside the newest reading, as above.
             div()
-                .row()
+                .ltr_row()
                 .items_center()
                 .gap(px(bar_chip::GLYPH_GAP_PX))
                 .font_features(tabular_nums())
