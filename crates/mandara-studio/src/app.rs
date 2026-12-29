@@ -46,6 +46,7 @@ mod font_library;
 mod font_picker;
 mod greeter_page;
 mod keyrings_card;
+mod lock_pam_card;
 mod page_tabs;
 mod plugin_credentials;
 mod plugin_pool;

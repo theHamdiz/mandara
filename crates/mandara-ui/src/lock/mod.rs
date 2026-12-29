@@ -38,6 +38,8 @@ mod material;
 mod design;
 pub mod paint;
 pub mod pam;
+pub mod pam_inspect;
+mod wake;
 #[cfg(target_os = "linux")]
 mod adopt;
 /// Without `/proc` and pidfds no running locker is adopted.
@@ -65,17 +67,21 @@ mod adopt {
 }
 
 use std::collections::HashMap;
+use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use mandara_core::session_lock::{AppControl, KeyInput, KeyboardState, LockApp, LockMode, LockOutcome, SurfaceInfo};
+#[cfg(test)]
+use mandara_config::desktop::LockBiometricTrigger;
+use mandara_core::session_lock::{AppControl, DisplayPower, KeyInput, KeyboardState, LockApp, LockMode, LockOutcome, SurfaceInfo};
 use mandara_core::password_symbols::{self as symbols, Fades, Row, Symbol};
 use mandara_core::{FrameClock, SpringConfig, SpringValue};
 use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::accounts::PasswdEntry;
+use mandara_services::sleep::SleepEvent;
 use mandara_theme::{Color, MandaraPalette, ThemeEngine};
 use serde_json::json;
 use tiny_skia::{Pixmap, PixmapMut};
@@ -120,6 +126,10 @@ const AVATAR_PX: u32 = 256;
 /// Set (to `1`) for the bare locker the supervisor falls back to when the
 /// full one keeps crashing: default look, no wallpaper, avatar or widgets.
 const MINIMAL_ENV: &str = "MANDARA_LOCK_MINIMAL";
+/// Set (to `1`) when the shell spawns the locker from its `lock_before_sleep`
+/// path so `WakeGuard` arms deterministically before logind's sleep inhibitor
+/// is released (covering fast suspends and FreeBSD ConsoleKit2 alike).
+const BEFORE_SLEEP_ENV: &str = "MANDARA_LOCK_BEFORE_SLEEP";
 /// Software-brightness overlay alpha (0–1) the shell passes to its locker.
 const SOFT_ALPHA_ENV: &str = "MANDARA_SOFT_BRIGHTNESS_ALPHA";
 
@@ -204,7 +214,10 @@ pub fn run(options: LockOptions) -> anyhow::Result<()> {
     }
     // The lock request goes out before anything is loaded (see
     // [`SessionLocker`]).
-    let mut locker = SessionLocker::new(std::env::var_os(MINIMAL_ENV).is_some_and(|v| v == "1"));
+    let mut locker = SessionLocker::new(
+        std::env::var_os(MINIMAL_ENV).is_some_and(|v| v == "1"),
+        std::env::var_os(BEFORE_SLEEP_ENV).is_some_and(|v| v == "1"),
+    );
     match mandara_core::session_lock::run(LockMode::Session, &mut locker) {
         Ok(outcome) => {
             let _ = std::fs::remove_file(locked_marker());
@@ -304,6 +317,8 @@ fn build_screen(demo: bool, deadline: Option<Instant>, minimal: bool) -> LockScr
 struct SessionLocker {
     /// The bare locker the supervisor falls back to (see [`MINIMAL_ENV`]).
     minimal: bool,
+    /// Spawned by the shell's before-sleep hook (see [`BEFORE_SLEEP_ENV`]).
+    before_sleep: bool,
     screen: Option<LockScreen>,
     /// The latest keyboard state, handed to the screen once it exists.
     keyboard: Option<KeyboardState>,
@@ -312,9 +327,24 @@ struct SessionLocker {
 }
 
 impl SessionLocker {
-    fn new(minimal: bool) -> Self {
-        Self { minimal, screen: None, keyboard: None, unlocking: false }
+    fn new(minimal: bool, before_sleep: bool) -> Self {
+        Self { minimal, before_sleep, screen: None, keyboard: None, unlocking: false }
     }
+}
+
+/// Starts observing logind/ConsoleKit `PrepareForSleep` signals on the shared
+/// service runtime and wakes the lock event loop through a [`wake::WakeFd`].
+fn start_sleep_observer() -> (std::sync::mpsc::Receiver<SleepEvent>, Option<Arc<wake::WakeFd>>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake_fd = wake::WakeFd::new();
+    let wake_for_cb = wake_fd.clone();
+    mandara_services::sleep::observe_sleep(move |event| {
+        let _ = tx.send(event);
+        if let Some(waker) = &wake_for_cb {
+            waker.wake();
+        }
+    });
+    (rx, wake_fd)
 }
 
 impl LockApp for SessionLocker {
@@ -324,6 +354,13 @@ impl LockApp for SessionLocker {
         if self.screen.is_none() {
             let mut screen = build_screen(false, None, self.minimal);
             screen.grace = grace::Grace::from_env();
+            if !self.minimal && screen.look.cfg.biometric_trigger.allows_wake() {
+                let (sleep_rx, wake_fd) = start_sleep_observer();
+                screen.attach_sleep_observer(sleep_rx, wake_fd);
+                if self.before_sleep {
+                    screen.wake.on_event(wake::WakeEvent::Suspend, Instant::now());
+                }
+            }
             if let Some(state) = &self.keyboard {
                 screen.keyboard(state);
             }
@@ -346,11 +383,21 @@ impl LockApp for SessionLocker {
         }
     }
 
+    fn display_power(&mut self, power: DisplayPower) {
+        if let Some(screen) = &mut self.screen {
+            screen.display_power(power);
+        }
+    }
+
     fn keyboard(&mut self, state: &KeyboardState) {
         self.keyboard = Some(state.clone());
         if let Some(screen) = &mut self.screen {
             screen.keyboard(state);
         }
+    }
+
+    fn wake_fd(&self) -> Option<BorrowedFd<'_>> {
+        self.screen.as_ref().and_then(LockApp::wake_fd)
     }
 
     fn update(&mut self, now: Instant) -> AppControl {
@@ -598,6 +645,15 @@ pub struct LockScreen {
     /// Opacity of the software-brightness overlay captured when this locker
     /// started (`MANDARA_SOFT_BRIGHTNESS_ALPHA`).
     soft_alpha: f32,
+    /// Wake-only safety guard: starts disarmed on lock, arms only after
+    /// suspend or display-off, and fires at most once per wake.
+    wake: wake::WakeGuard,
+    /// Suspend/resume signals from [`mandara_services::sleep::observe_sleep`]
+    /// (only attached in real locks when `biometric_trigger == OnWake`).
+    sleep_rx: Option<std::sync::mpsc::Receiver<SleepEvent>>,
+    /// Eventfd paired with `sleep_rx` so `PrepareForSleep` wakes the Wayland
+    /// `poll` loop immediately without idle polling.
+    wake_fd: Option<Arc<wake::WakeFd>>,
 }
 
 /// Size of the line under the clock, the room between its parts and what it
@@ -688,7 +744,41 @@ impl LockScreen {
             spin: SpringValue::new(0.0, material::spring(crate::components::motion::Feel::FastSpatial)),
             wallpaper_luma: None,
             soft_alpha: 0.0,
+            wake: wake::WakeGuard::new(),
+            sleep_rx: None,
+            wake_fd: None,
         }
+    }
+
+    /// Connects a background `PrepareForSleep` receiver and optional wake fd
+    /// (only used when `biometric_trigger == OnWake`).
+    fn attach_sleep_observer(&mut self, rx: std::sync::mpsc::Receiver<SleepEvent>, wake_fd: Option<Arc<wake::WakeFd>>) {
+        self.sleep_rx = Some(rx);
+        self.wake_fd = wake_fd;
+    }
+
+    /// Feeds one wake-related transition through [`wake::WakeGuard`] and
+    /// starts a passwordless check only when `OnWake` is active, the guard
+    /// permits a wake scan, and the user is not already typing or answering
+    /// an active PAM prompt.
+    fn on_wake_event(&mut self, event: wake::WakeEvent, now: Instant) {
+        if self.demo || !self.look.cfg.biometric_trigger.allows_wake() {
+            return;
+        }
+        if !self.wake.on_event(event, now) {
+            return;
+        }
+        // Typing always wins: never interrupt an in-progress typed password,
+        // an active PAM prompt, an ongoing check, an unlocking screen, or an
+        // active grace window.
+        if self.phase != Phase::Idle
+            || self.active_prompt.is_some()
+            || !self.password.is_empty()
+            || self.grace.as_ref().is_some_and(grace::Grace::holds)
+        {
+            return;
+        }
+        self.start_passwordless();
     }
 
     /// The shell passes the current software-brightness alpha when it spawns
@@ -772,7 +862,11 @@ impl LockScreen {
             return;
         }
         if self.password.is_empty() {
-            self.reject(Note::Info(t("Type your password").into()));
+            if self.look.cfg.biometric_trigger.allows_enter() {
+                self.start_passwordless();
+            } else {
+                self.reject(Note::Info(t("Type your password").into()));
+            }
             return;
         }
         let shown = self.typed.len();
@@ -799,7 +893,8 @@ impl LockScreen {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "started by the setting in part 2 of #510"))]
+    /// Starts a passwordless PAM check (fingerprint, face, security key, etc.)
+    /// when idle with no active follow-up prompt.
     pub(super) fn start_passwordless(&mut self) {
         if self.phase != Phase::Idle || self.active_prompt.is_some() {
             return;
@@ -1140,13 +1235,41 @@ impl LockApp for LockScreen {
         self.in_grace();
     }
 
+    fn display_power(&mut self, power: DisplayPower) {
+        let event = match power {
+            DisplayPower::Off => wake::WakeEvent::DisplayOff,
+            DisplayPower::On => wake::WakeEvent::DisplayOn,
+        };
+        self.on_wake_event(event, Instant::now());
+    }
+
     fn keyboard(&mut self, state: &KeyboardState) {
         self.keyboard = state.clone();
         self.dirty = true;
     }
 
+    fn wake_fd(&self) -> Option<BorrowedFd<'_>> {
+        self.wake_fd.as_ref().map(|w| w.as_fd())
+    }
+
     /// Collect asynchronous work and advance authentication and motion without blocking.
     fn update(&mut self, now: Instant) -> AppControl {
+        if let Some(wake_fd) = &self.wake_fd {
+            wake_fd.drain();
+        }
+        if let Some(rx) = &self.sleep_rx {
+            let mut pending = Vec::new();
+            while let Ok(event) = rx.try_recv() {
+                pending.push(event);
+            }
+            for event in pending {
+                let wake_event = match event {
+                    SleepEvent::Suspending => wake::WakeEvent::Suspend,
+                    SleepEvent::Resumed => wake::WakeEvent::Resume,
+                };
+                self.on_wake_event(wake_event, now);
+            }
+        }
         self.dirty |= self.widgets.poll();
         if let Some(rx) = &self.wallpaper_rx
             && let Ok((img, seed)) = rx.try_recv()
@@ -1960,7 +2083,14 @@ pub fn crashed(status: std::process::ExitStatus) -> bool {
 /// keeps the session locked meanwhile). While one is running, this only
 /// ends its grace period: from then on it needs the password.
 pub fn lock_now() -> Result<bool, String> {
-    lock_with_grace(None)
+    lock_inner(None, false)
+}
+
+/// Like [`lock_now`], called from the shell's before-sleep hook so the locker
+/// knows a suspend is already underway and can arm wake-triggered biometric
+/// unlock before releasing logind's sleep delay inhibitor.
+pub fn lock_before_sleep() -> Result<bool, String> {
+    lock_inner(None, true)
 }
 
 /// Waits for `child` and, while it keeps crashing (the compositor keeps the
@@ -2085,6 +2215,10 @@ fn relock_now() {
 /// Like [`lock_now`]; input within `grace` of the lock unlocks without a
 /// password (automatic idle locks, `idle.lock_grace_s`).
 pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
+    lock_inner(grace, false)
+}
+
+fn lock_inner(grace: Option<Duration>, before_sleep: bool) -> Result<bool, String> {
     if mandara_compositor::detect() == Some(mandara_compositor::CompositorKind::KWin) {
         if mandara_services::sleep::dry_run() { return Ok(false); }
         let started = mandara_services::plasma_lock::lock()?;
@@ -2144,6 +2278,9 @@ pub fn lock_with_grace(grace: Option<Duration>) -> Result<bool, String> {
     let _ = std::fs::remove_file(locked_marker());
     if let Some(length) = grace {
         grace::grant(&mut command, length);
+    }
+    if before_sleep {
+        command.env(BEFORE_SLEEP_ENV, "1");
     }
     let child = command.spawn().map_err(|e| format!("{}: {e}", t("Could not start the lock screen")))?;
     children.real = true;
@@ -2940,11 +3077,219 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&calls);
         let mut s = screen_with(false, move || Box::new(CountingPam(Arc::clone(&c))));
+        assert_eq!(s.look.cfg.biometric_trigger, LockBiometricTrigger::Off);
         press(&mut s, keys::RETURN);
         assert_eq!(s.phase, Phase::Idle);
         assert_eq!(s.note, Some(Note::Info(t("Type your password").into())));
+        // Wake signals also do nothing when trigger mode is Off.
+        let now = Instant::now();
+        s.on_wake_event(wake::WakeEvent::Suspend, now);
+        s.on_wake_event(wake::WakeEvent::Resume, now + Duration::from_secs(5));
+        s.on_wake_event(wake::WakeEvent::DisplayOff, now + Duration::from_secs(6));
+        s.on_wake_event(wake::WakeEvent::DisplayOn, now + Duration::from_secs(10));
+        assert_eq!(s.phase, Phase::Idle);
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(calls.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn on_enter_mode_triggers_passwordless_on_empty_enter_and_ignores_wake() {
+        let release = Arc::new(AtomicBool::new(true));
+        let r = Arc::clone(&release);
+        let password_attempts = Arc::new(AtomicUsize::new(0));
+        let p = Arc::clone(&password_attempts);
+        let mut s = screen_with(false, move || {
+            Box::new(BiometricThenPassword {
+                release_scan: Arc::clone(&r),
+                scan_succeeds: true,
+                password_attempts: Arc::clone(&p),
+            })
+        });
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnEnter;
+
+        // Wake events never trigger in OnEnter mode.
+        let now = Instant::now();
+        s.on_wake_event(wake::WakeEvent::Suspend, now);
+        s.on_wake_event(wake::WakeEvent::Resume, now + Duration::from_secs(5));
+        s.on_wake_event(wake::WakeEvent::DisplayOff, now + Duration::from_secs(6));
+        s.on_wake_event(wake::WakeEvent::DisplayOn, now + Duration::from_secs(10));
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.attempts, 0);
+
+        // Empty Enter starts a passwordless check and unlocks on success.
+        press(&mut s, keys::RETURN);
+        assert_eq!(s.phase, Phase::Checking);
+        assert_eq!(s.attempts, 1);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+        assert_eq!(password_attempts.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn on_enter_miss_hands_over_to_password_and_typing_interrupts_hung_scan() {
+        let release = Arc::new(AtomicBool::new(true));
+        let r = Arc::clone(&release);
+        let password_attempts = Arc::new(AtomicUsize::new(0));
+        let p = Arc::clone(&password_attempts);
+        let mut s = screen_with(false, move || {
+            Box::new(BiometricThenPassword {
+                release_scan: Arc::clone(&r),
+                scan_succeeds: false,
+                password_attempts: Arc::clone(&p),
+            })
+        });
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnEnter;
+        press(&mut s, keys::RETURN);
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.note, Some(Note::Error("Face not recognized".into())));
+        type_text(&mut s, "open sesame");
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+        assert_eq!(password_attempts.load(Ordering::Acquire), 1);
+
+        // Typing interrupts a hung passwordless scan started by empty Enter.
+        let hung_release = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let hr = Arc::clone(&hung_release);
+        let fin = Arc::clone(&finished);
+        let made = Arc::new(AtomicUsize::new(0));
+        let mut s = screen_with(false, move || -> Box<dyn Authenticator> {
+            if made.fetch_add(1, Ordering::AcqRel) == 0 {
+                Box::new(HungBiometricAcceptsLate { release: Arc::clone(&hr), finished: Arc::clone(&fin) })
+            } else {
+                Box::new(Accept)
+            }
+        });
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnEnter;
+        press(&mut s, keys::RETURN);
+        pump_until(&mut s, |s| s.note == Some(Note::Info("Look at the camera".into())));
+        type_text(&mut s, "open sesame");
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.password.as_str(), "open sesame");
+        hung_release.store(true, Ordering::Release);
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+    }
+
+    #[test]
+    fn on_wake_starts_disarmed_arms_on_sleep_or_display_off_and_fires_once_per_wake() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let mut s = screen_with(false, move || Box::new(CountingPam(Arc::clone(&c))));
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnWake;
+        let t0 = Instant::now();
+
+        // Starts disarmed on initial lock: DisplayOn / Resume without prior
+        // Suspend or DisplayOff must never call PAM.
+        s.on_wake_event(wake::WakeEvent::DisplayOn, t0);
+        s.on_wake_event(wake::WakeEvent::Resume, t0 + Duration::from_secs(1));
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.attempts, 0);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(calls.load(Ordering::Acquire), 0);
+
+        // Suspend + DisplayOff + Resume + multiple DisplayOn fires ONCE.
+        s.on_wake_event(wake::WakeEvent::Suspend, t0 + Duration::from_secs(10));
+        s.on_wake_event(wake::WakeEvent::DisplayOff, t0 + Duration::from_secs(10));
+        assert_eq!(s.attempts, 0);
+        let wake_at = t0 + Duration::from_secs(30);
+        s.on_wake_event(wake::WakeEvent::Resume, wake_at);
+        assert_eq!(s.phase, Phase::Checking);
+        assert_eq!(s.attempts, 1);
+        pump_until(&mut s, |s| s.phase == Phase::Idle);
+        assert_eq!(calls.load(Ordering::Acquire), 1);
+
+        // Multiple outputs reporting DisplayOn right after Resume must not fire again.
+        s.on_wake_event(wake::WakeEvent::DisplayOn, wake_at + Duration::from_millis(20));
+        s.on_wake_event(wake::WakeEvent::DisplayOn, wake_at + Duration::from_millis(60));
+        assert_eq!(s.attempts, 1);
+        assert_eq!(calls.load(Ordering::Acquire), 1);
+
+        // Display-off -> display-on after cooldown fires once more.
+        let off_at = wake_at + wake::WAKE_COOLDOWN + Duration::from_secs(2);
+        s.on_wake_event(wake::WakeEvent::DisplayOff, off_at);
+        s.on_wake_event(wake::WakeEvent::DisplayOn, off_at + Duration::from_secs(5));
+        assert_eq!(s.phase, Phase::Checking);
+        assert_eq!(s.attempts, 2);
+        pump_until(&mut s, |s| s.phase == Phase::Idle);
+        assert_eq!(calls.load(Ordering::Acquire), 2);
+
+        // Manual empty Enter retry still works in OnWake mode.
+        press(&mut s, keys::RETURN);
+        assert_eq!(s.phase, Phase::Checking);
+        assert_eq!(s.attempts, 3);
+        pump_until(&mut s, |s| s.phase == Phase::Idle);
+        assert_eq!(calls.load(Ordering::Acquire), 3);
+    }
+
+    #[test]
+    fn on_wake_never_clobbers_typed_password_or_active_prompt_and_typing_cancels_wake_scan() {
+        // 1. Typed text is never clobbered by a wake event.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        let mut s = screen_with(false, move || Box::new(CountingPam(Arc::clone(&c))));
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnWake;
+        let t0 = Instant::now();
+        s.on_wake_event(wake::WakeEvent::DisplayOff, t0);
+        type_text(&mut s, "sec");
+        s.on_wake_event(wake::WakeEvent::DisplayOn, t0 + Duration::from_secs(5));
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.password.as_str(), "sec");
+        assert_eq!(s.attempts, 0);
+
+        // 2. An active PAM prompt is never interrupted by a wake event.
+        let release = Arc::new(AtomicBool::new(true));
+        let r = Arc::clone(&release);
+        let password_attempts = Arc::new(AtomicUsize::new(0));
+        let p = Arc::clone(&password_attempts);
+        let mut s = screen_with(false, move || {
+            Box::new(BiometricThenPassword {
+                release_scan: Arc::clone(&r),
+                scan_succeeds: false,
+                password_attempts: Arc::clone(&p),
+            })
+        });
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnWake;
+        press(&mut s, keys::RETURN);
+        pump_until(&mut s, |s| s.active_prompt.is_some());
+        assert_eq!(s.attempts, 1);
+        s.on_wake_event(wake::WakeEvent::DisplayOff, t0 + Duration::from_secs(10));
+        s.on_wake_event(wake::WakeEvent::DisplayOn, t0 + Duration::from_secs(20));
+        assert!(s.active_prompt.is_some());
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.attempts, 1);
+
+        // 3. Sleep observer channel + wake fd triggers a scan in `update()`
+        // and typing immediately cancels it while keeping every keystroke.
+        let hung_release = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
+        let hr = Arc::clone(&hung_release);
+        let fin = Arc::clone(&finished);
+        let made = Arc::new(AtomicUsize::new(0));
+        let mut s = screen_with(false, move || -> Box<dyn Authenticator> {
+            if made.fetch_add(1, Ordering::AcqRel) == 0 {
+                Box::new(HungBiometricAcceptsLate { release: Arc::clone(&hr), finished: Arc::clone(&fin) })
+            } else {
+                Box::new(Accept)
+            }
+        });
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::OnWake;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let wake_fd = wake::WakeFd::new().expect("eventfd");
+        s.attach_sleep_observer(rx, Some(Arc::clone(&wake_fd)));
+        tx.send(SleepEvent::Suspending).unwrap();
+        tx.send(SleepEvent::Resumed).unwrap();
+        wake_fd.wake();
+        assert_eq!(s.update(Instant::now()), AppControl::Continue);
+        assert_eq!(s.phase, Phase::Checking);
+        pump_until(&mut s, |s| s.note == Some(Note::Info("Look at the camera".into())));
+
+        type_text(&mut s, "open sesame");
+        assert_eq!(s.phase, Phase::Idle);
+        assert_eq!(s.password.as_str(), "open sesame");
+        hung_release.store(true, Ordering::Release);
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
     }
 
     #[test]
@@ -3028,7 +3373,7 @@ mod tests {
 
     #[test]
     fn the_session_locker_shows_black_until_the_lock_is_confirmed() {
-        let mut locker = SessionLocker::new(true);
+        let mut locker = SessionLocker::new(true, false);
         let now = Instant::now();
         assert_eq!(locker.next_wakeup(now), LOAD_POLL);
         assert!(!locker.needs_redraw());

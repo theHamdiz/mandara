@@ -1121,6 +1121,8 @@ Bhagavad Gita
 Bigger images aren't recorded
 Binary clock
 Bind Alt+Tab
+Biometric & passwordless unlock
+Biometric or passwordless PAM module detected
 Birds
 Bitrate
 Bits · Mb/s
@@ -1962,6 +1964,7 @@ Could not reach the AI server
 Could not reach the engine: {error}
 Could not reach the server: {error}
 Could not read Flatpak. Install Flatpak to use App permissions.
+Could not read the active PAM file
 Could not read the cargo install list: {error}
 Could not read the logs
 Could not read this feed: {error}
@@ -2190,6 +2193,7 @@ Deck
 Decode
 Decoration
 Decorations & fun
+Dedicated service file at {path} (read-only check).
 Deeds
 Deep focus
 Deep green: a giant stacked clock behind the subject and a dock media chip.
@@ -2309,6 +2313,8 @@ Details
 Detect automatically
 Detected compositor and drop-in state
 Detected package sources, their checkers and update commands
+Detected {modules}. Choose On Enter or On wake above to use it on the lock screen.
+Detected {modules}. Mandara Lock never modifies /etc/pam.d/.
 Detecting login managers…
 Detection, theme downloads, your image and every change to how this machine boots are handled by mandara-boot-look, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Devanagari
@@ -2825,6 +2831,7 @@ Exists
 Exit node
 Exited
 Expand all
+Expected /etc/pam.d/mandara-lock, /usr/lib/pam.d/mandara-lock or a login PAM service file. Mandara never writes to /etc/pam.d/.
 Expected a color like #1e88e5
 Expected a length in milliseconds
 Expected a local time as HH:MM
@@ -2869,6 +2876,7 @@ Extra third-party app icons that extend the elementary set; no longer maintained
 Extracting…
 Eye breaks
 Eye breaks are off
+Face recognition
 Facets
 Factory reset
 Fade
@@ -3006,6 +3014,7 @@ Fine lines: underlined fields, tabs, a slim switch and rails
 Fine-tune
 Fine-tune your Studio Look
 Finger count
+Fingerprint
 Finish logging in in your browser
 Finished
 Fire tries gold, misfortune tries brave men.
@@ -4620,6 +4629,7 @@ Location
 Location service (GeoClue)
 Lock
 Lock Appearance
+Lock PAM stack
 Lock after
 Lock and unlock
 Lock at login
@@ -5294,6 +5304,7 @@ Needs the Weather plugin's location
 Needs the commands permission
 Needs your password
 Needs {count} packages
+Neither /etc/pam.d/mandara-lock nor a login PAM file was found.
 Neither GNOME Keyring's nor KWallet's PAM module is installed.
 Nelson Mandela
 Network
@@ -5452,6 +5463,8 @@ No audio server
 No bar, just rows of connected tiles under the top edge
 No bar, only islands: rows of connected tiles floating under the top edge, an orbit clock, music and a calendar.
 No battery
+No biometric or security-key PAM module was found. Configure /etc/pam.d/mandara-lock (or your login stack) if you want fingerprint, face or security-key unlock.
+No biometric or security-key PAM module was found. Passwordless attempts will fall through to your password until a module such as pam_fprintd, pam_u2f, pam_howdy or pam_gaze is configured in /etc/pam.d/mandara-lock.
 No blur
 No bookmarks yet
 No boot entry chosen
@@ -5546,12 +5559,15 @@ No keyring service: {error}
 No leftovers found.
 No load data
 No local network: connect to Wi-Fi or Ethernet first
+No lock PAM configuration found
 No log output yet
 No login manager is enabled
 No longer talk at all about the kind of man that a good man ought to be, but be such.
 No longer trusted
 No lyrics for this song
 No lyrics found
+No mandara-lock file found; falling back to {path}.
+No mandara-lock file found; using {path} (read-only check).
 No matches
 No matching apps
 No menu
@@ -5882,6 +5898,7 @@ Of shell sounds only
 Off
 Off and out of your bar and sidebar. Restore one to bring it back where it was.
 Off by default. Only the list on screen refreshes, and only while the panel is open
+Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake
 Off lets another daemon (mako, swaync, dunst) take over; Mandara releases the name at once
 Off pauses recording; the history stays
 Off shows AM / PM
@@ -5933,6 +5950,7 @@ On
 On (Stash is off)
 On Arch-based systems it may also be in the AUR.
 On Benefits, Book II
+On Enter
 On Medicine
 On NixOS, install Mandara through your flake.
 On NixOS, use `updates nixos update`
@@ -5952,6 +5970,7 @@ On the Statue of Liberty
 On the desktop (later ones on top)
 On this system
 On this tab
+On wake
 On your desktop
 On your lap — performance is limited
 On · nothing connected
@@ -6199,6 +6218,8 @@ Own systemd scope per app
 Owned by another user
 PAIRED
 PAM is not available on this system (libpam.so.0 not found)
+PAM service: {service}
+PAM service: {service} (fallback)
 PAUSED
 PID of the crashed process
 PID {pid}
@@ -6267,6 +6288,7 @@ Password dialog
 Password dialog width
 Password prompts float
 Password symbols
+Password-only PAM stack
 Passwords don't match
 Passwords match
 Paste
@@ -6828,6 +6850,7 @@ Read the text you copied, when you use it
 Read the whole Qur'an with its meaning, listen to it recited, keep your place and your khatm (opt-in)
 Read your home while the panel is open; actions also refresh its state
 Read-only
+Read-only inspection failed ({error}). Mandara Lock still authenticates through libpam as normal.
 Reading
 Reading Bluetooth…
 Reading IP settings…
@@ -7628,6 +7651,7 @@ Secure Boot is on. Themes are pictures and text, not code, so they don't affect 
 Secured
 Security
 Security & Accounts
+Security key
 See all
 See all {count}
 See everything you search for in the launcher
@@ -8055,6 +8079,7 @@ Small, crisp corners
 Smallest
 Smallest download
 Smallest exact file
+Smart card
 Smart update unavailable ({reason}); using the full download
 Smart update: {patch} instead of {full}
 Smooth
@@ -10043,6 +10068,7 @@ Uses the picture made with Use my image
 Uses your GPU
 Uses your location from Studio → Date, time & location. Nothing is fetched from the network.
 Uses your sound theme (Studio → Audio & media → Sounds)
+Using dedicated service file {path} (read-only check).
 Using the GITHUB_TOKEN variable
 Using the {app} already installed
 Usual station

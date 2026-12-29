@@ -112,9 +112,9 @@ impl StudioView {
             AuthTab::Lock => {
                 let designs = self.lock_design_gallery(cfg, p, cx);
                 let rows = self.rows(registry::in_section(Section::LockScreen).filter(|s| s.path != LOCK_DESIGN_PATH), cfg, p, cx);
-                let widgets = if registry::running_compositor()
-                    == Some(mandara_config::compositor::Target::KWin)
-                {
+                let is_kwin = registry::running_compositor()
+                    == Some(mandara_config::compositor::Target::KWin);
+                let widgets = if is_kwin {
                     compositor_page::card(p).p(px(SPACE_16_PX)).child(compositor_page::heading(t("Widgets"), t("Plasma's secure locker controls this screen. Custom lock widgets are available with Mandara's native locker on supported compositors."), p)).into_any_element()
                 } else {
                     auth_widgets::panel(
@@ -127,14 +127,16 @@ impl StudioView {
                         cx,
                     )
                 };
-                div()
+                let mut col = div()
                     .row()
                     .flex_col()
                     .gap(px(GROUP_SECTION_GAP_PX))
                     .child(designs)
-                    .child(rows)
-                    .child(widgets)
-                    .into_any_element()
+                    .child(rows);
+                if !is_kwin {
+                    col = col.child(lock_pam_card::element(cfg.lock.biometric_trigger, cx));
+                }
+                col.child(widgets).into_any_element()
             }
         };
         div()
@@ -152,6 +154,7 @@ impl StudioView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn old_links_select_the_right_tab_without_creating_another_page() {
         assert_eq!(
@@ -166,5 +169,31 @@ mod tests {
             navigation(Section::Themes, AuthTab::Lock),
             (Section::Themes, AuthTab::Lock)
         );
+    }
+
+    #[test]
+    fn biometric_trigger_setting_is_registered_on_lock_tab_and_round_trips() {
+        use mandara_config::desktop::LockBiometricTrigger;
+        let setting = registry::by_path("/lock/biometric_trigger")
+            .expect("/lock/biometric_trigger should be registered");
+        assert_eq!(setting.section, Section::LockScreen);
+        let registry::Control::Choice(choices) = setting.control else {
+            panic!("expected Choice control for /lock/biometric_trigger");
+        };
+        let keys: Vec<&str> = choices.iter().map(|(raw, _)| *raw).collect();
+        assert_eq!(keys, vec!["off", "on-enter", "on-wake"]);
+
+        let base = ShellConfig::default();
+        assert_eq!(registry::get(&base, setting), serde_json::json!("off"));
+        for (raw, expected) in [
+            ("on-enter", LockBiometricTrigger::OnEnter),
+            ("on-wake", LockBiometricTrigger::OnWake),
+            ("off", LockBiometricTrigger::Off),
+        ] {
+            let updated = registry::set(&base, setting, registry::choice_value(raw))
+                .expect("setting /lock/biometric_trigger should succeed");
+            assert_eq!(updated.lock.biometric_trigger, expected);
+            assert_eq!(registry::get(&updated, setting), serde_json::json!(raw));
+        }
     }
 }

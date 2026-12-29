@@ -22,7 +22,7 @@
 //! available (crisp at 1.25× / 1.5×), else the integer buffer scale.
 
 use std::fs::File;
-use std::os::fd::AsFd as _;
+use std::os::fd::{AsFd as _, BorrowedFd};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -38,6 +38,7 @@ use wayland_protocols::ext::session_lock::v1::client::{ext_session_lock_manager_
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+use wayland_protocols_wlr::output_power_management::v1::client::{zwlr_output_power_manager_v1, zwlr_output_power_v1};
 use xkbcommon::xkb;
 
 // ───────────────────────────── public API ─────────────────────────────
@@ -93,6 +94,16 @@ pub struct SurfaceInfo {
     pub focused: bool,
 }
 
+/// Aggregate display-power transitions observed while locked.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DisplayPower {
+    /// Every reporting display entered power-off (or all outputs disconnected).
+    Off,
+    /// At least one display powered back on (or reconnected) after displays
+    /// were off.
+    On,
+}
+
 /// The lock screen's brain: input, animation and painting.
 pub trait LockApp {
     /// The compositor confirmed the lock (immediately in demo mode).
@@ -100,7 +111,14 @@ pub trait LockApp {
     fn key(&mut self, key: KeyInput);
     /// The pointer moved or a button was pressed (lock grace periods).
     fn pointer_activity(&mut self) {}
+    /// Display power transitioned while the lock screen is active.
+    fn display_power(&mut self, _power: DisplayPower) {}
     fn keyboard(&mut self, _state: &KeyboardState) {}
+    /// Optional non-blocking file descriptor whose readability wakes the
+    /// event loop early (e.g. an eventfd signalled by a background watcher).
+    fn wake_fd(&self) -> Option<BorrowedFd<'_>> {
+        None
+    }
     /// Advances animations and polls authentication.
     fn update(&mut self, now: Instant) -> AppControl;
     /// Whether the surfaces must be repainted.
@@ -282,6 +300,33 @@ struct Output {
     name: String,
     scale: i32,
     surface: Option<LockSurface>,
+    power: Option<zwlr_output_power_v1::ZwlrOutputPowerV1>,
+    /// Last power state reported by `zwlr_output_power_v1` (`None` if the
+    /// compositor lacks the protocol or has not reported a mode yet).
+    power_on: Option<bool>,
+}
+
+/// Computes whether the aggregate display set is currently off from each
+/// output's reported power mode.
+///
+/// * Zero connected outputs (e.g. a DisplayPort monitor that hot-unplugs on
+///   DPMS off) counts as displays off.
+/// * When at least one output reports a power mode, displays are off only
+///   when every reporting output is `false` (so a closed laptop lid beside an
+///   active external display stays `false`).
+/// * When no output reports power modes, connected outputs are treated as on.
+fn aggregate_displays_off(power_states: impl IntoIterator<Item = Option<bool>>) -> bool {
+    let mut count = 0usize;
+    let mut reported = 0usize;
+    let mut any_on = false;
+    for state in power_states {
+        count += 1;
+        if let Some(on) = state {
+            reported += 1;
+            any_on |= on;
+        }
+    }
+    count == 0 || (reported > 0 && !any_on)
 }
 
 #[derive(Default)]
@@ -356,12 +401,18 @@ struct State {
     lock: Option<ext_session_lock_v1::ExtSessionLockV1>,
     viewporter: Option<wp_viewporter::WpViewporter>,
     fractional: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    output_power: Option<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1>,
     outputs: Vec<Output>,
     seats: Vec<Seat>,
     kb: Keyboard,
     /// Output (global name) whose surface has keyboard focus.
     focus: Option<u32>,
     phase: LockPhase,
+    /// Aggregate display power state (`true` when every reporting output is
+    /// off or all outputs are disconnected).
+    displays_off: bool,
+    /// Display-power transitions observed after the lock was confirmed.
+    pending_display_power: Vec<DisplayPower>,
     /// Lock events not yet handed to the app.
     pending_keys: Vec<KeyInput>,
     keyboard_changed: bool,
@@ -378,6 +429,32 @@ impl State {
 
     fn surface_mut(&mut self, global: u32) -> Option<&mut LockSurface> {
         self.output_mut(global).and_then(|o| o.surface.as_mut())
+    }
+
+    /// Binds a `zwlr_output_power_v1` watcher for `outputs[index]` when the
+    /// compositor advertises `wlr-output-power-management-unstable-v1`.
+    fn attach_output_power(&mut self, index: usize) {
+        if self.outputs[index].power.is_some() {
+            return;
+        }
+        if let Some(manager) = &self.output_power {
+            let out = &mut self.outputs[index];
+            out.power = Some(manager.get_output_power(&out.output, &self.qh, out.global));
+        }
+    }
+
+    /// Recomputes aggregate display power and queues a [`DisplayPower`] event
+    /// on transitions that occur while the lock is active (initial modes sent
+    /// during connect update `displays_off` silently without queueing).
+    fn sync_display_power(&mut self) {
+        let now_off = aggregate_displays_off(self.outputs.iter().map(|o| o.power_on));
+        if now_off == self.displays_off {
+            return;
+        }
+        self.displays_off = now_off;
+        if self.phase == LockPhase::Locked {
+            self.pending_display_power.push(if now_off { DisplayPower::Off } else { DisplayPower::On });
+        }
     }
 
     /// Creates the lock (or demo) surface for an output that lacks one.
@@ -579,6 +656,7 @@ fn connect(
     let shm: wl_shm::WlShm = globals.bind(&qh, 1..=1, ()).context("wl_shm")?;
     let viewporter = globals.bind::<wp_viewporter::WpViewporter, _, _>(&qh, 1..=1, ()).ok();
     let fractional = globals.bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok();
+    let output_power = globals.bind::<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, _, _>(&qh, 1..=1, ()).ok();
     let (manager, layer_shell) = match mode {
         LockMode::Session => {
             let manager: ext_session_lock_manager_v1::ExtSessionLockManagerV1 =
@@ -601,11 +679,14 @@ fn connect(
         lock: None,
         viewporter,
         fractional,
+        output_power,
         outputs: Vec::new(),
         seats: Vec::new(),
         kb: Keyboard { rate: DEFAULT_REPEAT_RATE_HZ, delay: DEFAULT_REPEAT_DELAY_MS, ..Default::default() },
         focus: None,
         phase: LockPhase::Pending,
+        displays_off: false,
+        pending_display_power: Vec::new(),
         pending_keys: Vec::new(),
         keyboard_changed: false,
         locked_notice: false,
@@ -617,7 +698,7 @@ fn connect(
             match g.interface.as_str() {
                 "wl_output" => {
                     let output = globals.registry().bind::<wl_output::WlOutput, _, _>(g.name, g.version.min(4), &qh, g.name);
-                    state.outputs.push(Output { global: g.name, output, name: String::new(), scale: 1, surface: None });
+                    state.outputs.push(Output { global: g.name, output, name: String::new(), scale: 1, surface: None, power: None, power_on: None });
                 }
                 "wl_seat" => {
                     let seat = globals.registry().bind::<wl_seat::WlSeat, _, _>(g.name, g.version.min(7), &qh, ());
@@ -627,8 +708,13 @@ fn connect(
             }
         }
     });
-    // Output names / scales and shm formats before the first surface.
+    for i in 0..state.outputs.len() {
+        state.attach_output_power(i);
+    }
+    // Output names / scales, shm formats and initial output power modes
+    // before the first surface.
     queue.roundtrip(&mut state).context("Wayland roundtrip")?;
+    state.displays_off = aggregate_displays_off(state.outputs.iter().map(|o| o.power_on));
     Ok((conn, queue, state, manager))
 }
 
@@ -662,6 +748,13 @@ fn drive(
         if state.locked_notice {
             state.locked_notice = false;
             app.locked();
+            // If every display was already powered off when the lock took
+            // effect (e.g. an idle timer ran DPMS off before locking), arm
+            // the app's wake detector immediately; normal desktop locks have
+            // `displays_off == false` and remain disarmed.
+            if state.displays_off {
+                app.display_power(DisplayPower::Off);
+            }
             // The app may paint something else now (the real look replaces
             // the plain backdrop shown while the lock was pending): repaint
             // every surface, not only the first the loop gets to.
@@ -689,6 +782,9 @@ fn drive(
         }
         if std::mem::take(&mut state.pointer_activity) {
             app.pointer_activity();
+        }
+        for power in std::mem::take(&mut state.pending_display_power) {
+            app.display_power(power);
         }
 
         match app.update(now) {
@@ -773,15 +869,33 @@ fn drive(
         }
         if let Some(guard) = queue.prepare_read() {
             let fd = guard.connection_fd();
-            let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+            let wake = app.wake_fd();
+            let mut wl_only = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+            let mut both;
+            let fds: &mut [rustix::event::PollFd<'_>] = match &wake {
+                Some(wake_fd) => {
+                    both = [
+                        rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN),
+                        rustix::event::PollFd::new(wake_fd, rustix::event::PollFlags::IN),
+                    ];
+                    &mut both
+                }
+                None => &mut wl_only,
+            };
             let ts = rustix::event::Timespec { tv_sec: timeout.as_secs() as i64, tv_nsec: timeout.subsec_nanos() as i64 };
-            match rustix::event::poll(&mut fds, Some(&ts)) {
+            match rustix::event::poll(fds, Some(&ts)) {
                 Ok(n) if n > 0 => {
-                    if let Err(err) = guard.read() {
-                        // WouldBlock is fine; anything else is fatal.
-                        if !matches!(err, wayland_client::backend::WaylandError::Io(ref e) if e.kind() == std::io::ErrorKind::WouldBlock) {
-                            return Err(err).context("reading Wayland events");
+                    if !fds[0].revents().is_empty() {
+                        if let Err(err) = guard.read() {
+                            // WouldBlock is fine; anything else is fatal.
+                            if !matches!(err, wayland_client::backend::WaylandError::Io(ref e) if e.kind() == std::io::ErrorKind::WouldBlock) {
+                                return Err(err).context("reading Wayland events");
+                            }
                         }
+                    } else {
+                        // Only the app's wake fd fired; release the Wayland
+                        // read guard so `app.update` runs immediately.
+                        drop(guard);
                     }
                 }
                 Ok(_) => drop(guard),
@@ -793,6 +907,9 @@ fn drive(
 
     // Tear down (the lock object is already gone).
     for out in &mut state.outputs {
+        if let Some(power) = out.power.take() {
+            power.destroy();
+        }
         if let Some(s) = out.surface.take() {
             s.destroy();
         }
@@ -808,7 +925,15 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
         match event {
             wl_registry::Event::Global { name, interface, version } if interface == "wl_output" => {
                 let output = registry.bind::<wl_output::WlOutput, _, _>(name, version.min(4), qh, name);
-                state.outputs.push(Output { global: name, output, name: String::new(), scale: 1, surface: None });
+                let idx = state.outputs.len();
+                state.outputs.push(Output { global: name, output, name: String::new(), scale: 1, surface: None, power: None, power_on: None });
+                state.attach_output_power(idx);
+                // When the compositor exposes wlr-output-power, wait for this
+                // output's initial `Mode` event so a powered-off hotplug does
+                // not flash a spurious `DisplayPower::On` first.
+                if state.output_power.is_none() {
+                    state.sync_display_power();
+                }
             }
             wl_registry::Event::Global { name, interface, version } if interface == "wl_seat" => {
                 state.seats.push(Seat::new(name, registry.bind::<wl_seat::WlSeat, _, _>(name, version.min(7), qh, ())));
@@ -822,6 +947,9 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 }
                 if let Some(i) = state.outputs.iter().position(|o| o.global == name) {
                     let mut out = state.outputs.remove(i);
+                    if let Some(power) = out.power.take() {
+                        power.destroy();
+                    }
                     if let Some(s) = out.surface.take() {
                         s.destroy();
                     }
@@ -831,6 +959,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                     if state.focus == Some(name) {
                         state.focus = None;
                     }
+                    state.sync_display_power();
                 }
             }
             _ => {}
@@ -1043,6 +1172,32 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
     }
 }
 
+impl Dispatch<zwlr_output_power_v1::ZwlrOutputPowerV1, u32> for State {
+    fn event(state: &mut Self, power: &zwlr_output_power_v1::ZwlrOutputPowerV1, event: zwlr_output_power_v1::Event, global: &u32, _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            zwlr_output_power_v1::Event::Mode { mode: WEnum::Value(mode) } => {
+                if let Some(out) = state.output_mut(*global) {
+                    out.power_on = Some(mode == zwlr_output_power_v1::Mode::On);
+                }
+                state.sync_display_power();
+            }
+            zwlr_output_power_v1::Event::Failed => {
+                if let Some(out) = state.output_mut(*global) {
+                    out.power = None;
+                    out.power_on = None;
+                }
+                power.destroy();
+                // Do not call `sync_display_power()` here: wlroots emits
+                // `Failed` right before `GlobalRemove` when a sleeping
+                // DisplayPort output drops HPD, and clearing `power_on` while
+                // the output is still listed would flip `displays_off` back to
+                // `false` and fire a spurious `DisplayPower::On`.
+            }
+            _ => {}
+        }
+    }
+}
+
 macro_rules! ignore_events {
     ($($ty:ty),* $(,)?) => {$(
         impl Dispatch<$ty, ()> for State {
@@ -1056,6 +1211,7 @@ ignore_events!(
     wl_shm_pool::WlShmPool,
     ext_session_lock_manager_v1::ExtSessionLockManagerV1,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
+    zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
     wp_viewporter::WpViewporter,
     wp_viewport::WpViewport,
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -1207,5 +1363,23 @@ mod tests {
         assert!(!uses_fractional_scale(true, 0));
         assert_eq!(attach_buffer_scale(true, 0, 2), 2);
         assert_eq!(physical_size_of(W, H, true, 0, 2), (W * 2, H * 2, 2.0));
+    }
+
+    #[test]
+    fn aggregate_display_power_handles_multi_output_closed_lid_and_hotplug() {
+        // Zero outputs (e.g. DisplayPort power-off hotplug) counts as off.
+        assert!(aggregate_displays_off([]));
+        // Connected outputs with no power protocol are treated as on.
+        assert!(!aggregate_displays_off([None]));
+        assert!(!aggregate_displays_off([None, None]));
+        // Single output on vs off.
+        assert!(!aggregate_displays_off([Some(true)]));
+        assert!(aggregate_displays_off([Some(false)]));
+        // Multi-monitor: off only when every reporting output is off
+        // (keeps closed laptop lid + active external monitor as on).
+        assert!(!aggregate_displays_off([Some(false), Some(true)]));
+        assert!(aggregate_displays_off([Some(false), Some(false)]));
+        // One output failed/unreported while the reporting output is off.
+        assert!(aggregate_displays_off([None, Some(false)]));
     }
 }

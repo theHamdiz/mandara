@@ -383,8 +383,19 @@ fn libpam() -> Result<&'static LibPam, String> {
 }
 
 /// The PAM service to authenticate against.
+///
+/// Shares [`super::pam_inspect::PAM_DIRS`] with Studio's read-only inspector so
+/// Linux (`/etc/pam.d`, `/usr/lib/pam.d`) and FreeBSD (`/etc/pam.d`,
+/// `/usr/local/etc/pam.d`) always agree on whether `mandara-lock` is active.
 pub fn pam_service(exists: impl Fn(&Path) -> bool) -> &'static str {
-    if exists(Path::new("/etc/pam.d/mandara-lock")) || exists(Path::new("/usr/lib/pam.d/mandara-lock")) { "mandara-lock" } else { "login" }
+    if super::pam_inspect::PAM_DIRS
+        .iter()
+        .any(|dir| exists(&Path::new(dir).join(super::pam_inspect::LOCK_SERVICE)))
+    {
+        super::pam_inspect::LOCK_SERVICE
+    } else {
+        super::pam_inspect::FALLBACK_SERVICE
+    }
 }
 
 // ─────────────────────────── authenticators ───────────────────────────

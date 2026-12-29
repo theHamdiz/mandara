@@ -6,8 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The lock screen can ask for more than a password, showing live PAM messages and
-handling follow-up prompts such as one-time codes directly in the field.
+Unlock the lock screen with biometrics or security keys on empty Enter or when
+waking from sleep, see live PAM messages and follow-up prompts directly in the
+field, and check your active lock PAM stack right in Studio.
+
+### New
+
+- **Biometric and passwordless unlock triggers on the lock screen.** Choose
+  between **Off** (the default — no change for existing setups), **On Enter**
+  (empty Enter starts a passwordless PAM check) and **On wake** (runs one
+  automatic check after waking from suspend or display power-off, never right
+  when you lock at your desk, and typing always wins) in Studio → Login & Lock
+  Screens → Lock (`lock.biometric_trigger`). A new read-only **Lock PAM stack**
+  card shows whether `/etc/pam.d/mandara-lock` or the `login` fallback is in
+  use and lists detected biometric modules without changing `/etc/pam.d/`.
+  Thanks to @Nasrullaunais.
 
 ### Improved
 

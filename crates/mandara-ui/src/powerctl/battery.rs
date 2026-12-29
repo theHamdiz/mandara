@@ -527,7 +527,7 @@ pub fn init(cx: &mut App) {
                 let locked = before_sleep(
                     budget,
                     lock_sleep.load(Ordering::Relaxed),
-                    || crate::lock::lock_now().map(|_| ()),
+                    || crate::lock::lock_before_sleep().map(|_| ()),
                     |left| {
                         hooks::emit_and_wait_within(HookEvent::BeforeSleep, &[], left);
                     },
