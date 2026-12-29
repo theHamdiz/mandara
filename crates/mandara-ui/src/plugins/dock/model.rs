@@ -353,17 +353,22 @@ pub fn reorder<T>(list: &mut Vec<T>, from: usize, to: usize) {
     }
 }
 
-/// Next window to activate on a `FocusCycle` click.
+/// Next (`forward`) or previous window to activate on a `FocusCycle` click
+/// or while scrolling through a workspace's windows.
 ///
 /// `windows` arrives in MRU order, so an unfocused app raises its most
 /// recently used window (`windows[0]`). Once focused, cycling steps in stable
 /// `id` order instead of MRU so activation reordering never ping-pongs between
 /// the first two windows.
-pub fn focus_cycle_target(windows: &[Toplevel]) -> Option<&Toplevel> {
+pub fn focus_cycle_target(windows: &[Toplevel], forward: bool) -> Option<&Toplevel> {
     let Some(active) = windows.iter().find(|w| w.activated) else {
         return windows.first();
     };
-    windows.iter().filter(|w| w.id > active.id).min_by_key(|w| w.id).or_else(|| windows.iter().min_by_key(|w| w.id))
+    if forward {
+        windows.iter().filter(|w| w.id > active.id).min_by_key(|w| w.id).or_else(|| windows.iter().min_by_key(|w| w.id))
+    } else {
+        windows.iter().filter(|w| w.id < active.id).max_by_key(|w| w.id).or_else(|| windows.iter().max_by_key(|w| w.id))
+    }
 }
 
 // ── Curves ───────────────────────────────────────────────────────────────
@@ -1524,11 +1529,11 @@ mod tests {
 
     #[test]
     fn focus_cycle_visits_every_window_despite_mru_reordering() {
-        assert!(focus_cycle_target(&[]).is_none());
+        assert!(focus_cycle_target(&[], true).is_none());
 
         // Three windows in MRU order, none focused yet: first click raises MRU[0].
         let mut windows = vec![win(30, "foot"), win(10, "foot"), win(20, "foot")];
-        let first = focus_cycle_target(&windows).unwrap().id;
+        let first = focus_cycle_target(&windows, true).unwrap().id;
         assert_eq!(first, 30);
 
         // Simulate compositor activation moving the newly focused window to MRU front.
@@ -1545,10 +1550,17 @@ mod tests {
         activate(&mut windows, first);
         let mut visited = vec![first];
         for _ in 0..3 {
-            let next = focus_cycle_target(&windows).unwrap().id;
+            let next = focus_cycle_target(&windows, true).unwrap().id;
             activate(&mut windows, next);
             visited.push(next);
         }
         assert_eq!(visited, vec![30, 10, 20, 30], "every window gets a turn in stable id order");
+        let mut back = vec![];
+        for _ in 0..3 {
+            let previous = focus_cycle_target(&windows, false).unwrap().id;
+            activate(&mut windows, previous);
+            back.push(previous);
+        }
+        assert_eq!(back, vec![20, 10, 30], "and the same way back");
     }
 }

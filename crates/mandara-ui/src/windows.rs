@@ -71,6 +71,12 @@ impl Windows {
         self.merge()
     }
 
+    #[cfg(test)]
+    pub(crate) fn focus_for_test(&mut self, id: u64, cx: &mut gpui::Context<Self>) {
+        self.state.toplevels.iter_mut().for_each(|w| w.activated = w.id == id);
+        cx.notify();
+    }
+
     /// Windows in most-recently-used order.
     pub fn list(&self) -> &[Toplevel] {
         &self.state.toplevels

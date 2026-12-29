@@ -6,9 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Apps come to the front from the tray and notifications, the login screen shows
-its messages, sound works on more HDMI receivers, and screenshots can show or
-hide the mouse pointer.
+Scroll over the bar to change workspaces or windows, apps come to the front
+from the tray and notifications, the login screen shows its messages, and
+screenshots can show or hide the mouse pointer.
 
 ### New
 
@@ -16,6 +16,9 @@ hide the mouse pointer.
   for it (or press P): the picture changes right away, so you can decide after
   the screen is frozen. Your choice stays for the next one. Thanks to
   @pirate-boop.
+- **Scroll through workspaces and windows on the bar.** The wheel over the
+  workspace pills switches workspaces, over the active window's title it goes
+  through the windows. Thanks to @fmitesh007.
 
 ### Improved
 
