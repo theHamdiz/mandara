@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FontWeight, ImageSource,
-    IntoElement, ObjectFit, ParentElement, Pixels, RenderImage,
+    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement, Pixels, RenderImage,
     SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _, WeakEntity, Window,
     canvas, div, img, px,
 };
@@ -265,6 +265,7 @@ impl StudioView {
                         .row()
                         .items_center()
                         .gap(px(SPACE_8_PX))
+                        .on_mouse_down(MouseButton::Left, super::keyboard::focus_field(&search))
                         .child(mandara_ui::icons::icon(
                             "search",
                             ICON_14_PX,

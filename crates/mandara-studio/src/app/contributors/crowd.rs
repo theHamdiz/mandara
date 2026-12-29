@@ -9,7 +9,7 @@ use std::time::Instant;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement,
     KeyDownEvent, MouseMoveEvent, ParentElement, Pixels, Point, SharedString,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::ShellConfig;
 use mandara_core::spring::MotionProfile;
@@ -23,6 +23,7 @@ use mandara_ui::plugins::panel_fx::{elevation, rim};
 
 use super::{StudioView, avatar, open_url, profile_url};
 use crate::app::keyboard::key_target;
+use crate::app::nav::reveal_in;
 use crate::tokens::*;
 
 /// A picture's edge, and the least room between two.
@@ -54,6 +55,12 @@ struct Rect {
 }
 
 impl Rect {
+    /// Where it is in the window, `grid` being the grid's corner there.
+    fn from(&self, grid: Point<Pixels>) -> Bounds<Pixels> {
+        let at = |corner: Pixels, inside: f32| corner + px(inside + REACH_PX);
+        Bounds { origin: point(at(grid.x, self.x), at(grid.y, self.y)), size: size(px(self.w), px(self.h)) }
+    }
+
     fn holds(&self, x: f32, y: f32) -> bool {
         (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
     }
@@ -213,8 +220,7 @@ impl StudioView {
         if crowd.on.is_some_and(|slot| slot >= layout.count) {
             crowd.reset();
         }
-        let motion = &cfg.motion;
-        let profile = MotionProfile::new(motion.stiffness, motion.damping, motion.mass, motion.reduce_motion);
+        let profile = mandara_ui::style::motion_profile(cfg);
         let clock = crowd.clock.get_or_insert_with(FrameClock::new);
         let dt = clock.tick(Instant::now());
         if crowd.step(dt, &profile) {
@@ -237,6 +243,8 @@ impl StudioView {
                     .left(px(at.x + REACH_PX))
                     .top(px(at.y + REACH_PX))
                     .size(px(FACE_PX))
+                    // The grid keeps the focus; this is who Enter opens.
+                    .when(crowd.on == Some(slot), |el| el.aria_active_descendant())
                     .when(!grown, |el| el.child(framed(person, p, window)))
                     .into_any_element()
             })
@@ -279,6 +287,10 @@ impl StudioView {
                 }
             }))
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                // (Alt and an arrow is Studio's own: the next page.)
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
                 let crowd = &mut this.contributors.crowd;
                 let to = match crowd.on {
                     Some(slot) => layout.walk(slot, &e.keystroke.key),
@@ -288,6 +300,8 @@ impl StudioView {
                 if let Some(slot) = to {
                     cx.stop_propagation();
                     if crowd.point(Some(slot)) {
+                        let grid = crowd.bounds.get().origin;
+                        reveal_in(&this.content_scroll, layout.card(slot).from(grid), this.content_scroll.bounds());
                         cx.notify();
                     }
                 }
@@ -421,6 +435,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The page scrolls to this when the arrows open a card.
+    #[test]
+    fn a_card_knows_its_place_in_the_window() {
+        let grid = Layout::new(WIDE, 100, false);
+        let card = grid.card(99);
+        let shown = card.from(point(px(300.0), px(-40.0)));
+        assert_eq!(shown.origin, point(px(300.0 + REACH_PX + card.x), px(REACH_PX - 40.0 + card.y)));
+        assert_eq!(shown.size, size(px(CARD_W_PX), px(CARD_H_PX)));
     }
 
     #[test]
