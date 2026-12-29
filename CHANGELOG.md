@@ -6,6 +6,11 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- On phones, the website’s release badge keeps its dot round and wraps the
+  description evenly when space is tight.
+
 ## 0.72.1 — 2026-12-29
 
 The changes in this release, taken from its commit history.

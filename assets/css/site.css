@@ -140,8 +140,8 @@ h1, h2, h3 { text-wrap: balance; }
 .d-accent, .display-2 em, .display-3 em { color: var(--accent); transition: color var(--theme-time) var(--ease); }
 .d-accent { font-weight: 900; }
 .display-2 em, .display-3 em { font-style: normal; font-weight: 200; letter-spacing: -.035em; }
-.eyebrow { display: inline-flex; align-items: center; gap: 10px; padding: 8px 16px 8px 12px; border-radius: 999px; background: var(--tile); border: 1px solid var(--rim); font-size: 14px; font-weight: 500; letter-spacing: .01em; }
-.eyebrow .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 22%, transparent); }
+.eyebrow { display: inline-flex; max-width: 100%; text-wrap: balance; align-items: center; gap: 10px; padding: 8px 16px 8px 12px; border-radius: 999px; background: var(--tile); border: 1px solid var(--rim); font-size: 14px; font-weight: 500; letter-spacing: .01em; }
+.eyebrow .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 22%, transparent); }
 .eyebrow-version { margin: -3px -8px -3px 0; padding: 3px 10px; border-radius: 999px; background: color-mix(in oklab, var(--accent) 16%, transparent); color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-decoration: none; }
 .eyebrow-version:hover { background: color-mix(in oklab, var(--accent) 28%, transparent); }
 .lede { max-width: 34ch; font-size: clamp(18px, 1.45vw, 22px); line-height: 1.5; color: var(--muted); }
@@ -859,6 +859,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .scheme { grid-area: scheme; align-self: center; justify-self: end; padding: 2px; }
   .scheme button { min-height: 34px; width: 34px; }
   .hero { padding-top: 140px; }
+  .eyebrow { font-size: 13px; gap: 8px; padding-right: 6px; letter-spacing: normal; }
+  .eyebrow-version { margin-right: 0; padding-inline: 8px; }
 }
 /* Small phones: the logo stands for the name once the two would meet. */
 @media (max-width: 374px) {
