@@ -74,8 +74,12 @@ fn apps_tab_target(target: &str) -> Option<app::apps_page::AppsTab> {
 /// A Wallpaper tab to show: `wallpaper/<wallpaper|slideshow|effects|generator|online>`,
 /// as passed by `mandara studio wallpaper --tab slideshow`. Without one the
 /// page opens on the Wallpaper tab.
-/// A Themes tab to open: `themes/components` (or `themes/colors`).
+/// A Themes tab to open: `themes/components` (or `themes/looks`, or its
+/// former page name, `looks`).
 fn themes_tab_target(target: &str) -> Option<app::looks_page::ThemesTab> {
+    if target.trim().eq_ignore_ascii_case("looks") {
+        return Some(app::looks_page::ThemesTab::Looks);
+    }
     let (section, tab) = target.split_once('/')?;
     (resolve_section(section) == Some(registry::Section::Themes)).then_some(())?;
     app::looks_page::ThemesTab::parse(tab.split('/').next()?)
@@ -552,6 +556,9 @@ mod tests {
         assert_eq!(themes_tab_target("Themes/presets"), Some(ThemesTab::Components));
         assert_eq!(themes_tab_target("appearance/components"), Some(ThemesTab::Components), "a former page name still leads there");
         assert_eq!(themes_tab_target("themes/colors"), Some(ThemesTab::Colors));
+        for target in ["looks", "themes/looks", "Themes/look-maker"] {
+            assert_eq!(themes_tab_target(target), Some(ThemesTab::Looks));
+        }
         assert_eq!(themes_tab_target("themes/boot"), Some(ThemesTab::Boot));
         assert_eq!(themes_tab_target("themes/plymouth"), Some(ThemesTab::Boot));
         assert_eq!(themes_tab_target("themes/grub"), Some(ThemesTab::Boot));

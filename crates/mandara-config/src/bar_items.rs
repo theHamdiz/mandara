@@ -273,6 +273,19 @@ pub fn lay_out(
     ids
 }
 
+/// Puts `items` on the bar in place of a layout's own (a rail keeps its), and
+/// records them as the layout's: a Look being written holds them, never as
+/// items of yours.
+pub(crate) fn replace_bar(cfg: &mut ShellConfig, items: &[Vec<&'static str>; 3]) {
+    let mut placed = cfg.bar_mut().layout_items.take().unwrap_or_default();
+    placed.retain(|p| !ItemZone::BAR.contains(&p.zone));
+    for (zone, ids) in ItemZone::BAR.into_iter().zip(items) {
+        *zone.list(cfg) = ids.iter().map(|id| id.to_string()).collect();
+        placed.extend(ids.iter().enumerate().map(|(index, id)| ItemPlace { id: id.to_string(), zone, index }));
+    }
+    cfg.bar_mut().layout_items = Some(placed);
+}
+
 fn anywhere_in(cfg: &ShellConfig, zones: &[ItemZone], id: &str) -> bool {
     zones.iter().any(|z| z.get(cfg).iter().any(|x| x == id))
 }

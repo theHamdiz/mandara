@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, Task};
 use mandara_config::{ConfigStore, ReloadOutcome, ShellConfig};
 use mandara_i18n::{t, tf};
 use mandara_theme::{ThemeEngine, ThemeSource};
@@ -17,6 +17,13 @@ pub struct ShellState {
     /// Horizontal anchor (surface x) for panels opened at the pointer, like
     /// the main menu.
     pub panel_anchor: Option<f32>,
+    /// The part of its bar item the open panel belongs to (one app's button
+    /// in the taskbar), in the bar surface's coordinates: the panel comes
+    /// out of it instead of the whole item.
+    panel_item: Option<Bounds<Pixels>>,
+    /// The panel was opened by resting the pointer on that part (see
+    /// [`crate::peek`]).
+    panel_peek: bool,
     /// The open panel is pinned: dismissals leave it open (see
     /// [`crate::floating::dock`]).
     pub panel_pinned: bool,
@@ -25,8 +32,9 @@ pub struct ShellState {
     pub panel_close_at_once: bool,
     /// The output whose bar shows the open panel (`None`: every bar).
     panel_output: Option<String>,
-    /// The opener is known only while the command runs, before bars redraw.
-    panel_origin: crate::dismiss::Origin,
+    /// The open panel was asked for with the keyboard (a shortcut), so it is
+    /// typed into without a click ([`Self::panel_types_on`]).
+    panel_keys: bool,
     /// The output the sidebar was revealed on (`None`: every output).
     sidebar_output: Option<String>,
     /// The output whose click opened the launcher, session menu or
@@ -58,8 +66,15 @@ impl ShellState {
         let (out, effect) = f(&mut d);
         if d.open.is_some() && d.open != before.open {
             self.panel_output = self.opening_output(cx);
-            self.panel_origin = crate::dismiss::origin(cx);
+            // Known only while the command runs, before the bars redraw.
+            self.panel_keys = crate::dismiss::origin(cx) == crate::dismiss::Origin::External;
             self.panel_close_at_once = false;
+            self.panel_item = None;
+            self.panel_peek = false;
+        }
+        if d.pinned {
+            self.panel_peek = false;
+            self.panel_keys = false;
         }
         if d != before {
             self.snap_open = None;
@@ -93,6 +108,52 @@ impl ShellState {
                 let floating = crate::floating::is_floating(&id, cx);
                 self.dock(cx, |d| ((), d.open(&id, floating)))
             }
+        }
+    }
+
+    /// Opens `id`'s panel at `item`, one part of its bar item, or moves the
+    /// open one there. `peek`: the pointer resting on the part opened it, so
+    /// it closes once the pointer has left both (one already open stays as
+    /// it is).
+    pub fn open_panel_at(&mut self, id: &str, item: Bounds<Pixels>, peek: bool, cx: &mut Context<Self>) {
+        let was_open = self.panel.as_deref() == Some(id);
+        self.set_panel(Some(id.to_string()), cx);
+        if self.panel.as_deref() != Some(id) {
+            return;
+        }
+        // Open on another display: it moves to the part's own.
+        let output = self.opening_output(cx);
+        if was_open && self.panel_output != output {
+            self.panel_output = output;
+            cx.notify();
+        }
+        if !was_open {
+            self.panel_peek = peek;
+        } else if !peek {
+            self.keep_peek(cx);
+        }
+        if self.panel_item != Some(item) {
+            self.panel_item = Some(item);
+            cx.notify();
+        }
+    }
+
+    /// The part of its bar item the open panel comes out of.
+    pub fn panel_item(&self) -> Option<Bounds<Pixels>> {
+        self.panel.as_ref().and(self.panel_item)
+    }
+
+    /// The open panel is a peek: it leaves with the pointer and never keeps
+    /// a click from the window under it.
+    pub fn panel_peeks(&self) -> bool {
+        self.panel.is_some() && self.panel_peek && !self.panel_pinned
+    }
+
+    /// Something in a peek was pressed: it stays now, like a panel opened by
+    /// a click.
+    pub fn keep_peek(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.panel_peek) {
+            cx.notify();
         }
     }
 
@@ -159,13 +220,27 @@ impl ShellState {
     /// A shortcut has no pointer press to focus the bar. Only one bar may
     /// take the keyboard, even when an unknown output mirrors the panel.
     /// Pinned panels let the user keep working in another window.
-    pub(crate) fn clipboard_keyboard_on(&self, output: &str) -> bool {
-        self.panel_origin == crate::dismiss::Origin::External
+    pub(crate) fn panel_types_on(&self, output: &str) -> bool {
+        self.panel_keys
             && !self.panel_pinned
-            && self.panel.as_deref() == Some(crate::plugins::clipboard::ID)
+            && self.panel.is_some()
             && self.panel_output.as_ref()
                 .or_else(|| self.bars.first())
-                .is_some_and(|owner| owner.eq_ignore_ascii_case(output))
+                // (Two displays may both have no name yet.)
+                .is_some_and(|owner| !owner.is_empty() && owner.eq_ignore_ascii_case(output))
+    }
+
+    /// A command asked for the open panel, which may have been open already:
+    /// it is typed into from now on. (After a click the compositor gives the
+    /// bar the keyboard by itself.)
+    pub fn type_into_panel(&mut self, cx: &mut Context<Self>) {
+        if self.panel.is_some() && !self.panel_pinned && self.click_output.is_none() {
+            // One that was a peek stays: the pointer may be anywhere.
+            let peeked = std::mem::take(&mut self.panel_peek);
+            if !std::mem::replace(&mut self.panel_keys, true) || peeked {
+                cx.notify();
+            }
+        }
     }
 
     /// Whether the sidebar shows on `output` (a pinned one, which config
@@ -333,6 +408,53 @@ pub enum Delivery {
     Partial { applied: Vec<String>, declined: Vec<String> },
     /// Not delivered: this process saves the change itself.
     Failed,
+}
+
+impl Delivery {
+    /// The other process has all of the change.
+    fn whole(&self) -> bool {
+        matches!(self, Self::Applied(_))
+    }
+}
+
+/// Changes on their way to the other process, and who waits for them.
+#[derive(Default)]
+struct Delivering {
+    pending: usize,
+    /// It turned one down, or part of one. It reads that from the file at
+    /// some point after it is saved here, or never (a shell older than this
+    /// Studio), and tells nobody: this stays for the session.
+    refused: bool,
+    waiting: Vec<async_channel::Sender<()>>,
+}
+impl Global for Delivering {}
+
+impl Delivering {
+    fn answered(&mut self, taken: bool) {
+        self.pending = self.pending.saturating_sub(1);
+        self.refused |= !taken;
+        if self.pending == 0 {
+            // Closed channels wake their receivers.
+            self.waiting.clear();
+        }
+    }
+}
+
+/// Resolves once every change handed to [`ConfigMirror`] was answered, with
+/// whether a command sent now is sure to find them in the other process.
+/// `false`: it turned one down, so only this process surely has the
+/// settings as they are.
+pub fn edits_delivered(cx: &mut App) -> gpui::Task<bool> {
+    let delivering = cx.default_global::<Delivering>();
+    if delivering.pending == 0 {
+        return gpui::Task::ready(!delivering.refused);
+    }
+    let (waiting, delivered) = async_channel::bounded(1);
+    delivering.waiting.push(waiting);
+    cx.spawn(async move |cx| {
+        let _ = delivered.recv().await;
+        cx.update(|cx| !cx.default_global::<Delivering>().refused)
+    })
 }
 
 /// Settings the running shell couldn't apply this session (see
@@ -588,23 +710,30 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         // edit must not discard an earlier failed delivery's local save.
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
-        cx.spawn(async move |cx| match reply.recv().await {
-            Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
-            Err(_) => {}
-            Ok(Delivery::Failed) => cx.update(schedule_flush),
-            // The shell kept its own values for these: save the change
-            // here, so the file has it for the shell's next start. Studio
-            // says so once the file has it.
-            Ok(Delivery::Partial { applied, declined }) => {
-                cx.update(|cx| {
-                    shell_applied(&applied, cx);
-                    cx.default_global::<DeclinedWaiting>().hold(declined);
-                });
-                // The notice names them once a save has them: this one, or
-                // a retry, and you hear if saving keeps failing.
-                if let Err(error) = cx.update(save_now).await {
-                    tracing::warn!("saving what the running shell couldn't apply: {error}");
-                    cx.update(schedule_flush);
+        cx.default_global::<Delivering>().pending += 1;
+        cx.spawn(async move |cx| {
+            let delivery = reply.recv().await;
+            // (A closed reply: a newer change took this one along.)
+            let taken = delivery.as_ref().map_or(true, Delivery::whole);
+            cx.update(|cx| cx.default_global::<Delivering>().answered(taken));
+            match delivery {
+                Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
+                Err(_) => {}
+                Ok(Delivery::Failed) => cx.update(schedule_flush),
+                // The shell kept its own values for these: save the change
+                // here, so the file has it for the shell's next start. Studio
+                // says so once the file has it.
+                Ok(Delivery::Partial { applied, declined }) => {
+                    cx.update(|cx| {
+                        shell_applied(&applied, cx);
+                        cx.default_global::<DeclinedWaiting>().hold(declined);
+                    });
+                    // The notice names them once a save has them: this one, or
+                    // a retry, and you hear if saving keeps failing.
+                    if let Err(error) = cx.update(save_now).await {
+                        tracing::warn!("saving what the running shell couldn't apply: {error}");
+                        cx.update(schedule_flush);
+                    }
                 }
             }
         })
@@ -845,7 +974,7 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
 mod app_themes;
 pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
-    export_app_themes_disabling, init_app_theme_sync, palette_exports, stop_app_theme_exports,
+    export_app_themes_disabling, init_app_theme_sync, palette_exports, refresh_app_themes, stop_app_theme_exports,
     PaletteExports,
     };
 mod desktop_colors;
@@ -949,6 +1078,83 @@ fn init_language_with_font(cx: &mut App, typography: fn(&ShellConfig) -> &mandar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part of the bar at `x`.
+    fn part(x: f32) -> Bounds<Pixels> {
+        Bounds { origin: gpui::point(gpui::px(x), gpui::px(0.0)), size: gpui::size(gpui::px(30.0), gpui::px(30.0)) }
+    }
+
+    /// A panel opened by a command holds the keyboard on its own display
+    /// until it closes or is pinned; one the pointer opened never does.
+    #[gpui::test]
+    fn a_panel_opened_by_shortcut_is_typed_into(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into(), "DP-2".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            s.type_into_panel(cx);
+            assert!(!s.panel_types_on("DP-1"), "nothing is open");
+            s.click_output = Some("DP-1".into());
+            s.set_panel(Some("clipboard".into()), cx);
+            s.type_into_panel(cx);
+            assert!(!s.panel_types_on("DP-1"), "the click gives it the keyboard");
+            s.click_output = None;
+            s.type_into_panel(cx);
+            assert!(s.panel_types_on("DP-1") && !s.panel_types_on("DP-2"));
+            s.set_panel(None, cx);
+            assert!(!s.panel_types_on("DP-1"));
+            s.click_output = Some("DP-2".into());
+            s.set_panel(Some("clipboard".into()), cx);
+            s.click_output = None;
+            assert!(!s.panel_types_on("DP-2"), "each opening asks again");
+            s.type_into_panel(cx);
+            s.pin_panel("clipboard", cx);
+            assert!(!s.panel_types_on("DP-2"), "pinned, your windows have it");
+        });
+    }
+
+    /// A panel at a part of the bar goes where the pointer rests, on that
+    /// part's display; pressed, a peek stays.
+    #[gpui::test]
+    fn a_peek_follows_the_pointer_between_displays(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into(), "DP-2".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            s.click_output = Some("DP-1".into());
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(s.panel_peeks() && s.panel_on("DP-1").is_some());
+            s.click_output = Some("DP-2".into());
+            s.open_panel_at("taskbar", part(40.0), true, cx);
+            assert_eq!((s.panel_on("DP-1"), s.panel_on("DP-2")), (None, Some("taskbar")));
+            assert_eq!(s.panel_item(), Some(part(40.0)));
+            assert!(s.panel_peeks());
+            s.keep_peek(cx);
+            assert!(!s.panel_peeks());
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(!s.panel_peeks(), "resting on another part does not make it leave again");
+            s.set_panel(None, cx);
+            s.click_output = None;
+            s.open_panel_at("taskbar", part(10.0), true, cx);
+            assert!(s.panel_peeks());
+            s.type_into_panel(cx);
+            assert!(!s.panel_peeks(), "typed into, it stays");
+        });
+    }
+
+    /// Pressing the part a peek came out of makes it stay, and everyone
+    /// drawing it hears of it: a click outside closes it from then on.
+    #[gpui::test]
+    fn pressing_the_part_of_a_peek_tells_the_bar(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| s.open_panel_at("taskbar", part(10.0), true, cx));
+        cx.run_until_parked();
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = told.clone();
+        let _watch = cx.update(|cx| cx.observe(&shell, move |_, _| count.set(count.get() + 1)));
+        shell.update(cx, |s, cx| {
+            s.open_panel_at("taskbar", part(10.0), false, cx);
+            assert!(!s.panel_peeks());
+        });
+        cx.run_until_parked();
+        assert_eq!(told.get(), 1);
+    }
 
     /// The notice forgets a setting once the shell applies it (a restarted,
     /// newer shell, or a value the old one knows), or applies the whole list
@@ -1140,7 +1346,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn clipboard_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
+    fn a_panel_opened_by_a_shortcut_takes_focus_on_only_one_output(cx: &mut gpui::TestAppContext) {
         use crate::dismiss::{Origin, with_origin};
         use crate::plugins::clipboard::ID;
 
@@ -1153,13 +1359,13 @@ mod tests {
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
             });
-            assert!(shell.read(cx).clipboard_keyboard_on("eDP-1"));
-            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            assert!(shell.read(cx).panel_types_on("eDP-1"));
+            assert!(!shell.read(cx).panel_types_on("DP-1"));
             shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
 
             shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"), "mouse opens stay on demand");
+            assert!(!shell.read(cx).panel_types_on("eDP-1"), "mouse opens stay on demand");
             shell.update(cx, |s, cx| s.set_panel(None, cx));
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| {
@@ -1168,16 +1374,86 @@ mod tests {
                     s.click_output = None;
                 });
             });
-            assert!(shell.read(cx).clipboard_keyboard_on("dp-1"));
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(shell.read(cx).panel_types_on("dp-1"));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
             shell.update(cx, |s, cx| s.pin_panel(ID, cx));
-            assert!(!shell.read(cx).clipboard_keyboard_on("DP-1"));
+            assert!(!shell.read(cx).panel_types_on("DP-1"));
             shell.update(cx, |s, cx| s.set_panel(None, cx));
             with_origin(Origin::External, cx, |cx| {
                 shell.update(cx, |s, cx| s.toggle_panel("media", cx));
             });
-            assert!(!shell.read(cx).clipboard_keyboard_on("eDP-1"));
+            assert!(shell.read(cx).panel_types_on("eDP-1"), "every panel, not only the clipboard");
+            shell.update(cx, |s, cx| s.set_panel(None, cx));
+            shell.update(cx, |s, cx| s.toggle_panel(ID, cx));
+            assert!(!shell.read(cx).panel_types_on("eDP-1"));
+            shell.update(cx, |s, cx| s.type_into_panel(cx));
+            assert!(shell.read(cx).panel_types_on("eDP-1"), "asked for again, now with the keyboard");
+            shell.update(cx, |s, _| s.bars = vec![String::new()]);
+            assert!(!shell.read(cx).panel_types_on(""), "displays without a name can't be told apart");
         });
+    }
+
+    /// Studio's Apply asks the shell to export: the edit made just before it
+    /// has to be there.
+    #[gpui::test]
+    fn a_command_can_wait_for_the_edits_before_it(cx: &mut gpui::TestAppContext) {
+        let arrived = std::rc::Rc::new(std::cell::Cell::new(false));
+        let wait = |cx: &mut gpui::TestAppContext| {
+            arrived.set(false);
+            let arrived = arrived.clone();
+            cx.update(|cx| {
+                let delivered = edits_delivered(cx);
+                cx.spawn(async move |_| {
+                    delivered.await;
+                    arrived.set(true);
+                })
+                .detach();
+            });
+            cx.run_until_parked();
+        };
+        wait(cx);
+        assert!(arrived.get(), "nothing is on its way");
+        cx.update(|cx| cx.default_global::<Delivering>().pending = 2);
+        wait(cx);
+        cx.update(|cx| cx.default_global::<Delivering>().answered(true));
+        cx.run_until_parked();
+        assert!(!arrived.get(), "one edit is still on its way");
+        cx.update(|cx| cx.default_global::<Delivering>().answered(true));
+        cx.run_until_parked();
+        assert!(arrived.get());
+    }
+
+    /// The running shell turned an edit down: a command sent there may work
+    /// with the settings from before it, also once it is saved here, as the
+    /// shell reads the file a moment later.
+    #[gpui::test]
+    async fn after_a_refused_edit_the_shell_is_not_sure_to_be_up_to_date(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("mandara-refused-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ConfigStore::open(dir.join("config.toml")).unwrap();
+        let answers = std::cell::RefCell::new(vec![Delivery::Applied(Vec::new()), Delivery::Failed, Delivery::Applied(Vec::new())]);
+        cx.update(|cx| {
+            init_state(store, cx);
+            cx.set_global(ConfigMirror(std::rc::Rc::new(move |_, _| {
+                let (answer, reply) = async_channel::bounded(1);
+                answer.try_send(answers.borrow_mut().pop()?).ok()?;
+                Some(Queued { reply, offline: false })
+            })));
+        });
+        let edit = |ms: u64, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                update_config(cx, |config| config.theme.transition_ms = ms);
+                edits_delivered(cx)
+            })
+        };
+        assert!(edit(301, cx).await, "taken");
+        assert!(!edit(302, cx).await, "turned down");
+        cx.update(|cx| flush_config(cx).unwrap());
+        assert!(!cx.update(edits_delivered).await, "saved, but perhaps not read there yet");
+        assert!(!edit(303, cx).await, "a later one says nothing about it");
+        std::fs::remove_dir_all(dir).unwrap();
+        // Turning a part of it down is no different.
+        assert!(!Delivery::Partial { applied: vec!["bar".into()], declined: vec!["theme".into()] }.whole());
     }
 
     /// #22: a panel or the sidebar opened on one monitor shows on that

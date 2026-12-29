@@ -67,7 +67,8 @@ The rest of what's built in.
   scroll over the chip to change the brightness).
   The laptop brightness keys work out of the box (`mandara msg brightness up|down`
   through logind, no root needed; a key your compositor config already
-  binds is left alone). External monitors follow over DDC/CI. With software
+  binds is left alone). External monitors follow over DDC/CI, and take
+  over from the laptop's own screen while that is switched off. With software
   dimming on, the slider tints the software range and marks where it ends;
   the label beside it says how much of the dimming is overlay-based, and a
   line under the track gives the software range. That range is three times
@@ -116,7 +117,10 @@ entry or an unambiguous installed-app match can open the application.
   - **Settings** (Studio → Plugins → Clipboard): *Filter by kind* (the
     chips), *Preview lines* (lines of code, CSS and Markdown a row shows,
     0 = one line) and *Entries in collections* (how many are kept).
-  - **Alt+V** opens it (as does Super+Shift+V). Arrow Up and Down move
+  - **Alt+V** opens it (as does Super+Shift+V), and it has the keyboard at
+    once, on every compositor. The same shortcut closes it, popped out of
+    the bar too; `mandara msg panel open clipboard` brings a popped-out one
+    to the front instead, ready to type. Arrow Up and Down move
     through the list, turning the page when they reach its end; Enter
     copies the selected entry (or pastes it, where the panel is set to
     paste), and the wheel turns pages. Fast wheel movements can turn several

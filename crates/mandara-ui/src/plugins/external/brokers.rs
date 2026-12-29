@@ -371,7 +371,18 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
         (Capability::WindowsRead, "list") => return shell_command(plugin, r.id, &["window", "list"], cx),
         (Capability::WindowsRead, "active") => return shell_command(plugin, r.id, &["window", "active"], cx),
         (Capability::WindowsControl, "focus" | "close") => match window_id(&r.payload) {
-            Ok(window) => return shell_command(plugin, r.id, &["window", op, &window], cx),
+            Ok(window) => {
+                // Going to a window leaves the plugin's panel, as with the
+                // taskbar's own (a pinned one stays).
+                if op == "focus" {
+                    crate::state::shell(cx).update(cx, |s, cx| {
+                        if s.panel.as_deref() == Some(plugin) {
+                            s.dismiss_panel(cx);
+                        }
+                    });
+                }
+                return shell_command(plugin, r.id, &["window", op, &window], cx);
+            }
             Err(e) => Err(e),
         },
         (Capability::WorkspacesRead, "list") => return shell_command(plugin, r.id, &["workspace", "list"], cx),

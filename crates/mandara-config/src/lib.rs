@@ -30,6 +30,7 @@ pub mod jay;
 pub mod keybinds;
 pub mod kwin;
 pub mod login_layout;
+pub mod look_maker;
 pub mod looks;
 pub mod mango_keys;
 pub mod motion;

@@ -237,8 +237,10 @@ export!(MyPlugin);
 `broker`, `plugin-calls`, `files.read`, `net.binary`, `net.images`,
 `launcher.async`, `studio.live-wallpaper`, `settings` (the
 `settings:<pointer>` capability), `studio-pages` (whole Studio pages),
-`net.public-images` (the `net.images` capability) and `net.large-bodies`
-(the larger response limits below). Name the ones you rely on: an older
+`net.public-images` (the `net.images` capability), `net.large-bodies`
+(the larger response limits below), `ui.pointer` and `ui.item-panel` (the
+pointer on one part of a view, and a panel that opens there), `ui.app-icon`
+(an app's own icon) and `ui.window-preview` (a window's live picture). Name the ones you rely on: an older
 Mandara then says what it lacks instead of loading a plugin that half
 works, and plugins that don't name them load exactly as before.
 
@@ -268,19 +270,81 @@ tooltip or image description), `action`, `value`, `min`, `max`, `step`,
 | `grid` | Children in `index` equal columns (1–12). |
 | `scroll` | A vertical scroll area, `style.height` tall. |
 | `list` | A virtual list: `index` rows of `style.min-height` each (default 36) in a `style.height` viewport. Send only the rows around what's visible as children (rows `value` .. `value + children`); scrolling elsewhere sends a `range(first, count)` event, and rows you haven't sent draw as placeholders. Mark rows `grow` to fill the width. |
-| `text`, `icon` | A label; a bundled icon by name. |
+| `text`, `icon` | A label; a bundled icon by name, or an app's own icon with `text` set to `app:` and its app id (`app:org.mozilla.firefox`), from the person's icon theme. |
 | `button` | `style.tone`: `accent` is your one filled primary action, `muted` a plain text button, anything else a quiet tinted button. Children (an icon) come before `text`. |
 | `meter`, `spacer`, `divider` | Progress (`value` 0–1), flexible space, a thin rule. |
 | `input` | A text field: `text` is its value, `hint` its placeholder; sends `text` while typing and `submit` on Enter. |
 | `toggle` | A switch (on when `value` ≥ 0.5) with `text` as its label; sends `checked`. |
 | `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. |
 | `choice` | A segmented control: `options` (`value`, `label`), the chosen one at `index`, raised; sends `choice`. |
-| `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. |
+| `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. With `image` 0 and `text` set to `window:` and a window's id (from `windows.read`), a live picture of that window: see [Window pictures](#window-pictures). |
 | `canvas` | Vector `marks` (`rect`, `ellipse`, `line`) in fractions of the canvas, with a tone, opacity and corner radius: bars, rings, sparklines and charts. Without a width a canvas fills its parent. |
 
 Nodes with an `action` are focusable: Enter or Space activates them, and
 other keys arrive as `key` events (with Ctrl, Alt, Shift and Super). A view
 can name a node in `focus` to move keyboard focus there once.
+
+### The pointer on one part
+
+A row, column, card, text, icon, button, toggle or image can also ask for
+other gestures, through its `options` (feature `ui.pointer`). Each option's
+`value` names the gesture and its `label` the action to send, as an event
+with that node's id (a plain click is still `action`, which rows and columns
+don't take: put it on the card, icon, button or image inside):
+
+| `value` | `label` | What arrives |
+|---|---|---|
+| `hover` | an action | `checked(true)` when the pointer comes onto the part, `checked(false)` when it leaves. No user gesture. |
+| `secondary` | an action | `activate` on a right click. |
+| `middle` | an action | `activate` on a middle click. |
+| `panel` | `hover`, `secondary` or `click` | Your panel opens at this part on that gesture (feature `ui.item-panel`). List it once per gesture. |
+| `panel` | `none` | A click on this part doesn't open your panel. |
+
+`panel` works on the parts of your bar item that have an `id`: an app's
+button in a taskbar, a day in a week strip. The panel comes out of that part
+instead of the whole item, and moves along when another part opens it.
+
+- With `hover` it opens once the pointer has rested on the part for a
+  moment, and closes when the pointer has left both. If the part asks for
+  `hover` events too, you get one `checked(true)` right before the panel
+  opens or moves there, so you know what to show, none for the parts the
+  pointer only crosses, and no `checked(false)`.
+- With `secondary` or `click` the panel stays until it is dismissed, and
+  the same gesture on the same part closes it. Your event arrives first.
+- People can pin that panel or pop it out into a floating window like any
+  other; while they do, resting on a part leaves it alone.
+- A part that lists `panel` never opens it by a plain click unless it lists
+  `click`; elsewhere on your bar item a click opens the panel as always.
+
+```rust
+fn app_button(app: &App) -> Node {
+    Node {
+        id: format!("app-{}", app.id),
+        kind: Kind::Icon,
+        text: format!("app:{}", app.id),
+        action: format!("focus:{}", app.id),
+        options: vec![
+            option("hover", &format!("show:{}", app.id)),
+            option("secondary", &format!("show:{}", app.id)),
+            option("panel", "hover"),
+            option("panel", "secondary"),
+        ],
+        ..blank()
+    }
+}
+```
+
+### Window pictures
+
+With the `windows.preview` permission granted, an `image` node whose `text`
+is `window:<id>` shows a live picture of that window. Mandara draws it: your
+plugin names the window and never gets the pixels. Pictures are captured on
+this computer when the node first shows, follow the window's title and
+focus while it is on screen, and are freed as soon as it isn't. A window
+that closed, a compositor that can't capture windows, or a missing grant
+shows a soft placeholder, so give the node a size and put the window's
+title beside it. Take window ids from `windows.read`, and use
+`windows.control` to focus or close one.
 
 A view is checked before anything is drawn and refused whole (the plugin
 keeps running) when it has more than 2048 nodes, 262144 bytes of text
@@ -423,8 +487,9 @@ the grant stop drawing. Ask only for what you use.
 | `files.read` | With `files.folders` and an approved folder: `entries {folder, offset, limit ≤ 60}` (or `{directory: handle, ...}`) lists regular files and subfolders as `{name, kind, handle, size}`; `read {file: handle, offset, limit ≤ 65536}` returns `{encoding: "base64", body, size, offset, next_offset, eof}`. Entries scan at most 20,000 names and report `truncated`. Links and special files are skipped. This permission is separate from image/project browsing and must be granted explicitly. |
 | `wallpaper.live` | `render {project, output?}` plays a project handle from `projects` as a live wallpaper, on one display (a name from `status`) or on every display that shows the wallpaper (needs a user gesture) → `{rendering: [outputs], renderer}`; `stop {output?}` ends your scenes → `{stopped}`; `status` → `{renderer, problem?, outputs: [{output, state: off, running, paused or failed, plugin, error}]}`. Needs `files.folders` too. |
 | `notifications.send` | `send {title, body}`. |
-| `windows.read` | `list`, `active` (the JSON of `mandara msg window list` / `window active`). |
-| `windows.control` | `focus {id}`, `close {id}` (closing needs a user gesture). |
+| `windows.read` | `list`, `active` (the JSON of `mandara msg window list` / `window active`; each window in the list has its `id`, `app_id`, `app_name`, `title`, `activated` and `minimized`, the last used first). |
+| `windows.control` | `focus {id}` (your open panel closes unless it is pinned), `close {id}` (closing needs a user gesture). |
+| `windows.preview` | Not a service: lets an `image` node show a live picture of a window ([Window pictures](#window-pictures)). |
 | `workspaces.read` | `list`. |
 | `workspaces.control` | `view {workspace 1–32}`. |
 | `system.read` | `resources`, `power`. |
@@ -1038,10 +1103,15 @@ archives are limited to 64 MB, and the id must be valid. The new version is
 staged and swapped into `~/.local/share/mandara/plugins/<id>/` in one
 rename. Releases are fetched over HTTPS from GitHub's API.
 
-Searches are anonymous. GitHub allows ten a minute, so Studio reuses an
-answer for a minute and fetches at most 300 results (it asks you to narrow
-the search beyond that). When the limit is hit, Studio says how many
-seconds to wait. Offline mode (Studio → Privacy) blocks the marketplace
+Studio finds plugins with one anonymous search of the topic (up to 100
+plugins per request, 300 at most) and never asks GitHub about a single
+plugin until someone installs it. The list is kept for six hours, *Check
+now* reads it again, and searching looks through it on your computer: only
+when there are more than 300 plugins does a search go to GitHub. Cards show
+the repository's own description and its name written out
+(`mandara-moon-phase` is *Moon phase*), so both are worth choosing well.
+When GitHub's limit is hit, the last list stays; without one, Studio says
+how many seconds to wait. Offline mode (Studio → Privacy) blocks the marketplace
 entirely.
 
 To test your release flow without publishing, point Mandara at a mirror

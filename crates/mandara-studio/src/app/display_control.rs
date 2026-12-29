@@ -67,10 +67,11 @@ pub(super) fn heads(cx: &mut App) -> Task<Result<Snapshot, String>> {
 pub(super) fn test(
     before: Option<Vec<OutputConfig>>,
     outputs: Vec<OutputConfig>,
+    profile: Option<String>,
     seconds: u32,
     cx: &mut App,
 ) -> Task<Result<u32, String>> {
-    let document = json!({"before":before,"outputs":outputs}).to_string();
+    let document = json!({"before":before,"outputs":outputs,"profile":profile}).to_string();
     let remote = request(vec!["display".into(), "test".into(), document], cx);
     cx.spawn(async move |_| {
         if let Some(value) = remote.await? {
@@ -79,9 +80,10 @@ pub(super) fn test(
                 .and_then(|seconds| u32::try_from(seconds).ok())
                 .ok_or_else(|| "invalid display countdown reply".into());
         }
-        outputs::jobs::run(move || match before {
-            Some(before) => outputs::apply_edits_with_revert(&before, &outputs, seconds),
-            None => outputs::apply_with_revert(&outputs, seconds),
+        outputs::jobs::run(move || match (before, profile) {
+            (Some(before), _) => outputs::apply_edits_with_revert(&before, &outputs, seconds),
+            (None, Some(profile)) => outputs::apply_profile_with_revert(&outputs, profile, seconds),
+            (None, None) => outputs::apply_with_revert(&outputs, seconds),
         })
         .await
     })

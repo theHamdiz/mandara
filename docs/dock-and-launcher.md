@@ -30,6 +30,10 @@
     in and out. Pick each style (or turn it off) in **Studio → Motion →
     Dock**; see [Motion](motion.md#dock). A **Hover** style there makes
     the icon under the pointer rise a little or gain a soft plate behind it.
+  - **Border:** a line around the dock, as wide as you like, in your
+    theme's accent, its neutral text color or a color of your own, and as
+    see-through as you want. Off by default: **Studio → Dock → Appearance →
+    Border width**.
   - **Material and grain:** the dock is *Classic glass* (the frame colour,
     a 1 px specular rim and a soft shadow) or *Liquid glass*: a translucent
     tinted body that deepens toward the bottom, a bright top edge, light

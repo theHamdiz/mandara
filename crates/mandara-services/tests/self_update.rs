@@ -774,13 +774,13 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert!(log.lock().unwrap()[before..].iter().all(|path| path == &format!("/repos/{PLUGIN_REPO}")));
     // Searches reapply changed rules to their unfiltered response cache.
     routes.lock().unwrap().insert("/search/repositories".into(), serde_json::json!({ "total_count": 1, "items": [{ "id": 42, "name": "mandara-demo", "full_name": PLUGIN_REPO, "html_url": "https://example.invalid/demo", "owner": { "id": 7, "login": "mock-author" } }] }).to_string().into_bytes());
-    assert!(marketplace::search_with_policy("policy-fixture", &policy).unwrap().items.is_empty());
+    assert!(marketplace::search_with_policy("demo", &policy).unwrap().items.is_empty());
     policy.0.borrow_mut().clear();
     let before = log.lock().unwrap().len();
-    assert_eq!(marketplace::search_with_policy("policy-fixture", &policy).unwrap().items.len(), 1);
+    assert_eq!(marketplace::search_with_policy("demo", &policy).unwrap().items.len(), 1);
     assert_eq!(log.lock().unwrap().len(), before, "unblocking refilters cached search results");
     *policy.0.borrow_mut() = "[[plugins]]\nrepository_id = 42\nrepository = 'previous/name'".into();
-    assert!(marketplace::search_with_policy("policy-fixture", &policy).unwrap().items.is_empty());
+    assert!(marketplace::search_with_policy("demo", &policy).unwrap().items.is_empty());
     assert!(marketplace::install_with_policy(PLUGIN_REPO, &PASS, &|_, _| Ok(()), &|_| {}, &policy).is_err());
     *policy.0.borrow_mut() = "[[plugins]]\nrepository = 'mock-author/mandara-demo'\ndeny_install = false".into();
     marketplace::install_with_policy(PLUGIN_REPO, &PASS, &|_, _| Ok(()), &|_| {}, &policy).unwrap();

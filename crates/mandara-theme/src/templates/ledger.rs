@@ -256,6 +256,49 @@ impl Ledger {
         self.pending.as_ref().is_some_and(|pending| pending.owner() == app) || self.files.values().any(|f| f.app == app) || self.blocks.values().any(|b| b.app == app)
     }
 
+    pub fn file_matches(&self, app: &str, path: &Path, body: &str) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        let Ok(slot) = super::destination::slot(path) else {
+            return false;
+        };
+        if std::fs::symlink_metadata(&slot).is_ok_and(|m| m.file_type().is_symlink()) {
+            return false;
+        }
+        let Ok(identity) = super::destination::identity(path) else {
+            return false;
+        };
+        let path = identity.as_path();
+        if !exists(path) {
+            return false;
+        }
+        let k = path.to_string_lossy();
+        let Some(entry) = self.files.get(k.as_ref()) else {
+            return false;
+        };
+        entry.app == app
+            && entry.hash == hash_hex(body.as_bytes())
+            && super::fingerprint::matches(path, &entry.hash).unwrap_or(false)
+    }
+
+    pub fn has_extra_files(&self, app: &str, keep: &[PathBuf]) -> bool {
+        if self.blocks.values().any(|b| b.app == app) {
+            return true;
+        }
+        let mut resolved = Vec::with_capacity(keep.len());
+        for path in keep {
+            let Ok(identity) = super::destination::identity(path) else {
+                return true;
+            };
+            resolved.push(identity);
+        }
+        self.files.iter().any(|(k, entry)| {
+            entry.app == app
+                && !super::destination::identity(Path::new(k)).is_ok_and(|p| resolved.contains(&p))
+        })
+    }
+
     fn check_destination(&self, identity: &Path) -> std::io::Result<()> {
         if let Some(record) = &self.record && super::destination::identity(record)? == identity {
             return Err(std::io::Error::other("a theme cannot replace its ownership record"));
@@ -780,6 +823,30 @@ mod tests {
         recovered.take_back("app"); recovered.store(&record).unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), "personal");
         assert!(recovered.is_empty());
+    }
+
+    #[test]
+    fn file_matches_and_extra_files_detect_edits_and_removed_outputs() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("first.css");
+        let second = root.path().join("second.css");
+        let mut ledger = Ledger::default();
+        assert!(!ledger.file_matches("app", &first, "a"));
+        ledger.put_file("app", &first, "a").unwrap();
+        assert!(ledger.file_matches("app", &first, "a"));
+        assert!(!ledger.file_matches("app", &first, "b"));
+        assert!(!ledger.file_matches("other", &first, "a"));
+        assert!(!ledger.has_extra_files("app", std::slice::from_ref(&first)));
+        ledger.put_file("app", &second, "b").unwrap();
+        assert!(ledger.has_extra_files("app", std::slice::from_ref(&first)));
+        assert!(!ledger.has_extra_files("app", &[first.clone(), second.clone()]));
+        std::fs::remove_file(&second).unwrap();
+        std::os::unix::fs::symlink(&first, &second).unwrap();
+        assert!(!ledger.file_matches("app", &second, "a"));
+        std::fs::write(&first, "manual edit").unwrap();
+        assert!(!ledger.file_matches("app", &first, "a"));
+        std::fs::remove_file(&first).unwrap();
+        assert!(!ledger.file_matches("app", &first, "a"));
     }
 
 }

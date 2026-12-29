@@ -285,6 +285,12 @@ impl TextField {
         self.anchor = e.anchor;
     }
 
+    /// Selects the whole text, so typing replaces it (renaming something).
+    pub fn select_all(&mut self) {
+        self.set_caret(self.value.len());
+        self.anchor = (!self.value.is_empty()).then_some(0);
+    }
+
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.focus.focus(window, cx);
     }
