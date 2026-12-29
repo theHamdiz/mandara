@@ -81,6 +81,14 @@ pub(super) async fn request_shell_export(
     parse_shell_export(response, nested_result)
 }
 
+/// Waits for the edits made just now to reach the running shell, which
+/// applies its own settings. `None` when it turned one down: Studio then
+/// exports with the settings it has, as it does when no shell runs.
+pub(super) async fn shell_with_edits(query: Option<crate::perf::ShellQuery>, cx: &mut gpui::AsyncApp) -> Option<crate::perf::ShellQuery> {
+    let taken = cx.update(mandara_ui::state::edits_delivered).await;
+    query.filter(|_| taken)
+}
+
 struct Job {
     cancel: Arc<AtomicBool>,
     _task: Task<()>,
@@ -553,9 +561,7 @@ impl StudioView {
                         let token = cancel.clone();
                         this.app_templates.busy = true;
                         let task = cx.spawn(async move |view, cx| {
-                            // The shell applies its own settings: an edit
-                            // made just now has to be there first.
-                            cx.update(mandara_ui::state::edits_delivered).await;
+                            let query = shell_with_edits(query, cx).await;
                             let remote = request_shell_export(
                                 query,
                                 vec!["theme".into(), "export".into()],

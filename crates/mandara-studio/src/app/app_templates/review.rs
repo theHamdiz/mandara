@@ -405,7 +405,7 @@ impl StudioView {
         let token = cancel.clone();
         self.app_templates.busy = true;
         let task = cx.spawn(async move |view, cx| {
-            cx.update(mandara_ui::state::edits_delivered).await;
+            let query = super::shell_with_edits(query, cx).await;
             let remote = super::request_shell_export(
                 query,
                 vec![

@@ -339,13 +339,16 @@ pub enum Delivery {
 #[derive(Default)]
 struct Delivering {
     pending: usize,
+    /// It turned one down, or part of one, that isn't saved here yet.
+    refused: bool,
     waiting: Vec<async_channel::Sender<()>>,
 }
 impl Global for Delivering {}
 
 impl Delivering {
-    fn done(&mut self) {
+    fn answered(&mut self, taken: bool) {
         self.pending = self.pending.saturating_sub(1);
+        self.refused |= !taken;
         if self.pending == 0 {
             // Closed channels wake their receivers.
             self.waiting.clear();
@@ -353,17 +356,20 @@ impl Delivering {
     }
 }
 
-/// Resolves once every change handed to [`ConfigMirror`] was answered, so a
-/// command sent after it finds them in the other process.
-pub fn edits_delivered(cx: &mut App) -> gpui::Task<()> {
+/// Resolves once every change handed to [`ConfigMirror`] was answered, with
+/// whether a command sent now finds them all in the other process. `false`:
+/// it turned one down that isn't saved here yet, so only this process has
+/// the settings as they are.
+pub fn edits_delivered(cx: &mut App) -> gpui::Task<bool> {
     let delivering = cx.default_global::<Delivering>();
     if delivering.pending == 0 {
-        return gpui::Task::ready(());
+        return gpui::Task::ready(!delivering.refused);
     }
     let (waiting, delivered) = async_channel::bounded(1);
     delivering.waiting.push(waiting);
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let _ = delivered.recv().await;
+        cx.update(|cx| !cx.default_global::<Delivering>().refused)
     })
 }
 
@@ -451,6 +457,10 @@ fn waiting_tickets(cx: &App) -> Vec<u64> {
 /// goes on the notice, and a later failing save is news again.
 fn on_saved(tickets: &[u64], cx: &mut App) {
     SAVE_FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
+    // The other process reads what it turned down from the file.
+    if cx.try_global::<Delivering>().is_some_and(|delivering| delivering.refused) && !config(cx).read(cx).is_dirty() {
+        cx.global_mut::<Delivering>().refused = false;
+    }
     if tickets.is_empty() {
         return;
     }
@@ -623,7 +633,9 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
         cx.default_global::<Delivering>().pending += 1;
         cx.spawn(async move |cx| {
             let delivery = reply.recv().await;
-            cx.update(|cx| cx.default_global::<Delivering>().done());
+            // (A closed reply: a newer change took this one along.)
+            let taken = matches!(delivery, Ok(Delivery::Applied(_)) | Err(_));
+            cx.update(|cx| cx.default_global::<Delivering>().answered(taken));
             match delivery {
                 Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
                 Err(_) => {}
@@ -1239,12 +1251,42 @@ mod tests {
         assert!(arrived.get(), "nothing is on its way");
         cx.update(|cx| cx.default_global::<Delivering>().pending = 2);
         wait(cx);
-        cx.update(|cx| cx.default_global::<Delivering>().done());
+        cx.update(|cx| cx.default_global::<Delivering>().answered(true));
         cx.run_until_parked();
         assert!(!arrived.get(), "one edit is still on its way");
-        cx.update(|cx| cx.default_global::<Delivering>().done());
+        cx.update(|cx| cx.default_global::<Delivering>().answered(true));
         cx.run_until_parked();
         assert!(arrived.get());
+    }
+
+    /// The running shell turned an edit down: until it is saved here, a
+    /// command sent there would work with the settings from before it.
+    #[gpui::test]
+    async fn a_refused_edit_is_not_delivered_until_it_is_saved(cx: &mut gpui::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("mandara-refused-edit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = ConfigStore::open(dir.join("config.toml")).unwrap();
+        let answers = std::rc::Rc::new(std::cell::RefCell::new(vec![Delivery::Failed, Delivery::Applied(Vec::new())]));
+        cx.update(|cx| {
+            init_state(store, cx);
+            cx.set_global(ConfigMirror(std::rc::Rc::new(move |_, _| {
+                let (answer, reply) = async_channel::bounded(1);
+                answer.try_send(answers.borrow_mut().pop()?).ok()?;
+                Some(Queued { reply, offline: false })
+            })));
+        });
+        let edit = |ms: u64, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                update_config(cx, |config| config.theme.transition_ms = ms);
+                edits_delivered(cx)
+            })
+        };
+        assert!(edit(301, cx).await, "taken");
+        assert!(!edit(302, cx).await, "turned down");
+        assert!(!cx.update(edits_delivered).await, "not saved yet");
+        cx.update(|cx| flush_config(cx).unwrap());
+        assert!(cx.update(edits_delivered).await, "the shell reads it from the file");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// #22: a panel or the sidebar opened on one monitor shows on that
