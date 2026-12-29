@@ -793,24 +793,23 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
         }
         BarLayout::ContiguousIsland | BarLayout::Micro => {
             let y = m.edge_gap;
-            // The micro pill: tighter group gaps; empty groups take none.
+            // The micro pill has tighter group gaps. Empty groups take none,
+            // and neither does an outer group with nothing beside it: what is
+            // left sits in the middle of the island.
             let (gap, inset) = island_spacing(m);
-            let g = |i: usize| {
-                if m.layout == BarLayout::Micro && content[i] <= 0.0 {
-                    0.0
-                } else {
-                    gap
-                }
-            };
-            let total = content.iter().sum::<f32>() + g(0) / 2.0 + g(1) + g(2) / 2.0 + inset * 2.0;
+            let some = |i: usize| content[i] > 0.0;
+            let before = if some(0) && (some(1) || some(2)) { gap / 2.0 } else { 0.0 };
+            let middle = if some(1) { gap } else { 0.0 };
+            let after = if some(2) && (some(0) || some(1)) { gap / 2.0 } else { 0.0 };
+            let total = content.iter().sum::<f32>() + before + middle + after + inset * 2.0;
             let total = total.min(surface_width - m.side_gap * 2.0);
             let x0 = (surface_width - total) / 2.0;
-            let left = rect(x0, y, content[0] + inset + g(0) / 2.0, h);
-            let center = rect(x_of(&left) + w_of(&left), y, content[1] + g(1), h);
+            let left = rect(x0, y, content[0] + inset + before, h);
+            let center = rect(x_of(&left) + w_of(&left), y, content[1] + middle, h);
             let right = rect(
                 x_of(&center) + w_of(&center),
                 y,
-                content[2] + inset + g(2) / 2.0,
+                content[2] + inset + after,
                 h,
             );
             BarGeometry {
@@ -1553,6 +1552,19 @@ mod tests {
 
     /// A bar whose last item was hidden: the pills and the island go, the
     /// frame along the edge stays.
+    #[test]
+    fn a_group_alone_sits_in_the_middle_of_the_island() {
+        for layout in [BarLayout::ContiguousIsland, BarLayout::Micro] {
+            let m = m(layout);
+            let (gap, inset) = island_spacing(&m);
+            for content in [[180.0, 0.0, 0.0], [0.0, 0.0, 180.0]] {
+                assert_eq!(w_of(&compute(&m, 1920.0, content).backdrop), 180.0 + inset * 2.0, "{layout:?} {content:?}");
+            }
+            let two = compute(&m, 1920.0, [180.0, 0.0, 90.0]);
+            assert_eq!(w_of(&two.backdrop), 270.0 + gap + inset * 2.0, "{layout:?}: one gap between two groups");
+        }
+    }
+
     #[test]
     fn a_bar_without_items_has_no_pills_and_no_island() {
         for layout in [BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Micro] {
