@@ -400,7 +400,11 @@ fn the_nix_branch_never_goes_back_to_an_older_version() {
     git(&["checkout", "-qf", "v0.72.10"]);
     git(&["commit", "-q", "--allow-empty", "-m", "chore(release): mandara v0.72.10", "-m", "mandara-app 0.72.10"]);
     git(&["push", "-qf", "origin", "HEAD:refs/heads/nix-cached"]);
-    assert_eq!(publish("v0.72.2").0, "v0.72.10");
+    let tip = git(&["--git-dir", remote, "rev-parse", "nix-cached"]);
+    for again in ["v0.72.2", "v0.72.10"] {
+        publish(again);
+        assert_eq!(git(&["--git-dir", remote, "rev-parse", "nix-cached"]), tip, "{again}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
