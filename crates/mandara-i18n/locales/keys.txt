@@ -45,6 +45,7 @@
 09:00
 0–100
 1 = first
+1 = top (default: bottom)
 1 app
 1 app crashed
 1 area
@@ -3589,7 +3590,6 @@ Hidden apps
 Hidden by default. Blurred shows them covered until you choose to see one
 Hidden docks come back when the pointer touches their screen edge
 Hide
-Hide {name}
 Hide and show speed
 Hide code
 Hide corners between displays
@@ -3610,6 +3610,7 @@ Hide the chain of narrators
 Hide when idle
 Hide when paused
 Hide while typing
+Hide {name}
 Hides the cursor while you use a touchscreen (Hyprland)
 High
 High / low in the bar
