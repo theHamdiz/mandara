@@ -149,9 +149,10 @@ pub enum Source {
     Window,
 }
 
-/// The output with the focused window, else the first one.
-fn focused_output(cx: &App) -> String {
-    crate::hub::hub(cx).read(cx).focused.as_ref().map(|c| c.monitor.clone()).filter(|m| !m.is_empty()).or_else(|| crate::outputs::geometries(cx).first().map(|g| g.name.clone())).unwrap_or_default()
+/// The display you're on, else the first one. Not only the focused window's:
+/// an open panel takes the focus from it, and an empty display has none.
+pub(crate) fn focused_output(cx: &App) -> String {
+    crate::outputs::focused_monitor(cx).filter(|m| !m.is_empty()).or_else(|| crate::outputs::geometries(cx).first().map(|g| g.name.clone())).unwrap_or_default()
 }
 
 /// The layout position of output `name`.

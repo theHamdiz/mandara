@@ -11,6 +11,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures::channel::oneshot;
 use futures::{FutureExt as _, StreamExt as _};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -283,8 +284,12 @@ impl TrayState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum TrayCommand {
+    /// `then`, once `item` has the compositor's leave to take the focus: the
+    /// app has the token by the time it is asked to show something. One
+    /// command, so a busy tray never takes the token but not the click.
+    WithToken { item: String, token: oneshot::Receiver<String>, then: Box<TrayCommand> },
     /// Primary action at screen position `(x, y)`.
     Activate { item: String, x: i32, y: i32 },
     /// Middle-click action.
@@ -851,8 +856,15 @@ impl Actor {
         item.menu.clone().ok_or_else(|| mandara_i18n::t("This item has no menu").to_string())
     }
 
-    async fn execute(&mut self, command: TrayCommand) -> Result<String, String> {
+    async fn execute(&mut self, mut command: TrayCommand) -> Result<String, String> {
+        while let TrayCommand::WithToken { item, token, then } = command {
+            if let Ok(item) = self.item(&item) {
+                offer_token(&self.conn, &item, token).await;
+            }
+            command = *then;
+        }
         match command {
+            TrayCommand::WithToken { .. } => unreachable!("unwrapped above"),
             TrayCommand::Activate { item, x, y } => {
                 let item = self.item(&item)?;
                 self.item_call(&item, "Activate", &(x, y)).await?;
@@ -922,6 +934,17 @@ impl Actor {
                 Ok("ok".into())
             }
         }
+    }
+}
+
+/// Gives a tray app the token its next window needs to come to the front.
+/// Many apps don't have the method, so nobody waits for an answer: calls on
+/// one connection arrive in order, and the app's reply says nothing useful.
+async fn offer_token(conn: &Connection, item: &TrayItem, token: oneshot::Receiver<String>) {
+    let Some(token) = crate::actor::focus_token(token).await else { return };
+    let sent = async { proxy(conn, &item.owner, &item.path, item.iface).await?.call_noreply("ProvideXdgActivationToken", &(token,)).await };
+    if let Err(err) = sent.await {
+        tracing::debug!("tray: no focus token for {}: {err}", item.display_name());
     }
 }
 
@@ -1145,6 +1168,50 @@ mod tests {
         assert_eq!(item_address(":1.9/StatusNotifierItem", ":1.5"), ":1.9/StatusNotifierItem");
         assert_eq!(split_address(":1.5/org/ayatana/x"), (":1.5".into(), "/org/ayatana/x".into()));
         assert_eq!(split_address("org.x"), ("org.x".into(), "/StatusNotifierItem".into()));
+    }
+
+    /// What an app with a tray icon was asked to do, in order.
+    struct App(Arc<Mutex<Vec<String>>>);
+
+    #[interface(name = "org.kde.StatusNotifierItem")]
+    impl App {
+        fn provide_xdg_activation_token(&self, token: String) {
+            self.0.lock().push(format!("token {token}"));
+        }
+
+        fn activate(&self, _x: i32, _y: i32) {
+            self.0.lock().push("activate".into());
+        }
+    }
+
+    #[test]
+    fn an_app_has_the_token_before_it_is_activated() {
+        futures::executor::block_on(async {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+            let app = zbus::connection::Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().serve_at(DEFAULT_ITEM_PATH, App(calls.clone())).unwrap();
+            let shell = zbus::connection::Builder::async_io_unix_stream(b).p2p();
+            let (app, shell) = futures::join!(crate::runtime::connect(app), crate::runtime::connect(shell));
+            let (_app, shell) = (app.unwrap(), shell.unwrap());
+            let item = TrayItem { owner: "org.example.App".into(), path: DEFAULT_ITEM_PATH.into(), iface: KDE_ITEM, ..Default::default() };
+            let activate = async || {
+                let p = proxy(&shell, &item.owner, &item.path, item.iface).await.unwrap();
+                p.call::<_, _, ()>("Activate", &(0i32, 0i32)).await.unwrap();
+            };
+
+            let (sender, token) = oneshot::channel();
+            sender.send("abc".to_string()).unwrap();
+            offer_token(&shell, &item, token).await;
+            activate().await;
+            assert_eq!(*calls.lock(), ["token abc", "activate"]);
+
+            // A compositor that hands out none leaves the click as it was.
+            let (sender, token) = oneshot::channel::<String>();
+            drop(sender);
+            offer_token(&shell, &item, token).await;
+            activate().await;
+            assert_eq!(*calls.lock(), ["token abc", "activate", "activate"]);
+        });
     }
 
     #[test]

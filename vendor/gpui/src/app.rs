@@ -2051,6 +2051,13 @@ impl App {
         self.platform.reveal_path(path)
     }
 
+    /// Mandara patch 38: a token that lets another app raise its window for the
+    /// latest press in this one (Wayland's `xdg_activation_v1`), to hand over
+    /// with the request. `None` without such a press or protocol.
+    pub fn activation_token(&self) -> Option<oneshot::Receiver<String>> {
+        self.platform.activation_token()
+    }
+
     /// Opens the specified path with the system's default application.
     pub fn open_with_system(&self, path: &Path) {
         self.platform.open_with_system(path)

@@ -211,14 +211,39 @@ pub struct Notes {
     pub errors: Vec<String>,
 }
 
+/// One PAM line, heard while its step is still running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    Info(String),
+    Error(String),
+}
+
+/// Hears each PAM line before it is acknowledged, and `None` once the typed
+/// password goes in (the line before it is about something that is over).
+type Listener = Box<dyn FnMut(Option<Note>) + Send>;
+
 pub struct Conversation<T: Transport> {
     transport: T,
     active: bool,
+    listener: Option<Listener>,
 }
 
 impl<T: Transport> Conversation<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport, active: false }
+        Self { transport, active: false, listener: None }
+    }
+
+    /// Calls `listener` with every PAM line as it arrives. The daemon only
+    /// answers the acknowledgement when the step is over, so "Place your
+    /// finger on the reader" has to be on screen before it is sent.
+    pub fn listen(&mut self, listener: impl FnMut(Option<Note>) + Send + 'static) {
+        self.listener = Some(Box::new(listener));
+    }
+
+    fn tell(&mut self, note: Option<Note>) {
+        if let Some(listener) = &mut self.listener {
+            listener(note);
+        }
     }
 
     /// Starts a login for `user`, answering the first secret prompt with
@@ -287,6 +312,9 @@ impl<T: Transport> Conversation<T> {
 
     fn drive_prompts(&mut self, mut res: io::Result<Response>, secret: &mut Option<String>) -> (Step, Notes) {
         let mut notes = Notes::default();
+        // How many errors there were when PAM first asked for something
+        // else than the password ("Place your finger on the reader").
+        let mut before_other_ways = None;
         // A PAM stack may interleave many info/error messages; bound it.
         for _ in 0..64 {
             match res {
@@ -307,11 +335,24 @@ impl<T: Transport> Conversation<T> {
                     AuthMessageType::Info | AuthMessageType::Error => {
                         let text = auth_message.trim().to_string();
                         if !text.is_empty() {
-                            if auth_message_type == AuthMessageType::Info { notes.info.push(text) } else { notes.errors.push(text) }
+                            if auth_message_type == AuthMessageType::Info {
+                                self.tell(Some(Note::Info(text.clone())));
+                                before_other_ways.get_or_insert(notes.errors.len());
+                                notes.info.push(text);
+                            } else {
+                                self.tell(Some(Note::Error(text.clone())));
+                                notes.errors.push(text);
+                            }
                         }
                         res = self.answer(None);
                     }
                     AuthMessageType::Secret if secret.is_some() => {
+                        self.tell(None);
+                        // A failed fingerprint isn't why the password is
+                        // turned down; a locked account, said first, is.
+                        if let Some(n) = before_other_ways {
+                            notes.errors.truncate(n);
+                        }
                         res = self.answer(secret.take());
                     }
                     kind => {
@@ -510,6 +551,50 @@ mod tests {
         assert_eq!(seen[2], Request::PostAuthMessageResponse { response: Some("pw".into()) });
         assert_eq!(seen[3], Request::PostAuthMessageResponse { response: None });
         assert_eq!(seen[4], Request::PostAuthMessageResponse { response: Some("123456".into()) });
+    }
+
+    /// A fingerprint reader says what it waits for, and the daemon answers
+    /// the acknowledgement only once the finger is there.
+    #[test]
+    fn a_line_is_heard_before_the_step_it_is_about() {
+        let (mut c, seen) = script(vec![
+            msg(AuthMessageType::Info, "Place your finger on the reader"),
+            msg(AuthMessageType::Error, "Failed to match fingerprint"),
+            msg(AuthMessageType::Secret, "Password:"),
+            Response::Success,
+        ]);
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        c.listen({
+            let (heard, seen) = (heard.clone(), seen.clone());
+            move |note| heard.lock().unwrap().push((note, seen.lock().unwrap().len()))
+        });
+        assert_eq!(c.begin("erin", Some("pw".into())).0, Step::Authenticated);
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (Some(Note::Info("Place your finger on the reader".into())), 1),
+                (Some(Note::Error("Failed to match fingerprint".into())), 2),
+                (None, 3),
+            ]
+        );
+    }
+
+    /// The errors a turned down password is explained with.
+    fn errors_after(before: Vec<Response>) -> Vec<String> {
+        let denied = Response::Error { error_type: ErrorType::AuthError, description: "Authentication failed".into() };
+        let (mut c, _) = script(before.into_iter().chain([msg(AuthMessageType::Secret, "Password:"), denied]).collect());
+        let (step, notes) = c.begin("erin", Some("bad".into()));
+        assert_eq!(step, Step::Denied("Authentication failed".into()));
+        notes.errors
+    }
+
+    #[test]
+    fn a_wrong_password_is_not_blamed_on_the_fingerprint() {
+        let finger = || [msg(AuthMessageType::Info, "Place your finger on the reader"), msg(AuthMessageType::Error, "Failed to match fingerprint")];
+        let locked = || msg(AuthMessageType::Error, "The account is locked due to 3 failed logins.");
+        assert!(errors_after(finger().into()).is_empty());
+        assert_eq!(errors_after(vec![locked()]), ["The account is locked due to 3 failed logins."]);
+        assert_eq!(errors_after([locked()].into_iter().chain(finger()).collect()), ["The account is locked due to 3 failed logins."]);
     }
 
     #[test]

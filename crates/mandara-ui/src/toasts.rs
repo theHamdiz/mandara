@@ -161,13 +161,13 @@ struct PopupOutput {
 }
 
 /// The output popups show on: the one they're assigned to, else the
-/// focused window's (the compositor's pick).
+/// display you're on (the compositor's pick).
 fn popup_output(cx: &App) -> Option<PopupOutput> {
     let outputs = &cx.try_global::<crate::overlays::Outputs>()?.0;
     let displays = &config(cx).read(cx).get().displays;
     let o = crate::outputs::pick_output(
         outputs,
-        focused_window_monitor(cx).as_deref(),
+        crate::outputs::focused_monitor(cx).as_deref(),
         displays,
         SurfaceKind::Notifications,
     )?;
@@ -271,16 +271,6 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
     })
 }
 
-/// The focused window's monitor: cheap enough for every hub update (the
-/// surface key is rebuilt on each one while toasts are up).
-fn focused_window_monitor(cx: &App) -> Option<String> {
-    crate::hub::hub(cx)
-        .read(cx)
-        .focused
-        .as_ref()
-        .map(|c| c.monitor.clone())
-}
-
 /// What the surface was opened with; one it doesn't hold reopens it
 /// ([`SurfaceKey::holds`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -351,7 +341,7 @@ impl SurfaceKey {
             || {
                 crate::outputs::transient_display(
                     SurfaceKind::Notifications,
-                    focused_window_monitor,
+                    crate::outputs::focused_monitor,
                     cx,
                 )
             },
