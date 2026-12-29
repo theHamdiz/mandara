@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara takes less memory, and screenshots, recordings and the bar follow a
-rotated monitor.
+Mandara takes less memory, screenshots, recordings and the bar follow a rotated
+monitor, and logging out works on Hyprland with a Lua config.
 
 ### Improved
 
@@ -32,6 +32,10 @@ rotated monitor.
   startup file in `~/.config/autostart`, Mandara now uses all of it, with your
   command and options, in place of the system's. Thanks to @haooodev for the
   report.
+Logging out works on Hyprland with a Lua config.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
 
 ## 0.73.0 — 2026-12-29
 
