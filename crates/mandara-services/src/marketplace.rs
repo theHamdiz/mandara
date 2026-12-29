@@ -5,6 +5,10 @@
 //! results and installs a release into `~/.local/share/mandara/plugins/<id>`.
 //! See PLUGINS.md for the publishing guide.
 //!
+//! One anonymous search of the topic brings every plugin (up to 100 per
+//! request); nothing is ever asked per plugin until you install one. The
+//! list is kept on disk, and searching looks through it here.
+//!
 //! The topic discovers repositories; remote moderation rules filter the
 //! results. Forks and archived repositories are included, and a repository without a usable
 //! release is still listed (installing it reports why it can't be). The
@@ -21,7 +25,6 @@ use serde::Deserialize;
 use ureq::http::StatusCode;
 
 pub mod moderation;
-pub mod catalog;
 
 pub const TOPIC: &str = "mandara-plugin";
 pub const ASSET_SUFFIX: &str = ".mandara.tar.gz";
@@ -91,9 +94,27 @@ pub struct Listing {
     pub archived: bool,
     #[serde(default)]
     pub fork: bool,
-    /// Publisher's released manifest, fetched separately from repository search.
-    #[serde(skip)]
-    pub plugin: Option<catalog::Metadata>,
+}
+
+impl Listing {
+    /// The plugin's name as people write it: `mandara-moon-phase` is
+    /// "Moon phase".
+    pub fn title(&self) -> String {
+        let mut name = self.name.as_str();
+        for affix in REPO_AFFIXES {
+            name = name.strip_prefix(affix).or_else(|| name.strip_suffix(affix)).filter(|rest| !rest.is_empty()).unwrap_or(name);
+        }
+        let words = name.split(['-', '_']).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+        let mut letters = words.chars();
+        letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_else(|| self.name.clone())
+    }
+
+    /// Whether every word of `query` is in its name, author, description or
+    /// topics, read the way GitHub is asked for them ([`words`]).
+    fn matches(&self, query: &str) -> bool {
+        let text = [&self.full_name, self.description.as_deref().unwrap_or_default()].into_iter().chain(self.topics.iter().map(String::as_str)).flat_map(words).collect::<Vec<_>>().join("\n").to_lowercase();
+        words(&query.to_lowercase()).all(|word| text.contains(&word))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, serde::Serialize)]
@@ -367,31 +388,21 @@ pub(crate) fn rate_limit_wait(r: &ureq::http::Response<ureq::Body>) -> Option<u6
 }
 
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, Fetch> {
-    get_media(url, limit, "application/vnd.github+json")
-}
-
-fn get_media(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, Fetch> {
-    get_media_timeout(url, limit, accept, REQUEST_TIMEOUT)
-}
-
-fn get_media_timeout(url: &str, limit: u64, accept: &str, timeout: Duration) -> Result<Vec<u8>, Fetch> {
-    let mut r = response_timeout(url, accept, timeout)?;
+    let mut r = response(url)?;
     let mut out = Vec::new();
     r.body_mut().with_config().limit(limit).reader().read_to_end(&mut out).map_err(|e| Fetch::Failed(tf("Couldn't reach GitHub: {error}", &[("error", &e)])))?;
     Ok(out)
 }
 
-fn response_timeout(url: &str, accept: &str, timeout: Duration) -> Result<ureq::http::Response<ureq::Body>, Fetch> {
+fn response(url: &str) -> Result<ureq::http::Response<ureq::Body>, Fetch> {
     crate::offline::check().map_err(Fetch::Failed)?;
     let reach = |e: &dyn std::fmt::Display| Fetch::Failed(tf("Couldn't reach GitHub: {error}", &[("error", &e)]));
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into();
-    let r = agent
+    let r = agent()
         .get(url)
         .header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION")))
-        .header("Accept", accept)
+        .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| reach(&e))?;
-    catalog::observe(url, &r);
     if let Some(seconds) = rate_limit_wait(&r) {
         return Err(Fetch::Failed(tf("GitHub's limit for anonymous requests was reached. Try again in {seconds} s.", &[("seconds", &seconds)])));
     }
@@ -403,9 +414,14 @@ fn response_timeout(url: &str, accept: &str, timeout: Duration) -> Result<ureq::
     Ok(r)
 }
 
+/// The words of `text`, reduced to letters, digits, `-` and `_`.
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect::<String>()).filter(|w| !w.is_empty())
+}
+
 /// The search terms, reduced to safe words joined by `+`.
 fn search_terms(query: &str) -> String {
-    query.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect::<String>()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("+")
+    words(query).collect::<Vec<_>>().join("+")
 }
 
 /// Search URL for one page: the topic (forks included), an optional query,
@@ -444,13 +460,57 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
         return Err(t("Search cancelled.").into());
     }
     let policy = source.policy(false)?;
+    let all = list(&mut keep_going);
+    if !keep_going() {
+        return Err(t("Search cancelled.").into());
+    }
+    let results = if query.trim().is_empty() {
+        all?
+    } else if let Some(found) = found_in(all, query) {
+        found
+    } else {
+        // Too long to have all of it, or GitHub didn't give it.
+        asked(query, &mut keep_going)?
+    };
+    moderated(results, &policy)
+}
+
+/// What `query` finds in the whole list, asking nothing. `None` when the
+/// list isn't here, or isn't whole.
+fn found_in(all: Result<Results, String>, query: &str) -> Option<Results> {
+    let all = all.ok().filter(|all| !all.truncated())?;
+    let items: Vec<Listing> = all.items.into_iter().filter(|l| l.matches(query)).collect();
+    Some(Results { total: items.len() as u64, items })
+}
+
+/// Every plugin there is, before moderation: the list read last while it is
+/// young enough, or GitHub's. An older one serves while GitHub can't.
+fn list(keep_going: &mut impl FnMut() -> bool) -> Result<Results, String> {
+    let (path, url) = (list_cache_path(), search_url("", 1));
+    if let Some(saved) = saved_list(&path, &url, Some(now_secs())) {
+        return Ok(saved);
+    }
+    match asked("", keep_going) {
+        Ok(results) => {
+            save_list(&path, &url, &results, now_secs());
+            Ok(results)
+        }
+        Err(error) if keep_going() => match saved_list(&path, &url, None) {
+            Some(old) => {
+                tracing::info!("the plugin store shows its last list: {error}");
+                Ok(old)
+            }
+            None => Err(error),
+        },
+        Err(error) => Err(error),
+    }
+}
+
+/// GitHub's answer to `query`, or the one it gave a moment ago.
+fn asked(query: &str, keep_going: &mut impl FnMut() -> bool) -> Result<Results, String> {
     let key = search_url(query, 1);
     if let Some((_, _, cached)) = SEARCH_CACHE.lock().iter().find(|(k, at, _)| *k == key && at.elapsed() < SEARCH_CACHE_TTL) {
-        return moderated(cached.clone(), &policy);
-    }
-    let whole = query.trim().is_empty();
-    if whole && let Some(saved) = saved_list(&list_cache_path(), &key, now_secs()) {
-        return moderated(saved, &policy);
+        return Ok(cached.clone());
     }
     let mut results = Results::default();
     for page in 1..=SEARCH_MAX_PAGES {
@@ -474,16 +534,13 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
     if !keep_going() {
         return Err(t("Search cancelled.").into());
     }
-    if whole {
-        save_list(&list_cache_path(), &key, &results, now_secs());
-    }
     let mut cache = SEARCH_CACHE.lock();
     cache.retain(|(k, at, _)| *k != key && at.elapsed() < SEARCH_CACHE_TTL);
     if cache.len() >= SEARCH_CACHE_ENTRIES {
         cache.remove(0);
     }
     cache.push((key, Instant::now(), results.clone()));
-    moderated(results, &policy)
+    Ok(results)
 }
 
 /// Filters an owned answer while leaving the raw search cache reusable after
@@ -520,12 +577,13 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The saved list for `url`, while it is young enough.
-fn saved_list(path: &Path, url: &str, now: u64) -> Option<Results> {
+/// The saved list for `url`: at `now` only while it is young enough,
+/// without it at any age.
+fn saved_list(path: &Path, url: &str, now: Option<u64>) -> Option<Results> {
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(MAX_LIST_CACHE_BYTES).read_to_end(&mut bytes).ok()?;
     let saved: SavedList = serde_json::from_slice(&bytes).ok()?;
-    let fresh = now.checked_sub(saved.saved_at).is_some_and(|age| age < LIST_CACHE_TTL.as_secs());
+    let fresh = now.is_none_or(|now| now.checked_sub(saved.saved_at).is_some_and(|age| age < LIST_CACHE_TTL.as_secs()));
     (saved.url == url && fresh).then_some(Results { items: saved.items, total: saved.total })
 }
 
@@ -1137,6 +1195,25 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn repository_names_read_as_plugin_names_and_words_find_them() {
+        let listing = |name: &str| -> Listing { serde_json::from_value(serde_json::json!({ "full_name": format!("ana/{name}"), "name": name, "description": "Tonight's moon", "topics": ["mandara-plugin", "sky"], "html_url": "https://github.com/a/b", "owner": { "login": "ana" } })).unwrap() };
+        for (name, title) in [("mandara-moon-phase", "Moon phase"), ("tides-mandara", "Tides"), ("mandara-", "Mandara"), ("Clock_face", "Clock face"), ("ساعة", "ساعة")] {
+            assert_eq!(listing(name).title(), title);
+        }
+        let moon = listing("mandara-moon-phase");
+        for found in ["moon", "PHASE ana", "sky", "tonight's moon", "tonights", "moon!", "ana/mandara", ""] {
+            assert!(moon.matches(found), "{found}");
+        }
+        assert!(!moon.matches("moon tide"));
+        // Searched here only when all of it is known; else GitHub is asked.
+        let tides = listing("tides-mandara");
+        let all = Results { items: vec![moon.clone(), tides], total: 2 };
+        assert_eq!(found_in(Ok(all.clone()), "phase"), Some(Results { items: vec![moon], total: 1 }));
+        assert_eq!(found_in(Ok(Results { total: 900, ..all }), "phase"), None);
+        assert_eq!(found_in(Err("offline".into()), "phase"), None);
+    }
+
     /// Issue #10: a renamed or transferred repository (GitHub redirects
     /// silently) isn't followed, and the archive matches SHA256SUMS.
     #[test]
@@ -1145,15 +1222,15 @@ mod tests {
         let path = dir.path().join("cache/list.json");
         let listing: Listing = serde_json::from_value(serde_json::json!({ "id": 7, "full_name": "a/b", "name": "b", "html_url": "https://github.com/a/b", "owner": { "id": 1, "login": "a" } })).unwrap();
         let list = Results { items: vec![listing], total: 1 };
-        assert_eq!(saved_list(&path, "api/list", 100), None);
+        assert_eq!(saved_list(&path, "api/list", Some(100)), None);
         save_list(&path, "api/list", &list, 100);
         let hours = LIST_CACHE_TTL.as_secs();
-        assert_eq!(saved_list(&path, "api/list", 100 + hours - 1), Some(list), "reopening the store asks nothing");
+        assert_eq!(saved_list(&path, "api/list", Some(100 + hours - 1)), Some(list), "reopening the store asks nothing");
         for (url, now) in [("api/list", 100 + hours), ("api/list", 99), ("other/list", 101)] {
-            assert_eq!(saved_list(&path, url, now), None, "{url} {now}");
+            assert_eq!(saved_list(&path, url, Some(now)), None, "{url} {now}");
         }
         std::fs::write(&path, "{").unwrap();
-        assert_eq!(saved_list(&path, "api/list", 101), None);
+        assert_eq!(saved_list(&path, "api/list", Some(101)), None);
     }
 
     #[test]

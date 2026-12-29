@@ -98,7 +98,7 @@ const MOCK_TIME: &str = "12:45";
 /// The preview's height per unit of its width.
 const HERO_MOCK_ASPECT: f32 = 0.6;
 /// Beside each other from this column width (else the info stacks under).
-const HERO_SPLIT_MIN_W_PX: f32 = 760.0;
+pub(super) const HERO_SPLIT_MIN_W_PX: f32 = 760.0;
 /// Share of the row the preview takes when side by side.
 const HERO_MOCK_GROW: f32 = 3.0;
 const HERO_INFO_GROW: f32 = 2.0;
@@ -174,12 +174,12 @@ pub(super) fn apply_theme(id: String, cx: &mut App) {
 
 /// A palette's signature colors, for strips (accents only: surfaces would
 /// vanish into the card they sit on).
-fn strip_colors(tp: &MandaraPalette) -> [Color; 5] {
+pub(super) fn strip_colors(tp: &MandaraPalette) -> [Color; 5] {
     [tp.primary, tp.accent_gradient_end, tp.secondary, tp.tertiary, tp.primary_container]
 }
 
 /// A rounded strip of equal color segments.
-fn palette_strip(colors: &[Color], h: f32, radius: f32) -> gpui::Div {
+pub(super) fn palette_strip(colors: &[Color], h: f32, radius: f32) -> gpui::Div {
     div().h(px(h)).w_full().rounded(px(radius)).overflow_hidden().ltr_row().children(colors.iter().map(|c| div().flex_1().h_full().bg(c.hsla())))
 }
 

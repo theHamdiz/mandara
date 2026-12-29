@@ -384,6 +384,8 @@ pub struct Consumer {
     pub fill_color: [u8; 4],
     /// Shell rules allow playback here ([`may_play`]).
     pub allowed: bool,
+    /// It stays still behind the canvas ([`Hosts::behind`]).
+    pub behind: bool,
 }
 
 /// What an output last painted of its clip.
@@ -493,13 +495,29 @@ pub struct Videos {
     clips: HashMap<PathBuf, Clip>,
 }
 
+/// Where videos play: the canvas, or the surface behind it for one that
+/// stays still ([`Consumer::behind`]).
+pub struct Hosts<'a> {
+    pub canvas: &'a mut Host,
+    pub behind: Option<&'a mut Host>,
+}
+
+impl Hosts<'_> {
+    fn of(&mut self, c: &Consumer) -> &mut Host {
+        match &mut self.behind {
+            Some(host) if c.behind => host,
+            _ => self.canvas,
+        }
+    }
+}
+
 impl Videos {
     /// Runs playback for every output showing a clip (`shown`: path →
     /// consumers; outputs mid-transition are left out by the caller and
     /// keep their frame). `outs` gives each output's painted state.
     pub fn step(
         &mut self,
-        host: &mut Host,
+        hosts: &mut Hosts<'_>,
         shown: &[(PathBuf, Vec<Consumer>)],
         states: &mut HashMap<u32, OutVideo>,
         video: &WallpaperVideo,
@@ -517,7 +535,7 @@ impl Videos {
             // buffers go.
             for c in consumers.iter().filter(|c| !c.allowed) {
                 if let Some(s) = states.get_mut(&c.id).filter(|s| s.keeping) {
-                    host.set_keep(c.id, c.plane, false);
+                    hosts.of(c).set_keep(c.id, c.plane, false);
                     s.keeping = false;
                 }
             }
@@ -525,7 +543,7 @@ impl Videos {
             let ready: Vec<&Consumer> = allowed
                 .iter()
                 .copied()
-                .filter(|c| host.awaiting_frame(c.id).is_none())
+                .filter(|c| hosts.of(c).awaiting_frame(c.id).is_none())
                 .collect();
             let held = clip.holding(now);
             if held && let Some(at) = clip.retry_at() {
@@ -606,13 +624,13 @@ impl Videos {
                             || s.plane != c.plane
                             || s.serial != clip.serial
                     }) {
-                        present(host, c, &cur, path, clip.serial, states);
+                        present(hosts.of(c), c, &cur, path, clip.serial, states);
                     }
                 }
             }
             let ready: Vec<&Consumer> = ready
                 .into_iter()
-                .filter(|c| host.awaiting_frame(c.id).is_none())
+                .filter(|c| hosts.of(c).awaiting_frame(c.id).is_none())
                 .collect();
             if ready.is_empty() {
                 // Waiting for the frame callback after a commit is not a
@@ -674,7 +692,7 @@ impl Videos {
                         .presented(frame.pts, rebase, min_step(fps_cap), now);
                     clip.serial += 1;
                     for c in &ready {
-                        present(host, c, &frame, path, clip.serial, states);
+                        present(hosts.of(c), c, &frame, path, clip.serial, states);
                     }
                     clip.current = Some(frame);
                     // Refill; the next due time is planned once the frame

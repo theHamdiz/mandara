@@ -199,6 +199,12 @@ pub struct ShellView {
     /// drawn this frame, if they were: part of the panel for leaving it.
     panel_tab_rect: Option<crate::dismiss::Rect>,
     panel_bridge_rect: Option<crate::dismiss::Rect>,
+    /// The part of its bar item the open panel comes out of (one app's
+    /// button in the taskbar).
+    panel_item: Option<Bounds<Pixels>>,
+    /// Closes a panel opened by resting on its item once the pointer has
+    /// left both.
+    peek_task: Option<Task<()>>,
     edge_task: Option<Task<()>>,
     /// A hover menu was opened from this edge. Stay closed after Escape or
     /// an outside click until the pointer leaves the strip.
@@ -217,6 +223,8 @@ pub struct ShellView {
     /// shortly after one (e.g. pressing play makes the player window emit
     /// focus events) must never dismiss the panel being used.
     last_press: Option<Instant>,
+    /// The panel and sidebar shown here when the keys last went to them.
+    keys_for: (Option<String>, bool),
     /// Pending confirmation that keyboard focus really left the surface.
     deactivate_task: Option<Task<()>>,
     /// Progress handle shared with the sidebar cards' staggered reveal.
@@ -694,6 +702,11 @@ pub(crate) fn step_spring<T: mandara_core::spring::Springable>(
 }
 
 impl ShellView {
+    /// The output this surface's bars are on.
+    pub(crate) fn monitor(&self) -> &str {
+        &self.monitor
+    }
+
     pub fn new(
         monitor: String,
         surface: (f32, f32),
@@ -722,10 +735,14 @@ impl ShellView {
             {
                 this.panel_capture = None;
             }
-            if s.panel_on(&this.monitor).is_some()
-                || (s.sidebar_open && s.sidebar_visible_on(&this.monitor))
-            {
+            let shows = (s.panel_on(&this.monitor).map(str::to_string), s.sidebar_open && s.sidebar_visible_on(&this.monitor));
+            let same = this.keys_for == shows;
+            // What is typed into in there keeps the focus.
+            if (shows.0.is_some() || shows.1) && !(same && this.focus.contains_focused(window, cx)) {
                 this.focus.focus(window, cx);
+            }
+            if !same {
+                this.keys_for = shows;
             }
             cx.notify();
         })
@@ -738,7 +755,7 @@ impl ShellView {
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             tracing::debug!(target: "mandara::dismiss", "surface active = {}", window.is_window_active());
             // The compositor returning the keyboard to the app must not
-            // dismiss a panel that just replaced clipboard history.
+            // dismiss a panel that just replaced the one typed into.
             let release = std::mem::take(&mut this.keyboard_release);
             if window.is_window_active() || release.remaining(Instant::now()).is_some() {
                 this.deactivate_task = None;
@@ -853,6 +870,8 @@ impl ShellView {
             sidebar_gap_bounds: None,
             panel_tab_rect: None,
             panel_bridge_rect: None,
+            panel_item: None,
+            peek_task: None,
             edge_task: None,
             edge_menu_hold: false,
             edge_hold_seen: false,
@@ -860,6 +879,7 @@ impl ShellView {
             capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
+            keys_for: (None, false),
             menu_anchor: 0.0,
             sidebar_cx: PanelCx::new(),
             autohide: crate::bar::autohide::AutoHide::new(
@@ -1425,7 +1445,16 @@ impl ShellView {
                 .and_then(|zn| zn.get(i))
                 .is_some_and(|s| s.id == id && s.panel.is_some())
         };
-        self.origin.filter(|o| has_panel(*o)).or_else(|| {
+        // Placed twice: the item the pointer rests on or was clicked in.
+        let at_item = self.panel_item.and_then(|item| {
+            (0..zone_count(self.extras.len())).find_map(|z| {
+                let i = self.slot_rects(z).iter().enumerate().position(|(i, r)| {
+                    has_panel((z, i)) && r.is_some_and(|r| r.contains(&item.center()))
+                })?;
+                Some((z, i))
+            })
+        });
+        at_item.or(self.origin.filter(|o| has_panel(*o))).or_else(|| {
             (0..zone_count(self.extras.len())).find_map(|z| {
                 self.zone(z)?
                     .iter()
@@ -1433,6 +1462,16 @@ impl ShellView {
                     .map(|i| (z, i))
             })
         })
+    }
+
+    /// Where a panel comes out of its bar item: the whole item, or the part
+    /// of it the panel was opened at, as deep as the item.
+    fn panel_chip(&self, (z, i): (usize, usize)) -> Option<Bounds<Pixels>> {
+        let chip = self.slot_rects(z).get(i).copied().flatten()?;
+        let Some(item) = self.panel_item else {
+            return Some(chip);
+        };
+        Some(part_of(chip, item, self.zone_metrics(z).vertical))
     }
 
     /// The metrics of the bar a panel slot opens from.
@@ -1576,7 +1615,7 @@ impl ShellView {
                 size: size(px(ANCHOR_CHIP_W_PX), px(m.height - m.chip_inset() * 2.0)),
             }
         } else {
-            layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface)
+            layout::unorient(pos, self.panel_chip((z, i))?, surface)
         };
         // Beside a side bar the screen frame takes the far edge. Bars
         // stacked inside this one on the same edge (`main_panel_clear`) take
@@ -1724,7 +1763,7 @@ impl ShellView {
         let (pos, surface) = (m.position, self.surface);
         let along = bar.along;
         let away = if m.vertical { surface.0 } else { surface.1 };
-        let chip = layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface);
+        let chip = layout::unorient(pos, self.panel_chip((z, i))?, surface);
         // Past the bars inside this one on the same edge. Capacity always
         // excludes this bar's stack offset (a floating chip already sits at
         // `bar.offset`, but its free height must still leave room below).
@@ -1959,6 +1998,10 @@ impl ShellView {
         let state = self.shell.read(cx);
         if state.snap_open.is_none() {
             self.landed = None;
+        }
+        // (A closing panel keeps folding back into its own part.)
+        if state.panel_on(&self.monitor).is_some() {
+            self.panel_item = state.panel_item();
         }
         let wanted = match state.panel_on(&self.monitor) {
             Some(id) if id == crate::plugins::main_menu::ID && self.menu.is_some() => {
@@ -2210,6 +2253,70 @@ impl ShellView {
         }));
     }
 
+    /// Watches a panel opened by resting the pointer on its bar item: it
+    /// closes once the pointer has been off both for `panels.leave_delay_ms`.
+    /// Runs only while one is open. Nothing covers the screen for it, so a
+    /// click on a window under it reaches that window.
+    fn watch_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = self.shell.read(cx);
+        let open = shell.panel_on(&self.monitor).is_some();
+        if !shell.panel_peeks() || !open {
+            // A shortcut made the peek a panel to type into: the pointer
+            // leaving it no longer closes it.
+            if self.peek_task.take().is_some() && open && shell.panel_types_on(&self.monitor) {
+                self.panel_committed = true;
+                self.cancel_leave();
+            }
+            return;
+        }
+        if self.peek_task.is_some() {
+            return;
+        }
+        let delay = config(cx).read(cx).snapshot().panels.leave_delay();
+        self.peek_task = Some(cx.spawn_in(window, async move |this, cx| {
+            // When the pointer was first seen off both.
+            let mut away: Option<Instant> = None;
+            loop {
+                cx.background_executor().timer(LEAVE_POLL_FLOOR).await;
+                let left = this.update_in(cx, |this, window, cx| {
+                    let shell = this.shell.read(cx);
+                    if !shell.panel_peeks() || shell.panel_on(&this.monitor).is_none() {
+                        LeaveState::Abort
+                    } else if crate::peek::resting(cx) || this.pointer_on_peek(window) {
+                        LeaveState::StillInside
+                    } else {
+                        LeaveState::Left
+                    }
+                });
+                match left {
+                    Ok(LeaveState::StillInside) => away = None,
+                    Ok(LeaveState::Left) if away.get_or_insert_with(Instant::now).elapsed() < delay => {}
+                    Ok(LeaveState::Left) => break,
+                    Ok(LeaveState::Abort) | Err(_) => return,
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                tracing::info!(target: "mandara::dismiss", "pointer left peek");
+                this.shell.update(cx, |s, cx| {
+                    s.dismiss_panel(cx);
+                });
+            });
+        }));
+    }
+
+    /// The pointer is on a peeked panel, on the part of the bar it came out
+    /// of, or between the two.
+    fn pointer_on_peek(&self, window: &Window) -> bool {
+        if self.pointer_on_panel(window) {
+            return true;
+        }
+        let Some(item) = self.panel_item.filter(|_| window.is_window_hovered()) else {
+            return false;
+        };
+        let at = window.mouse_position();
+        item.contains(&at) || between(item, self.panel.value()).contains(&at)
+    }
+
     fn cancel_leave(&mut self) {
         self.leave_task = None;
     }
@@ -2310,6 +2417,14 @@ impl ShellView {
         }));
     }
 
+    /// The open panel was pressed: from now on it stays until it is
+    /// dismissed, whatever opened it.
+    fn commit_panel(&mut self, cx: &mut Context<Self>) {
+        self.panel_committed = true;
+        self.cancel_leave();
+        self.shell.update(cx, |s, cx| s.keep_peek(cx));
+    }
+
     /// A press on the click-outside catcher: closes everything, unless it
     /// landed where the open panel rested a moment ago and the pointer has
     /// not moved away since (the panel shrank out from under it).
@@ -2320,8 +2435,7 @@ impl ShellView {
         {
             tracing::info!(target: "mandara::dismiss", "press ignored: the panel resized under the pointer");
             // Aimed at the panel: it now stays like after a press on it.
-            self.panel_committed = true;
-            self.cancel_leave();
+            self.commit_panel(cx);
             return;
         }
         self.close_all("click outside", cx);
@@ -2379,6 +2493,49 @@ enum EdgeAction {
     Session,
     Sidebar,
     Menu(usize),
+}
+
+/// `part` of a bar item `chip`, as deep as the item: along a horizontal bar
+/// its x and width, along a side bar its y and height. A part that no longer
+/// lies in the item (it moved) is brought back inside.
+fn part_of(chip: Bounds<Pixels>, part: Bounds<Pixels>, vertical: bool) -> Bounds<Pixels> {
+    let fit = |start: Pixels, len: Pixels, at: Pixels, want: Pixels| {
+        let want = want.min(len);
+        (at.max(start).min(start + len - want), want)
+    };
+    if vertical {
+        let (y, h) = fit(chip.origin.y, chip.size.height, part.origin.y, part.size.height);
+        Bounds {
+            origin: point(chip.origin.x, y),
+            size: size(chip.size.width, h),
+        }
+    } else {
+        let (x, w) = fit(chip.origin.x, chip.size.width, part.origin.x, part.size.width);
+        Bounds {
+            origin: point(x, chip.origin.y),
+            size: size(w, chip.size.height),
+        }
+    }
+}
+
+/// The gap a pointer crosses from `item` to `panel`: what lies between their
+/// facing edges, as wide as the item.
+fn between(item: Bounds<Pixels>, panel: Bounds<Pixels>) -> Bounds<Pixels> {
+    let (left, right) = if panel.right() <= item.left() {
+        (panel.right(), item.left())
+    } else if panel.left() >= item.right() {
+        (item.right(), panel.left())
+    } else {
+        (item.left(), item.right())
+    };
+    let (top, bottom) = if panel.bottom() <= item.top() {
+        (panel.bottom(), item.top())
+    } else if panel.top() >= item.bottom() {
+        (item.bottom(), panel.top())
+    } else {
+        (item.top(), item.bottom())
+    };
+    Bounds::from_corners(point(left, top), point(right, bottom))
 }
 
 /// Rounds the auto-hide shift to device pixels (no blurry bar edges).
@@ -2646,8 +2803,9 @@ impl Render for ShellView {
         self.update_panel(&cfg, cx);
         // GPUI focus routes keys inside this window. A compositor shortcut
         // also needs Wayland to send the keys here in the first place.
-        let exclusive = self.shell.read(cx).clipboard_keyboard_on(&self.monitor)
-            && self.shown_rect(crate::plugins::clipboard::ID).is_some();
+        let shell = self.shell.read(cx);
+        let exclusive = shell.panel_types_on(&self.monitor)
+            && shell.panel.as_deref().is_some_and(|id| self.shown_rect(id).is_some());
         if self.keyboard_exclusive != exclusive {
             use gpui::layer_shell::KeyboardInteractivity;
             self.keyboard_exclusive = exclusive;
@@ -3015,7 +3173,11 @@ impl Render for ShellView {
         // sees a hover-out, and a click on the already-focused window gives
         // no focus change either — the sidebar would stay open.
         // A pinned panel lets clicks through to your windows.
-        let catcher_active = (panel_open && !panel_pinned)
+        // So does one that only peeks: it leaves with the pointer.
+        self.watch_peek(window, cx);
+        let catcher_active = (panel_open
+            && !panel_pinned
+            && !self.shell.read(cx).panel_peeks())
             || (cfg.sidebar_active()
                 && self.shell.read(cx).sidebar_visible_on(&self.monitor)
                 && !cfg.sidebar.pinned());
@@ -4542,10 +4704,7 @@ impl Render for ShellView {
                     .when(p_attached && !p_vertical && p_bottom, |el| el.rounded_t(px(panel_radius)))
                     .when(!p_attached, |el| el.rounded(px(panel_radius)))
                     .track_focus(&self.focus)
-                    .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| {
-                        this.panel_committed = true;
-                        this.cancel_leave();
-                    }))
+                    .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.commit_panel(cx)))
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         // GPUI re-tests hover on repaint against the last pointer position, stale once the pointer left the surface.
                         if *hovered && !window.is_window_hovered() {
@@ -4688,10 +4847,7 @@ impl Render for ShellView {
                         .opacity(smoothstep(TAB_CONTENT_FROM, 1.0, tab_p) * panel_fade)
                         .occlude()
                         .capture_any_mouse_down(cx.listener(
-                            |this, _: &gpui::MouseDownEvent, _, _| {
-                                this.panel_committed = true;
-                                this.cancel_leave();
-                            },
+                            |this, _: &gpui::MouseDownEvent, _, cx| this.commit_panel(cx),
                         ))
                         .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                             // GPUI re-tests hover on repaint against the last pointer position, stale once the pointer left the surface.
@@ -5456,6 +5612,37 @@ fn panel_opacity(base: f32, opacity: f32, over_sidebar: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
+    }
+
+    #[test]
+    fn a_part_of_an_item_stays_inside_it_and_is_as_deep() {
+        let chip = rect(100.0, 4.0, 200.0, 30.0);
+        assert_eq!(part_of(chip, rect(150.0, 10.0, 24.0, 18.0), false), rect(150.0, 4.0, 24.0, 30.0));
+        // The item moved, or got shorter than the part.
+        assert_eq!(part_of(chip, rect(20.0, 10.0, 24.0, 18.0), false), rect(100.0, 4.0, 24.0, 30.0));
+        assert_eq!(part_of(chip, rect(290.0, 10.0, 24.0, 18.0), false), rect(276.0, 4.0, 24.0, 30.0));
+        assert_eq!(part_of(chip, rect(90.0, 10.0, 400.0, 18.0), false), chip);
+        let side = rect(4.0, 100.0, 30.0, 200.0);
+        assert_eq!(part_of(side, rect(10.0, 290.0, 18.0, 24.0), true), rect(4.0, 276.0, 30.0, 24.0));
+    }
+
+    /// Whichever edge the bar is on, the pointer crosses to the panel without
+    /// leaving both.
+    #[test]
+    fn the_way_from_an_item_to_its_panel_has_no_hole() {
+        let item = rect(500.0, 500.0, 40.0, 30.0);
+        let above = rect(400.0, 200.0, 240.0, 290.0);
+        assert_eq!(between(item, above), rect(500.0, 490.0, 40.0, 10.0));
+        let below = rect(400.0, 545.0, 240.0, 200.0);
+        assert_eq!(between(item, below), rect(500.0, 530.0, 40.0, 15.0));
+        let right = rect(552.0, 400.0, 240.0, 200.0);
+        assert_eq!(between(item, right), rect(540.0, 500.0, 12.0, 30.0));
+        let left = rect(200.0, 400.0, 288.0, 200.0);
+        assert_eq!(between(item, left), rect(488.0, 500.0, 12.0, 30.0));
+    }
 
     #[test]
     fn content_follows_only_the_bounce() {

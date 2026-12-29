@@ -26,6 +26,7 @@ pub const API_LEVEL: u32 = 1;
 /// half-works on an older Mandara.
 pub const FEATURES: &[&str] = &[
     "ui.layout", "ui.input", "ui.toggle", "ui.slider", "ui.choice", "ui.grid", "ui.scroll", "ui.list", "ui.image", "ui.canvas", "ui.keys", "launcher", "studio-tabs", "broker", "plugin-calls", "files.read", "net.binary", "net.images", "launcher.async", "studio.live-wallpaper", "settings", "studio-pages", "net.public-images", "net.large-bodies",
+    "ui.pointer", "ui.item-panel", "ui.app-icon", "ui.window-preview",
 ];
 
 /// Features a plugin asks for that this host lacks.
@@ -123,6 +124,10 @@ pub enum Capability {
     /// `windows.control`: focus or close a window (closing needs a click
     /// or key press in the plugin first).
     WindowsControl,
+    /// `windows.preview`: the host draws a live picture of a window in the
+    /// plugin's view (feature `ui.window-preview`). The plugin names the
+    /// window and never gets the pixels.
+    WindowsPreview,
     /// `workspaces.read`: the workspaces or tags and which are shown.
     WorkspacesRead,
     /// `workspaces.control`: switch to a workspace or tag.
@@ -180,6 +185,7 @@ impl Capability {
             "notifications.send" => Self::Notify,
             "windows.read" => Self::WindowsRead,
             "windows.control" => Self::WindowsControl,
+            "windows.preview" => Self::WindowsPreview,
             "workspaces.read" => Self::WorkspacesRead,
             "workspaces.control" => Self::WorkspacesControl,
             "system.read" => Self::SystemRead,
@@ -235,6 +241,8 @@ impl Capability {
             Self::Notify => &["send"],
             Self::WindowsRead => &["list", "active"],
             Self::WindowsControl => &["focus", "close"],
+            // Not a broker service: it lets image nodes name a window.
+            Self::WindowsPreview => &[],
             Self::WorkspacesRead => &["list"],
             Self::WorkspacesControl => &["view"],
             Self::SystemRead => &["resources", "power"],
@@ -270,6 +278,7 @@ impl Capability {
             Self::Notify => tk("Send notifications"),
             Self::WindowsRead => tk("See your open windows"),
             Self::WindowsControl => tk("Focus and close windows"),
+            Self::WindowsPreview => tk("Show pictures of your open windows (it never gets the pictures itself)"),
             Self::WorkspacesRead => tk("See your workspaces"),
             Self::WorkspacesControl => tk("Switch workspaces"),
             Self::SystemRead => tk("See processor, memory and battery use"),
@@ -307,7 +316,7 @@ impl Capability {
             Self::Folders | Self::FilesRead => "folder",
             Self::WallpaperLive => "play",
             Self::Notify => "bell",
-            Self::WindowsRead | Self::WindowsControl => "window",
+            Self::WindowsRead | Self::WindowsControl | Self::WindowsPreview => "window",
             Self::WorkspacesRead | Self::WorkspacesControl => "grid",
             Self::SystemRead => "cpu",
             Self::ClipboardRead | Self::ClipboardWrite => "clipboard",
@@ -344,6 +353,7 @@ impl fmt::Display for Capability {
             Self::Notify => f.write_str("notifications.send"),
             Self::WindowsRead => f.write_str("windows.read"),
             Self::WindowsControl => f.write_str("windows.control"),
+            Self::WindowsPreview => f.write_str("windows.preview"),
             Self::WorkspacesRead => f.write_str("workspaces.read"),
             Self::WorkspacesControl => f.write_str("workspaces.control"),
             Self::SystemRead => f.write_str("system.read"),
@@ -855,7 +865,7 @@ mod tests {
 
     #[test]
     fn capabilities_round_trip_and_reject_wide_authority() {
-        for s in ["commands", "media.read", "media.control", "wallpaper.read", "wallpaper.set", "files.folders", "wallpaper.live", "notifications.send", "windows.read", "windows.control", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:api.example.com", "plugins.call:moon-phase", "net.images", "settings:/style", "settings:/bar/height"] {
+        for s in ["commands", "media.read", "media.control", "wallpaper.read", "wallpaper.set", "files.folders", "wallpaper.live", "notifications.send", "windows.read", "windows.control", "windows.preview", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:api.example.com", "plugins.call:moon-phase", "net.images", "settings:/style", "settings:/bar/height"] {
             assert_eq!(Capability::parse(s).unwrap().to_string(), s);
         }
         for bad in ["net:*", "net:*.example.com", "net:https://example.com", "net:example.com:443", "net:example.com/path", "net:localhost", "net:192.168.1.1", "net:printer.local", "net:example", "plugins.call:Bad Id", "files", "media", "", "settings:", "settings:/", "settings:/plugins", "settings:/hooks", "settings:/compositor/keybinds", "settings:/wallpaper/directory", "settings:/apps/terminal", "settings:/launcher/commands", "net.images:x", "net:*.images"] {

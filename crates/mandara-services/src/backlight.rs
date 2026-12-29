@@ -22,6 +22,8 @@ use serde::Serialize;
 
 #[cfg(not(target_os = "freebsd"))]
 const BACKLIGHT_ROOT: &str = "/sys/class/backlight";
+#[cfg(not(target_os = "freebsd"))]
+const DRM_ROOT: &str = "/sys/class/drm";
 /// Lowest brightness `raw_for` allows, as a fraction of the maximum.
 const MIN_LEVEL: f32 = 0.01;
 /// Re-read interval for backlight drivers that never notify.
@@ -87,10 +89,42 @@ pub fn devices() -> Vec<Backlight> {
     dir.flatten().filter_map(|e| Backlight::read(&e.path())).filter(|b| b.max > 0).collect()
 }
 
-/// The backlight to drive: firmware interfaces beat platform ones beat raw
-/// registers (the kernel's own preference order), then the finest range.
+/// The backlight to drive. `None` while the laptop's own screen is switched
+/// off and another one is on: its backlight still takes values then, and
+/// nobody sees them.
 #[cfg(not(target_os = "freebsd"))]
 pub fn primary() -> Option<Backlight> {
+    preferred().filter(|b| !panel_off(&Path::new(BACKLIGHT_ROOT).join(&b.name), Path::new(DRM_ROOT)))
+}
+
+/// Whether the panel lit by the backlight in `dir` is switched off while
+/// another screen is on. A screen that only sleeps still counts as on.
+#[cfg(not(target_os = "freebsd"))]
+fn panel_off(dir: &Path, drm: &Path) -> bool {
+    let enabled = |connector: &Path| std::fs::read_to_string(connector.join("enabled")).ok().map(|s| s.trim() == "enabled");
+    // The connector itself on Intel and AMD; the whole card, or nothing at
+    // all, with other drivers.
+    if let Some(own) = enabled(&dir.join("device")) {
+        return !own && screens(drm).any(|(_, path)| enabled(&path) == Some(true));
+    }
+    // The ddcci driver's backlights are external monitors.
+    if dir.file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"ddcci")) {
+        return false;
+    }
+    let (panels, others): (Vec<_>, Vec<_>) = screens(drm).partition(|(name, _)| crate::ddc::is_panel(name));
+    !panels.is_empty() && panels.iter().all(|(_, path)| enabled(path) == Some(false)) && others.iter().any(|(_, path)| enabled(path) == Some(true))
+}
+
+/// The connectors (`eDP-1`) under `drm`, each with its folder.
+#[cfg(not(target_os = "freebsd"))]
+fn screens(drm: &Path) -> impl Iterator<Item = (String, PathBuf)> {
+    std::fs::read_dir(drm).into_iter().flatten().flatten().filter_map(|e| Some((e.file_name().to_str()?.split_once('-')?.1.to_string(), e.path())))
+}
+
+/// Firmware interfaces beat platform ones beat raw registers (the kernel's
+/// own preference order), then the finest range.
+#[cfg(not(target_os = "freebsd"))]
+fn preferred() -> Option<Backlight> {
     let rank = |b: &Backlight| match std::fs::read_to_string(Path::new(BACKLIGHT_ROOT).join(&b.name).join("type")).unwrap_or_default().trim() {
         "firmware" => 0,
         "platform" => 1,
@@ -126,10 +160,11 @@ pub fn set_brightness(name: &str, value: u32) -> async_channel::Receiver<Result<
     rx
 }
 
-/// Follows the primary backlight. `None` when the machine has none.
+/// Follows the machine's backlight, also while its screen is off. `None`
+/// when it has none.
 #[cfg(not(target_os = "freebsd"))]
 pub fn watch_backlight() -> Option<async_channel::Receiver<Backlight>> {
-    let device = primary()?;
+    let device = preferred()?;
     let dir = PathBuf::from(BACKLIGHT_ROOT).join(&device.name);
     let (tx, rx) = async_channel::bounded(UPDATE_QUEUE);
     // A dedicated thread: sysfs change notification is POLLPRI, which the
@@ -256,6 +291,37 @@ mod tests {
         assert_eq!(b.raw_for(0.25), 240);
         let tiny = Backlight { name: "y".into(), brightness: 3, max: 7 };
         assert_eq!(tiny.raw_for(0.0), 1);
+    }
+
+    /// A laptop used with its lid screen off (issue #500): brightness goes to
+    /// the monitor that is on.
+    #[cfg(not(target_os = "freebsd"))]
+    #[test]
+    fn the_backlight_of_a_screen_that_is_off_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (drm, lights) = (dir.path().join("drm"), dir.path().join("backlight"));
+        let screen = |name: &str, on: bool| {
+            let path = drm.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("enabled"), if on { "enabled\n" } else { "disabled\n" }).unwrap();
+        };
+        // Intel and AMD say which connector the light belongs to.
+        let own = lights.join("intel_backlight");
+        std::fs::create_dir_all(&own).unwrap();
+        std::os::unix::fs::symlink(drm.join("card1-eDP-1"), own.join("device")).unwrap();
+        // Firmware backlights don't.
+        let firmware = lights.join("acpi_video0");
+        let external = lights.join("ddcci5");
+        std::fs::create_dir_all(&firmware).unwrap();
+        std::fs::create_dir_all(&external).unwrap();
+        for (panel, monitor, off) in [(true, true, false), (true, false, false), (false, true, true), (false, false, false)] {
+            screen("card1-eDP-1", panel);
+            screen("card1-HDMI-A-1", monitor);
+            assert_eq!(panel_off(&own, &drm), off, "panel {panel}, monitor {monitor}");
+            assert_eq!(panel_off(&firmware, &drm), off, "firmware: panel {panel}, monitor {monitor}");
+            assert!(!panel_off(&external, &drm));
+        }
+        assert!(!panel_off(&firmware, &dir.path().join("none")), "no screens to ask about");
     }
 
     /// amdgpu's `actual_brightness` is a non-linear panel curve that never

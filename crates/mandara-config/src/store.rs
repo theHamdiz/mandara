@@ -2489,6 +2489,25 @@ mod tests {
         assert_eq!(reopened.get().compositor.outputs[0].scale, Some(1.25));
     }
 
+    /// Studio renames a profile while a command saves one by that name.
+    #[test]
+    fn profiles_named_alike_at_once_get_a_name_each() {
+        use crate::outputs::DisplayProfile;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut shell = ConfigStore::open(&path).unwrap();
+        shell.update(|c| c.displays.profiles.push(DisplayProfile::new("Home".into(), Vec::new())));
+        shell.flush().unwrap();
+        let mut studio = ConfigStore::open(&path).unwrap();
+        studio.update(|c| c.displays.profiles[0].name = "Desk".into());
+        shell.update(|c| c.displays.profiles.push(DisplayProfile::new("Desk".into(), Vec::new())));
+        shell.flush().unwrap();
+        studio.flush().unwrap();
+        let names = |s: &ConfigStore| s.get().displays.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&ConfigStore::open(&path).unwrap()), ["Desk 2", "Desk"]);
+        assert_eq!(names(&studio), ["Desk 2", "Desk"]);
+    }
+
     #[test]
     fn simultaneous_writers_merge_under_one_file_lock() {
         let dir = tempfile::tempdir().unwrap();

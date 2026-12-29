@@ -62,6 +62,7 @@ pub mod lock;
 pub mod night_light;
 pub mod osd;
 pub mod opener;
+pub mod peek;
 pub mod overlays;
 pub mod overview_typing;
 pub mod polkit;
@@ -105,6 +106,7 @@ pub mod recorder;
 pub(crate) use mandara_media::resample;
 pub mod widgets;
 pub mod windows;
+mod window_pictures;
 pub mod workflow;
 
 pub use fonts::Fonts;
