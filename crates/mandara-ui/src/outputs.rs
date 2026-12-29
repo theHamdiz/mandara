@@ -63,19 +63,35 @@ struct ActiveMonitor {
 }
 impl gpui::Global for ActiveMonitor {}
 
-/// Keeps the focused monitor current: asks the compositor off the UI thread
-/// whenever navigation or focus changes, so [`focused_monitor`] never has to
-/// block on the compositor's IPC socket.
+impl ActiveMonitor {
+    /// Takes the compositor's answer to the refresh `generation`. No name
+    /// leaves what is known: the compositor may just have named the monitor
+    /// itself.
+    fn answered(&mut self, generation: u64, name: Option<String>) {
+        if self.generation == generation && name.is_some() {
+            self.name = name;
+        }
+    }
+}
+
+/// Keeps the focused monitor current. What the compositor says of its own
+/// accord counts at once; it is also asked, off the UI thread, whenever
+/// navigation or focus changes, so [`focused_monitor`] never has to block on
+/// its IPC socket.
 pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) {
     use crate::hub::Domains;
     cx.set_global(ActiveMonitor::default());
     let mut last = None;
+    let mut heard = (None, None);
     cx.observe(hub, move |hub, cx| {
         let token = hub.read(cx).revision(Domains::NAVIGATION.union(Domains::FOCUS));
         if last == Some(token) {
             return;
         }
         last = Some(token);
+        if let Some(name) = newly_focused(&mut heard, hub.read(cx)) {
+            cx.global_mut::<ActiveMonitor>().name = Some(name);
+        }
         let Some(backend) = hub.read(cx).compositor.clone() else { return };
         let generation = {
             let state = cx.global_mut::<ActiveMonitor>();
@@ -85,10 +101,7 @@ pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) 
         cx.spawn(async move |cx| {
             let name = cx.background_executor().spawn(async move { backend.get_monitors().ok().and_then(|list| list.into_iter().find(|m| m.active).map(|m| m.name)) }).await;
             cx.update(|cx| {
-                let state = cx.global_mut::<ActiveMonitor>();
-                if state.generation == generation {
-                    state.name = name;
-                }
+                cx.global_mut::<ActiveMonitor>().answered(generation, name);
             });
         })
         .detach();
@@ -96,11 +109,20 @@ pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) 
     .detach();
 }
 
+/// The monitor that got the focus since `heard`, the focused window's and
+/// the focused monitor as they were: the window's, else the compositor's
+/// word. A window that only lost the focus (to a panel) says nothing.
+fn newly_focused(heard: &mut (Option<String>, Option<String>), hub: &crate::hub::Hub) -> Option<String> {
+    let now = (hub.focused.as_ref().map(|c| c.monitor.clone()).filter(|m| !m.is_empty()), hub.focused_monitor.clone());
+    let before = std::mem::replace(heard, now.clone());
+    now.0.filter(|m| before.0.as_ref() != Some(m)).or_else(|| now.1.filter(|m| before.1.as_ref() != Some(m)))
+}
+
 /// The monitor you're on: the compositor's focused monitor (an empty
 /// workspace has no focused window), else the focused window's.
 pub fn focused_monitor(cx: &App) -> Option<String> {
     let hub = cx.try_global::<crate::hub::GlobalHub>()?.0.read(cx);
-    cx.try_global::<ActiveMonitor>().and_then(|a| a.name.clone()).or_else(|| hub.focused.as_ref().map(|c| c.monitor.clone()))
+    cx.try_global::<ActiveMonitor>().and_then(|a| a.name.clone()).or_else(|| hub.focused.as_ref().map(|c| c.monitor.clone()).filter(|m| !m.is_empty()))
 }
 
 /// The output a surface of `kind` opens on: the monitor you're on when
@@ -191,15 +213,58 @@ mod tests {
     use mandara_config::outputs::ScreenChoice;
 
     fn out(name: &str) -> OutputGeometry {
-        OutputGeometry { name: name.into(), x: 0, y: 0, width: 2560, height: 1440 }
+        OutputGeometry { name: name.into(), x: 0, y: 0, width: 2560, height: 1440, mode: None }
     }
 
     fn names(o: Option<&OutputGeometry>) -> Option<&str> {
         o.map(|o| o.name.as_str())
     }
 
+    #[test]
+    fn a_failed_question_keeps_the_known_display() {
+        let mut state = ActiveMonitor { name: Some("DP-2".into()), generation: 2 };
+        state.answered(2, None);
+        assert_eq!(state.name.as_deref(), Some("DP-2"));
+        state.answered(1, Some("DP-1".into()));
+        assert_eq!(state.name.as_deref(), Some("DP-2"), "an older answer");
+        state.answered(2, Some("DP-1".into()));
+        assert_eq!(state.name.as_deref(), Some("DP-1"));
+    }
+
+    #[test]
+    fn the_display_you_are_on_needs_no_focused_window() {
+        crate::test_app::run(&[|cx| {
+            let hub = crate::hub::hub(cx);
+            hub.update(cx, |hub, _| hub.focused = Some(mandara_compositor::ClientInfo { monitor: "eDP-1".into(), ..Default::default() }));
+            assert_eq!(focused_monitor(cx).as_deref(), Some("eDP-1"), "until the compositor answers");
+            // A panel opened on the other display took the window's focus.
+            cx.set_global(ActiveMonitor { name: Some("HDMI-A-1".into()), generation: 1 });
+            hub.update(cx, |hub, _| hub.focused = None);
+            assert_eq!(focused_monitor(cx).as_deref(), Some("HDMI-A-1"));
+            assert_eq!(crate::recorder::focused_output(cx), "HDMI-A-1");
+        }]);
+    }
+
     /// A click on a screen that may not show it falls back to the monitor
     /// you're on, not to the main one.
+    #[test]
+    fn what_the_compositor_says_counts_at_once() {
+        let window = |m: &str| Some(mandara_compositor::ClientInfo { monitor: m.into(), ..Default::default() });
+        let (mut heard, mut hub) = ((None, None), crate::hub::Hub::default());
+        hub.focused = window("DP-1");
+        hub.focused_monitor = Some("DP-1".into());
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-1"));
+        hub.focused = None;
+        assert_eq!(newly_focused(&mut heard, &hub), None, "a panel took the focus");
+        hub.focused_monitor = Some("DP-2".into());
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-2"), "an empty display");
+        hub.focused = window("DP-1");
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-1"), "its monitor is heard a moment later");
+        hub.focused_monitor = Some("DP-1".into());
+        assert_eq!(newly_focused(&mut heard, &hub).as_deref(), Some("DP-1"));
+        assert_eq!(newly_focused(&mut heard, &hub), None);
+    }
+
     #[test]
     fn a_clicked_screen_comes_first_when_it_is_allowed() {
         let outputs = [out("DP-1"), out("DP-2"), out("DP-3")];

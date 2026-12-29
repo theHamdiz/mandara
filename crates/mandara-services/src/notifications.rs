@@ -203,12 +203,14 @@ impl NotificationsState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub enum NotificationCommand {
     Dismiss(u32),
     DismissApp(String),
     DismissAll,
-    Invoke { id: u32, action: String },
+    /// Runs an action of the sender's. `token` is the compositor's leave for
+    /// it to take the focus, which it gets first.
+    Invoke { id: u32, action: String, token: Option<futures::channel::oneshot::Receiver<String>> },
     /// Manual do not disturb on / off (clears any end time).
     SetDnd(bool),
     /// Do not disturb until this Unix time.
@@ -642,6 +644,10 @@ impl Server {
     #[zbus(signal)]
     async fn notification_closed(emitter: &SignalEmitter<'_>, id: u32, reason: u32) -> zbus::Result<()>;
 
+    /// Sent before `ActionInvoked`, as the specification asks.
+    #[zbus(signal)]
+    async fn activation_token(emitter: &SignalEmitter<'_>, id: u32, activation_token: &str) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, action_key: &str) -> zbus::Result<()>;
 
@@ -875,7 +881,13 @@ pub fn spawn_notification_service() -> NotificationService {
                     Err(_) => return,
                 },
             };
-            let Envelope { command, reply: r } = envelope;
+            let Envelope { mut command, reply: r } = envelope;
+            if let NotificationCommand::Invoke { id, token, .. } = &mut command
+                && let (Some(em), Some(token)) = (&emitter, token.take())
+                && let Some(token) = crate::actor::focus_token(token).await
+            {
+                let _ = Server::activation_token(em, *id, &token).await;
+            }
             let mut closed: Vec<(u32, u32)> = Vec::new();
             let mut invoked: Option<(u32, String)> = None;
             let mut replied: Option<(u32, String)> = None;
@@ -968,7 +980,7 @@ pub fn spawn_notification_service() -> NotificationService {
                             st.items.clear();
                             Ok("cleared".into())
                         }
-                        NotificationCommand::Invoke { id, action } => {
+                        NotificationCommand::Invoke { id, action, .. } => {
                             invoked = Some((id, action));
                             let resident = st.items.iter().any(|n| n.id == id && n.resident);
                             if resident {

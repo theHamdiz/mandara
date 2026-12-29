@@ -1351,7 +1351,7 @@ impl ShellView {
                 m.height - m.chip_inset() * 2.0,
             )
         };
-        let mut x = f32::from(g.origin.x) + inset;
+        let mut x = inset;
         // The start zone's first item in a joined rail's corner, at its
         // corner length; the rest start clear of the rail.
         let mut corner = zone == 0 && m.corner_holds_item();
@@ -1368,10 +1368,7 @@ impl ShellView {
                 } else {
                     m.chip_length_for(w, self.slot_capsule(slot))
                 };
-                let r = Bounds {
-                    origin: point(px(x), px(y)),
-                    size: size(px(chip_w), px(h)),
-                };
+                let r = m.slot_rect(&g, x, y, chip_w, h);
                 x += chip_w + m.chip_gap + if in_corner { m.corner_gap() } else { 0.0 };
                 Some(r)
             })
@@ -1975,19 +1972,10 @@ impl ShellView {
         if action == BarScrollAction::None {
             return;
         }
-        let notches = match e.delta {
-            gpui::ScrollDelta::Lines(l) => l.y,
-            gpui::ScrollDelta::Pixels(p) => {
-                f32::from(p.y) / crate::plugins::audio::SCROLL_PX_PER_LINE
-            }
-        };
-        self.empty_scroll += notches;
-        if self.empty_scroll.abs() < 1.0 {
-            return;
-        }
         // Up: the previous workspace / louder.
-        let up = self.empty_scroll > 0.0;
-        self.empty_scroll = 0.0;
+        let Some(up) = take_scroll_step(&mut self.empty_scroll, scroll_notches(e)) else {
+            return;
+        };
         match action {
             BarScrollAction::Workspaces => {
                 if let Err(err) = crate::plugins::workspaces::step(&self.monitor, !up, cx) {
@@ -2546,6 +2534,30 @@ fn between(item: Bounds<Pixels>, panel: Bounds<Pixels>) -> Bounds<Pixels> {
 /// Rounds the auto-hide shift to device pixels (no blurry bar edges).
 fn px_snap_shift(shift: f32, scale: f32) -> f32 {
     mandara_core::snap(shift, scale)
+}
+
+/// Wheel travel of a scroll event in notches (lines; pixels divided by
+/// the line height).
+pub(crate) fn scroll_notches(e: &gpui::ScrollEvent) -> f32 {
+    match e.delta {
+        gpui::ScrollDelta::Lines(l) => l.y,
+        gpui::ScrollDelta::Pixels(p) => {
+            f32::from(p.y) / crate::plugins::audio::SCROLL_PX_PER_LINE
+        }
+    }
+}
+
+/// Adds `notches` to `acc`. Returns `Some(up)` only when a whole notch
+/// has accumulated (and resets `acc`); `None` while still short, so a
+/// touchpad's many small steps move one workspace, not ten.
+pub(crate) fn take_scroll_step(acc: &mut f32, notches: f32) -> Option<bool> {
+    *acc += notches;
+    if acc.abs() < 1.0 {
+        return None;
+    }
+    let up = *acc > 0.0;
+    *acc = 0.0;
+    Some(up)
 }
 
 /// A bounds as a [`crate::dismiss::Rect`] (logical pixels).
@@ -4358,7 +4370,7 @@ impl Render for ShellView {
                         .map(|(i, r)| {
                             let pos = visible.iter().position(|&slot| slot == i)?;
                             let (index, count) = crate::bar::items::capsule_run(&on, pos)?;
-                            r.map(|r| crate::bar::items::tile(&item_look, r, index, count))
+                            r.map(|r| crate::bar::items::tile(&item_look, r, zm.screen_index(index, count), count))
                         })
                         .collect()
                 } else {
@@ -4392,9 +4404,10 @@ impl Render for ShellView {
                             };
                             (mid_x, gap_y, w, h)
                         } else {
-                            let gap_mid = (f32::from(p.origin.x + p.size.width)
-                                + f32::from(r.origin.x))
-                                / 2.0;
+                            // The gap's two sides, whichever item reads first.
+                            let gap_mid = f32::from(
+                                (p.origin.x + p.size.width).min(r.origin.x + r.size.width) + p.origin.x.max(r.origin.x),
+                            ) / 2.0;
                             let mid_y = f32::from(r.origin.y) + f32::from(r.size.height) / 2.0;
                             let (w, h) = match look.separator {
                                 BarSeparator::Dot => (SEPARATOR_DOT_PX, SEPARATOR_DOT_PX),

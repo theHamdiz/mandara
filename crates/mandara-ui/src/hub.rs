@@ -34,6 +34,9 @@ pub struct Hub {
     /// Navigation model per monitor name.
     pub navigation: HashMap<String, NavigationModel>,
     pub focused: Option<ClientInfo>,
+    /// The focused monitor as the compositor last said of its own accord;
+    /// read [`crate::outputs::focused_monitor`] instead.
+    pub focused_monitor: Option<String>,
     /// Every window (for per-workspace app icons).
     pub clients: Vec<ClientInfo>,
     pub keymode: String,
@@ -226,7 +229,11 @@ fn apply_compositor(hub: &mut Hub, event: CompositorEvent) -> Domains {
             }
             (Domains::NAVIGATION, changed)
         }
-        CompositorEvent::Monitors(_) => return Domains::NONE,
+        CompositorEvent::Monitors(list) => match list.into_iter().find(|m| m.active) {
+            Some(m) => (Domains::FOCUS, set(&mut hub.focused_monitor, Some(m.name))),
+            None => return Domains::NONE,
+        },
+        CompositorEvent::FocusedMonitor(name) => (Domains::FOCUS, set(&mut hub.focused_monitor, Some(name))),
     };
     if changed { source } else { Domains::NONE }
 }

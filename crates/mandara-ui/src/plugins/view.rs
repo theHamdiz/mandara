@@ -1,5 +1,7 @@
 //! Closure-backed plugin views and their data subscriptions.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{AnyElement, AnyView, App, AppContext as _, Context, IntoElement, Render, Subscription, Window};
@@ -201,6 +203,23 @@ pub fn on_panel_open(id: &'static str, cx: &mut Context<FnView>, f: impl Fn(&App
             f(cx);
         }
     }))
+}
+
+/// Runs `f` with whether the panel `id` is open now, each time it opens or
+/// closes (dropped down or floating): for work that only its open panel needs.
+pub fn on_panel_shown(id: &'static str, cx: &mut Context<FnView>, f: impl Fn(bool, &mut App) + 'static) -> Option<Subscription> {
+    let open = Cell::new(false);
+    let look = Rc::new(move |cx: &mut App| {
+        let shows = crate::games::attention::panel_open(id, cx);
+        if open.replace(shows) != shows {
+            f(shows, cx);
+        }
+    });
+    // A view can be built while its panel is already open (one that isn't on
+    // the bar, or after the bar moved to another edge).
+    let first = look.clone();
+    cx.defer(move |cx| first(cx));
+    Some(cx.observe(&crate::state::shell(cx), move |_, _, cx| look(cx)))
 }
 
 /// Whether a panel that was `open` (or not) opens now that it `shows`.

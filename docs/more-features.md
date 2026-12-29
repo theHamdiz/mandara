@@ -28,7 +28,11 @@ The rest of what's built in.
   that stretches as it travels. Neighbouring tags viewed together on MangoWM
   (right-click, `toggleview`) melt into one shape with a soft waist (a
   smooth minimum of their distance fields), and one Oklab gradient runs
-  across them all (River's, Pinnacle's and dwl's tags work the same way). Next to them, MangoWM
+  across them all (River's, Pinnacle's and dwl's tags work the same way).
+  Scrolling over them switches workspaces. Scrolling over the active
+  window's title moves the focus through the windows of the workspace; so
+  does Shift with the wheel over the pills, where the compositor tells the
+  bar that Shift is held. Next to them, MangoWM
   shows the tag's layout, Umbriel the active workspace's own layout, Sway
   its container layout, scroll whether new windows open side by side or one
   above another, dwl its layout symbol and River its layout generator (click to cycle),
@@ -57,7 +61,8 @@ The rest of what's built in.
 - **System tray**: Mandara is the StatusNotifierWatcher (or a host of an
   existing one); app icons sit in the bar and their menus open as styled
   panels with submenus, check and radio items. Left-click activates,
-  middle-click is the secondary action, the wheel scrolls.
+  middle-click is the secondary action, the wheel scrolls. A click also
+  gives the app the compositor's token to bring its window to the front.
 - **On-screen displays** for volume, microphone, output device, brightness,
   keyboard backlight, layout, Caps / Num / Scroll Lock, power mode, do not
   disturb, night light, now playing, privacy and your own scripts
@@ -170,6 +175,9 @@ the plugin off stops its watcher even when nothing is being copied.
   it too), so you can open a bar panel first, then pick **Capture now** or
   **Capture in 3 s** (a countdown that is never in the frame; Esc cancels
   the countdown back to the compact toolbar even when `escape = "close"`).
+  The toolbar's pointer button (or P) puts the mouse pointer in the picture or
+  takes it out, right where it was when the tool opened, and it stays that way
+  for the next one.
   The toolbar moves between the top and bottom edge with one click (or M),
   and `mandara msg screenshot region --delay 3` runs the same countdown
   from a keybind (Esc cancels and closes it).

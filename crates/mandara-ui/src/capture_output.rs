@@ -22,24 +22,27 @@ impl Focus {
         }
     }
 
-    /// Chooses the active output even on an empty workspace. Call this
-    /// from a worker because the native driver may make an IPC request.
-    pub(crate) fn select<'a>(&self, captures: &'a [Capture]) -> Option<&'a Capture> {
+    /// The active output's name, even on an empty workspace. Call this from
+    /// a worker because the native driver may make an IPC request.
+    pub(crate) fn monitor(&self) -> Option<String> {
         let active = self
             .compositor
             .as_ref()
             .and_then(|c| c.get_monitors().ok())
             .and_then(|monitors| monitors.into_iter().find(|m| m.active).map(|m| m.name));
-        let monitor = active
-            .as_deref()
-            .or_else(|| self.window.as_ref().map(|c| c.monitor.as_str()));
-        select(captures, monitor, self.window_geometry())
+        active.or_else(|| self.window.as_ref().map(|c| c.monitor.clone()))
     }
 
-    /// Moves the chosen frame out of its batch without cloning its pixels.
-    /// Reference identity also keeps unnamed outputs distinct.
-    pub(crate) fn take(&self, mut captures: Vec<Capture>) -> Option<Capture> {
-        let selected = self.select(&captures)?;
+    /// The active output's frame, moved out of its batch without cloning
+    /// its pixels. Call this from a worker, like [`Self::monitor`].
+    pub(crate) fn take(&self, captures: Vec<Capture>) -> Option<Capture> {
+        self.take_on(captures, self.monitor().as_deref())
+    }
+
+    /// [`Self::take`] with the active output already asked for. Reference
+    /// identity keeps unnamed outputs distinct.
+    pub(crate) fn take_on(&self, mut captures: Vec<Capture>, monitor: Option<&str>) -> Option<Capture> {
+        let selected = select(&captures, monitor, self.window_geometry())?;
         let index = captures
             .iter()
             .position(|capture| std::ptr::eq(capture, selected))?;
@@ -104,6 +107,7 @@ fn overlay_on(capture: &Capture, displays: &[DisplayKey]) -> LayerSurfaceSpec {
         y,
         width,
         height,
+        mode: None,
     };
     let display: Option<DisplayId> = mandara_core::pair_displays(displays, &[output])
         .into_iter()

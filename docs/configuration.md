@@ -408,7 +408,7 @@ fixed:
 | Audio (`audio`) | `bar_level` (the volume beside the speaker icon) | on |
 | Equalizer (`equalizer`, opt-in) | `on`, `preset` (a built-in id such as `bass-boost`, `custom` or one of your names), `auto_preamp`, `custom` (`gains`: ten dB values, `preamp`), `presets` (`[[…presets]]` with `name`, `gains`, `preamp`; up to 64), `devices` (output node name → preset; up to 64); see [Equalizer](plugins.md#equalizer) | off, `flat`, on, flat, none, none |
 | Power (`power`) | `bar_percent` (the charge beside the battery icon) | on |
-| Screenshot (`screenshot`) | `toolbar_position` (`top`, `bottom`; the toolbar's arrow button or M flips it live), `toolbar_scale` (0.75–1.5 ×, also its hint strip), `escape` (`close`: Esc closes snipping, or `toolbar`: keep the idle toolbar), `countdown` ("Capture in N s" and `--delay` without a number, 1–10 s) | top, 1 ×, close, 3 s |
+| Screenshot (`screenshot`) | `cursor` (the pointer in pictures; the toolbar's pointer button or P flips it live), `toolbar_position` (`top`, `bottom`; the toolbar's arrow button or M flips it live), `toolbar_scale` (0.75–1.5 ×, also its hint strip), `escape` (`close`: Esc closes snipping, or `toolbar`: keep the idle toolbar), `countdown` ("Capture in N s" and `--delay` without a number, 1–10 s) | off, top, 1 ×, close, 3 s |
 | Screen recorder (`screenshot`, `record_*`) | `record_backend` (`auto`, `gpu-screen-recorder`, `wf-recorder`, `builtin`), `record_source` (`screen`, `region`, `window`: what `record start` and shortcuts take), `record_monitor` (an output name; empty = the focused display), `record_resolution` (`native`, `1080p`, `1440p`, `4k`: a limit, never upscaled), `record_fps` (24, 30, 60, 90, 120), `record_codec` (`h264`, `hevc`, `av1`), `record_quality` (`low`, `medium`, `high`, `custom`), `record_bitrate` (custom quality, 1000–150000 kbit/s), `record_container` (`mp4`, `mkv`, `webm`), `record_width` (the built-in encoder's width limit, 640–3840 px), `record_audio` (`none`, `system`, `mic`, `both`), `record_audio_output` / `record_audio_input` (device names; empty = the default), `record_countdown` (0, 3, 5, 10 s), `record_directory`, `record_filename` (strftime), `record_open_folder` | auto, screen, focused, native, 30, H.264, high, 12000, MP4, 1600 px, none, default, 0 s, Videos/Recordings, `Recording_%Y-%m-%d_%H-%M-%S`, off |
 | Clipboard (`[clipboard]`) | `pinned_shown` (pinned rows above the history, 0–12), `preview_lines` (lines of code, CSS and Markdown per row, 0–8), `kind_chips` (filter chips by kind), `max_collected` (entries kept in collections) | 4, 3, on, 500 |
 | Services (`services`) | `list_refresh_s`, `failed_check_s` (plus default view, alert, journal lines) | 4 s, 60 s |
@@ -721,7 +721,8 @@ Kinds:
 - **`fetch`**, **`screen-time`**, **`prayer`**, **`search`**, **`glance`**,
   **`github`**, **`currency`**, **`ai-usage`**, **`games`**
   (`desktop-info`) — the machine card (`layout` = `terminal`, `rows`,
-  `grid`; `logo`, `colors`), screen time (`days`, `apps`; needs the Screen
+  `grid`; `rows`, the lines shown: `os`, `kernel`, `compositor`, `cpu`,
+  `gpu`, `memory`, `uptime`, `shell`, `screen`; `logo`, `colors`), screen time (`days`, `apps`; needs the Screen
   time plugin), prayer times (`layout` = `ring`, `list`; `arabic_names`;
   needs the Prayer times plugin), a search field (`width`, `shape`,
   `placeholder`; opens the launcher), at a glance (`weather`). GitHub:

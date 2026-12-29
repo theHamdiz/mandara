@@ -65,7 +65,8 @@ mouse worked (theHamdiz/mandara#130). The X11 client is unchanged.
 * **Serials.** A touch-down updates `SerialKind::MousePress` (and so the
   selection serial): it is the user's latest press, for activation tokens and
   clipboard ownership, and a window move requested after a tap carries it
-  instead of an older pointer press.
+  instead of an older pointer press. It records the touched surface too,
+  which a token request has to name.
 * **Closing windows.** `drop_window` forgets the points on the closing
   window without sending it anything.
 * **Cost.** `TouchPoints` keeps up to four fingers inline (`SmallVec`),
@@ -252,6 +253,12 @@ A `wl_output` mode stays the same when the display is turned on its side, so
 upstream's display bounds kept the width and height of the unturned panel, and
 turning it was no display change at all. The output's transform now swaps
 them: windows sized for the display fit it, and observers hear of the turn.
+
+## 15. Activation tokens for other apps (`wayland/client.rs`, `display_connection.rs`, `platform.rs`)
+
+The Wayland half of GPUI patch 38. The token is requested like the one for
+`open_url` (the latest press and its surface) and handed to the caller
+instead of a program Mandara starts.
 
 ## Tests
 

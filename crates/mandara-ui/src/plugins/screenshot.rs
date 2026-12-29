@@ -124,8 +124,8 @@ fn parse_delay(words: &[String], countdown: u64) -> Result<Option<u64>, String> 
 /// cancels) and nothing of it is in the frame.
 pub(crate) fn start_delayed(mode: &str, delay: Option<u64>, cx: &mut App) -> Result<Option<async_channel::Receiver<Result<String, String>>>, String> {
     // The panel (this one, from its Region button) goes at once, not
-    // folding back over the screen being captured.
-    let panel_was_open = shell(cx).update(cx, |s, cx| s.close_panel_now(cx));
+    // folding back over the screen being captured. A pinned one stays.
+    let panel_was_open = shell(cx).update(cx, |s, cx| s.close_panel_for_shot(ID, cx));
     if !matches!(mode, "region" | "pick-window" | "window" | "screen" | "all") {
         return Err(format!("unknown mode {mode:?}"));
     }

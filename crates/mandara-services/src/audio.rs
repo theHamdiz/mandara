@@ -14,6 +14,12 @@ use serde::Serialize;
 
 use crate::actor::{Envelope, ServiceHandle, reply};
 
+/// The PulseAudio protocol version Mandara asks for: the last one before
+/// servers list each output's encodings. Mandara reads nothing newer, and the
+/// `pulseaudio` crate turns a whole answer down for one encoding it doesn't
+/// know (Dolby TrueHD or DTS-HD, which many HDMI outputs offer).
+pub(crate) const PROTOCOL: u16 = 20;
+
 /// Read timeout of the PulseAudio-protocol socket (IPC safety bound).
 const PULSE_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -137,10 +143,10 @@ impl Pulse {
         stream.set_read_timeout(Some(PULSE_READ_TIMEOUT)).map_err(|e| e.to_string())?;
         let mut sock = BufReader::new(stream);
         let cookie = pulse_cookie();
-        let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie };
-        protocol::write_command_message(sock.get_mut(), 0, &Command::Auth(auth), protocol::MAX_VERSION).map_err(|e| e.to_string())?;
-        let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, protocol::MAX_VERSION).map_err(|e| e.to_string())?;
-        let version = std::cmp::min(protocol::MAX_VERSION, reply.version);
+        let auth = protocol::AuthParams { version: PROTOCOL, supports_shm: false, supports_memfd: false, cookie };
+        protocol::write_command_message(sock.get_mut(), 0, &Command::Auth(auth), PROTOCOL).map_err(|e| e.to_string())?;
+        let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, PROTOCOL).map_err(|e| e.to_string())?;
+        let version = std::cmp::min(PROTOCOL, reply.version);
         let mut props = protocol::Props::new();
         props.set(protocol::Prop::ApplicationName, CString::new(name).map_err(|e| e.to_string())?);
         protocol::write_command_message(sock.get_mut(), 1, &Command::SetClientName(props), version).map_err(|e| e.to_string())?;
@@ -893,6 +899,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// An HDMI output that offers encodings is read like any other: at our
+    /// protocol version the server leaves them out of its answer.
+    #[test]
+    fn answers_carry_no_encodings() {
+        let read = |version| {
+            let hdmi = protocol::SinkInfo { name: c"hdmi".into(), formats: vec![protocol::FormatInfo::new(protocol::FormatEncoding::DtsIec61937)], ..protocol::SinkInfo::new_dummy(3) };
+            let mut wire = Vec::new();
+            protocol::write_reply_message(&mut std::io::Cursor::new(&mut wire), 1, &vec![hdmi], version).unwrap();
+            protocol::read_reply_message::<protocol::SinkInfoList>(&mut std::io::Cursor::new(wire), version).unwrap().1.remove(0)
+        };
+        assert_eq!(read(PROTOCOL + 1).formats.len(), 1);
+        let sink = read(PROTOCOL);
+        assert!(sink.formats.is_empty());
+        assert_eq!((sink.name.as_c_str(), sink.index), (c"hdmi", 3));
+    }
 
     #[test]
     fn volume_conversions() {

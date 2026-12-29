@@ -578,7 +578,8 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     shell_action(id, &key, cx);
-                    send(cx, NotificationCommand::Invoke { id, action: key.clone() })
+                    let token = cx.activation_token();
+                    send(cx, NotificationCommand::Invoke { id, action: key.clone(), token })
                 }),
         );
     }
@@ -1134,7 +1135,7 @@ pub fn register(r: &mut PluginRegistry) {
             let action = a.get(1).unwrap_or("default").to_string();
             let id = notification_id(a.int(0)?)?;
             shell_action(id, &action, cx);
-            request(cx, NotificationCommand::Invoke { id, action })
+            request(cx, NotificationCommand::Invoke { id, action, token: None })
         })
         .arg(ArgSpec::required("id", ArgKind::Integer, tk("notification id")))
         .arg(ArgSpec::optional("action", ArgKind::String, tk("action key (default: \"default\")"))),

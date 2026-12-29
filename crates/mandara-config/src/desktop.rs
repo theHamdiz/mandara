@@ -273,8 +273,11 @@ impl Default for CalendarConfig {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LocationMode {
-    /// The coordinates below, as typed (or found by a city search).
+    /// The coordinates below, as typed (or found by a city search). `auto`,
+    /// seen in some files, never named a way to look the place up and always
+    /// meant these; it doesn't switch a lookup on now.
     #[default]
+    #[serde(alias = "auto")]
     Manual,
     /// GeoClue2 (the desktop location service), refreshed at startup.
     Geoclue,
@@ -1634,6 +1637,16 @@ pub fn newest_first(images: &mut [PathBuf]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `auto` never named a mode: it reads as the typed place, without a
+    /// complaint, and is saved under its own name (issue 530).
+    #[test]
+    fn an_old_automatic_location_is_the_typed_one() {
+        let read = crate::salvage::salvage("[location]\nmode = \"auto\"\nlatitude = 31.2\n", None).unwrap();
+        assert!(read.repairs.is_empty());
+        assert_eq!((read.config.location.mode, read.config.location.latitude), (LocationMode::Manual, 31.2));
+        assert!(toml::to_string(&read.config.location).unwrap().contains("mode = \"manual\""));
+    }
 
     /// A v0.22.0 config has no `slider_design`: it keeps the classic look
     /// with its own handle choice, and every design reads back as written.

@@ -124,7 +124,7 @@ fn ready<T>(value: T) -> Feed<T> {
 fn fetch() -> FetchInfo {
     FetchInfo {
         user: USER.into(), host: HOST.into(), os: OS.into(), kernel: crate::plugins::resources::demo::KERNEL.into(), desktop: COMPOSITOR.into(),
-        cpu: CPU.into(), gpu: GPU.into(), memory: MEMORY, uptime_s: UPTIME_S, shell: SHELL.into(), screen: SCREEN.into(), logo: None,
+        cpu: CPU.into(), gpu: GPU.into(), memory: MEMORY, uptime_s: UPTIME_S, shell: SHELL.into(), screen: SCREEN.into(), screen_full: String::new(), logo: None,
     }
 }
 

@@ -168,6 +168,20 @@ impl ShellState {
         open
     }
 
+    /// Whether a panel is open only for now: a pinned one is part of the
+    /// desktop, so tools don't step aside for it.
+    pub fn passing_panel(&self) -> bool {
+        self.panel.is_some() && !self.panel_pinned
+    }
+
+    /// Clears the way for a screenshot: closes the open panel at once, but a
+    /// pinned one stays and is in the picture. `tool` is the screenshot
+    /// tool's own panel, which always goes. Returns whether one closed.
+    pub fn close_panel_for_shot(&mut self, tool: &str, cx: &mut Context<Self>) -> bool {
+        let stays = self.panel_pinned && self.panel.as_deref() != Some(tool);
+        !stays && self.close_panel_now(cx)
+    }
+
     /// Closes the open panel unless it is pinned (outside clicks, focus
     /// changes, the pointer leaving, an overlay opening). Returns whether
     /// it closed.
@@ -1082,6 +1096,27 @@ mod tests {
     /// A part of the bar at `x`.
     fn part(x: f32) -> Bounds<Pixels> {
         Bounds { origin: gpui::point(gpui::px(x), gpui::px(0.0)), size: gpui::size(gpui::px(30.0), gpui::px(30.0)) }
+    }
+
+    /// A screenshot closes the open panel, unless it was pinned to stay.
+    #[gpui::test]
+    fn a_pinned_panel_stays_for_a_screenshot(cx: &mut gpui::TestAppContext) {
+        let shell = cx.new(|_| ShellState { bars: vec!["DP-1".into()], ..ShellState::default() });
+        shell.update(cx, |s, cx| {
+            assert!(!s.close_panel_for_shot("screenshot", cx), "nothing is open");
+            s.set_panel(Some("weather".into()), cx);
+            assert!(s.passing_panel());
+            assert!(s.close_panel_for_shot("screenshot", cx));
+            assert_eq!(s.panel, None);
+            assert!(!s.passing_panel());
+            s.pin_panel("weather", cx);
+            assert!(!s.passing_panel(), "the capture toolbar stays beside a pinned panel");
+            assert!(!s.close_panel_for_shot("screenshot", cx));
+            assert!(s.is_pinned("weather"));
+            s.panel = Some("screenshot".into());
+            assert!(s.close_panel_for_shot("screenshot", cx), "its own panel is never in the picture");
+            assert_eq!(s.panel, None);
+        });
     }
 
     /// A panel opened by a command holds the keyboard on its own display
