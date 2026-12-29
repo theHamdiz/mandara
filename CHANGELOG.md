@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.73.0 — 2026-12-29
+
 Make as many new Looks as you like, see your windows from the taskbar, and
 start typing in any panel you open with a shortcut.
 
