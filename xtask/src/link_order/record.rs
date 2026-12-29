@@ -10,7 +10,7 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use object::{Object as _, ObjectSymbol as _, SymbolKind};
+use object::{Object as _, ObjectSegment as _, ObjectSymbol as _, SymbolKind};
 
 use crate::Result;
 
@@ -22,6 +22,7 @@ const RESTED: Duration = Duration::from_secs(100);
 const WRITE_EVERY: Duration = Duration::from_secs(1);
 /// Pause when no thread has anything to say.
 const POLL: Duration = Duration::from_micros(200);
+const PAGE: u64 = 4096;
 /// The breakpoint instruction.
 const BREAK: [u8; 1] = [0xcc];
 
@@ -34,7 +35,7 @@ enum Part {
 }
 
 struct Function {
-    /// From the start of the program's file mapping.
+    /// Its address in the program's file.
     offset: u64,
     id: u32,
     /// What the breakpoint replaced.
@@ -42,8 +43,9 @@ struct Function {
     armed: bool,
 }
 
-/// The functions `program` has, by address.
-fn functions(program: &Path) -> Result<Vec<Function>> {
+/// The functions `program` has, by address, and the address its first part
+/// asks for: not 0 when it was linked for a fixed place.
+fn functions(program: &Path) -> Result<(Vec<Function>, u64)> {
     let bytes = std::fs::read(program).map_err(|e| format!("{}: {e}", program.display()))?;
     let file = object::File::parse(&*bytes).map_err(|e| format!("{}: {e}", program.display()))?;
     let mut all: Vec<Function> = file
@@ -56,27 +58,33 @@ fn functions(program: &Path) -> Result<Vec<Function>> {
     if all.is_empty() {
         return Err(format!("{}: no function names; build it with CARGO_PROFILE_RELEASE_STRIP=none", program.display()));
     }
-    Ok(all)
+    let start = file.segments().map(|s| s.address()).min().unwrap_or(0);
+    Ok((all, start))
 }
 
 /// The names in `program`, as ids.
 fn known(program: &Path) -> Result<HashSet<u32>> {
-    Ok(functions(program)?.into_iter().map(|f| f.id).collect())
+    Ok(functions(program)?.0.into_iter().map(|f| f.id).collect())
 }
 
 /// The program being watched.
 struct Watched {
     pid: libc::pid_t,
     memory: File,
+    /// What to add to an address in the file.
     base: u64,
     functions: Vec<Function>,
+    /// New processes that stopped before the thread that made them said so.
+    early: HashSet<libc::pid_t>,
+    /// Children that still use this program's memory (see [`Self::release`]).
+    borrowed: usize,
 }
 
 impl Watched {
     /// Starts `args` (the program first), stopped before its first
     /// instruction.
     fn start(args: &[String]) -> Result<Self> {
-        let functions = functions(Path::new(&args[0]))?;
+        let (functions, first) = functions(Path::new(&args[0]))?;
         let program = std::fs::canonicalize(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
         let argv: Vec<CString> = args.iter().map(|a| CString::new(a.as_bytes())).collect::<std::result::Result<_, _>>().map_err(|e| e.to_string())?;
         let mut pointers: Vec<*const libc::c_char> = argv.iter().map(|a| a.as_ptr()).collect();
@@ -89,24 +97,30 @@ impl Watched {
             unsafe {
                 // Its own group, to wait for its threads and nothing else.
                 libc::setpgid(0, 0);
-                libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0);
-                libc::execv(pointers[0], pointers.as_ptr());
+                if libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) == 0 {
+                    libc::execv(pointers[0], pointers.as_ptr());
+                }
                 libc::_exit(crate::EXIT_FAILURE);
             }
         }
         if pid < 0 {
             return Err(format!("fork: {}", std::io::Error::last_os_error()));
         }
-        wait(pid, 0).ok_or("the program did not start")?;
+        let (_, status) = wait(pid, 0).ok_or("the program did not start")?;
+        if !libc::WIFSTOPPED(status) {
+            return Err(format!("{}: it can't be started, or not be watched (is ptrace allowed here?)", args[0]));
+        }
         let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).map_err(|e| format!("its memory map: {e}"))?;
-        let base = maps.lines().find(|l| l.as_bytes().ends_with(program.as_os_str().as_bytes())).and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok()).ok_or("the program is not in its own memory map")?;
+        let at = maps.lines().find(|l| l.as_bytes().ends_with(program.as_os_str().as_bytes())).and_then(|l| u64::from_str_radix(l.split('-').next()?, 16).ok()).ok_or("the program is not in its own memory map")?;
         let memory = File::options().read(true).write(true).open(format!("/proc/{pid}/mem")).map_err(|e| format!("its memory: {e}"))?;
-        let mut watched = Self { pid, memory, base, functions };
+        // Parts start on a page.
+        let base = at - (first & !(PAGE - 1));
+        let mut watched = Self { pid, memory, base, functions, early: HashSet::new(), borrowed: 0 };
         for f in &mut watched.functions {
             watched.memory.read_exact_at(&mut f.code, base + f.offset).map_err(|e| format!("its code: {e}"))?;
         }
         watched.arm()?;
-        let options = libc::PTRACE_O_TRACECLONE | libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_EXITKILL;
+        let options = libc::PTRACE_O_TRACECLONE | libc::PTRACE_O_TRACEFORK | libc::PTRACE_O_TRACEVFORK | libc::PTRACE_O_TRACEVFORKDONE | libc::PTRACE_O_TRACEEXEC | libc::PTRACE_O_EXITKILL;
         // SAFETY: `pid` is this process's own stopped child.
         unsafe {
             libc::ptrace(libc::PTRACE_SETOPTIONS, pid, 0, libc::c_long::from(options));
@@ -122,6 +136,57 @@ impl Watched {
             f.armed = true;
         }
         Ok(())
+    }
+
+    /// Whether `tid` is a thread of the program, not another process.
+    fn is_thread(&self, tid: libc::pid_t) -> bool {
+        Path::new(&format!("/proc/{}/task/{tid}", self.pid)).exists()
+    }
+
+    /// Thread `tid` stopped with `event`. A process it made has the
+    /// breakpoints too, but nobody who answers them: it gets its own code
+    /// back and goes its way.
+    fn family(&mut self, tid: libc::pid_t, event: libc::c_int) -> Result<()> {
+        if event == libc::PTRACE_EVENT_VFORK_DONE {
+            self.borrowed = self.borrowed.saturating_sub(1);
+            if self.borrowed == 0 {
+                self.fill(&self.memory, |_| BREAK)?;
+            }
+            return Ok(());
+        }
+        if ![libc::PTRACE_EVENT_FORK, libc::PTRACE_EVENT_VFORK, libc::PTRACE_EVENT_CLONE].contains(&event) {
+            return Ok(());
+        }
+        let mut child: libc::c_ulong = 0;
+        // SAFETY: `tid` is a stopped thread of the traced program, and
+        // `child` has room for the answer.
+        unsafe { libc::ptrace(libc::PTRACE_GETEVENTMSG, tid, 0, &raw mut child) };
+        let child = child as libc::pid_t;
+        // It shares this program's memory until it runs another one: the
+        // breakpoints come back once it does.
+        self.borrowed += usize::from(event == libc::PTRACE_EVENT_VFORK);
+        if self.is_thread(child) {
+            return Ok(());
+        }
+        if self.early.remove(&child) || wait(child, 0).is_some_and(|(_, status)| libc::WIFSTOPPED(status)) {
+            self.release(child)?;
+        }
+        Ok(())
+    }
+
+    /// Takes the breakpoints out of the stopped process `child`, and lets
+    /// it go.
+    fn release(&self, child: libc::pid_t) -> Result<()> {
+        let memory = File::options().write(true).open(format!("/proc/{child}/mem")).map_err(|e| format!("a child's memory: {e}"))?;
+        self.fill(&memory, |f| f.code)?;
+        // SAFETY: `child` is a stopped process this one traces.
+        unsafe { libc::ptrace(libc::PTRACE_DETACH, child, 0, 0) };
+        Ok(())
+    }
+
+    /// Writes `what` at every breakpoint that is in.
+    fn fill(&self, memory: &File, what: impl Fn(&Function) -> [u8; 1]) -> Result<()> {
+        self.functions.iter().filter(|f| f.armed).try_for_each(|f| memory.write_all_at(&what(f), self.base + f.offset)).map_err(|e| format!("a breakpoint: {e}"))
     }
 
     /// Thread `tid` stopped at a trap. When it is a breakpoint: takes it
@@ -172,7 +237,7 @@ fn record(out: &Path, args: &[String]) -> Result<()> {
             t if t < RESTED => Part::Rest,
             _ => Part::Use,
         };
-        if now != part {
+        if now != part && program.borrowed == 0 {
             part = now;
             program.arm()?;
             println!("{}", if part == Part::Rest { "started; leave it alone" } else { "now use it" });
@@ -192,8 +257,14 @@ fn record(out: &Path, args: &[String]) -> Result<()> {
             continue;
         }
         let signal = libc::WSTOPSIG(status);
+        let event = status >> 16;
+        if signal == libc::SIGSTOP && event == 0 && !program.is_thread(tid) {
+            program.early.insert(tid);
+            continue;
+        }
+        program.family(tid, event)?;
         // The upper half says which event of ours stopped it (a new thread).
-        let ours = status >> 16 != 0 || signal == libc::SIGSTOP;
+        let ours = event != 0 || signal == libc::SIGSTOP;
         let hit = if signal == libc::SIGTRAP && !ours { program.hit(tid)? } else { None };
         if let Some(Some(i)) = hit {
             let f = &program.functions[i];
@@ -262,6 +333,53 @@ mod tests {
         assert!(!list.is_empty() && list.len() < known.len(), "{} of {}", list.len(), known.len());
         assert!(list.contains_key(&super::super::id("main")));
         assert!(list.keys().all(|id| known.contains(id)));
+    }
+
+    #[inline(never)]
+    fn between_fork_and_exec() -> std::io::Result<()> {
+        std::hint::black_box(Ok(()))
+    }
+
+    #[inline(never)]
+    fn after_both_children() {
+        std::hint::black_box(());
+    }
+
+    /// Starts a program both ways: sharing this one's memory, and as a copy
+    /// that first runs code of its own.
+    #[test]
+    fn two_children() {
+        use std::os::unix::process::CommandExt as _;
+        assert!(std::process::Command::new("true").status().unwrap().success());
+        let mut copy = std::process::Command::new("true");
+        // SAFETY: the function does nothing.
+        unsafe { copy.pre_exec(between_fork_and_exec) };
+        assert!(copy.status().unwrap().success());
+        after_both_children();
+    }
+
+    #[test]
+    fn a_watched_program_can_start_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("list");
+        let me = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        let name = concat!(module_path!(), "::two_children").split_once("::").unwrap().1;
+        record(&out, &[me.clone(), "--exact".into(), name.into()]).unwrap();
+        let list = super::super::read_order(&std::fs::read(&out).unwrap());
+        let bytes = std::fs::read(&me).unwrap();
+        let file = object::File::parse(&*bytes).unwrap();
+        let after = file.symbols().filter_map(|s| s.name().ok()).find(|n| n.contains("after_both_children")).unwrap();
+        assert!(list.contains_key(&super::super::id(after)), "both ran, and the program went on");
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("no-program");
+        // The names of this one, in a file that can't be run.
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        assert!(record(&dir.path().join("list"), &[program.to_string_lossy().into_owned()]).unwrap_err().contains("can't be started"));
     }
 
     #[test]

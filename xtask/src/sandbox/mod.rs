@@ -496,6 +496,8 @@ fn start_shell(sb: &Sandbox, state: &State) -> Result<()> {
     cmd.args(bwrap_args(sb, &state.bin));
     if std::env::var_os(RECORD_ORDER).is_some() {
         let me = std::env::current_exe().map_err(|e| format!("this program's own path: {e}"))?;
+        // /home is another one in there; this program may live under it.
+        cmd.arg("--ro-bind").arg(&me).arg(&me);
         cmd.arg(me).args(["link-order", "record", "--out"]).arg(sb.root.join("link-order.bin"));
     }
     cmd.arg(&state.bin).arg("run").env("RUST_LOG", std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into()));
