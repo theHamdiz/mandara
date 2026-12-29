@@ -396,11 +396,16 @@ impl Element for UniformList {
             );
         }
 
+        // Mandara patch: the container measures its scroll range against the
+        // whole box. Without the borders in it, the range ended that much
+        // short of the last item.
+        let bordered_content_size =
+            content_size + size(border.left + border.right, border.top + border.bottom);
         self.interactivity.prepaint(
             global_id,
             inspector_id,
             bounds,
-            content_size,
+            bordered_content_size,
             window,
             cx,
             |_style, mut scroll_offset, hitbox, window, cx| {
@@ -692,32 +697,42 @@ fn scrolled_to_item(
 ) -> Pixels {
     let max_scroll = (item_height * item_count - list_height).max(Pixels::ZERO);
     let scroll_top = (-offset).clamp(Pixels::ZERO, max_scroll);
-    let item_index = if y_flipped {
-        item_count.saturating_sub(request.item_index + 1)
-    } else {
+    let item_index = if !y_flipped {
         request.item_index
+    } else if request.item_index < item_count {
+        item_count - 1 - request.item_index
+    } else {
+        // Past the end (`scroll_to_bottom`): the visual bottom.
+        item_count
     };
     let item_top = item_height * item_index;
     let item_bottom = item_top + item_height;
     let offset_pixels = item_height * request.offset;
+    // The offset shrinks the viewport from the strategy's edge; the nearest
+    // edge can be either.
+    let (top_offset, bottom_offset) = match request.strategy {
+        ScrollStrategy::Top | ScrollStrategy::Center => (offset_pixels, Pixels::ZERO),
+        ScrollStrategy::Bottom => (Pixels::ZERO, offset_pixels),
+        ScrollStrategy::Nearest => (offset_pixels, offset_pixels),
+    };
 
     // is the selected item above/below currently visible items
-    let is_above = item_top < scroll_top + offset_pixels;
-    let is_below = item_bottom > scroll_top + list_height;
+    let is_above = item_top < scroll_top + top_offset;
+    let is_below = item_bottom > scroll_top + list_height - bottom_offset;
     if !(request.scroll_strict || is_above || is_below) {
         return -scroll_top;
     }
     let target = match request.strategy {
-        ScrollStrategy::Nearest if is_above => item_top - offset_pixels,
-        ScrollStrategy::Nearest if is_below => item_bottom - list_height,
+        ScrollStrategy::Nearest if is_above => item_top - top_offset,
+        ScrollStrategy::Nearest if is_below => item_bottom - list_height + bottom_offset,
         // Nearest, but the item is visible -> no scroll is required
         ScrollStrategy::Nearest => scroll_top,
-        ScrollStrategy::Top => item_top - offset_pixels,
+        ScrollStrategy::Top => item_top - top_offset,
         ScrollStrategy::Center => {
-            let viewport_height = list_height - offset_pixels;
-            item_top + item_height / 2.0 - (offset_pixels + viewport_height / 2.0)
+            let viewport_height = list_height - top_offset;
+            item_top + item_height / 2.0 - (top_offset + viewport_height / 2.0)
         }
-        ScrollStrategy::Bottom => item_bottom - list_height,
+        ScrollStrategy::Bottom => item_bottom - list_height + bottom_offset,
     };
     -target.clamp(Pixels::ZERO, max_scroll)
 }
@@ -865,6 +880,80 @@ mod test {
                 assert_eq!(view.index, ix);
                 assert_eq!(view.visible_range, ix..ix + 10);
             })
+        }
+    }
+
+    /// Where a request leaves a list of 30 items, 20 px each, five in view.
+    #[test]
+    fn a_scroll_request_keeps_to_its_edge_and_its_offset() {
+        use super::{DeferredScrollToItem, ScrollStrategy, scrolled_to_item};
+        use crate::px;
+
+        let from = |scroll_top: f32, y_flipped: bool, item_index: usize, strategy, offset: usize| {
+            let request = DeferredScrollToItem { item_index, strategy, offset, scroll_strict: false };
+            -scrolled_to_item(request, px(-scroll_top), y_flipped, 30, px(20.), px(100.)).as_f32()
+        };
+        assert_eq!(from(0., false, 14, ScrollStrategy::Bottom, 0), 200.);
+        assert_eq!(from(0., false, 14, ScrollStrategy::Bottom, 1), 220.);
+        assert_eq!(from(200., false, 14, ScrollStrategy::Bottom, 1), 220., "it was in the reserved row");
+        assert_eq!(from(200., false, 10, ScrollStrategy::Bottom, 1), 200., "the top edge reserves nothing");
+        assert_eq!(from(0., false, 14, ScrollStrategy::Nearest, 1), 220.);
+        assert_eq!(from(400., false, 14, ScrollStrategy::Nearest, 1), 260.);
+        assert_eq!(from(0., false, 14, ScrollStrategy::Top, 1), 260.);
+        // To the very end, also where item 0 is the last one down.
+        assert_eq!(from(0., false, usize::MAX, ScrollStrategy::Bottom, 0), 500.);
+        assert_eq!(from(0., true, usize::MAX, ScrollStrategy::Bottom, 0), 500.);
+        assert_eq!(from(0., true, 0, ScrollStrategy::Bottom, 0), 500.);
+        assert_eq!(from(500., true, 29, ScrollStrategy::Top, 0), 0.);
+    }
+
+    /// The last item of a list with a border ends above the border.
+    #[gpui::test]
+    fn the_last_item_clears_the_border(cx: &mut TestAppContext) {
+        use crate::{Context, Pixels, ScrollStrategy, UniformListScrollHandle, Window, canvas, prelude::*, px, uniform_list};
+        use std::{cell::Cell, rc::Rc};
+
+        struct TestView {
+            scroll_handle: UniformListScrollHandle,
+            end: Rc<Cell<Pixels>>,
+        }
+        impl Render for TestView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let end = self.end.clone();
+                uniform_list("entries", 15, move |range, _, _| {
+                    range
+                        .map(|ix| {
+                            let end = end.clone();
+                            canvas(
+                                move |bounds, _, _| {
+                                    if ix == 14 {
+                                        end.set(bounds.bottom());
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .h(px(20.))
+                            .w_full()
+                        })
+                        .collect()
+                })
+                .track_scroll(&self.scroll_handle)
+                .border_2()
+                .w(px(100.))
+                .h(px(100.))
+            }
+        }
+
+        let (scroll_handle, end) = (UniformListScrollHandle::new(), Rc::new(Cell::new(px(0.))));
+        let window = cx.add_window({
+            let (scroll_handle, end) = (scroll_handle.clone(), end.clone());
+            move |_, _| TestView { scroll_handle, end }
+        });
+        scroll_handle.scroll_to_item(14, ScrollStrategy::Bottom);
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        for _ in 0..2 {
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            assert_eq!(end.get(), px(98.));
         }
     }
 
