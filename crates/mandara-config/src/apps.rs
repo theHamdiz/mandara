@@ -607,7 +607,9 @@ pub fn current_desktops() -> Vec<String> {
     std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(String::from).collect()
 }
 
-/// Autostart entries: user files override system ones of the same id.
+/// Autostart entries. A file replaces the ones of the same id in the
+/// folders after its own: yours the system's, and a system folder those
+/// later in `XDG_CONFIG_DIRS`.
 pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEntry> {
     let mut out: BTreeMap<String, AutostartEntry> = BTreeMap::new();
     let read = |dir: &Path, origin: AutostartOrigin, out: &mut BTreeMap<String, AutostartEntry>| {
@@ -622,7 +624,7 @@ pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEnt
             let gnome_off = text.lines().any(|l| l.trim() == "X-GNOME-Autostart-enabled=false");
             let entry = AutostartEntry {
                 id: id.clone(),
-                name: if e.name.is_empty() { id.trim_end_matches(".desktop").to_string() } else { e.name },
+                name: e.name,
                 exec: e.exec,
                 icon: e.icon,
                 comment: e.comment,
@@ -633,18 +635,19 @@ pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEnt
                 not_show_in: desktop_list(&text, "NotShowIn="),
                 try_exec: text.lines().find_map(|l| l.trim().strip_prefix("TryExec=")).unwrap_or_default().trim().to_string(),
             };
-            match out.get_mut(&id) {
-                // A user copy of a system entry: keep "System" (it can't be
-                // removed, only disabled) but take the user's state.
-                Some(existing) if origin == AutostartOrigin::User => {
-                    existing.enabled = entry.enabled;
-                    existing.mandara = entry.mandara;
-                }
-                Some(_) => {}
-                None => {
-                    out.insert(id, entry);
-                }
-            }
+            let entry = match out.remove(&id) {
+                // Still "System": it can't be removed, only turned off. What
+                // describes it may be left out of the file that replaces it.
+                Some(replaced) => AutostartEntry {
+                    name: if entry.name.is_empty() { replaced.name } else { entry.name },
+                    icon: if entry.icon.is_empty() { replaced.icon } else { entry.icon },
+                    comment: if entry.comment.is_empty() { replaced.comment } else { entry.comment },
+                    origin: replaced.origin,
+                    ..entry
+                },
+                None => entry,
+            };
+            out.insert(id, entry);
         }
     };
     for dir in system.iter().rev() {
@@ -652,6 +655,9 @@ pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEnt
     }
     read(user, AutostartOrigin::User, &mut out);
     let mut list: Vec<AutostartEntry> = out.into_values().collect();
+    for e in list.iter_mut().filter(|e| e.name.is_empty()) {
+        e.name = e.id.trim_end_matches(".desktop").to_string();
+    }
     list.sort_by_key(|e| e.name.to_lowercase());
     list
 }
@@ -701,9 +707,20 @@ fn set_key(text: &str, key: &str, value: &str) -> String {
 pub fn set_autostart_enabled_in(user: &Path, system: &[PathBuf], id: &str, enabled: bool) -> Result<()> {
     check_autostart_id(id)?;
     let target = user.join(id);
-    let source = if target.is_file() { Some(target.clone()) } else { system.iter().map(|d| d.join(id)).find(|p| p.is_file()) };
-    let Some(source) = source else { bail!("no autostart entry {id}") };
-    let text = std::fs::read_to_string(&source).with_context(|| format!("reading {}", source.display()))?;
+    let read = |path: &Path| std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()));
+    let provided = system.iter().map(|d| d.join(id)).find(|p| p.is_file());
+    let text = match (target.is_file(), provided) {
+        (true, provided) => {
+            let own = read(&target)?;
+            match provided {
+                // It only turned the system's off, and has nothing to start.
+                Some(provided) if enabled && parse_desktop(id, &own).exec.trim().is_empty() => read(&provided)?,
+                _ => own,
+            }
+        }
+        (false, Some(provided)) => read(&provided)?,
+        (false, None) => bail!("no autostart entry {id}"),
+    };
     let mut updated = set_key(&text, "Hidden", if enabled { "false" } else { "true" });
     if text.lines().any(|l| l.trim().starts_with("X-GNOME-Autostart-enabled=")) {
         updated = set_key(&updated, "X-GNOME-Autostart-enabled", if enabled { "true" } else { "false" });
@@ -970,6 +987,42 @@ mod tests {
         assert!(ids(autostart_to_run(&entries, &desktops, exists)).iter().any(|i| i == "plain.desktop"), "turning it back on in Studio starts it");
         assert!(ids(autostart_to_run(&entries, &["GNOME".into()], exists)).iter().any(|i| i == "gnome-only.desktop"));
         assert!(!AppsConfig::default().run_autostart, "opt-in: compositor configs often start the same apps");
+    }
+
+    /// A file of the same name replaces a system entry as a whole, from the
+    /// folder that comes first.
+    #[test]
+    fn your_autostart_entry_replaces_the_system_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (user, first, second) = (dir.path().join("autostart"), dir.path().join("first"), dir.path().join("second"));
+        let write = |dir: &Path, name: &str, body: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join(name), format!("[Desktop Entry]\nType=Application\n{body}")).unwrap();
+        };
+        let systems = vec![first.clone(), second.clone()];
+        let entry = |id: &str| autostart_entries_in(&user, &systems).into_iter().find(|e| e.id == id).unwrap();
+        write(&second, "ime.desktop", "Name=Input\nIcon=ime\nExec=/usr/bin/ime\nOnlyShowIn=KDE;\nTryExec=/nonexistent/ime\n");
+        write(&user, "ime.desktop", "Name=My input\nExec=ime --disable cloud\nHidden=false\n");
+        let ime = entry("ime.desktop");
+        assert_eq!((ime.name.as_str(), ime.exec.as_str(), ime.origin), ("My input", "ime --disable cloud", AutostartOrigin::System));
+        assert_eq!(ime.icon, "ime", "what yours leaves out is still shown");
+        assert_eq!(autostart_to_run(&[ime], &["Hyprland".into()], |_| false).len(), 1, "with its own rules");
+
+        write(&second, "agent.desktop", "Name=Agent\nExec=agent --old\n");
+        write(&first, "agent.desktop", "Name=Agent\nExec=agent --new\n");
+        assert_eq!(entry("agent.desktop").exec, "agent --new", "the first folder in XDG_CONFIG_DIRS wins");
+
+        // A file that only turns the entry off knows no command of its own.
+        write(&user, "agent.desktop", "Hidden=true\n");
+        let off = entry("agent.desktop");
+        assert!(!off.enabled && off.name == "Agent");
+        set_autostart_enabled_in(&user, &systems, "agent.desktop", true).unwrap();
+        let on = entry("agent.desktop");
+        assert!(on.enabled && on.exec == "agent --new", "{on:?}");
+        // Yours keeps its command through the switch.
+        set_autostart_enabled_in(&user, &systems, "ime.desktop", false).unwrap();
+        set_autostart_enabled_in(&user, &systems, "ime.desktop", true).unwrap();
+        assert_eq!(entry("ime.desktop").exec, "ime --disable cloud");
     }
 
     #[test]

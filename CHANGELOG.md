@@ -14,6 +14,10 @@ On NixOS, released versions of Mandara now download instead of compiling.
 - **A tidy website on phones.** The release badge keeps its dot round and uses
   a shorter description to fit on one line on narrow screens. Thanks to
   @wey-gu.
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
 
 ## 0.72.1 — 2026-12-29
 
