@@ -32,10 +32,11 @@ monitor, and logging out works on Hyprland with a Lua config.
   startup file in `~/.config/autostart`, Mandara now uses all of it, with your
   command and options, in place of the system's. Thanks to @haooodev for the
   report.
-Logging out works on Hyprland with a Lua config.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
   reads, Mandara now asks it to exit the way it expects. Older versions log out
   as before. Thanks to @haooodev for the fix.
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
 
 ## 0.73.0 — 2026-12-29
 
@@ -100,8 +101,6 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
-- **The Arch packages build from source again,** with their own tests on.
-  Thanks to @THMonster for the report.
 
 ## 0.72.2 — 2026-12-29
 
