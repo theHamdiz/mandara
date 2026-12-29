@@ -125,8 +125,7 @@ pub(super) fn bar(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -
     let glyph = icon("rss", crate::style::bar_icon(BAR_ICON_PX), if unread > 0 { readable(palette.primary, palette) } else { palette.on_surface });
     let accent = readable(palette.primary, palette);
     match style {
-        // The bar's chips read left to right in every language.
-        BarStyle::Count => div().ltr_row().items_center().gap(px(BAR_GAP)).child(glyph)
+        BarStyle::Count => div().row().items_center().gap(px(BAR_GAP)).child(glyph)
             .when(unread > 0, |el| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).child(count_text(unread))))
             .into_any_element(),
         BarStyle::Icon => div().relative().child(glyph)

@@ -627,8 +627,8 @@ mod tests {
     #[test]
     fn gone_check_catches_dead_unplugged_replaced_and_resized_outputs() {
         let outs = [
-            mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080 },
-            mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2560, height: 1440 },
+            mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080, mode: None },
+            mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2560, height: 1440, mode: None },
         ];
         let d1 = Some(gpui::DisplayId::new(1));
         let d2 = Some(gpui::DisplayId::new(2));
@@ -642,7 +642,7 @@ mod tests {
 
     #[test]
     fn surviving_panels_keep_live_session_across_resize_but_drop_on_unplug() {
-        let outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1280, height: 720 }];
+        let outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1280, height: 720, mode: None }];
         let live = vec![
             ("media".to_string(), "HDMI-A-1".to_string()),
             ("calendar".to_string(), "HDMI-A-2".to_string()),
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(reopened, vec![("media".to_string(), "HDMI-A-1".to_string(), Some((300.0, 200.0)))]);
 
         // Unsized output is treated as unplugged and does not reopen immediately.
-        let zero_outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 0, height: 720 }];
+        let zero_outs = [mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 0, height: 720, mode: None }];
         assert!(surviving_panels_on_changed_outputs(&gone, Some(&zero_outs), &live, &origins).is_empty());
     }
 }

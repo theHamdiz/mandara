@@ -6,9 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara settles on less memory, Studio shows everyone who built it, a bar item
-hides without losing its place, and rotated monitors are captured the right
-way up.
+The bar turns around in Arabic and other right-to-left languages, Studio shows
+everyone who built Mandara, a bar item hides without losing its place,
+networks and Bluetooth devices show as their panels open, and Mandara settles
+on less memory.
 
 ### New
 
@@ -16,6 +17,10 @@ way up.
   designer has an eye button: press it and the item leaves the bar but keeps
   its place, press it again and it is back where it was. Works on the side bars
   too. Thanks to @pirate-boop.
+- **A bar that reads right to left.** In Arabic, Persian and Urdu the whole bar
+  is mirrored: the launcher and workspace 1 start on the right, the status items
+  end on the left, and every item, custom ones and plugins included, follows.
+  Studio's bar designer shows it the same way.
 - **Meet the people behind Mandara.** Studio → About shows them as a grid of
   round pictures. Rest the pointer on one and it grows into a card with their
   name and contributions; click it to open their profile. Search finds anyone,
@@ -34,6 +39,16 @@ way up.
   @Nasrullaunais.
 - **Lighter in memory.** Mandara takes about a fifth less memory at rest and
   over a quarter less after you have opened many panels, and is just as fast.
+- **Nearby networks and devices, without asking.** Opening the Network panel
+  looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
+  devices when none is connected, and a search you start there ends when the
+  panel closes. Thanks to @tachy001 for the idea.
+- **The machine card names your real screen.** The desktop widget shows the
+  display's own resolution, refresh rate and scale, such as 2256×1504 @ 60 Hz
+  (1.5×), and Studio lets you pick which lines it shows. Thanks to @tachy001.
+- **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
+  as the Latin text and numbers beside it, and Arabic dates spell the day and
+  month in full (الثلاثاء 29 ديسمبر).
 
 ### Fixed
 
@@ -54,6 +69,12 @@ way up.
   sidebar tab strip and Studio now fade out into the glass behind them instead
   of painting a solid strip on top, and each edge fades only while there is
   more to scroll. Thanks to @Nasrullaunais.
+- **The Dock's menus open beside the Dock** on every edge of the screen, also
+  where the Dock or the bar keeps windows away. Thanks to @JiangZichuanl for the
+  report.
+- **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
+  only to pick from another tool's list is left alone, and an old `auto`
+  location no longer warns on every command. Thanks to @tachy001 for the report.
 - **Click a search field where you like.** On Studio's About and GPUI Universe
   pages the whole field now takes the click, not only its text.
 

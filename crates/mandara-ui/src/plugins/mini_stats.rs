@@ -20,6 +20,7 @@ use mandara_theme::MandaraPalette;
 
 use super::fn_view;
 use super::panel_fx::redraw_in;
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::text;
@@ -106,7 +107,7 @@ impl Live {
 fn pair(glyph: &'static str, value: SharedString, hot: bool, vertical: bool, palette: &MandaraPalette) -> AnyElement {
     let ink = if hot { palette.warning_amber } else { palette.on_surface };
     div()
-        .flex()
+        .row()
         .when(vertical, |el| el.flex_col())
         .items_center()
         .gap(px(PAIR_GAP_PX))
@@ -141,7 +142,7 @@ fn view(live: &Rc<RefCell<Live>>, palette: &MandaraPalette, window: &mut Window,
     let Some(r) = live.borrow().readings.clone() else { return div().into_any_element() };
     let vertical = crate::bar::vertical(cx);
     div()
-        .flex()
+        .row()
         .when(vertical, |el| el.flex_col().text_size(px(text::LABEL)))
         .items_center()
         .gap(px(GAP_PX))

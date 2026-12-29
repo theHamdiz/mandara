@@ -9,6 +9,7 @@ use mandara_config::bar_styles::BarStyle;
 use mandara_core::ToGpui;
 use mandara_theme::MandaraPalette;
 use mandara_ui::bar::layout::{Metrics, compute};
+use mandara_ui::bidi::{Bidi as _, rtl};
 
 use super::Preset;
 use crate::tokens::{
@@ -132,10 +133,10 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     .h(px(MOCK_BAR_PX))
                     .rounded_b(px(RADIUS_6_PX))
                     .bg(bar)
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(MOCK_GAP_PX))
-                    .pl(px(MOCK_RAIL_PX + MOCK_GAP_PX))
+                    .px(px(MOCK_RAIL_PX + MOCK_GAP_PX))
                     .child(dot(MOCK_BUTTON_PX, button))
                     .child(dot(MOCK_BUTTON_PX, button))
                     .child(dot(MOCK_BUTTON_PX, button))
@@ -147,7 +148,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                 let (x, y) = corner_mark(MOCK_RAIL_PX, MOCK_BAR_PX, MOCK_BUTTON_PX);
                 dot(MOCK_BUTTON_PX, accent)
                     .absolute()
-                    .left(px(x))
+                    .inset_start(px(x))
                     .bottom(px(y))
             }),
         BarStyle::TileDock => div()
@@ -211,7 +212,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
             };
             div()
                 .size_full()
-                .flex()
+                .row()
                 .items_start()
                 .justify_between()
                 .child(group(3))
@@ -245,7 +246,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     .rounded(px(RADIUS_3_PX))
                     .bg(bar)
                     .px(px(MOCK_STAT_GAP_PX * 2.0))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(MOCK_STAT_GAP_PX * 2.0))
                     .child(block(MOCK_STAT_PX, MOCK_STAT_PX, RADIUS_1_5_PX, tile))
@@ -279,7 +280,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                 };
             div()
                 .size_full()
-                .flex()
+                .row()
                 .items_end()
                 .justify_between()
                 .child(dock(3))
@@ -331,7 +332,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
         }
         BarStyle::Taskbar => {
             // A full-width strip at the bottom: the launcher and app icons
-            // in the middle, the status cluster and a stacked clock right.
+            // in the middle, the status cluster and a stacked clock at its end.
             let clock = div()
                 .flex_none()
                 .flex()
@@ -350,7 +351,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     tile,
                 ));
             let apps = div()
-                .flex()
+                .row()
                 .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
                 .child(block(MOCK_BUTTON_PX, MOCK_BUTTON_PX, RADIUS_1_5_PX, button))
                 .children(
@@ -362,14 +363,14 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     .h(px(MOCK_BAR_PX))
                     .bg(bar)
                     .px(px(MOCK_GAP_PX))
-                    .flex()
+                    .row()
                     .items_center()
-                    .child(div().flex_1().child(dot(MOCK_DOT_PX, tile)))
+                    .child(div().flex_1().row().child(dot(MOCK_DOT_PX, tile)))
                     .child(apps)
                     .child(
                         div()
                             .flex_1()
-                            .flex()
+                            .row()
                             .justify_end()
                             .items_center()
                             .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
@@ -398,11 +399,12 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                         .h(px(MOCK_TOP_PX))
                         .rounded_t(px(RADIUS_6_PX))
                         .bg(bar)
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_between()
                         .pl(px(MOCK_RAIL_PX + MOCK_GAP_PX))
-                        .pr(px(MOCK_GAP_PX))
+                        // Clear of the launcher where the bar starts.
+                        .pr(px(if rtl() { MOCK_RAIL_PX + MOCK_GAP_PX } else { MOCK_GAP_PX }))
                         .child(block(MOCK_TILE_W_PX, MOCK_DOT_PX, RADIUS_1_5_PX, tile))
                         .child(block(
                             MOCK_TILE_W_PX / 2.0,
@@ -438,7 +440,7 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                 // The launcher where the line turns the corner.
                 .child({
                     let (x, y) = corner_mark(MOCK_RAIL_PX, MOCK_TOP_PX, MOCK_DOT_PX);
-                    dot(MOCK_DOT_PX, accent).absolute().left(px(x)).top(px(y))
+                    dot(MOCK_DOT_PX, accent).absolute().inset_start(px(x)).top(px(y))
                 })
         }
         BarStyle::MontazaPier => {
@@ -470,12 +472,12 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     .bg(bar)
                     .shadow_sm()
                     .px(px(MOCK_SEGMENT_GAP_PX * 2.0))
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
                             .child(chip(MOCK_PIER_CHIP_PX).bg(accent))
                             .child(chip(MOCK_TILE_W_PX)),

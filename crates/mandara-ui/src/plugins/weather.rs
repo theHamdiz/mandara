@@ -517,14 +517,13 @@ pub fn register(r: &mut PluginRegistry) {
                 move |palette, _, cx| {
                     let cx: &App = cx;
                     let Some(w) = hub(cx).read(cx).weather.weather.as_ref() else {
-                        return div().ltr_row().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
+                        return div().row().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
                     };
                     let cfg = config(cx).read(cx).snapshot();
                     let mut cache = bar_cache.borrow_mut();
                     let l = labels(&mut cache, w, &cfg);
                     div()
-                        // The bar's chips read left to right in every language.
-                        .ltr_row()
+                        .row()
                         .items_center()
                         .gap(px(CHIP_GAP_PX))
                         .child(icon(condition_icon(w.condition, w.is_day), crate::style::bar_icon(CHIP_ICON_PX), icon_color(w.condition, w.is_day, palette)))

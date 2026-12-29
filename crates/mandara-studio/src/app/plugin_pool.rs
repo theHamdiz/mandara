@@ -1140,9 +1140,15 @@ pub(crate) fn zone_of(cfg: &ShellConfig, id: &str) -> Option<Lane> {
     None
 }
 
-/// A zone's name: the bar's ends are its top and bottom when it stands on
-/// a side of the screen.
+/// A zone's name, by the side of the screen it is on: the bar's ends are its
+/// top and bottom when it stands on a side edge, and a right-to-left
+/// language's bar starts on the right.
 pub(crate) fn zone_title(lane: Lane, vertical: bool) -> &'static str {
+    let lane = match lane {
+        Lane::Left if !vertical && mandara_ui::bidi::rtl() => Lane::Right,
+        Lane::Right if !vertical && mandara_ui::bidi::rtl() => Lane::Left,
+        lane => lane,
+    };
     match (lane, vertical) {
         (Lane::Left, false) => tk("Left"),
         (Lane::Center, false) => tk("Center"),
@@ -1176,6 +1182,16 @@ pub(crate) fn nudge_in(c: &mut ShellConfig, lane: Lane, id: &str, delta: isize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zone is named by the side of the screen it is on.
+    #[test]
+    fn a_right_to_left_bar_names_its_zones_by_their_side() {
+        use mandara_i18n::{Lang, with_language};
+        let names = |lang, vertical| with_language(Some(lang), || [Lane::Left, Lane::Center, Lane::Right].map(|lane| zone_title(lane, vertical)));
+        assert_eq!(names(Lang::En, false), ["Left", "Center", "Right"]);
+        assert_eq!(names(Lang::Ar, false), ["Right", "Center", "Left"]);
+        assert_eq!(names(Lang::Ar, true), ["Top", "Middle", "Bottom"]);
+    }
 
     fn index() -> PoolIndex {
         PoolIndex::build(
