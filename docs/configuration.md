@@ -721,7 +721,8 @@ Kinds:
 - **`fetch`**, **`screen-time`**, **`prayer`**, **`search`**, **`glance`**,
   **`github`**, **`currency`**, **`ai-usage`**, **`games`**
   (`desktop-info`) — the machine card (`layout` = `terminal`, `rows`,
-  `grid`; `logo`, `colors`), screen time (`days`, `apps`; needs the Screen
+  `grid`; `rows`, the lines shown: `os`, `kernel`, `compositor`, `cpu`,
+  `gpu`, `memory`, `uptime`, `shell`, `screen`; `logo`, `colors`), screen time (`days`, `apps`; needs the Screen
   time plugin), prayer times (`layout` = `ring`, `list`; `arabic_names`;
   needs the Prayer times plugin), a search field (`width`, `shape`,
   `placeholder`; opens the launcher), at a glance (`weather`). GitHub:

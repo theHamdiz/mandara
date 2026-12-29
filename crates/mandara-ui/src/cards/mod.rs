@@ -803,6 +803,7 @@ mod tests {
             y: 0,
             width: w,
             height: h,
+            mode: None,
         }
     }
 

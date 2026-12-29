@@ -678,12 +678,46 @@ pub enum FetchLayout {
     Grid,
 }
 
+/// One line of the machine card.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FetchRow {
+    Os,
+    Kernel,
+    Compositor,
+    Cpu,
+    Gpu,
+    Memory,
+    Uptime,
+    Shell,
+    /// The displays' own resolution, refresh rate and scale.
+    Screen,
+}
+
+impl FetchRow {
+    /// Every line, in display order.
+    pub const ALL: [FetchRow; 9] = [Self::Os, Self::Kernel, Self::Compositor, Self::Cpu, Self::Gpu, Self::Memory, Self::Uptime, Self::Shell, Self::Screen];
+
+    /// Switches `self` in `rows` on or off, keeping the display order.
+    pub fn toggle_in(self, rows: &mut Vec<FetchRow>) {
+        if rows.contains(&self) {
+            // (A file edited by hand may name it twice.)
+            rows.retain(|r| *r != self);
+        } else {
+            rows.push(self);
+            rows.sort_by_key(|r| Self::ALL.iter().position(|a| a == r));
+        }
+    }
+}
+
 /// Your machine at a glance: system, kernel, compositor, processor,
 /// graphics, memory, uptime, shell, screen.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FetchWidget {
     pub layout: FetchLayout,
+    /// The lines shown (only what is known of them).
+    pub rows: Vec<FetchRow>,
     /// The distribution's logo.
     pub logo: bool,
     /// A row of the theme's colours under it.
@@ -694,7 +728,7 @@ pub struct FetchWidget {
 
 impl Default for FetchWidget {
     fn default() -> Self {
-        Self { layout: FetchLayout::Terminal, logo: true, colors: true, look: Look::default(), locale: TextOptions::default() }
+        Self { layout: FetchLayout::Terminal, rows: FetchRow::ALL.to_vec(), logo: true, colors: true, look: Look::default(), locale: TextOptions::default() }
     }
 }
 
