@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Logging out works on Hyprland with a Lua config.
+
+### Fixed
+
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
+
 ## 0.73.0 — 2026-12-29
 
 Make as many new Looks as you like, see your windows from the taskbar, and
