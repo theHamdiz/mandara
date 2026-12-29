@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, FontWeight, IntoElement, ParentElement, Pixels, SharedString, Size, Styled, div, px, size};
+use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels, SharedString, Size, StatefulInteractiveElement as _, Styled, div, px, size};
 use mandara_core::ToGpui as _;
 use mandara_i18n::t;
 use mandara_plugins::{PanelCx, PanelSpec};
@@ -72,16 +72,10 @@ fn shown(open: bool, layouts: &Rc<Layouts>, size: &Rc<Cell<Size<Pixels>>>, cx: &
     });
     let (layouts, size) = (layouts.clone(), size.clone());
     cx.spawn(async move |cx| {
-        let mut found = task.await;
+        let found = task.await;
         cx.update(|cx| {
             if layouts.look.get() != look {
                 return;
-            }
-            // No keymap to read (no keyboard plugged in): the layout the
-            // bar shows is the one there is.
-            if found.is_empty() {
-                let active = hub(cx).read(cx).keyboard_layout.clone();
-                found.extend((!active.is_empty()).then_some((None, active)));
             }
             size.set(panel_size(found.len()));
             layouts.list.replace(found.into_iter().map(|(xkb, name)| Layout { code: short_code(&name).into(), name: name.into(), xkb }).collect());
@@ -91,15 +85,16 @@ fn shown(open: bool, layouts: &Rc<Layouts>, size: &Rc<Cell<Size<Pixels>>>, cx: &
     .detach();
 }
 
-/// Switches to the layout and closes the list.
-fn choose(index: usize, layouts: &Layouts, cx: &mut App) {
+/// Switches to the layout, if the keymap has it, and closes the list.
+fn choose(name: &str, layouts: &Layouts, cx: &mut App) {
     let hub = hub(cx).read(cx);
     let Some(backend) = hub.compositor.clone() else { return };
     let list = layouts.list.borrow();
     let names: Vec<&str> = list.iter().map(|layout| layout.name.as_ref()).collect();
-    let ahead = ahead(&names, &hub.keyboard_layout, index);
+    let index = names.iter().position(|of| *of == name);
+    let way = index.map(|index| (index, ahead(&names, &hub.keyboard_layout, index)));
     drop(list);
-    if ahead != Some(0) {
+    if let Some((index, ahead)) = way.filter(|(_, ahead)| *ahead != Some(0)) {
         cx.background_executor()
             .spawn(async move {
                 if let Err(err) = backend.select_keyboard_layout(index, ahead) {
@@ -108,7 +103,13 @@ fn choose(index: usize, layouts: &Layouts, cx: &mut App) {
             })
             .detach();
     }
-    crate::state::shell(cx).update(cx, |s, cx| s.set_panel(None, cx));
+    if !crate::floating::close(ID, cx) {
+        crate::state::shell(cx).update(cx, |s, cx| {
+            if s.panel.as_deref() == Some(ID) {
+                s.set_panel(None, cx);
+            }
+        });
+    }
 }
 
 fn badge(code: SharedString, active: bool, palette: &MandaraPalette) -> AnyElement {
@@ -142,7 +143,11 @@ pub(super) fn panel(panel_cx: &PanelCx, window: &mut gpui::Window, cx: &mut App)
             let active = hub(cx).read(cx).keyboard_layout.clone();
             let config = crate::state::config(cx);
             let keyboard = &config.read(cx).get().compositor.input.keyboard;
-            let list = layouts.list.borrow();
+            let read = layouts.list.borrow();
+            // No keymap to read (no keyboard plugged in): the layout the bar
+            // shows is the one there is.
+            let only = (read.is_empty() && !active.is_empty()).then(|| Layout { code: short_code(&active).into(), name: active.clone().into(), xkb: None });
+            let list = only.as_ref().map_or(&read[..], std::slice::from_ref);
             let rows: Vec<AnyElement> = list
                 .iter()
                 .enumerate()
@@ -152,8 +157,17 @@ pub(super) fn panel(panel_cx: &PanelCx, window: &mut gpui::Window, cx: &mut App)
                     let label = keyboard.label_for(&layout.name).or_else(|| layout.xkb.as_deref().and_then(|name| keyboard.label_for(name)));
                     let code = label.map_or_else(|| layout.code.clone(), |label| label.to_owned().into());
                     let check = on.then(|| crate::icons::icon("check", CHECK_PX, palette.primary).into_any_element());
-                    let layouts = layouts.clone();
-                    list_row(("keyboard-layout", i), badge(code, on, palette), layout.name.clone(), None, check, on, palette, move |_, cx| choose(i, &layouts, cx)).into_any_element()
+                    let (layouts, name, ring) = (layouts.clone(), layout.name.clone(), palette.primary);
+                    list_row(("keyboard-layout", i), badge(code, on, palette), layout.name.clone(), None, check, on, palette, move |_, cx| choose(&name, &layouts, cx))
+                        .role(gpui::Role::RadioButton)
+                        .aria_label(layout.name.clone())
+                        .aria_selected(on)
+                        .focusable()
+                        .tab_index(0)
+                        .border_1()
+                        .border_color(ring.with_alpha(0.0).hsla())
+                        .focus_visible(move |style| style.border_color(ring.hsla()))
+                        .into_any_element()
                 })
                 .collect();
             let shown = list.len().clamp(1, ROWS_SHOWN) as f32;

@@ -26,7 +26,10 @@ pub(super) fn birthdays(text: &str) -> Vec<Event> {
                     "FN" => card.name = unescape(line.value).trim().to_string(),
                     "N" if card.parts.is_empty() => card.parts = spoken(line.value),
                     "UID" => card.uid = line.value.trim().to_string(),
-                    "BDAY" => card.born = birth_date(line.value),
+                    "BDAY" => {
+                        card.born = birth_date(line.value);
+                        card.bday = line.value.split('T').next().unwrap_or_default().chars().filter(char::is_ascii_digit).collect();
+                    }
                     _ => {}
                 }
             }
@@ -42,6 +45,9 @@ struct Card {
     /// The name from its parts, for a card without a full one.
     parts: String,
     born: Option<NaiveDate>,
+    /// The digits of the date as written: with the name, they tell cards
+    /// without a `UID` apart.
+    bday: String,
 }
 
 impl Card {
@@ -52,7 +58,7 @@ impl Card {
             return None;
         }
         Some(Event {
-            uid: format!("birthday:{}", if self.uid.is_empty() { &name } else { &self.uid }),
+            uid: if self.uid.is_empty() { format!("birthday:{name}:{}", self.bday) } else { format!("birthday:{}", self.uid) },
             summary: mandara_i18n::tf("{name}'s birthday", &[("name", &name)]),
             location: String::new(),
             description: String::new(),
@@ -133,7 +139,43 @@ mod tests {
         std::fs::write(dir.path().join("a.vcf"), CARDS).unwrap();
         std::fs::write(dir.path().join("b.ics"), "BEGIN:VEVENT\nUID:b\nDTSTART:20260102T100000Z\nEND:VEVENT\n").unwrap();
         std::fs::write(dir.path().join("notes.txt"), CARDS).unwrap();
-        let text = crate::calendar::load(dir.path().to_str().unwrap()).unwrap();
-        assert_eq!(parse(&text).len(), 4);
+        let load = || crate::calendar::load(dir.path().to_str().unwrap()).unwrap();
+        let loaded = load();
+        assert_eq!((parse(&loaded.text).len(), loaded.unread.len()), (4, 0));
+        // One that can't be read is named; the others still show.
+        std::fs::write(dir.path().join("c.vcf"), [0xff, 0xfe, 0x00]).unwrap();
+        let loaded = load();
+        assert_eq!(parse(&loaded.text).len(), 4);
+        assert!(matches!(&loaded.unread[..], [one] if one.contains("c.vcf")), "{:?}", loaded.unread);
+    }
+
+    #[test]
+    fn people_of_one_name_keep_their_own_birthdays() {
+        let card = |bday: &str| format!("BEGIN:VCARD\nFN:Alex Smith\nBDAY:{bday}\nEND:VCARD\n");
+        let shown = |cards: &str| {
+            let events: Vec<(usize, Event)> = parse(cards).into_iter().map(|e| (0, e)).collect();
+            occurrences(&events, Local.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap(), Local.with_ymd_and_hms(2028, 1, 1, 0, 0, 0).unwrap()).len()
+        };
+        assert_eq!(shown(&(card("1985-10-29") + &card("1990-10-29"))), 2);
+        assert_eq!(shown(&(card("1985-10-29") + &card("19851029"))), 1, "one person in two files");
+    }
+
+    /// Clocks go back on 29 October 2000, the first repeat of this birthday.
+    #[test]
+    fn a_birthday_lasts_one_day_whatever_the_clocks_do() {
+        const ZONE: &str = "Europe/Berlin";
+        if std::env::var("TZ").as_deref() != Ok(ZONE) {
+            let name = "calendar::contacts::tests::a_birthday_lasts_one_day_whatever_the_clocks_do";
+            let run = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env("TZ", ZONE).output().unwrap();
+            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stdout));
+            return;
+        }
+        let events: Vec<(usize, Event)> = parse("BEGIN:VCARD\nFN:Mona\nBDAY:1985-10-29\nEND:VCARD\n").into_iter().map(|e| (0, e)).collect();
+        let all = occurrences(&events, Local.with_ymd_and_hms(2000, 1, 1, 0, 0, 0).unwrap(), Local.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).unwrap());
+        assert_eq!(all.len(), 30);
+        for day in all {
+            let next = day.start.date_naive().succ_opt().unwrap().and_hms_opt(0, 0, 0).unwrap();
+            assert_eq!(day.end.naive_local(), next);
+        }
     }
 }

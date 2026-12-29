@@ -405,6 +405,15 @@ fn duration_between(a: When, b: When) -> chrono::Duration {
     b.local().signed_duration_since(a.local())
 }
 
+/// When the repeat of `event` that starts at `start` ends. All-day events
+/// last whole calendar days, whatever the clocks do on them.
+fn end_of(event: &Event, start: When) -> DateTime<Local> {
+    match (event.start, event.end, start) {
+        (When::Date(first), When::Date(last), When::Date(day)) => local_midnight(day + (last - first)),
+        _ => start.local() + duration_between(event.start, event.end),
+    }
+}
+
 /// Start times of `event` (recurring or not) before `to`, in order.
 fn instances(event: &Event, to: DateTime<Local>) -> Vec<When> {
     let Some(rule) = &event.rrule else { return vec![event.start] };
@@ -506,7 +515,6 @@ pub fn occurrences(events: &[(usize, Event)], from: DateTime<Local>, to: DateTim
     let overridden: HashSet<(String, DateTime<Local>)> = events.iter().filter_map(|(_, e)| e.recurrence_id.map(|r| (e.uid.clone(), r.local()))).collect();
     let mut out = Vec::new();
     for (source, event) in events {
-        let length = duration_between(event.start, event.end);
         for start in instances(event, to) {
             let local = start.local();
             if event.recurrence_id.is_none() && (event.exdates.iter().any(|x| x.local() == local) || overridden.contains(&(event.uid.clone(), local))) {
@@ -515,7 +523,7 @@ pub fn occurrences(events: &[(usize, Event)], from: DateTime<Local>, to: DateTim
             if event.summary.is_empty() && event.recurrence_id.is_some() {
                 continue; // a cancelled instance
             }
-            let end = local + length;
+            let end = end_of(event, start);
             if end <= from && local < from || local >= to {
                 continue;
             }
@@ -622,16 +630,30 @@ pub fn load_cached(location: &str) -> Option<String> {
     std::fs::read_to_string(cache_path(&url)).ok()
 }
 
+/// What was read of one calendar.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    pub text: String,
+    /// The files of a folder that couldn't be read, each with its reason.
+    pub unread: Vec<String>,
+}
+
+impl From<String> for Loaded {
+    fn from(text: String) -> Self {
+        Self { text, unread: Vec::new() }
+    }
+}
+
 /// Reads one calendar: downloads a subscription (falling back to the last
 /// cached copy when offline) or reads a local file (a folder is read as a
 /// vdir: every `.ics` and `.vcf` inside).
-pub fn load(location: &str) -> Result<String, String> {
+pub fn load(location: &str) -> Result<Loaded, String> {
     let location = location.trim();
     if is_remote(location) {
         let url = if let Some(rest) = location.strip_prefix("webcals://").or_else(|| location.strip_prefix("webcal://")) { format!("https://{rest}") } else { location.to_string() };
         let cache = cache_path(&url);
         if crate::offline::is_offline() {
-            return std::fs::read_to_string(&cache).map_err(|_| crate::offline::blocked());
+            return std::fs::read_to_string(&cache).map(Loaded::from).map_err(|_| crate::offline::blocked());
         }
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
         let fetched = agent.get(&url).call().map_err(|e| e.to_string()).and_then(|mut r| r.body_mut().with_config().limit(MAX_ICS_BYTES).read_to_string().map_err(|e| e.to_string()));
@@ -641,25 +663,30 @@ pub fn load(location: &str) -> Result<String, String> {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 let _ = std::fs::write(&cache, &text);
-                Ok(text)
+                Ok(text.into())
             }
-            Err(err) => std::fs::read_to_string(&cache).map_err(|_| format!("{url}: {err}")),
+            Err(err) => std::fs::read_to_string(&cache).map(Loaded::from).map_err(|_| format!("{url}: {err}")),
         };
     }
     let path = expand(location);
     if path.is_dir() {
-        let mut text = String::new();
+        let mut loaded = Loaded::default();
         let entries = std::fs::read_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         for entry in entries.flatten() {
             let p = entry.path();
             if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics") || e.eq_ignore_ascii_case("vcf")) {
-                text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
-                text.push('\n');
+                match std::fs::read_to_string(&p) {
+                    Ok(text) => {
+                        loaded.text.push_str(&text);
+                        loaded.text.push('\n');
+                    }
+                    Err(err) => loaded.unread.push(format!("{}: {err}", p.display())),
+                }
             }
         }
-        return Ok(text);
+        return Ok(loaded);
     }
-    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::read_to_string(&path).map(Loaded::from).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -748,7 +775,7 @@ mod tests {
         std::fs::write(dir.path().join("a.ics"), "BEGIN:VEVENT\nUID:a\nDTSTART:20260101T100000Z\nEND:VEVENT\n").unwrap();
         std::fs::write(dir.path().join("b.ics"), "BEGIN:VEVENT\nUID:b\nDTSTART:20260102T100000Z\nEND:VEVENT\n").unwrap();
         let text = load(dir.path().to_str().unwrap()).unwrap();
-        assert_eq!(parse_ics(&text).len(), 2, "a folder is read as a vdir");
+        assert_eq!(parse_ics(&text.text).len(), 2, "a folder is read as a vdir");
         assert!(load("/nonexistent/x.ics").is_err());
     }
 }

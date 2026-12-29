@@ -100,9 +100,14 @@ impl CalendarStore {
             for (i, s) in sources.iter().enumerate() {
                 // Offline mode: the last cached copy only, no request.
                 let offline = calendar::is_remote(&s.location) && mandara_services::offline::is_offline();
-                let text = if offline { calendar::load_cached(&s.location).ok_or_else(mandara_services::offline::blocked) } else { calendar::load(&s.location) };
-                match text {
-                    Ok(text) => events.extend(calendar::parse(&text).into_iter().map(|e| (i, e))),
+                let loaded = if offline { calendar::load_cached(&s.location).map(calendar::Loaded::from).ok_or_else(mandara_services::offline::blocked) } else { calendar::load(&s.location) };
+                match loaded {
+                    Ok(loaded) => {
+                        events.extend(calendar::parse(&loaded.text).into_iter().map(|e| (i, e)));
+                        if !loaded.unread.is_empty() {
+                            errors.push((i, loaded.unread.join("; ")));
+                        }
+                    }
                     Err(err) => errors.push((i, err)),
                 }
             }

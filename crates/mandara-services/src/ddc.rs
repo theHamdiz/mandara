@@ -349,11 +349,17 @@ pub fn monitors() -> Vec<DdcMonitor> {
 /// and no other graphics card has one of that name. Blocks like
 /// [`monitors`], for that monitor only.
 pub fn monitor(connector: &str) -> Option<DdcMonitor> {
-    let answers = external_connectors().into_iter().filter(|(name, _)| name == connector).map(|(connector, place)| {
-        let (bus, brightness, max) = bus_for(&place)?;
-        Some(DdcMonitor { connector, place, bus, brightness, max })
-    });
-    the_one(answers).ok().flatten()
+    let (connector, place) = only_named(external_connectors(), connector)?;
+    let (bus, brightness, max) = bus_for(&place)?;
+    Some(DdcMonitor { connector, place, bus, brightness, max })
+}
+
+/// The connector of that name, unless a second card has one too: which of
+/// them is meant isn't known, even if only one answers.
+fn only_named(connectors: Vec<(String, String)>, name: &str) -> Option<(String, String)> {
+    let mut named = connectors.into_iter().filter(|(connector, _)| connector == name);
+    let one = named.next()?;
+    named.next().is_none().then_some(one)
 }
 
 /// `percent` within `min_percent..=100`. Never panics: a floor above 100
@@ -409,6 +415,15 @@ fn write_percent(bus: u32, max: u16, percent: f64, min_percent: u32) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_on_two_cards_names_no_monitor() {
+        let place = |card: &str, name: &str| (name.to_string(), format!("{card}-{name}"));
+        let cards = vec![place("card0", "DP-1"), place("card1", "DP-1"), place("card1", "DP-2")];
+        assert_eq!(only_named(cards.clone(), "DP-2"), Some(place("card1", "DP-2")));
+        assert_eq!(only_named(cards.clone(), "DP-1"), None);
+        assert_eq!(only_named(cards, "DP-3"), None);
+    }
 
     #[test]
     fn brightness_floor_never_panics() {

@@ -25,6 +25,8 @@ struct Monitor {
     confirmed: Option<f32>,
     /// Counts reads and writes: only the newest one's answer counts.
     asked: u64,
+    /// The newest one that has ended.
+    ended: u64,
     /// It answered none so far, or stopped answering.
     silent: bool,
 }
@@ -42,11 +44,31 @@ impl Monitor {
         if level.is_some() {
             self.confirmed = level;
         }
+        self.ended = self.ended.max(asked);
         if asked == self.asked {
             self.level = level.or(self.confirmed);
             self.silent = self.level.is_none();
         }
         (self.level, self.silent) != (before.level, before.silent)
+    }
+
+    /// The read `asked` went to the monitor and nothing came back: the
+    /// shared slider shows until a later read is answered.
+    fn unanswered(&mut self, asked: u64) -> bool {
+        self.ended = self.ended.max(asked);
+        let newest = asked == self.asked && !self.silent;
+        self.silent |= newest;
+        newest
+    }
+
+    /// A write to every monitor ended at `level`. What was asked of this one
+    /// and hasn't ended waits behind it in the queue, so it still counts.
+    fn followed(&mut self, level: f32) {
+        self.confirmed = Some(level);
+        if self.ended == self.asked {
+            self.level = self.confirmed;
+            self.silent = false;
+        }
     }
 }
 
@@ -113,7 +135,8 @@ pub fn look(output: &str, cx: &mut App) {
         let name = output.clone();
         let found = outputs::jobs::run(move || Ok((ddc::access() == ddc::Access::Ready).then(|| ddc::monitor(&name)).flatten())).await;
         cx.update(|cx| match found {
-            Ok(found) => answered(&output, asked, found.map(|m| m.percent() as f32 / PERCENT), cx),
+            Ok(Some(found)) => answered(&output, asked, Some(found.percent() as f32 / PERCENT), cx),
+            Ok(None) => changed(&output, |monitor| monitor.unanswered(asked), cx),
             // The display queue is busy: the monitor wasn't asked at all.
             Err(err) => {
                 tracing::debug!("brightness of {output}: {err}");
@@ -156,15 +179,18 @@ pub fn all_set(set: &serde_json::Map<String, serde_json::Value>, cx: &mut App) {
     let monitors = &mut cx.global_mut::<Monitors>().0;
     for (output, percent) in set {
         if let (Some(monitor), Some(percent)) = (monitors.get_mut(output), percent.as_f64()) {
-            let asked = monitor.ask();
-            monitor.answered(asked, Some(percent as f32 / PERCENT));
+            monitor.followed(percent as f32 / PERCENT);
         }
     }
 }
 
 fn answered(output: &str, asked: u64, level: Option<f32>, cx: &mut App) {
-    let changed = cx.default_global::<Monitors>().0.get_mut(output).is_some_and(|monitor| monitor.answered(asked, level));
-    if changed {
+    changed(output, |monitor| monitor.answered(asked, level), cx);
+}
+
+/// Shows what `change` did to the monitor, if it says it did something.
+fn changed(output: &str, change: impl FnOnce(&mut Monitor) -> bool, cx: &mut App) {
+    if cx.default_global::<Monitors>().0.get_mut(output).is_some_and(change) {
         cx.refresh_windows();
     }
 }
@@ -208,5 +234,36 @@ mod tests {
         assert!(m.answered(read, None) && m.silent);
         let read = m.ask();
         assert!(m.answered(read, Some(0.5)) && !m.silent);
+    }
+
+    #[test]
+    fn a_monitor_that_stops_answering_leaves_its_slider() {
+        let mut m = Monitor::default();
+        let read = m.ask();
+        m.answered(read, Some(0.5));
+        let (old, new) = (m.ask(), m.ask());
+        assert!(!m.unanswered(old) && !m.silent, "a newer one is on its way");
+        assert!(m.unanswered(new) && m.silent);
+        let read = m.ask();
+        assert!(m.answered(read, Some(0.5)) && !m.silent);
+    }
+
+    #[test]
+    fn a_level_for_all_doesnt_undo_a_newer_one_for_this_monitor() {
+        let mut m = Monitor::default();
+        let read = m.ask();
+        m.answered(read, Some(0.8));
+        m.followed(0.7);
+        assert_eq!(m.level, Some(0.7), "nothing else asked");
+        // Moved to 40 % while the write to all was under way.
+        let own = m.ask();
+        m.level = Some(0.4);
+        m.followed(0.6);
+        assert_eq!(m.level, Some(0.4));
+        let mut refused = m;
+        m.answered(own, Some(0.4));
+        assert_eq!(m.level, Some(0.4));
+        refused.answered(own, None);
+        assert_eq!(refused.level, Some(0.6), "back to what the monitor took last");
     }
 }
