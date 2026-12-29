@@ -11961,6 +11961,8 @@
 "Search contributors…" = "অবদানকারী খুঁজুন…"
 "Shortcuts menu" = "শর্টকাট মেনু"
 "Show {count} more" = "আরও {count}টি দেখান"
+"Hide {name}" = "{name} লুকান"
+"Show {name}" = "{name} দেখান"
 "Software" = "সফটওয়্যার"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "GPU চালাতে পারে এজন্য এই ক্লিপ ffmpeg দিয়ে একবার রূপান্তর হয়। প্রস্তুত না হওয়া পর্যন্ত ওয়ালপেপার থাকে।"
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Mandara-তে আপডেট (আপডেটসহ সব উৎস, বা একটি); কখনো টার্মিনাল খোলে না"

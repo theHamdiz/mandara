@@ -12195,6 +12195,8 @@
 "Search contributors…" = "搜索贡献者…"
 "Shortcuts menu" = "快捷菜单"
 "Show {count} more" = "再显示 {count} 项"
+"Hide {name}" = "隐藏 {name}"
+"Show {name}" = "显示 {name}"
 "Software" = "软件"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "此片段会用 ffmpeg 转换一次，以便 GPU 播放。壁纸会保留到转换完成。"
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "在 Mandara 中更新（所有有更新的来源，或其中一个）；从不打开终端"

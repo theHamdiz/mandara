@@ -3586,6 +3586,7 @@ Hidden apps
 Hidden by default. Blurred shows them covered until you choose to see one
 Hidden docks come back when the pointer touches their screen edge
 Hide
+Hide {name}
 Hide and show speed
 Hide code
 Hide corners between displays
@@ -7981,6 +7982,7 @@ Show the value
 Show the volume display
 Show video wallpapers as a still image: no decoding, no extra power
 Show {count} more
+Show {name}
 Showing and hiding
 Showing the {shown} most-starred of {total} plugins. Search to narrow it down.
 Shown

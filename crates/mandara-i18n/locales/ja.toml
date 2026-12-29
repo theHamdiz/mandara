@@ -12201,6 +12201,8 @@
 "Search contributors…" = "貢献者を検索…"
 "Shortcuts menu" = "ショートカットメニュー"
 "Show {count} more" = "さらに {count} 件表示"
+"Hide {name}" = "{name} を隠す"
+"Show {name}" = "{name} を表示"
 "Software" = "ソフトウェア"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "GPU が再生できるよう、このクリップは ffmpeg で一度だけ変換されます。準備ができるまで壁紙はそのままです。"
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Mandara 内で更新（更新があるすべてのソース、または 1 つ）。端末は開きません"

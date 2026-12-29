@@ -527,9 +527,7 @@ impl StudioView {
             let screen = (!screen.is_empty()).then(|| grouped::group(screen, true, p));
             return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).children(outdated).child(gate).children(screen).child(offline).into_any_element();
         }
-        let placed = [&cfg.bar().left, &cfg.bar().center, &cfg.bar().right]
-            .iter()
-            .any(|z| z.iter().any(|id| id == privacy::ID));
+        let placed = cfg.bar().shows_item(privacy::ID);
         // What shows what Privacy center finds: the indicators plugin (its
         // chip and the privacy pill), and where the chip sits. One group
         // instead of a separate notice card.

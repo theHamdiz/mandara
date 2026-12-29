@@ -12216,6 +12216,8 @@
 "Search contributors…" = "Искать участников…"
 "Shortcuts menu" = "Меню ярлыков"
 "Show {count} more" = "Показать ещё {count}"
+"Hide {name}" = "Скрыть {name}"
+"Show {name}" = "Показать {name}"
 "Software" = "Программно"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "Этот ролик один раз конвертируется через ffmpeg, чтобы GPU мог его воспроизвести. Обои остаются, пока он не готов."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Обновить в Mandara (все источники с обновлениями или один); терминал никогда не открывается"

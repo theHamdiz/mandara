@@ -11858,6 +11858,8 @@
 "Search contributors…" = "Tìm người đóng góp…"
 "Shortcuts menu" = "Menu lối tắt"
 "Show {count} more" = "Hiện thêm {count}"
+"Hide {name}" = "Ẩn {name}"
+"Show {name}" = "Hiện {name}"
 "Software" = "Phần mềm"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "Clip này được chuyển một lần bằng ffmpeg để GPU phát được. Hình nền giữ nguyên đến khi sẵn sàng."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Cập nhật trong Mandara (mọi nguồn có bản cập nhật, hoặc một nguồn); không bao giờ mở terminal"

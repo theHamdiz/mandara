@@ -11959,6 +11959,8 @@
 "Search contributors…" = "기여자 검색…"
 "Shortcuts menu" = "바로가기 메뉴"
 "Show {count} more" = "{count}개 더 보기"
+"Hide {name}" = "{name} 숨기기"
+"Show {name}" = "{name} 표시"
 "Software" = "소프트웨어"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "GPU가 재생할 수 있도록 이 클립을 ffmpeg로 한 번 변환합니다. 준비될 때까지 배경은 유지됩니다."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Mandara 안에서 업데이트(업데이트가 있는 모든 소스 또는 하나). 터미널을 열지 않습니다"

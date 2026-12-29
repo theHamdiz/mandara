@@ -11960,6 +11960,8 @@
 "Search contributors…" = "جستجوی مشارکت‌کنندگان…"
 "Shortcuts menu" = "منوی میانبر"
 "Show {count} more" = "نمایش {count} مورد دیگر"
+"Hide {name}" = "پنهان کردن {name}"
+"Show {name}" = "نمایش {name}"
 "Software" = "نرم‌افزاری"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "این کلیپ یک‌بار با ffmpeg تبدیل می‌شود تا GPU بتواند آن را پخش کند. تصویر زمینه تا آماده شدن می‌ماند."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "به‌روزرسانی در ماندارا (همهٔ منابع دارای به‌روزرسانی، یا یکی)؛ هرگز پایانه باز نمی‌کند"

@@ -11960,6 +11960,8 @@
 "Search contributors…" = "Cari kontributor…"
 "Shortcuts menu" = "Menu pintasan"
 "Show {count} more" = "Tampilkan {count} lagi"
+"Hide {name}" = "Sembunyikan {name}"
+"Show {name}" = "Tampilkan {name}"
 "Software" = "Perangkat lunak"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "Klip ini dikonversi sekali dengan ffmpeg agar GPU dapat memutarnya. Wallpaper tetap sampai siap."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Perbarui di Mandara (semua sumber yang punya pembaruan, atau satu); tidak pernah membuka terminal"

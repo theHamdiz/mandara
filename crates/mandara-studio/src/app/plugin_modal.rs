@@ -2692,6 +2692,7 @@ impl StudioView {
                     for lane in [&mut bar.left, &mut bar.center, &mut bar.right] {
                         lane.retain(|x| x != &id);
                     }
+                    bar.hidden_items.retain(|x| x != &id);
                     for tab in &mut c.sidebar.tabs {
                         tab.cards.retain(|x| x != &id);
                     }

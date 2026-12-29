@@ -11857,6 +11857,8 @@
 "Search contributors…" = "Pesquisar contribuidores…"
 "Shortcuts menu" = "Menu de atalhos"
 "Show {count} more" = "Mostrar mais {count}"
+"Hide {name}" = "Ocultar {name}"
+"Show {name}" = "Mostrar {name}"
 "Software" = "Software"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "Este clip é convertido uma vez com o ffmpeg para a GPU o poder reproduzir. O fundo fica até estar pronto."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Atualizar no Mandara (todas as fontes com atualizações, ou uma); nunca abre um terminal"

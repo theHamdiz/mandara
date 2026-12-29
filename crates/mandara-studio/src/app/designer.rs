@@ -116,6 +116,44 @@ impl Lane {
             Lane::Tray => None,
         }
     }
+
+    /// The hidden items of the bar this zone is on; `None` off the bars.
+    fn hidden(self, c: &mut ShellConfig) -> Option<&mut Vec<String>> {
+        match self {
+            Lane::Left | Lane::Center | Lane::Right => Some(&mut c.bar_mut().hidden_items),
+            Lane::Side(right, _) => Some(&mut c.side_bars.side_mut(right).hidden_items),
+            Lane::Sidebar | Lane::Tab(_) | Lane::Tray => None,
+        }
+    }
+
+    /// Whether `id` is hidden on this zone's bar.
+    pub(super) fn hides(self, c: &ShellConfig, id: &str) -> bool {
+        let hidden = match self {
+            Lane::Left | Lane::Center | Lane::Right => &c.bar().hidden_items,
+            Lane::Side(right, _) => &c.side_bars.side(right).hidden_items,
+            Lane::Sidebar | Lane::Tab(_) | Lane::Tray => return false,
+        };
+        hidden.iter().any(|x| x == id)
+    }
+
+    /// Whether items of this zone can be hidden (the bars' can).
+    pub(super) fn can_hide(self) -> bool {
+        matches!(self, Lane::Left | Lane::Center | Lane::Right | Lane::Side(..))
+    }
+}
+
+/// Hides `id` on `lane`'s bar, or shows it again where it was.
+pub(super) fn set_hidden(id: &str, lane: Lane, hide: bool, cx: &mut App) {
+    update_config(cx, |c| with_selected_bar(c, |c| set_hidden_in(c, id, lane, hide)));
+}
+
+fn set_hidden_in(c: &mut ShellConfig, id: &str, lane: Lane, hide: bool) {
+    if let Some(hidden) = lane.hidden(c) {
+        hidden.retain(|x| x != id);
+        if hide {
+            hidden.push(id.to_string());
+        }
+    }
 }
 
 /// What's being dragged.
@@ -192,6 +230,10 @@ pub(crate) fn place_in(c: &mut ShellConfig, id: &str, from: Lane, to: Lane, inde
     {
         *i -= 1;
     }
+    // A hidden item stays hidden where you move it; one you add shows.
+    let hidden = from.hides(c, id);
+    set_hidden_in(c, id, from, false);
+    set_hidden_in(c, id, to, hidden);
     if from == Lane::Sidebar && to == Lane::Tray {
         for tab in &mut c.sidebar.tabs {
             tab.cards.retain(|x| x != id);
@@ -720,23 +762,22 @@ const SIDE_STYLE_NAMES: [&str; 4] = [
 
 impl StudioView {
     /// One item of a zone: grip, artwork, name, "off" while the plugin is
-    /// off, a way to its settings if it has any, and × to take it off. Drag to reorder or move it (dropping on
-    /// an item inserts before it); click for the plugin menu.
+    /// off, a way to its settings if it has any, an eye to hide it for now
+    /// and × to take it off. Drag to reorder or move it (dropping on an
+    /// item inserts before it); click for the plugin menu.
     fn zone_item(
         &self,
         id: &str,
         lane: Lane,
         index: usize,
         len: usize,
+        cfg: &ShellConfig,
         scale: f32,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let registry = cx.global::<PluginRegistry>();
-        let enabled = {
-            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-            registry.is_enabled(id, &cfg.plugins)
-        };
+        let (enabled, hidden) = (registry.is_enabled(id, &cfg.plugins), lane.hides(cfg, id));
         let manifest = registry.manifest(id);
         let name = manifest.map_or_else(|| id.to_string(), |m| m.display_name());
         let ic = plugin_icon(id);
@@ -773,8 +814,32 @@ impl StudioView {
                     this.open_plugin(&id, ModalView::Settings, window, cx);
                 }))
         });
+        let eye = lane.can_hide().then(|| {
+            let id = id.to_string();
+            let label = if hidden { t("Show") } else { t("Hide") };
+            let named = if hidden { tf("Show {name}", &[("name", &name)]) } else { tf("Hide {name}", &[("name", &name)]) };
+            super::keyboard::key_target(div().id(SharedString::from(format!("zone-hide-{lane:?}-{id}"))), p)
+                .size(px(DIM_22_PX))
+                .flex_none()
+                .rounded_full()
+                .row()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(!hidden, |el| el.opacity(ALPHA_45).group_hover("zone-item", |s| s.opacity(1.0)))
+                .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_10).hsla()))
+                .role(gpui::Role::Button)
+                .aria_label(named)
+                .tooltip(super::compositor_page::tip(label, p))
+                .child(icon(if hidden { "eye-off" } else { "eye" }, ICON_12_PX, p.on_surface_variant))
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    set_hidden(&id, lane, !hidden, cx);
+                })
+        });
+        let shows = enabled && !hidden;
         let tile = match manifest {
-            Some(m) => plugin_tile(m, ZONE_TILE_PX, enabled, scale, p),
+            Some(m) => plugin_tile(m, ZONE_TILE_PX, shows, scale, p),
             None => div()
                 .size(px(ZONE_TILE_PX))
                 .flex_none()
@@ -820,7 +885,7 @@ impl StudioView {
                     .truncate()
                     .text_size(px(TEXT_12_5_PX))
                     .font_weight(FontWeight::MEDIUM)
-                    .when(!enabled, |el| el.text_color(p.on_surface_variant.hsla()))
+                    .when(!shows, |el| el.text_color(p.on_surface_variant.hsla()))
                     .child(name),
             )
             .when(!enabled, |el| {
@@ -836,6 +901,7 @@ impl StudioView {
                 )
             })
             .children(gear)
+            .children(eye)
             .child(
                 div()
                     .id(SharedString::from(format!("zone-rm-{lane:?}-{id}")))
@@ -887,6 +953,7 @@ impl StudioView {
         lane: Lane,
         title: &'static str,
         ids: &[String],
+        cfg: &ShellConfig,
         tall: bool,
         scale: f32,
         p: &MandaraPalette,
@@ -896,7 +963,7 @@ impl StudioView {
         let items: Vec<AnyElement> = ids
             .iter()
             .enumerate()
-            .map(|(i, id)| self.zone_item(id, lane, i, len, scale, p, cx))
+            .map(|(i, id)| self.zone_item(id, lane, i, len, cfg, scale, p, cx))
             .collect();
         div()
             .id(SharedString::from(format!("lane-{lane:?}")))
@@ -994,6 +1061,7 @@ impl StudioView {
                     Lane::Side(right, SideZone::Top),
                     tk("Top"),
                     &settings.top,
+                    cfg,
                     false,
                     scale,
                     p,
@@ -1003,6 +1071,7 @@ impl StudioView {
                     Lane::Side(right, SideZone::Middle),
                     tk("Middle"),
                     &settings.middle,
+                    cfg,
                     false,
                     scale,
                     p,
@@ -1012,6 +1081,7 @@ impl StudioView {
                     Lane::Side(right, SideZone::Bottom),
                     tk("Bottom"),
                     &settings.bottom,
+                    cfg,
                     false,
                     scale,
                     p,
@@ -1231,6 +1301,7 @@ impl StudioView {
                 Lane::Left,
                 zone_title(Lane::Left, vertical),
                 &cfg.bar().left,
+                cfg,
                 false,
                 scale,
                 p,
@@ -1240,6 +1311,7 @@ impl StudioView {
                 Lane::Center,
                 zone_title(Lane::Center, vertical),
                 &cfg.bar().center,
+                cfg,
                 false,
                 scale,
                 p,
@@ -1249,6 +1321,7 @@ impl StudioView {
                 Lane::Right,
                 zone_title(Lane::Right, vertical),
                 &cfg.bar().right,
+                cfg,
                 false,
                 scale,
                 p,
@@ -1393,6 +1466,31 @@ mod tests {
         assert_eq!(c.bar().right, ["audio", "clock", "session"]);
         place_in(&mut c, "clock", Lane::Right, Lane::Tray, None);
         assert_eq!(c.bar().right, ["audio", "session"]);
+    }
+
+    #[test]
+    fn a_hidden_item_keeps_its_place_and_follows_its_moves() {
+        let mut c = bar();
+        set_hidden_in(&mut c, "workspaces", Lane::Left, true);
+        set_hidden_in(&mut c, "workspaces", Lane::Left, true);
+        assert_eq!(c.bar().left, ["launcher", "workspaces", "active-window"]);
+        assert_eq!(c.bar().hidden_items, ["workspaces"], "once");
+        assert!(Lane::Left.hides(&c, "workspaces") && !c.bar().shows_item("workspaces"));
+        // Moved, it stays hidden, also from one bar to another.
+        place_in(&mut c, "workspaces", Lane::Left, Lane::Right, Some(0));
+        assert!(Lane::Right.hides(&c, "workspaces"));
+        let side = Lane::Side(true, SideZone::Top);
+        place_in(&mut c, "workspaces", Lane::Right, side, None);
+        assert!(side.hides(&c, "workspaces") && c.bar().hidden_items.is_empty());
+        set_hidden_in(&mut c, "workspaces", side, false);
+        assert!(c.side_bars.side(true).shows_item("workspaces"));
+        // Taken off and added again, it shows.
+        set_hidden_in(&mut c, "clock", Lane::Center, true);
+        place_in(&mut c, "clock", Lane::Center, Lane::Tray, None);
+        assert!(c.bar().hidden_items.is_empty());
+        place_in(&mut c, "clock", Lane::Tray, Lane::Center, None);
+        assert!(c.bar().shows_item("clock"));
+        assert!(!Lane::Tab(0).can_hide() && !Lane::Tray.can_hide());
     }
 
     #[test]

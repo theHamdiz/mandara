@@ -19,15 +19,19 @@ pub(super) struct Placement {
 }
 
 /// Disabled side bars instantiate no plugins, regardless of their saved lists.
-fn side_groups(cfg: &ShellConfig) -> [&[String]; 6] {
+/// Hidden items count as not placed.
+fn side_groups(cfg: &ShellConfig) -> [impl Iterator<Item = &String>; 6] {
     let on = [cfg.side_bar_on(false), cfg.side_bar_on(true)];
     std::array::from_fn(|k| {
-        if on[k / 3] {
-            cfg.side_bars.side(k / 3 == 1).zones()[k % 3].as_slice()
-        } else {
-            &[]
-        }
+        let side = cfg.side_bars.side(k / 3 == 1);
+        side.shown(if on[k / 3] { side.zones()[k % 3] } else { &[] })
     })
+}
+
+/// The bar's three zones, without its hidden items.
+fn bar_zones(cfg: &ShellConfig) -> [impl Iterator<Item = &String>; 3] {
+    let bar = cfg.bar();
+    [&bar.left, &bar.center, &bar.right].map(|zone| bar.shown(zone))
 }
 
 impl Placement {
@@ -35,12 +39,8 @@ impl Placement {
     /// `generation` identifies the registry factories used to build the slots.
     pub fn new(cfg: &ShellConfig, generation: u64) -> Self {
         Self {
-            zones: [
-                cfg.bar().left.clone(),
-                cfg.bar().center.clone(),
-                cfg.bar().right.clone(),
-            ],
-            sides: side_groups(cfg).map(<[String]>::to_vec),
+            zones: bar_zones(cfg).map(|zone| zone.cloned().collect()),
+            sides: side_groups(cfg).map(|group| group.cloned().collect()),
             notifications_tab: cfg.sidebar.notifications_tab,
             cards: SidebarTabs::key(&cfg.sidebar.tabs),
             disabled: cfg.plugins.disabled.clone(),
@@ -59,14 +59,8 @@ impl Placement {
         self.generation == generation
             && self.vertical == cfg.bar().position.is_vertical()
             && self.notifications_tab == cfg.sidebar.notifications_tab
-            && self.zones[0] == cfg.bar().left
-            && self.zones[1] == cfg.bar().center
-            && self.zones[2] == cfg.bar().right
-            && self
-                .sides
-                .iter()
-                .zip(side_groups(cfg))
-                .all(|(cached, live)| cached == live)
+            && self.zones.iter().zip(bar_zones(cfg)).all(|(cached, live)| live.eq(cached))
+            && self.sides.iter().zip(side_groups(cfg)).all(|(cached, live)| live.eq(cached))
             && tabs.matches(&cfg.sidebar.tabs, &self.cards)
             && self.disabled == cfg.plugins.disabled
             && self.enabled == cfg.plugins.enabled
@@ -117,6 +111,30 @@ mod tests {
                 "{layout:?}: shape changes repaint the same plugin views"
             );
         }
+    }
+
+    #[test]
+    fn hidden_items_get_no_slot_and_leave_the_others_alone() {
+        let cfg = ShellConfig::default();
+        let shown = Placement::new(&cfg, GENERATION);
+        let mut hidden = cfg.clone();
+        let id = cfg.bar().right[0].clone();
+        hidden.bar_mut().hidden_items.push(id.clone());
+        assert!(!matches(&shown, &hidden), "hiding an item rebuilds the slots");
+        let key = Placement::new(&hidden, GENERATION);
+        assert!(matches(&key, &hidden));
+        assert_eq!(key.zones[2], cfg.bar().right[1..]);
+        assert_eq!(key.zones[0], cfg.bar().left);
+        hidden.bar_mut().hidden_items.clear();
+        assert!(!matches(&key, &hidden) && matches(&shown, &hidden), "shown again where it was");
+
+        let mut side = cfg.clone();
+        side.side_bars.enabled = true;
+        side.side_bars.left.enabled = true;
+        side.side_bars.left.top = vec!["clock".into(), "audio".into()];
+        side.side_bars.left.hidden_items = vec!["clock".into()];
+        assert!(side.side_bar_on(false), "fixture: the left side bar shows");
+        assert_eq!(Placement::new(&side, GENERATION).sides[0], ["audio"]);
     }
 
     #[test]

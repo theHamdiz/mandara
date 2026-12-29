@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Hide a bar item for a while without losing its place.
+
+### New
+
+- **Hide a bar item for now.** In Studio → Bars, every item in the layout
+  designer has an eye button: press it and the item leaves the bar but keeps
+  its place, press it again and it is back where it was. Works on the side bars
+  too. Thanks to @pirate-boop.
+
 ## 0.73.0 — 2026-12-29
 
 Make as many new Looks as you like, see your windows from the taskbar, and

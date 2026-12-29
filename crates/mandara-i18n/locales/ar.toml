@@ -12247,6 +12247,8 @@
 "Search contributors…" = "البحث في المساهمين…"
 "Shortcuts menu" = "قائمة الاختصارات"
 "Show {count} more" = "إظهار {count} أخرى"
+"Hide {name}" = "إخفاء {name}"
+"Show {name}" = "إظهار {name}"
 "Software" = "برمجي"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "يُحوَّل هذا المقطع مرة واحدة عبر ffmpeg ليتمكّن معالج الرسوم من تشغيله. تبقى خلفيتك حتى يجهز."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "التحديث داخل المندرة (كل المصادر ذات التحديثات، أو مصدر واحد)؛ لا يفتح طرفية أبدًا"

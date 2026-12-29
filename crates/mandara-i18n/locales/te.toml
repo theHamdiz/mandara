@@ -11859,6 +11859,8 @@
 "Search contributors…" = "సహకారులను వెతుకు…"
 "Shortcuts menu" = "షార్ట్‌కట్ మెనూ"
 "Show {count} more" = "మరో {count} చూపించు"
+"Hide {name}" = "{name} దాచు"
+"Show {name}" = "{name} చూపు"
 "Software" = "సాఫ్ట్‌వేర్"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "GPU ప్లే చేయగలిగేలా ఈ క్లిప్ ffmpegతో ఒకసారి మార్చబడుతుంది. సిద్ధమయ్యే వరకు వాల్‌పేపర్ ఉంటుంది."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Mandaraలో నవీకరించు (నవీకరణలున్న అన్ని మూలాలు, లేదా ఒకటి); టెర్మినల్ ఎప్పుడూ తెరవదు"

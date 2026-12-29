@@ -108,12 +108,7 @@ pub fn round_item(
     let on_side = vertical
         && [false, true].into_iter().any(|right| {
             cfg.side_bar_on(right)
-                && cfg
-                    .side_bars
-                    .side(right)
-                    .zones()
-                    .iter()
-                    .any(|z| z.iter().any(|id| id == plugin))
+                && cfg.side_bars.side(right).shows_item(plugin)
         });
     if on_side {
         // A side bar beside a top or bottom bar: the one holding it.
@@ -121,12 +116,7 @@ pub fn round_item(
             .into_iter()
             .find(|right| {
                 cfg.side_bar_on(*right)
-                    && cfg
-                        .side_bars
-                        .side(*right)
-                        .zones()
-                        .iter()
-                        .any(|z| z.iter().any(|id| id == plugin))
+                    && cfg.side_bars.side(*right).shows_item(plugin)
             })
             .unwrap_or(false);
         let chip = cfg.side_bars.items(right, cfg.bar()).chip_size;

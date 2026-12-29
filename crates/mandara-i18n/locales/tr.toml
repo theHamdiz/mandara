@@ -12199,6 +12199,8 @@
 "Search contributors…" = "Katkıda bulunanları ara…"
 "Shortcuts menu" = "Kısayol menüsü"
 "Show {count} more" = "{count} tane daha göster"
+"Hide {name}" = "{name} öğesini gizle"
+"Show {name}" = "{name} öğesini göster"
 "Software" = "Yazılım"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "Bu klip GPU oynatabilsin diye ffmpeg ile bir kez dönüştürülür. Hazır olana kadar duvar kâğıdınız kalır."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Mandara içinde güncelle (güncellemesi olan tüm kaynaklar veya biri); asla terminal açmaz"

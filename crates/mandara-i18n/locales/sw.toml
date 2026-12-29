@@ -11858,6 +11858,8 @@
 "Search contributors…" = "Tafuta wachangiaji…"
 "Shortcuts menu" = "Menyu ya njia za mkato"
 "Show {count} more" = "Onyesha {count} zaidi"
+"Hide {name}" = "Ficha {name}"
+"Show {name}" = "Onyesha {name}"
 "Software" = "Programu"
 "This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready." = "Klipu hii hubadilishwa mara moja kwa ffmpeg ili GPU iweze kuicheza. Mandhari hubaki hadi iwe tayari."
 "Update in Mandara (all sources with updates, or one); never opens a terminal" = "Sasisha ndani ya Mandara (vyanzo vyote vilivyo na masasisho, au kimoja); haifungui kamwe terminali"
