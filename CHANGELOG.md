@@ -36,12 +36,21 @@ notifications, and screenshots can show or hide the mouse pointer.
 - **The brightness slider belongs to its display.** With several displays, the
   slider in the sidebar and main menu changes the monitor you opened it on.
   Thanks to @TheDifferentOne.
+- **One volume pill on Plasma.** Turn on *Hide Plasma's own pills* in Studio →
+  On-Screen Displays and only Mandara's show for volume and brightness. Plasma's
+  come back when you turn it off or uninstall Mandara.
+- **Shortcuts on Plasma are easy to set.** Add *Mandara Studio* in System
+  Settings → Shortcuts and give a key to the launcher, the power menu,
+  screenshots or the lock, wherever Mandara is installed.
 - **The Music app keeps to itself.** The Playhead that Mandara installs shares
   no anonymous usage data unless you turn it on in its settings. Thanks to
   @edinabazi, who added this for Mandara.
 
 ### Fixed
 
+- **Going back to your old login screen takes one command.** The undo line
+  Mandara shows, also when you uninstall it, now switches the login service
+  back too: `sudo mandara greeter restore latest --apply`.
 - **Long lines in Studio's status cards stay inside them,** in Arabic, Persian
   and Urdu too.
 - **A pinned panel stays open for a screenshot,** so you can take it together

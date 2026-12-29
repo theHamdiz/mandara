@@ -309,24 +309,7 @@ pub fn split_exec(exec: &str) -> (String, String) {
     (program, exec[end..].trim().to_string())
 }
 
-/// Quotes a path for `Exec=` (desktop entry spec: double quotes, with `"`,
-/// `` ` ``, `$` and `\` escaped) when it needs it.
-pub fn quote_exec_arg(arg: &str) -> String {
-    const RESERVED: &[char] = &[' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`'];
-    if !arg.contains(RESERVED) {
-        return arg.to_string();
-    }
-    let mut out = String::from("\"");
-    for c in arg.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    // A desktop-file string value escapes backslashes once more.
-    out.replace('\\', "\\\\")
-}
+pub use mandara_install::files::quote_exec_arg;
 
 /// Rewrites a packaged desktop entry for the installed copy: every `Exec=`
 /// (main entry and actions) runs `program`, `TryExec=` goes, `Icon=` names

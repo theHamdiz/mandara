@@ -190,6 +190,11 @@ struct FakeProbe {
     outdated: bool,
     keyring: Option<String>,
     power_rule: Option<Result<Option<String>, String>>,
+    /// The desktop's settings can't be put back.
+    stuck: Option<String>,
+    /// What the user has to look at themselves.
+    look: Option<String>,
+    restored: std::cell::Cell<u32>,
 }
 
 impl LoginProbe for FakeProbe {
@@ -211,6 +216,11 @@ impl LoginProbe for FakeProbe {
 
     fn power_rule_plan(&self) -> Result<Option<String>, String> {
         self.power_rule.clone().unwrap_or(Ok(None))
+    }
+
+    fn restore_desktop(&self) -> Result<Option<String>, String> {
+        self.restored.set(self.restored.get() + 1);
+        self.stuck.clone().map_or(Ok(self.look.clone()), Err)
     }
 }
 
@@ -2223,13 +2233,24 @@ fn uninstall_removes_files_and_empties_dropins() {
     std::fs::write(home.join(".config/mandara/config.toml"), "kept").unwrap();
     // A dry run lists, changes nothing.
     let mut host = FakeHost::default();
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { uninstall: true, dry_run: true, ..Default::default() }).unwrap();
+    let probe = FakeProbe::default();
+    run(&mut host, &probe, f.facts(Family::Arch), InstallArgs { uninstall: true, dry_run: true, ..Default::default() }).unwrap();
+    assert_eq!(probe.restored.get(), 0);
     assert!(host.text().contains(&format!("would remove {}", bin.display())) && host.text().contains("would empty"));
     assert!(bin.is_file() && host.ran.is_empty());
+    // The desktop's settings can't be put back: Mandara stays to try again,
+    // whichever of the two commands asked.
+    let stuck = FakeProbe { stuck: Some("plasmarc: read-only".into()), ..Default::default() };
+    let err = run(&mut FakeHost::default(), &stuck, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }).unwrap_err();
+    assert!(err.contains("plasmarc") && bin.is_file() && desktop.is_file(), "{err}");
     // For real.
     let mut host = FakeHost::default();
-    let probe = FakeProbe { active: true, ..Default::default() };
+    let probe = FakeProbe { active: true, look: Some("look at plasmarc".into()), ..Default::default() };
     Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
+    assert_eq!(probe.restored.get(), 1);
+    assert!(host.out.contains(&(Level::Warn, "look at plasmarc".into())));
+    // The login screen's undo switches its service back too.
+    assert!(host.text().contains("greeter restore latest --apply"), "{}", host.text());
     assert!(!bin.exists() && !desktop.exists());
     assert!(std::fs::read_to_string(generated.join("niri.kdl")).unwrap().starts_with("// Mandara Shell was uninstalled"));
     assert_eq!(std::fs::read_to_string(home.join(".config/mandara/config.toml")).unwrap(), "kept");

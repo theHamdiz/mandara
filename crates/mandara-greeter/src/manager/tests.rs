@@ -307,7 +307,7 @@ fn plans_mandara_from_another_display_manager() {
     assert_eq!(plan.writes[0].contents, SDDM_CONFIG.replace("agreety --cmd /bin/sh", &mandara_command()));
     assert_eq!(plan.commands, vec![systemctl("disable", "sddm.service"), systemctl("enable", GREETD_UNIT)]);
     let text = plan.describe();
-    for want in ["Now:    SDDM", "Target: Mandara Login", "- command = \"agreety --cmd /bin/sh\"", "systemctl disable sddm.service", "restore latest", "next boot"] {
+    for want in ["Now:    SDDM", "Target: Mandara Login", "- command = \"agreety --cmd /bin/sh\"", "systemctl disable sddm.service", "restore latest --apply", "next boot"] {
         assert!(text.contains(want), "plan lacks {want:?}:\n{text}");
     }
 }
