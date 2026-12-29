@@ -6,20 +6,54 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Put the pointer in a screenshot with one click, capture rotated monitors the
-right way up, and log out on newer Hyprland.
+Put the pointer in a screenshot with one click, and keep a pinned panel open
+while you take one.
 
 ### New
 
+- **Hide a bar item for now.** In Studio → Bars, every item in the layout
+  designer has an eye button: press it and the item leaves the bar but keeps
+  its place, press it again and it is back where it was. Works on the side bars
+  too. Thanks to @pirate-boop.
+- **A bar that reads right to left.** In Arabic, Persian and Urdu the whole bar
+  is mirrored: the launcher and workspace 1 start on the right, the status items
+  end on the left, and every item, custom ones and plugins included, follows.
+  Studio's bar designer shows it the same way.
+- **Meet the people behind Mandara.** Studio → About shows them as a grid of
+  round pictures. Rest the pointer on one and it grows into a card with their
+  name and contributions; click it to open their profile. Search finds anyone,
+  and the arrow keys work too.
 - **The pointer in your screenshots, or not.** The snipping toolbar has a button
   for it (or press P): the picture changes right away, so you can decide after
   the screen is frozen. Your choice stays for the next one. Thanks to
   @pirate-boop.
 
+### Improved
+
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
+- **Nearby networks and devices, without asking.** Opening the Network panel
+  looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
+  devices when none is connected, and a search you start there ends when the
+  panel closes. Thanks to @tachy001 for the idea.
+- **The machine card names your real screen.** The desktop widget shows the
+  display's own resolution, refresh rate and scale, such as 2256×1504 @ 60 Hz
+  (1.5×), and Studio lets you pick which lines it shows. Thanks to @tachy001.
+- **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
+  as the Latin text and numbers beside it, and Arabic dates spell the day and
+  month in full (الثلاثاء 29 ديسمبر).
+
 ### Fixed
 
-- **A pinned panel stays open for a screenshot,** so you can take it together
-  with the desktop. Thanks to @pirate-boop.
 - **The Arch packages build from source again,** with their own tests on.
   Thanks to @THMonster for the report.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
@@ -33,6 +67,20 @@ right way up, and log out on newer Hyprland.
   is running and its bar takes the new width and edge right away.
 - **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
   one row, it now takes two.
+- **No tinted bar at the edge of translucent lists.** Lists in panels, the
+  sidebar tab strip and Studio now fade out into the glass behind them instead
+  of painting a solid strip on top, and each edge fades only while there is
+  more to scroll. Thanks to @Nasrullaunais.
+- **The Dock's menus open beside the Dock** on every edge of the screen, also
+  where the Dock or the bar keeps windows away. Thanks to @JiangZichuanl for the
+  report.
+- **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
+  only to pick from another tool's list is left alone, and an old `auto`
+  location no longer warns on every command. Thanks to @tachy001 for the report.
+- **Click a search field where you like.** On Studio's About and GPUI Universe
+  pages the whole field now takes the click, not only its text.
+- **A pinned panel stays open for a screenshot,** so you can take it together
+  with the desktop. Thanks to @pirate-boop.
 
 ## 0.73.0 — 2026-12-29
 

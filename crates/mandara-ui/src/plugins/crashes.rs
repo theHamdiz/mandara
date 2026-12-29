@@ -33,7 +33,7 @@ use serde_json::json;
 
 use super::extras::{Flash, toast};
 use super::model_view as fn_view;
-use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim};
+use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim, scroll_list};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -91,7 +91,6 @@ const PATH_TEXT_PX: f32 = 10.5;
 /// Rows visible before the list scrolls.
 const VISIBLE_ROWS: f32 = 6.5;
 const LIST_MAX_H: f32 = VISIBLE_ROWS * (ROW_H + ROW_GAP);
-const LIST_FADE_PX: f32 = 22.0;
 const EMPTY_H: f32 = 180.0;
 /// Bar chip: its glyph and the glow round its count (`crate::bar::badge`).
 const CHIP_ICON_PX: f32 = 15.0;
@@ -688,16 +687,7 @@ impl View {
             (Source::Failed(e), _) => empty_state("alert", t("Couldn't read the crash log"), e.clone(), EMPTY_H, palette).into_any_element(),
             (Source::Ready, 0) if !collecting => empty_state("bug", t("Crashes aren't being collected"), t("systemd-coredump isn't set as the kernel's core handler"), EMPTY_H, palette).into_any_element(),
             (Source::Ready, 0) => empty_state("check", t("No crashes this week"), t("Apps that crash show up here"), EMPTY_H, palette).into_any_element(),
-            (Source::Ready, _) => {
-                let fill = crate::shell::frame_color(palette);
-                let clipped = content_h > LIST_MAX_H + SIZE_EPSILON_PX;
-                div()
-                    .relative()
-                    .h(px(list_h))
-                    .child(div().id("crash-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                    .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                    .into_any_element()
-            }
+            (Source::Ready, _) => scroll_list("crash-list", list_h, ROW_GAP, rows),
         };
         let hero_h = if show_hero { HERO_H + GAP } else { 0.0 };
         let height = PAD * 2.0 + HEADER_H + GAP + hero_h + list_h;

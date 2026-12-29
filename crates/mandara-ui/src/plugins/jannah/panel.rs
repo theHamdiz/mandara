@@ -27,7 +27,7 @@ use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segme
 use super::super::fn_view;
 use super::super::plugin_lang::digits;
 use super::super::reading;
-use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
+use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
 use super::art;
 use super::{ARABIC_LINE_EM, Fetch, Shared, arabic_ui, chip_text, ensure_meanings, ensure_timer, gold, line_em, meaning_of, model, open_link, settings, toggle_saved, wants_meaning};
 use crate::bidi::Bidi as _;
@@ -590,7 +590,6 @@ fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Wi
             view_id,
             &page,
             view_max,
-            (bg_a, bg_b),
             palette,
             div()
                 .flex()
@@ -802,7 +801,7 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             ui.borrow_mut().stack.push(Sheet::Reader { list: ids.clone(), at });
             refresh(&shared, cx);
         });
-        let words = reading::compact("jannah-step-text", &item.key, [(style, text_)], end_label(item), g, glass_card_top(palette), is_arabic && item.chain().is_some(), open, palette, window, cx);
+        let words = reading::compact("jannah-step-text", &item.key, [(style, text_)], end_label(item), g, is_arabic && item.chain().is_some(), open, palette, window, cx);
         (words, reference)
     });
     // The calm glow after ticking it.

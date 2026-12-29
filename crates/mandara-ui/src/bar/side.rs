@@ -52,6 +52,8 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         floating_frame: !joined && layout == mandara_config::BarLayout::MinimalEdge,
         panel_pad: cfg.panels.padding_for(layout.is_attached(), cfg.style.borders),
         vertical: true,
+        // It runs down the screen in every language.
+        rtl: false,
         screen_frame: 0.0,
         frame_strips: 0.0,
         // Side bars size their items themselves (`side_bars.chip_size`).
@@ -365,6 +367,15 @@ mod tests {
             .flatten()
             .map(|r| to_screen(right, r, SURFACE, y0))
             .collect()
+    }
+
+    #[test]
+    fn a_side_bar_keeps_its_order_in_right_to_left_languages() {
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        let stack = |lang| with_language(Some(lang), || chips(&cfg, false, [&[18.0, 40.0], &[18.0], &[18.0, 18.0]]));
+        assert_eq!(stack(Lang::Ar), stack(Lang::En));
     }
 
     #[test]

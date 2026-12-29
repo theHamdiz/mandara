@@ -342,26 +342,30 @@ impl LockScreen {
             }
         }
         let n = self.dots_visible();
-        let text_px = SYMBOL_TEXT * unit;
+        let hint_size = 15.0 * unit;
+        let text_px = if self.is_secret_input() || self.phase != Phase::Idle { SYMBOL_TEXT * unit } else { hint_size };
         let field_l = field_x + FIELD_PAD * unit;
         let field_r = field_x + field_w - FIELD_PAD * unit;
-        let hint = Font { family: &self.fonts.ui, size: 15.0 * unit, weight: 400, tabular: false, tracking: 0.0 };
+        let ui = self.fonts.ui.clone();
+        let hint = Font { family: &ui, size: hint_size, weight: 400, tabular: false, tracking: 0.0 };
         let mut row_y = y + fh_px / 2.0;
-        let prompt = self.look.custom_prompt().unwrap_or_else(|| t("Enter password")).to_string();
+        let field_room = (field_r - field_l).max(0.0);
         if n == 0 && self.phase == Phase::Idle {
             // The hint, from the field's start edge.
+            let prompt = self.text.shortened(self.field_prompt(), &hint, field_room);
             let (lw, lh) = self.text.measure(&prompt, &hint);
             let lx = if self.rtl { field_r - lw } else { field_l };
             self.text.draw(pm, &prompt, &hint, lx, y + (fh_px - lh) / 2.0, p.on_surface_variant, alpha);
         } else {
             // Typing: the hint floats up as a small label.
-            let small = Font { family: &self.fonts.ui, size: LABEL_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
+            let small = Font { family: &ui, size: LABEL_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
+            let prompt = self.text.shortened(self.field_prompt(), &small, field_room);
             let (lw, _) = self.text.measure(&prompt, &small);
             let lx = if self.rtl { field_r - lw } else { field_l };
             self.text.draw(pm, &prompt, &small, lx, y + 7.0 * unit, if error { p.urgent_coral } else { p.primary }, alpha);
             row_y = y + fh_px * 0.62;
         }
-        self.draw_password_symbols(pm, (field_l, field_r, row_y), text_px, &p, alpha, now);
+        self.draw_field_input(pm, (field_l, field_r, row_y), text_px, &p, alpha, now);
 
         // The button: tonal with a padlock while empty, filled with an arrow
         // once there is something to send; it squares off and shows the
@@ -396,19 +400,21 @@ impl LockScreen {
         }
 
         // Supporting text under the field, from its start edge.
-        let support = Font { family: &self.fonts.ui, size: SUPPORT_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
+        let support = Font { family: &ui, size: SUPPORT_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
         let sy = y + fh_px + 6.0 * unit;
-        let line: Option<(&str, Color)> = match &self.note {
-            Some(Note::Error(m)) => Some((m.as_str(), p.urgent_coral.with_lightness(p.urgent_coral.lightness().max(if p.is_dark { TINT_LIGHTNESS.0 } else { 0.0 })))),
-            Some(Note::Info(m)) => Some((m.as_str(), p.on_surface_variant)),
-            None if self.phase == Phase::Checking => Some((t("Checking…"), p.on_surface_variant)),
-            None if self.keyboard.caps_lock => Some((t("Caps Lock is on"), p.warning_amber)),
+        let line: Option<(String, Color)> = match &self.note {
+            Some(Note::Error(m)) => Some((m.clone(), p.urgent_coral.with_lightness(p.urgent_coral.lightness().max(if p.is_dark { TINT_LIGHTNESS.0 } else { 0.0 })))),
+            Some(Note::Info(m)) => Some((m.clone(), p.on_surface_variant)),
+            None if self.phase == Phase::Checking => Some((t("Checking…").to_string(), p.on_surface_variant)),
+            None if self.keyboard.caps_lock => Some((t("Caps Lock is on").to_string(), p.warning_amber)),
             None => None,
         };
         if let Some((text, ink)) = line {
-            let (lw, _) = self.text.measure(text, &support);
+            let support_room = (inner_w - FIELD_PAD * unit).max(unit);
+            let text = self.text.shortened(text, &support, support_room);
+            let (lw, _) = self.text.measure(&text, &support);
             let lx = if self.rtl { field_r - lw } else { field_l };
-            self.text.draw(pm, text, &support, lx, sy, ink, alpha);
+            self.text.draw(pm, &text, &support, lx, sy, ink, alpha);
         }
 
         // Footer: battery and keyboard layout as assist chips, the demo hint.

@@ -155,21 +155,26 @@ impl StudioView {
                 p,
                 cx,
             ),
-            BarsTab::Edges => div()
-                .row()
-                .flex_col()
-                .gap(px(SPACE_22_PX))
-                .child(
-                    self.rows(
-                        registry::in_section(Section::Bars)
-                            .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
-                        cfg,
-                        p,
-                        cx,
-                    ),
-                )
-                .child(self.edge_menu_editor(cfg, p, cx))
-                .into_any_element(),
+            BarsTab::Edges => {
+                let edges = |hover: bool| {
+                    registry::in_section(Section::Bars).filter(move |setting| {
+                        BarsTab::for_path(setting.path) == Some(tab) && (setting.group == "Open on hover") == hover
+                    })
+                };
+                let hover = self.rows(edges(true), cfg, p, cx);
+                let displays = (cfg.sidebar_active() && cfg.sidebar.hover_reveal)
+                    .then(|| self.displays_link(mandara_config::outputs::SurfaceKind::SidebarHover, None, cfg, p, cx));
+                let corners = self.rows(edges(false), cfg, p, cx);
+                div()
+                    .row()
+                    .flex_col()
+                    .gap(px(SPACE_22_PX))
+                    .child(hover)
+                    .children(displays)
+                    .child(corners)
+                    .child(self.edge_menu_editor(cfg, p, cx))
+                    .into_any_element()
+            }
         };
         div()
             .row()

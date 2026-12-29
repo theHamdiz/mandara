@@ -561,14 +561,7 @@ impl StudioView {
             if self.section == Section::About {
                 self.about_links = Default::default();
                 self.updates.changelog = None;
-                self.contributors.started = false;
-                self.contributors.loading = false;
-                self.contributors.generation = self.contributors.generation.wrapping_add(1);
-                self.contributors.people.clear();
-                self.contributors.error = None;
-                self.contributors.query.clear();
-                self.contributors.show_all = false;
-                self.contributors.search = None;
+                self.contributors.leave();
             }
             if self.section == crate::registry::Section::GpuiUniverse {
                 // The catalog, its search text and the card focus go with
@@ -2964,14 +2957,7 @@ impl Render for StudioView {
             self.updates.changelog = None;
             self.lock_designs = None;
             if self.contributors.started || !self.contributors.people.is_empty() {
-                self.contributors.started = false;
-                self.contributors.loading = false;
-                self.contributors.generation = self.contributors.generation.wrapping_add(1);
-                self.contributors.people.clear();
-                self.contributors.error = None;
-                self.contributors.query.clear();
-                self.contributors.show_all = false;
-                self.contributors.search = None;
+                self.contributors.leave();
                 cx.defer(contributors::release);
             }
             self.universe_reset(cx);

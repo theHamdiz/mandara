@@ -257,7 +257,10 @@ pub struct FetchInfo {
     pub memory: (u64, u64),
     pub uptime_s: u64,
     pub shell: String,
+    /// The displays' resolutions.
     pub screen: String,
+    /// The same with the refresh rate and scale, where there is room.
+    pub screen_full: String,
     pub logo: Option<layout::Picture>,
 }
 

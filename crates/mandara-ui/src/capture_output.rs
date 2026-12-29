@@ -107,6 +107,7 @@ fn overlay_on(capture: &Capture, displays: &[DisplayKey]) -> LayerSurfaceSpec {
         y,
         width,
         height,
+        mode: None,
     };
     let display: Option<DisplayId> = mandara_core::pair_displays(displays, &[output])
         .into_iter()
