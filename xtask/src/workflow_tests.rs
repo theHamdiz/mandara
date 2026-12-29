@@ -210,6 +210,33 @@ fn nix_runner_memory_is_prepared_before_compilation_without_reducing_release_opt
     assert_eq!(manifest["profile"]["release"]["codegen-units"].as_integer(), Some(1));
 }
 
+/// A fat-LTO link that takes the whole machine cuts GitHub's agent off, and
+/// the release fails without a log.
+#[test]
+fn every_release_build_leaves_the_runner_memory_of_its_own() {
+    let action = std::fs::read_to_string(crate::root().join(".github/actions/lto-swap/action.yml")).unwrap();
+    for exported in ["LTO_MEMORY=$limit", "LTO_CGROUP=$cgroup"] {
+        assert!(action.contains(exported), "{exported}");
+    }
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    for (job, limit) in [
+        ("build", "\"$LTO_CGROUP/cgroup.procs\""),
+        ("build-freebsd", "\"$LTO_CGROUP/cgroup.procs\""),
+        ("build-musl", "--memory \"$LTO_MEMORY\" --memory-swap -1"),
+    ] {
+        let steps = workflow["jobs"][job]["steps"].as_sequence().unwrap();
+        let memory = steps.iter().position(|step| step["uses"].as_str() == Some("./.github/actions/lto-swap")).unwrap();
+        let (at, run) = steps
+            .iter()
+            .enumerate()
+            .find_map(|(i, step)| step["run"].as_str().filter(|run| run.contains("-- build --target")).map(|run| (i, run)))
+            .unwrap();
+        assert!(memory < at, "{job}: the limit exists before the build");
+        assert!(run.find(limit).unwrap() < run.find("-- build --target").unwrap(), "{job}: the build runs within it");
+    }
+}
+
 fn nix_build_boundary(workflow: &serde_yaml_ng::Value, job: &str) -> Result<(), &'static str> {
     let steps = workflow["jobs"][job]["steps"].as_sequence().ok_or("missing Nix steps")?;
     let install = steps.iter().position(|step| step["uses"].as_str().is_some_and(|name| name.starts_with("cachix/install-nix-action@"))).ok_or("missing Nix installer")?;
