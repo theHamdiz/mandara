@@ -791,7 +791,7 @@ pub fn enter_on(output: Option<&str>, cx: &mut App) {
     let model = cx.new(|_| Model::default());
     cx.set_global(Edit { model: model.clone(), windows: Vec::new() });
     let outs = outputs(cx);
-    let keyboard_on = output.map(str::to_string).or_else(|| crate::hub::hub(cx).read(cx).focused.as_ref().map(|c| c.monitor.clone())).filter(|o| outs.iter().any(|g| g.name == *o)).or_else(|| outs.first().map(|g| g.name.clone()));
+    let keyboard_on = output.map(str::to_string).or_else(|| crate::outputs::focused_monitor(cx)).filter(|o| outs.iter().any(|g| g.name == *o)).or_else(|| outs.first().map(|g| g.name.clone()));
     let mut windows = Vec::new();
     for g in &outs {
         let keyboard = if Some(&g.name) == keyboard_on.as_ref() { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::OnDemand };

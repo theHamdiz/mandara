@@ -65,7 +65,7 @@ mod tests {
 
     /// The code the login screen runs, as of the last look at
     /// [`LOGIN_REVISION`]. The test below says what to do when it differs.
-    const LOGIN_SOURCES: u64 = 0x5717_eff9_196d_0d18;
+    const LOGIN_SOURCES: u64 = 0xc924_5250_b91b_30b4;
 
     /// The modules greetd's copy runs (tests, installing and refreshing are
     /// the shell's side).

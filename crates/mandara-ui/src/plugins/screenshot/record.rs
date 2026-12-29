@@ -183,10 +183,16 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
         row = row.child(locked_tile("rec-busy", "timer", t("Working…").into(), t("Starting or saving the recording").into(), palette));
     } else {
         let start = |source: Source| {
-            move |_: &mut gpui::Window, cx: &mut App| {
+            move |window: &mut gpui::Window, cx: &mut App| {
+                // "Focused display" is the one you clicked on: a click on a
+                // bar doesn't move the focus on every compositor.
+                let source = match &source {
+                    Source::Screen(None) if recorder::settings(cx).monitor.trim().is_empty() => Source::Screen(crate::outputs::output_of(window, cx)),
+                    source => source.clone(),
+                };
                 let panel_was_open = shell(cx).update(cx, |s, cx| s.close_panel_now(cx));
                 let lead_in = if panel_was_open { RECORD_LEAD_IN } else { Duration::ZERO };
-                if let Err(err) = recorder::start(source.clone(), lead_in, cx) {
+                if let Err(err) = recorder::start(source, lead_in, cx) {
                     crate::snip::report(Err(err), cx);
                 }
             }

@@ -286,10 +286,10 @@ impl TrayState {
 
 #[derive(Debug)]
 pub enum TrayCommand {
-    /// The compositor's leave for `item` to take the focus, sent right before
-    /// the command it is for. Commands run in order, so the app has the token
-    /// by the time it is asked to show something.
-    Token { item: String, token: oneshot::Receiver<String> },
+    /// `then`, once `item` has the compositor's leave to take the focus: the
+    /// app has the token by the time it is asked to show something. One
+    /// command, so a busy tray never takes the token but not the click.
+    WithToken { item: String, token: oneshot::Receiver<String>, then: Box<TrayCommand> },
     /// Primary action at screen position `(x, y)`.
     Activate { item: String, x: i32, y: i32 },
     /// Middle-click action.
@@ -856,13 +856,15 @@ impl Actor {
         item.menu.clone().ok_or_else(|| mandara_i18n::t("This item has no menu").to_string())
     }
 
-    async fn execute(&mut self, command: TrayCommand) -> Result<String, String> {
-        match command {
-            TrayCommand::Token { item, token } => {
-                let item = self.item(&item)?;
+    async fn execute(&mut self, mut command: TrayCommand) -> Result<String, String> {
+        while let TrayCommand::WithToken { item, token, then } = command {
+            if let Ok(item) = self.item(&item) {
                 offer_token(&self.conn, &item, token).await;
-                Ok("ok".into())
             }
+            command = *then;
+        }
+        match command {
+            TrayCommand::WithToken { .. } => unreachable!("unwrapped above"),
             TrayCommand::Activate { item, x, y } => {
                 let item = self.item(&item)?;
                 self.item_call(&item, "Activate", &(x, y)).await?;

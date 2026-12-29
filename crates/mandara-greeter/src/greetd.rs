@@ -312,6 +312,9 @@ impl<T: Transport> Conversation<T> {
 
     fn drive_prompts(&mut self, mut res: io::Result<Response>, secret: &mut Option<String>) -> (Step, Notes) {
         let mut notes = Notes::default();
+        // How many errors there were when PAM first asked for something
+        // else than the password ("Place your finger on the reader").
+        let mut before_other_ways = None;
         // A PAM stack may interleave many info/error messages; bound it.
         for _ in 0..64 {
             match res {
@@ -334,6 +337,7 @@ impl<T: Transport> Conversation<T> {
                         if !text.is_empty() {
                             if auth_message_type == AuthMessageType::Info {
                                 self.tell(Some(Note::Info(text.clone())));
+                                before_other_ways.get_or_insert(notes.errors.len());
                                 notes.info.push(text);
                             } else {
                                 self.tell(Some(Note::Error(text.clone())));
@@ -344,9 +348,11 @@ impl<T: Transport> Conversation<T> {
                     }
                     AuthMessageType::Secret if secret.is_some() => {
                         self.tell(None);
-                        // What failed before the password isn't why the
-                        // password is turned down.
-                        notes.errors.clear();
+                        // A failed fingerprint isn't why the password is
+                        // turned down; a locked account, said first, is.
+                        if let Some(n) = before_other_ways {
+                            notes.errors.truncate(n);
+                        }
                         res = self.answer(secret.take());
                     }
                     kind => {
@@ -573,15 +579,22 @@ mod tests {
         );
     }
 
+    /// The errors a turned down password is explained with.
+    fn errors_after(before: Vec<Response>) -> Vec<String> {
+        let denied = Response::Error { error_type: ErrorType::AuthError, description: "Authentication failed".into() };
+        let (mut c, _) = script(before.into_iter().chain([msg(AuthMessageType::Secret, "Password:"), denied]).collect());
+        let (step, notes) = c.begin("erin", Some("bad".into()));
+        assert_eq!(step, Step::Denied("Authentication failed".into()));
+        notes.errors
+    }
+
     #[test]
     fn a_wrong_password_is_not_blamed_on_the_fingerprint() {
-        let (mut c, _) = script(vec![
-            msg(AuthMessageType::Error, "Failed to match fingerprint"),
-            msg(AuthMessageType::Secret, "Password:"),
-            Response::Error { error_type: ErrorType::AuthError, description: "Authentication failed".into() },
-        ]);
-        let (step, notes) = c.begin("erin", Some("bad".into()));
-        assert_eq!((step, notes), (Step::Denied("Authentication failed".into()), Notes::default()));
+        let finger = || [msg(AuthMessageType::Info, "Place your finger on the reader"), msg(AuthMessageType::Error, "Failed to match fingerprint")];
+        let locked = || msg(AuthMessageType::Error, "The account is locked due to 3 failed logins.");
+        assert!(errors_after(finger().into()).is_empty());
+        assert_eq!(errors_after(vec![locked()]), ["The account is locked due to 3 failed logins."]);
+        assert_eq!(errors_after([locked()].into_iter().chain(finger()).collect()), ["The account is locked due to 3 failed logins."]);
     }
 
     #[test]

@@ -2140,7 +2140,11 @@ impl Dispatch<wl_touch::WlTouch, ()> for WaylandClientStatePtr {
                 // and clipboard ownership take it, like a button press, and
                 // a window move requested from a tap carries it instead of
                 // an older pointer press.
-                state.serial_tracker.update(SerialKind::MousePress, serial);
+                state.serial_tracker.update_with_focused_surface(
+                    SerialKind::MousePress,
+                    serial,
+                    Some(surface.clone()),
+                );
                 let Some(window) = get_window(&mut state, &surface.id()) else {
                     return;
                 };

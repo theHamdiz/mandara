@@ -205,13 +205,12 @@ impl NotificationsState {
 
 #[derive(Debug)]
 pub enum NotificationCommand {
-    /// The compositor's leave for the sender of `id` to take the focus, sent
-    /// right before the [`Self::Invoke`] it is for: commands run in order.
-    Token { id: u32, token: futures::channel::oneshot::Receiver<String> },
     Dismiss(u32),
     DismissApp(String),
     DismissAll,
-    Invoke { id: u32, action: String },
+    /// Runs an action of the sender's. `token` is the compositor's leave for
+    /// it to take the focus, which it gets first.
+    Invoke { id: u32, action: String, token: Option<futures::channel::oneshot::Receiver<String>> },
     /// Manual do not disturb on / off (clears any end time).
     SetDnd(bool),
     /// Do not disturb until this Unix time.
@@ -882,7 +881,13 @@ pub fn spawn_notification_service() -> NotificationService {
                     Err(_) => return,
                 },
             };
-            let Envelope { command, reply: r } = envelope;
+            let Envelope { mut command, reply: r } = envelope;
+            if let NotificationCommand::Invoke { id, token, .. } = &mut command
+                && let (Some(em), Some(token)) = (&emitter, token.take())
+                && let Some(token) = crate::actor::focus_token(token).await
+            {
+                let _ = Server::activation_token(em, *id, &token).await;
+            }
             let mut closed: Vec<(u32, u32)> = Vec::new();
             let mut invoked: Option<(u32, String)> = None;
             let mut replied: Option<(u32, String)> = None;
@@ -903,13 +908,6 @@ pub fn spawn_notification_service() -> NotificationService {
                     }
                     let _ = house_tx.try_send(());
                     Ok("configured".into())
-                }
-                NotificationCommand::Token { id, token } => {
-                    if let (Some(em), Some(token)) = (&emitter, crate::actor::focus_token(token).await) {
-                        let _ = Server::activation_token(em, id, &token).await;
-                    }
-                    reply(&r, Ok("ok".into()));
-                    continue;
                 }
                 NotificationCommand::Post { app, icon, summary, body } => {
                     let n = Notification {
@@ -982,7 +980,7 @@ pub fn spawn_notification_service() -> NotificationService {
                             st.items.clear();
                             Ok("cleared".into())
                         }
-                        NotificationCommand::Invoke { id, action } => {
+                        NotificationCommand::Invoke { id, action, .. } => {
                             invoked = Some((id, action));
                             let resident = st.items.iter().any(|n| n.id == id && n.resident);
                             if resident {
@@ -1045,7 +1043,7 @@ pub fn spawn_notification_service() -> NotificationService {
                             closed.push((id, EXPIRED));
                             Ok("expired".into())
                         }
-                        NotificationCommand::Post { .. } | NotificationCommand::PostActions { .. } | NotificationCommand::PostUrgent { .. } | NotificationCommand::Configure(_) | NotificationCommand::Token { .. } => unreachable!("handled above"),
+                        NotificationCommand::Post { .. } | NotificationCommand::PostActions { .. } | NotificationCommand::PostUrgent { .. } | NotificationCommand::Configure(_) => unreachable!("handled above"),
                     }
                 }
             };

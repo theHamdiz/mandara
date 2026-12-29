@@ -218,16 +218,18 @@ fn send(cx: &mut App, command: TrayCommand) {
     }
 }
 
-/// Sends a click on `item`'s own icon or menu, after the token that lets the
-/// app bring its window to the front.
+/// Sends a click on `item`'s own icon or menu.
 fn click(item: &str, cx: &mut App, command: TrayCommand) {
-    offer_focus(item, cx);
+    let command = with_token(item, cx, command);
     send(cx, command);
 }
 
-fn offer_focus(item: &str, cx: &mut App) {
-    if let Some(token) = cx.activation_token() {
-        send(cx, TrayCommand::Token { item: item.to_string(), token });
+/// `command` with the token that lets the app of `item` bring its window to
+/// the front, if the compositor gives one.
+fn with_token(item: &str, cx: &mut App, command: TrayCommand) -> TrayCommand {
+    match cx.activation_token() {
+        Some(token) => TrayCommand::WithToken { item: item.to_string(), token, then: Box::new(command) },
+        None => command,
     }
 }
 
@@ -284,9 +286,8 @@ fn primary(item: &TrayItem, x: f32, y: f32, cx: &mut App) {
         open_menu(&item.key, cx);
         return;
     }
-    offer_focus(&item.key, cx);
     let Some(s) = service(cx) else { return };
-    let rx = s.request(TrayCommand::Activate { item: item.key.clone(), x: x as i32, y: y as i32 });
+    let rx = s.request(with_token(&item.key, cx, TrayCommand::Activate { item: item.key.clone(), x: x as i32, y: y as i32 }));
     let (key, has_menu) = (item.key.clone(), item.menu.is_some());
     cx.spawn(async move |cx| {
         if let Ok(Err(err)) = rx.recv().await {
@@ -694,10 +695,10 @@ fn menu_row(node: &MenuNode, lead_slot: bool, monochrome: bool, palette: &Mandar
                         cx.notify();
                     });
                 } else {
-                    if let Some(item) = model(cx).read(cx).selected.clone() {
-                        offer_focus(&item, cx);
+                    match model(cx).read(cx).selected.clone() {
+                        Some(item) => click(&item, cx, TrayCommand::MenuClick { id }),
+                        None => send(cx, TrayCommand::MenuClick { id }),
                     }
-                    send(cx, TrayCommand::MenuClick { id });
                     close_panel(cx);
                 }
             })

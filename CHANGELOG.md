@@ -18,6 +18,9 @@ output.
   Thanks to @TheDifferentOne.
 - **Apps come to the front when you click their tray icon or notification,** if
   they support it. Thanks to @kadheerk49.
+- **The recorder's "Focused display" is the one you're on,** also with the panel
+  open or no window there. Pop-up notifications follow the same rule. Thanks to
+  @TheDifferentOne.
 - **Sound works with every HDMI output,** those that offer Dolby TrueHD or
   DTS-HD included. Thanks to @therealdealsuae-a11y.
 

@@ -65,7 +65,8 @@ mouse worked (theHamdiz/mandara#130). The X11 client is unchanged.
 * **Serials.** A touch-down updates `SerialKind::MousePress` (and so the
   selection serial): it is the user's latest press, for activation tokens and
   clipboard ownership, and a window move requested after a tap carries it
-  instead of an older pointer press.
+  instead of an older pointer press. It records the touched surface too,
+  which a token request has to name.
 * **Closing windows.** `drop_window` forgets the points on the closing
   window without sending it anything.
 * **Cost.** `TouchPoints` keeps up to four fingers inline (`SmallVec`),

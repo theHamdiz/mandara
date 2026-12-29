@@ -100,7 +100,7 @@ pub fn watch_focused_monitor(hub: &gpui::Entity<crate::hub::Hub>, cx: &mut App) 
 /// workspace has no focused window), else the focused window's.
 pub fn focused_monitor(cx: &App) -> Option<String> {
     let hub = cx.try_global::<crate::hub::GlobalHub>()?.0.read(cx);
-    cx.try_global::<ActiveMonitor>().and_then(|a| a.name.clone()).or_else(|| hub.focused.as_ref().map(|c| c.monitor.clone()))
+    cx.try_global::<ActiveMonitor>().and_then(|a| a.name.clone()).or_else(|| hub.focused.as_ref().map(|c| c.monitor.clone()).filter(|m| !m.is_empty()))
 }
 
 /// The output a surface of `kind` opens on: the monitor you're on when
@@ -196,6 +196,20 @@ mod tests {
 
     fn names(o: Option<&OutputGeometry>) -> Option<&str> {
         o.map(|o| o.name.as_str())
+    }
+
+    #[test]
+    fn the_display_you_are_on_needs_no_focused_window() {
+        crate::test_app::run(&[|cx| {
+            let hub = crate::hub::hub(cx);
+            hub.update(cx, |hub, _| hub.focused = Some(mandara_compositor::ClientInfo { monitor: "eDP-1".into(), ..Default::default() }));
+            assert_eq!(focused_monitor(cx).as_deref(), Some("eDP-1"), "until the compositor answers");
+            // A panel opened on the other display took the window's focus.
+            cx.set_global(ActiveMonitor { name: Some("HDMI-A-1".into()), generation: 1 });
+            hub.update(cx, |hub, _| hub.focused = None);
+            assert_eq!(focused_monitor(cx).as_deref(), Some("HDMI-A-1"));
+            assert_eq!(crate::recorder::focused_output(cx), "HDMI-A-1");
+        }]);
     }
 
     /// A click on a screen that may not show it falls back to the monitor
