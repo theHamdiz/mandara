@@ -100,6 +100,8 @@ start typing in any panel you open with a shortcut.
   no longer react twice when you use the keyboard.
 - **Your motion comes back too.** Leaving one of your own Looks also gives back
   the motion, launcher look and hot corners you had before it.
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
 
 ## 0.72.2 — 2026-12-29
 
