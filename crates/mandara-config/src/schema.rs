@@ -249,7 +249,7 @@ impl ShellConfig {
     pub fn shows_weather(&self) -> bool {
         let placed = |list: &[String]| list.iter().any(|p| p == WEATHER_PLUGIN);
         self.bars.in_order().any(|(_, bar)| bar.shows_item(WEATHER_PLUGIN))
-            || (self.side_bars.enabled && [&self.side_bars.left, &self.side_bars.right].into_iter().any(|side| side.enabled && side.shows_item(WEATHER_PLUGIN)))
+            || [false, true].into_iter().any(|right| self.side_bar_shows_somewhere(right) && self.side_bars.side(right).shows_item(WEATHER_PLUGIN))
             || self.sidebar.tabs.iter().any(|tab| placed(&tab.cards))
             || (self.wallpaper.desktop_clock && self.wallpaper.show_date && self.wallpaper.show_weather)
             || self.desktop.widgets.painted().any(|w| w.kind.uses_weather())

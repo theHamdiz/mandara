@@ -781,6 +781,16 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
                 pill_radius: px(m.radius.min(h / 2.0)),
             }
         }
+        // An island without items is no island.
+        BarLayout::ContiguousIsland | BarLayout::Micro if content.iter().all(|w| *w <= 0.0) => {
+            let none = rect(surface_width / 2.0, m.edge_gap, 0.0, h);
+            BarGeometry {
+                pills: [none; 3],
+                backdrop: none,
+                separate_pills: false,
+                pill_radius: px(m.radius.min(h / 2.0)),
+            }
+        }
         BarLayout::ContiguousIsland | BarLayout::Micro => {
             let y = m.edge_gap;
             // The micro pill: tighter group gaps; empty groups take none.
@@ -1539,6 +1549,19 @@ mod tests {
         let r = g.pills[2];
         assert!((x_of(&r) + w_of(&r) - 1912.0).abs() < 0.01);
         assert!(g.separate_pills);
+    }
+
+    /// A bar whose last item was hidden: the pills and the island go, the
+    /// frame along the edge stays.
+    #[test]
+    fn a_bar_without_items_has_no_pills_and_no_island() {
+        for layout in [BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Micro] {
+            let g = compute(&m(layout), 1920.0, [0.0; 3]);
+            assert!(g.pills.iter().all(|p| w_of(p) == 0.0), "{layout:?}");
+            assert!(g.separate_pills || w_of(&g.backdrop) == 0.0, "{layout:?}");
+        }
+        let c = edge();
+        assert_eq!(w_of(&compute(&c, 1920.0, [0.0; 3]).backdrop), 1920.0);
     }
 
     #[test]

@@ -181,8 +181,9 @@ pub fn bring_back(cfg: &mut ShellConfig, mine: &[ItemPlace], shown_before: [bool
 pub struct Hidden {
     /// The hidden list of each place ([`PLACES`]).
     lists: [Vec<String>; 3],
-    /// The hidden items that show nowhere.
-    ids: Vec<String>,
+    /// The hidden items that show nowhere, each with the places that show
+    /// it hidden.
+    ids: Vec<(String, [bool; 3])>,
 }
 
 /// The bar and the two side bars, each with its own hidden items.
@@ -204,11 +205,12 @@ pub fn hidden(cfg: &ShellConfig) -> Hidden {
         &cfg.side_bars.right.hidden_items,
     ]
     .map(Clone::clone);
-    let mut ids: Vec<String> = Vec::new();
+    let mut ids: Vec<(String, [bool; 3])> = Vec::new();
     for id in lists.iter().flatten() {
-        let visible = (0..PLACES.len()).any(|p| !lists[p].contains(id) && on_place(cfg, p, id));
-        if !visible && !ids.contains(id) {
-            ids.push(id.clone());
+        let on = [0, 1, 2].map(|p| on_place(cfg, p, id));
+        let visible = (0..PLACES.len()).any(|p| !lists[p].contains(id) && on[p]);
+        if !visible && !ids.iter().any(|(x, _)| x == id) {
+            ids.push((id.clone(), on));
         }
     }
     Hidden { lists, ids }
@@ -220,14 +222,18 @@ impl Hidden {
     /// layout leaves out is still hidden when it comes back.
     pub fn keep(self, cfg: &mut ShellConfig) {
         let Hidden { mut lists, ids } = self;
-        for id in &ids {
+        for (id, before) in &ids {
             let here = [0, 1, 2].map(|p| on_place(cfg, p, id));
             if !here.contains(&true) {
                 continue;
             }
-            for (list, here) in lists.iter_mut().zip(here) {
+            for (place, (list, here)) in lists.iter_mut().zip(here).enumerate() {
                 if !here {
-                    list.retain(|x| x != id);
+                    // It moved away, unless it only waits on a side bar that
+                    // was off all along: hidden there for when it comes on.
+                    if before[place] || !PLACES[place].iter().any(|z| z.get(cfg).contains(id)) {
+                        list.retain(|x| x != id);
+                    }
                 } else if !list.contains(id) {
                     list.push(id.clone());
                 }
@@ -418,6 +424,37 @@ mod tests {
         assert!(c.bar().shows_item(&workspaces), "you showed it since");
     }
 
+    /// Hidden on the bar and on a side bar that is off, an item stays hidden
+    /// on both through a style, also for a style that fits its items late.
+    #[test]
+    fn a_hidden_item_stays_hidden_on_a_side_bar_that_is_off() {
+        use crate::bar_styles::{BarStyle, upgrade};
+        let mut c = ShellConfig::default();
+        let clock = "clock".to_string();
+        assert!(on_bar(&c, &clock) && !c.side_bars.enabled, "fixture");
+        c.side_bars.right.middle = ids(&["clock"]);
+        c.side_bars.right.hidden_items = ids(&["clock"]);
+        c.bar_mut().hidden_items = ids(&["clock"]);
+        BarStyle::TileDock.apply(&mut c);
+        assert_eq!(c.side_bars.right.hidden_items, ["clock"]);
+        c.side_bars.enabled = true;
+        c.side_bars.right.enabled = true;
+        assert!(!c.side_bars.right.shows_item(&clock));
+
+        // A style picked before styles fitted the items they keep.
+        let mut old = ShellConfig::default();
+        old.bar_mut().hidden_items = ids(&["workspaces"]);
+        BarStyle::RamlTram.apply_look(&mut old);
+        old.bar_mut().style_items = Default::default();
+        for zone in ItemZone::RAIL {
+            zone.list(&mut old).clear();
+        }
+        assert!(upgrade(&mut old));
+        assert!(old.side_bars.left.zones().iter().any(|z| z.contains(&"workspaces".to_string())), "fixture: the rail takes them");
+        assert!(!old.side_bars.left.shows_item("workspaces"));
+        assert!(old.bar().hidden_items.is_empty());
+    }
+
     /// A weather item on a side bar that is on asks for forecasts; a hidden
     /// one, or one on a side bar that is off, doesn't.
     #[test]
@@ -432,6 +469,13 @@ mod tests {
         assert!(!c.shows_weather(), "the side bars are off");
         c.side_bars.enabled = true;
         assert!(c.shows_weather());
+        // A bar of its own on that edge takes the side bar's place, on the
+        // displays it shows on.
+        c.bar_mut().position = crate::BarPosition::Right;
+        assert!(!c.shows_weather());
+        c.bar_mut().displays = crate::outputs::ScreenSet { show_on: crate::outputs::ScreenChoice::Selected, outputs: ids(&["DP-1"]) };
+        assert!(c.shows_weather(), "the side bar shows on the other displays");
+        c.bar_mut().position = crate::BarPosition::Top;
         c.side_bars.right.hidden_items = ids(&[weather]);
         assert!(!c.shows_weather());
         // Removing the plugin forgets that it was hidden.

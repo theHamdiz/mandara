@@ -1229,7 +1229,10 @@ impl ShellView {
     fn update_targets(&mut self, cfg: &ShellConfig) {
         self.fit_zones();
         let widths = self.zone_widths();
-        if widths.iter().all(|w| *w <= 0.0) || self.surface.0 < 1.0 {
+        // Items that have no length yet keep the shape that is there; a bar
+        // without any (the last one was hidden) lets it go.
+        let unmeasured = widths.iter().all(|w| *w <= 0.0) && self.zones.iter().any(|zone| !zone.is_empty());
+        if unmeasured || self.surface.0 < 1.0 {
             return;
         }
         let pos = cfg.bar().position;
@@ -3510,7 +3513,7 @@ impl Render for ShellView {
                         .empty_bar_space(cx)
                         .when(!click_through, |el| el.child(self.mask.region())),
                 );
-        } else if pill_alpha < OPAQUE_ALPHA {
+        } else if pill_alpha < OPAQUE_ALPHA && f32::from(self.backdrop.value().size.width) >= 1.0 {
             if pill_alpha < BLUR_FROM_ALPHA {
                 bar_glass.rounded(shifted(self.backdrop.value()), Corners::all(pill_radius));
             }
