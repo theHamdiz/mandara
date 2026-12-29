@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item for a while without losing its place, have login apps follow
-your own startup files, and log out on newer Hyprland.
+Hide a bar item for a while without losing its place, log out on newer
+Hyprland, and build Mandara from source on Arch again.
 
 ### New
 
