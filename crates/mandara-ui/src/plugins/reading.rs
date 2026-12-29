@@ -166,6 +166,12 @@ fn reach(whole: f32, max_h: f32, next: (f32, f32)) -> f32 {
     }
 }
 
+/// `content` whole, in a view at most `max_h` tall (a little more when that
+/// is all it takes, or to show that a meaning follows) on surface `id`; its
+/// words fade out at the top and bottom edges while there is more that way.
+/// The view reaches [`GUTTER_PX`] past its place on both sides (the scroll
+/// bar's room) and sets the content back in, so it lines up with what is
+/// around it.
 pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraPalette, content: Div) -> AnyElement {
     let (wheel, keys, cue) = (page.handle.clone(), page.handle.clone(), page.handle.clone());
     let (from, painted) = (page.rest.clone(), page.rest.clone());
@@ -204,12 +210,15 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
         })
         .child(content.w_full().px(px(GUTTER_PX)));
     let measure = canvas(
+        // After the scroller, so it reads this very frame's position.
         |_, _, _| {},
         move |bounds, (), window, _| {
             let max = f32::from(cue.max_offset().y);
             let scrolled = -f32::from(cue.offset().y);
             painted.set(-scrolled);
             whole.set(f32::from(bounds.size.height) + max);
+            // Known only once it is laid out: the next frame gives it the
+            // little more it needs.
             if reach(whole.get(), max_h, next.get()) != given {
                 window.on_next_frame(|window, _| window.refresh());
             }

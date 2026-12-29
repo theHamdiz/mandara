@@ -476,6 +476,7 @@ impl Render for SheetView {
                         Slot::Bind(ix) => bind_row(&entries[*ix], &palette),
                     }))
                 }))
+                // Fewer columns than the layout holds keep their width.
                 .children((cols.len()..COLUMNS).map(|_| div().flex_1()))
                 .into_any_element()
         };
