@@ -328,6 +328,11 @@ fn every_release_reaches_the_nix_cache() {
     assert_eq!(needs, ["commits", "cache"], "nix-cached moves once every channel has the version, whatever happens to main");
     assert!(ready["if"].is_null(), "a failed channel must leave nix-cached where it is");
     assert_eq!(ready["permissions"]["contents"].as_str(), Some("write"));
+    let moves = ready["steps"].as_sequence().unwrap().iter().find_map(|step| step["run"].as_str().filter(|run| run.contains("git push"))).expect("a step moves the branch");
+    let (stripped, committed) = (moves.find("git rm -rq --cached .github"), moves.find("git commit-tree"));
+    assert!(stripped.is_some() && stripped < committed, "GitHub's token can't publish workflow files that differ from main's");
+    assert!(!sources.iter().any(|path| path.starts_with("./.github")), "nix-cached has no .github");
+    assert!(!moves.contains("--force") && !moves.contains("+$commit"), "nix-cached only moves forward");
     assert_eq!(workflow["permissions"]["contents"].as_str(), Some("read"), "only the job that moves the branch may write");
     assert!(read("docs/install.md").contains("github:theHamdiz/mandara/nix-cached"));
 }
