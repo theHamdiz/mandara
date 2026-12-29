@@ -242,6 +242,7 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         return None;
     }
     let request = begin_ddc_write(level, cx);
+    let asked = crate::soft_brightness::asked();
     // Keep any earlier confirmed capability while the write is in flight: a
     // brief `false` here would treat a known DDC monitor as software-only and
     // flash the overlay for the duration of the job.
@@ -279,7 +280,7 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
             let latest = end_ddc_write(request, level, result.is_ok(), cx);
             // (A laptop's own screen took it, whatever the monitors said.)
             if !has_backlight {
-                crate::soft_brightness::write_ended(level, result.is_ok(), latest);
+                crate::soft_brightness::write_ended(asked, level, result.is_ok(), latest);
             }
             // A write the busy display queue turned away never reached the
             // monitors: it says nothing about whether they answer.
