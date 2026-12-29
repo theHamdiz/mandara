@@ -6,8 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
-On Plasma, Mandara can hide the desktop's own volume and brightness pills, and
-its shortcuts get ready-made actions.
+Apps come to the front from the tray and notifications, the login screen shows
+its messages, sound works on more HDMI receivers, and screenshots can show or
+hide the mouse pointer.
+
+### New
+
+- **The pointer in your screenshots, or not.** The snipping toolbar has a button
+  for it (or press P): the picture changes right away, so you can decide after
+  the screen is frozen. Your choice stays for the next one. Thanks to
+  @pirate-boop.
 
 ### Improved
 
@@ -17,6 +25,25 @@ its shortcuts get ready-made actions.
 - **Shortcuts on Plasma are easy to set.** Add *Mandara Studio* in System
   Settings → Shortcuts and give a key to the launcher, the power menu,
   screenshots or the lock, wherever Mandara is installed.
+- **The Music app keeps to itself.** The Playhead that Mandara installs shares
+  no anonymous usage data unless you turn it on in its settings. Thanks to
+  @edinabazi, who added this for Mandara.
+
+### Fixed
+
+- **A pinned panel stays open for a screenshot,** so you can take it together
+  with the desktop. Thanks to @pirate-boop.
+- **The login screen says what it waits for.** If your computer asks for a
+  fingerprint, "Place your finger on the reader" shows up right then, not
+  after. Updating asks for your password once to renew the login screen.
+  Thanks to @TheDifferentOne.
+- **Apps come to the front when you click their tray icon or notification,** if
+  they support it. Thanks to @kadheerk49.
+- **The recorder's "Focused display" is the one you're on,** also with the panel
+  open or no window there. Pop-up notifications follow the same rule. Thanks to
+  @TheDifferentOne.
+- **Sound works with every HDMI output,** those that offer Dolby TrueHD or
+  DTS-HD included. Thanks to @therealdealsuae-a11y.
 
 ## 0.74.0 — 2026-12-29
 

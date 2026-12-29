@@ -287,8 +287,9 @@ updates itself, so you're told about each version only once.
   remove it in Studio → About, or with `mandara update playhead remove`.
 - **Your music stays yours.** Your music files, library and Playhead's
   settings are never touched, also when you remove the copy.
-- **Usage data:** whether Playhead shares anonymous usage is Playhead's own
-  setting, in its Settings → General → *Share anonymous usage*.
+- **Usage data:** the copy Mandara installs shares no anonymous usage unless
+  you turn it on in Playhead's Settings → General → *Share anonymous usage*.
+  Settings you already had in Playhead stay as they are.
 - **Already have Playhead?** If your system installed it, or you run its
   AppImage or a copy of your own, Mandara leaves it to you and never installs
   a second one.

@@ -174,6 +174,15 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.reveal_path(path), headless => ())
     }
 
+    // Mandara patch 15: only Wayland has activation tokens to give away.
+    pub(crate) fn activation_token(&self) -> Option<futures::channel::oneshot::Receiver<String>> {
+        match self {
+            #[cfg(feature = "wayland")]
+            DisplayConnection::Wayland(connection) => connection.activation_token(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn write_to_primary(&self, item: ClipboardItem) {
         dispatch!(self, connection => connection.write_to_primary(item), headless => ())
     }

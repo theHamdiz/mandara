@@ -323,10 +323,10 @@ fn probe_monitor_source() -> Result<String, String> {
     let stream = UnixStream::connect(path).map_err(err)?;
     let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
     let mut probe = BufReader::new(stream);
-    let probe_auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
-    protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), protocol::MAX_VERSION).map_err(err)?;
-    let (_, pr) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, protocol::MAX_VERSION).map_err(err)?;
-    let pv = protocol::MAX_VERSION.min(pr.version);
+    let probe_auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
+    protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), crate::audio::PROTOCOL).map_err(err)?;
+    let (_, pr) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, crate::audio::PROTOCOL).map_err(err)?;
+    let pv = crate::audio::PROTOCOL.min(pr.version);
     resolve_monitor_source(&mut probe, pv)
 }
 
@@ -407,10 +407,10 @@ fn capture_once(
     stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(err)?;
     let mut sock = BufReader::new(stream);
     let cookie = crate::audio::pulse_cookie();
-    let auth = protocol::AuthParams { version: protocol::MAX_VERSION, supports_shm: false, supports_memfd: false, cookie };
-    protocol::write_command_message(sock.get_mut(), TAG_AUTH, &Command::Auth(auth), protocol::MAX_VERSION).map_err(err)?;
-    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, protocol::MAX_VERSION).map_err(|e| format!("auth: {e}"))?;
-    let version = protocol::MAX_VERSION.min(reply.version);
+    let auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie };
+    protocol::write_command_message(sock.get_mut(), TAG_AUTH, &Command::Auth(auth), crate::audio::PROTOCOL).map_err(err)?;
+    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, crate::audio::PROTOCOL).map_err(|e| format!("auth: {e}"))?;
+    let version = crate::audio::PROTOCOL.min(reply.version);
     let mut props = protocol::Props::new();
     props.set(protocol::Prop::ApplicationName, CString::from(c"Mandara visualizer"));
     protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
@@ -763,7 +763,7 @@ mod tests {
         let mut client_reader = BufReader::new(client);
         let server_thread = std::thread::spawn(move || {
             let mut srv_reader = BufReader::new(server);
-            let _ = protocol::read_command_message(&mut srv_reader, protocol::MAX_VERSION).unwrap();
+            let _ = protocol::read_command_message(&mut srv_reader, crate::audio::PROTOCOL).unwrap();
             let info = protocol::ServerInfo {
                 server_name: None,
                 server_version: None,
@@ -775,11 +775,11 @@ mod tests {
                 cookie: 0,
                 channel_map: Default::default(),
             };
-            protocol::write_reply_message(srv_reader.get_mut(), TAG_SERVER_INFO, &info, protocol::MAX_VERSION).unwrap();
+            protocol::write_reply_message(srv_reader.get_mut(), TAG_SERVER_INFO, &info, crate::audio::PROTOCOL).unwrap();
             // Receive TAG_SINK_LIST then drop connection before replying so list query fails.
-            let _ = protocol::read_command_message(&mut srv_reader, protocol::MAX_VERSION);
+            let _ = protocol::read_command_message(&mut srv_reader, crate::audio::PROTOCOL);
         });
-        let err = resolve_monitor_source(&mut client_reader, protocol::MAX_VERSION).unwrap_err();
+        let err = resolve_monitor_source(&mut client_reader, crate::audio::PROTOCOL).unwrap_err();
         assert!(err.contains("sink list"), "expected list query error, got: {err}");
         server_thread.join().unwrap();
     }

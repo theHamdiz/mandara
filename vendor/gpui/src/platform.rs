@@ -465,6 +465,13 @@ pub trait Platform: 'static {
     fn reveal_path(&self, path: &Path);
     fn open_with_system(&self, path: &Path);
 
+    /// Mandara patch 38: asks the compositor for a token that lets another app
+    /// raise its window for the latest press in this one. `None` when there was
+    /// no such press or the platform has no such tokens.
+    fn activation_token(&self) -> Option<oneshot::Receiver<String>> {
+        None
+    }
+
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.

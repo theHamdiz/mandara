@@ -196,6 +196,9 @@ pub enum CompositorEvent {
     /// The full window list changed.
     Clients(Vec<ClientInfo>),
     Monitors(Vec<MonitorInfo>),
+    /// Another monitor has the focus, also one without windows (compositors
+    /// that don't send it with [`Self::Monitors`]).
+    FocusedMonitor(String),
     Keymode(String),
     KeyboardLayout(String),
     /// The compositor's own overview opened (`true`) or began to close
