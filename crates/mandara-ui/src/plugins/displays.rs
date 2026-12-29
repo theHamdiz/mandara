@@ -138,7 +138,7 @@ fn head_json(h: &outputs::Head) -> serde_json::Value {
 pub fn save_profile(name: &str, heads: &[outputs::Head], cx: &mut App) {
     let profile = DisplayProfile::new(name.to_string(), heads.iter().map(outputs::Head::to_config).collect());
     update_config(cx, move |c| {
-        c.displays.last_profile = profile.id.clone();
+        c.displays.used_profile(profile.id.clone());
         c.displays.profiles.retain(|p| p.name != profile.name);
         c.displays.profiles.push(profile);
     });
@@ -167,7 +167,7 @@ pub fn keep(cx: &mut App) -> gpui::Task<Result<bool, String>> {
         let saved = cx.update(|cx| {
             // It is on the screens now, also when saving it fails.
             if let Some(id) = kept.profile {
-                update_config(cx, |c| c.displays.last_profile = id);
+                update_config(cx, |c| c.displays.used_profile(id));
             }
             persist(&kept.heads, cx)
         });
@@ -378,6 +378,11 @@ fn begin_ddc_read(cx: &mut App) -> Option<(u64, u64)> {
     (requests.open == 0).then_some((requests.latest, requests.reads))
 }
 
+/// No read under way counts any more.
+fn drop_ddc_reads(cx: &mut App) {
+    cx.default_global::<DdcRequest>().reads += 1;
+}
+
 /// The monitors answered the read `asked` with `level`. A level set, or
 /// another read begun, since is newer.
 fn end_ddc_read(asked: (u64, u64), level: Option<f32>, cx: &mut App) {
@@ -511,6 +516,8 @@ pub fn init(cx: &mut App) {
         let now = store.read(cx).get().displays.brightness.ddc;
         if now && !ddc_on {
             prime_ddc_level(cx);
+        } else if !now && ddc_on {
+            drop_ddc_reads(cx);
         }
         ddc_on = now;
     })
@@ -686,7 +693,7 @@ pub fn register(r: &mut PluginRegistry) {
                                             applied.heads.iter().map(outputs::Head::to_config),
                                         );
                                         update_config(cx, |config| {
-                                            config.displays.last_profile = profile.id.clone();
+                                            config.displays.used_profile(profile.id.clone());
                                             mandara_config::outputs::remember(
                                                 &mut config.compositor.outputs,
                                                 saved,
@@ -807,7 +814,7 @@ mod tests {
     /// one asked for last is right, whichever answers first.
     #[gpui::test]
     fn only_the_newest_read_of_the_monitors_counts(cx: &mut gpui::TestAppContext) {
-        use super::{begin_ddc_read, begin_ddc_write, ddc_level, end_ddc_read, end_ddc_write};
+        use super::{begin_ddc_read, begin_ddc_write, ddc_level, drop_ddc_reads, end_ddc_read, end_ddc_write};
         cx.update(|cx| {
             let (old, new) = (begin_ddc_read(cx).unwrap(), begin_ddc_read(cx).unwrap());
             end_ddc_read(new, Some(0.8), cx);
@@ -819,7 +826,10 @@ mod tests {
             assert_eq!(ddc_level(cx), Some(0.5), "set meanwhile");
             assert!(begin_ddc_read(cx).is_none(), "the monitors haven't taken it yet");
             end_ddc_write(write, 0.5, true, cx);
-            assert!(begin_ddc_read(cx).is_some());
+            let off = begin_ddc_read(cx).unwrap();
+            drop_ddc_reads(cx);
+            end_ddc_read(off, Some(0.9), cx);
+            assert_eq!(ddc_level(cx), Some(0.5), "switched off meanwhile");
         });
     }
 

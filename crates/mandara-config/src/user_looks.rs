@@ -575,6 +575,11 @@ fn portable_widget(mut w: DesktopWidget) -> DesktopWidget {
     w
 }
 
+/// The widgets on `cfg`'s desktop that a Look carries, in order.
+pub(crate) fn portable_widgets(cfg: &mut ShellConfig) -> impl Iterator<Item = &mut DesktopWidget> {
+    cfg.desktop.widgets.items.iter_mut().filter(|w| portable_kind(&w.kind))
+}
+
 /// Widget kinds a Look may carry (no images, no personal data). Applying
 /// a Look replaces these on the desktop and leaves every other kind (notes,
 /// to-dos, photos, weather, plugin cards…) where it is.

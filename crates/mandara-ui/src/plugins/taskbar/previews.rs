@@ -75,6 +75,11 @@ impl About {
     pub(super) fn of(slot: &Slot) -> Self {
         Self { key: slot.key.clone(), window: slot.only_window() }
     }
+
+    /// Whether it is about `slot`.
+    pub(super) fn is(&self, slot: &Slot) -> bool {
+        self.key == slot.key && self.window == slot.only_window()
+    }
 }
 
 #[derive(Default)]
@@ -164,18 +169,16 @@ fn windows_of(about: Option<&About>, slots: &[Slot], list: &[Toplevel]) -> Vec<T
 #[derive(Copy, Clone, Debug, PartialEq)]
 enum Layout {
     Empty,
-    /// Pictures side by side; `scrolls` when some are out of sight.
-    Row { scrolls: bool },
+    /// Pictures side by side; scrolls when they don't fit.
+    Row,
     List,
 }
 
 fn layout(n: usize, s: &TaskbarSettings) -> Layout {
     if n == 0 {
         Layout::Empty
-    } else if n <= s.preview_count as usize {
-        Layout::Row { scrolls: false }
-    } else if s.preview_scroll == PreviewScroll::Horizontal {
-        Layout::Row { scrolls: true }
+    } else if n <= s.preview_count as usize || s.preview_scroll == PreviewScroll::Horizontal {
+        Layout::Row
     } else {
         Layout::List
     }
@@ -193,7 +196,7 @@ fn card_h(s: &TaskbarSettings) -> f32 {
 fn panel_size(n: usize, s: &TaskbarSettings) -> (f32, f32) {
     let (w, h) = match layout(n, s) {
         Layout::Empty => (EMPTY_W_PX, EMPTY_H_PX),
-        Layout::Row { .. } => {
+        Layout::Row => {
             let across = n.min(s.preview_count as usize) as f32;
             (across * s.preview_width + (across - 1.0) * GAP_PX, card_h(s))
         }
@@ -270,14 +273,12 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
             let mono = cfg.appearance.bar_icons == mandara_config::IconStyle::Monochrome;
             let body = match layout(shown.len(), &s) {
                 Layout::Empty => empty_state("window", t("No open windows"), t("Pictures of an app's windows show here"), EMPTY_H_PX, palette).into_any_element(),
-                Layout::Row { scrolls: false } => div().row().gap(px(GAP_PX)).children(shown.iter().map(|w| card(w, &s, None, mono, palette, window, cx))).into_any_element(),
-                Layout::Row { scrolls: true } => {
-                    let cards: Vec<_> = shown.iter().map(|w| card(w, &s, Some(&strip), mono, palette, window, cx)).collect();
-                    let row = strip.row("taskbar-preview-row").gap(px(GAP_PX)).children(cards);
+                Layout::Row => {
+                    let row = strip.row("taskbar-preview-row").gap(px(GAP_PX)).children(shown.iter().map(|w| card(w, &s, &strip, mono, palette, window, cx)));
                     strip.with_chevrons("taskbar-preview-more", row, card_h(&s), palette)
                 }
                 Layout::List => {
-                    let rows: Vec<_> = shown.iter().map(|w| list_row(w, mono, palette, window, cx)).collect();
+                    let rows = shown.iter().map(|w| list_row(w, mono, palette, window, cx));
                     let list = div().id("taskbar-preview-list").size_full().overflow_y_scroll().track_scroll(&scroll).flex().flex_col().gap(px(ROW_GAP_PX)).children(rows);
                     crate::scrollbar::with_scrollbar(list, &scroll, &bar, palette).size_full().into_any_element()
                 }
@@ -370,7 +371,7 @@ fn title(w: &Toplevel, palette: &MandaraPalette) -> impl IntoElement + use<> {
         .child(crate::bidi::paragraph(caption(w)))
 }
 
-fn card(w: &Toplevel, s: &TaskbarSettings, strip: Option<&HStrip>, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+fn card(w: &Toplevel, s: &TaskbarSettings, strip: &HStrip, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let head = div()
         .h(px(TITLE_H_PX))
         .row()
@@ -379,7 +380,7 @@ fn card(w: &Toplevel, s: &TaskbarSettings, strip: Option<&HStrip>, mono: bool, p
         .child(super::super::workspaces::app_icon(&w.app_id, ICON_PX, palette.on_surface, mono, palette))
         .child(title(w, palette))
         .child(close_button(w, palette));
-    ground(w, CARD_RADIUS_PX, strip, palette)
+    ground(w, CARD_RADIUS_PX, Some(strip), palette)
         .w(px(s.preview_width))
         .h(px(card_h(s)))
         .p(px(CARD_PAD_PX))
@@ -432,10 +433,10 @@ mod tests {
     fn four_side_by_side_then_a_list_of_bounded_height() {
         let s = TaskbarSettings::default();
         assert_eq!(layout(0, &s), Layout::Empty);
-        assert_eq!(layout(4, &s), Layout::Row { scrolls: false });
+        assert_eq!(layout(4, &s), Layout::Row);
         assert_eq!(layout(5, &s), Layout::List);
         let sideways = TaskbarSettings { preview_scroll: PreviewScroll::Horizontal, ..s.clone() };
-        assert_eq!(layout(5, &sideways), Layout::Row { scrolls: true });
+        assert_eq!(layout(5, &sideways), Layout::Row);
         let w = |n, s: &TaskbarSettings| panel_size(n, s).0;
         assert!(w(1, &s) < w(2, &s) && w(3, &s) < w(4, &s));
         assert_eq!(w(4, &sideways), w(40, &sideways), "a row never grows past its count");

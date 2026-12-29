@@ -11,7 +11,7 @@
 //! The requested level lives here rather than in config: changing it is a
 //! transient UI action, not a settings write.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use gpui::App;
 use serde_json::json;
@@ -25,6 +25,9 @@ const SOFTWARE_RANGE_MULTIPLIER: f32 = 3.0;
 /// "No request yet": follow the hardware level until the slider is moved.
 const UNSET: u32 = u32::MAX;
 static REQUESTED: AtomicU32 = AtomicU32::new(UNSET);
+/// The request is a screen's own level, taken over as it was
+/// ([`follow_screen`]): no overlay until the next request.
+static ADOPTED: AtomicBool = AtomicBool::new(false);
 /// Hardware level our own last write asked for, so its read-back is not
 /// mistaken for the user moving brightness with a key.
 static OWN_WRITE: AtomicU32 = AtomicU32::new(UNSET);
@@ -90,6 +93,7 @@ fn ceiling_for(floor: f32, has_hardware: bool) -> f32 {
 
 pub fn set_requested(level: f32) {
     REQUESTED.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    ADOPTED.store(false, Ordering::Relaxed);
 }
 
 /// Remembers the hardware level a slider write just asked for. The watcher
@@ -171,7 +175,7 @@ pub fn level(cx: &App) -> Option<f32> {
 
 /// Overlay opacity needed for the current request.
 pub fn alpha(cx: &App) -> f32 {
-    let value = if !enabled(cx) {
+    let value = if !enabled(cx) || ADOPTED.load(Ordering::Relaxed) {
         0.0
     } else {
         let requested = stored().or_else(|| hardware_level(cx)).unwrap_or(1.0);
@@ -220,24 +224,23 @@ pub fn external_change(level: f32, cx: &App) {
 }
 
 /// Brightness is now about another screen, which is at `level`: a request
-/// made for the one before gives way to it, without dimming it further: how
-/// dark it looks stays as it is. One that already comes out at `level`
-/// stays. Returns whether the request changed.
+/// made for the one before gives way to it. The screen stays as it is, with
+/// no overlay, and the next step up or down goes on from `level`. A request
+/// that already comes out at `level` stays. Returns whether it changed.
 pub fn follow_screen(level: f32, cx: &App) -> bool {
     let Some(request) = stored() else { return false };
-    let floor = effective_floor(cx);
-    let followed = request_on_screen(request, level, floor, ceiling_for(floor, has_hardware(cx)));
-    if let Some(request) = followed {
-        set_requested(request);
+    let hardware = if ADOPTED.load(Ordering::Relaxed) { request } else { hardware_for_request(request, cx) };
+    let follows = is_another_level(hardware, level);
+    if follows {
+        set_requested(level);
+        ADOPTED.store(true, Ordering::Relaxed);
     }
-    followed.is_some()
+    follows
 }
 
-/// The request for a screen at `level`, unless `request` asks for that.
-/// Nobody asked to dim this screen by software, so it is never below the
-/// ceiling, where the overlay begins.
-fn request_on_screen(request: f32, level: f32, floor: f32, ceiling: f32) -> Option<f32> {
-    ((hardware_for(request, floor, ceiling) - level).abs() > OWN_WRITE_TOLERANCE).then(|| request_for_hardware(level, floor, ceiling).max(ceiling))
+/// Whether a screen at `level` is not at `hardware`, which was asked for.
+fn is_another_level(hardware: f32, level: f32) -> bool {
+    (hardware - level).abs() > OWN_WRITE_TOLERANCE
 }
 
 /// Reply for `brightness status`.
@@ -327,16 +330,20 @@ mod tests {
     #[test]
     fn a_request_gives_way_to_the_level_of_another_screen() {
         // Asked for 80% on the laptop; the monitor is at 20%.
-        assert_eq!(request_on_screen(0.8, 0.2, 0.01, 0.03), Some(0.2));
+        let another = |request, level, floor, ceiling| is_another_level(hardware_for(request, floor, ceiling), level);
+        assert!(another(0.8, 0.2, 0.01, 0.03));
         // Already what the screen shows, rounded to its steps.
-        assert_eq!(request_on_screen(0.8, 0.8, 0.01, 0.03), None);
-        assert_eq!(request_on_screen(0.805, 0.8, 0.01, 0.03), None);
+        assert!(!another(0.8, 0.8, 0.01, 0.03) && !another(0.805, 0.8, 0.01, 0.03));
         // Dimmed below what the screen itself can do: it stays that dark.
-        assert_eq!(request_on_screen(0.0, 0.01, 0.01, 0.03), None);
-        // A monitor at its lowest is not made black.
-        for level in [0.1, 0.2] {
-            let request = request_on_screen(0.8, level, 0.1, 0.3).unwrap();
-            assert_eq!(alpha_for(request, 0.1, 0.3), 0.0, "{level}");
+        assert!(!another(0.0, 0.01, 0.01, 0.03));
+    }
+
+    /// What a screen looks like: its own level, less what the overlay takes.
+    #[test]
+    fn a_step_from_a_screen_taken_over_goes_the_right_way() {
+        let looks = |request| hardware_for(request, 0.1, 0.3) * (1.0 - alpha_for(request, 0.1, 0.3));
+        for level in [0.1, 0.2, 0.28] {
+            assert!(looks(level - 0.05) < level && looks(level + 0.05) > level, "{level}");
         }
     }
 

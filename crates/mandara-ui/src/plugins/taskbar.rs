@@ -498,18 +498,12 @@ pub fn register(r: &mut PluginRegistry) {
                         spread_radius: px(0.0),
                         inset: false,
                     });
-                    let places = {
-                        let mut places = places.borrow_mut();
-                        places.resize_with(slots.len(), Default::default);
-                        places.clone()
-                    };
+                    places.borrow_mut().resize_with(slots.len(), Default::default);
                     let shown = previews::shown(cx_ref);
                     let buttons = slots.into_iter().enumerate().map(|(i, slot)| {
-                        let place = places[i].clone();
-                        let about = previews::About::of(&slot);
-                        let open = shown.as_ref() == Some(&about);
-                        let previews_on = s.previews != TaskbarPreviews::Off && !slot.windows.is_empty();
-                        let hover = previews_on && s.previews == TaskbarPreviews::Hover;
+                        let open = shown.as_ref().is_some_and(|about| about.is(&slot));
+                        let preview = (s.previews != TaskbarPreviews::Off && !slot.windows.is_empty()).then(|| (previews::About::of(&slot), places.borrow()[i].clone()));
+                        let hover = preview.clone().filter(|_| s.previews == TaskbarPreviews::Hover);
                         let urgent = !slot.focused
                             && urgent_ids.iter().any(|u| {
                                 crate::windows::same_app(&slot.key, u)
@@ -609,16 +603,15 @@ pub fn register(r: &mut PluginRegistry) {
                                 )
                             })
                             .children(mark)
-                            .when(previews_on, |el| {
-                                let (about, place2) = (about.clone(), place.clone());
+                            .when_some(preview, |el, (about, place)| {
                                 el.child(crate::peek::track(&place)).on_mouse_down(MouseButton::Right, move |_, window, cx| {
                                     cx.stop_propagation();
                                     let same = previews::shown(cx).as_ref() == Some(&about);
                                     previews::show(about.clone(), cx);
-                                    crate::peek::toggle(ID, &place2, same, window, cx);
+                                    crate::peek::toggle(ID, &place, same, window, cx);
                                 })
                             })
-                            .when(hover, |el| {
+                            .when_some(hover, |el, (about, place)| {
                                 el.on_hover(move |hovered, window, cx| {
                                     if !*hovered {
                                         return crate::peek::left(cx);
