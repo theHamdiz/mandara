@@ -483,6 +483,10 @@ impl CompositorBackend for HyprlandDriver {
         self.request("reload").map(|_| ())
     }
 
+    fn reload_config_only(&self) -> Result<()> {
+        self.request("reload config-only").map(|_| ())
+    }
+
     fn switch_keyboard_layout(&self) -> Result<()> {
         expect_ok(&self.request(SWITCH_LAYOUT_REQUEST)?)
     }
@@ -759,6 +763,40 @@ mod tests {
         assert!(matches!(&initial[2], CompositorEvent::FocusedClient(Some(client)) if client.title == "Fresh window"));
         assert!(matches!(&initial[3], CompositorEvent::Monitors(monitors) if monitors[0].width == 1707));
         assert_eq!(&initial[4..], [CompositorEvent::KeyboardLayout("English (US)".into()), CompositorEvent::KeyboardLayout("Arabic".into()), CompositorEvent::KeyboardLayout("English (US, intl.)".into())]);
+    }
+
+    #[test]
+    fn reload_config_only_sends_config_only_request() {
+        use std::os::unix::net::UnixListener;
+        use std::time::{Duration, Instant};
+        const POLL: Duration = Duration::from_millis(10);
+        struct Fixture(PathBuf);
+        impl Drop for Fixture { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let dir = Fixture(std::env::temp_dir().join(format!("mdr-hypr-reload-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let requests = UnixListener::bind(dir.0.join(".socket.sock")).unwrap();
+        requests.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            for expected in ["reload", "reload config-only"] {
+                let deadline = Instant::now() + crate::REQUEST_TIMEOUT;
+                let mut stream = loop {
+                    match requests.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(POLL),
+                        Err(e) => panic!("reload fixture socket: {e}"),
+                    }
+                };
+                stream.set_read_timeout(Some(crate::REQUEST_TIMEOUT)).unwrap();
+                let mut input = vec![0; expected.len()];
+                stream.read_exact(&mut input).unwrap();
+                assert_eq!(input, expected.as_bytes());
+                stream.write_all(b"ok").unwrap();
+            }
+        });
+        let driver = HyprlandDriver { dir: dir.0.clone(), version: Some((0, 57)), lua: true };
+        driver.reload_config().unwrap();
+        driver.reload_config_only().unwrap();
+        server.join().unwrap();
     }
 
 }

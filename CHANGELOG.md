@@ -7,7 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 Make as many new Looks as you like, see your windows from the taskbar, and
-start typing in any panel you open with a shortcut.
+start typing in any panel you open with a shortcut. App templates switch on
+much faster, and on NixOS, released versions download instead of compiling.
 
 ### New
 
@@ -51,6 +52,13 @@ start typing in any panel you open with a shortcut.
 
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
+- **App templates apply much faster.** Switching one on now sets up that one
+  alone: the others keep their files, and their setup commands run again only
+  when there is a reason to, such as a new theme, a changed file, an earlier
+  step that ran or a fresh start of Mandara. Colors that stay the same
+  no longer make your compositor reload, and Studio lets the running shell do
+  the work instead of doing it a second time. To set everything up again,
+  press *Apply* in Studio → Templates. Thanks to @Nasrullaunais.
 
 ### Fixed
 
