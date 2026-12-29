@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item without losing its place, answer logins that ask more than one
-question on the lock screen, and capture rotated monitors the right way up.
+Mandara settles on less memory, a bar item hides without losing its place, and
+rotated monitors are captured the right way up.
 
 ### New
 
@@ -27,6 +27,8 @@ question on the lock screen, and capture rotated monitors the right way up.
   codes or a password after a biometric check — hand control straight to the
   field. Password-only setups keep their existing behaviour. Thanks to
   @Nasrullaunais.
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
 
 ### Fixed
 
