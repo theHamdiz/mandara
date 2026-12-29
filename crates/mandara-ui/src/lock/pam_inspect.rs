@@ -11,6 +11,7 @@
 //! against isolated fixture directories.
 
 use std::collections::HashSet;
+use std::io::{Error, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 
 /// Dedicated PAM service name for Mandara Lock.
@@ -28,6 +29,15 @@ pub const PAM_DIRS: [&str; 2] = ["/etc/pam.d", "/usr/local/etc/pam.d"];
 /// Maximum include depth followed while scanning a PAM stack (matches libpam's
 /// own recursion guard).
 const MAX_INCLUDE_DEPTH: usize = 8;
+
+/// Maximum bytes read from a single PAM configuration file. Standard PAM
+/// service files are a few hundred bytes; capping reads avoids hanging or
+/// unbounded memory use if a symlink points at a huge or special file.
+const MAX_PAM_FILE_BYTES: u64 = 64 * 1024;
+
+/// Maximum total PAM files inspected in one walk, bounding diamond include
+/// graphs against exponential re-reads.
+const MAX_INCLUDED_FILES: usize = 64;
 
 /// Category of a detected biometric or passwordless PAM module.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -118,7 +128,7 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
         return LockPamReport { service, file: None, using_fallback, state: LockPamState::Missing };
     };
     let host_path = join_under_root(root, &sys_path);
-    let text = match std::fs::read_to_string(&host_path) {
+    let text = match read_pam_file(&host_path) {
         Ok(text) => text,
         Err(err) => {
             return LockPamReport {
@@ -146,9 +156,26 @@ fn join_under_root(root: &Path, sys_path: &str) -> PathBuf {
     root.join(sys_path.trim_start_matches('/'))
 }
 
-/// Resolves `service` in [`PAM_DIRS`], returning the system path if present
-/// (even when unreadable, so permissions errors are distinguished from missing
-/// files).
+/// Reads a regular PAM configuration file up to [`MAX_PAM_FILE_BYTES`].
+fn read_pam_file(path: &Path) -> std::io::Result<String> {
+    let meta = std::fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(Error::new(ErrorKind::InvalidInput, "not a regular file"));
+    }
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_PAM_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_PAM_FILE_BYTES {
+        return Err(Error::new(ErrorKind::InvalidData, "PAM configuration file exceeds size limit"));
+    }
+    String::from_utf8(bytes).map_err(|err| Error::new(ErrorKind::InvalidData, err))
+}
+
+/// Resolves `service` in [`PAM_DIRS`], returning the system path when present.
+/// Matches [`super::pam::PamAuthenticator::system`] (`Path::exists`) on
+/// dangling symlinks so Studio and Mandara Lock agree on fallback to `login`,
+/// while still surfacing unreadable files (`chmod 000` or restricted dirs) as
+/// `Unreadable`.
 fn resolve_service(root: &Path, service: &str) -> Option<String> {
     if service.is_empty() || service.contains('/') || service == "." || service == ".." {
         return None;
@@ -156,11 +183,10 @@ fn resolve_service(root: &Path, service: &str) -> Option<String> {
     for dir in PAM_DIRS {
         let sys = format!("{dir}/{service}");
         let host = join_under_root(root, &sys);
-        // `symlink_metadata`: treat any existing entry (including mode 0000
-        // or a dangling symlink) as present so `inspect_in` reports
-        // `Unreadable` rather than silently falling back to `login`.
-        if std::fs::symlink_metadata(&host).is_ok() {
-            return Some(sys);
+        match std::fs::metadata(&host) {
+            Ok(_) => return Some(sys),
+            Err(err) if err.kind() == ErrorKind::PermissionDenied => return Some(sys),
+            Err(_) => {}
         }
     }
     None
@@ -264,6 +290,7 @@ struct Walker<'a> {
     seen_modules: HashSet<String>,
     modules: Vec<DetectedModule>,
     include_error: Option<String>,
+    visited_files: usize,
 }
 
 impl<'a> Walker<'a> {
@@ -276,6 +303,7 @@ impl<'a> Walker<'a> {
             seen_modules: HashSet::new(),
             modules: Vec::new(),
             include_error: None,
+            visited_files: 1,
         }
     }
 
@@ -288,12 +316,16 @@ impl<'a> Walker<'a> {
             let is_include = rule.control == "@include"
                 || (rule.stage.as_deref() == Some("auth") && matches!(rule.control.as_str(), "include" | "substack"));
             if is_include {
+                if self.visited_files >= MAX_INCLUDED_FILES {
+                    continue;
+                }
                 let Some(inc_sys) = resolve_service(self.root, &rule.target) else { continue };
                 if !self.active_stack.insert(inc_sys.clone()) {
                     // Break include cycles cleanly without panicking or looping.
                     continue;
                 }
-                match std::fs::read_to_string(join_under_root(self.root, &inc_sys)) {
+                self.visited_files += 1;
+                match read_pam_file(&join_under_root(self.root, &inc_sys)) {
                     Ok(inc_text) => self.walk(&inc_text, &inc_sys, depth + 1),
                     Err(err) if self.include_error.is_none() => {
                         self.include_error = Some(format!("{inc_sys}: {err}"));
@@ -510,14 +542,42 @@ mod tests {
     }
 
     #[test]
-    fn dangling_symlink_reports_unreadable_instead_of_falling_back() {
+    fn dangling_symlink_falls_back_to_login_matching_pam_service() {
         let dir = tempfile::tempdir().unwrap();
         write_pam(dir.path(), "/etc/pam.d/login", "auth required pam_unix.so\n");
         let link = join_under_root(dir.path(), "/etc/pam.d/mandara-lock");
         std::os::unix::fs::symlink("/nonexistent/mandara-lock", &link).unwrap();
         let report = inspect_in(dir.path());
+        assert_eq!(report.service, FALLBACK_SERVICE);
+        assert!(report.using_fallback);
+        assert_eq!(report.file.as_deref(), Some("/etc/pam.d/login"));
+        assert_eq!(report.state, LockPamState::PasswordOnly);
+    }
+
+    #[test]
+    fn oversized_pam_file_reports_unreadable() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = "#".repeat((MAX_PAM_FILE_BYTES as usize) + 16);
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", &huge);
+        let report = inspect_in(dir.path());
         assert_eq!(report.service, LOCK_SERVICE);
-        assert!(!report.using_fallback);
         assert!(matches!(report.state, LockPamState::Unreadable { .. }));
+    }
+
+    #[test]
+    fn diamond_include_graph_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", "auth include d0\n");
+        for i in 0..6 {
+            let next = i + 1;
+            write_pam(
+                dir.path(),
+                &format!("/etc/pam.d/d{i}"),
+                &format!("auth include d{next}\nauth include d{next}\nauth include d{next}\n"),
+            );
+        }
+        write_pam(dir.path(), "/etc/pam.d/d6", "auth sufficient pam_fprintd.so\n");
+        let report = inspect_in(dir.path());
+        assert!(matches!(report.state, LockPamState::BiometricReady { .. }));
     }
 }
