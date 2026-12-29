@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.74.0 — 2026-12-29
+
 The bar turns around in Arabic and other right-to-left languages, Studio shows
 everyone who built Mandara, a bar item hides without losing its place,
 networks and Bluetooth devices show as their panels open, and Mandara settles
