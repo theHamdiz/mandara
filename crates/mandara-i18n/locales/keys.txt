@@ -9219,6 +9219,7 @@ The theme has too many files
 The theme holds more files than a sound theme should
 The theme is too large
 The thumb stretches as it slides, boxes round into circles as they fill
+The tiles on the Apps & tools page: reorder them, switch them off or add your own.
 The time in other cities on the desktop, with how far ahead or behind they are
 The time range of top-rated posts and searches
 The top GitHub results are already installed. Narrow the search to see others.

@@ -141,6 +141,8 @@ pub struct ShellConfig {
     /// Menus a bar widget opens.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub menus: crate::bar_widgets::NamedMenus,
+    /// The main menu's tile grid.
+    pub main_menu: crate::main_menu::MainMenu,
     /// Per-widget bar overrides.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub bar_overrides: crate::bar_overrides::BarOverrides,

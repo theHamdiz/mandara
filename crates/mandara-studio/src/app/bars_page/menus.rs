@@ -40,7 +40,7 @@ fn custom_error(e: CustomError) -> &'static str {
 }
 
 /// A bar button that keyboard users can reach.
-fn menu_button(
+pub(super) fn menu_button(
     id: impl Into<SharedString>,
     icon_name: &'static str,
     label: impl Into<SharedString>,
@@ -503,7 +503,7 @@ fn item_rows(
     list.into_any_element()
 }
 
-fn custom_form(
+pub(super) fn custom_form(
     label_id: &str,
     command_id: &str,
     add_id: &str,

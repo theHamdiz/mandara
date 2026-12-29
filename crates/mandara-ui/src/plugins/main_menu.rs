@@ -32,6 +32,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px, size,
 };
+use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId};
+use mandara_config::main_menu::{CUSTOM, MAX_TILES};
 use mandara_config::surfaces::{MenuRail, MenuRailHeight};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf, tk, tr};
@@ -347,6 +349,106 @@ fn apps(cfg: &mandara_config::ShellConfig) -> &'static [Action] {
     } else {
         &APPS[..APPS.len() - 1]
     }
+}
+
+/// A built-in tile's id in `[main_menu]`: its English label, dashed.
+fn tile_id(label: &str) -> String {
+    label.to_ascii_lowercase().replace(" & ", "-").replace(' ', "-")
+}
+
+/// The built-in tiles on offer: (id, English label).
+pub fn menu_tiles(cfg: &mandara_config::ShellConfig) -> Vec<(String, &'static str)> {
+    apps(cfg).iter().map(|a| (tile_id(a.label), a.label)).collect()
+}
+
+/// The panels a tile can open: (icon, plugin id, name).
+pub fn menu_panels() -> &'static [(&'static str, &'static str, &'static str)] {
+    &SHORTCUTS
+}
+
+/// Animation keys of the grid's tiles, by position.
+const TILE_KEYS: [&str; MAX_TILES] = [
+    "grid-0", "grid-1", "grid-2", "grid-3", "grid-4", "grid-5", "grid-6", "grid-7", "grid-8",
+    "grid-9", "grid-10", "grid-11", "grid-12", "grid-13", "grid-14",
+];
+
+/// One tile as drawn.
+struct Tile {
+    key: &'static str,
+    icon: String,
+    label: String,
+    hint: &'static str,
+    ornament: Ornament,
+    run: Rc<dyn Fn(&mut App)>,
+}
+
+impl From<&Action> for Tile {
+    fn from(a: &Action) -> Self {
+        Self {
+            key: a.label,
+            icon: a.icon.to_string(),
+            label: tr(a.label).to_string(),
+            hint: a.hint,
+            ornament: a.ornament,
+            run: Rc::new(a.run),
+        }
+    }
+}
+
+/// The Apps page's grid as `[main_menu]` lays it out.
+fn grid_tiles(cfg: &mandara_config::ShellConfig) -> Vec<Tile> {
+    let builtin = apps(cfg);
+    let ids: Vec<String> = builtin.iter().map(|a| tile_id(a.label)).collect();
+    cfg.main_menu
+        .resolved(&ids)
+        .into_iter()
+        .filter(|tile| tile.enabled)
+        .take(MAX_TILES)
+        .zip(TILE_KEYS)
+        .filter_map(|(tile, spot)| {
+            let mut drawn = if let Some(a) = builtin.iter().find(|a| tile_id(a.label) == tile.id) {
+                Tile::from(a)
+            } else if let Some(&(glyph, id, name)) = SHORTCUTS.iter().find(|s| s.1 == tile.id) {
+                Tile {
+                    key: id,
+                    icon: glyph.to_string(),
+                    label: tr(name).to_string(),
+                    hint: "",
+                    ornament: Ornament::motif(Motif::Zellige, 0.0),
+                    run: Rc::new(move |cx: &mut App| {
+                        shell(cx).update(cx, |s, cx| s.set_panel(Some(id.into()), cx))
+                    }),
+                }
+            } else if tile.id == CUSTOM && !tile.command.is_empty() {
+                let command = tile.command.clone();
+                Tile {
+                    // Its own glow, apart from other custom tiles.
+                    key: spot,
+                    icon: "package".to_string(),
+                    label: tile.command[0].clone(),
+                    hint: "",
+                    ornament: Ornament::motif(Motif::Lattice, 0.0),
+                    run: Rc::new(move |cx: &mut App| {
+                        close(cx);
+                        crate::bar_menu::spawn(&BarMenuItem {
+                            id: BarMenuItemId::Custom,
+                            command: command.clone(),
+                            ..BarMenuItem::default()
+                        });
+                    }),
+                }
+            } else {
+                return None;
+            };
+            if !tile.label.is_empty() {
+                drawn.label = tile.label;
+            }
+            if !tile.icon.is_empty() {
+                drawn.icon = tile.icon;
+            }
+            Some(drawn)
+        })
+        .collect()
 }
 
 const LOOK: &[Action] = &[
@@ -1188,7 +1290,8 @@ fn ornament_layer(
 /// A page of action tiles, three to a row (a short last row spreads
 /// across); the rows share the page's height.
 fn tiles(
-    actions: &[Action],
+    actions: &[Tile],
+    columns: usize,
     palette: &MandaraPalette,
     p: &PanelCx,
     tc: &TileCx,
@@ -1202,12 +1305,12 @@ fn tiles(
         }
     }
     let mut grid = div().flex_1().flex().flex_col().gap(px(tokens::SM));
-    for (r, chunk) in actions.chunks(TILES_PER_ROW).enumerate() {
+    for (r, chunk) in actions.chunks(columns).enumerate() {
         let mut row = div().flex_1().min_h(px(0.0)).row().gap(px(tokens::SM));
         for (c, a) in chunk.iter().enumerate() {
-            let run = a.run;
+            let run = a.run.clone();
             let tile = div()
-                .id(("menu-tile", r * TILES_PER_ROW + c))
+                .id(("menu-tile", r * columns + c))
                 .relative()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1219,7 +1322,7 @@ fn tiles(
                 .justify_between();
             let (tile, glyph) = card_decoration::decorate(
                 tile,
-                a.label,
+                a.key,
                 a.ornament.shown(tc.calligraphy),
                 palette,
                 tc,
@@ -1231,7 +1334,7 @@ fn tiles(
                     div()
                         .flex()
                         .when(crate::bidi::rtl(), |el| el.justify_end())
-                        .child(icon(a.icon, TILE_ICON, glyph)),
+                        .child(crate::icons::any_icon(&a.icon, TILE_ICON, glyph)),
                 )
                 .child(
                     div()
@@ -1243,7 +1346,7 @@ fn tiles(
                                 .truncate()
                                 .text_size(px(text::BODY))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(crate::bidi::paragraph(tr(a.label))),
+                                .child(crate::bidi::paragraph(a.label.clone())),
                         )
                         .when(!a.hint.is_empty(), |el| {
                             el.child(
@@ -1256,10 +1359,14 @@ fn tiles(
                         }),
                 )
                 .on_click(move |_, window, cx| match crate::outputs::output_of(window, cx) {
-                    Some(output) => crate::state::on_bar(&output, cx, run),
+                    Some(output) => crate::state::on_bar(&output, cx, |cx| run(cx)),
                     None => run(cx),
                 }),
             );
+        }
+        // A short last row keeps the others' tile width.
+        for _ in chunk.len()..columns {
+            row = row.child(div().flex_1().min_w(px(0.0)));
         }
         grid = grid.child(row);
     }
@@ -1332,7 +1439,8 @@ fn look(
         .flex_col()
         .gap(px(tokens::SM))
         .child(div().h(px(LOOK_TILES_H)).flex().flex_col().child(tiles(
-            LOOK,
+            &LOOK.iter().map(Tile::from).collect::<Vec<_>>(),
+            TILES_PER_ROW,
             palette,
             p,
             &TileCx {
@@ -1568,7 +1676,11 @@ fn render(
     };
     let body = match now {
         Page::Home => home(palette, p, &tc, window, cx),
-        Page::Apps => tiles(apps(config(cx).read(cx).get()), palette, p, &tc, window),
+        Page::Apps => {
+            let cfg = config(cx).read(cx).get();
+            let (actions, columns) = (grid_tiles(cfg), cfg.main_menu.columns());
+            tiles(&actions, columns, palette, p, &tc, window)
+        }
         Page::Look => look(palette, p, &tc, themes, window, cx),
     };
     // Home sets the menu's height (it's the fullest page); the other pages

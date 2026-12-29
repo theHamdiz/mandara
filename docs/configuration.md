@@ -1893,6 +1893,30 @@ show_label = false  # custom widgets only
 `bar.keep_colors = true` keeps capsule and icon fills, capsule strength and
 tint when you switch bar styles.
 
+## Main menu grid (`[main_menu]`)
+
+The tiles on the main menu's Apps & tools page. Leave `tiles` out for the
+built-in grid; Studio → Bars edits it.
+
+```toml
+[main_menu]
+columns = 4                 # 3 to 5
+
+[[main_menu.tiles]]
+id = "launcher"             # a built-in: its English name, dashed
+
+[[main_menu.tiles]]
+id = "network"              # a panel: audio, network, bluetooth, resources,
+                            # weather, clock or notifications
+
+[[main_menu.tiles]]
+id = "custom"
+label = "Files"
+command = ["nautilus"]
+```
+
+At most 15 tiles are shown.
+
 ## Hover panels (`[hover_panels.<id>]`)
 
 Panels that open when the pointer rests on a screen edge or corner. None
