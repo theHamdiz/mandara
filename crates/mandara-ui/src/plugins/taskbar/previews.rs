@@ -320,9 +320,13 @@ fn caption(w: &Toplevel) -> String {
     if w.title.trim().is_empty() { super::super::window::app_name(&w.app_id) } else { w.title.clone() }
 }
 
-fn close_button(w: &Toplevel, palette: &MandaraPalette) -> impl IntoElement + use<> {
-    let id = w.id;
+fn close_button(w: &Toplevel, strip: Option<&HStrip>, palette: &MandaraPalette) -> impl IntoElement + use<> {
+    let (id, strip) = (w.id, strip.cloned());
     icon_button(("taskbar-preview-close", id), "close", CLOSE_PX, palette.on_surface_variant, None, move |_, cx| {
+        // The end of a drag along the row is no click; the row ends it.
+        if strip.as_ref().is_some_and(HStrip::dragged) {
+            return;
+        }
         cx.stop_propagation();
         crate::windows::close(id, cx);
     })
@@ -379,7 +383,7 @@ fn card(w: &Toplevel, s: &TaskbarSettings, strip: &HStrip, mono: bool, palette: 
         .gap(px(TITLE_GAP_PX))
         .child(super::super::workspaces::app_icon(&w.app_id, ICON_PX, palette.on_surface, mono, palette))
         .child(title(w, palette))
-        .child(close_button(w, palette));
+        .child(close_button(w, Some(strip), palette));
     ground(w, CARD_RADIUS_PX, Some(strip), palette)
         .w(px(s.preview_width))
         .h(px(card_h(s)))
@@ -404,7 +408,7 @@ fn list_row(w: &Toplevel, mono: bool, palette: &MandaraPalette, window: &mut Win
         .gap(px(tokens::SM))
         .child(picture(w, ROW_PICTURE_W_PX, ROW_FALLBACK_ICON_PX, ROW_RADIUS_PX - inset / 2.0, mono, palette, window, cx))
         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(div().w_full().flex().child(title(w, palette))).children(state))
-        .child(close_button(w, palette))
+        .child(close_button(w, None, palette))
         .into_any_element()
 }
 

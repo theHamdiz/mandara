@@ -11,7 +11,10 @@
 //! The requested level lives here rather than in config: changing it is a
 //! transient UI action, not a settings write.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{
+    Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicU32, Ordering},
+};
 
 use gpui::App;
 use serde_json::json;
@@ -22,12 +25,44 @@ const PERCENT: f32 = 100.0;
 /// slider's software range is 0–3%, while the backlight still stops at 1%.
 /// This is fixed so the single Studio toggle remains the only control.
 const SOFTWARE_RANGE_MULTIPLIER: f32 = 3.0;
-/// "No request yet": follow the hardware level until the slider is moved.
+/// "No write of ours to expect."
 const UNSET: u32 = u32::MAX;
-static REQUESTED: AtomicU32 = AtomicU32::new(UNSET);
-/// The request is a screen's own level, taken over as it was
-/// ([`follow_screen`]): no overlay until the next request.
-static ADOPTED: AtomicBool = AtomicBool::new(false);
+static REQUEST: Mutex<Request> = Mutex::new(Request { level: None, adopted: false, before: None });
+
+/// The brightness asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Request {
+    /// `None`: follow the hardware level until the slider is moved.
+    level: Option<f32>,
+    /// It is a screen's own level, taken over as it was
+    /// ([`follow_screen`]): no overlay until the next request.
+    adopted: bool,
+    /// The level taken over that this one goes on from, until the screen
+    /// took it.
+    before: Option<f32>,
+}
+
+fn request() -> MutexGuard<'static, Request> {
+    REQUEST.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Request {
+    fn ask(&mut self, level: f32) {
+        let before = if self.adopted { self.level } else { self.before };
+        *self = Self { level: Some(level.clamp(0.0, 1.0)), adopted: false, before };
+    }
+
+    /// The monitors took a write, or turned it away. Nothing changed on
+    /// them when that was the `latest`: a screen taken over is as it was.
+    fn write_ended(&mut self, ok: bool, latest: bool) {
+        if ok {
+            self.before = None;
+        } else if latest && let Some(level) = self.before {
+            *self = Self { level: Some(level), adopted: true, before: None };
+        }
+    }
+}
+
 /// Hardware level our own last write asked for, so its read-back is not
 /// mistaken for the user moving brightness with a key.
 static OWN_WRITE: AtomicU32 = AtomicU32::new(UNSET);
@@ -92,8 +127,13 @@ fn ceiling_for(floor: f32, has_hardware: bool) -> f32 {
 }
 
 pub fn set_requested(level: f32) {
-    REQUESTED.store(level.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
-    ADOPTED.store(false, Ordering::Relaxed);
+    request().ask(level);
+}
+
+/// A write to the external monitors, asked for by the slider or a key,
+/// ended. `latest`: no newer one was asked for since.
+pub fn write_ended(ok: bool, latest: bool) {
+    request().write_ended(ok, latest);
 }
 
 /// Remembers the hardware level a slider write just asked for. The watcher
@@ -118,8 +158,7 @@ fn is_own_write(level: f32) -> bool {
 }
 
 fn stored() -> Option<f32> {
-    let bits = REQUESTED.load(Ordering::Relaxed);
-    (bits != UNSET).then(|| f32::from_bits(bits))
+    request().level
 }
 
 pub fn enabled(cx: &App) -> bool {
@@ -175,7 +214,7 @@ pub fn level(cx: &App) -> Option<f32> {
 
 /// Overlay opacity needed for the current request.
 pub fn alpha(cx: &App) -> f32 {
-    let value = if !enabled(cx) || ADOPTED.load(Ordering::Relaxed) {
+    let value = if !enabled(cx) || request().adopted {
         0.0
     } else {
         let requested = stored().or_else(|| hardware_level(cx)).unwrap_or(1.0);
@@ -228,12 +267,11 @@ pub fn external_change(level: f32, cx: &App) {
 /// no overlay, and the next step up or down goes on from `level`. A request
 /// that already comes out at `level` stays. Returns whether it changed.
 pub fn follow_screen(level: f32, cx: &App) -> bool {
-    let Some(request) = stored() else { return false };
-    let hardware = if ADOPTED.load(Ordering::Relaxed) { request } else { hardware_for_request(request, cx) };
+    let Request { level: Some(asked), adopted, .. } = *request() else { return false };
+    let hardware = if adopted { asked } else { hardware_for_request(asked, cx) };
     let follows = is_another_level(hardware, level);
     if follows {
-        set_requested(level);
-        ADOPTED.store(true, Ordering::Relaxed);
+        *request() = Request { level: Some(level), adopted: true, before: None };
     }
     follows
 }
@@ -345,6 +383,26 @@ mod tests {
         for level in [0.1, 0.2, 0.28] {
             assert!(looks(level - 0.05) < level && looks(level + 0.05) > level, "{level}");
         }
+    }
+
+    /// Steps the monitors turned away leave a screen taken over as it was;
+    /// one they took, or a newer one on its way, stands.
+    #[test]
+    fn a_screen_taken_over_stays_when_its_first_steps_fail() {
+        let taken = Request { level: Some(0.2), adopted: true, before: None };
+        let mut r = taken;
+        r.ask(0.25);
+        assert!(!r.adopted);
+        r.ask(0.3);
+        r.write_ended(false, false);
+        assert_eq!(r.level, Some(0.3), "the newer step is on its way");
+        r.write_ended(false, true);
+        assert_eq!(r, taken);
+        r.ask(0.25);
+        r.write_ended(true, true);
+        r.ask(0.3);
+        r.write_ended(false, true);
+        assert_eq!((r.level, r.adopted), (Some(0.3), false));
     }
 
     #[test]

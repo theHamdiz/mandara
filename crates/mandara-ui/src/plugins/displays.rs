@@ -276,7 +276,11 @@ pub fn sync_external(level: f32, has_backlight: bool, cx: &mut App) -> Option<Ou
         })
         .await;
         cx.update(|cx| {
-            end_ddc_write(request, level, result.is_ok(), cx);
+            let latest = end_ddc_write(request, level, result.is_ok(), cx);
+            // (A laptop's own screen took it, whatever the monitors said.)
+            if !has_backlight {
+                crate::soft_brightness::write_ended(result.is_ok(), latest);
+            }
             // A write the busy display queue turned away never reached the
             // monitors: it says nothing about whether they answer.
             if tried.load(Ordering::Acquire) {
@@ -311,7 +315,8 @@ fn begin_ddc_write(level: f32, cx: &mut App) -> u64 {
 }
 
 /// Settles the readout once the write `request` of `level` has ended.
-fn end_ddc_write(request: u64, level: f32, ok: bool, cx: &mut App) {
+/// Returns whether it was the last one asked for.
+fn end_ddc_write(request: u64, level: f32, ok: bool, cx: &mut App) -> bool {
     if ok {
         cx.default_global::<DdcConfirmed>().0 = Some(level);
     }
@@ -321,6 +326,7 @@ fn end_ddc_write(request: u64, level: f32, ok: bool, cx: &mut App) {
     let end = WriteEnd { latest: requests.latest == request, settled: requests.open == 0, ok };
     let known = &mut cx.default_global::<DdcLevel>().0;
     *known = level_after_write(*known, level, confirmed, end);
+    end.latest
 }
 
 /// How a DDC write ended.

@@ -858,6 +858,21 @@ impl DisplaysConfig {
         self.profiles.iter().filter(|p| p.matches(connected)).min_by_key(|p| used(p))
     }
 
+    /// Gives profiles that came by the same name apart (made here and in the
+    /// file `disk` at once) a name each; those in the file keep theirs.
+    pub(crate) fn name_apart(&mut self, disk: &[DisplayProfile]) {
+        for at in 0..self.profiles.len() {
+            let p = &self.profiles[at];
+            if disk.iter().any(|d| d.id == p.id && d.name == p.name) {
+                continue;
+            }
+            let name = DisplayProfile::free_name(&self.profiles, &p.id, &p.name);
+            if name != p.name {
+                self.profiles[at].name = name;
+            }
+        }
+    }
+
     /// The profile `id` was saved or applied just now.
     pub fn used_profile(&mut self, id: String) {
         self.recent_profiles.retain(|r| *r != id && self.profiles.iter().any(|p| p.id == *r));
