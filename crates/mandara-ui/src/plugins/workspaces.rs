@@ -1473,6 +1473,9 @@ pub fn register(r: &mut PluginRegistry) {
                         .gap(px(LAYOUT_GAP_PX))
                         .text_color(secondary.hsla())
                         .text_size(px(LAYOUT_TEXT_PX))
+                        // As tall as the pill: the text is then centred to
+                        // the nearest pixel.
+                        .line_height(px(PILL_H))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .opacity(LAYOUT_MIN_OPACITY + (1.0 - LAYOUT_MIN_OPACITY) * pop.min(1.0))
                         .child(icon(
@@ -1502,6 +1505,7 @@ pub fn register(r: &mut PluginRegistry) {
                             .bg(palette.tertiary.hsla())
                             .text_color(palette.on_primary.hsla())
                             .text_size(px(KEYMODE_TEXT_PX))
+                            .line_height(px(PILL_H))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(keymode.to_uppercase())
                     });

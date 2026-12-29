@@ -872,7 +872,7 @@ mod tests {
             };
             let nodes = vec![node("card", Kind::Card, "card", &[], vec![1, 2]), node("button", Kind::Button, "button", &[], Vec::new()), node("app", Kind::Icon, "", &[("panel", "click")], Vec::new())];
             let sink: Sink = Rc::new(|event, _, _| HEARD.with_borrow_mut(|h| h.push(event.action)));
-            let context = RenderContext { surface: SurfaceKind::Bar, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
+            let context = RenderContext { surface: mandara_plugins::wasm::SurfaceKind::Bar, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
             let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, emoji: None };
             let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
             render(View { nodes, root: 0, focus: String::new() }, &palette, &frame, window, cx)

@@ -107,7 +107,8 @@ pub struct Metrics {
     /// border on the edges the bar doesn't cover (0 = none).
     pub frame_strips: f32,
     /// The corner where a joined, pinned rail on the bar's start side (the
-    /// left; the right in right-to-left languages) meets a top or bottom bar: a square as wide as the rail (0 = no rail there). The start
+    /// left; the right in right-to-left languages) meets a top or bottom
+    /// bar: a square as wide as the rail (0 = no rail there). The start
     /// zone's first item (the launcher in every preset) sits in its middle
     /// when it fits; the start zone's other items begin clear of the rail.
     pub corner: f32,
@@ -1540,6 +1541,47 @@ mod tests {
             zone_width(&[20.0, 0.0, 30.0], &e),
             50.0 + e.chip_padding * 4.0 + e.chip_gap
         );
+    }
+
+    #[test]
+    fn a_right_to_left_language_mirrors_every_layout() {
+        use mandara_i18n::{Lang, with_language};
+        let content = [320.0, 180.0, 240.0];
+        for position in [BarPosition::Top, BarPosition::Bottom] {
+            for layout in BarLayout::ALL {
+                let at = |lang| with_language(Some(lang), || Metrics::default_for(layout, position));
+                let (en, ar) = (at(Lang::En), at(Lang::Ar));
+                assert!(!en.rtl && ar.rtl);
+                let (left, right) = (compute(&en, 1920.0, content), compute(&ar, 1920.0, content));
+                assert_eq!(right.pills, left.pills.map(|b| mirror_x(b, 1920.0)), "{layout:?}");
+                assert_eq!(right.backdrop, mirror_x(left.backdrop, 1920.0), "{layout:?}");
+                // An item keeps its distance from the zone's start.
+                for (l, r) in left.pills.iter().zip(&right.pills) {
+                    let (a, b) = (en.slot_rect(l, 12.0, 3.0, 40.0, 22.0), ar.slot_rect(r, 12.0, 3.0, 40.0, 22.0));
+                    assert_eq!(b, mirror_x(a, 1920.0), "{layout:?}");
+                }
+                assert_eq!((en.screen_index(0, 4), ar.screen_index(0, 4), ar.screen_index(3, 4)), (0, 3, 0));
+            }
+        }
+        // A bar down a side of the screen has no reading direction.
+        let side = with_language(Some(Lang::Ar), || Metrics::default_for(BarLayout::MinimalEdge, BarPosition::Left));
+        assert!(!side.rtl);
+    }
+
+    #[test]
+    fn a_rail_on_the_starting_side_gets_the_first_item_in_its_corner() {
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = true;
+        for right in [false, true] {
+            cfg.side_bars.left.enabled = !right;
+            cfg.side_bars.right.enabled = right;
+            for (lang, start) in [(Lang::En, false), (Lang::Ar, true)] {
+                let m = with_language(Some(lang), || Metrics::of(&cfg, 1.0));
+                assert_eq!(m.corner > 0.0, right == start, "{lang:?}, rail on the right: {right}");
+            }
+        }
     }
 
     #[test]

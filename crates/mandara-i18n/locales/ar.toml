@@ -3,7 +3,7 @@
 
 # ── Dates & units ─────────────────────────────────────────────
 "%A, %-d %B %Y" = "%A، %-d %B %Y"
-"%a %-d %b" = "%a %-d %b"
+"%a %-d %b" = "%A %-d %B"
 "A count on apps with two or more windows" = "عدد على التطبيقات ذات نافذتين أو أكثر"
 "A fine texture behind Studio's pages" = "ملمس ناعم خلف صفحات الستوديو"
 "A fine texture for Studio, cards, bars, the launcher and panels. Each surface has its own; all stay subtle." = "ملمس ناعم للستوديو والبطاقات والأشرطة والمشغّل واللوحات. لكل سطح ملمسه؛ وكلها تبقى خفيفة."
@@ -6672,8 +6672,8 @@
 "{prayer} in {time}" = "{prayer} بعد {time}"
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
-"%-d %b" = "%-d %b"
-"%b %-d" = "%-d %b"
+"%-d %b" = "%-d %B"
+"%b %-d" = "%-d %B"
 "AI usage" = "استهلاك الذكاء الاصطناعي"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "يطلب من github.com تقويم مساهماتك العام كل بضع ساعات، وفقط حين يظهر سطح المكتب. لا يُرسَل شيء سوى اسم المستخدم."
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "يسأل open.er-api.com (ExchangeRate-API) مرتين يوميًا، وفقط حين يظهر سطح المكتب. النقر يجلب من جديد."

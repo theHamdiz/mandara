@@ -6,8 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item for a while without losing its place, and login apps follow your
-own startup files.
+Hide a bar item for a while without losing its place, read the bar from right to
+left in Arabic, Persian and Urdu, and have login apps follow your own startup
+files.
 
 ### New
 
@@ -15,6 +16,15 @@ own startup files.
   designer has an eye button: press it and the item leaves the bar but keeps
   its place, press it again and it is back where it was. Works on the side bars
   too. Thanks to @pirate-boop.
+- **A bar that reads right to left.** In Arabic, Persian and Urdu the whole bar
+  is mirrored: the launcher and workspace 1 start on the right, the status items
+  end on the left, and every item, custom ones and plugins included, follows.
+
+### Improved
+
+- **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
+  as the Latin text and numbers beside it, and Arabic dates spell the day and
+  month in full (الثلاثاء 29 ديسمبر).
 
 ### Fixed
 
