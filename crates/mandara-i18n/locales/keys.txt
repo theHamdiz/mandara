@@ -3588,6 +3588,7 @@ Hidden apps
 Hidden by default. Blurred shows them covered until you choose to see one
 Hidden docks come back when the pointer touches their screen edge
 Hide
+Hide {name}
 Hide and show speed
 Hide code
 Hide corners between displays
@@ -6660,6 +6661,7 @@ Press Enter to close
 Press keys…
 Press play for your usual station
 Press play to listen
+Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.
 Press, drag and release
 Preview
 Preview after download
@@ -7983,6 +7985,7 @@ Show the value
 Show the volume display
 Show video wallpapers as a still image: no decoding, no extra power
 Show {count} more
+Show {name}
 Showing and hiding
 Showing the {shown} most-starred of {total} plugins. Search to narrow it down.
 Shown
@@ -8815,6 +8818,7 @@ The backup history is too large to display.
 The backup operation did not finish.
 The backup password file must belong to you and have permissions 0600.
 The backup progress record is too large.
+The bar chip is hidden
 The bar chip isn't placed
 The bar floats over windows while it auto-hides
 The bar is on the other edge: the launcher opens from the bare screen edge instead of growing out of the bar.

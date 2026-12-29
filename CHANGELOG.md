@@ -6,8 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The lock screen answers logins that ask more than one question, the sidebar
-opens on hover only where you want it, and captures follow a rotated monitor.
+Hide a bar item without losing its place, answer logins that ask more than one
+question on the lock screen, and capture rotated monitors the right way up.
+
+### New
+
+- **Hide a bar item for now.** In Studio → Bars, every item in the layout
+  designer has an eye button: press it and the item leaves the bar but keeps
+  its place, press it again and it is back where it was. Works on the side bars
+  too. Thanks to @pirate-boop.
 
 ### Improved
 

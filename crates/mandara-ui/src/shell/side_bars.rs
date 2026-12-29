@@ -845,7 +845,7 @@ impl ShellView {
         for extra in &mut self.extras {
             let vertical = extra.bar.position.is_vertical();
             let wanted: [Vec<String>; 3] = [&extra.bar.left, &extra.bar.center, &extra.bar.right]
-                .map(|ids| ids.iter().filter(|id| enabled(id)).cloned().collect());
+                .map(|ids| extra.bar.shown(ids).filter(|id| enabled(id)).cloned().collect());
             let same = (0..3).all(|g| {
                 extra.zones[g].len() == wanted[g].len()
                     && extra.zones[g]
