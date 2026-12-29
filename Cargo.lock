@@ -4390,7 +4390,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-app"
-version = "0.72.0"
+version = "0.72.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4547,7 +4547,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-greeter"
-version = "0.69.0"
+version = "0.69.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4734,7 +4734,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-studio"
-version = "0.71.0"
+version = "0.71.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4795,7 +4795,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-ui"
-version = "0.69.0"
+version = "0.69.1"
 dependencies = [
  "anyhow",
  "async-channel",
