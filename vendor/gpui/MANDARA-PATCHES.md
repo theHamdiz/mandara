@@ -833,7 +833,7 @@ pictures (the weather's sky) can fade each.
 the keyboard for a panel opened by a shortcut. The platform hook defaults to
 a no-op. See patch 13 in `gpui_linux` for the Wayland implementation.
 
-## 37. Scroll edge fades (`color.rs`, `scene.rs`, `view.rs`, `window.rs`, `window/live.rs`, `elements/div.rs`, `elements/list.rs`)
+## 37. Scroll edge fades (`color.rs`, `scene.rs`, `view.rs`, `window.rs`, `window/live.rs`, `elements/div.rs`, `elements/list.rs`, `elements/uniform_list.rs`)
 
 Painting a scrollable list's fade-out cue as a gradient quad in the panel's
 background colour breaks on translucent glass surfaces: the opaque fill draws
@@ -886,12 +886,21 @@ per-frame, parent-linked fade table (`gpui_wgpu` patch 31 is the GPU half).
   unmeasured leading items (after `scroll_to_end()` or width-resize
   invalidation) and `ListAlignment::Bottom`. Both `prepaint` and `paint` push
   the identical mask and fade bands.
+* **Uniform lists settle a scroll request first.** `scrolled_to_item` answers a
+  `UniformListScrollHandle` request before the container's own prepaint, so the
+  fades match where the items go. The container's content size includes the
+  list's borders, so the last item is never cut; a `Bottom` request keeps its
+  offset free below the item, and a request past the end of a flipped list
+  goes to the visual bottom.
 * Tests: `scene::tests::edge_fade_table_interns_deduplicates_chains_and_saturates`,
   `scene::tests::scene_replay_remaps_edge_fade_ids_across_scenes`,
   `window::mandara_rounded_mask_tests::edge_fade_chain_prunes_outside_fade_bands_and_preserves_nested_fades`,
   `elements::div::tests::div_scroll_fade_top_middle_end_short_and_2d`,
   `elements::div::tests::cached_view_replays_and_invalidates_when_edge_fade_changes`,
   `elements::list::test::list_scroll_fade_top_middle_end_boundary_unmeasured_and_bottom_alignment`
+  `elements::uniform_list::test::a_scroll_request_settles_before_the_edge_fade`,
+  `elements::uniform_list::test::a_scroll_request_keeps_to_its_edge_and_its_offset`,
+  `elements::uniform_list::test::the_last_item_clears_the_border`
   and `window::live::tests::live_quads_keep_scroll_edge_fade_across_refreshes`.
 
 ## Packaging changes
