@@ -28,8 +28,13 @@ async fn export_saved(cx: &mut AsyncApp) -> Result<Arc<Report>, String> {
         (crate::state::export_app_themes_report(palette, cx), crate::state::save_now(cx))
     });
     let report = export.await;
-    save.await?;
+    save.await.map_err(|error| with_export_errors(error, &report))?;
     Ok(report)
+}
+
+/// Why the save failed, and what the export couldn't do either.
+fn with_export_errors(error: String, report: &Report) -> String {
+    std::iter::once(error).chain(report.errors.iter().map(|(id, error)| format!("{id}: {error}"))).collect::<Vec<_>>().join("\n")
 }
 
 fn id(words: &[String]) -> Result<(&str, &str), String> {
@@ -250,5 +255,18 @@ mod tests {
             let example = docs.lines().find(|line| line.starts_with("mandara msg theme apps enable") && line.contains("APPROVAL_TOKEN")).unwrap();
             assert!(std::process::Command::new("sh").args(["-n", "-c", example]).status().unwrap().success());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_save_does_not_hide_what_the_export_reported() {
+        let mut report = Report::default();
+        assert_eq!(with_export_errors("the disk is full".into(), &report), "the disk is full");
+        report.errors.insert("community:bat/bat".into(), "undo: exit status 1".into());
+        assert_eq!(with_export_errors("the disk is full".into(), &report), "the disk is full\ncommunity:bat/bat: undo: exit status 1");
     }
 }
