@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.75.0 — 2026-12-29
+
 Unlock with a fingerprint, your face or a security key, see birthdays in your
 calendar, pick a keyboard layout from a list, and scroll over the bar to change
 workspaces or windows. Plasma gets one volume pill and shortcuts that work.
