@@ -636,9 +636,12 @@ pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEnt
                 try_exec: text.lines().find_map(|l| l.trim().strip_prefix("TryExec=")).unwrap_or_default().trim().to_string(),
             };
             let entry = match out.remove(&id) {
-                // Still "System": it can't be removed, only turned off. What
-                // describes it may be left out of the file that replaces it.
+                // Still "System": it can't be removed, only turned off. The
+                // file that replaces it may leave out the command and what
+                // describes it.
                 Some(replaced) => AutostartEntry {
+                    try_exec: if entry.exec.is_empty() && entry.try_exec.is_empty() { replaced.try_exec } else { entry.try_exec },
+                    exec: if entry.exec.is_empty() { replaced.exec } else { entry.exec },
                     name: if entry.name.is_empty() { replaced.name } else { entry.name },
                     icon: if entry.icon.is_empty() { replaced.icon } else { entry.icon },
                     comment: if entry.comment.is_empty() { replaced.comment } else { entry.comment },
@@ -665,6 +668,12 @@ pub fn autostart_entries_in(user: &Path, system: &[PathBuf]) -> Vec<AutostartEnt
 pub fn autostart_entries() -> Vec<AutostartEntry> {
     let (user, system) = autostart_dirs();
     autostart_entries_in(&user, &system)
+}
+
+/// The value of `key` in `[Desktop Entry]` as it is written, unless empty.
+fn main_key<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let main = text.lines().map(str::trim).skip_while(|l| *l != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('['));
+    main.filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim()).filter(|v| !v.is_empty())
 }
 
 /// `text` with `key=value` set in `[Desktop Entry]` (replaced in place, or
@@ -711,12 +720,18 @@ pub fn set_autostart_enabled_in(user: &Path, system: &[PathBuf], id: &str, enabl
     let provided = system.iter().map(|d| d.join(id)).find(|p| p.is_file());
     let text = match (target.is_file(), provided) {
         (true, provided) => {
-            let own = read(&target)?;
-            match provided {
-                // It only turned the system's off, and has nothing to start.
-                Some(provided) if enabled && parse_desktop(id, &own).exec.trim().is_empty() => read(&provided)?,
-                _ => own,
+            let mut own = read(&target)?;
+            // One without a command gets the system's, for the other
+            // programs that start these.
+            if let Some(provided) = provided.filter(|_| enabled && main_key(&own, "Exec").is_none()) {
+                let provided = read(&provided)?;
+                for key in ["Exec", "TryExec"] {
+                    if let (None, Some(value)) = (main_key(&own, key), main_key(&provided, key)) {
+                        own = set_key(&own, key, value);
+                    }
+                }
             }
+            own
         }
         (false, Some(provided)) => read(&provided)?,
         (false, None) => bail!("no autostart entry {id}"),
@@ -1012,13 +1027,18 @@ mod tests {
         write(&first, "agent.desktop", "Name=Agent\nExec=agent --new\n");
         assert_eq!(entry("agent.desktop").exec, "agent --new", "the first folder in XDG_CONFIG_DIRS wins");
 
-        // A file that only turns the entry off knows no command of its own.
-        write(&user, "agent.desktop", "Hidden=true\n");
-        let off = entry("agent.desktop");
-        assert!(!off.enabled && off.name == "Agent");
+        // One without a command starts the system's, by its own rules, and
+        // keeps all it says when it's turned on.
+        write(&user, "agent.desktop", "OnlyShowIn=GNOME;\n");
+        let own = entry("agent.desktop");
+        assert!(own.enabled && own.exec == "agent --new" && !own.shown_in(&["Hyprland".into()]), "{own:?}");
+        write(&user, "agent.desktop", "# mine\nName=My agent\nOnlyShowIn=GNOME;\nHidden=true\n\n[Desktop Action x]\nExec=other\n");
+        assert!(!entry("agent.desktop").enabled);
         set_autostart_enabled_in(&user, &systems, "agent.desktop", true).unwrap();
         let on = entry("agent.desktop");
-        assert!(on.enabled && on.exec == "agent --new", "{on:?}");
+        assert!(on.enabled && on.exec == "agent --new" && on.name == "My agent" && on.only_show_in == ["GNOME"], "{on:?}");
+        let text = std::fs::read_to_string(user.join("agent.desktop")).unwrap();
+        assert!(text.contains("# mine\n") && text.contains("Exec=other") && main_key(&text, "Exec") == Some("agent --new"), "{text}");
         // Yours keeps its command through the switch.
         set_autostart_enabled_in(&user, &systems, "ime.desktop", false).unwrap();
         set_autostart_enabled_in(&user, &systems, "ime.desktop", true).unwrap();
