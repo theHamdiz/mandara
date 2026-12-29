@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Hide a bar item for a while without losing its place, and login apps follow your
-own startup files.
+Hide a bar item for a while without losing its place, have login apps follow
+your own startup files, and log out on newer Hyprland.
 
 ### New
 
@@ -18,6 +18,11 @@ own startup files.
 
 ### Fixed
 
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
 - **Your login apps start your way.** When you keep your own copy of an app's
   startup file in `~/.config/autostart`, Mandara now uses all of it, with your
   command and options, in place of the system's. Thanks to @haooodev for the
