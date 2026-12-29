@@ -11,6 +11,25 @@ while you take one.
 
 ### New
 
+- **The pointer in your screenshots, or not.** The snipping toolbar has a button
+  for it (or press P): the picture changes right away, so you can decide after
+  the screen is frozen. Your choice stays for the next one. Thanks to
+  @pirate-boop.
+
+### Fixed
+
+- **A pinned panel stays open for a screenshot,** so you can take it together
+  with the desktop. Thanks to @pirate-boop.
+
+## 0.74.0 — 2026-12-29
+
+The bar turns around in Arabic and other right-to-left languages, Studio shows
+everyone who built Mandara, a bar item hides without losing its place,
+networks and Bluetooth devices show as their panels open, and Mandara settles
+on less memory.
+
+### New
+
 - **Hide a bar item for now.** In Studio → Bars, every item in the layout
   designer has an eye button: press it and the item leaves the bar but keeps
   its place, press it again and it is back where it was. Works on the side bars
@@ -23,10 +42,6 @@ while you take one.
   round pictures. Rest the pointer on one and it grows into a card with their
   name and contributions; click it to open their profile. Search finds anyone,
   and the arrow keys work too.
-- **The pointer in your screenshots, or not.** The snipping toolbar has a button
-  for it (or press P): the picture changes right away, so you can decide after
-  the screen is frozen. Your choice stays for the next one. Thanks to
-  @pirate-boop.
 
 ### Improved
 
@@ -79,8 +94,6 @@ while you take one.
   location no longer warns on every command. Thanks to @tachy001 for the report.
 - **Click a search field where you like.** On Studio's About and GPUI Universe
   pages the whole field now takes the click, not only its text.
-- **A pinned panel stays open for a screenshot,** so you can take it together
-  with the desktop. Thanks to @pirate-boop.
 
 ## 0.73.0 — 2026-12-29
 
