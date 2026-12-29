@@ -338,6 +338,7 @@ mod tests {
             other: mandara_theme::engine::default_palette(false),
             font_family: "Inter".into(),
             image: PathBuf::new(),
+            refresh: false,
         };
         let cancel = AtomicBool::new(false);
         let report = apply::sync(&config, &theme, &locations, &cancel, &|| false).unwrap();

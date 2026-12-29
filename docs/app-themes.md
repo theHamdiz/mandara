@@ -209,6 +209,10 @@ Switch commands off to render files without running imported setup steps. They
 run in the background with a deadline and bounded output; failures appear on
 this page and in `theme apps status`. Managed file writes preserve symlinks,
 back up existing files and undo only changes still owned by the template.
+A template with nothing changed is left alone: its commands run again when its
+files, its commands or the theme change, after an earlier step of the same
+package (lower `index`) ran, and once each time the shell starts. **Apply** on
+this page and `theme export` run every template again.
 External setup commands follow the imported package's own undo instructions.
 If commands are switched off before a template is disabled, its cleanup stays
 pending and is retried when you allow commands again. Built-in integrations and

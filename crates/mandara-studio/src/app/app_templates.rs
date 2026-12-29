@@ -562,15 +562,7 @@ impl StudioView {
                             let error = match remote {
                                 Ok(Some(report)) => format_report_errors(&report),
                                 Ok(None) => {
-                                    let report = cx
-                                        .update(|cx| {
-                                            let palette = mandara_core::theme_entity(cx)
-                                                .read(cx)
-                                                .target()
-                                                .clone();
-                                            mandara_ui::state::export_app_themes_report(palette, cx)
-                                        })
-                                        .await;
+                                    let report = cx.update(mandara_ui::state::refresh_app_themes).await;
                                     format_report_errors(&report)
                                 }
                                 Err(error) => Some(error),

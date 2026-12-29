@@ -845,7 +845,7 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
 mod app_themes;
 pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
-    export_app_themes_disabling, init_app_theme_sync, palette_exports, stop_app_theme_exports,
+    export_app_themes_disabling, init_app_theme_sync, palette_exports, refresh_app_themes, stop_app_theme_exports,
     PaletteExports,
     };
 mod desktop_colors;

@@ -701,8 +701,7 @@ pub fn register(r: &mut PluginRegistry) {
                 "Write the current palette to Ghostty, GTK, Qt, Zed, Fuzzel and btop theme files",
             ),
             |_, cx| {
-                let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-                let task = crate::state::export_app_themes_report(palette, cx);
+                let task = crate::state::refresh_app_themes(cx);
                 let (tx, rx) = async_channel::bounded(1);
                 cx.spawn(async move |_| {
                     let report = task.await;

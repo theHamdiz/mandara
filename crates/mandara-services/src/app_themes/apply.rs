@@ -22,6 +22,9 @@ pub struct Theme {
     pub other: MandaraPalette,
     pub font_family: String,
     pub image: PathBuf,
+    /// Run every template again, also those with nothing changed: asked for
+    /// by hand, when an app or what a setup command wrote may be gone.
+    pub refresh: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +36,7 @@ struct Undo {
     #[serde(default)]
     browser: bool,
     environment: Vec<(String, String)>,
+    /// What the last finished update was made from ([`entry_signature`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     signature: Option<String>,
 }
@@ -105,7 +109,23 @@ fn hash_command(hash: &mut Sha256, command: Option<&Command>) {
     }
 }
 
+/// What setup commands may depend on without naming it: the whole theme they
+/// can ask for, and this run of the shell, since what some of them set (X
+/// resources, colors sent to running apps) is gone after a new login.
+fn hook_context(process: &str, theme: &Theme, colors: &BTreeMap<String, CustomColor>) -> String {
+    let mut hash = Sha256::new();
+    hash_bytes(&mut hash, process.as_bytes());
+    hash_bytes(&mut hash, format!("{:?}", (&theme.palette, &theme.other, colors)).as_bytes());
+    hash_bytes(&mut hash, theme.font_family.as_bytes());
+    hash_bytes(&mut hash, theme.image.as_os_str().as_encoded_bytes());
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// This process, unlike any earlier one with its number.
+static PROCESS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{} {:?}", std::process::id(), std::time::SystemTime::now()));
+
 fn entry_signature(
+    context: &str,
     base: &Path,
     category: &str,
     gtk_extension: Option<&str>,
@@ -118,6 +138,9 @@ fn entry_signature(
     undo_hook: Option<&Command>,
 ) -> String {
     let mut hash = Sha256::new();
+    if pre_hook.is_some() || post_hook.is_some() {
+        hash_bytes(&mut hash, context.as_bytes());
+    }
     hash_bytes(&mut hash, base.as_os_str().as_encoded_bytes());
     hash_bytes(&mut hash, category.as_bytes());
     hash_bytes(&mut hash, gtk_extension.unwrap_or_default().as_bytes());
@@ -234,6 +257,17 @@ pub fn sync(
     cancel: &AtomicBool,
     superseded: &dyn Fn() -> bool,
 ) -> Result<Report> {
+    sync_as(&PROCESS, config, theme, locations, cancel, superseded)
+}
+
+fn sync_as(
+    process: &str,
+    config: &AppThemesConfig,
+    theme: &Theme,
+    locations: &Locations,
+    cancel: &AtomicBool,
+    superseded: &dyn Fn() -> bool,
+) -> Result<Report> {
     config.validate()?;
     // With every imported entry off, startup has nothing to load or write.
     if !config.any_enabled() && !super::file_io::present(&locations.applied())? {
@@ -331,6 +365,10 @@ pub fn sync(
         };
         let mut entries: Vec<_> = package.manifest.templates.iter().collect();
         entries.sort_by_key(|(_, entry)| entry.index);
+        let context = hook_context(process, theme, &colors);
+        // The first step of this package that ran: the setup commands of the
+        // steps ordered after it may read what it wrote.
+        let mut ran: Option<i32> = None;
         for (id, spec) in entries {
             if cancel.load(Ordering::Acquire) || superseded() {
                 break;
@@ -360,13 +398,17 @@ pub fn sync(
                         gated,
                         package._lease.clone(),
                         package_id != "user",
+                        &context,
+                        theme.refresh || ran.is_some_and(|first| first < spec.index),
                     )
                 });
             ledger.store(&locations.ledger())?;
             match result {
-                Ok(true) => {}
-                Ok(false) => report.skipped.push(owner),
+                Ok(Step::Unchanged) => {}
+                Ok(Step::Applied) => ran = ran.or(Some(spec.index)),
+                Ok(Step::Skipped) => report.skipped.push(owner),
                 Err(error) => {
+                    ran = ran.or(Some(spec.index));
                     report.errors.insert(owner, format!("{error:#}"));
                 }
             }
@@ -533,6 +575,15 @@ struct ApplyContext<'a, 'cancel> {
     applied_dirty: &'a mut bool,
 }
 
+/// What became of one template.
+enum Step {
+    Applied,
+    /// As the last update left it: nothing ran.
+    Unchanged,
+    /// Its app isn't installed, or it has nothing to do.
+    Skipped,
+}
+
 fn multiple_clients(
     manifest: &Manifest,
     spec: &Template,
@@ -646,7 +697,9 @@ impl ApplyContext<'_, '_> {
         gated: bool,
         lease: Option<std::sync::Arc<std::fs::File>>,
         reviewed: bool,
-    ) -> Result<bool> {
+        context: &str,
+        again: bool,
+    ) -> Result<Step> {
         let Self {
             locations,
             hooks,
@@ -677,7 +730,11 @@ impl ApplyContext<'_, '_> {
         if let Some(required) = &spec.requires_path
             && !locations.resolve(base, required)?.exists()
         {
-            return Ok(false);
+            // Set up afresh once the app is back.
+            if let Some(entry) = applied.entries.get_mut(owner) {
+                **applied_dirty |= entry.signature.take().is_some();
+            }
+            return Ok(Step::Skipped);
         }
         render.set("closest_color", closest(spec, render)?);
         let mode = render.render("{{ mode }}")?;
@@ -717,7 +774,7 @@ impl ApplyContext<'_, '_> {
         }
         let hook_only = outputs.is_empty() && spec.gtk_extension.is_none();
         if hook_only && spec.pre_hook.is_empty() && spec.post_hook.is_empty() {
-            return Ok(false);
+            return Ok(Step::Skipped);
         }
         let body = if hook_only {
             String::new()
@@ -740,6 +797,7 @@ impl ApplyContext<'_, '_> {
         .then(|| render.render_command(&spec.undo_hook))
         .transpose()?;
         let signature = entry_signature(
+            context,
             base,
             category,
             spec.gtk_extension.as_deref(),
@@ -751,7 +809,7 @@ impl ApplyContext<'_, '_> {
             post_command.as_ref(),
             command.as_ref(),
         );
-        let previously_synced = applied.entries.get(owner).is_some_and(|previous| {
+        let previously_synced = !again && applied.entries.get(owner).is_some_and(|previous| {
             previous.signature.as_deref() == Some(signature.as_str())
                 && previous.environment == environment
         });
@@ -765,7 +823,7 @@ impl ApplyContext<'_, '_> {
             && !ledger.has_extra_files(owner, &outputs);
         if unchanged {
             report.files.extend(outputs);
-            return Ok(true);
+            return Ok(Step::Unchanged);
         }
         if hooks && let Some(previous) = applied.entries.get(owner) {
             let changed = previous.directory != base
@@ -790,13 +848,15 @@ impl ApplyContext<'_, '_> {
             if applied.entries.get(owner) != Some(&next_undo) {
                 applied.entries.insert(owner.into(), next_undo);
                 **applied_dirty = true;
-                store_applied(&locations.applied(), applied)?;
             }
-        } else if let Some(entry) = applied.entries.get_mut(owner)
-            && entry.signature.take().is_some()
-        {
-            **applied_dirty = true;
+        } else if let Some(entry) = applied.entries.get_mut(owner) {
+            **applied_dirty |= entry.signature.take().is_some();
+        }
+        // Before anything runs, with the undos already done: a shell that
+        // stops here neither forgets this one nor repeats those.
+        if **applied_dirty {
             store_applied(&locations.applied(), applied)?;
+            **applied_dirty = false;
         }
         ledger.store(&locations.ledger())?;
         if let Some(pre) = &pre_command {
@@ -835,6 +895,8 @@ impl ApplyContext<'_, '_> {
                 "browser theme action needs one output file"
             );
             let files = super::firefox::apply(owner, &outputs[0], base, &mode, locations, ledger, reviewed)?;
+            // The host manifest and settings remain managed alongside the
+            // palette output until this entry is switched off.
             keep.extend(files.iter().cloned());
             report.files.extend(files);
             ledger.store(&locations.ledger())?;
@@ -855,7 +917,7 @@ impl ApplyContext<'_, '_> {
         if spec.gtk_extension.is_none() && spec.post_action.is_empty() {
             pending_signatures.insert(owner.into(), signature);
         }
-        Ok(true)
+        Ok(Step::Applied)
     }
 }
 
@@ -879,6 +941,7 @@ pub(super) mod tests {
             other: mandara_theme::engine::default_palette(false),
             font_family: "Test font".into(),
             image: "/images/a 'b' $(false).png".into(),
+            refresh: false,
         }
     }
 
@@ -1290,7 +1353,7 @@ pub(super) mod tests {
         let mut ledger = Ledger::default();
         let mut applied = Applied::default();
 
-        let run_once = |content: &str, ledger: &mut Ledger, applied: &mut Applied| -> (Result<bool>, Option<String>) {
+        let run_once = |content: &str, ledger: &mut Ledger, applied: &mut Applied| -> (Result<Step>, Option<String>) {
             let mut render = renderer(&current, &BTreeMap::new(), dir.path()).unwrap();
             let mut report = Report::default();
             let mut post_hooks = super::super::post_hooks::Hooks::new(&cancel);
@@ -1312,7 +1375,7 @@ pub(super) mod tests {
                 pending_signatures: &mut pending_signatures,
                 applied_dirty: &mut applied_dirty,
             }
-            .entry(owner, &spec, &mut render, dir.path(), "compositor", false, None, true);
+            .entry(owner, &spec, &mut render, dir.path(), "compositor", false, None, true, "", false);
             let recorded = pending_signatures.remove(owner);
             if outcome.is_ok()
                 && let Some(sig) = &recorded
@@ -1325,18 +1388,116 @@ pub(super) mod tests {
 
         let valid = "window.active.border.color: {{ colors.primary.default.hex }}\n";
         let (first, first_sig) = run_once(valid, &mut ledger, &mut applied);
-        assert!(first.unwrap());
+        assert!(matches!(first, Ok(Step::Applied)));
         assert!(first_sig.is_some());
         assert_eq!(applied.entries[owner].signature, first_sig);
 
         let (second, second_sig) = run_once(valid, &mut ledger, &mut applied);
-        assert!(second.unwrap());
+        assert!(matches!(second, Ok(Step::Applied)));
         assert_eq!(second_sig, first_sig);
 
         let (failed, failed_sig) = run_once("window.active.border.color: not-a-color\n", &mut ledger, &mut applied);
         assert!(failed.is_err());
         assert!(failed_sig.is_none());
         assert!(applied.entries[owner].signature.is_none());
+    }
+
+    /// One of the person's own templates, which writes `runs` as it is set up.
+    fn counted(content: &str, output: &Path, letter: &str) -> Template {
+        Template {
+            enabled: true,
+            content: Some(content.into()),
+            output_path: Paths::One(output.into()),
+            post_hook: format!("printf {letter} >> \"$HOME/runs\""),
+            hook_async: false,
+            ..Default::default()
+        }
+    }
+
+    fn run_as(process: &str, config: &AppThemesConfig, theme: &Theme, locations: &Locations) -> String {
+        let report = sync_as(process, config, theme, locations, &AtomicBool::new(false), &|| false).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        std::fs::read_to_string(locations.home.join("runs")).unwrap_or_default()
+    }
+
+    #[test]
+    fn setup_commands_run_again_after_a_restart_for_a_new_theme_and_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([("app".into(), counted("no colors here", &locations.home.join("app.conf"), "x"))]),
+            ..Default::default()
+        };
+        assert_eq!(run_as("first", &config, &theme(), &locations), "x");
+        assert_eq!(run_as("first", &config, &theme(), &locations), "x");
+        // What the command set for the session went with it.
+        assert_eq!(run_as("second", &config, &theme(), &locations), "xx");
+        assert_eq!(run_as("second", &config, &theme(), &locations), "xx");
+        // The command may ask for colors its file doesn't name.
+        let mut light = theme();
+        std::mem::swap(&mut light.palette, &mut light.other);
+        assert_eq!(run_as("second", &config, &light, &locations), "xxx");
+        light.image = "/images/another.png".into();
+        assert_eq!(run_as("second", &config, &light, &locations), "xxxx");
+        assert_eq!(run_as("second", &config, &light, &locations), "xxxx");
+        light.refresh = true;
+        assert_eq!(run_as("second", &config, &light, &locations), "xxxxx");
+    }
+
+    #[test]
+    fn steps_ordered_after_one_that_ran_run_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let first = counted("one", &locations.home.join("first.conf"), "a");
+        // Only a command, which reads what the first step wrote.
+        let last = Template { content: None, output_path: Paths::default(), index: 1, ..counted("", Path::new(""), "z") };
+        let mut config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([("first".into(), first), ("last".into(), last), ("other".into(), counted("other", &locations.home.join("other.conf"), "o"))]),
+            ..Default::default()
+        };
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "aoz");
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "aoz");
+        config.user.get_mut("first").unwrap().content = Some("two".into());
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "aozaz", "the unrelated one is left alone");
+    }
+
+    #[test]
+    fn a_template_is_set_up_again_once_its_app_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let app = locations.home.join("app");
+        std::fs::create_dir(&app).unwrap();
+        let spec = Template { requires_path: Some(app.clone()), ..counted("theme", &locations.home.join("app.conf"), "x") };
+        let config = AppThemesConfig { run_hooks: true, user: BTreeMap::from([("app".into(), spec)]), ..Default::default() };
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "x");
+        std::fs::remove_dir(&app).unwrap();
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "x");
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "xx");
+    }
+
+    /// The next template's record is as it was after a failure, so nothing of
+    /// its own needs storing before its command runs.
+    #[test]
+    fn a_finished_undo_is_stored_before_the_next_command_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let mut next = counted("next", &locations.home.join("next.conf"), "n");
+        next.post_hook = format!("cp '{}' \"$HOME/seen\" && test -f \"$HOME/ready\"", locations.applied().display());
+        let mut config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([("gone".into(), counted("gone", &locations.home.join("gone.conf"), "g")), ("next".into(), next)]),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.contains_key("user/next"));
+        config.user.get_mut("gone").unwrap().enabled = false;
+        std::fs::write(locations.home.join("ready"), "").unwrap();
+        assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        let seen: Applied = serde_json::from_str(&std::fs::read_to_string(locations.home.join("seen")).unwrap()).unwrap();
+        assert_eq!(seen.entries.keys().collect::<Vec<_>>(), ["user/next"]);
     }
 }
 

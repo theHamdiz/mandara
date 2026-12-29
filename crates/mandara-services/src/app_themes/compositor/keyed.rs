@@ -3,6 +3,7 @@
 use super::check::Native;
 use crate::app_themes::{paths::Locations,preferences::{self,Format,Sections}};
 use anyhow::{Result,ensure};
+use mandara_config::compositor::Target;
 use mandara_theme::templates::Ledger;
 use serde::{Deserialize,Serialize};
 use std::path::PathBuf;
@@ -14,6 +15,7 @@ pub enum Extra { Jay,Driftwm,Labwc,Scroll }
 impl Extra {
     pub fn parse(id: &str) -> Option<Self> { match id { "jay"=>Some(Self::Jay),"driftwm"=>Some(Self::Driftwm),"labwc"=>Some(Self::Labwc),"scroll"=>Some(Self::Scroll),_=>None } }
     pub fn id(self) -> &'static str { match self { Self::Jay=>"jay",Self::Driftwm=>"driftwm",Self::Labwc=>"labwc",Self::Scroll=>"scroll" } }
+    fn target(self) -> Target { match self { Self::Jay=>Target::Jay,Self::Driftwm=>Target::Drift,Self::Labwc=>Target::Labwc,Self::Scroll=>Target::Scroll } }
     pub(super) fn format(self) -> Format { if self == Self::Labwc { Format::Xresources } else { Format::Toml } }
     pub(super) fn primary(self,locations: &Locations) -> PathBuf {
         locations.config.join(self.id()).join(if self == Self::Labwc { "themerc-override" } else { "config.toml" })
@@ -69,55 +71,66 @@ pub(super) fn keys(extra: Extra,body: &str) -> Result<Sections> {
     Ok(keys)
 }
 
-fn is_labwc() -> bool {
-    mandara_compositor::connect()
-        .is_some_and(|backend| backend.target() == mandara_config::compositor::Target::Labwc)
+/// The compositor running now, if Mandara knows it.
+fn running() -> Option<Target> {
+    mandara_compositor::connect().map(|backend|backend.target())
 }
 
 fn reload(extra: Extra) -> Result<()> {
-    if extra == Extra::Labwc && is_labwc() {
+    if extra == Extra::Labwc && running() == Some(Target::Labwc) {
         let mut command = std::process::Command::new("labwc");command.arg("--reconfigure");
         crate::app_themes::process::native(command,&std::sync::atomic::AtomicBool::new(false),crate::app_themes::process::TIMEOUT)?;
     }
     Ok(())
 }
 
-fn reload_with_outputs(extra: Extra) -> Result<()> {
-    if extra != Extra::Labwc || !is_labwc() {
-        return Ok(());
-    }
-    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),|| {
-        reload(extra).map_err(|error|format!("{error:#}"))
-    }).map_err(anyhow::Error::msg)
+/// Runs a change with the monitors kept as they are.
+type Keep<'a> = dyn Fn(&dyn Fn() -> Result<(),String>) -> Result<(),String> + 'a;
+
+fn keep_outputs(extra: Extra,change: &dyn Fn() -> Result<(),String>) -> Result<(),String> {
+    // A file of a compositor that isn't running moves no monitors, and a test
+    // never arranges those of the session it runs in.
+    if cfg!(test) || running().is_some_and(|now|now != extra.target()) { return change(); }
+    crate::outputs::reload_preserving(&[],true,crate::outputs::current_revision(),change)
 }
 
 pub(super) fn apply(extra: Extra,owner: &str,body: &str,locations: &Locations,ledger: &mut Ledger,previously_synced: bool) -> Result<Vec<PathBuf>> {
+    apply_with(extra,owner,body,locations,ledger,previously_synced,&|change|keep_outputs(extra,change))
+}
+
+// DriftWM reads its file again as soon as it is written and arranges the
+// monitors as it says, so the write itself happens with them kept, not only
+// labwc's reload.
+fn apply_with(extra: Extra,owner: &str,body: &str,locations: &Locations,ledger: &mut Ledger,previously_synced: bool,keep: &Keep<'_>) -> Result<Vec<PathBuf>> {
     let keys = keys(extra,body)?;
     let generated = extra.generated(locations);
     ledger.put_file(owner,&generated,body)?;
     let primary = extra.primary(locations);
-    let validator = Native(extra);
-    let primary_changed = std::cell::Cell::new(false);
-    preferences::set_with(owner,&primary,&keys,extra.format(),locations,&|path,original,next| {
-        mandara_config::doctor::theme::guarded_write(path,original,next,&validator)?;
-        primary_changed.set(true);
-        Ok(())
-    })?;
-    if primary_changed.get() || !previously_synced {
-        reload_with_outputs(extra)?;
+    if previously_synced && preferences::holds(owner,&primary,&keys,extra.format(),locations)? {
+        return Ok(vec![generated,primary]);
     }
+    let validator = Native(extra);
+    keep(&|| {
+        preferences::set_with(owner,&primary,&keys,extra.format(),locations,&|path,original,next|mandara_config::doctor::theme::guarded_write(path,original,next,&validator)).map_err(|error|format!("{error:#}"))?;
+        reload(extra).map_err(|error|format!("{error:#}"))
+    }).map_err(anyhow::Error::msg)?;
     Ok(vec![generated,primary])
 }
 
 pub(super) fn undo(extra: Extra,owner: &str,locations: &Locations) -> Result<()> {
+    undo_with(extra,owner,locations,&|change|keep_outputs(extra,change))
+}
+
+fn undo_with(extra: Extra,owner: &str,locations: &Locations,keep: &Keep<'_>) -> Result<()> {
     let validator = Native(extra);
-    preferences::undo_with_then(
-        owner,
-        locations,
-        &|path,original,next| mandara_config::doctor::theme::guarded_write(path,original,next,&validator),
-        |_| reload_with_outputs(extra),
-    )?;
-    Ok(())
+    keep(&|| {
+        preferences::undo_with_then(
+            owner,
+            locations,
+            &|path,original,next|mandara_config::doctor::theme::guarded_write(path,original,next,&validator),
+            |_|reload(extra),
+        ).map(drop).map_err(|error|format!("{error:#}"))
+    }).map_err(anyhow::Error::msg)
 }
 
 #[cfg(test)]
@@ -134,6 +147,40 @@ mod tests {
         ledger.put_file("another", &extra.generated(&locations), "existing").unwrap();
         assert!(apply(extra, "new", "window.active.border.color: #abcdef\n", &locations, &mut ledger, false).is_err());
         assert_eq!(std::fs::read_to_string(primary).unwrap(), "window.active.border.color: #123456\n");
+    }
+
+    /// DriftWM reads its file again the moment it changes, and arranges the
+    /// monitors as it says.
+    #[test]
+    fn the_primary_file_only_changes_while_the_monitors_are_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let locations = Locations { home: root.path().into(), config: root.path().join("config"), data: root.path().join("data"), cache: root.path().join("cache"), state: root.path().join("state") };
+        let (extra,body) = (Extra::Driftwm,"[decorations]\nbg_color = '#abcdef'\n");
+        let primary = extra.primary(&locations);
+        std::fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        std::fs::write(&primary, "[decorations]\nbg_color = '#123456'\n").unwrap();
+        let kept = std::cell::Cell::new(0);
+        let keep = |_: &dyn Fn() -> Result<(),String>| { kept.set(kept.get() + 1); Ok(()) };
+        let mut ledger = Ledger::default();
+        apply_with(extra, "theme", body, &locations, &mut ledger, false, &keep).unwrap();
+        assert_eq!(kept.get(), 1);
+        assert!(std::fs::read_to_string(&primary).unwrap().contains("#123456"));
+
+        let write = |path: &std::path::Path, _: &str, next: &str| { std::fs::write(path, next)?; Ok(()) };
+        preferences::set_with("theme", &primary, &keys(extra, body).unwrap(), extra.format(), &locations, &write).unwrap();
+        undo_with(extra, "theme", &locations, &keep).unwrap();
+        assert_eq!(kept.get(), 2);
+        assert!(std::fs::read_to_string(&primary).unwrap().contains("#abcdef"));
+
+        // Nothing to write: the monitors aren't touched, unless the last try failed.
+        apply_with(extra, "theme", body, &locations, &mut ledger, true, &keep).unwrap();
+        assert_eq!(kept.get(), 2);
+        apply_with(extra, "theme", body, &locations, &mut ledger, false, &keep).unwrap();
+        assert_eq!(kept.get(), 3);
+        // An edit of the person's own is put right.
+        std::fs::write(&primary, "[decorations]\nbg_color = '#123456'\n").unwrap();
+        apply_with(extra, "theme", body, &locations, &mut ledger, true, &keep).unwrap();
+        assert_eq!(kept.get(), 4);
     }
 
     #[test]

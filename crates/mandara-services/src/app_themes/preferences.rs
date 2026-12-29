@@ -164,6 +164,20 @@ pub fn manages(owner: &str, path: &Path, locations: &Locations) -> Result<bool> 
     Ok(record.owners.get(owner).is_some_and(|changes| changes.iter().any(|change| change.path == path)))
 }
 
+/// Whether `path` already has every one of `keys`, set for `owner`.
+pub fn holds(owner: &str, path: &Path, keys: &Sections, format: Format, locations: &Locations) -> Result<bool> {
+    if !manages(owner, path, locations)? {
+        return Ok(false);
+    }
+    let now = format.parse(&text(path)?)?;
+    for (section, key, value) in settings(keys) {
+        if now.get(section, key)?.as_deref() != Some(value.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The write-ahead record survives a failed application or a shell restart.
 pub fn set(owner: &str, path: &Path, keys: &Sections, locations: &Locations) -> Result<()> {
     set_with(owner,path,keys,Format::Ini,locations,&write_checked)

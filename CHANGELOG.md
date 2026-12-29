@@ -6,12 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
-App-template and compositor updates skip unchanged work so toggling a template
-or refreshing your theme finishes quickly without redundant reloads.
+Switch app templates on without waiting for all the others.
 
 ### Improved
 
-- **Faster app-template and compositor updates.** Enabling or syncing app templates skips unchanged template hooks and unchanged compositor reloads, avoids redundant display re-arrangements when monitors did not change, uses Hyprland's `reload config-only` when display settings stay the same, and lets the running shell handle exports started from Studio so they no longer run twice.
+- **App templates apply much faster.** Switching one on now sets up that one
+  alone: the others keep their files, and their setup commands don't run again
+  until your theme changes or Mandara starts again. Colors that stay the same
+  no longer make your compositor reload, and Studio lets the running shell do
+  the work instead of doing it a second time. To set everything up again,
+  press *Apply* in Studio → Templates. Thanks to @Nasrullaunais.
 
 ## 0.72.1 — 2026-12-29
 

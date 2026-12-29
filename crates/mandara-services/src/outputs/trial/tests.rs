@@ -1843,22 +1843,17 @@ fn whatever_happens_a_display_is_on_and_a_change_nobody_kept_has_a_way_back() {
     (0..1_000).for_each(a_run);
 }
 
+/// Sway answers a reload first, and arranges the monitors as its file says a
+/// moment later, unless it is asked for another arrangement meanwhile.
 #[test]
-fn reload_preserving_skips_arrange_when_monitors_stay_the_same_and_restores_when_changed() {
+fn a_reload_that_changes_the_monitors_only_after_its_answer_is_arranged_again() {
     let rig = Rig::new(vec![head("DP-1"), off("eDP-1")], Vec::new());
     let start = rig.now();
     rig.tries(start);
-    rig.trials
-        .reload_preserving(&[], true, rig.trials.revision(), || Ok(()))
-        .unwrap();
-    assert!(rig.tries(start).is_empty());
-
-    rig.trials
-        .reload_preserving(&[], true, rig.trials.revision(), || {
-            rig.silently(vec![head("DP-1"), head("eDP-1")]);
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(rig.tries(start).len(), 1);
-    assert_eq!(rig.on(), is_on("DP-1", 1.5));
+    rig.trials.reload_preserving(&[], true, rig.trials.revision(), || Ok(())).unwrap();
+    assert_eq!(rig.tries(start), [0], "the live arrangement is asked for whatever the monitors show");
+    // The saved one too, as the shell starts.
+    let saved = [OutputConfig { scale: Some(1.5), ..head("DP-1").to_config() }];
+    rig.trials.reload_preserving(&saved, false, rig.trials.revision(), || Ok(())).unwrap();
+    assert_eq!(rig.tries(start), [0]);
 }
