@@ -631,6 +631,15 @@ fn two_looks_saved_at_once_get_a_file_each() {
     assert_eq!((ids.len(), list_in(dir.path()).len()), (8, 8), "{saved:?}");
 }
 
+/// A name is cut to its longest before anyone asks whether it is taken.
+#[test]
+fn a_name_too_long_is_still_one_of_its_own() {
+    let taken = vec!["x".repeat(MAX_NAME_CHARS)];
+    let name = free_name(&"x".repeat(MAX_NAME_CHARS + 1), &taken);
+    assert_eq!(name, format!("{} 2", "x".repeat(MAX_NAME_CHARS - 2)));
+    assert_eq!(free_name(" Sea\u{7} glass ", &taken), "Sea glass");
+}
+
 #[test]
 fn a_look_brought_in_never_replaces_one_saved_at_the_same_time() {
     let dir = tempfile::tempdir().unwrap();
