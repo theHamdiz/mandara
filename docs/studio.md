@@ -942,9 +942,13 @@ plugin is off, and this page offers to turn it back on.
 
 ### What's new (About)
 
-**Contributors** lists the people who have contributed to Mandara, with
-their picture and contribution count. Automated accounts are left out.
-The list loads in the background.
+**Contributors** shows the people who have contributed to Mandara as a grid
+of round pictures, most contributions first and at most 100 at once. Rest
+the pointer on a picture and it grows into a card with their name and
+contribution count; a click opens their GitHub profile. The search above
+looks through everyone. With the keyboard, Tab reaches the grid, the arrow
+keys move from person to person and Enter opens the profile. Automated
+accounts are left out. The list loads in the background.
 
 Right under the update card, **What's new** lists every release with its
 date and a one-line summary. The version you're running starts open; click

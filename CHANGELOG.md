@@ -6,10 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The bar turns around in Arabic and other right-to-left languages, Mandara
-settles on less memory, a bar item hides without losing its place, networks
-and Bluetooth devices show as their panels open, and rotated monitors are
-captured the right way up.
+The bar turns around in Arabic and other right-to-left languages, Studio shows
+everyone who built Mandara, a bar item hides without losing its place,
+networks and Bluetooth devices show as their panels open, and Mandara settles
+on less memory.
 
 ### New
 
@@ -21,6 +21,10 @@ captured the right way up.
   is mirrored: the launcher and workspace 1 start on the right, the status items
   end on the left, and every item, custom ones and plugins included, follows.
   Studio's bar designer shows it the same way.
+- **Meet the people behind Mandara.** Studio → About shows them as a grid of
+  round pictures. Rest the pointer on one and it grows into a card with their
+  name and contributions; click it to open their profile. Search finds anyone,
+  and the arrow keys work too.
 
 ### Improved
 
@@ -71,6 +75,8 @@ captured the right way up.
 - **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
   only to pick from another tool's list is left alone, and an old `auto`
   location no longer warns on every command. Thanks to @tachy001 for the report.
+- **Click a search field where you like.** On Studio's About and GPUI Universe
+  pages the whole field now takes the click, not only its text.
 
 ## 0.73.0 — 2026-12-29
 
