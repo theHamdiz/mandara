@@ -40,7 +40,7 @@ A pull request belongs to the person who opened it until it is merged:
   doesn't apply, then mark the thread as resolved. If its hourly limit was
   reached, comment `@coderabbitai review` later.
 - **Keep every check green**, and update the branch when it conflicts with
-  `main`.
+  `main`. They start by themselves; [what each one checks](docs/development.md#checks-on-every-pull-request).
 - **Answer questions** from the review.
 
 A pull request with unresolved CodeRabbit comments or failing checks may get a

@@ -118,7 +118,7 @@ struct State {
 }
 
 thread_local! {
-    static STATE: RefCell<State> = RefCell::new(State { ahead: 0, mode: Mode::Overview, list_start: 0, typed: String::new(), found: None, month: 0, reminder: None, status: String::new() });
+    static STATE: RefCell<State> = const { RefCell::new(State { ahead: 0, mode: Mode::Overview, list_start: 0, typed: String::new(), found: None, month: 0, reminder: None, status: String::new() }) };
 }
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {

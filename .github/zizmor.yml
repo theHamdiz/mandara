@@ -1,0 +1,18 @@
+# zizmor checks the workflows for security mistakes (lint.yml). These are
+# looked at and meant to be so.
+rules:
+  dangerous-triggers:
+    ignore:
+      # They start only after a Release run of a push to main, and never use
+      # anything a pull request could have changed.
+      - mandara-os.yml
+      - nix-cache.yml
+  github-env:
+    ignore:
+      # Writes a number it worked out and a fixed path, for the next steps.
+      - action.yml
+  artipacked:
+    ignore:
+      # This job pushes the `nix-cached` branch, so it needs the token, and
+      # it uploads nothing.
+      - nix-cache.yml
