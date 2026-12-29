@@ -11,7 +11,7 @@
 //! `toggleview`), middle-click toggles the focused window onto the tag.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -526,38 +526,87 @@ pub fn step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), Stri
     }
 }
 
+thread_local! {
+    /// Focus steps the compositor hasn't been asked for yet, oldest first;
+    /// `None` while nothing is asking.
+    static FOCUS_STEPS: RefCell<Option<VecDeque<(String, bool)>>> = const { RefCell::new(None) };
+}
+
 /// Focuses the next (`forward`) or previous window on `monitor`'s active
-/// workspace, cycling around at the ends.
+/// workspace, cycling around at the ends. The compositor is asked off the UI
+/// thread, one step after the other.
 pub fn focus_step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
-    let mut stepped = false;
-    dispatch(cx, |b| {
-        stepped = b.focus_window_step(forward)?;
-        Ok(())
-    })?;
-    let next = (!stepped).then(|| crate::windows::windows(cx)).flatten().and_then(|windows| {
+    let backend = hub(cx).read(cx).compositor.clone().ok_or("no supported compositor is running")?;
+    let step = (monitor.to_string(), forward);
+    let asking = FOCUS_STEPS.with_borrow_mut(|steps| {
+        let asking = steps.is_some();
+        steps.get_or_insert_default().push_back(step);
+        asking
+    });
+    if asking {
+        return Ok(());
+    }
+    cx.spawn(async move |cx| {
+        while let Some((monitor, forward)) = next_focus_step() {
+            let backend = backend.clone();
+            let (stepped, monitor) = cx.background_executor().spawn(async move { (backend.focus_window_step(&monitor, forward), monitor) }).await;
+            match stepped {
+                Ok(true) => {}
+                Ok(false) => cx.update(|cx| focus_listed(&monitor, forward, cx)),
+                Err(err) => tracing::warn!("scrolling through windows: {err:#}"),
+            }
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+/// The oldest step left; with none left, the next one starts asking again.
+fn next_focus_step() -> Option<(String, bool)> {
+    FOCUS_STEPS.with_borrow_mut(|steps| {
+        let step = steps.as_mut()?.pop_front();
+        if step.is_none() {
+            *steps = None;
+        }
+        step
+    })
+}
+
+/// [`focus_step`] by the window list.
+fn focus_listed(monitor: &str, forward: bool, cx: &mut gpui::App) {
+    let next = crate::windows::windows(cx).and_then(|windows| {
         let here = windows_here(windows.read(cx).list(), monitor, hub(cx).read(cx));
         super::dock::model::focus_cycle_target(&here, forward).filter(|w| !w.activated).map(|w| w.id)
     });
     if let Some(id) = next {
         crate::windows::activate(id, cx);
     }
-    Ok(())
 }
 
 /// The windows on `monitor`'s active workspace, without minimized ones.
 fn windows_here(list: &[Toplevel], monitor: &str, hub: &crate::hub::Hub) -> Vec<Toplevel> {
+    // Windows are known by app and title only: one with a twin on another
+    // workspace may be that twin, so it counts only while it has the focus.
+    let surely_here = |w: &Toplevel| hub.clients.iter().filter(|c| c.app_id == w.app_id && c.title == w.title).all(|c| crate::switcher::client_visible(c, hub));
     list.iter()
         .filter(|w| !w.minimized && !crate::windows::is_shell(&w.app_id))
         .filter(|w| w.outputs.is_empty() || w.outputs.iter().any(|o| o == monitor))
-        .filter(|w| crate::switcher::on_current_workspace(w, hub))
+        .filter(|w| w.activated || surely_here(w))
         .cloned()
         .collect()
 }
 
 thread_local! {
     /// Wheel travel over a pill or title not yet turned into a step, per
-    /// monitor (touchpads send many small scrolls per swipe).
-    static PILL_SCROLL: RefCell<HashMap<String, f32>> = RefCell::new(HashMap::new());
+    /// monitor (touchpads send many small scrolls per swipe) and apart for
+    /// workspaces and windows.
+    static PILL_SCROLL: RefCell<HashMap<(String, bool), f32>> = RefCell::new(HashMap::new());
+}
+
+/// The step (`true`: up) that `notches` more over `monitor`'s pills or title
+/// complete, for its `windows` or its workspaces.
+fn pill_step(monitor: &str, windows: bool, notches: f32) -> Option<bool> {
+    PILL_SCROLL.with_borrow_mut(|m| crate::shell::take_scroll_step(m.entry((monitor.to_string(), windows)).or_default(), notches))
 }
 
 /// Wheel travel over a pill. Only Shift reads the sideways axis, where
@@ -581,13 +630,7 @@ fn pill_notches(e: &gpui::ScrollEvent, shift: bool) -> f32 {
 /// Shift+wheel over a pill is the shortcut and the title the way that always
 /// works.
 pub(super) fn wheel(e: &gpui::ScrollEvent, monitor: &str, windows: bool, cx: &mut gpui::App) {
-    let notches = pill_notches(e, e.modifiers.shift);
-    let stepped = PILL_SCROLL.with(|m| {
-        let mut map = m.borrow_mut();
-        let acc = map.entry(monitor.to_string()).or_insert(0.0);
-        crate::shell::take_scroll_step(acc, notches)
-    });
-    let Some(up) = stepped else {
+    let Some(up) = pill_step(monitor, windows, pill_notches(e, e.modifiers.shift)) else {
         return;
     };
     let result = if windows {
@@ -1676,9 +1719,11 @@ mod tests {
         assert_eq!(pill_notches(&swipe(line, 0.0), false), 0.0);
         assert_eq!(pill_notches(&swipe(line, 0.0), true), 1.0);
         assert_eq!(pill_notches(&swipe(0.0, -line), false), -1.0);
-        let mut travelled = 0.0;
-        let steps: Vec<_> = (0..4).filter_map(|_| crate::shell::take_scroll_step(&mut travelled, pill_notches(&swipe(0.0, -line / 4.0), false))).collect();
+        let steps: Vec<_> = (0..4).filter_map(|_| pill_step("DP-1", false, pill_notches(&swipe(0.0, -line / 4.0), false))).collect();
         assert_eq!(steps, [false], "four quarter notches are one step");
+        assert_eq!(pill_step("DP-1", true, 0.75), None);
+        assert_eq!(pill_step("DP-1", false, 0.25), None, "travel towards a window is none towards a workspace");
+        assert_eq!(pill_step("DP-1", true, 0.25), Some(true));
     }
 
     #[test]
@@ -1694,6 +1739,13 @@ mod tests {
         let list = [window(4, "DP-1"), window(1, "DP-1"), window(2, "DP-1"), Toplevel { minimized: true, ..window(3, "DP-1") }, window(5, "DP-2")];
         let here = windows_here(&list, "DP-1", &hub);
         assert_eq!(here.iter().map(|w| w.id).collect::<Vec<_>>(), [4, 1]);
+
+        // Window 1 and one on the other workspace look the same: either may
+        // be the one there, unless it has the focus.
+        hub.clients.push(ClientInfo { tags: vec![2], ..client(1, 2) });
+        let twins = [window(4, "DP-1"), Toplevel { activated: true, ..window(1, "DP-1") }, window(1, "DP-1")];
+        let here = windows_here(&twins, "DP-1", &hub);
+        assert_eq!(here.iter().map(|w| (w.id, w.activated)).collect::<Vec<_>>(), [(4, false), (1, true)]);
     }
 
     #[test]

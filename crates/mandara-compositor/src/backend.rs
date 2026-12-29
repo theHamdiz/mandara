@@ -28,10 +28,10 @@ pub trait CompositorBackend: Send + Sync {
     /// Focus a workspace, or view a single MangoWM tag.
     fn select_primary(&self, monitor: &str, id: u32) -> Result<()>;
 
-    /// Moves window focus to the next (`forward`) or previous window on the
-    /// active workspace, in the compositor's own order. `false` where it has
+    /// Moves window focus to the next (`forward`) or previous window on
+    /// `monitor`'s active workspace, in the compositor's own order. `false` where it has
     /// no such order: the caller steps through the window list instead.
-    fn focus_window_step(&self, _forward: bool) -> Result<bool> {
+    fn focus_window_step(&self, _monitor: &str, _forward: bool) -> Result<bool> {
         Ok(false)
     }
 

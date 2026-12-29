@@ -379,7 +379,7 @@ pub fn candidates(list: &[Toplevel], cfg: &SwitcherConfig, hub: &crate::hub::Hub
 
 /// Whether a window is on its monitor's active workspace / tags, by the
 /// compositor's own client list (unknown windows count as visible).
-pub(crate) fn on_current_workspace(t: &Toplevel, hub: &crate::hub::Hub) -> bool {
+fn on_current_workspace(t: &Toplevel, hub: &crate::hub::Hub) -> bool {
     hub.clients.iter().find(|c| c.app_id == t.app_id && c.title == t.title).is_none_or(|c| client_visible(c, hub))
 }
 
