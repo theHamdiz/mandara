@@ -49,6 +49,10 @@ start typing in any panel you open with a shortcut.
 
 ### Improved
 
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
 - **The plugin store asks GitHub once.** Every community plugin now arrives
   in a single request, kept for six hours, and searching it is instant.
 
