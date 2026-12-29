@@ -1126,14 +1126,14 @@ impl StudioView {
         let mut presets: Vec<AnyElement> = Vec::with_capacity(PRESETS.len());
         for (i, preset) in PRESETS.iter().enumerate() {
             let active = selected == Some(i);
-            // A tiny drawing of the preset's bar (physical sides: never mirrored).
+            // A tiny drawing of the preset's bar, mirrored as the bar is.
             // A zone: a dot per item, on a glass pill of its own when the
             // groups float, or on its soft capsule inside the bar
             // (`bar.capsules`: Notch, Productive).
             let pill = |items: &[&str], floating: bool| {
                 div()
                     .flex_none()
-                    .ltr_row()
+                    .row()
                     .items_center()
                     .gap(px(MOCK_ITEM_GAP_PX))
                     .when(floating, |el| {
@@ -1209,7 +1209,7 @@ impl StudioView {
                             .rounded(px(RADIUS_4_PX))
                             .bg(p.surface_container_high.hsla())
                             .px(px(SPACE_4_PX))
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(pill(preset.left, false))
@@ -1222,7 +1222,7 @@ impl StudioView {
                             .rounded_b(px(RADIUS_6_PX))
                             .bg(p.surface_container_high.hsla())
                             .px(px(SPACE_4_PX))
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(pill(preset.left, false))
@@ -1230,7 +1230,7 @@ impl StudioView {
                             .child(pill(preset.right, false)),
                         BarLayout::FloatingPills => div()
                             .h(px(DIM_12_PX))
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(pill(preset.left, true))
@@ -1286,17 +1286,16 @@ impl StudioView {
             .balanced(presets.len())
             .render(presets);
 
-        // The bar's zones as columns, items stacked in order. Left / Center
-        // / Right are screen sides, not reading order (Top / Middle /
-        // Bottom on a bar standing on a side edge); they stack on narrow
-        // pages.
+        // The bar's zones as columns where they are on the screen, items
+        // stacked in order (Top / Middle / Bottom on a bar standing on a
+        // side edge); they stack on narrow pages.
         let side_by_side =
             self.page.column_w - 2.0 * SPACE_10_PX - 2.0 * SPACE_8_PX >= 3.0 * ZONE_MIN_W_PX;
         let bar = div()
             .rounded(px(RADIUS_20_PX))
             .p(px(SPACE_10_PX))
             .bg(p.surface_container.hsla())
-            .ltr_row()
+            .row()
             .when(!side_by_side, |el| el.flex_col())
             .gap(px(SPACE_8_PX))
             .child(self.lane(
