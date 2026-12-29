@@ -4,6 +4,12 @@
 # job reports "The runner has received a shutdown signal" (exit code 143).
 # This adds swap so the link finishes instead; the runtime build stays
 # exactly the same.
+#
+# Swap alone isn't enough: a link that fills the memory pushes out GitHub's
+# own agent too, and a machine that stops answering is given up ("lost
+# communication with the server"), without a log. So the build gets a memory
+# limit that leaves the agent room, and swaps beyond it. A step joins it
+# through LTO_CGROUP; a container takes LTO_MEMORY (bytes) as its --memory.
 name: Swap for the fat-LTO link
 description: Replace the runner's small swap file with a large one.
 inputs:
@@ -16,6 +22,9 @@ inputs:
   min-gb:
     description: Smallest swap file worth creating, in GB.
     default: "8"
+  reserve-gb:
+    description: Memory kept for the runner itself, in GB, which the build may not use.
+    default: "2"
 runs:
   using: composite
   steps:
@@ -24,6 +33,7 @@ runs:
         MAX_GB: ${{ inputs.max-gb }}
         KEEP_FREE_GB: ${{ inputs.keep-free-gb }}
         MIN_GB: ${{ inputs.min-gb }}
+        RESERVE_GB: ${{ inputs.reserve-gb }}
       run: |
         set -euo pipefail
         avail_gb() { df --output=avail -BG "$1" | tail -n 1 | tr -dc '0-9'; }
@@ -43,4 +53,12 @@ runs:
         sudo chmod 600 "$dir/lto.swap"
         sudo mkswap "$dir/lto.swap" >/dev/null
         sudo swapon "$dir/lto.swap"
+        limit=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 1024 - RESERVE_GB * 1024 * 1024 * 1024 ))
+        echo "LTO_MEMORY=$limit" >> "$GITHUB_ENV"
+        cgroup=/sys/fs/cgroup/lto-build
+        if sudo mkdir -p "$cgroup" && echo "$limit" | sudo tee "$cgroup/memory.max" >/dev/null; then
+          echo "LTO_CGROUP=$cgroup" >> "$GITHUB_ENV"
+        else
+          echo "::warning::no memory limit for the build; the runner may stop answering during the link"
+        fi
         free -h

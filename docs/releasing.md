@@ -145,7 +145,8 @@ Every push and pull request runs:
 - **Nix flake** checks stable NixOS, unstable and 25.11. Hosted runners use
   one derivation and compiler job with the release's adaptive swap setup
   (up to 32 GiB, keeping 24 GiB free on its filesystem before the build); fat LTO and the
-  release profile stay unchanged.
+  release profile stay unchanged. Release builds may use all but 2 GiB of the
+  runner's memory and swap beyond that, so the runner keeps answering GitHub.
 - **Installer**: the installer is the binary (`crates/mandara-install`); its
   unit tests (argument parsing, per-family dry-run plans, package-manager
   argv, SHA-256 checks, desktop entry, uninstall) run with the workspace

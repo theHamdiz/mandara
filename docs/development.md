@@ -230,8 +230,8 @@ cargo build --locked --release -p mandara-app
 The binary links only FreeBSD's libc, libthr, libm and libgcc_s; Wayland,
 xkbcommon and Vulkan are loaded at run time, and nothing links X11
 (`ldd target/release/mandara | grep -i x11` prints nothing). A release
-build (fat LTO, one codegen unit) needs 13 GiB or more of memory for its
-final link.
+build (fat LTO, one codegen unit) needs about 15 GiB of memory for its
+final link, or 13 GiB and swap.
 
 ## Local checks and cold builds
 
