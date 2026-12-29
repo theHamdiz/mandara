@@ -520,6 +520,16 @@ impl CompositorBackend for NiriDriver {
         self.move_client_to(client_id, tag)
     }
 
+    fn focus_window_step(&self, monitor: &str, forward: bool) -> Result<bool> {
+        // The column actions are for the focused output only.
+        let focused = unwrap_reply(&self.request(json!("FocusedOutput"))?, "FocusedOutput")?;
+        if focused.get("name").and_then(Value::as_str) != Some(monitor) {
+            self.action(json!({ "FocusMonitor": { "output": monitor } }))?;
+        }
+        self.action(if forward { json!({ "FocusColumnRightOrFirst": {} }) } else { json!({ "FocusColumnLeftOrLast": {} }) })?;
+        Ok(true)
+    }
+
     fn cycle_layout(&self, _monitor: &str) -> Result<()> {
         self.action(json!({ "SwitchPresetColumnWidth": {} }))
     }
@@ -578,6 +588,31 @@ fn overview_action(step: OverviewStep) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Column steps go to the focused output, so another one is focused first.
+    #[test]
+    fn a_focus_step_is_for_the_display_it_was_asked_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("niri.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let niri = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for stream in listener.incoming().take(5) {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let reply = if request == "FocusedOutput" { json!({ "Ok": { "FocusedOutput": { "name": "DP-1" } } }) } else { json!({ "Ok": "Handled" }) };
+                writeln!(stream, "{reply}").unwrap();
+                asked.extend(request.get("Action").cloned());
+            }
+            asked
+        });
+        let driver = NiriDriver { socket };
+        assert!(driver.focus_window_step("DP-1", true).unwrap());
+        assert!(driver.focus_window_step("DP-2", false).unwrap());
+        assert_eq!(niri.join().unwrap(), [json!({ "FocusColumnRightOrFirst": {} }), json!({ "FocusMonitor": { "output": "DP-2" } }), json!({ "FocusColumnLeftOrLast": {} })]);
+    }
 
     #[test]
     fn only_the_synthetic_winit_output_selects_the_nested_modifier() {

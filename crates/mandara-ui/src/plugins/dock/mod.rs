@@ -1075,7 +1075,7 @@ impl DockView {
                             self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(only.id, true));
                         }
                         list => {
-                            if let Some(target) = model::focus_cycle_target(list) {
+                            if let Some(target) = model::focus_cycle_target(list, true) {
                                 if target.minimized {
                                     self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(target.id, false));
                                 }
