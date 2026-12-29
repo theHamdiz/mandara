@@ -135,7 +135,7 @@ pub(super) fn starts(path: &Path, program: &Path) -> std::io::Result<Starts> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Starts::Nothing),
         Err(e) => return Err(e),
     };
-    let exec = text.lines().find_map(|l| l.strip_prefix("Exec=")).unwrap_or_default().trim();
+    let exec = without_env(text.lines().find_map(|l| l.strip_prefix("Exec=")).unwrap_or_default().trim());
     if quoted(program).is_some_and(|ours| exec.strip_prefix(&ours).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))) {
         return Ok(Starts::Ours);
     }
@@ -145,6 +145,18 @@ pub(super) fn starts(path: &Path, program: &Path) -> std::io::Result<Starts> {
         (Err(e), _) if e.kind() == std::io::ErrorKind::NotFound => Starts::Gone,
         _ => Starts::Another,
     })
+}
+
+/// An `Exec` line without the variables `env` sets for its program.
+pub(super) fn without_env(exec: &str) -> &str {
+    let Some(mut rest) = exec.strip_prefix("env ") else { return exec };
+    loop {
+        rest = rest.trim_start();
+        match rest.split_once(' ') {
+            Some((word, after)) if word.contains('=') && !word.contains(['"', '/']) => rest = after,
+            _ => return rest,
+        }
+    }
 }
 
 /// The program of an `Exec` line: its first argument, with the file's

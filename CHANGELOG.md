@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Playhead, the Music app, shares no usage data unless you ask it to.
+
+### Improved
+
+- **The Music app keeps to itself.** The Playhead that Mandara installs shares
+  no anonymous usage data unless you turn it on in its settings. Thanks to
+  @edinabazi, who added this for Mandara.
+
 ## 0.74.0 — 2026-12-29
 
 The bar turns around in Arabic and other right-to-left languages, Studio shows
