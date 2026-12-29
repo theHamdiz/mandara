@@ -660,3 +660,16 @@ fn commits_on_main_never_cancel_each_others_ci() {
     let ci: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(crate::root().join(".github/workflows/ci.yml")).unwrap()).unwrap();
     assert_eq!(ci["concurrency"]["group"].as_str(), Some("ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"));
 }
+
+/// A release build reads only finished language packs, so tests that look up
+/// a translation fail in one.
+#[test]
+fn the_source_recipes_test_mandara_as_ci_does() {
+    for recipe in ["mandara-shell", "mandara-shell-git"] {
+        let text = std::fs::read_to_string(crate::root().join("packaging/aur").join(recipe).join("PKGBUILD")).unwrap();
+        let check = text.split("\ncheck() {").nth(1).and_then(|rest| rest.split("\n}").next()).expect("the recipe has a check()");
+        let tests: Vec<&str> = check.lines().map(str::trim).filter(|line| line.starts_with("cargo test ")).collect();
+        assert_eq!(tests.len(), 1, "{recipe}: {check}");
+        assert!(tests[0].contains(" --frozen ") && !tests[0].contains("--release"), "{recipe}: {}", tests[0]);
+    }
+}

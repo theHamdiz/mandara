@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara builds from source on Arch again.
+
+### Fixed
+
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+
 ## 0.73.0 — 2026-12-29
 
 Make as many new Looks as you like, see your windows from the taskbar, and

@@ -63,7 +63,8 @@ check() {
   cd mandara
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  cargo test --frozen --release -p mandara-config -p mandara-theme -p mandara-i18n
+  # Not --release: only a normal build reads the translations from the source.
+  cargo test --frozen -p mandara-config -p mandara-theme -p mandara-i18n
 }
 
 package() {
