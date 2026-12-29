@@ -6,11 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Scrollable lists fade cleanly into transparent panels instead of leaving a
-tinted strip at the edge.
+Scrollable lists fade cleanly into transparent panels, and logging out works
+on newer Hyprland.
 
 ### Fixed
 
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
 - **No tinted bar at the edge of translucent lists.** Lists in panels, the
   sidebar tab strip and Studio now fade out into the glass behind them instead
   of painting a solid strip on top, and each edge fades only while there is
