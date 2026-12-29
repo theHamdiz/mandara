@@ -527,7 +527,7 @@ impl StudioView {
             let screen = (!screen.is_empty()).then(|| grouped::group(screen, true, p));
             return div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).children(outdated).child(gate).children(screen).child(offline).into_any_element();
         }
-        let placed = cfg.bar().shows_item(privacy::ID);
+        let (placed, hidden) = (cfg.bar().shows_item(privacy::ID), cfg.bar().hidden_items.iter().any(|x| x == privacy::ID));
         // What shows what Privacy center finds: the indicators plugin (its
         // chip and the privacy pill), and where the chip sits. One group
         // instead of a separate notice card.
@@ -543,9 +543,14 @@ impl StudioView {
             .render(stack, mono.clone(), p)];
         if chip_on && !placed && cfg.privacy.indicators {
             let open = button("privacy-open-bars", Section::Bars.icon(), Section::Bars.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Bars, cx)));
+            let (title, caption) = if hidden {
+                (t("The bar chip is hidden"), tf("Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+            } else {
+                (t("The bar chip isn't placed"), tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+            };
             shown.push(
-                grouped::row(Some("info"), t("The bar chip isn't placed"))
-                    .caption(tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+                grouped::row(Some("info"), title)
+                    .caption(caption)
                     .wrap()
                     .trailing(open)
                     .render(stack, mono.clone(), p),

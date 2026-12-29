@@ -911,7 +911,7 @@ impl ShellView {
         // placement lists.
         let vertical = cfg.bar().position.is_vertical();
         if let Some(placement) = &self.placement
-            && placement.matches(cfg, generation, &self.tabs)
+            && placement.matches(cfg, &self.monitor, generation, &self.tabs)
         {
             // Placement membership is unchanged, but icon scale can still
             // move — refresh retained hosts without rebuilding plugins.
@@ -922,7 +922,7 @@ impl ShellView {
             );
             return;
         }
-        let placement = Placement::new(cfg, generation);
+        let placement = Placement::new(cfg, &self.monitor, generation);
         let registry_ids: Vec<(String, bool)> = {
             let registry = cx.global::<PluginRegistry>();
             registry

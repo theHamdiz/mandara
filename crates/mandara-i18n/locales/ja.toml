@@ -12762,3 +12762,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri では、ウィンドウやウィジェットが動いても、1 枚の壁紙がワークスペースの後ろに固定されます。オーバービューでも同じです。その間、奥行き効果は休止します。"
 "Niri only" = "Niri のみ"
 "Turn off Keep the wallpaper still first" = "先に「壁紙を固定する」をオフにしてください"
+"The bar chip is hidden" = "バーの項目は非表示です"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "もう一度表示するには、Studio → バー → バーで「{name}」の目のアイコンを押してください。オンスクリーン表示はどちらでも機能します。"

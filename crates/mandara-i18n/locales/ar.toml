@@ -12841,3 +12841,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "في Niri، تبقى خلفية واحدة ثابتة وراء مساحات العمل، وفي النظرة العامة أيضًا، بينما تتحرك النوافذ والأدوات. يتوقف تأثير العمق أثناء ذلك."
 "Niri only" = "لـ Niri فقط"
 "Turn off Keep the wallpaper still first" = "أوقف «إبقاء الخلفية ثابتة» أولًا"
+"The bar chip is hidden" = "عنصر الشريط مخفي"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "اضغط على العين بجانب «{name}» في الستوديو ← الأشرطة ← الشريط لإظهاره من جديد؛ المؤشرات على الشاشة تعمل في الحالتين."

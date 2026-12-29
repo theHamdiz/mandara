@@ -655,9 +655,10 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
             .collect::<Vec<_>>()
     };
     // The items you added yourself, before anything moves: they stay.
-    let (mine, shown_before) = (
+    let (mine, shown_before, hidden) = (
         mandara_config::bar_items::yours(c),
         mandara_config::bar_items::showing(c),
+        mandara_config::bar_items::hidden(c),
     );
     match p.style {
         // A style sets the layout, edge and height with its look (and,
@@ -688,6 +689,7 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
             rail: p.style.and_then(BarStyle::rail).map(|r| r.map(pick)),
         };
         let placed = mandara_config::bar_items::lay_out(c, &layout, shown_before, &mine);
+        hidden.keep(c);
         match p.style {
             Some(style) => style.switch_on_placed(c, &placed),
             // Placing a plugin turns it on, as dropping it in does.

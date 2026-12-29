@@ -12522,3 +12522,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Niri-তে উইন্ডো ও উইজেট নড়লেও একটিই ওয়ালপেপার ওয়ার্কস্পেসের পেছনে স্থির থাকে, ওভারভিউতেও। এ সময় গভীরতার প্রভাব বন্ধ থাকে।"
 "Niri only" = "শুধু Niri-র জন্য"
 "Turn off Keep the wallpaper still first" = "আগে «ওয়ালপেপার স্থির রাখুন» বন্ধ করুন"
+"The bar chip is hidden" = "বারের আইটেমটি লুকানো"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "আবার দেখাতে স্টুডিও → বারসমূহ → বার-এ “{name}”-এর চোখ চিহ্নে চাপুন; অন-স্ক্রিন ডিসপ্লে উভয় ক্ষেত্রেই কাজ করে।"

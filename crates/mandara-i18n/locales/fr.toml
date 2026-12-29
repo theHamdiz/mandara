@@ -12761,3 +12761,5 @@
 "On Niri, one wallpaper stays in place behind the workspaces, in the Overview too, while windows and widgets move. The depth effect rests meanwhile." = "Sous Niri, un seul fond d’écran reste en place derrière les espaces de travail, y compris dans la vue d’ensemble, pendant que les fenêtres et les widgets bougent. L’effet de profondeur est alors en pause."
 "Niri only" = "Niri uniquement"
 "Turn off Keep the wallpaper still first" = "Désactivez d’abord « Garder le fond d’écran immobile »"
+"The bar chip is hidden" = "L'élément de la barre est masqué"
+"Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way." = "Appuyez sur l'œil de « {name} » dans Studio → Barres → Barre pour l'afficher à nouveau ; les indicateurs à l'écran fonctionnent dans les deux cas."
