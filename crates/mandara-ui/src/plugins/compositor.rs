@@ -88,10 +88,10 @@ fn sync_with(
             &cfg.compositor.outputs,
             preserve_outputs,
             output_revision,
-            || sync_with_inner(backend, cfg, borders),
+            || sync_with_inner(backend, cfg, borders, preserve_outputs),
         )
     } else {
-        sync_with_inner(backend, cfg, borders)
+        sync_with_inner(backend, cfg, borders, preserve_outputs)
     }
 }
 
@@ -99,6 +99,7 @@ fn sync_with_inner(
     backend: &dyn mandara_compositor::CompositorBackend,
     cfg: &mandara_config::ShellConfig,
     borders: Option<BorderColors>,
+    preserve_outputs: bool,
 ) -> Result<Value, String> {
     let target = backend.target();
     let compositor = cfg.effective_compositor();
@@ -143,9 +144,12 @@ fn sync_with_inner(
         tracing::warn!("default cursor: {err}");
     }
     if included {
-        backend
-            .reload_config()
-            .map_err(|e| format!("reload: {e:#}"))?;
+        let reload = if preserve_outputs {
+            backend.reload_config_only()
+        } else {
+            backend.reload_config()
+        };
+        reload.map_err(|e| format!("reload: {e:#}"))?;
         // Hyprland's `env = XCURSOR_*` lines only reach apps started later;
         // the cursor on screen changes through `setcursor`.
         let cursor = &cfg.compositor.input.cursor;

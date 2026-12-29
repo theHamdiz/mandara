@@ -1882,7 +1882,7 @@ impl StudioView {
                     save_arrangement(cx, move |c, outputs| {
                         if let Some(profile) = c.displays.profiles.iter_mut().find(|p| p.id == id) {
                             profile.outputs = outputs;
-                            c.displays.last_profile = id;
+                            c.displays.used_profile(id);
                         }
                     });
                 }))
@@ -2007,7 +2007,7 @@ impl StudioView {
                             let id = profile.id.clone();
                             update_config(cx, |c| {
                                 profile.name = DisplayProfile::free_name(&c.displays.profiles, &profile.id, &name);
-                                c.displays.last_profile = profile.id.clone();
+                                c.displays.used_profile(profile.id.clone());
                                 c.displays.profiles.push(profile);
                             });
                             Self::start_naming_profile(&id, cx);

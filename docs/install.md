@@ -704,9 +704,10 @@ Or install it into your profile with
 After every release, prebuilt Mandara goes to the binary cache
 `https://mandara.cachix.org`, built against the current `nixos-26.05`,
 `nixos-unstable` and `nixos-25.11` channels and against Mandara's own lock
-file. When your Nixpkgs revision matches one of those and that build has
-finished uploading, Nix downloads Mandara instead of compiling it; otherwise
-it builds from source as before.
+file. The upload takes a few hours after a version appears. When your Nixpkgs
+revision matches one of those builds and it has finished uploading, Nix
+downloads Mandara instead of compiling it; otherwise it builds from source,
+which needs about 16 GB of memory (RAM and swap together).
 
 - `nix run` and `nix profile install` ask whether to use the cache. Nix only
   honours the answer for
@@ -725,6 +726,42 @@ it builds from source as before.
   then restart the Nix daemon with your service manager
   (`sudo systemctl restart nix-daemon` on systemd). A single-user install
   has no daemon and reads the file on its next run.
+
+#### Always download, never compile
+
+On a laptop or any machine you'd rather not compile on, follow the
+`nix-cached` branch and use Mandara's own build of itself. The branch moves
+to a new version only once that version is ready to download, and the package
+doesn't depend on your Nixpkgs revision:
+
+```nix
+# flake.nix: no `follows` line for Mandara here
+inputs.mandara.url = "github:theHamdiz/mandara/nix-cached";
+```
+
+```nix
+# your NixOS configuration
+nix.settings.extra-substituters = [ "https://mandara.cachix.org" ];
+nix.settings.extra-trusted-public-keys = [
+  "mandara.cachix.org-1:oOp26vScHzVwCDKAGScpvgPFE8r06UQpDyCdA5u1gh8="
+];
+```
+
+Rebuild once with only the cache added, so that Nix knows about it, then turn
+Mandara on:
+
+```nix
+programs.mandara = {
+  enable = true;
+  package = inputs.mandara.packages.${pkgs.stdenv.hostPlatform.system}.mandara;
+};
+```
+
+(`inputs` must reach your modules, for example with
+`specialArgs = { inherit inputs; };`.) To look before you build, run
+`nix build --dry-run github:theHamdiz/mandara/nix-cached`: it should say the
+paths "will be fetched", with no `mandara-….drv` to build. The cache holds
+64-bit Intel and AMD builds.
 
 ### NixOS module
 

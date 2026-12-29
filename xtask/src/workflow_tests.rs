@@ -210,6 +210,33 @@ fn nix_runner_memory_is_prepared_before_compilation_without_reducing_release_opt
     assert_eq!(manifest["profile"]["release"]["codegen-units"].as_integer(), Some(1));
 }
 
+/// A fat-LTO link that takes the whole machine cuts GitHub's agent off, and
+/// the release fails without a log.
+#[test]
+fn every_release_build_leaves_the_runner_memory_of_its_own() {
+    let action = std::fs::read_to_string(crate::root().join(".github/actions/lto-swap/action.yml")).unwrap();
+    for exported in ["LTO_MEMORY=$limit", "LTO_CGROUP=$cgroup"] {
+        assert!(action.contains(exported), "{exported}");
+    }
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    for (job, limit) in [
+        ("build", "\"$LTO_CGROUP/cgroup.procs\""),
+        ("build-freebsd", "\"$LTO_CGROUP/cgroup.procs\""),
+        ("build-musl", "--memory \"$LTO_MEMORY\" --memory-swap -1"),
+    ] {
+        let steps = workflow["jobs"][job]["steps"].as_sequence().unwrap();
+        let memory = steps.iter().position(|step| step["uses"].as_str() == Some("./.github/actions/lto-swap")).unwrap();
+        let (at, run) = steps
+            .iter()
+            .enumerate()
+            .find_map(|(i, step)| step["run"].as_str().filter(|run| run.contains("-- build --target")).map(|run| (i, run)))
+            .unwrap();
+        assert!(memory < at, "{job}: the limit exists before the build");
+        assert!(run.find(limit).unwrap() < run.find("-- build --target").unwrap(), "{job}: the build runs within it");
+    }
+}
+
 fn nix_build_boundary(workflow: &serde_yaml_ng::Value, job: &str) -> Result<(), &'static str> {
     let steps = workflow["jobs"][job]["steps"].as_sequence().ok_or("missing Nix steps")?;
     let install = steps.iter().position(|step| step["uses"].as_str().is_some_and(|name| name.starts_with("cachix/install-nix-action@"))).ok_or("missing Nix installer")?;
@@ -247,7 +274,7 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
     assert_eq!(action["runs"]["steps"][0]["uses"].as_str(), Some("dtolnay/rust-toolchain@stable"));
     assert_eq!(setup["run"].as_str().unwrap().trim(), "cargo run --locked --quiet --package xtask -- nix-runner prepare");
     assert_eq!(setup["env"]["CACHIX_AUTH_TOKEN"].as_str(), Some(""));
-    for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache")] {
+    for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache"), ("nix-cache.yml", "cache-main")] {
         let workflow = std::fs::read_to_string(crate::root().join(".github/workflows").join(file)).unwrap();
         let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
         nix_build_boundary(&workflow, job).unwrap();
@@ -265,6 +292,44 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
         steps.swap(budget, build);
         assert!(nix_build_boundary(&early_build, job).is_err());
     }
+}
+
+/// Released versions must be downloadable: the package can't depend on the
+/// commit it is built from, a version's tag is cached before main, a build in
+/// progress is never cancelled, and `nix-cached` moves only after all of them.
+#[test]
+fn every_release_reaches_the_nix_cache() {
+    let read = |path: &str| std::fs::read_to_string(crate::root().join(path)).unwrap();
+    let flake = read("flake.nix");
+    for commit in ["self.rev", "self.dirtyRev", "self.lastModified", "inherit (self) lastModified"] {
+        assert!(!flake.contains(commit), "flake.nix: `{commit}` would give every commit its own build");
+    }
+    let sources = flake.split("fileset = lib.fileset.unions [").nth(1).and_then(|rest| rest.split(']').next()).expect("the package lists what it reads");
+    let sources: Vec<&str> = sources.split_whitespace().collect();
+    for path in sources.iter().filter(|path| path.starts_with("./")) {
+        assert!(crate::root().join(path).exists(), "flake.nix: {path} doesn't exist");
+    }
+    for unread in ["./.", "./docs", "./README.md", "./index.html", "./packaging", "./packaging/aur"] {
+        assert!(!sources.contains(&unread), "flake.nix: {unread} changes between releases without changing Mandara");
+    }
+    assert!(flake.contains("(lib.fileset.difference ./assets websiteAssets)"), "the website's own files don't change Mandara");
+
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read(".github/workflows/nix-cache.yml")).unwrap();
+    assert_eq!(workflow["concurrency"]["cancel-in-progress"].as_bool(), Some(false), "releases follow each other faster than a build takes");
+    let (release, main) = (&workflow["jobs"]["cache"], &workflow["jobs"]["cache-main"]);
+    assert_eq!(release["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.release }}"));
+    assert_eq!(main["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.main }}"));
+    for part in ["steps", "strategy"] {
+        assert!(!release[part].is_null() && release[part] == main[part], "main is cached exactly as a version is: {part}");
+    }
+    assert!(main["needs"].as_sequence().unwrap().iter().any(|job| job.as_str() == Some("cache")), "the version comes first");
+    let ready = &workflow["jobs"]["ready"];
+    let needs: Vec<_> = ready["needs"].as_sequence().unwrap().iter().filter_map(|job| job.as_str()).collect();
+    assert_eq!(needs, ["commits", "cache"], "nix-cached moves once every channel has the version, whatever happens to main");
+    assert!(ready["if"].is_null(), "a failed channel must leave nix-cached where it is");
+    assert_eq!(ready["permissions"]["contents"].as_str(), Some("write"));
+    assert_eq!(workflow["permissions"]["contents"].as_str(), Some("read"), "only the job that moves the branch may write");
+    assert!(read("docs/install.md").contains("github:theHamdiz/mandara/nix-cached"));
 }
 
 /// The Nix jobs GitHub starts for `event`: the `(channel, archive)` pairs of

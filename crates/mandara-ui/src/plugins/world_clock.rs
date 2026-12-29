@@ -1009,11 +1009,13 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     if list.is_empty() || n == 0 {
         return icon("globe", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element();
     }
+    // (Of the bar it is on: each has a text scale of its own.)
+    let text_px = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
     div()
         .flex()
         .items_center()
         .gap(px(BAR_GAP_PX))
-        .line_height(px((crate::shell::bar_text_px(&cfg) * BAR_LINE).round()))
+        .line_height(px((text_px * BAR_LINE).round()))
         .font_features(tabular_nums())
         .children(list.iter().take(n).map(|p| {
             let lt = p.time(now);

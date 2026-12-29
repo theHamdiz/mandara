@@ -19,12 +19,11 @@
   glib,
   dconf,
   gsettings-desktop-schemas,
-  # The flake's source tree, its revision (`self.rev`, or "unknown") and
-  # last commit time (`self.lastModified`, Unix seconds).
+  # What the build reads of the flake's source tree, the version and the day
+  # that version was released (Unix seconds).
   src,
   version,
-  rev ? "unknown",
-  lastModified ? null,
+  releaseUnix ? null,
 }:
 
 rustPlatform.buildRustPackage {
@@ -83,13 +82,15 @@ rustPlatform.buildRustPackage {
   doCheck = false;
 
   # The `[profile.release]` in Cargo.toml (fat LTO, one codegen unit,
-  # unwinding panics) is what `buildRustPackage` builds with. The git
-  # revision and build date `mandara --version` shows come from here: the
-  # source in the store has no `.git` (crates/mandara-version/build.rs).
+  # unwinding panics) is what `buildRustPackage` builds with. `mandara
+  # --version` shows the version's tag and date where other builds show the
+  # commit and build date (crates/mandara-version/build.rs); its content hash
+  # still names the exact code. Never pass the commit here: it would give
+  # every commit its own build, and the binary cache could not serve them.
   env = {
-    GITHUB_SHA = rev;
+    GITHUB_SHA = "v${version}";
   }
-  // lib.optionalAttrs (lastModified != null) { SOURCE_DATE_EPOCH = toString lastModified; };
+  // lib.optionalAttrs (releaseUnix != null) { SOURCE_DATE_EPOCH = toString releaseUnix; };
 
   # GPUI loads Vulkan (and EGL as a fallback) and Wayland with dlopen, and
   # the lock screen loads libpam the same way: put them on the binary's

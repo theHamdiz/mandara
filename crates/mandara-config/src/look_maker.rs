@@ -865,6 +865,9 @@ pub struct Trial {
     pub name: String,
     /// The Look you had on before (empty: your own setup).
     pub back: String,
+    /// The displays each of its widgets was on (a Look says nothing about
+    /// them), when one wasn't on all.
+    pub displays: Vec<Vec<String>>,
     /// The desktop as it was with that Look on, whatever happens to the
     /// Look's own file meanwhile, and where its colours came from.
     pub setup: Option<UserLook>,
@@ -874,7 +877,7 @@ pub struct Trial {
 /// What [`put_back`] needs of `cfg`, for the Look `look` tried on over it.
 fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
     let back = cfg.looks.active.clone();
-    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, setup: None, colors: None };
+    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, displays: Vec::new(), setup: None, colors: None };
     if !trial.back.is_empty() {
         let own = user_looks::find(&trial.back);
         let parent = looks::find(&trial.back).or_else(|| own.as_ref()?.parent()).unwrap_or(&looks::LOOKS[0]);
@@ -882,6 +885,10 @@ fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
         setup.id.clone_from(&trial.back);
         trial.setup = Some(setup);
         trial.colors = Some(cfg.theme.source.clone());
+        trial.displays = user_looks::portable_widgets(&mut cfg.clone()).map(|w| std::mem::take(&mut w.place.displays)).collect();
+        if trial.displays.iter().all(Vec::is_empty) {
+            trial.displays.clear();
+        }
     }
     trial
 }
@@ -914,6 +921,9 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
             (ThemeSource::Wallpaper { variant, seed, .. }, Some(ThemeSource::Wallpaper { variant: was_variant, seed: was_seed, .. })) => (*variant, *seed) = (*was_variant, *was_seed),
             (_, None | Some(ThemeSource::Wallpaper { .. })) => {}
             (now, Some(was)) => now.clone_from(was),
+        }
+        for (w, displays) in user_looks::portable_widgets(&mut next).zip(&trial.displays) {
+            w.place.displays.clone_from(displays);
         }
         next.looks.print = user_looks::owned_print(&next);
         // Deleted meanwhile: the desktop stays, as when a Look that is on is

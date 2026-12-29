@@ -16,6 +16,7 @@ pub(super) fn remove(
             names.extend(selectors(target, previous));
         }
         let mut document = kdl::KdlDocument::parse_v1(body)?;
+        let before = document.nodes().len();
         document.nodes_mut().retain(|node| {
             node.name().value() != "output"
                 || !node
@@ -23,6 +24,9 @@ pub(super) fn remove(
                     .and_then(|v| v.as_string())
                     .is_some_and(|name| names.iter().any(|owned| owned == name))
         });
+        if document.nodes().len() == before {
+            return Ok(body.into());
+        }
         document.ensure_v1();
         return Ok(document.to_string());
     }

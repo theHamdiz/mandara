@@ -814,9 +814,9 @@ pub struct DisplaysConfig {
     /// Apply the matching saved profile when monitors are plugged in.
     pub auto_profiles: bool,
     pub profiles: Vec<DisplayProfile>,
-    /// The `id` of the profile saved or applied last: of several for the
-    /// same monitors, the one that applies by itself.
-    pub last_profile: String,
+    /// The `id`s of the profiles saved or applied, the last one first: of
+    /// several for the same monitors, the one used last applies by itself.
+    pub recent_profiles: Vec<String>,
     /// The main output (connector name) for "primary only" surfaces.
     pub primary: Option<String>,
     /// Which outputs show each shell surface.
@@ -841,7 +841,7 @@ impl Default for DisplaysConfig {
             revert_seconds: defaults::REVERT_SECONDS,
             auto_profiles: true,
             profiles: Vec::new(),
-            last_profile: String::new(),
+            recent_profiles: Vec::new(),
             primary: None,
             surfaces: SurfaceAssignment::default(),
             brightness: ExternalBrightness::default(),
@@ -854,9 +854,29 @@ impl DisplaysConfig {
     /// The profile whose monitors are exactly `connected`: the one used last
     /// when several are.
     pub fn matching_profile(&self, connected: &BTreeSet<String>) -> Option<&DisplayProfile> {
-        let mut matching = self.profiles.iter().filter(|p| p.matches(connected));
-        let first = matching.next()?;
-        Some(matching.find(|p| p.id == self.last_profile).unwrap_or(first))
+        let used = |p: &DisplayProfile| self.recent_profiles.iter().position(|id| *id == p.id).unwrap_or(usize::MAX);
+        self.profiles.iter().filter(|p| p.matches(connected)).min_by_key(|p| used(p))
+    }
+
+    /// Gives profiles that came by the same name apart (made here and in the
+    /// file `disk` at once) a name each; those in the file keep theirs.
+    pub(crate) fn name_apart(&mut self, disk: &[DisplayProfile]) {
+        for at in 0..self.profiles.len() {
+            let p = &self.profiles[at];
+            if disk.iter().any(|d| d.id == p.id && d.name == p.name) {
+                continue;
+            }
+            let name = DisplayProfile::free_name(&self.profiles, &p.id, &p.name);
+            if name != p.name {
+                self.profiles[at].name = name;
+            }
+        }
+    }
+
+    /// The profile `id` was saved or applied just now.
+    pub fn used_profile(&mut self, id: String) {
+        self.recent_profiles.retain(|r| *r != id && self.profiles.iter().any(|p| p.id == *r));
+        self.recent_profiles.insert(0, id);
     }
 }
 
@@ -1392,9 +1412,19 @@ mod tests {
         cfg.profiles.push(DisplayProfile::new("Movies".into(), vec![dell(), laptop_off()]));
         assert_eq!(cfg.matching_profile(&both).map(|p| p.name.as_str()), Some("Desk"));
         for name in ["Movies", "Desk"] {
-            cfg.last_profile = cfg.profiles.iter().find(|p| p.name == name).unwrap().id.clone();
+            cfg.used_profile(cfg.profiles.iter().find(|p| p.name == name).unwrap().id.clone());
             assert_eq!(cfg.matching_profile(&both).map(|p| p.name.as_str()), Some(name));
         }
+        // Using another one elsewhere changes nothing here.
+        let (home, work) = (cfg.profiles[1].id.clone(), DisplayProfile::new("Work".into(), vec![laptop_off()]));
+        cfg.used_profile(home.clone());
+        cfg.profiles.push(work.clone());
+        cfg.used_profile(work.id.clone());
+        assert_eq!(cfg.matching_profile(&both).map(|p| p.id.as_str()), Some(home.as_str()));
+        // One that is gone is forgotten.
+        cfg.profiles.retain(|p| p.id != work.id);
+        cfg.used_profile(home.clone());
+        assert_eq!(cfg.recent_profiles, [home, cfg.profiles[0].id.clone()]);
         // A name is one line, and its own.
         let id = cfg.profiles[1].id.clone();
         assert_eq!(DisplayProfile::free_name(&cfg.profiles, &id, " Movie \n night "), "Movie night");

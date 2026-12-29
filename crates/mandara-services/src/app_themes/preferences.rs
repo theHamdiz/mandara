@@ -164,6 +164,20 @@ pub fn manages(owner: &str, path: &Path, locations: &Locations) -> Result<bool> 
     Ok(record.owners.get(owner).is_some_and(|changes| changes.iter().any(|change| change.path == path)))
 }
 
+/// Whether `path` already has every one of `keys`, set for `owner`.
+pub fn holds(owner: &str, path: &Path, keys: &Sections, format: Format, locations: &Locations) -> Result<bool> {
+    if !manages(owner, path, locations)? {
+        return Ok(false);
+    }
+    let now = format.parse(&text(path)?)?;
+    for (section, key, value) in settings(keys) {
+        if now.get(section, key)?.as_deref() != Some(value.as_str()) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The write-ahead record survives a failed application or a shell restart.
 pub fn set(owner: &str, path: &Path, keys: &Sections, locations: &Locations) -> Result<()> {
     set_with(owner,path,keys,Format::Ini,locations,&write_checked)
@@ -294,15 +308,7 @@ pub fn undo_then(
     undo_with_then(owner, locations, &write_checked, after)
 }
 
-pub fn undo_with(
-    owner: &str,
-    locations: &Locations,
-    write: &dyn Fn(&Path, &str, &str) -> Result<()>,
-) -> Result<Vec<PathBuf>> {
-    undo_with_then(owner, locations, write, |_| Ok(()))
-}
-
-fn undo_with_then(
+pub fn undo_with_then(
     owner: &str,
     locations: &Locations,
     write: &dyn Fn(&Path, &str, &str) -> Result<()>,
@@ -468,14 +474,14 @@ mod tests {
             let applied = std::fs::read_to_string(&target).unwrap();
             assert!(applied.contains("# personal"));
             assert_eq!(format.parse(&applied).unwrap().get(section,key).unwrap().as_deref(),Some("#abcdef"));
-            undo_with("theme",&locations,&write).unwrap();
+            undo_with_then("theme",&locations,&write,|_| Ok(())).unwrap();
             let restored = std::fs::read_to_string(&target).unwrap();
             assert_eq!(format.parse(&restored).unwrap().get(section,key).unwrap().as_deref(),Some("#123456"));
             assert!(restored.contains("# personal"));
             set_with("theme",&path,&keys,format,&locations,&write).unwrap();
             let edited = std::fs::read_to_string(&target).unwrap().replace("#abcdef","#fedcba");
             std::fs::write(&target,&edited).unwrap();
-            undo_with("theme",&locations,&write).unwrap();
+            undo_with_then("theme",&locations,&write,|_| Ok(())).unwrap();
             assert_eq!(std::fs::read_to_string(&target).unwrap(),edited);
             assert_eq!(std::fs::read_link(&path).unwrap(),target);
         }
