@@ -713,7 +713,13 @@ fn scrolled_to_item(
     let (top_offset, bottom_offset) = match request.strategy {
         ScrollStrategy::Top | ScrollStrategy::Center => (offset_pixels, Pixels::ZERO),
         ScrollStrategy::Bottom => (Pixels::ZERO, offset_pixels),
-        ScrollStrategy::Nearest => (offset_pixels, offset_pixels),
+        ScrollStrategy::Nearest => {
+            // Both edges at once must leave room for the item, or repeated
+            // requests would alternate between them.
+            let room = (list_height - item_height).max(Pixels::ZERO) / 2.0;
+            let offset = offset_pixels.min(room);
+            (offset, offset)
+        }
     };
 
     // is the selected item above/below currently visible items
@@ -899,6 +905,10 @@ mod test {
         assert_eq!(from(200., false, 10, ScrollStrategy::Bottom, 1), 200., "the top edge reserves nothing");
         assert_eq!(from(0., false, 14, ScrollStrategy::Nearest, 1), 220.);
         assert_eq!(from(400., false, 14, ScrollStrategy::Nearest, 1), 260.);
+        // An offset larger than the list can spare settles in the middle.
+        assert_eq!(from(0., false, 14, ScrollStrategy::Nearest, 3), 240.);
+        assert_eq!(from(240., false, 14, ScrollStrategy::Nearest, 3), 240.);
+        assert_eq!(from(400., false, 14, ScrollStrategy::Nearest, 3), 240.);
         assert_eq!(from(0., false, 14, ScrollStrategy::Top, 1), 260.);
         // To the very end, also where item 0 is the last one down.
         assert_eq!(from(0., false, usize::MAX, ScrollStrategy::Bottom, 0), 500.);
