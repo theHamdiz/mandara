@@ -267,6 +267,41 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
     }
 }
 
+/// Released versions must be downloadable: the package can't depend on the
+/// commit it is built from, a version's tag is cached before main, a build in
+/// progress is never cancelled, and `nix-cached` moves only after all of them.
+#[test]
+fn every_release_reaches_the_nix_cache() {
+    let read = |path: &str| std::fs::read_to_string(crate::root().join(path)).unwrap();
+    let flake = read("flake.nix");
+    for commit in ["self.rev", "self.dirtyRev", "self.lastModified", "inherit (self) lastModified"] {
+        assert!(!flake.contains(commit), "flake.nix: `{commit}` would give every commit its own build");
+    }
+    let sources = flake.split("fileset = lib.fileset.unions [").nth(1).and_then(|rest| rest.split(']').next()).expect("the package lists what it reads");
+    let sources: Vec<&str> = sources.split_whitespace().collect();
+    for path in sources.iter().filter(|path| path.starts_with("./")) {
+        assert!(crate::root().join(path).exists(), "flake.nix: {path} doesn't exist");
+    }
+    for unread in ["./.", "./docs", "./README.md", "./index.html", "./packaging", "./packaging/aur"] {
+        assert!(!sources.contains(&unread), "flake.nix: {unread} changes between releases without changing Mandara");
+    }
+    assert!(flake.contains("(lib.fileset.difference ./assets websiteAssets)"), "the website's own files don't change Mandara");
+
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read(".github/workflows/nix-cache.yml")).unwrap();
+    assert_eq!(workflow["concurrency"]["cancel-in-progress"].as_bool(), Some(false), "releases follow each other faster than a build takes");
+    let steps = workflow["jobs"]["cache"]["steps"].as_sequence().unwrap();
+    let at = |name: &str| steps.iter().position(|step| step["name"].as_str() == Some(name)).unwrap_or_else(|| panic!("nix-cache.yml: no step `{name}`"));
+    assert!(at("Build") < at("Upload") && at("Upload") < at("Build main") && at("Build main") < at("Upload main"), "a version is uploaded before main is built");
+    assert_eq!(steps[at("Build")]["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.release }}"));
+    assert_eq!(steps[at("Build main")]["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.main }}"));
+    let ready = &workflow["jobs"]["ready"];
+    assert!(ready["needs"].as_sequence().unwrap().iter().any(|job| job.as_str() == Some("cache")), "nix-cached moves only once every channel is uploaded");
+    assert!(ready["if"].is_null(), "a failed channel must leave nix-cached where it is");
+    assert_eq!(ready["permissions"]["contents"].as_str(), Some("write"));
+    assert_eq!(workflow["permissions"]["contents"].as_str(), Some("read"), "only the job that moves the branch may write");
+    assert!(read("docs/install.md").contains("github:theHamdiz/mandara/nix-cached"));
+}
+
 /// The Nix jobs GitHub starts for `event`: the `(channel, archive)` pairs of
 /// the matrix's `include`, which is either a plain list or one
 /// `fromJSON(github.event_name == 'pull_request' && '<json>' || '<json>')`.

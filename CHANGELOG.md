@@ -6,6 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
+On NixOS, released versions of Mandara now download instead of compiling.
+
+### Fixed
+
+- **NixOS downloads Mandara again.** Every released version is now prebuilt in the binary cache, and changes to the website or the guides no longer make your system compile it from source. For small laptops there's a new `nix-cached` branch that only ever offers a version that's ready to download; the install guide has the few lines to copy.
+
 ## 0.72.1 — 2026-12-29
 
 The changes in this release, taken from its commit history.
