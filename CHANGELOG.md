@@ -6,8 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Open the sidebar on hover only on the displays you choose, and log out on
-newer Hyprland.
+The sidebar opens on hover only where you want it, and captures follow a
+rotated monitor.
 
 ### Improved
 
@@ -23,6 +23,14 @@ newer Hyprland.
 - **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
   reads, Mandara now asks it to exit the way it expects. Older versions log out
   as before. Thanks to @haooodev for the fix.
+- **Snip on a rotated monitor.** With a screen turned on its side, upside down
+  or mirrored, the snipping tool now shows it upright and takes exactly the
+  part you select. The color picker, panel pictures and screen recordings
+  follow it too. Thanks to @arcesannemannmartin for the report.
+- **Turn a monitor and the bar turns with it.** Rotate a screen while Mandara
+  is running and its bar takes the new width and edge right away.
+- **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
+  one row, it now takes two.
 
 ## 0.73.0 — 2026-12-29
 
