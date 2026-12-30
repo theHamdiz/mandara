@@ -6,6 +6,7 @@
 %-d %B
 %-d %B %Y
 %-d %b
+%-d %b %Y
 %A, %-d %B
 %A, %-d %B %Y
 %B %Y
@@ -21,6 +22,7 @@
 +{n} virtual
 --by-mandara
 --collection needs a collection
+--days is for an event without a time
 --delay [seconds]: count down first (default: the Countdown setting)
 --demo shows the lock screen as a harmless preview
 --empty to delete the items instead of keeping them restorable
@@ -29,8 +31,10 @@
 --grouped: one section per workspace, for next, prev, open and demo
 --index needs a number
 --level takes a number from 0 to 100
+--minutes needs a start time
 --purge-data (leftovers to the Trash), --dry-run, --confirm-default (allow removing a default app)
 --seconds and --fps go with --video
+--title, --date, --time HH:MM or all-day, --minutes, --days, --repeat; the rest stays as it is
 --unverified (needed for links)
 --unverified, required for a link
 --yes to really empty it
@@ -500,6 +504,7 @@ Add an app: desktop id or name, then Enter
 Add an app: search by name
 Add an empty bar on the first free edge
 Add an entry to a collection
+Add an event of your own; without a time it lasts all day
 Add an idle command
 Add an item of your own
 Add any widget to it in Studio → Bars → Sidebars.
@@ -1456,6 +1461,7 @@ Change GRUB settings
 Change Limine's look options
 Change a sidebar tab's icon
 Change an account, a photo or automatic login when you switch it off
+Change an event of your own (a repeating one: the whole series)
 Change folder
 Change how the desktop moves when you switch it off, or hide the accessibility switches
 Change how your keyboard, mouse or touchpad behaves when you switch it off
@@ -2175,6 +2181,7 @@ DIMM {n}
 DNS
 DNS servers, e.g. 1.1.1.1, 9.9.9.9 (empty = automatic)
 Da'if
+Daily
 Daily limits per app
 Daily reminder
 Daily screen time reached
@@ -2282,6 +2289,7 @@ Delete a saved profile
 Delete a sidebar tab (the last one stays)
 Delete a task
 Delete a topic; its notes move to the default topic unless `delete` is given
+Delete an event of your own (a repeating one: the whole series)
 Delete collection
 Delete completed tasks (every list, or one)
 Delete every downloaded collection from this computer; nothing is downloaded again on its own
@@ -2669,6 +2677,7 @@ Edit
 Edit Mandara's shortcuts and your compositor's own
 Edit button on images; {path} is the image, e.g. swappy -f {path}
 Edit desktop
+Edit event
 Edit individual values in your compositor's shortcuts. Save keeps a backup, checks the configuration and applies the change. Computed bindings stay read-only.
 Edit on desktop
 Edit the desktop: move, resize, add and remove desktop widgets on the desktop itself (off / toggle leave)
@@ -2749,6 +2758,7 @@ End of the surah
 End of the verse
 End the process listening on a port (SIGTERM)
 Ending…
+Ends
 Energy now
 Engine
 Engine unreachable
@@ -3471,6 +3481,7 @@ Give one display its own wallpaper (clear = follow the main one)
 Give one side bar a bar style's item look (shapes, colour and inset), or none for the shared side bar look
 Give the bar a style preset's look (your items stay), or none for the plain bar
 Give the edge to the new setting
+Give the event a title
 Give the file's full path
 Give the item a name
 Give the output you hear its own preset (own), or let it use the main one (shared)
@@ -3557,6 +3568,7 @@ Gurmukhi
 H {high}  L {low}
 H.264 plays everywhere; HEVC and AV1 are smaller at the same quality
 HADITH OF THE DAY
+HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly
 HISTORY
 HLS streams aren't supported yet
 HTTP {code}
@@ -5221,6 +5233,7 @@ Montaza twilight
 Month
 Month and weekday names: auto follows the interface, or a locale such as en_GB, ar_EG, de_DE
 Month bar
+Monthly
 Moon
 Moon calendar
 Moon phase
@@ -5326,6 +5339,7 @@ Mute the recorded microphone
 Muted
 Muwatta Malik
 My command
+My events
 My recipe, new layout
 My wallpaper
 Myanmar
@@ -5449,6 +5463,7 @@ New chat
 New collection
 New columns' share of the screen width
 New command
+New event
 New game
 New hadith
 New icons grow in, removed ones shrink out and the others slide over, also when you reorder them
@@ -5621,6 +5636,7 @@ No edge holds the sidebar. The settings below also shape the power dock and the 
 No entities to show
 No environment variables or arguments
 No equalizer preset named "{name}"; see `mandara msg equalizer presets`
+No event “{id}”
 No exit node matches {query}
 No external monitor answers DDC/CI
 No failed units
@@ -7268,6 +7284,7 @@ Repair all
 Repeat delay
 Repeat rate
 Repeat the password
+Repeats
 Replace my settings?
 Replace the live configuration with a full JSON document (used by Studio)
 Replay
@@ -7618,8 +7635,10 @@ Saves the wallpapers you pick in Mandara's data folder
 Saves your game and best scores in Mandara's state folder
 Saves your notes in Mandara's data folder
 Saves your tasks in Mandara's data folder
+Saving or deleting applies to every repeat
 Saving shortcuts…
 Saving…
+Say what to change: --title, --date, --time, --minutes, --days or --repeat
 Scale
 Scale and position per monitor. Only what you add here is written; other outputs keep your config.
 Scales every tile
@@ -7920,6 +7939,7 @@ Settings:        mandara studio
 Settings: {title}
 Setup
 Seven
+Several events start with “{id}”: use more of the id
 Sha'ban
 Shade every cell holding the selected cell's digit
 Shade the cells the selected cell sees
@@ -8412,6 +8432,7 @@ Starting now
 Starting or saving the recording
 Starting the loop…
 Starting…
+Starts
 Starts as {name}. Wi-Fi is taken over while it runs.
 Starts at your next login
 Starts in {seconds} s
@@ -8975,6 +8996,7 @@ The built-in encoder records no sound
 The built-in encoder scales recordings down to at most this width
 The built-in encoder writes WebM only
 The cache location overlaps personal data. Cleanup is unavailable for this location.
+The calendar isn't running
 The cards always open in the middle of the screen
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
@@ -9079,6 +9101,7 @@ The drive is busy — close files and apps that use it
 The drop had no links
 The edge drawer with quick settings and cards
 The edge opposite the sidebar · MangoWM and Hyprland
+The end is before the start
 The end of the Qur'an. May Allah accept your reading.
 The endpoint did not answer with an IP address: {reply}
 The engine refused ({status}): {error}
@@ -9090,6 +9113,7 @@ The equalizer keeps stopping, so it was left off. Details are in the log
 The equalizer needs PipeWire's `pipewire` program, which isn't installed. Install PipeWire (on Arch also pipewire-audio) and try again
 The equalizer needs PipeWire's sound server, which isn't answering
 The equalizer stopped; starting it again
+The event wasn't saved
 The feed address
 The feed belongs to another address
 The feed server returned no content
@@ -9142,6 +9166,7 @@ The icon theme catalog (variants, licence, installed, active), your imports and 
 The icon under the pointer rises a little or gets a soft plate behind it, on a spring
 The icons of the apps on each tag or workspace
 The icons weren't installed. Mandara tries again when it starts; Studio → Maintenance can install them too.
+The id from calendar event list, or how it starts
 The idle manager is not running
 The image can't be read: {error}
 The image design could not be prepared
@@ -9407,6 +9432,7 @@ The theme is too large
 The thumb stretches as it slides, boxes round into circles as they fill
 The time in other cities on the desktop, with how far ahead or behind they are
 The time range of top-rated posts and searches
+The title is too long
 The top GitHub results are already installed. Narrow the search to see others.
 The top bar and the side bars become one frame with curved corners. The bar is drawn as the edge frame while they're joined; its own style comes back when they're separate
 The track that is playing
@@ -10193,6 +10219,7 @@ Use a post id or a Reddit post address
 Use a server address without a password, query or fragment
 Use a supported Aqueous action: spawn, launch, set_layout or builtin, followed by a colon and its value.
 Use a sweet tongue, courtesy, and gentleness, and thou mayst manage to guide an elephant with a hair.
+Use a year from 1 to 9999
 Use an API key
 Use an absolute path: {path}
 Use an http:// or https:// feed address without a password
@@ -10459,6 +10486,7 @@ Week starts on
 Week strip
 Week {week}
 Weekend
+Weekly
 Weekly budget
 Weeks
 Weight
@@ -10486,6 +10514,7 @@ What is downloaded, what is downloading and how far, and any errors
 What is open: panel, sidebar, launcher, power menu, wallpaper picker; whether the launcher opens on hover
 What is shared: link, kind, name, time left and downloads (JSON)
 What it does
+What it is called, in quotes when it has several words
 What it is like
 What it touches
 What keeps from it
@@ -10726,11 +10755,13 @@ Wrong passphrase
 Wrong password
 Wrote the drop-in and reloaded the compositor.
 YYYY-MM-DD (empty: next New Year)
+YYYY-MM-DD, today, tomorrow or +N days
 Yaru
 Yasser Al-Dossary
 Ye were not made to live like unto brutes, but for pursuit of virtue and of knowledge.
 Year
 Year in dots
+Yearly
 Yellow
 Yes, remove it anyway
 Yesterday
@@ -10803,6 +10834,7 @@ Your devices
 Your devices, within reach
 Your distribution's colours and emblem on a dark, rounded menu
 Your dock's apps, or any apps and links, as tiles
+Your events file can't be read, so it was left alone: {error}
 Your feeds
 Your ffmpeg can't read this clip's video: some systems' ffmpeg leaves out H.264 and HEVC. Install the full ffmpeg (on Fedora, RPM Fusion's: sudo dnf swap ffmpeg-free ffmpeg --allowerasing), or convert the clip elsewhere: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
 Your ffmpeg has no AV1 encoder: install one with SVT-AV1 or libaom, or convert the clip yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
@@ -10840,6 +10872,7 @@ Your news, together
 Your own
 Your own config also sets {outputs}; your line may win over the drop-in
 Your own cursors
+Your own events with their ids, as JSON
 Your own files
 Your own icon sets
 Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours
@@ -11161,6 +11194,7 @@ issuer or account name
 it couldn't be started ({error})
 it didn't answer
 it didn't answer {flag} within {seconds} s
+it holds something Mandara can't change safely
 it is the {id} companion
 it is version {version} with protocol {protocol}, which this Mandara doesn't speak
 it is version {version}, not {shell}
@@ -11192,6 +11226,7 @@ left edge, logical px from the output's left
 length in milliseconds
 light or dark
 line to append
+line {line} doesn't belong in a calendar
 list name (one word) or id
 list name (rest of the line)
 list name or id
@@ -11911,7 +11946,9 @@ your default
 {n}y
 {on} of {total} plugins on
 {option} doesn't know {value}
+{option} must be one of: {choices}
 {option} needs a value
+{option} takes a whole number from {minimum} to {maximum}
 {outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it.
 {package} didn't build: {reason}
 {package} is part of your system and can't be removed here
@@ -12117,6 +12154,9 @@ your default
 “{repo}” isn't an owner/name repository
 “{theme}” isn't a valid theme name
 “{user}” isn't a GitHub user name
+“{value}” is no date: use YYYY-MM-DD, today, tomorrow or +N days, and put a title of several words in quotes
+“{value}” is no time: use HH:MM (24 hours) or all-day
+“{value}” is one word too many: put a title of several words in quotes
 “{zone}” isn't a time zone
 …
 …and stop at this time (it may be after midnight)
