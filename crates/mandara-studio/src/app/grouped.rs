@@ -6,7 +6,7 @@
 //!   over an inset [`group`].
 //! * [`group`]: one surface in the card design picked under Themes →
 //!   Components, its rows divided by inset hairlines (no stacked cards).
-//! * [`Row`]: a quiet icon tile, a title over a muted caption and its
+//! * [`Row`]: a bare icon, a title over a muted caption and its
 //!   controls at the end; on a narrow page the controls drop under the
 //!   text instead of squeezing it.
 //! * [`status`]: a dot and a word: the one place a row shows a colour.
@@ -29,11 +29,11 @@ pub(super) fn radius() -> f32 {
 }
 
 /// An inset group: `rows` on one surface, divided by hairlines that start
-/// after the rows' icon tiles (`inset`: they have one).
+/// after the rows' icons (`inset`: they have one).
 pub(super) fn group(rows: Vec<AnyElement>, inset: bool, p: &MandaraPalette) -> Div {
     let line = hairline(p);
     let start = if inset {
-        GROUP_ROW_PAD_X_PX + GROUP_TILE_PX + GROUP_ROW_GAP_PX
+        GROUP_ROW_PAD_X_PX + GROUP_MARK_PX + GROUP_ROW_GAP_PX
     } else {
         GROUP_ROW_PAD_X_PX
     };
@@ -145,24 +145,105 @@ pub(super) fn status(
         .into_any_element()
 }
 
-/// A row's icon tile: a neutral rounded square (an accent one when the
-/// row is the current choice).
-pub(super) fn tile(glyph: &'static str, accent: bool, p: &MandaraPalette) -> AnyElement {
-    let (bg, fg) = if accent {
-        (p.primary.with_alpha(ALPHA_15), p.primary)
-    } else {
-        (p.on_surface.with_alpha(ALPHA_6), p.on_surface_variant)
-    };
+/// A row's icon: the bare glyph in `tone`, as heavy as the text beside it.
+/// Never on a tinted square or disc: it names the row, it isn't a button.
+pub(super) fn mark(glyph: &'static str, tone: Color) -> Div {
     div()
-        .size(px(GROUP_TILE_PX))
+        .size(px(GROUP_MARK_PX))
         .flex_none()
-        .rounded(px(GROUP_TILE_RADIUS_PX))
-        .bg(bg.hsla())
         .row()
         .items_center()
         .justify_center()
-        .child(icon(glyph, ICON_15_PX, fg))
-        .into_any_element()
+        .child(icon(glyph, ICON_17_PX, tone))
+}
+
+/// [`mark`] for an icon the person chose (a picture or a named icon).
+pub(super) fn mark_any(glyph: &str, tone: Color) -> Div {
+    div()
+        .size(px(GROUP_MARK_PX))
+        .flex_none()
+        .row()
+        .items_center()
+        .justify_center()
+        .child(mandara_ui::icons::any_icon(glyph, ICON_17_PX, tone))
+}
+
+/// [`mark`] beside a page's own headline (a title over a caption).
+pub(super) fn mark_large(glyph: &'static str, tone: Color) -> Div {
+    div().flex_none().child(icon(glyph, ICON_26_PX, tone))
+}
+
+/// One figure of a [`figures`] strip.
+pub(super) struct Figure {
+    pub label: SharedString,
+    pub value: SharedString,
+    pub caption: Option<SharedString>,
+}
+
+/// Figures side by side, divided by hairlines instead of a box each.
+/// `flush`: inside a card, whose padding the outer cells use.
+pub(super) fn figures(list: Vec<Figure>, fit: super::grid::GridFit, flush: bool, face: SharedString, p: &MandaraPalette) -> AnyElement {
+    let cells = list.into_iter().map(|f| {
+        div()
+            .child(cell_label(f.label, p))
+            .child(
+                div()
+                    .max_w_full()
+                    .truncate()
+                    .font_family(face.clone())
+                    .text_size(px(GROUP_FIGURE_PX))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_features(mandara_ui::fonts::tabular_nums())
+                    .child(SharedString::from(mandara_ui::bidi::ltr_isolate(&f.value))),
+            )
+            .when_some(f.caption, |el, c| el.child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(c))))
+    });
+    strip(cells, fit, flush, p)
+}
+
+/// Short facts side by side (what it is, its version), in words: the
+/// [`figures`] strip at the size of text, two lines at most.
+pub(super) fn facts<const N: usize>(list: [(&'static str, SharedString); N], fit: super::grid::GridFit, p: &MandaraPalette) -> AnyElement {
+    let cells = list.into_iter().map(|(label, value)| {
+        div().child(cell_label(label.into(), p)).child(
+            div()
+                .max_w_full()
+                .text_size(px(TEXT_13_5_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .font_features(mandara_ui::fonts::tabular_nums())
+                .text_start()
+                .clamp_text(2)
+                .child(mandara_ui::bidi::paragraph(value)),
+        )
+    });
+    strip(cells, fit, false, p)
+}
+
+fn cell_label(label: SharedString, p: &MandaraPalette) -> Div {
+    div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(label))
+}
+
+/// `cells` in a grid ruled by hairlines, no box around any of them.
+fn strip(cells: impl ExactSizeIterator<Item = Div>, fit: super::grid::GridFit, flush: bool, p: &MandaraPalette) -> AnyElement {
+    let line = hairline(p);
+    let rtl = mandara_i18n::language().is_rtl();
+    let rows = cells.len().div_ceil(fit.cols);
+    let cells = cells.enumerate().map(|(i, cell)| {
+        let (col, row) = (i % fit.cols, i / fit.cols);
+        cell.min_w(px(0.0))
+            .when(!flush || col > 0, |el| el.pad_start(px(SPACE_16_PX)))
+            .when(!flush || col + 1 < fit.cols, |el| el.pad_end(px(SPACE_16_PX)))
+            .when(!flush || row > 0, |el| el.pt(px(SPACE_14_PX)))
+            .when(!flush || row + 1 < rows, |el| el.pb(px(SPACE_14_PX)))
+            .row()
+            .flex_col()
+            .cross_start()
+            .gap(px(SPACE_4_PX))
+            .when(col > 0 && !rtl, |el| el.border_l_1().border_color(line))
+            .when(col > 0 && rtl, |el| el.border_r_1().border_color(line))
+            .when(row > 0, |el| el.border_t_1().border_color(line))
+    });
+    fit.render(cells)
 }
 
 /// One row of a group.
@@ -178,7 +259,7 @@ pub(super) struct Row {
     caption_slot: bool,
 }
 
-/// A row titled `title`, with `glyph` in its tile.
+/// A row titled `title`, with `glyph` before it.
 pub(super) fn row(glyph: Option<&'static str>, title: impl Into<SharedString>) -> Row {
     Row {
         glyph,
@@ -225,7 +306,7 @@ impl Row {
         self
     }
 
-    /// The tile in the accent (the current choice, a running state).
+    /// The icon in the accent (the current choice, a running state).
     pub fn accent(mut self, on: bool) -> Self {
         self.accent = on;
         self
@@ -299,7 +380,7 @@ impl Row {
             .row()
             .items_center()
             .gap(px(GROUP_ROW_GAP_PX))
-            .children(self.glyph.map(|g| tile(g, self.accent, p)))
+            .children(self.glyph.map(|g| mark(g, if self.accent { p.primary } else { p.on_surface_variant })))
             .child(text);
         let row = div()
             .w_full()
@@ -309,7 +390,7 @@ impl Row {
             .row();
         if stack && has_trailing {
             let indent = if self.glyph.is_some() {
-                GROUP_TILE_PX + GROUP_ROW_GAP_PX
+                GROUP_MARK_PX + GROUP_ROW_GAP_PX
             } else {
                 0.0
             };
@@ -360,7 +441,7 @@ pub(super) fn empty(
 }
 
 /// A state worth knowing (a service that can't be reached, nothing to
-/// show yet): a tile in `tone`, the title and the reason, which may wrap.
+/// show yet): an icon in `tone`, the title and the reason, which may wrap.
 pub(super) fn notice_row(
     glyph: &'static str,
     tone: Color,
@@ -376,17 +457,7 @@ pub(super) fn notice_row(
         .row()
         .items_center()
         .gap(px(GROUP_ROW_GAP_PX))
-        .child(
-            div()
-                .size(px(GROUP_TILE_PX))
-                .flex_none()
-                .rounded(px(GROUP_TILE_RADIUS_PX))
-                .bg(tone.with_alpha(ALPHA_15).hsla())
-                .row()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph, ICON_15_PX, tone)),
-        )
+        .child(mark(glyph, tone))
         .child(
             div()
                 .flex_1()

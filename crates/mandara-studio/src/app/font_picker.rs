@@ -301,7 +301,7 @@ impl Render for FontSelect {
             .hover(|s| s.border_color(p.primary.with_alpha(ALPHA_55).hsla()))
             .child(self.trigger.tracker())
             .child(div().flex_1().min_w(px(0.0)).truncate().text_start().when(!face.is_empty(), |el| el.font_family(face)).text_size(px(TEXT_14_PX)).child(label))
-            .child(mandara_ui::icons::icon(if open { "arrow-up" } else { "arrow-down" }, ICON_14_PX, if open { p.primary } else { p.on_surface_variant }))
+            .child(mandara_ui::icons::icon(if open { "chevron-up" } else { "chevron-down" }, ICON_14_PX, if open { p.primary } else { p.on_surface_variant }))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle(window, cx)))
             .children(popover)
     }

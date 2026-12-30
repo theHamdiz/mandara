@@ -24,7 +24,6 @@ use mandara_i18n::{t, tf, tr};
 use mandara_plugins::PluginRegistry;
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
-use mandara_ui::icons::icon;
 use mandara_ui::plugins::lifecycle::Action;
 
 use super::StudioView;
@@ -140,7 +139,7 @@ impl StudioView {
                         .row()
                         .items_start()
                         .gap(px(SPACE_8_PX))
-                        .child(div().mt(px(SPACE_3_PX)).size(px(DIM_18_PX)).flex_none().rounded_full().bg(color.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon(glyph, ICON_11_PX, color)))
+                        .child(crate::app::grouped::mark(glyph, color))
                         .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_19_PX)).child(mandara_ui::bidi::paragraph(tr(item))))
                 }))
         };

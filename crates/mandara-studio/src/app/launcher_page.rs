@@ -222,7 +222,7 @@ impl StudioView {
         let plugins = cx.try_global::<mandara_plugins::PluginRegistry>();
         let settings: Vec<&'static registry::Setting> =
             registry::in_section(Section::Launcher).filter(|s| s.group == PROVIDERS && super::shown(s, cfg, plugins)).collect();
-        let reset = self.group_reset(PROVIDERS, &settings, cfg, p, cx);
+        let reset = (registry::changed(cfg, &settings) > 0).then(|| self.group_reset(PROVIDERS, &settings, p, cx));
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         let mut rows = Vec::new();
         for (switch, prefix, plain) in providers(&settings) {
@@ -412,7 +412,7 @@ impl StudioView {
                             .row()
                             .items_center()
                             .gap(px(SPACE_10_PX))
-                            .child(div().flex_none().size(px(DIM_36_PX)).rounded(px(RADIUS_12_PX)).bg(p.surface_container_high.hsla()).row().items_center().justify_center().child(mandara_ui::icons::any_icon(if shown_icon.is_empty() { "grid" } else { shown_icon }, ICON_22_PX, p.on_surface_variant)))
+                            .child(div().flex_none().child(mandara_ui::icons::any_icon(if shown_icon.is_empty() { "grid" } else { shown_icon }, ICON_22_PX, p.on_surface_variant)))
                             .child(
                                 div()
                                     .flex_1()
@@ -506,7 +506,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .child(div().flex_none().size(px(DIM_36_PX)).rounded(px(RADIUS_12_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon("clock", ICON_16_PX, p.primary)))
+                    .child(crate::app::grouped::mark("clock", p.on_surface_variant))
                     .child(div().flex_1().min_w(px(0.0)).child(heading(t("What the launcher has learnt"), t("Launches count more when recent; the weight halves every few days (Ranking above)."), p)))
                     .child(badge(tf("Top {n} by frecency", &[("n", &USAGE_ROWS)]), p.primary)),
             )

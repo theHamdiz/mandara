@@ -146,7 +146,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_8_PX))
             .cursor_pointer()
-            .child(icon(if open { "arrow-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, ICON_14_PX, p.on_surface_variant))
+            .child(icon(if open { "chevron-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, ICON_14_PX, p.on_surface_variant))
             .child(title(gallery.title().into()))
             .child(div().text_size(px(TEXT_11_5_PX)).font_features(mandara_ui::fonts::tabular_nums()).text_color(p.on_surface_variant.hsla()).child(count.all.to_string()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

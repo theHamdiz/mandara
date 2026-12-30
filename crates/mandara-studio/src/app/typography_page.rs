@@ -49,12 +49,11 @@ impl PageTab for TypographyTab {
         }
     }
 
-    fn label(self) -> String {
+    fn label(self) -> &'static str {
         match self {
             Self::InUse => t("Fonts in use"),
             Self::Library => t("Font library"),
         }
-        .into()
     }
 
     fn icon(self) -> &'static str {
