@@ -49,11 +49,12 @@ jobs:
             sleep $((attempt * 20))
           done
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.arch }}
 
@@ -146,12 +147,13 @@ jobs:
             sleep $((attempt * 20))
           done
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: x86_64-unknown-freebsd
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: freebsd
 
@@ -194,7 +196,7 @@ jobs:
           keep-free-gb: "24"
           min-gb: "16"
 
-      - uses: cachix/install-nix-action@v32
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - name: Reserve runner memory
         uses: ./.github/actions/nix-build-limits
@@ -227,10 +229,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: wasm32-wasip2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
@@ -268,7 +271,7 @@ jobs:
             [ -n "$title" ] || bad "$url has no title"
             [ "$(grep -o '<h1' "$page" | wc -l)" = 1 ] || bad "$url needs one headline"
             card="$(first '(?<=<meta property="og:image" content="https://mandara.sh/)[^"]*' "$page")"
-            [ -n "$card" ] && [ -f "_site/$card" ] || bad "$url has no sharing card"
+            { [ -n "$card" ] && [ -f "_site/$card" ]; } || bad "$url has no sharing card"
             perl -0777 -ne 'print "$1\n" while m{<script type="application/ld\+json">(.*?)</script>}sg' "$page" | jq -e . > data.json || bad "$url has broken structured data"
             [ -s data.json ] || bad "$url has no structured data"
           done

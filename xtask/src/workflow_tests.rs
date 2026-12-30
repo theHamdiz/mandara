@@ -271,7 +271,8 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
     let action = std::fs::read_to_string(crate::root().join(".github/actions/nix-build-limits/action.yml")).unwrap();
     let action: serde_yaml_ng::Value = serde_yaml_ng::from_str(&action).unwrap();
     let setup = &action["runs"]["steps"][1];
-    assert_eq!(action["runs"]["steps"][0]["uses"].as_str(), Some("dtolnay/rust-toolchain@stable"));
+    assert!(action["runs"]["steps"][0]["uses"].as_str().unwrap().starts_with("dtolnay/rust-toolchain@"));
+    assert_eq!(action["runs"]["steps"][0]["with"]["toolchain"].as_str(), Some("stable"));
     assert_eq!(setup["run"].as_str().unwrap().trim(), "cargo run --locked --quiet --package xtask -- nix-runner prepare");
     assert_eq!(setup["env"]["CACHIX_AUTH_TOKEN"].as_str(), Some(""));
     for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache"), ("nix-cache.yml", "cache-main")] {

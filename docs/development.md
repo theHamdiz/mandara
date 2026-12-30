@@ -152,6 +152,21 @@ truly right, put it on that one item with its reason:
 #[expect(clippy::large_enum_variant, reason = "one per frame; boxing would allocate per frame")]
 ```
 
+## Checks on every pull request
+
+These run by themselves on every pull request and every merge into `main`:
+
+| Workflow | What it checks |
+|---|---|
+| `ci.yml` | Builds, tests and Clippy on x86_64 and ARM64, Alpine, FreeBSD, Nix, the plugins, the website, compositor configs |
+| `lint.yml` | The workflows (actionlint, zizmor), `install.sh` (ShellCheck), and the update tool and example plugin, which are outside the workspace |
+| `codeql.yml` | Security mistakes in the Rust code and the workflows (CodeQL, also weekly) |
+| `audit.yml` | Known vulnerabilities in the dependencies, when a lockfile changes (also weekly) |
+
+Actions are pinned to a commit, with the version in a comment; Dependabot
+updates both. Something zizmor reports that is meant to be so goes into
+`.github/zizmor.yml` with its reason.
+
 ## Nix builds on hosted runners
 
 CI and the Nix cache keep the normal fat-LTO release profile and run one
