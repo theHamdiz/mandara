@@ -861,8 +861,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_12_PX))
             .px(px(SPACE_4_PX))
-            .child(div().flex_none().size(px(DIM_40_PX)).rounded(px(RADIUS_14_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(mandara_ui::icons::icon("sliders", ICON_16_PX, p.primary)))
-            .child(div().flex_1().min_w(px(0.0)).truncate().font_family(display.clone()).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(widget_label(w, cx)));
+                        .child(div().flex_1().min_w(px(0.0)).truncate().font_family(display.clone()).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(widget_label(w, cx)));
         let style = styles.map(|s| section(t("Style"), vec![s], p));
         let cards: Vec<(usize, AnyElement)> = [(t("Place"), place), (t("Look"), look), (t("Shape and frame"), shape), (t("Content"), content), (t("Numbers, dates and language"), text)]
             .into_iter()

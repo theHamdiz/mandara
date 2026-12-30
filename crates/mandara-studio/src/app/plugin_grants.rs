@@ -88,7 +88,7 @@ impl StudioView {
                 .items_center()
                 .gap(px(SPACE_12_PX))
                 .cursor_pointer()
-                .child(div().size(px(DIM_36_PX)).flex_none().rounded(px(RADIUS_11_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_14).hsla()).child(icon(c.icon(), ICON_16_PX, p.primary)))
+                .child(crate::app::grouped::mark(c.icon(), p.on_surface_variant))
                 .child(
                     div()
                         .flex_1()

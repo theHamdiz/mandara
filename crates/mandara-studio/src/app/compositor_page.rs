@@ -1396,15 +1396,7 @@ impl StudioView {
                 false,
                 p,
             ),
-            _ => div()
-                .size(px(DIM_30_PX))
-                .rounded(px(RADIUS_9_PX))
-                .row()
-                .items_center()
-                .justify_center()
-                .bg(p.primary.with_alpha(ALPHA_12).hsla())
-                .child(icon("window", ICON_15_PX, p.primary))
-                .into_any_element(),
+            _ => super::grouped::mark("window", p.on_surface_variant).into_any_element(),
         };
         let fields = div()
             .row()

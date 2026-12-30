@@ -25,8 +25,8 @@ impl page_tabs::PageTab for BarsTab {
     fn slug(self) -> &'static str {
         BarsTab::slug(self)
     }
-    fn label(self) -> String {
-        tr(self.title())
+    fn label(self) -> &'static str {
+        t(self.title())
     }
     fn icon(self) -> &'static str {
         BarsTab::icon(self)
@@ -172,11 +172,10 @@ impl StudioView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Only clone & rotate when editing a non-primary bar; otherwise
-        // keep the primed `&ShellConfig` address so every row hits cache.
-        let rotated = super::rotates_bar(self.section, self.selected_bar.as_deref(), &cfg.bars.order)
-            .then(|| self.view_config(cfg));
-        let view = rotated.as_ref().unwrap_or(cfg);
+        // The selected bar in front, both primed: every row reads one tree.
+        let snap = mandara_ui::state::config(cx).read(cx).snapshot();
+        let rotated = self.bar_view(&snap);
+        let view = rotated.as_deref().unwrap_or(cfg);
         let mut body = Vec::new();
         if tab == BarsTab::Items {
             body.push(self.bar_manager(cfg, p, cx));

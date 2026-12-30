@@ -657,7 +657,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_16_PX))
             .bg(mandara_core::oklab_gradient(HERO_GRADIENT_DEG, p.primary.with_alpha(ALPHA_20), p.tertiary.with_alpha(ALPHA_12)))
-            .child(div().flex_none().size(px(DIM_52_PX)).rounded(px(RADIUS_16_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_18).hsla()).child(icon("globe", ICON_22_PX, p.primary)))
+            .child(crate::app::grouped::mark_large("globe", p.on_surface_variant))
             .child(
                 div()
                     .flex_1()

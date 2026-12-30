@@ -1,12 +1,12 @@
-//! The sub-tabs of the Desktop group's settings pages (Dock, Launcher,
-//! Window Switcher, Notifications, On-Screen Displays), as data: which
+//! The sub-tabs of the Desktop and System groups' settings pages (Dock,
+//! Launcher, Notifications, Displays, Audio, Network…), as data: which
 //! settings groups each tab shows, its route and its icon. Bars has its own
 //! table (`bars.rs`), since its tabs go by config path.
 
 use mandara_i18n::tk;
 
 use super::workflow_settings as wf;
-use super::{Section, Setting, alert_settings as alerts, bars::BarsTab};
+use super::{Section, Setting, alert_settings as alerts, bars::BarsTab, desktop_settings::DESKTOP_CLOCKS, system_settings as system};
 
 /// One sub-tab of a settings page.
 #[derive(Debug)]
@@ -36,7 +36,7 @@ const fn tab(section: Section, slug: &'static str, title: &'static str, icon: &'
 }
 
 /// Every tab, by page and in display order; a page opens on its first.
-pub static SECTION_TABS: [SectionTab; 20] = [
+pub static SECTION_TABS: [SectionTab; 42] = [
     tab(Section::Dock, "apps", tk("Apps"), "tiles", &[wf::DOCK_APPS], &["pinned"]),
     tab(Section::Dock, "layout", tk("Layout"), "window", &[wf::DOCK_PLACEMENT, wf::DOCK_SIZE, wf::DOCK_MAGNIFICATION], &["placement", "size", "magnification"]),
     tab(Section::Dock, "behaviour", tk("Behaviour"), "pointer", &[wf::DOCK_HIDE, wf::DOCK_LAUNCHING, wf::DOCK_NAMES], &["behavior", "auto-hide"]),
@@ -57,6 +57,28 @@ pub static SECTION_TABS: [SectionTab; 20] = [
     tab(Section::Notifications, "history", tk("History"), "clock", &[alerts::HISTORY], &[]),
     tab(Section::Osd, "appearance", tk("Appearance"), "palette", &[alerts::OSD_LOOK], &["look", "display"]),
     tab(Section::Osd, "indicators", tk("Indicators"), "sliders", &[alerts::OSD_KINDS], &["kinds", "show-for"]),
+    tab(Section::Displays, "arrangement", tk("Arrangement"), "monitor", &[tk("Arrangement")], &["profiles", "layout", "resolution"]),
+    tab(Section::Displays, "shell", tk("Shell"), "window", &[], &["screens", "surfaces"]),
+    tab(Section::Displays, "brightness", tk("Brightness"), "sun", &[tk("External brightness"), tk("Software dimming")], &["dimming", "ddc"]),
+    tab(Section::Displays, "night-light", tk("Night light"), "sunset", &[tk("Schedule & colour"), tk("Exceptions")], &["night", "nightlight"]),
+    tab(Section::Audio, "volume", tk("Volume"), "volume-high", &[alerts::VOLUME], &["mixer", "apps"]),
+    tab(Section::Audio, "devices", tk("Devices"), "headphones", &[], &["output", "input", "microphone", "equalizer"]),
+    tab(Section::Audio, "media", tk("Media"), "music", &[tk("Visualizer"), alerts::PLAYERS], &["players", "visualizer"]),
+    tab(Section::Audio, "sounds", tk("Sounds"), "bell", &[alerts::SOUNDS, alerts::SOUND_EVENTS], &["events"]),
+    tab(Section::Network, "connections", tk("Connections"), "wifi-4", &[system::NETWORK_PASSWORDS], &["wifi", "wi-fi", "ethernet", "saved", "passwords"]),
+    tab(Section::Network, "vpn", tk("VPN"), "shield", &[system::VPN], &["wireguard", "openvpn"]),
+    tab(Section::Network, "hotspot", tk("Hotspot"), "radio", &[system::HOTSPOT], &["share"]),
+    tab(Section::Network, "bluetooth", tk("Bluetooth"), "bluetooth", &[system::BLUETOOTH], &["bt"]),
+    tab(Section::Power, "idle", tk("Idle"), "moon", &[tk("When idle"), tk("Locking")], &["status", "timeouts", "commands", "locking"]),
+    tab(Section::Power, "battery", tk("Battery"), "battery", &[tk("Battery alerts"), tk("Power profiles")], &["profiles", "alerts"]),
+    tab(Section::Power, "session-menu", tk("Session menu"), "power", &[tk("Session menu")], &["menu", "session"]),
+    tab(Section::Power, "hooks", tk("Hooks"), "terminal", &[tk("Hooks")], &["automation"]),
+    tab(Section::Input, "keyboard", tk("Keyboard"), "keyboard", &[system::KEYBOARD], &["layouts"]),
+    tab(Section::Input, "mouse", tk("Mouse"), "pointer", &[system::MOUSE, system::FOCUS], &["pointer", "focus"]),
+    tab(Section::Input, "touchpad", tk("Touchpad"), "crop", &[system::TOUCHPAD], &["trackpad", "gestures"]),
+    tab(Section::DateTime, "clock", tk("Clock"), "clock", &[tk("Clock"), tk("Formats"), DESKTOP_CLOCKS], &["formats", "time", "zone"]),
+    tab(Section::DateTime, "calendar", tk("Calendar"), "calendar", &[tk("Calendar"), tk("Reminders")], &["events", "reminders"]),
+    tab(Section::DateTime, "weather", tk("Weather"), "cloud-sun", &[tk("Location"), tk("Weather")], &["location"]),
 ];
 
 /// The tabs of `section`, in display order; empty for a page without them.
@@ -95,7 +117,19 @@ mod tests {
 
     #[test]
     fn every_setting_of_a_tabbed_page_is_on_exactly_one_tab() {
-        for section in [Section::Dock, Section::Launcher, Section::WindowSwitcher, Section::Notifications, Section::Osd] {
+        for section in [
+            Section::Dock,
+            Section::Launcher,
+            Section::WindowSwitcher,
+            Section::Notifications,
+            Section::Osd,
+            Section::Displays,
+            Section::Audio,
+            Section::Network,
+            Section::Power,
+            Section::Input,
+            Section::DateTime,
+        ] {
             assert!(of(section).len() > 1, "{section:?}");
             for s in registry::in_section(section).filter(|s| !drawn_apart(s)) {
                 let n = of(section).iter().filter(|t| t.groups.contains(&s.group)).count();
@@ -145,6 +179,9 @@ mod tests {
         assert_eq!(title("/launcher/providers/emoji/prefix"), Some("Search"));
         assert_eq!(title("/bar/chip_spacing"), Some("Layout"));
         assert_eq!(title("/notifications/quiet_from"), Some("Do not disturb"));
+        assert_eq!(title("/night_light/enabled"), Some("Night light"));
+        assert_eq!(title("/power/low_percent"), Some("Battery"));
+        assert_eq!(title("/weather/enabled"), Some("Weather"));
         assert_eq!(title("/theme/mode"), None);
     }
 }

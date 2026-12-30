@@ -15,6 +15,9 @@ const TAB_UNDERLINE_PX: f32 = 2.0;
 /// The tab bar: a tab and the hairline under it.
 const TAB_BAR_H_PX: f32 = DIM_36_PX + 1.0;
 
+/// Keys a bar's focus and scrolling beside its tabs, which are keyed by place.
+const STATE_KEY: usize = usize::MAX;
+
 /// The page whose tab bar has this element id, when third-party plugins may
 /// add tabs to it ([`mandara_plugins::extension::STUDIO_TAB_PAGES`]).
 fn plugin_page(id: &str) -> Option<&'static str> {
@@ -77,22 +80,94 @@ pub(super) trait PageTab: Copy + Eq + 'static {
     /// Stable element identifier, unique within the tab bar.
     fn slug(self) -> &'static str;
     /// Visible text, already translated into the current interface language.
-    fn label(self) -> String;
+    fn label(self) -> &'static str;
     /// Name in the shell's shared icon set.
     fn icon(self) -> &'static str;
 }
 
-/// The data-driven tabs of the Desktop group's pages.
+/// The data-driven tabs of the Desktop and System groups' pages.
 impl PageTab for &'static crate::registry::section_tabs::SectionTab {
     fn slug(self) -> &'static str {
         self.slug
     }
-    fn label(self) -> String {
-        mandara_i18n::tr(self.title)
+    fn label(self) -> &'static str {
+        mandara_i18n::t(self.title)
     }
     fn icon(self) -> &'static str {
         self.icon
     }
+}
+
+/// The number beside a tab's name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TabCount {
+    pub n: usize,
+    /// It asks for something (updates to install), in the warning colour.
+    pub alert: bool,
+}
+
+impl TabCount {
+    /// How many things the tab holds.
+    pub(super) const fn of(n: usize) -> Self {
+        Self { n, alert: false }
+    }
+
+    /// Things waiting for the person; nothing while there are none.
+    pub(super) fn waiting(n: usize) -> Option<Self> {
+        (n > 0).then_some(Self { n, alert: true })
+    }
+}
+
+/// A tab as it is drawn: the page's own and a plugin's look the same.
+struct Face {
+    icon: &'static str,
+    label: SharedString,
+    count: Option<TabCount>,
+    on: bool,
+}
+
+/// A tab, named to assistive technology with its count, without its handlers.
+fn tab_element(id: &'static str, at: usize, face: Face, focus: &FocusHandle, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let on = face.on;
+    div()
+        .id((id, at))
+        .role(gpui::Role::Tab)
+        .aria_selected(on)
+        .relative().flex_none().h(px(DIM_36_PX)).px(px(SPACE_10_PX))
+        .row().items_center().gap(px(SPACE_6_PX)).cursor_pointer().track_focus(focus).tab_index(0)
+        .text_size(px(TEXT_13_PX))
+        .focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
+        .when(on, |el| el.text_color(p.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD))
+        .when(!on, |el| el.text_color(p.on_surface_variant.hsla()).hover(|style| style.text_color(p.on_surface.hsla())))
+        .child(icon(face.icon, ICON_14_PX, if on { p.primary } else { p.on_surface_variant }))
+        .child(face.label)
+        .children(face.count.map(|count| count_badge(count, on, p)))
+        .when(on, |el| el.child(div().absolute().bottom_0().left(px(SPACE_8_PX)).right(px(SPACE_8_PX)).h(px(TAB_UNDERLINE_PX)).rounded_full().bg(p.primary.hsla())))
+}
+
+/// The counter beside a tab's name: even digits in a quiet pill, wide enough
+/// for one that a second digit doesn't move much.
+fn count_badge(count: TabCount, on: bool, p: &MandaraPalette) -> gpui::Div {
+    let ink = match (count.alert, on) {
+        (true, _) => p.warning_amber,
+        (false, true) => p.on_surface,
+        (false, false) => p.on_surface_variant,
+    };
+    div()
+        .flex_none()
+        .min_w(px(DIM_18_PX))
+        .h(px(DIM_18_PX))
+        .px(px(SPACE_5_PX))
+        .rounded_full()
+        .row()
+        .items_center()
+        .justify_center()
+        .bg(ink.with_alpha(ALPHA_12).hsla())
+        .text_color(ink.hsla())
+        .text_size(px(TEXT_11_PX))
+        .font_weight(FontWeight::MEDIUM)
+        .font_features(mandara_ui::fonts::tabular_nums())
+        .child(count.n.to_string())
 }
 
 /// How the user chose a tab. Arrow / Home / End only move selection and keep
@@ -159,11 +234,27 @@ pub(super) fn bar<V: 'static, T: PageTab>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    bar_with_counts(id, tabs, current, |_| None, p, select, window, cx)
+}
+
+/// [`bar`] with a counter badge beside the tabs `count` has a number for.
+/// Give it only numbers already at hand: it is asked on every frame, and a
+/// tab must not load its content to be counted.
+pub(super) fn bar_with_counts<V: 'static, T: PageTab>(
+    id: &'static str,
+    tabs: &[T],
+    current: T,
+    count: impl Fn(T) -> Option<TabCount>,
+    p: &MandaraPalette,
+    select: fn(&mut V, T, TabActivation, &mut Window, &mut Context<V>),
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
     // Plugin tabs follow the page's own and share its keyboard navigation.
     let page = plugin_page(id);
     let plugin_tabs = page.map(|page| mandara_ui::plugins::external::studio_tabs(page, cx)).unwrap_or_default();
     let total = tabs.len() + plugin_tabs.len();
-    let state = window.use_keyed_state(SharedString::from(format!("{id}-state")), cx, |_, _| TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_room: Default::default() });
+    let state = window.use_keyed_state((id, STATE_KEY), cx, |_, _| TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_room: Default::default() });
     let (strip, focus, reveal, focused) = state.update(cx, |state, cx| {
         state.focus.resize_with(total, || cx.focus_handle().tab_index(0).tab_stop(true));
         let mut reveal = state.selected_target(tabs, current, (window.viewport_size().width, state.strip.scroll.max_offset().x));
@@ -227,14 +318,8 @@ pub(super) fn bar<V: 'static, T: PageTab>(
     for (at, &tab) in tabs.iter().enumerate() {
         let on = tab == current && plugin_chosen.is_none();
         let (pick, pick_key) = (pick.clone(), pick.clone());
-        row = row.child(div()
-            .id(SharedString::from(format!("{id}-{}", tab.slug())))
-            .relative().flex_none().h(px(DIM_36_PX)).px(px(SPACE_10_PX))
-            .row().items_center().gap(px(SPACE_6_PX)).cursor_pointer().track_focus(&focus[at]).tab_index(0)
-            .text_size(px(TEXT_13_PX))
-            .focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
-            .when(on, |el| el.text_color(p.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD))
-            .when(!on, |el| el.text_color(p.on_surface_variant.hsla()).hover(|style| style.text_color(p.on_surface.hsla())))
+        let face = Face { icon: tab.icon(), label: tab.label().into(), count: count(tab), on };
+        row = row.child(tab_element(id, at, face, &focus[at], p)
             .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, TabActivation::Activate, window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let (next, how) = match event.keystroke.key.as_str() {
@@ -244,10 +329,7 @@ pub(super) fn bar<V: 'static, T: PageTab>(
                 let Some(next) = next else { return };
                 pick_key(view, next, how, window, cx);
                 cx.stop_propagation();
-            }))
-            .child(icon(tab.icon(), ICON_14_PX, if on { p.primary } else { p.on_surface_variant }))
-            .child(tab.label())
-            .when(on, |el| el.child(div().absolute().bottom_0().left(px(SPACE_8_PX)).right(px(SPACE_8_PX)).h(px(TAB_UNDERLINE_PX)).rounded_full().bg(p.primary.hsla()))));
+            })));
     }
     // Tabs third-party plugins add, after the page's own (Enter or Space
     // chooses one, like a click).
@@ -256,14 +338,8 @@ pub(super) fn bar<V: 'static, T: PageTab>(
         let on = plugin_chosen.as_ref().is_some_and(|(p, t)| *p == plugin && *t == tab.id);
         let icon_name = mandara_ui::icons::ICON_NAMES.iter().find(|x| **x == tab.icon).copied().unwrap_or("plug");
         let (pick, pick_key) = (pick.clone(), pick.clone());
-        row = row.child(div()
-            .id(SharedString::from(format!("{id}-plugin-{plugin}-{}", tab.id)))
-            .relative().flex_none().h(px(DIM_36_PX)).px(px(SPACE_10_PX))
-            .row().items_center().gap(px(SPACE_6_PX)).cursor_pointer().track_focus(&focus[at]).tab_index(0)
-            .text_size(px(TEXT_13_PX))
-            .focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
-            .when(on, |el| el.text_color(p.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD))
-            .when(!on, |el| el.text_color(p.on_surface_variant.hsla()).hover(|style| style.text_color(p.on_surface.hsla())))
+        let face = Face { icon: icon_name, label: tab.title.clone().into(), count: None, on };
+        row = row.child(tab_element(id, at, face, &focus[at], p)
             .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, TabActivation::Activate, window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let (next, how) = match event.keystroke.key.as_str() {
@@ -274,10 +350,7 @@ pub(super) fn bar<V: 'static, T: PageTab>(
                     pick_key(view, next, how, window, cx);
                     cx.stop_propagation();
                 }
-            }))
-            .child(icon(icon_name, ICON_14_PX, if on { p.primary } else { p.on_surface_variant }))
-            .child(tab.title.clone())
-            .when(on, |el| el.child(div().absolute().bottom_0().left(px(SPACE_8_PX)).right(px(SPACE_8_PX)).h(px(TAB_UNDERLINE_PX)).rounded_full().bg(p.primary.hsla()))));
+            })));
     }
     strip.with_chevrons(id, row, TAB_BAR_H_PX, p)
 }

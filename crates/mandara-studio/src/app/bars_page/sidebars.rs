@@ -686,15 +686,7 @@ fn section_head(
         .items_center()
         .gap(px(SPACE_12_PX))
         .child(
-            div()
-                .flex_none()
-                .size(px(DIM_34_PX))
-                .rounded(px(RADIUS_12_PX))
-                .bg(p.primary.with_alpha(ALPHA_14).hsla())
-                .row()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph, ICON_16_PX, p.primary)),
+            crate::app::grouped::mark(glyph, p.on_surface_variant),
         )
         .child(
             div()

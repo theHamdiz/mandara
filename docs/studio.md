@@ -15,7 +15,7 @@ Its last logical window size is remembered in
 The compositor still controls window placement and tiling.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-home-light.webp"/><img src="screenshots/studio-home.webp" alt="Studio Home: a greeting over the wallpaper, live shell status, the theme with one-click switching, quick settings, recent changes and a card per group" width="100%"/></picture>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-home-light.webp"/><img src="screenshots/studio-home.webp" alt="Studio Home: a greeting over the wallpaper, live shell status, the theme with one-click switching, quick settings, recent changes and every page by group" width="100%"/></picture>
   <br/><sub><b>Home</b>: a widget dashboard with live shell status, the current theme and its one-click switches, quick settings and recent changes</sub>
 </p>
 
@@ -35,7 +35,7 @@ The compositor still controls window placement and tiling.
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-desktop-widgets-light.webp"/><img src="screenshots/studio-desktop-widgets.webp" alt="Desktop, Widgets tab: a live preview of the desktop beside the list of placed widgets, with the settings for all widgets below" width="100%"/></picture><br/><sub><b>Desktop</b>: the preview and your widgets</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-bar-light.webp"/><img src="screenshots/studio-bar.webp" alt="Bars: the presets, each with a small drawing of its shape and a line about it" width="100%"/></picture><br/><sub><b>Bars</b>: one click for a whole bar</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-bar-light.webp"/><img src="screenshots/studio-bar.webp" alt="Bars, Items tab: the bar drawn with its items in their places, above the items you can add" width="100%"/></picture><br/><sub><b>Bars</b>: drag items to where they belong</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-plugins-light.webp"/><img src="screenshots/studio-plugins.webp" alt="Plugins → Installed: the Mandara plugins with on / off counts, filter chips and switches" width="100%"/></picture><br/><sub><b>Plugins → Installed</b></sub></td>
 </tr>
 <tr>
@@ -192,12 +192,11 @@ The landing page, laid out like a widget dashboard:
   wallpaper, a sun / moon button that flips light and dark, and swatches of
   the designed themes: one click switches. *All themes* opens Themes.
 * **Quick settings** — light / dark and bar style as choices, then night
-  light, reduce motion and high contrast as tiles (the whole tile flips it;
-  a tile that can't apply in your setup says why).
+  light, reduce motion and high contrast as switches (one that can't apply in
+  your setup says why).
 * **Recent changes** — the newest edits made in Studio with how long ago and
-  an Undo, the number of saved profiles and shortcuts to Profiles & Backups.
-* **Browse settings** — a card per group with its icon, summary and a pill
-  for each of its pages.
+  an Undo, your saved profiles and a button to Profiles & Backups.
+* **Browse settings** — every page by group, one click each.
 
 The two rows of widgets sit side by side on wide windows and stack on
 narrow ones; everything mirrors for right-to-left languages.

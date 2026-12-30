@@ -1053,8 +1053,8 @@ impl super::page_tabs::PageTab for ThemesTab {
     fn slug(self) -> &'static str {
         ThemesTab::slug(self)
     }
-    fn label(self) -> String {
-        tr(self.title())
+    fn label(self) -> &'static str {
+        t(self.title())
     }
     fn icon(self) -> &'static str {
         match self {

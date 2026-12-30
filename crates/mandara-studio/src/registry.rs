@@ -330,30 +330,6 @@ impl NavGroup {
         }
     }
 
-    /// One line for the group's card on Home (`tk` text).
-    pub fn blurb(self) -> &'static str {
-        match self {
-            NavGroup::LookAndFeel => tk("Colors, wallpaper, type and motion"),
-            NavGroup::Desktop => tk("Bar, dock, launcher and popups"),
-            NavGroup::System => tk("Screens, sound, network, power and input"),
-            NavGroup::Security => tk("People, sign-in, lock and privacy"),
-            NavGroup::Extend => tk("Plugins and your compositor"),
-            NavGroup::Mandara => tk("Language, backups, health and version"),
-        }
-    }
-
-    /// Icon of the group's card on Home.
-    pub fn icon(self) -> &'static str {
-        match self {
-            NavGroup::LookAndFeel => "droplet",
-            NavGroup::Desktop => "window",
-            NavGroup::System => "cpu",
-            NavGroup::Security => "shield",
-            NavGroup::Extend => "zap",
-            NavGroup::Mandara => "heart",
-        }
-    }
-
     pub fn sections(self) -> &'static [Section] {
         use Section::*;
         match self {
@@ -1463,34 +1439,42 @@ pub fn by_path(path: &str) -> Option<&'static Setting> {
 thread_local! {
     /// The JSON tree of the config being rendered, so reading every control
     /// of a page serializes the config once instead of once per control.
-    static JSON: RefCell<Option<(Arc<ShellConfig>, Rc<Value>)>> = const { RefCell::new(None) };
+    static JSON: RefCell<Option<Primed>> = const { RefCell::new(None) };
+    /// The same for the config with the selected bar in front
+    /// ([`prime_bar`]), while the Bars page edits another than the primary.
+    static BAR_JSON: RefCell<Option<Primed>> = const { RefCell::new(None) };
 }
+
+/// A config and its JSON tree. Holding the `Arc` keeps the cache key alive,
+/// so a new config can never reuse the address of a cached one.
+type Primed = (Arc<ShellConfig>, Rc<Value>);
 
 /// Caches `cfg`'s JSON tree for [`get`] / [`set`]; call once per frame with
-/// the snapshot being rendered. Holding the `Arc` keeps the cache key alive,
-/// so a new config can never reuse the address of a cached one.
+/// the snapshot being rendered.
 pub fn prime(cfg: &Arc<ShellConfig>) {
-    JSON.with(|j| {
-        let mut j = j.borrow_mut();
-        if !j
-            .as_ref()
-            .is_some_and(|(cached, _)| Arc::ptr_eq(cached, cfg))
-        {
-            let tree = serde_json::to_value(&**cfg).unwrap_or(Value::Null);
-            *j = Some((cfg.clone(), Rc::new(tree)));
-        }
+    JSON.with_borrow_mut(|slot| prime_slot(slot, cfg));
+}
+
+/// Caches the tree of `cfg`, the config with the selected bar in front;
+/// `None` lets it go.
+pub fn prime_bar(cfg: Option<&Arc<ShellConfig>>) {
+    BAR_JSON.with_borrow_mut(|slot| match cfg {
+        Some(cfg) => prime_slot(slot, cfg),
+        None => *slot = None,
     });
 }
 
-/// `cfg` as JSON: the primed tree when `cfg` is the primed snapshot.
+fn prime_slot(slot: &mut Option<Primed>, cfg: &Arc<ShellConfig>) {
+    if !slot.as_ref().is_some_and(|(cached, _)| Arc::ptr_eq(cached, cfg)) {
+        let tree = serde_json::to_value(&**cfg).unwrap_or(Value::Null);
+        *slot = Some((cfg.clone(), Rc::new(tree)));
+    }
+}
+
+/// `cfg` as JSON: the primed tree when `cfg` is a primed snapshot.
 fn json_of(cfg: &ShellConfig) -> Rc<Value> {
-    let hit = JSON.with(|j| {
-        j.borrow()
-            .as_ref()
-            .filter(|(cached, _)| std::ptr::eq(&**cached, cfg))
-            .map(|(_, tree)| tree.clone())
-    });
-    hit.unwrap_or_else(|| Rc::new(serde_json::to_value(cfg).unwrap_or(Value::Null)))
+    let hit = |slot: &Option<Primed>| slot.as_ref().filter(|(cached, _)| std::ptr::eq(&**cached, cfg)).map(|(_, tree)| tree.clone());
+    JSON.with_borrow(hit).or_else(|| BAR_JSON.with_borrow(hit)).unwrap_or_else(|| Rc::new(serde_json::to_value(cfg).unwrap_or(Value::Null)))
 }
 
 fn build() -> Vec<Setting> {
@@ -5462,6 +5446,13 @@ fn resolve<'a>(root: &'a Value, setting: &'a Setting) -> &'a Value {
 /// Reads a setting's current value.
 pub fn get(cfg: &ShellConfig, setting: &Setting) -> Value {
     resolve(&json_of(cfg), setting).clone()
+}
+
+/// How many of `settings` hold another value than their default, compared
+/// in place: a group's header asks on every frame.
+pub fn changed(cfg: &ShellConfig, settings: &[&Setting]) -> usize {
+    let root = json_of(cfg);
+    DEFAULTS.with(|defaults| settings.iter().filter(|s| s.control.has_value() && resolve(&root, s) != resolve(defaults, s)).count())
 }
 
 /// The settings not at their default in `cfg`, in registry order. Compares

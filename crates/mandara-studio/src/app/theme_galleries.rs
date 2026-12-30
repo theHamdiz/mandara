@@ -538,7 +538,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_10_PX))
-                    .child(div().size(px(DIM_36_PX)).rounded(px(RADIUS_12_PX)).bg(p.tertiary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon("plus", ICON_17_PX, p.tertiary)))
+                    .child(crate::app::grouped::mark("plus", p.on_surface_variant))
                     .child(
                         div()
                             .flex_1()

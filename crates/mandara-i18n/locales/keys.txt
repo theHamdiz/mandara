@@ -1089,7 +1089,6 @@ Bar text relative to the interface text size
 Bar thickness
 Bar time format
 Bar visualizer
-Bar, dock, launcher and popups
 Bare icons
 Bare icons, every item on its own pill, or each group on one island
 Bars
@@ -1767,7 +1766,6 @@ Colorful rounded-rectangle app icons
 Colors
 Colors & style
 Colors from your wallpaper
-Colors, wallpaper, type and motion
 Colour
 Colour must be a tone (primary, secondary, tertiary, success, warning, urgent) or hue:<0-359>
 Colour row
@@ -4397,7 +4395,6 @@ Labels
 Landscape
 Landscapes
 Language
-Language, backups, health and version
 Language, keyrings and the basics
 Languages
 Lao
@@ -6432,7 +6429,6 @@ Pending updates by source (the last check; runs one if there is none)
 Pentagon
 People around you
 People who use this computer
-People, sign-in, lock and privacy
 Per output
 Per-app notification rules, in order
 Per-app output
@@ -6626,7 +6622,6 @@ Plugin settings: {name}
 Plugin widget
 Plugins
 Plugins (enabled / loaded)
-Plugins and your compositor
 Plugins are Rust compiled to WebAssembly. Drop one into a plugin folder and it shows up here within a second; publish it with one GitHub tag.
 Plugins from the marketplace, your plugin folders or your distribution.
 Plymouth isn't in your initramfs yet (add its hook), so the splash won't show until it is.
@@ -7634,7 +7629,6 @@ Screens off (locked)
 Screens off in {seconds} s — move the mouse to stay
 Screens off while locked
 Screens via compositor
-Screens, sound, network, power and input
 Screenshot
 Screenshot failed
 Screenshot of a region
@@ -11623,7 +11617,6 @@ your default
 {count} packages changed
 {count} packages changed · closure {size}
 {count} packages from {sources} sources
-{count} pages
 {count} people
 {count} plugin updates
 {count} plugins

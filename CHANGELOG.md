@@ -6,12 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Studio's desktop pages are tidied into tabs, so every setting is a glance away.
+Studio's Home and its cards are drawn anew, calmer and easier to read, and its
+desktop pages are tidied into tabs, so every setting is a glance away.
 Lists inside a page scroll on their own, the Main Menu's corners match the bar,
 and Maintenance reports only what matters to you.
 
 ### Improved
 
+- **A calmer Studio.** Home and every other page lose the coloured squares around
+  their icons: icons stand plainly beside their text, cards are one clean surface
+  with thin lines between their rows, and figures stand in line. Quick settings
+  are simple rows with a switch, and every page of Studio is listed on Home, one
+  click away.
 - **The Desktop pages in Studio are easy to look through.** Dock, Launcher,
   Window Switcher, Notifications and On-Screen Displays are split into tabs like
   Themes, each with a few short groups that are already open. Search results say

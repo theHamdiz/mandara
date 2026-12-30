@@ -152,17 +152,7 @@ impl StudioView {
             .border_1()
             .border_color(if selected { p.primary.with_alpha(ALPHA_60).hsla() } else { p.on_surface.with_alpha(ALPHA_6).hsla() })
             .child(icon("grid", ICON_12_PX, p.on_surface_variant.with_alpha(ALPHA_60)).into_any_element())
-            .child(
-                div()
-                    .size(px(DIM_30_PX))
-                    .flex_none()
-                    .rounded(px(RADIUS_10_PX))
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .bg(p.surface_container_high.hsla())
-                    .child(any_icon(&tab.icon, ICON_15_PX, if selected { p.primary } else { p.on_surface })),
-            )
+            .child(super::grouped::mark_any(&tab.icon, if selected { p.primary } else { p.on_surface_variant }))
             .child(div().flex_1().min_w(px(0.0)).child(name_field))
             // "Delete?" takes the count's room.
             .when(!confirming, |el| {
