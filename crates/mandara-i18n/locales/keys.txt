@@ -5245,6 +5245,7 @@ Most pinned entries kept
 Most styles
 Most used
 Most viewed
+Most window preview cards shown before scrolling sideways
 Motherboard
 Motion
 Motion intensity
@@ -6766,6 +6767,7 @@ Preview the lock screen
 Preview the network password dialog with a fake network (nothing connects)
 Preview the pairing dialog with a fake device (nothing is paired)
 Preview unavailable
+Preview width
 Preview with sample movement, not your music
 Preview — any password unlocks · Esc closes
 Previewing {preset}: {feel}
@@ -8083,6 +8085,7 @@ Show the upload rate next to download in the bar chip
 Show the value
 Show the volume display
 Show video wallpapers as a still image: no decoding, no extra power
+Show window thumbnails above running apps on hover (anchored above the maximum zoom height)
 Show {name}
 Showing and hiding
 Showing the {shown} most-starred of {total} plugins. Search to narrow it down.
@@ -10589,6 +10592,7 @@ Width in the center
 Width of a left or right bar
 Width of each cell in the bar's task light
 Width of each preview
+Width of each window preview card
 Width of the Beacon search bar (its mode buttons sit beside it)
 Width of the administrator-password and keyring-unlock dialogs
 Width of the password input field
