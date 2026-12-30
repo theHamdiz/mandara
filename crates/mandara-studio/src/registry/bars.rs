@@ -175,6 +175,8 @@ impl BarsTab {
             Self::Panels => (None, "Bar"),
             Self::Items | Self::Presets | Self::Layout | Self::Look | Self::Behaviour => (Some("bar"), "Bar"),
         };
+        // Regular sidebars were called side bars then.
+        let group = group.replacen("Regular sidebar", "Side bar", 1);
         (tab.map(|tab| format!("Bars/{tab}/{group}")), format!("{page}/{group}"))
     }
 }
