@@ -917,10 +917,14 @@ page dragged the page along. `Window::scroll_taken` notes, for each scroll
 event, the directions an inner area moved by; the areas around it leave those
 alone. An area at its end takes nothing, so the next one out goes on. A wheel
 turned sideways by a horizontal strip still scrolls the page too, as before.
-`on_scroll` listeners hear every event as they did.
+`on_scroll` listeners hear every event as they did. An area kept to one
+direction (`restrict_scroll_to_axis`) judges the gesture by its whole movement,
+before what was taken is left out.
 
-* Tests: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`
-  and `elements::div::tests::a_direction_left_over_never_locks_the_area_around`.
+* Tests: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`,
+  `elements::div::tests::a_direction_left_over_never_locks_the_area_around`,
+  `elements::div::tests::a_slanted_gesture_goes_on_past_the_inner_areas_end` and
+  `elements::list::test::a_list_at_its_end_leaves_the_scroll_to_the_page`.
 
 ## Packaging changes
 
