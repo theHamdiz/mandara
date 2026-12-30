@@ -342,7 +342,7 @@ impl StudioView {
                     .child(note("sidebar", text, p)),
             )
             .child(button(id, "window", action, false, p).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.show_bars_tab(BarsTab::Bar, cx)),
+                cx.listener(|this, _: &ClickEvent, _, cx| this.show_bars_tab(BarsTab::Items, cx)),
             ))
             .into_any_element()
     }

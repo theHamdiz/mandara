@@ -559,7 +559,7 @@ fn clamp_or(v: f32, (lo, hi): (f32, f32), d: f32) -> f32 {
 // ── Launcher looks ───────────────────────────────────────────────────────
 
 /// One ready-made launcher look: a named set of [`LauncherLook`] values
-/// applied together (Studio → Launcher → Launcher looks, `launcher look
+/// applied together (Studio → Launcher → Looks, `launcher look
 /// <id>`). Every value can still be changed on its own afterwards; the
 /// look then shows as customized.
 #[derive(Copy, Clone, Debug, PartialEq)]

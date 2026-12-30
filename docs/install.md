@@ -1122,8 +1122,8 @@ with the full path that `command -v mandara` prints in a terminal, for example
 ([Commands](commands.md)).
 
 **Two volume pills on Plasma.** Plasma shows its own volume and brightness
-pills next to Mandara's. Turn on **Studio → On-Screen Displays → Hide Plasma's
-own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
+pills next to Mandara's. Turn on **Studio → On-Screen Displays →
+Appearance → Hide Plasma's own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
 under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
 turn it off, turn Mandara's pills off or uninstall Mandara.
 

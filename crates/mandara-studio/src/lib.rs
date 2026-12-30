@@ -135,7 +135,7 @@ fn former_bars_tab(name: &str) -> Option<registry::bars::BarsTab> {
     let name = name.to_lowercase().replace('-', " ");
     let name = name.trim();
     if name.is_empty() { return None; }
-    if "bar".starts_with(name) || name == mandara_i18n::t("Bar").to_lowercase().replace('-', " ") { Some(BarsTab::Bar) }
+    if "bar".starts_with(name) || name == mandara_i18n::t("Bar").to_lowercase().replace('-', " ") { Some(BarsTab::Items) }
     else if "sidebars & hover".starts_with(name) || matches!(name, "sidebar" | "sidebars") || name == mandara_i18n::t("Sidebars & hover").to_lowercase().replace('-', " ") { Some(BarsTab::Sidebars) }
     else { None }
 }
@@ -148,6 +148,13 @@ fn bars_tab_target(target: &str) -> Option<registry::bars::BarsTab> {
     let section = parts.next()?;
     (resolve_section(section) == Some(registry::Section::Bars)).then_some(())?;
     parts.next().and_then(registry::bars::BarsTab::parse).or_else(|| former_bars_tab(section)).or(Some(Default::default()))
+}
+
+/// A tab of a page whose tabs are data ([`registry::section_tabs`]):
+/// `dock/appearance`, `launcher/search`, `notifications/history`…
+fn section_tab_target(target: &str) -> Option<&'static registry::section_tabs::SectionTab> {
+    let (section, tab) = target.split_once('/')?;
+    registry::section_tabs::parse(resolve_section(section)?, tab.split('/').next()?)
 }
 
 /// The section of Sidebars a route scrolls to: `bars/sidebars/<side-bar|
@@ -195,6 +202,8 @@ const FORMER_SECTIONS: &[(&str, registry::Section)] = &[
     // Desktop widgets became Desktop (its Widgets tab).
     ("desktop-widgets", registry::Section::Desktop),
     ("desktop widgets", registry::Section::Desktop),
+    ("switcher", registry::Section::WindowSwitcher),
+    ("osd", registry::Section::Osd),
 ];
 
 /// Whether a command-line target opens Themes on its Cursors tab
@@ -253,6 +262,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let wallpaper_tab = section.and_then(wallpaper_tab_target);
     let themes_tab = section.and_then(themes_tab_target);
     let bars_tab = section.and_then(bars_tab_target);
+    let section_tab = section.and_then(section_tab_target);
     let bars_part = section.and_then(bars_part_target);
     let sidebar_tab = section.and_then(sidebar_tab_target);
     let desktop_widget = section.and_then(desktop_widget_target);
@@ -291,6 +301,9 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
         }
         if let Some(tab) = bars_tab {
             view.show_bars_tab(tab, cx);
+        }
+        if let Some(tab) = section_tab {
+            view.show_section_tab(tab, cx);
         }
         if let Some(tab) = desktop_tab {
             view.show_desktop_tab(tab, cx);
@@ -589,8 +602,8 @@ mod tests {
         for target in ["bar", "Bar", "sidebar", "sidebars", "sidebars & hover", "sidebars-&-hover"] {
             assert_eq!(resolve_section(target), Some(Section::Bars), "{target}");
         }
-        assert_eq!(bars_tab_target("bars"), Some(BarsTab::Bar));
-        assert_eq!(bars_tab_target("bar"), Some(BarsTab::Bar));
+        assert_eq!(bars_tab_target("bars"), Some(BarsTab::Items));
+        assert_eq!(bars_tab_target("bar"), Some(BarsTab::Items));
         assert_eq!(bars_tab_target("sidebar"), Some(BarsTab::Sidebars));
         assert_eq!(bars_tab_target("Sidebar/hover"), Some(BarsTab::Edges));
         assert_eq!(bars_tab_target("bar/side-bars"), Some(BarsTab::Sidebars));
@@ -603,6 +616,25 @@ mod tests {
                 assert_eq!(bars_tab_target(name), Some(BarsTab::Sidebars));
             });
         }
+    }
+
+    #[test]
+    fn tabs_of_the_desktop_pages_have_links() {
+        use registry::section_tabs::SECTION_TABS;
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+            for tab in &SECTION_TABS {
+                assert_eq!(section_tab_target(&format!("{}/{}", tab.section.label(), tab.slug)), Some(tab));
+            }
+            let slug = |target| section_tab_target(target).map(|t| t.slug);
+            assert_eq!(slug("dock/look"), Some("appearance"));
+            assert_eq!(slug("window-switcher/screen-time"), Some("screen-time"));
+            assert_eq!(slug("switcher/windows"), Some("switcher"));
+            assert_eq!(slug("osd/indicators"), Some("indicators"));
+            assert_eq!(slug("notifications/dnd"), Some("do-not-disturb"));
+            for other in ["dock", "dock/unknown", "bars/items", "themes/looks"] {
+                assert_eq!(slug(other), None, "{other}");
+            }
+        });
     }
 
     #[test]
@@ -691,7 +723,7 @@ mod tests {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
             for prefix in ["b", "ba", "bar"] {
                 assert_eq!(resolve_section(prefix), Some(Section::Bars));
-                assert_eq!(bars_tab_target(prefix), Some(BarsTab::Bar));
+                assert_eq!(bars_tab_target(prefix), Some(BarsTab::Items));
             }
             for prefix in ["s", "si", "side", "sidebar", "sidebars & h"] {
                 assert_eq!(resolve_section(prefix), Some(Section::Bars));

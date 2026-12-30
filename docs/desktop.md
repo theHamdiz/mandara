@@ -26,7 +26,7 @@ How Mandara looks and feels, and how much of it you can shape.
   bar space do (main menu or desktop menu; any hot-corner action;
   workspaces or volume). `mandara msg bar hide` / `show` / `toggle` puts
   the bar away until you want it back.
-- **Bars that look nothing alike.** Studio → Bars → Bar offers 20 bar presets,
+- **Bars that look nothing alike.** Studio → Bars → Presets offers 20 bar presets,
   including ten named styles that reshape the whole bar: **Expressive** (a tall bottom bar inside a frame
   round the screen, joined to a rail on the left: round accent buttons,
   tonal tiles for the widgets and scalloped badges down the rail),
@@ -513,7 +513,7 @@ only real media and control states.
 The bar preset thumbnails show each centered layout’s actual proportions.
 Micro pill uses a shorter bar, tighter spacing and no empty side-group gaps;
 Dynamic island keeps a taller shared island with roomier groups. Both remain
-available in **Studio → Bars → Bar → Presets**.
+available in **Studio → Bars → Presets**.
 
 With weather enabled, a desktop weather widget keeps its forecast active
 without a weather item in the bar or sidebar. Weather cards follow the

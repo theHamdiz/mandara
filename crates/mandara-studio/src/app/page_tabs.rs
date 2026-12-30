@@ -1,9 +1,10 @@
 //! Underlined page tabs with native activation and scoped arrow navigation.
 
-use gpui::{AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, Context, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
+use mandara_ui::hstrip::HStrip;
 use mandara_ui::icons::icon;
 
 use crate::tokens::*;
@@ -11,6 +12,8 @@ use std::rc::Rc;
 
 /// The active page tab has a two-pixel underline in every Studio page.
 const TAB_UNDERLINE_PX: f32 = 2.0;
+/// The tab bar: a tab and the hairline under it.
+const TAB_BAR_H_PX: f32 = DIM_36_PX + 1.0;
 
 /// The page whose tab bar has this element id, when third-party plugins may
 /// add tabs to it ([`mandara_plugins::extension::STUDIO_TAB_PAGES`]).
@@ -79,6 +82,19 @@ pub(super) trait PageTab: Copy + Eq + 'static {
     fn icon(self) -> &'static str;
 }
 
+/// The data-driven tabs of the Desktop group's pages.
+impl PageTab for &'static crate::registry::section_tabs::SectionTab {
+    fn slug(self) -> &'static str {
+        self.slug
+    }
+    fn label(self) -> String {
+        mandara_i18n::tr(self.title)
+    }
+    fn icon(self) -> &'static str {
+        self.icon
+    }
+}
+
 /// How the user chose a tab. Arrow / Home / End only move selection and keep
 /// focus on the tab bar; click, Enter and Space may run open side effects
 /// (for example focusing an editor inside the tab).
@@ -105,18 +121,24 @@ fn arrow_target(at: usize, count: usize, key: &str, rtl: bool) -> Option<usize> 
 }
 
 struct TabState {
-    scroll: ScrollHandle,
+    strip: HStrip,
     focus: Vec<FocusHandle>,
     last_focus: Option<usize>,
     last_selection: Option<&'static str>,
+    /// The window's width and the strip's scroll range when the selection was
+    /// last brought into view.
+    last_room: (Pixels, Pixels),
 }
 
 impl TabState {
-    /// Returns a reveal target only when selection changes. Repeated renders
-    /// leave manual scrolling alone, even if selection is outside the viewport.
-    fn selected_target<T: PageTab>(&mut self, tabs: &[T], current: T) -> Option<usize> {
-        if self.last_selection == Some(current.slug()) { return None; }
+    /// Returns a reveal target only when the selection or its room
+    /// changes (a window often opens at another size than it ends up with).
+    /// Repeated renders leave manual scrolling alone, even if selection is
+    /// outside the viewport.
+    fn selected_target<T: PageTab>(&mut self, tabs: &[T], current: T, room: (Pixels, Pixels)) -> Option<usize> {
+        if self.last_selection == Some(current.slug()) && self.last_room == room { return None; }
         self.last_selection = Some(current.slug());
+        self.last_room = room;
         tabs.iter().position(|tab| *tab == current)
     }
 }
@@ -141,17 +163,17 @@ pub(super) fn bar<V: 'static, T: PageTab>(
     let page = plugin_page(id);
     let plugin_tabs = page.map(|page| mandara_ui::plugins::external::studio_tabs(page, cx)).unwrap_or_default();
     let total = tabs.len() + plugin_tabs.len();
-    let state = window.use_keyed_state(SharedString::from(format!("{id}-state")), cx, |_, _| TabState { scroll: ScrollHandle::new(), focus: Vec::new(), last_focus: None, last_selection: None });
-    let (scroll, focus, reveal, focused) = state.update(cx, |state, cx| {
+    let state = window.use_keyed_state(SharedString::from(format!("{id}-state")), cx, |_, _| TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_room: Default::default() });
+    let (strip, focus, reveal, focused) = state.update(cx, |state, cx| {
         state.focus.resize_with(total, || cx.focus_handle().tab_index(0).tab_stop(true));
-        let mut reveal = state.selected_target(tabs, current);
+        let mut reveal = state.selected_target(tabs, current, (window.viewport_size().width, state.strip.scroll.max_offset().x));
         let focused = state.focus.iter().position(|handle| handle.is_focused(window));
         if focused != state.last_focus {
             if focused.is_some() { reveal = focused; }
             state.last_focus = focused;
         }
-        if let Some(index) = reveal { state.scroll.scroll_to_item(index); }
-        (state.scroll.clone(), state.focus.clone(), reveal, focused)
+        if let Some(index) = reveal { state.strip.reveal(index); }
+        (state.strip.clone(), state.focus.clone(), reveal, focused)
     });
     if let Some(index) = reveal {
         let state = state.downgrade();
@@ -163,19 +185,22 @@ pub(super) fn bar<V: 'static, T: PageTab>(
             {
                 let state = state.read(cx);
                 if state.last_selection != Some(current.slug()) || state.last_focus != focused { return; }
-                state.scroll.scroll_to_item(index);
+                state.strip.reveal(index);
             }
             let _ = view.update(cx, |_, cx| cx.notify());
         });
     }
-    let mut row = div().id(id).row().overflow_x_scroll().track_scroll(&scroll).border_b_1().border_color(p.outline.with_alpha(ALPHA_35).hsla());
+    let mut row = strip.row(id).border_b_1().border_color(p.outline.with_alpha(ALPHA_35).hsla());
     let choices: Rc<[T]> = Rc::from(tabs);
     let plugin_choices: Rc<[(String, String)]> = plugin_tabs.iter().map(|(plugin, _, tab)| (plugin.clone(), tab.id.clone())).collect();
     let plugin_chosen = page.and_then(|page| chosen_plugin_tab(page, cx));
     // Selects tab `at` of all of them: the page's own first, then plugins'.
     let pick = {
         let (choices, plugin_choices) = (choices.clone(), plugin_choices.clone());
+        let strip = strip.clone();
         Rc::new(move |view: &mut V, at: usize, how: TabActivation, window: &mut Window, cx: &mut Context<V>| match choices.get(at) {
+            // The click that ends a drag along the tabs chooses none.
+            _ if strip.dragged() => {}
             Some(&tab) => {
                 if let Some(page) = page {
                     choose_plugin_tab(page, None, cx);
@@ -254,7 +279,7 @@ pub(super) fn bar<V: 'static, T: PageTab>(
             .child(tab.title.clone())
             .when(on, |el| el.child(div().absolute().bottom_0().left(px(SPACE_8_PX)).right(px(SPACE_8_PX)).h(px(TAB_UNDERLINE_PX)).rounded_full().bg(p.primary.hsla()))));
     }
-    row.into_any_element()
+    strip.with_chevrons(id, row, TAB_BAR_H_PX, p)
 }
 
 #[cfg(test)]
@@ -265,11 +290,13 @@ mod tests {
     fn initial_and_changed_selection_are_revealed_without_resetting_manual_scroll() {
         use crate::registry::bars::BarsTab;
         let tabs = BarsTab::ALL;
-        let mut state = TabState { scroll: ScrollHandle::new(), focus: Vec::new(), last_focus: None, last_selection: None };
-        assert_eq!(state.selected_target(&tabs, BarsTab::Edges), Some(3));
-        assert_eq!(state.selected_target(&tabs, BarsTab::Edges), None);
-        assert_eq!(state.selected_target(&tabs, BarsTab::Bar), Some(0));
-        assert_eq!(state.selected_target(&tabs, BarsTab::Bar), None);
+        let mut state = TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_room: Default::default() };
+        assert_eq!(state.selected_target(&tabs, BarsTab::Edges, (px(800.0), px(90.0))), Some(7));
+        assert_eq!(state.selected_target(&tabs, BarsTab::Edges, (px(800.0), px(90.0))), None);
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(800.0), px(90.0))), Some(0));
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(800.0), px(90.0))), None);
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(480.0), px(90.0))), Some(0), "a window that changed its width shows the tab again");
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(480.0), px(410.0))), Some(0), "and once more when the tabs were laid out for it");
     }
 
     #[test]

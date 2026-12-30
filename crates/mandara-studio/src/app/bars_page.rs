@@ -13,7 +13,7 @@ use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 
-use super::compositor_page::{button, card, heading};
+use super::compositor_page::{button, card, chip, heading};
 use super::{StudioView, page_tabs};
 use crate::registry::{self, Section, bars::BarsTab};
 use crate::tokens::*;
@@ -42,6 +42,11 @@ enum ManagerAct {
     Remove(String),
     Add,
     Duplicate,
+}
+
+/// What a bar is called: its own name, else its id.
+fn bar_name(id: &str, bar: &mandara_config::BarConfig) -> String {
+    if bar.name.trim().is_empty() { id.to_string() } else { bar.name.clone() }
 }
 
 /// A manager button that is tab-focusable, shows its focus, and answers
@@ -119,42 +124,8 @@ impl StudioView {
                 .into_any_element();
         }
         let body = match tab {
-            BarsTab::Bar => {
-                // Only clone & rotate when editing a non-primary bar; otherwise
-                // keep the primed `&ShellConfig` address so every row hits cache.
-                let rotated = super::rotates_bar(self.section, self.selected_bar.as_deref(), &cfg.bars.order)
-                    .then(|| self.view_config(cfg));
-                let view = rotated.as_ref().unwrap_or(cfg);
-                let manager = self.bar_manager(cfg, p, cx);
-                let rows = self.rows(
-                    registry::in_section(Section::Bars)
-                        .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
-                    view,
-                    p,
-                    cx,
-                );
-                let designer = self.bar_designer(view, p, window, cx);
-                let displays =
-                    self.displays_link(mandara_config::outputs::SurfaceKind::Bar, self.selected_bar.clone(), cfg, p, cx);
-                div()
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_26_PX))
-                    .child(manager)
-                    .child(designer)
-                    .child(rows)
-                    .child(displays)
-                    .child(self.bar_menu_editor(view, p, cx))
-                    .into_any_element()
-            }
+            _ if tab.of_selected_bar() => self.bar_tab(tab, cfg, p, window, cx),
             BarsTab::Sidebars => self.sidebars_tab(cfg, p, window, cx),
-            BarsTab::Panels => self.rows(
-                registry::in_section(Section::Bars)
-                    .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
-                cfg,
-                p,
-                cx,
-            ),
             BarsTab::Edges => {
                 let edges = |hover: bool| {
                     registry::in_section(Section::Bars).filter(move |setting| {
@@ -175,6 +146,13 @@ impl StudioView {
                     .child(self.edge_menu_editor(cfg, p, cx))
                     .into_any_element()
             }
+            _ => self.rows(
+                registry::in_section(Section::Bars)
+                    .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
+                cfg,
+                p,
+                cx,
+            ),
         };
         div()
             .row()
@@ -183,6 +161,65 @@ impl StudioView {
             .child(tabs)
             .child(body)
             .into_any_element()
+    }
+
+    /// A tab about the selected bar.
+    fn bar_tab(
+        &mut self,
+        tab: BarsTab,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Only clone & rotate when editing a non-primary bar; otherwise
+        // keep the primed `&ShellConfig` address so every row hits cache.
+        let rotated = super::rotates_bar(self.section, self.selected_bar.as_deref(), &cfg.bars.order)
+            .then(|| self.view_config(cfg));
+        let view = rotated.as_ref().unwrap_or(cfg);
+        let mut body = Vec::new();
+        if tab == BarsTab::Items {
+            body.push(self.bar_manager(cfg, p, cx));
+            body.push(self.bar_items(view, p, window, cx));
+        } else {
+            body.extend(self.bar_chooser(cfg, p, cx));
+        }
+        if tab == BarsTab::Presets {
+            body.push(self.bar_presets(view, p, cx));
+        } else {
+            let settings = registry::in_section(Section::Bars).filter(|s| BarsTab::for_path(s.path) == Some(tab));
+            body.push(self.rows(settings, view, p, cx));
+        }
+        match tab {
+            BarsTab::Layout => body.push(self.displays_link(
+                mandara_config::outputs::SurfaceKind::Bar,
+                self.selected_bar.clone(),
+                cfg,
+                p,
+                cx,
+            )),
+            BarsTab::Behaviour => body.push(self.bar_menu_editor(view, p, cx)),
+            _ => {}
+        }
+        div().row().flex_col().gap(px(SPACE_22_PX)).children(body).into_any_element()
+    }
+
+    /// Which bar a tab edits, as one line of choices; nothing with one bar.
+    fn bar_chooser(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if cfg.bars.bars.len() < 2 {
+            return None;
+        }
+        let selected = self.selected_bar.clone().or_else(|| cfg.bars.order.first().cloned());
+        let mut row = div().row().flex_wrap().items_center().gap(px(SPACE_6_PX));
+        for (n, (id, bar)) in cfg.bars.in_order().enumerate() {
+            let act = ManagerAct::Select(id.to_string());
+            let choice = chip(format!("bar-choice-{n}"), bar_name(id, bar), selected.as_deref() == Some(id), p);
+            row = row.child(
+                super::keyboard::key_target(choice, p)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bar_manager_act(act.clone(), cx))),
+            );
+        }
+        Some(row.into_any_element())
     }
 
     /// Every bar, in order: select one (the settings below apply to it),
@@ -198,11 +235,7 @@ impl StudioView {
             let id = id.to_string();
             let selected = self.selected_bar.as_deref() == Some(id.as_str());
             let count = bar.left.len() + bar.center.len() + bar.right.len();
-            let name = if bar.name.trim().is_empty() {
-                id.clone()
-            } else {
-                bar.name.clone()
-            };
+            let name = bar_name(&id, bar);
             let detail = format!(
                 "{} · {} {}",
                 tr(bar.position.display_name()),
@@ -313,7 +346,7 @@ impl StudioView {
         card(p)
             .p(px(SPACE_12_PX))
             .gap(px(SPACE_10_PX))
-            .child(heading(t("Bars"), t("Add, select, reorder or switch a bar off. The settings below apply to the selected bar."), p))
+            .child(heading(t("Bars"), t("Add, select, reorder or switch a bar off. The settings apply to the selected bar."), p))
             .child(list)
             .child(div().row().gap(px(SPACE_6_PX)).child(add).child(duplicate))
             .into_any_element()

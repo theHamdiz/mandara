@@ -532,7 +532,7 @@ Add the command {name} to {dir}
 Add the launcher
 Add the subscriptions of an OPML file (from another feed reader)
 Add the sunnah prayers
-Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.
+Add the “{name}” plugin to the bar (Studio → Bars → Items) to see the indicator there; on-screen displays work either way.
 Add time
 Add to PATH as {name}
 Add to PATH by default
@@ -552,7 +552,7 @@ Add your translation API key in Studio
 Add yourself to the {group} group (`sudo usermod -aG {group} $USER`), then log out and back in.
 Add {app} to your apps (~/.local/share/applications)
 Add {count} packages with {tool}? They arrive with the next boot: {packages}
-Add, select, reorder or switch a bar off. The settings below apply to the selected bar.
+Add, select, reorder or switch a bar off. The settings apply to the selected bar.
 Added
 Added by the {plugin} plugin
 Added here
@@ -1202,6 +1202,7 @@ Boot menu
 Booted
 Booted: {n}
 Border
+Border & shadow
 Border color
 Border grab area
 Border opacity
@@ -1621,7 +1622,6 @@ Choose the apps that follow your palette. Managed files are backed up and restor
 Choose the key file
 Choose up to 24 Home Assistant entities
 Choose what the power menu offers and in which order. Built-in entries can be hidden or renamed; your own commands and boot entries can be removed.
-Choose where the launcher opens. Attached positions follow the bar on that edge.
 Choose where to restore a copy
 Choose which app opens what, and what starts when you log in
 Choose…
@@ -2151,7 +2151,7 @@ Custom tape
 Custom width
 Custom: {time}
 Customized
-Customized: your own mix of the settings below. Pick a look to start over from it.
+Customized: your own mix of settings. Pick a look to start over from it.
 Custom…
 Cut
 Cut corners, steps and outlines with a gentle touch
@@ -2626,7 +2626,7 @@ Each note is a Markdown file, each topic a folder in here — point it at a sync
 Each one is its own small surface, created only while it shows; visualizers listen only while music plays and stop after a moment of silence.
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
-Each sets the launcher's style, layout and placement together; change any setting below afterwards.
+Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
 Each shelf's view button switches between them
 Each station remembers its own volume
 Each surface
@@ -2801,6 +2801,7 @@ Event hooks: every event with its rules (JSON)
 Event reminders
 Events
 Events come from Studio → Calendar.
+Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays
 Every
 Every app
 Every app as a large icon in a card in the middle of the screen, with category chips
@@ -3228,10 +3229,10 @@ Fonts in use
 Fonts left to do: {count}
 Food
 For Liquid glass
-For glass pills at the top or bottom
 For developers
 For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
+For glass pills at the top or bottom
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
 For sessions that don't start them (MangoWM, Niri, Hyprland without uwsm). Skipped when systemd's xdg-autostart does; leave off if your compositor config starts the same apps
@@ -3616,6 +3617,7 @@ Hidden apps
 Hidden by default. Blurred shows them covered until you choose to see one
 Hidden docks come back when the pointer touches their screen edge
 Hide
+Hide Plasma's own pills
 Hide and show speed
 Hide code
 Hide corners between displays
@@ -3781,6 +3783,7 @@ How many of the latest Arch news posts the panel lists
 How many of the newest files a stack shows
 How many recent apps
 How many recent log lines the logs view loads
+How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 How many windows are listed
 How many, evenly apart from the first to the last
 How meters and progress bars are drawn
@@ -3958,6 +3961,7 @@ In a terminal
 In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
+In plain searches
 In the background
 In the bar
 In the middle
@@ -4279,7 +4283,6 @@ KeePassXC hasn't opened a database yet. Open one in KeePassXC once; after that M
 KeePassXC isn't running. Start it, then unlock your database here.
 KeePassXC unlock dialog
 Keep
-How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 Keep a history
 Keep a message under 8 KiB
 Keep a translation under 5,000 characters
@@ -4434,7 +4437,6 @@ Latte Light
 Launch prefix
 Launcher
 Launcher & pop-ups
-Launcher button
 Launcher colors
 Launcher grain
 Launcher looks
@@ -4958,6 +4960,7 @@ Mandara's balanced spring with a soft landing
 Mandara's drop-in
 Mandara's launcher, dock and tray use it, and GTK, Qt and KDE apps follow (apps already open may need a restart).
 Mandara's launcher, dock and tray use it.
+Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.
 Mandara's own look, as it has always been
 Mandara's own sounds are off: switch Shell sounds on below to hear them on events.
 Mandara's password dialog isn't available, so the AUR helper can't ask for your password.
@@ -5337,6 +5340,7 @@ Names and codes
 Names beside fan items and under grid icons
 Names beside the icons
 Names in Arabic
+Names on hover
 Narrated by {narrator}
 Narrow the search to see more community plugins.
 Nasa'i
@@ -5712,7 +5716,7 @@ No repositories yet
 No repository named {repo} in your project folders
 No result #{index} for {query} ({count} results)
 No results
-No rules yet: every app follows the settings above.
+No rules yet: every app follows your notification settings.
 No saved connection "{name}"
 No saved networks
 No screen took the warmer colours. Run `mandara msg nightlight status` to see what Mandara found.
@@ -6524,7 +6528,6 @@ Pin an app to the top of the launcher
 Pin an entry (survives clears)
 Pin the left side bar
 Pin the right side bar
-Pin, hide, rename or re-icon apps in the launcher
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
 Ping
 Pink noise
@@ -6559,6 +6562,8 @@ Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {M
 Placement
 Plain
 Plain labels over a hairline; the chosen one gets an accent bar
+Plasma only
+Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.
 Plasma's secure locker controls this screen. Custom lock widgets are available with Mandara's native locker on supported compositors.
 Plate
 Plate corners
@@ -6718,7 +6723,7 @@ Press Enter to close
 Press keys…
 Press play for your usual station
 Press play to listen
-Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.
+Press the eye on “{name}” in Studio → Bars → Items to show it again; on-screen displays work either way.
 Press, drag and release
 Preview
 Preview after download
@@ -7661,7 +7666,6 @@ Sea blues
 Sea glass
 Seamless AV1 loop at {size}
 Search
-Search & results
 Search Arabic or meaning…
 Search Arabic, meaning or reference…
 Search GPUI Universe projects and return each match with the link that opens it
@@ -8128,6 +8132,7 @@ Sits between the glass pills of the bar at the bottom. The icons shrink to fit; 
 Six
 Size
 Size & placement
+Size & spacing
 Size badge
 Size of each item's button
 Size of each speck
@@ -8481,6 +8486,7 @@ Subject of online photos
 Subscribe in Feeds: {site}
 Subscribe to a feed, or to the feed a website offers (turns Feeds on)
 Subscribe to a site or pick from tested starter feeds
+Subscribe to an ICS calendar (https / webcal URL, .ics file or folder) or show the birthdays in a contacts file (.vcf)
 Subscribed to {feed}
 Subtle
 Success
@@ -8727,6 +8733,7 @@ Testing the new generation until you restart
 Testing…
 Testing… {percent}%
 Text
+Text & icons
 Text and shapes
 Text and shapes on the desktop: lines of type, vertical poems, discs, stripes, waves and frames
 Text colour
@@ -8857,6 +8864,7 @@ The Trash: count its items, or empty it (asks for --yes)
 The XCursor theme name, e.g. Bibata-Modern-Ice; pick one from the gallery above
 The XDG folder is disabled or not configured on this system.
 The accounts on this computer and their pictures
+The active keyboard layout; click to switch, right-click to pick one
 The address has no server name
 The adhan for {prayer} is playing
 The adhan is playing
@@ -9086,7 +9094,6 @@ The hint strip under the toolbar
 The hotspot's name, password and Wi-Fi QR payload
 The hour
 The i2c-dev kernel module isn't loaded
-The icon on the bar's launcher button
 The icon shows no readings
 The icon theme catalog (variants, licence, installed, active), your imports and other installed icon themes
 The icon under the pointer rises a little or gets a soft plate behind it, on a spring
@@ -9886,7 +9893,7 @@ Turn to Him morning and evening with a sincere plea for forgiveness.
 Turned pieces
 Turning on and off
 Turning on and off, including automatically
-Turning the launcher on, dimming the screen, the keyboard and how apps start
+Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back
 Turns while playing
 Twelve
 Twenty past {hour}
@@ -9903,6 +9910,7 @@ Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.
 Type a database password in Mandara's dialog
+Type a kind's prefix first to search only that kind.
 Type a natural language shell command…
 Type a word in Arabic or in your language
 Type in the overview
@@ -10446,7 +10454,6 @@ What the bar item shows while a station plays
 What the bar shows for this layout, e.g. EN or ع
 What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
-What the launcher searches, how results look and how they are ranked
 What the launcher shows for a query (apps, settings, commands, slash commands, skills)
 What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet
@@ -11414,6 +11421,7 @@ today, +N / -N days or YYYY-MM-DD
 today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD
 todo:<id>, toggle:<wifi|bluetooth|dnd|night-light|keep-awake|dark|mute>, media:<play-pause|next|previous>, launch:<app>, open:<path>, level:<volume|brightness>:<0-1>, pomodoro, next, search…
 toggle
+too many included files
 top edge, logical px from the output's top
 top-level section, e.g. bar, launcher, compositor
 topic name (one word) or id
@@ -11781,6 +11789,7 @@ your default
 {name} won't be able to sign in any more. This can't be undone.
 {name} · changed
 {name} · on the desktop
+{name}'s birthday
 {name}: {reason}
 {network} needs a password to connect.
 {n} accounts · {backend}
@@ -12062,10 +12071,3 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
-The active keyboard layout; click to switch, right-click to pick one
-Subscribe to an ICS calendar (https / webcal URL, .ics file or folder) or show the birthdays in a contacts file (.vcf)
-Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays
-{name}'s birthday
-Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.
-too many included files
-Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.
