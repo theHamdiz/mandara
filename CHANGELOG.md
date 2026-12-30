@@ -25,6 +25,9 @@ stack their items on two rows.
 - **The dock always stands above a bar on its edge.** Moving the bar to the
   dock's edge, or switching the dock off and on, could leave it on top of the
   bar's items. Its menus open right at their icons there too.
+- **A crowded bar in Arabic starts at workspace 1.** On a narrow display an item
+  without enough room now loses its far end in right-to-left languages, as it
+  does in English.
 
 ## 0.75.0 — 2026-12-29
 

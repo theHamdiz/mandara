@@ -427,6 +427,7 @@ impl Render for ChipHost {
         let shell = self.shell;
         let vertical = self.vertical;
         let scale = self.icon_scale;
+        let rtl = crate::bidi::rtl();
         crate::bar::icon_scaled(
             scale,
             div().size_full().relative().child(
@@ -440,6 +441,9 @@ impl Render for ChipHost {
                     .when(!vertical, |el| {
                         el.h_full().max_w(gpui::relative(1.0)).flex().items_center()
                     })
+                    // Content that can't shrink loses its end there, which is
+                    // on the left in a right-to-left language.
+                    .when(!vertical && rtl, |el| el.justify_end())
                     .when(vertical, |el| {
                         el.max_h(gpui::relative(1.0))
                             .flex()
