@@ -3737,7 +3737,7 @@ mod group_order_tests {
                 .map_or(0, |(_, l)| l.len())
         };
         assert!(
-            size("Layout") <= 8 && size("Spacing") >= 4 && size("Screen frame") == 3,
+            size("Layout") <= 7 && size("Spacing") >= 4 && size("Screen frame") == 3,
             "{:?}",
             bar.iter().map(|(g, l)| (*g, l.len())).collect::<Vec<_>>()
         );
