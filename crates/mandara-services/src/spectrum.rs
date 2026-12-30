@@ -13,7 +13,7 @@
 //! first `subscribe()` starts it, dropping the last handle stops it.
 
 use std::ffi::CString;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -254,7 +254,7 @@ fn pick_monitor_source(default_sink: Option<&str>, sinks: &[MonitorCandidate], a
     default_name.map(|name| format!("{name}.monitor"))
 }
 
-fn resolve_monitor_source(sock: &mut BufReader<UnixStream>, version: u16) -> Result<String, String> {
+fn resolve_monitor_source(sock: &mut BufReader<impl Read + Write>, version: u16) -> Result<String, String> {
     protocol::write_command_message(sock.get_mut(), TAG_SERVER_INFO, &Command::GetServerInfo, version).map_err(err)?;
     let (_, info) = protocol::read_reply_message::<protocol::ServerInfo>(sock, version).map_err(|e| format!("server info: {e}"))?;
     let default_sink = info.default_sink_name.map(|s| s.to_string_lossy().into_owned());
@@ -318,16 +318,31 @@ impl RoutingProbe {
     }
 }
 
-fn probe_monitor_source() -> Result<String, String> {
-    let path = pulseaudio::socket_path_from_env().ok_or_else(|| "no sound server".to_string())?;
+/// Each Pulse socket must register its own client before querying devices,
+/// including short-lived routing probes while the recording stays open.
+fn connect_visualizer() -> Result<(BufReader<UnixStream>, u16), String> {
+    let path = pulseaudio::socket_path_from_env().ok_or("no sound server")?;
     let stream = UnixStream::connect(path).map_err(err)?;
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-    let mut probe = BufReader::new(stream);
-    let probe_auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
-    protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), crate::audio::PROTOCOL).map_err(err)?;
-    let (_, pr) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, crate::audio::PROTOCOL).map_err(err)?;
-    let pv = crate::audio::PROTOCOL.min(pr.version);
-    resolve_monitor_source(&mut probe, pv)
+    stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(err)?;
+    visualizer_session(stream, crate::audio::pulse_cookie())
+}
+
+fn visualizer_session<S: Read + Write>(stream: S, cookie: Vec<u8>) -> Result<(BufReader<S>, u16), String> {
+    let mut sock = BufReader::new(stream);
+    let auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie };
+    protocol::write_command_message(sock.get_mut(), TAG_AUTH, &Command::Auth(auth), crate::audio::PROTOCOL).map_err(err)?;
+    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, crate::audio::PROTOCOL).map_err(|e| format!("auth: {e}"))?;
+    let version = crate::audio::PROTOCOL.min(reply.version);
+    let mut props = protocol::Props::new();
+    props.set(protocol::Prop::ApplicationName, CString::from(c"Mandara visualizer"));
+    protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
+    protocol::read_reply_message::<protocol::SetClientNameReply>(&mut sock, version).map_err(|e| format!("client name: {e}"))?;
+    Ok((sock, version))
+}
+
+fn probe_monitor_source() -> Result<String, String> {
+    let (mut probe, version) = connect_visualizer()?;
+    resolve_monitor_source(&mut probe, version)
 }
 
 fn capture(s: &Shared) -> Result<(), String> {
@@ -402,20 +417,7 @@ fn capture_once(
     fft_scratch: &mut [Complex<f32>],
     smooth: &mut [f32; BANDS],
 ) -> Result<Reconnect, String> {
-    let path = pulseaudio::socket_path_from_env().ok_or("no sound server")?;
-    let stream = UnixStream::connect(path).map_err(err)?;
-    stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(err)?;
-    let mut sock = BufReader::new(stream);
-    let cookie = crate::audio::pulse_cookie();
-    let auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie };
-    protocol::write_command_message(sock.get_mut(), TAG_AUTH, &Command::Auth(auth), crate::audio::PROTOCOL).map_err(err)?;
-    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, crate::audio::PROTOCOL).map_err(|e| format!("auth: {e}"))?;
-    let version = crate::audio::PROTOCOL.min(reply.version);
-    let mut props = protocol::Props::new();
-    props.set(protocol::Prop::ApplicationName, CString::from(c"Mandara visualizer"));
-    protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
-    protocol::read_reply_message::<protocol::SetClientNameReply>(&mut sock, version).map_err(|e| format!("client name: {e}"))?;
-
+    let (mut sock, version) = connect_visualizer()?;
     let mut routing = RoutingProbe::new(SINK_EPOCH.load(Ordering::Relaxed));
     let monitor_name = resolve_monitor_source(&mut sock, version)?;
     let monitor = CString::new(monitor_name.clone()).map_err(err)?;
@@ -757,30 +759,60 @@ mod tests {
         assert_eq!(pick_monitor_source(Some("speakers"), &sinks, &active).as_deref(), Some("easyeffects.monitor"));
     }
 
+    /// Preload server replies and collect client commands independently.
+    #[derive(Default)]
+    struct PulseExchange {
+        replies: std::collections::VecDeque<u8>,
+        commands: Vec<u8>,
+    }
+
+    impl Read for PulseExchange {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.replies.read(buf)
+        }
+    }
+
+    impl Write for PulseExchange {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.commands.write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     #[test]
-    fn resolve_monitor_source_propagates_list_query_failures() {
-        let (client, server) = UnixStream::pair().unwrap();
-        let mut client_reader = BufReader::new(client);
-        let server_thread = std::thread::spawn(move || {
-            let mut srv_reader = BufReader::new(server);
-            let _ = protocol::read_command_message(&mut srv_reader, crate::audio::PROTOCOL).unwrap();
-            let info = protocol::ServerInfo {
-                server_name: None,
-                server_version: None,
-                user_name: None,
-                host_name: None,
-                sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 2, sample_rate: 48_000 },
-                default_sink_name: Some(std::ffi::CString::new("speakers").unwrap()),
-                default_source_name: None,
-                cookie: 0,
-                channel_map: Default::default(),
-            };
-            protocol::write_reply_message(srv_reader.get_mut(), TAG_SERVER_INFO, &info, crate::audio::PROTOCOL).unwrap();
-            // Receive TAG_SINK_LIST then drop connection before replying so list query fails.
-            let _ = protocol::read_command_message(&mut srv_reader, crate::audio::PROTOCOL);
-        });
-        let err = resolve_monitor_source(&mut client_reader, crate::audio::PROTOCOL).unwrap_err();
+    fn visualizer_registers_before_querying_devices() {
+        let mut exchange = PulseExchange::default();
+        let version = crate::audio::PROTOCOL;
+        let auth = protocol::AuthReply { version, use_memfd: false, use_shm: false };
+        protocol::write_reply_message(&mut exchange.replies, TAG_AUTH, &auth, version).unwrap();
+        protocol::write_reply_message(&mut exchange.replies, TAG_CLIENT_NAME, &protocol::SetClientNameReply { client_id: 1 }, version).unwrap();
+        let info = protocol::ServerInfo {
+            server_name: None,
+            server_version: None,
+            user_name: None,
+            host_name: None,
+            sample_spec: protocol::SampleSpec { format: protocol::SampleFormat::Float32Le, channels: 2, sample_rate: 48_000 },
+            default_sink_name: Some(CString::from(c"speakers")),
+            default_source_name: None,
+            cookie: 0,
+            channel_map: Default::default(),
+        };
+        protocol::write_reply_message(&mut exchange.replies, TAG_SERVER_INFO, &info, version).unwrap();
+
+        let (mut sock, version) = visualizer_session(exchange, Vec::new()).unwrap();
+        // No sink list reply: the query error must still reach the caller.
+        let err = resolve_monitor_source(&mut sock, version).unwrap_err();
         assert!(err.contains("sink list"), "expected list query error, got: {err}");
-        server_thread.join().unwrap();
+
+        let mut commands = sock.get_ref().commands.as_slice();
+        let mut next = || protocol::read_command_message(&mut commands, version).unwrap().1;
+        assert!(matches!(next(), Command::Auth(_)));
+        let Command::SetClientName(props) = next() else { panic!("expected client registration") };
+        assert_eq!(props.get(protocol::Prop::ApplicationName), Some(c"Mandara visualizer".to_bytes_with_nul()));
+        assert!(matches!(next(), Command::GetServerInfo));
+        assert!(matches!(next(), Command::GetSinkInfoList));
     }
 }
