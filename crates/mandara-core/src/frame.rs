@@ -169,20 +169,43 @@ pub(crate) fn drawer_parts(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: Dr
     Some(DrawerParts { body, corners, flares })
 }
 
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct DrawerFill {
+    pub body: Hsla,
+    pub flare: Hsla,
+}
+
+impl DrawerFill {
+    pub const fn uniform(color: Hsla) -> Self {
+        Self { body: color, flare: color }
+    }
+
+    pub const fn split(body: Hsla, flare: Hsla) -> Self {
+        Self { body, flare }
+    }
+}
+
+impl From<Hsla> for DrawerFill {
+    fn from(color: Hsla) -> Self {
+        Self::uniform(color)
+    }
+}
+
 /// [`edge_drawer_snapped`] with each end shaped on its own.
 #[allow(clippy::too_many_arguments)]
-pub fn edge_drawer_ends(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: DrawerEnd, end: DrawerEnd, color: Hsla, scale: f32) -> AnyElement {
+pub fn edge_drawer_ends(edge: Edge, x: f32, y: f32, w: f32, h: f32, start: DrawerEnd, end: DrawerEnd, fill: impl Into<DrawerFill>, scale: f32) -> AnyElement {
     let Some(DrawerParts { body, corners, flares: [a, b] }) = drawer_parts(edge, x, y, w, h, start, end, scale) else {
         return div().into_any_element();
     };
-    let flare = |(x, y, r, center)| concave_flare(x, y, r, center, color);
+    let fill = fill.into();
+    let flare = |(x, y, r, center)| concave_flare(x, y, r, center, fill.flare);
     let body = div()
         .absolute()
         .left(body.origin.x)
         .top(body.origin.y)
         .w(body.size.width)
         .h(body.size.height)
-        .bg(color)
+        .bg(fill.body)
         .rounded_tl(corners.top_left)
         .rounded_tr(corners.top_right)
         .rounded_bl(corners.bottom_left)
@@ -383,5 +406,18 @@ mod tests {
         assert!(panel.radius <= 5.0 && panel.flare <= 5.0 + 1e-4);
         let closed = FrameShape { panel: Some(PanelShape { height: 0.1, ..panel }), ..shape };
         assert!(closed.resolved_panel().is_none());
+    }
+
+    #[test]
+    fn drawer_fill_supports_uniform_and_split_colors() {
+        let body = gpui::hsla(0.5, 0.4, 0.3, 0.62);
+        let flare = gpui::hsla(0.5, 0.4, 0.3, 1.0);
+        let uniform: DrawerFill = body.into();
+        assert_eq!(uniform, DrawerFill::uniform(body));
+        assert_eq!(uniform.body, body);
+        assert_eq!(uniform.flare, body);
+        let split = DrawerFill::split(body, flare);
+        assert_eq!(split.body, body);
+        assert_eq!(split.flare, flare);
     }
 }
