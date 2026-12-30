@@ -476,10 +476,10 @@ impl StudioView {
         let shown = keyboard::switch("bar-shown", t("Show this bar"), bar.enabled, p).on_click(act(ManagerAct::Toggle(picked.to_string())));
         let mut actions = div().row().flex_none().items_center().gap(px(GAP_2_PX));
         if at > 0 {
-            actions = actions.child(tool("bar-earlier", "arrow-up", tk("Move before the bar in front of it"), p).on_click(act(ManagerAct::Reorder { id: picked.to_string(), to: at - 1 })));
+            actions = actions.child(tool("bar-earlier", "arrow-up", tk("Move earlier"), p).on_click(act(ManagerAct::Reorder { id: picked.to_string(), to: at - 1 })));
         }
         if at + 1 < count {
-            actions = actions.child(tool("bar-later", "arrow-down", tk("Move after the next bar"), p).on_click(act(ManagerAct::Reorder { id: picked.to_string(), to: at + 1 })));
+            actions = actions.child(tool("bar-later", "arrow-down", tk("Move later"), p).on_click(act(ManagerAct::Reorder { id: picked.to_string(), to: at + 1 })));
         }
         if count < MAX_BARS {
             actions = actions.child(tool("bars-duplicate", "copy", tk("Duplicate"), p).on_click(act(ManagerAct::Duplicate)));
