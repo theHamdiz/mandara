@@ -755,6 +755,30 @@ fn no_restart_without_a_running_shell_of_this_installation() {
     assert!(!restarted(&host, &f.home().join(".local/bin/mandara")), "{:#?}", host.ran());
 }
 
+/// The desktop runs a copy in `/usr/local`, which this install can't
+/// change: the installer says so and how to make it use the new one.
+#[cfg(not(target_os = "freebsd"))]
+#[test]
+fn a_shell_running_from_usr_local_is_pointed_out() {
+    let f = Fixture::new();
+    running_shell(&f, Path::new("/usr/local/bin/mandara"));
+    let args = || InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, ..Default::default() };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    let bin = f.home().join(".local/bin/mandara");
+    let text = host.text();
+    assert!(text.contains("your desktop still runs another copy, /usr/local/bin/mandara"), "{text}");
+    assert!(text.contains(&format!("sudo ln -sf '{}' '/usr/local/bin/mandara'", bin.display())), "{text}");
+    assert!(!restarted(&host, &bin), "restarting that shell would only start the old copy again");
+
+    // This installation's own shell running: nothing to point out.
+    let f = Fixture::new();
+    running_shell(&f, &f.home().join(".local/bin/mandara"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(!host.text().contains("another copy"), "{}", host.text());
+}
+
 #[test]
 fn active_login_screen_is_refreshed_when_outdated() {
     let f = Fixture::new();

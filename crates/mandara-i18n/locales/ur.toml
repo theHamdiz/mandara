@@ -6925,6 +6925,7 @@
 "{path} in the archive isn't an executable" = "آرکائیو میں {path} قابلِ عمل فائل نہیں"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} ڈیولپمنٹ بلڈ ہے؛ اسے سورس سے دوبارہ بلڈ کریں (یا ‎--force-dev دیں)"
 "{path} isn't a file (folders are never shared)" = "{path} فائل نہیں (فولڈرز کبھی شیئر نہیں ہوتے)"
+"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} میں لکھا نہیں جا سکتا، اس لیے Mandara وہاں خود کو اپ ڈیٹ نہیں کر سکتا۔ `mandara install` چلائیں، پھر `{command}`، اور دوبارہ لاگ ان کریں۔"
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} میں لکھا نہیں جا سکتا؛ اپ ڈیٹ کرنے کے لیے `mandara install` دوبارہ چلائیں"
 "{path} wasn't made by the wallpaper generator" = "{path} وال پیپر جنریٹر نے نہیں بنایا"
 "{path}: {error}" = "{path}: {error}"

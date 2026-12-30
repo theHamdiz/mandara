@@ -6925,6 +6925,7 @@
 "{path} in the archive isn't an executable" = "{path} در بایگانی فایل اجرایی نیست"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} یک بیلد توسعه است؛ آن را از کد منبع دوباره بسازید (یا ‎--force-dev را بدهید)"
 "{path} isn't a file (folders are never shared)" = "{path} فایل نیست (پوشه‌ها هرگز به اشتراک گذاشته نمی‌شوند)"
+"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} قابل نوشتن نیست، پس Mandara نمی‌تواند خودش را آنجا به‌روزرسانی کند. `mandara install` و سپس `{command}` را اجرا کنید و دوباره وارد شوید."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} قابل نوشتن نیست؛ برای به‌روزرسانی آن، `mandara install` را دوباره اجرا کنید"
 "{path} wasn't made by the wallpaper generator" = "{path} توسط سازندهٔ تصویر زمینه ساخته نشده است"
 "{path}: {error}" = "{path}: {error}"

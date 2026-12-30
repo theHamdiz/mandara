@@ -4455,6 +4455,7 @@
 "{path} in the archive doesn't match update.json" = "アーカイブ内の {path} が update.json と一致しません"
 "{path} in the archive isn't an executable" = "アーカイブ内の {path} は実行ファイルではありません"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} は開発ビルドです。ソースから再ビルドしてください(または --force-dev を指定)"
+"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} に書き込めないため、Mandara はそこで自身を更新できません。`mandara install`、続けて `{command}` を実行し、ログインし直してください。"
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} に書き込めません。更新するには `mandara install` を再実行してください"
 "{plugin} is up to date" = "{plugin} は最新です"
 "{plugin} {version} is available" = "{plugin} {version} が利用可能です"

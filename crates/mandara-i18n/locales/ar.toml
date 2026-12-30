@@ -4480,6 +4480,7 @@
 "{path} in the archive doesn't match update.json" = "{path} في الأرشيف لا يطابق update.json"
 "{path} in the archive isn't an executable" = "{path} في الأرشيف ليس ملفًا تنفيذيًا"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} بناء تطويري؛ أعد بناءه من المصدر (أو مرّر ‎--force-dev)"
+"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} غير قابل للكتابة، لذا لا يستطيع Mandara تحديث نفسه هناك. شغّل `mandara install`، ثم `{command}`، ثم سجّل الدخول من جديد."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} غير قابل للكتابة؛ أعد تشغيل `mandara install` لتحديثه"
 "{plugin} is up to date" = "{plugin} محدّثة"
 "{plugin} {version} is available" = "{plugin} {version} متاحة"

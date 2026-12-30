@@ -4455,6 +4455,7 @@
 "{path} in the archive doesn't match update.json" = "आर्काइव में {path} update.json से मेल नहीं खाता"
 "{path} in the archive isn't an executable" = "आर्काइव में {path} निष्पादन योग्य नहीं है"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} डेवलपमेंट बिल्ड है; इसे सोर्स से फिर बनाएँ (या --force-dev दें)"
+"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} लिखने योग्य नहीं है, इसलिए Mandara वहाँ खुद को अपडेट नहीं कर सकता। `mandara install` चलाएँ, फिर `{command}`, और दोबारा लॉग इन करें।"
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} लिखने योग्य नहीं; अपडेट के लिए `mandara install` फिर चलाएँ"
 "{plugin} is up to date" = "{plugin} अद्यतित है"
 "{plugin} {version} is available" = "{plugin} {version} उपलब्ध है"

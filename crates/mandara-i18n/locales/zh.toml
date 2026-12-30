@@ -4449,6 +4449,7 @@
 "{path} in the archive doesn't match update.json" = "归档中的 {path} 与 update.json 不符"
 "{path} in the archive isn't an executable" = "归档中的 {path} 不是可执行文件"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} 是开发版本;请从源码重新构建(或使用 --force-dev)"
+"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} 不可写，因此 Mandara 无法在那里更新自己。请运行 `mandara install`，然后运行 `{command}`，再重新登录。"
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} 不可写;请重新运行 `mandara install` 来更新"
 "{plugin} is up to date" = "{plugin} 已是最新"
 "{plugin} {version} is available" = "{plugin} {version} 已发布"

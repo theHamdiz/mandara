@@ -16,6 +16,9 @@ Lists inside a page scroll on their own, and the Main Menu's corners match the b
 - **Bright windows no longer show through the Main Menu's corners.** The two
   curved corners now take the bar's colour, and the tab that slides out under
   the pointer stays solid. Thanks to @Nasrullaunais.
+- **An old copy no longer hides your update.** If your desktop starts a Mandara
+  in `/usr/local/bin`, Studio and the installer now show the one command that
+  makes it use the new version. Thanks to @cikurman.
 
 ## 0.76.0 — 2026-12-30
 
