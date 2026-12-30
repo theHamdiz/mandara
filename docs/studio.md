@@ -814,7 +814,9 @@ and verifies models, and provides a dry-run test bench. See
 - **Maintenance**: health checks with one-click repair, model and font
   downloads, cache cleanup, backups and factory reset. Its icon-theme check
   flags a missing selected theme; **Themes** opens **Themes → Icons** so
-  you can choose another. **Repair all** leaves that choice alone.
+  you can choose another. **Repair all** leaves that choice alone, and only
+  fetches the OCR models for your Screenshot text recognition setting (or
+  none while the Screenshot plugin is off).
 - **Performance**: the shell's own CPU, RAM and threads, and a supervisor
   you can turn off.
 

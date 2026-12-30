@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Maintenance now matches your Screenshot text recognition setting when checking
+and repairing OCR models.
+
+### Fixed
+
+- **Maintenance follows your Screenshot text recognition setting.** The overview
+  count and Repair all only expect the OCR models for your chosen script
+  (Latin, Arabic, or Auto), and skip them while the Screenshot plugin is off.
+
 ## 0.76.0 — 2026-12-30
 
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit
