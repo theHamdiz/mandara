@@ -831,9 +831,12 @@ fn pinnacle_hint() -> String {
 /// in a shell.
 fn zoolander_hint() -> String {
     let program = mandara_config::compositor::shell_quote(&mandara_config::paths::self_exe().display().to_string());
+    // Where Zoolander looks for it (`XDG_CONFIG_HOME` included).
+    let config = mandara_config::compositor::Target::Zoolander.user_config();
+    let config = mandara_services::app_install::tilde(&config);
     format!(
         "{}\n\n    {}\n\n",
-        mandara_i18n::t("To start Mandara with Zoolander, add this line to ~/.config/zoolander/init.lua:"),
+        mandara_i18n::tf("To start Mandara with Zoolander, add this line to {path}:", &[("path", &config)]),
         mandara_config::zoolander::lua_start(&program),
     )
 }

@@ -2057,6 +2057,7 @@ Couldn't read the clock: {error}
 Couldn't read the crash log
 Couldn't read the keyring
 Couldn't read which codecs your graphics card encodes, so all of them are offered
+Couldn't read your shortcuts
 Couldn't remove Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't remove {path}: {error}
 Couldn't save: {error}
@@ -5578,6 +5579,7 @@ No crashes this week
 No cursor theme found there (a folder with a cursors/ folder and an index.theme)
 No cursor theme matches.
 No date
+No description in your config
 No desktop widget {id}
 No device matching "{query}"
 No devices yet
@@ -9694,7 +9696,7 @@ To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.co
 To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:
 To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
-To start Mandara with Zoolander, add this line to ~/.config/zoolander/init.lua:
+To start Mandara with Zoolander, add this line to {path}:
 To start Mandara with dwl, start dwl like this, without an & after it: that is also how dwl tells Mandara about its tags.
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To switch tags and layouts from Mandara, build dwl with its ipc patch.
@@ -11575,6 +11577,7 @@ your default
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
 {compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
 {compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
+{compositor} gave no answer. Close this sheet and open it again to try once more.
 {compositor} has no config file here yet.
 {compositor} isn't installed here, so its config can't be checked.
 {compositor} keeps its own settings

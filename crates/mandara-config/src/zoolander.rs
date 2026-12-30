@@ -5,7 +5,7 @@
 /// For `init.lua`, as Zoolander documents its startup programs: run once per
 /// compositor run, and not again when the config is reloaded.
 pub fn lua_start(mandara: &str) -> String {
-    let quoted = mandara.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n");
+    let quoted = mandara.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r");
     format!("zl.on(\"startup\", function() zl.exec_command(\"{quoted}\") end)")
 }
 
@@ -17,6 +17,12 @@ mod tests {
     fn the_program_is_quoted_for_lua() {
         assert_eq!(lua_start("mandara"), "zl.on(\"startup\", function() zl.exec_command(\"mandara\") end)");
         assert_eq!(lua_start("'/a \"b\"/mandara'"), "zl.on(\"startup\", function() zl.exec_command(\"'/a \\\"b\\\"/mandara'\") end)");
+    }
+
+    /// A raw line break of either kind would end the Lua string.
+    #[test]
+    fn line_breaks_stay_inside_the_lua_string() {
+        assert_eq!(lua_start("a\r\nb"), "zl.on(\"startup\", function() zl.exec_command(\"a\\r\\nb\") end)");
     }
 
     #[test]

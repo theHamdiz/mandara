@@ -28,10 +28,11 @@ fn serve(replies: Vec<Vec<String>>) -> (tempfile::TempDir, ZoolanderDriver, mpsc
             stream.write_all(b"ZLCTL 1\n").unwrap();
             let mut command = String::new();
             BufReader::new(stream.try_clone().unwrap()).read_line(&mut command).unwrap();
+            // Before the answer: whoever reads it may look at the command at once.
+            tx.send(command.trim_end().to_string()).unwrap();
             for line in reply {
                 stream.write_all(format!("{line}\n").as_bytes()).unwrap();
             }
-            tx.send(command.trim_end().to_string()).unwrap();
         }
     });
     (dir, ZoolanderDriver::new(socket), rx)
