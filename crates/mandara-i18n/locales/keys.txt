@@ -9011,6 +9011,7 @@ The clock keeps its own time now
 The clock now sets itself from internet time servers
 The clock's time zone, network time, and the shared location's time zone
 The collections come from the hadith-api dataset, released into the public domain (the Unlicense). Each one is downloaded when you ask for it, checked, and kept on this computer in ~/.local/share/mandara/hadith.
+The color of the events you add yourself, like #1e1e2e; empty is the theme's accent
 The colour its items light up and wash with
 The command has too many arguments
 The command holds a character no program accepts

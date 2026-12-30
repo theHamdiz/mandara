@@ -281,7 +281,7 @@ pub fn menu_card<V: 'static>(rows: &[MenuRow], rect: (f32, f32, f32, f32), marks
                         let (onto, off) = (marks.hover.clone(), marks.hover.clone());
                         el.role(gpui::Role::MenuItem)
                             .aria_label(r.label.clone())
-                            .when(marks.row == Some(i), |el| el.bg(accent.with_alpha(crate::kit::alpha::SELECTED).hsla()))
+                            .when(marks.row == Some(i), |el| el.aria_active_descendant().bg(accent.with_alpha(crate::kit::alpha::SELECTED).hsla()))
                             // Only a pointer that moves marks a row: not one
                             // resting where the menu opens or scrolls.
                             .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| onto(this, i, true, cx)))

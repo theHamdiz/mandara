@@ -250,8 +250,47 @@ fn the_file_is_made_with_the_first_event_and_is_private() {
     assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o644);
     let done = apply(&path, &Change::Remove { id }).unwrap();
     assert_eq!((done.entry.draft.title.as_str(), done.events.len()), ("Dentist", 0));
-    assert!(done.revision > first && revision() >= done.revision);
+    assert!(done.revision > first);
     assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "no temporary files");
+}
+
+#[test]
+fn a_file_that_would_grow_too_large_to_read_is_left_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let text = add("", timed("Dentist", at(2027, 1, 5, 9, 30), 45, Repeat::Never));
+    let room = super::super::MAX_ICS_BYTES as usize - text.len();
+    // Lines nobody shows: an unknown property, as long as the room allows.
+    let filler = format!("X-FILLER:{}\r\n", "x".repeat(room - "X-FILLER:\r\n".len()));
+    let full = text.replacen("CALSCALE:GREGORIAN\r\n", &format!("CALSCALE:GREGORIAN\r\n{filler}"), 1);
+    std::fs::write(&path, &full).unwrap();
+    assert_eq!(full.len() as u64, super::super::MAX_ICS_BYTES);
+    assert!(matches!(apply(&path, &Change::Add(timed("One more", at(2027, 1, 6, 9, 30), 45, Repeat::Never))), Err(Problem::Io(_))));
+    assert!(load(&path).unwrap().as_deref() == Some(full.as_str()));
+}
+
+#[test]
+fn an_event_that_does_not_show_is_refused_before_the_file_is_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let cancelled = add("", timed("Dentist", at(2027, 1, 5, 9, 30), 45, Repeat::Never)).replace("SUMMARY:", "STATUS:CANCELLED\r\nSUMMARY:");
+    std::fs::write(&path, &cancelled).unwrap();
+    assert_eq!(apply(&path, &Change::Remove { id: "new-id-1".into() }).unwrap_err(), Problem::Unknown("new-id-1".into()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), cancelled);
+}
+
+#[test]
+fn what_was_read_and_changed_counts_in_the_order_the_file_saw() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE_NAME);
+    let (nothing, before) = load_counted(&path);
+    assert_eq!(nothing, Ok(None));
+    let done = apply(&path, &Change::Add(timed("Dentist", at(2027, 1, 5, 9, 30), 45, Repeat::Never))).unwrap();
+    // Another program's change, after ours and before we read again.
+    std::fs::write(&path, "").unwrap();
+    let (theirs, after) = load_counted(&path);
+    assert_eq!(theirs, Ok(Some(String::new())));
+    assert!(before < done.revision && done.revision < after);
 }
 
 #[test]

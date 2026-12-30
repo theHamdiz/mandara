@@ -85,12 +85,19 @@ pub struct Segment {
 
 /// A pill-shaped segmented control (equal-width segments), in the chip
 /// design picked under Themes → Components (`style.chip_design`).
-pub fn segmented(id: &'static str, segments: Vec<Segment>, palette: &MandaraPalette) -> AnyElement {
+pub fn segmented<S>(id: &'static str, segments: S, palette: &MandaraPalette) -> AnyElement
+where
+    S: IntoIterator<Item = Segment, IntoIter: ExactSizeIterator>,
+{
     segmented_as(crate::style::chip_design(), id, segments, palette)
 }
 
 /// [`segmented`] in `design`.
-pub fn segmented_as(design: crate::components::ChipDesign, id: &'static str, segments: Vec<Segment>, palette: &MandaraPalette) -> AnyElement {
+pub fn segmented_as<S>(design: crate::components::ChipDesign, id: &'static str, segments: S, palette: &MandaraPalette) -> AnyElement
+where
+    S: IntoIterator<Item = Segment, IntoIter: ExactSizeIterator>,
+{
+    let segments = segments.into_iter();
     use crate::components::{ChipDesign, chips, surfaces::Surface as _};
     let rtl = crate::bidi::rtl();
     if design != ChipDesign::Classic {

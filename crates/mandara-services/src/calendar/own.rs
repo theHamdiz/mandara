@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use chrono::{Datelike, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc, Weekday};
 use mandara_config::store::{published_stamp, write_atomic_checked};
@@ -677,17 +677,29 @@ fn new_id() -> Result<String, Problem> {
 pub struct Done {
     pub entry: Entry,
     pub events: Vec<Event>,
-    /// Where this stands among the changes made here ([`revision`]).
+    /// Where this stands among what was read and changed here
+    /// ([`load_counted`]). No two are the same.
     pub revision: u64,
 }
 
-/// Counts the changes this process made, in the order they were written.
-static REVISION: AtomicU64 = AtomicU64::new(0);
+/// Counts the reads and changes this process made of the file. Held while
+/// one is made, so a higher number always saw the file later.
+static REVISION: Mutex<u64> = Mutex::new(0);
 
-/// The changes written so far. Taken before reading the file, it tells
-/// whether what was read is older than a change that finished meanwhile.
-pub fn revision() -> u64 {
-    REVISION.load(Ordering::Acquire)
+fn turn() -> MutexGuard<'static, u64> {
+    REVISION.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn count(turn: &mut u64) -> u64 {
+    *turn += 1;
+    *turn
+}
+
+/// What [`load`] gives, and where it stands among the changes made here
+/// ([`Done::revision`]).
+pub fn load_counted(path: &Path) -> (Result<Option<String>, Problem>, u64) {
+    let mut turn = turn();
+    (load(path), count(&mut turn))
 }
 
 /// The event `id` names in the file at `path`: all of its id, or the start
@@ -731,10 +743,21 @@ fn write(path: &Path, change: impl FnOnce(&str) -> Result<Change, Problem>) -> R
     let io = |e: &dyn std::fmt::Display| Problem::Io(format!("{}: {e}", path.display()));
     let lock = WriteLock::new(path).map_err(|e| io(&e))?;
     let stamp = FileStamp::at(lock.target()).map_err(|e| io(&e))?;
+    let mut turn = turn();
     let before = load(path)?.unwrap_or_default();
     let change = &change(&before)?;
     let (after, id) = changed(&before, change, &new_id()?, &Utc::now().format(UTC_STAMP).to_string())?;
+    let now = after.as_deref().unwrap_or(&before);
+    // What to tell is known before the file is touched.
+    let shown = if matches!(change, Change::Remove { .. }) { &before } else { now };
+    let entry = entries(shown).into_iter().find(|e| e.id == id);
+    // A repeat whose series is gone has no entry of its own.
+    let entry = entry.or_else(|| parse_ics(shown).iter().find(|e| e.uid == id).map(|e| Entry { id: id.clone(), draft: Draft::of(e) })).ok_or_else(|| Problem::Unknown(id.clone()))?;
     if let Some(after) = &after {
+        // It could never be read again.
+        if after.len() as u64 > super::MAX_ICS_BYTES {
+            return Err(io(&t("It is too large")));
+        }
         if !holds(&before, after, change, &id) {
             return Err(Problem::Unreadable(t("it holds something Mandara can't change safely").into()));
         }
@@ -746,13 +769,9 @@ fn write(path: &Path, change: impl FnOnce(&str) -> Result<Change, Problem>) -> R
             tracing::warn!("own events: {error:#}");
         }
     }
-    let now = after.as_deref().unwrap_or(&before);
-    let shown = if matches!(change, Change::Remove { .. }) { &before } else { now };
-    let entry = entries(shown).into_iter().find(|e| e.id == id);
-    // A repeat whose series is gone has no entry of its own.
-    let entry = entry.or_else(|| parse_ics(shown).iter().find(|e| e.uid == id).map(|e| Entry { id: id.clone(), draft: Draft::of(e) })).ok_or(Problem::Unknown(id))?;
-    // Still holding the lock, so a later writer always counts higher.
-    Ok(Done { entry, events: parse_ics(now), revision: REVISION.fetch_add(1, Ordering::AcqRel) + 1 })
+    let revision = count(&mut turn);
+    drop(turn);
+    Ok(Done { entry, events: parse_ics(now), revision })
 }
 
 

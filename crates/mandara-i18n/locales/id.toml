@@ -12659,6 +12659,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM untuk jam mulai; --minutes N (60 jika tidak ada) atau, tanpa jam, --days N; --repeat never, daily, weekly, monthly atau yearly"
 "Monthly" = "Bulanan"
 "My events" = "Acara saya"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "Warna acara yang Anda tambahkan sendiri, misalnya #1e1e2e; kosong berarti warna aksen tema"
 "New event" = "Acara baru"
 "No event “{id}”" = "Tidak ada acara “{id}”"
 "Repeats" = "Ulangi"

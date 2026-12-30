@@ -207,7 +207,8 @@ impl Mark {
         let a = &self.shape;
         match a.kind {
             AnnotationKind::Step(_) => true,
-            AnnotationKind::Pen | AnnotationKind::Highlighter => a.trail.len() > 2,
+            // A fast stroke may come as few points, far apart.
+            AnnotationKind::Pen | AnnotationKind::Highlighter => a.trail.len() > 2 || a.trail.windows(2).map(|p| (p[1].0 - p[0].0).hypot(p[1].1 - p[0].1)).sum::<f32>() > SLIP_PX,
             _ => (a.to.0 - a.from.0).abs() + (a.to.1 - a.from.1).abs() > SLIP_PX,
         }
     }
@@ -267,10 +268,8 @@ impl Cover {
         Self { veil: Arc::new(veil), blur: Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(blur)])) }
     }
 
-    fn paint(&self, area: (f32, f32, f32, f32), how: Hide, scale: f32, window: &mut Window) {
-        // The pixels the picture will have there.
-        let (l, t) = ((area.0 * scale).floor().max(0.0), (area.1 * scale).floor().max(0.0));
-        let (r, b) = ((area.2 * scale).ceil(), (area.3 * scale).ceil());
+    /// `area` in the frame's pixels, the ones the picture will have there.
+    fn paint(&self, (l, t, r, b): (f32, f32, f32, f32), how: Hide, scale: f32, window: &mut Window) {
         let bounds = |l: f32, t: f32, r: f32, b: f32| Bounds { origin: point(px(l / scale), px(t / scale)), size: size(px((r - l) / scale), px((b - t) / scale)) };
         match how {
             Hide::Pixelate => {
@@ -318,10 +317,10 @@ const UNREADY: gpui::Rgba = gpui::Rgba { r: 0.5, g: 0.5, b: 0.5, a: 1.0 };
 /// Paints `mark` over the frozen screen, as it will be in the picture.
 pub(super) fn paint(mark: &Mark, covers: &[Cover], scale: f32, window: &mut Window) {
     if let AnnotationKind::Hide(how) = mark.shape.kind {
-        let (l, t, r, b) = mark.shape.area();
+        let (l, t, r, b) = mark.shape.pixels(scale);
         match covers.iter().find(|c| c.veil.cell() == cell(&mark.shape, scale)) {
             Some(cover) => cover.paint((l, t, r, b), how, scale, window),
-            None => window.paint_quad(fill(Bounds { origin: point(px(l), px(t)), size: size(px(r - l), px(b - t)) }, UNREADY)),
+            None => window.paint_quad(fill(Bounds { origin: point(px(l / scale), px(t / scale)), size: size(px((r - l) / scale), px((b - t) / scale)) }, UNREADY)),
         }
     }
     for (path, color) in &mark.paths {
@@ -387,6 +386,19 @@ mod tests {
         assert!((30..=36).contains(&mark.shape.trail.len()), "{}", mark.shape.trail.len());
         assert_eq!(mark.shape.to, (50.0, 0.0));
         assert_eq!(mark.paths.len(), 1);
+    }
+
+    #[test]
+    fn a_fast_stroke_counts_however_few_points_it_came_as() {
+        for tool in [Tool::Pen, Tool::Highlighter] {
+            let stroke = |to: f32| {
+                let mut mark = Mark::new(Pens { tool, ..FIRST }.start((0.0, 0.0), 1).expect("a stroke"));
+                mark.drag((to, 0.0));
+                mark.meant()
+            };
+            assert!(stroke(100.0));
+            assert!(!stroke(3.0), "a slip of the hand");
+        }
     }
 
     #[test]

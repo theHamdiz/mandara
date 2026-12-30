@@ -243,12 +243,12 @@ pub struct SnipView {
     pens: ink::Pens,
     /// What is drawn, in overlay (logical) coordinates; what was undone, the
     /// last one first; and the mark being drawn.
-    marks: Vec<Rc<Mark>>,
+    marks: Rc<Vec<Rc<Mark>>>,
     undone: Vec<Rc<Mark>>,
     draft: Option<Rc<Mark>>,
     /// The averaged screen for hidden areas, one per size used, and the cell
     /// of the one being made.
-    covers: Vec<ink::Cover>,
+    covers: Rc<Vec<ink::Cover>>,
     covering: Option<u32>,
     /// Record a video of the chosen area instead of taking a screenshot.
     record: bool,
@@ -341,10 +341,10 @@ impl SnipView {
             picks: picks::Picks::default(),
             pointer: (0.0, 0.0),
             pens: ink::Pens::last(),
-            marks: Vec::new(),
+            marks: Rc::default(),
             undone: Vec::new(),
             draft: None,
-            covers: Vec::new(),
+            covers: Rc::default(),
             covering: None,
             record,
             save: shot.save,
@@ -459,17 +459,14 @@ impl SnipView {
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         let drag = self.drag.take();
         self.touch = false;
-        if let Some(d) = self.draft.take() {
-            if d.meant() {
-                self.marks.push(d);
-                self.undone.clear();
-            }
+        if self.draft.is_some() {
+            self.keep_draft();
         } else if let Some(drag) = drag {
             let done = drag.release(self.selection);
             self.selection = done.selection;
             if done.fresh {
                 // A new region starts a clean canvas.
-                self.marks.clear();
+                Rc::make_mut(&mut self.marks).clear();
                 self.undone.clear();
                 if self.mode == SnipMode::Region && self.shot.capture_on_release && self.candidate().is_some() {
                     self.confirm(cx);
@@ -477,6 +474,21 @@ impl SnipView {
             }
         }
         cx.notify();
+    }
+
+    /// The shape being drawn becomes one of the marks, if it was meant.
+    fn keep_draft(&mut self) {
+        if let Some(d) = self.draft.take().filter(|d| d.meant()) {
+            Rc::make_mut(&mut self.marks).push(d);
+            self.undone.clear();
+        }
+    }
+
+    /// The marks on show: none while a new selection is drawn over the old
+    /// one, whose shapes go when it is let go and come back if it turns out
+    /// a click.
+    fn shown_marks(&self) -> &[Rc<Mark>] {
+        if self.drag.as_ref().is_some_and(grab::Drag::drawing_new) { &[] } else { &self.marks }
     }
 
     /// The system took the finger: drop the shape and put the selection
@@ -526,12 +538,12 @@ impl SnipView {
     }
 
     fn undo(&mut self, cx: &mut Context<Self>) {
-        self.undone.extend(self.marks.pop());
+        self.undone.extend(Rc::make_mut(&mut self.marks).pop());
         cx.notify();
     }
 
     fn redo(&mut self, cx: &mut Context<Self>) {
-        self.marks.extend(self.undone.pop());
+        Rc::make_mut(&mut self.marks).extend(self.undone.pop());
         cx.notify();
     }
 
@@ -551,7 +563,7 @@ impl SnipView {
             let cover = cover.await;
             let _ = this.update(cx, |this, cx| {
                 this.covering = None;
-                this.covers.push(cover);
+                Rc::make_mut(&mut this.covers).push(cover);
                 // Another size may have been picked in the meantime.
                 this.cover_ahead(cx);
                 cx.notify();
@@ -560,16 +572,12 @@ impl SnipView {
         .detach();
     }
 
-    /// The marks as they lie in the picture of `r`: only what hides something
-    /// when the text is read.
+    /// The marks on show as they lie in the picture of `r`, whatever the mode:
+    /// only what hides something when the text is read.
     fn placed_marks(&self, r: Rect, hiding_only: bool) -> Vec<Annotation> {
-        if self.mode != SnipMode::Region {
-            return Vec::new();
-        }
         let scale = self.capture.scale();
         let (x, y, ..) = crate::capture_pixels::crop_bounds(&self.capture, (r.x, r.y, r.w, r.h));
-        let origin = (x as f32 / scale, y as f32 / scale);
-        self.marks.iter().filter(|m| !hiding_only || matches!(m.shape.kind, AnnotationKind::Hide(_))).map(|m| m.shape.placed(origin, scale)).collect()
+        self.shown_marks().iter().filter(|m| !hiding_only || matches!(m.shape.kind, AnnotationKind::Hide(_))).map(|m| m.shape.placed((x, y), scale)).collect()
     }
 
     fn capture_gaps(&self) -> Vec<Rect> {
@@ -587,6 +595,8 @@ impl SnipView {
             return;
         }
         let Some(r) = self.candidate() else { return };
+        // A key can ask for the picture before the button is let go.
+        self.keep_draft();
         if self.record {
             if self.closing {
                 return;
@@ -1061,18 +1071,15 @@ impl Render for SnipView {
         }
 
         // Annotations (and the one being drawn), painted live.
-        // A new selection being drawn hides the old one's shapes (they go
-        // when it is let go, and come back if it turns out a click).
-        let new_drawn = self.drag.as_ref().is_some_and(grab::Drag::drawing_new);
-        let mut inked: Vec<Rc<Mark>> = if new_drawn { Vec::new() } else { self.marks.clone() };
-        inked.extend(self.draft.clone());
-        if !inked.is_empty() {
+        let draft = self.draft.clone();
+        if draft.is_some() || !self.shown_marks().is_empty() {
+            let inked = if self.shown_marks().is_empty() { Rc::default() } else { self.marks.clone() };
             let (covers, scale) = (self.covers.clone(), self.capture.scale());
             root = root.child(
                 gpui::canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
-                        for mark in &inked {
+                        for mark in inked.iter().chain(&draft) {
                             // Each in a layer of its own: a hidden area covers
                             // what was drawn before it, as in the picture.
                             window.paint_layer(gpui::Bounds { origin: point(px(0.0), px(0.0)), size: window.viewport_size() }, |window| ink::paint(mark, &covers, scale, window));
@@ -1180,7 +1187,7 @@ impl Render for SnipView {
         let strip = (self.draws() && self.pens.tool != Tool::Select).then(|| {
             let picked = palette.primary.with_alpha(0.18).hsla();
             let hovered = palette.on_surface.with_alpha(0.08).hsla();
-            let look: Vec<gpui::AnyElement> = if self.pens.tool == Tool::Hide {
+            let hides = (self.pens.tool == Tool::Hide).then(|| {
                 [(Hide::Blur, "hide-blur", tk("Blur")), (Hide::Pixelate, "hide-pixelate", tk("Pixelate"))]
                     .map(|(how, id, name)| {
                         let active = self.pens.hide == how;
@@ -1204,10 +1211,9 @@ impl Render for SnipView {
                                 this.pens.hide = how;
                                 this.pens_changed(cx);
                             }))
-                            .into_any_element()
                     })
-                    .into()
-            } else {
+            });
+            let inks = (self.pens.tool != Tool::Hide).then(|| {
                 ink::INKS
                     .iter()
                     .enumerate()
@@ -1235,10 +1241,8 @@ impl Render for SnipView {
                                 this.pens.set_ink(i);
                                 this.pens_changed(cx);
                             }))
-                            .into_any_element()
                     })
-                    .collect()
-            };
+            });
             let sizes = ink::SIZES.into_iter().zip(bar::DOTS).enumerate().map(|(i, (name, dot))| {
                 let active = self.pens.size == i;
                 div()
@@ -1263,7 +1267,8 @@ impl Render for SnipView {
                 .h(z(bar::STRIP_H))
                 .rounded(corner(bar::STRIP_RADIUS))
                 .occlude()
-                .children(look)
+                .children(hides.into_iter().flatten())
+                .children(inks.into_iter().flatten())
                 .child(dock::separator(&palette, ts))
                 .children(sizes)
         });
@@ -1512,6 +1517,56 @@ fn pickable(c: &mandara_compositor::ClientInfo, hub: &crate::hub::Hub, canvas: b
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::AppContext as _;
+
+    /// The overlay over a 200×100 screen.
+    fn overlay(name: &str, cx: &mut gpui::TestAppContext) -> gpui::Entity<SnipView> {
+        let dir = std::env::temp_dir().join(format!("mandara-snip-{name}-{}", std::process::id()));
+        let config = mandara_config::ConfigStore::open(dir.join("config.toml")).unwrap();
+        let capture = Capture { output: "eDP-1".into(), logical: (0, 0, 200, 100), width: 200, height: 100, rgba: vec![255; 200 * 100 * 4] };
+        let frozen = Arc::new(RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, 1))]));
+        cx.update(|cx| {
+            crate::state::init_state(config, cx);
+            let hub = cx.new(|_| crate::hub::Hub::default());
+            cx.set_global(crate::hub::GlobalHub(hub));
+        });
+        let window = cx.add_window(|_, _| gpui::Empty);
+        window.update(cx, |_, window, cx| cx.new(|cx| SnipView::new(capture, frozen, None, SnipMode::Region, false, Preselect::Full, window, cx))).unwrap()
+    }
+
+    fn hidden(from: (f32, f32), to: (f32, f32)) -> Rc<Mark> {
+        let mut pens = ink::Pens::last();
+        pens.tool = Tool::Hide;
+        Rc::new(Mark::new(Annotation { to, ..pens.start(from, 1).unwrap() }))
+    }
+
+    #[gpui::test]
+    fn what_the_overlay_hides_is_hidden_in_every_mode(cx: &mut gpui::TestAppContext) {
+        let view = overlay("modes", cx);
+        view.update(cx, |v, cx| {
+            Rc::make_mut(&mut v.marks).push(hidden((20.0, 20.0), (60.0, 40.0)));
+            for mode in [SnipMode::Region, SnipMode::Screen] {
+                v.set_mode(mode, cx);
+                let r = v.candidate().expect("a picture to take");
+                assert_eq!(v.placed_marks(r, true).len(), v.shown_marks().len(), "{mode:?}");
+                assert_eq!(v.shown_marks().len(), 1, "{mode:?}");
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn a_mark_still_being_drawn_is_in_the_picture(cx: &mut gpui::TestAppContext) {
+        let view = overlay("draft", cx);
+        view.update(cx, |v, _| {
+            v.undone.push(hidden((1.0, 1.0), (9.0, 9.0)));
+            v.draft = Some(hidden((20.0, 20.0), (60.0, 40.0)));
+            v.keep_draft();
+            assert_eq!((v.shown_marks().len(), v.undone.len(), v.draft.is_some()), (1, 0, false));
+            v.draft = Some(hidden((20.0, 20.0), (20.5, 20.0)));
+            v.keep_draft();
+            assert_eq!(v.shown_marks().len(), 1, "a slip of the hand hides nothing");
+        });
+    }
 
     #[test]
     fn a_toolbar_takes_two_rows_only_where_its_mode_does_not_fit() {

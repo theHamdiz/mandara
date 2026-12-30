@@ -12557,6 +12557,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "सुरुवातीसाठी HH:MM; --minutes N (नसल्यास 60) किंवा वेळेशिवाय --days N; --repeat never, daily, weekly, monthly किंवा yearly"
 "Monthly" = "दरमहा"
 "My events" = "माझे कार्यक्रम"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "तुम्ही स्वतः जोडलेल्या कार्यक्रमांचा रंग, जसे #1e1e2e; रिकामे असल्यास थीमचा अॅक्सेंट रंग"
 "New event" = "नवीन कार्यक्रम"
 "No event “{id}”" = "“{id}” कार्यक्रम नाही"
 "Repeats" = "पुनरावृत्ती"

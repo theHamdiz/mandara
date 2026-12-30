@@ -12899,6 +12899,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM は開始時刻。--minutes N(省略時 60)、時刻がなければ --days N。--repeat never、daily、weekly、monthly、yearly"
 "Monthly" = "毎月"
 "My events" = "自分の予定"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "自分で追加した予定の色（例: #1e1e2e）。空欄ならテーマのアクセントカラーになります"
 "New event" = "新しい予定"
 "No event “{id}”" = "予定「{id}」はありません"
 "Repeats" = "繰り返し"

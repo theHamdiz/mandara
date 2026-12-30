@@ -257,7 +257,13 @@ fn merged(opened: &Draft, wanted: Draft, now: Draft) -> Draft {
     if wanted.title != opened.title {
         out.title = wanted.title;
     }
-    if (wanted.all_day, wanted.start, wanted.end) != (opened.all_day, opened.start, opened.end) {
+    // Whole days have no times: the form's are for when it is given some.
+    let moved = if wanted.all_day && opened.all_day {
+        (wanted.start.date(), wanted.end.date()) != (opened.start.date(), opened.end.date())
+    } else {
+        (wanted.all_day, wanted.start, wanted.end) != (opened.all_day, opened.start, opened.end)
+    };
+    if moved {
         (out.all_day, out.start, out.end) = (wanted.all_day, wanted.start, wanted.end);
     }
     if wanted.repeat != opened.repeat {
@@ -276,6 +282,8 @@ struct Handles {
     cancel: FocusHandle,
 }
 
+type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
 struct Form {
     /// Tells this form from a later one, for a save that ends late.
     serial: u64,
@@ -290,12 +298,16 @@ struct Form {
     /// Wheel travel over a time not yet turned into a step.
     wheel: f32,
     saving: bool,
+    /// What the running save writes, to tell what was changed since.
+    sent: Option<Draft>,
     problem: Option<SharedString>,
     /// Delete was pressed once.
     asking: bool,
     /// The title takes the keyboard at the next frame.
     focus_title: bool,
     handles: Handles,
+    /// What a press on each choice of how often does, made once.
+    repeats: [Press; Repeat::ALL.len()],
     labels: Labels,
 }
 
@@ -352,10 +364,12 @@ fn open(editing: Option<(String, Draft)>, fields: Fields, cx: &mut App) {
         digits: None,
         wheel: 0.0,
         saving: false,
+        sent: None,
         problem: None,
         asking: false,
         focus_title: true,
         handles,
+        repeats: Repeat::ALL.map(|r| -> Press { Rc::new(move |_, cx| update(cx, |f| f.fields.repeat = r)) }),
         labels: Labels::default(),
     };
     FORM.with(|slot| slot.replace(Some(form)));
@@ -500,6 +514,7 @@ fn save(cx: &mut App) {
             return None;
         }
         (form.saving, form.problem) = (true, None);
+        form.sent = Some(wanted.clone());
         Some((form.serial, form.editing.clone(), wanted))
     }) else {
         return;
@@ -522,6 +537,7 @@ fn delete(cx: &mut App) {
             return None;
         }
         (form.saving, form.problem) = (true, None);
+        form.sent = None;
         Some((form.serial, id.clone()))
     })
     .flatten();
@@ -533,7 +549,8 @@ fn delete(cx: &mut App) {
 }
 
 /// Closes the form once its change is made, showing `day`; a failure is
-/// shown and keeps what was typed.
+/// shown and keeps what was typed. What was changed while it was saved keeps
+/// the form open too, on the event as it was saved.
 fn finish(serial: u64, task: gpui::Task<Result<own::Entry, Problem>>, day: Option<NaiveDate>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let result = task.await;
@@ -550,7 +567,17 @@ fn finish(serial: u64, task: gpui::Task<Result<own::Entry, Problem>>, day: Optio
                 return;
             }
             match result {
-                Ok(_) => {
+                Ok(entry) => {
+                    let more = with(|form| {
+                        let more = form.sent.take().is_some_and(|sent| sent != form.fields.draft(&form.title.read(cx).value));
+                        if more {
+                            (form.saving, form.editing) = (false, Some((entry.id, entry.draft)));
+                        }
+                        more
+                    });
+                    if more == Some(true) {
+                        return super::panel::refresh(cx);
+                    }
                     close(cx);
                     if let Some(day) = day {
                         super::panel::go_to(day, cx);
@@ -693,10 +720,7 @@ impl Form {
         let toggle = controls::action(toggle, palette, Rc::new(|_, cx| update(cx, |f| f.fields.set_all_day(!f.fields.all_day))))
             .track_focus(&self.handles.all_day)
             .focus_visible(move |s| s.border_color(focus.hsla()));
-        let repeats = Repeat::ALL
-            .into_iter()
-            .map(|r| Segment { label: repeat_label(r).into(), icon: None, active: self.fields.repeat == r, on_click: Rc::new(move |_, cx| update(cx, |f| f.fields.repeat = r)) })
-            .collect();
+        let repeats = Repeat::ALL.iter().zip(&self.repeats).map(|(&r, press)| Segment { label: repeat_label(r).into(), icon: None, active: self.fields.repeat == r, on_click: press.clone() });
         let card = glass_card(palette)
             .id("event-form")
             .track_focus(&self.handles.form)

@@ -59,6 +59,8 @@ pub struct CalendarStore {
     pub generation: u64,
     /// The newest reload started; an older one finishing later is dropped.
     reload_seq: u64,
+    /// The newest reload that finished.
+    reloaded: u64,
     loaded: Option<Vec<CalendarSource>>,
     /// Whether events were on for the last load: with no source to tell the
     /// two apart, the person's own events still come and go with it.
@@ -66,7 +68,7 @@ pub struct CalendarStore {
     /// The person's own events file, and whether it is there.
     own_path: PathBuf,
     own_there: bool,
-    /// The newest change to it that shows ([`own::revision`]).
+    /// The newest read or change of it that shows ([`Done::revision`]).
     own_revision: u64,
     loading: bool,
     last_check: Option<DateTime<Local>>,
@@ -97,8 +99,8 @@ struct OwnFile {
 
 /// Reads the person's own events (nothing but a look when there is no file).
 fn read_own(path: &std::path::Path) -> OwnFile {
-    let revision = own::revision();
-    let (there, (events, error)) = match own::load(path) {
+    let (file, revision) = own::load_counted(path);
+    let (there, (events, error)) = match file {
         Ok(None) => (false, (Vec::new(), None)),
         Ok(Some(text)) => (true, own::parse(&text)),
         Err(problem) => (true, (Vec::new(), Some(problem))),
@@ -212,7 +214,7 @@ impl CalendarStore {
                     tracing::warn!("calendar source {i}: {err}");
                 }
                 match own {
-                    Some(own) if own.revision >= this.own_revision => {
+                    Some(own) if own.revision > this.own_revision => {
                         if let Some(problem) = &own.error {
                             tracing::warn!("own events: {problem}");
                             errors.push((OWN, problem.to_string()));
@@ -229,6 +231,7 @@ impl CalendarStore {
                 this.errors = errors;
                 this.loading = false;
                 this.generation += 1;
+                this.reloaded = seq;
                 this.plan_reminders(cx);
                 cx.notify();
             });
@@ -462,14 +465,16 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new_output("calendar refresh", tk("Fetch every calendar again now"), |_, cx| {
             let store = store(cx).ok_or("the calendar isn't running")?;
             let cfg = config(cx).read(cx).snapshot();
-            let before = store.read(cx).generation;
-            store.update(cx, |s, cx| s.reload(&cfg.calendar, cx));
+            let asked = store.update(cx, |s, cx| {
+                s.reload(&cfg.calendar, cx);
+                s.reload_seq
+            });
             let (tx, rx) = async_channel::bounded(REPLY_QUEUE);
             cx.spawn(async move |cx| {
-                // Reply once the reload lands.
+                // Reply once the reload lands, or the newer one that replaced it.
                 loop {
                     cx.background_executor().timer(RELOAD_POLL).await;
-                    let done = cx.update(|cx| store.read(cx).generation != before);
+                    let done = cx.update(|cx| store.read(cx).reloaded >= asked);
                     if done {
                         let n = cx.update(|cx| store.read(cx).events.len());
                         let _ = tx.send(Ok(json!({ "events": n }).to_string())).await;

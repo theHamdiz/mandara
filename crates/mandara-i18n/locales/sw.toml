@@ -12556,6 +12556,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM ya kuanza; --minutes N (60 isipotajwa) au, bila saa, --days N; --repeat never, daily, weekly, monthly au yearly"
 "Monthly" = "Mwezi"
 "My events" = "Matukio yangu"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "Rangi ya matukio unayoongeza mwenyewe, kama #1e1e2e; ikiwa tupu ni rangi kuu ya mandhari"
 "New event" = "Tukio jipya"
 "No event “{id}”" = "Hakuna tukio “{id}”"
 "Repeats" = "Marudio"

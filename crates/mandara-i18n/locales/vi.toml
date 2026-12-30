@@ -12556,6 +12556,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM là giờ bắt đầu; --minutes N (mặc định 60) hoặc, khi không có giờ, --days N; --repeat never, daily, weekly, monthly hoặc yearly"
 "Monthly" = "Tháng"
 "My events" = "Sự kiện của tôi"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "Màu của các sự kiện bạn tự thêm, ví dụ #1e1e2e; để trống thì dùng màu nhấn của chủ đề"
 "New event" = "Sự kiện mới"
 "No event “{id}”" = "Không có sự kiện “{id}”"
 "Repeats" = "Lặp lại"

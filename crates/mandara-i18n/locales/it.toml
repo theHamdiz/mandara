@@ -12557,6 +12557,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM per l'ora di inizio; --minutes N (60 se manca) o, senza ora, --days N; --repeat never, daily, weekly, monthly o yearly"
 "Monthly" = "Mese"
 "My events" = "I miei eventi"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "Il colore degli eventi che aggiungi tu, come #1e1e2e; se vuoto, il colore d'accento del tema"
 "New event" = "Nuovo evento"
 "No event “{id}”" = "Nessun evento “{id}”"
 "Repeats" = "Ripetizione"

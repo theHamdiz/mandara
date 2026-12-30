@@ -589,11 +589,12 @@ struct Dots {
 impl Dots {
     fn update(&mut self, first: NaiveDate, cfg: &ShellConfig, cx: &App) {
         let generation = crate::calendar::store(cx).map_or(0, |s| s.read(cx).generation);
-        let key = (generation, first, cfg.calendar.enabled, cfg.calendar.my_events_color.clone(), cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| s.color.clone()).collect());
-        if self.key.as_ref() == Some(&key) {
+        let c = &cfg.calendar;
+        let colors = || c.sources.iter().filter(|s| s.enabled).map(|s| &s.color);
+        if self.key.as_ref().is_some_and(|(g, f, on, own, theirs)| (*g, *f, *on, own) == (generation, first, c.enabled, &c.my_events_color) && theirs.iter().eq(colors())) {
             return;
         }
-        self.key = Some(key);
+        self.key = Some((generation, first, c.enabled, c.my_events_color.clone(), colors().cloned().collect()));
         self.cells = vec![SmallVec::new(); GRID_DAYS];
         let Some(store) = crate::calendar::store(cx).filter(|_| cfg.calendar.enabled) else { return };
         let end = first + TimeDelta::days(GRID_DAYS as i64);
@@ -632,6 +633,8 @@ struct AgendaRow {
 #[derive(Default)]
 struct Agenda {
     key: Option<(u64, i64, NaiveDate, Opts, (bool, bool, u32, i64), (bool, bool))>,
+    /// The colour one's own events were listed in.
+    own_color: String,
     show: bool,
     title: SharedString,
     badge: Option<SharedString>,
@@ -646,10 +649,11 @@ impl Agenda {
         let limit = cfg.plugins.setting(crate::plugins::clock::ID, "agenda_rows", DEFAULT_AGENDA_ROWS).clamp(AGENDA_ROWS_RANGE.0, AGENDA_ROWS_RANGE.1);
         let opts = (cfg.calendar.enabled, cfg.calendar.hide_past, cfg.calendar.agenda_days, limit);
         let key = (generation, fmt::local_stamp(now, false), selected, o, opts, (cfg.general.clock_24h, cfg.datetime.leading_zero_12h));
-        if self.key == Some(key) {
+        if self.key == Some(key) && self.own_color == cfg.calendar.my_events_color {
             return;
         }
         self.key = Some(key);
+        self.own_color.clone_from(&cfg.calendar.my_events_color);
         let today = now.date_naive();
         let is_today = selected == today;
         let has_sources = cfg.calendar.enabled && store.as_ref().is_some_and(|s| s.read(cx).has_sources());
@@ -1196,8 +1200,8 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
         let radius = PanelShape::of(cx).inner(PAD_PX);
         let today = now.date_naive();
         let width = PANEL_W_PX + if week_numbers { WEEK_COL_PX } else { 0.0 };
-        let pattern = if event_form::is_open() { cfg.datetime.automatic_time(cfg.general.clock_24h, false) } else { String::new() };
-        let form = event_form::card(&event_form::Frame { opts: o, pattern: &pattern, today, width: width - PAD_PX * 2.0, radius, numbers: num_font(&o, cx) }, palette, window, cx);
+        let pattern = if event_form::is_open() { cfg.datetime.automatic_minutes(cfg.general.clock_24h) } else { "" };
+        let form = event_form::card(&event_form::Frame { opts: o, pattern, today, width: width - PAD_PX * 2.0, radius, numbers: num_font(&o, cx) }, palette, window, cx);
         let below = match &form {
             Some((_, h)) => GAP_PX + h,
             None if c.agenda.show => GAP_PX + c.agenda.height(),

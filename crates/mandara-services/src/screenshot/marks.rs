@@ -53,9 +53,23 @@ impl Annotation {
         Self { kind, from: at, to: at, trail, color, width }
     }
 
-    /// The same mark with `origin` as its zero, `scale` times as large.
-    pub fn placed(&self, origin: (f32, f32), scale: f32) -> Self {
-        let at = |p: (f32, f32)| ((p.0 - origin.0) * scale, (p.1 - origin.1) * scale);
+    /// The whole pixels its area touches at `scale`: left, top, right and
+    /// bottom. What hides something hides all of them, on screen and in the
+    /// picture.
+    pub fn pixels(&self, scale: f32) -> (f32, f32, f32, f32) {
+        let (l, t, r, b) = self.area();
+        ((l * scale).floor().max(0.0), (t * scale).floor().max(0.0), (r * scale).ceil(), (b * scale).ceil())
+    }
+
+    /// The same mark `scale` times as large, in a picture whose first pixel
+    /// is `origin`.
+    pub fn placed(&self, origin: (u32, u32), scale: f32) -> Self {
+        let (x, y) = (origin.0 as f32, origin.1 as f32);
+        if matches!(self.kind, AnnotationKind::Hide(_)) {
+            let (l, t, r, b) = self.pixels(scale);
+            return Self { from: (l - x, t - y), to: (r - x, b - y), trail: Vec::new(), width: self.width * scale, ..*self };
+        }
+        let at = |p: (f32, f32)| (p.0 * scale - x, p.1 * scale - y);
         Self { from: at(self.from), to: at(self.to), trail: self.trail.iter().copied().map(at).collect(), width: self.width * scale, ..*self }
     }
 
@@ -248,6 +262,24 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_area_is_the_same_pixels_on_screen_and_in_the_picture() {
+        for scale in [1.0, 1.1, 1.2, 1.25, 4.0 / 3.0, 1.5, 1.7, 2.0] {
+            for crop in [(0, 0), (1, 1), (13, 7), (333, 211)] {
+                for edge in 0..200 {
+                    let edge = 300.0 + edge as f32 * 0.25;
+                    let a = Annotation { to: (edge, edge), ..Annotation::new(AnnotationKind::Hide(Hide::Blur), (edge + 40.0, edge + 20.0), RED, 8.0) };
+                    let (l, t, r, b) = a.pixels(scale);
+                    let (x, y) = (crop.0 as f32, crop.1 as f32);
+                    assert_eq!(a.placed(crop, scale).pixels(1.0), ((l - x).max(0.0), (t - y).max(0.0), r - x, b - y), "{scale} {crop:?} {edge}");
+                }
+            }
+        }
+        // 25 at 1.2 is a hair over 30: the column it touches is hidden too.
+        let a = Annotation { to: (25.0, 25.0), ..Annotation::new(AnnotationKind::Hide(Hide::Blur), (5.0, 5.0), RED, 8.0) };
+        assert_eq!(a.placed((1, 0), 1.2).to.0 + 1.0, a.pixels(1.2).2);
+    }
+
+    #[test]
     fn a_step_shows_its_number_inside_its_disc() {
         for number in [1, 7, 10, 88, 123] {
             let mut img = black();
@@ -263,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_mark_is_the_same_at_another_scale() {
-        let a = mark(AnnotationKind::Pen, 4.0).placed((10.0, 10.0), 2.0);
+        let a = mark(AnnotationKind::Pen, 4.0).placed((20, 20), 2.0);
         assert_eq!((a.from, a.to, a.width), ((20.0, 20.0), (140.0, 140.0), 8.0));
         assert_eq!(a.trail[1], (80.0, 40.0));
     }

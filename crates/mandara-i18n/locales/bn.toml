@@ -12660,6 +12660,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "শুরুর জন্য HH:MM; --minutes N (না দিলে 60) বা সময় ছাড়া --days N; --repeat never, daily, weekly, monthly বা yearly"
 "Monthly" = "মাস"
 "My events" = "আমার ইভেন্ট"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "আপনার নিজের যোগ করা ইভেন্টের রং, যেমন #1e1e2e; খালি থাকলে থিমের অ্যাকসেন্ট রং"
 "New event" = "নতুন ইভেন্ট"
 "No event “{id}”" = "“{id}” নামে কোনো ইভেন্ট নেই"
 "Repeats" = "পুনরাবৃত্তি"

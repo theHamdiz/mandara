@@ -231,12 +231,14 @@ displays at negative layout coordinates.
   script.
 - **Your own events**: the **+** beside the month (or `N`) adds one on the
   selected day: a title, all day or from one time to another, and whether it
-  repeats every day, week, month or year. Press an event of yours in the
+  repeats every day, week, month or year. One with a time
+  reminds you before it starts. Press an event of yours in the
   day's list to change or delete it; one that repeats changes as a whole.
   Tab walks the form, Enter saves and Esc leaves it. An event keeps its
   time on the clock when the clocks change. They are kept in one standard
-  file, `~/.local/share/mandara/my-events.ics`, made with your first event
-  and never sent anywhere; what another app wrote in it stays, and a file
+  file, `~/.local/share/mandara/my-events.ics` (or
+  `$XDG_DATA_HOME/mandara/my-events.ics` when you set that), made with your
+  first event and never sent anywhere; what another app wrote in it stays, and a file
   Mandara can't read is left alone. `calendar event` does the same from a
   script.
 - **Calendar events**: subscribe to ICS feeds (`https://` / `webcal://`) or

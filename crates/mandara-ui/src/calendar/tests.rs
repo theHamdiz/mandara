@@ -104,6 +104,27 @@ async fn a_change_during_a_reload_is_not_lost(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_reload_counts_as_done_only_once_it_landed(cx: &mut TestAppContext) {
+    let (_dir, _path) = calendar(cx);
+    let asked = cx.update(|cx| {
+        let cfg = config(cx).read(cx).snapshot();
+        store(cx).unwrap().update(cx, |s, cx| {
+            s.reload(&cfg.calendar, cx);
+            // Asked again before the first one landed: only this one will.
+            s.reload(&cfg.calendar, cx);
+            s.reload_seq
+        })
+    });
+    let own = cx.update(|cx| change_own(|path| own::apply(&path, &Change::Add(draft("Dentist", 5))), cx));
+    let early = cx.update(|cx| store(cx).unwrap().read(cx).reloaded);
+    assert!(early < asked);
+    own.await.unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(store(cx).unwrap().read(cx).reloaded, asked));
+    assert_eq!(titles(cx), ["Dentist"]);
+}
+
+#[gpui::test]
 async fn events_switched_off_stay_out_of_sight(cx: &mut TestAppContext) {
     let (_dir, path) = calendar(cx);
     cx.update(|cx| update_config(cx, |c| c.calendar.enabled = false));

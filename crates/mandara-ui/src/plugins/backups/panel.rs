@@ -108,7 +108,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         let shared = model.clone();
         super::super::extras::Segment { label: label.into(), icon: Some(glyph), active: selected_page == page || page == Page::Cleanup && selected_page == Page::Maintenance,
             on_click: Rc::new(move |_, cx| { shared.borrow_mut().select_page(page); if page == Page::Archive { jobs::refresh(&shared, true, cx); } shared.borrow().views.notify(cx); }) }
-    }).collect(), p);
+    }), p);
     body = body.child(navigation);
     if selected_page != Page::Archive {
         if let Some(error) = &state.error { body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(error.clone()))); }
