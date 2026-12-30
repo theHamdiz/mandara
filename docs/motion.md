@@ -108,7 +108,7 @@ makes that surface's transitions instant; 1 keeps the global speed; 2 doubles
 it. These controls cover surface opening, closing and movement. Plugin content
 keeps its own animation settings and still respects global reduced motion.
 The dock's own animations have their styles under **Dock** below, and
-**Studio → Dock** still switches the launch and attention feedback off;
+**Studio → Dock → Behaviour** still switches the launch and attention feedback off;
 wallpaper depth is controlled by the **Wallpaper depth** plugin.
 
 Mandara's springs can change target halfway through a transition while keeping

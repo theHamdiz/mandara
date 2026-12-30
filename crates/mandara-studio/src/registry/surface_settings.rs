@@ -12,6 +12,9 @@ use super::{Control, Section, Setting, s, span};
 
 /// Group names.
 pub const APPEARANCE: &str = tk("Appearance");
+/// The bar's edge: its corners, rim and shadow.
+pub const BAR_EDGE: &str = tk("Border & shadow");
+pub const BAR_TEXT: &str = tk("Text & icons");
 pub const PANELS: &str = tk("Drop-down panels");
 /// How drop-down panels open (animation and spring).
 pub const PANEL_MOTION: &str = tk("Panel animation");
@@ -334,7 +337,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_EDGE,
             "/bar/rim_width",
             tk("Rim width"),
             tk("Thickness of the glass edge highlight"),
@@ -342,7 +345,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_EDGE,
             "/bar/rim_intensity",
             tk("Rim intensity"),
             tk("Strength of the glass edge highlight and shade"),
@@ -350,7 +353,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_EDGE,
             "/bar/shadow",
             tk("Shadow"),
             tk("A soft shadow under the bar"),
@@ -358,7 +361,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_EDGE,
             "/bar/shadow_strength",
             tk("Shadow strength"),
             tk("How dark the bar's shadow is"),
@@ -366,7 +369,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_TEXT,
             "/bar/text_scale",
             tk("Text size"),
             tk("Bar text relative to the interface text size"),
@@ -374,7 +377,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_TEXT,
             "/bar/icon_scale",
             tk("Icon size"),
             tk("Bar icons relative to their designed size"),
@@ -382,7 +385,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            APPEARANCE,
+            BAR_TEXT,
             "/bar/font_weight",
             tk("Text weight"),
             tk("Weight of bar text; items keep their own emphasis"),

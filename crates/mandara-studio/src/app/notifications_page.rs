@@ -1,19 +1,18 @@
-//! Studio → Notifications: popups, timeouts, do not disturb and history
-//! (registry rows), plus the per-app rules editor: match an app (and
+//! Studio → Notifications, in tabs: popups, do not disturb and history
+//! (registry rows), and the per-app rules editor: match an app (and
 //! optionally its title, text or category), then block it, keep it out of
 //! popups / the history / sounds, let it through do not disturb, change
 //! its urgency or popup time. Apps that sent notifications recently are
 //! offered as one-click rules.
 //!
 //! Studio → Privacy: the indicator switches plus the per-device ignore lists.
-//! Studio → On-screen displays is registry rows only (default arm).
 
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
 use mandara_config::alerts::{NotificationRule, UrgencyLevel};
@@ -23,7 +22,7 @@ use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 use mandara_ui::update_config;
 
-use super::compositor_page::{badge, button, card, chip, group_title, heading, regex_problem};
+use super::compositor_page::{badge, button, card, chip, heading, regex_problem};
 use super::{StudioView, grouped};
 use crate::registry::{self, Section};
 use crate::tokens::*;
@@ -328,7 +327,7 @@ impl StudioView {
                     .px(px(SPACE_4_PX))
                     .text_size(px(TEXT_12_PX))
                     .text_color(p.on_surface_variant.hsla())
-                    .child(mandara_ui::bidi::paragraph(t("No rules yet: every app follows the settings above."))),
+                    .child(mandara_ui::bidi::paragraph(t("No rules yet: every app follows your notification settings."))),
             );
         }
         // One-click rules for apps that notified recently.
@@ -387,40 +386,19 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        use registry::alert_settings::{POPUP_CONTENT, POPUPS, TIMEOUTS};
-        let popup = |s: &&registry::Setting| {
-            s.group == POPUPS || s.group == POPUP_CONTENT || s.group == TIMEOUTS
+        let tab = self.section_tab_of(Section::Notifications);
+        let body = match tab.slug {
+            "rules" => vec![self.notification_rules(cfg, p, cx)],
+            "popups" => vec![
+                self.try_row(Section::Notifications, "message", Some(t("Send a sample notification")), p, cx),
+                self.tab_rows(tab, cfg, p, cx),
+            ],
+            _ => vec![self.tab_rows(tab, cfg, p, cx)],
         };
-        let first = self.rows(
-            registry::in_section(Section::Notifications).filter(popup),
-            cfg,
-            p,
-            cx,
-        );
-        let rules = self.notification_rules(cfg, p, cx);
-        let rest = self.rows(
-            registry::in_section(Section::Notifications).filter(|s| !popup(s)),
-            cfg,
-            p,
-            cx,
-        );
-        div()
-            .row()
-            .flex_col()
-            .gap(px(SPACE_26_PX))
-            .child(first)
-            .child(
-                div()
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_10_PX))
-                    .child(group_title(t("Rules"), p))
-                    .child(rules),
-            )
-            .child(rest)
-            .into_any_element()
+        self.section_page("notifications-tabs", tab, body, p, window, cx)
     }
 
     /// One ignore list (`[privacy] ignore_*`) as removable chips plus a field.
@@ -544,9 +522,9 @@ impl StudioView {
         if chip_on && !placed && cfg.privacy.indicators {
             let open = button("privacy-open-bars", Section::Bars.icon(), Section::Bars.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Bars, cx)));
             let (title, caption) = if hidden {
-                (t("The bar chip is hidden"), tf("Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+                (t("The bar chip is hidden"), tf("Press the eye on “{name}” in Studio → Bars → Items to show it again; on-screen displays work either way.", &[("name", &t("Privacy"))]))
             } else {
-                (t("The bar chip isn't placed"), tf("Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
+                (t("The bar chip isn't placed"), tf("Add the “{name}” plugin to the bar (Studio → Bars → Items) to see the indicator there; on-screen displays work either way.", &[("name", &t("Privacy"))]))
             };
             shown.push(
                 grouped::row(Some("info"), title)

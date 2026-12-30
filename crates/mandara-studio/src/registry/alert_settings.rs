@@ -170,7 +170,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Notifications,
-            POPUPS,
+            TIMEOUTS,
             "/notifications/progress_bar",
             tk("Countdown line"),
             tk("A thin line along a popup's edge shows the time left"),
@@ -178,7 +178,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Notifications,
-            POPUPS,
+            TIMEOUTS,
             "/notifications/pause_on_hover",
             tk("Pause on hover"),
             tk("A popup under the pointer doesn't time out"),
@@ -347,7 +347,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Notifications,
-            HISTORY,
+            POPUPS,
             "/notifications/min_urgency",
             tk("Pop up for"),
             tk("Below this, notifications go straight to the history"),
