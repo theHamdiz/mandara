@@ -302,7 +302,7 @@ DesktopNames=niri
             ("labwc", "Exec=labwc"),
             ("jay", "Exec=jay run\nDesktopNames=jay"),
             ("pinnacle", "Exec=pinnacle-session\nDesktopNames=pinnacle"),
-            ("zoolander", "Exec=zoolander-session\nDesktopNames=Zoolander"),
+            ("Zoolander", "Exec=zoolander-session\nDesktopNames=Zoolander"),
             ("scroll", "Exec=scroll\nDesktopNames=scroll;wlroots"),
             ("dwl", "Exec=dwl -s mandara\nDesktopNames=dwl;wlroots"),
             ("custom", "Exec=env WLR_RENDERER=vulkan /opt/wm/start %U"),
