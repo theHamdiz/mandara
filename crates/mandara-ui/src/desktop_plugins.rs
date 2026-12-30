@@ -368,8 +368,8 @@ pub fn register(r: &mut PluginRegistry) {
     let fun: [(&str, &'static str, &'static str, &'static str, fn() -> WidgetKind, bool); 8] = [
         ("cat", tk("Desk cat"), tk("Breathes, looks around, sleeps at night, sways to music and purrs when you click it"), "pet-cat", || WidgetKind::Pet(PetWidget::default()), true),
         ("dog", tk("Desk dog"), tk("Fluffy, curly-tailed, and wags when you click it"), "pet-dog", || pet_of(PetAnimal::Dog), true),
-        ("rabbit", tk("Desk rabbit"), tk("Long-eared and quiet, curled up at night"), "pet-rabbit", || pet_of(PetAnimal::Rabbit), false),
-        ("fox", tk("Desk fox"), tk("Black socks and a big brush of a tail"), "pet-fox", || pet_of(PetAnimal::Fox), false),
+        ("rabbit", tk("Desk rabbit"), tk("Long-eared and quiet, curled up at night"), "pet-rabbit", || pet_of(PetAnimal::Rabbit), true),
+        ("fox", tk("Desk fox"), tk("Black socks and a big brush of a tail"), "pet-fox", || pet_of(PetAnimal::Fox), true),
         ("bubbles", tk("Bubbles"), tk("Soap bubbles drifting up while the desktop shows"), "droplet", || WidgetKind::Bubbles(BubblesWidget::default()), false),
         ("photo", tk("Photo frame"), tk("Pictures from a folder, a new one every so often"), "image", || WidgetKind::Photo(PhotoWidget::default()), true),
         ("polaroid", tk("Polaroid"), tk("A picture in a white print border, a little crooked"), "image", || WidgetKind::Photo(PhotoWidget { width: POLAROID_PX, height: POLAROID_PX, look: Look { chrome: Chrome::Polaroid, shadow: ShadowKind::Soft, ..Look::default() }, ..PhotoWidget::default() }), false),

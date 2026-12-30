@@ -433,7 +433,7 @@ Widgets, and pick a **cat**, a **dog**, a **rabbit** or a **fox**.
 - **Click one** and it closes its eyes, leans in and shows you some hearts. The
   dog wags.
 - **Make it yours.** Studio has its animal, its coat (four each, three for the
-  fox), its size from 60 to 400 pixels, and a name it shows when you click it.
+  fox), its size from 40 to 400 pixels, and a name it shows when you click it.
   Add as many as you like, on any monitor.
 - **It stays light.** A pet is drawn hair by hair once, in the background, at
   the size you chose. After that Mandara only places those pictures, 12 times a

@@ -40,7 +40,7 @@ use mandara_i18n::{Lang, t, tf, tk, tr};
 use mandara_plugins::{DesktopWidgetType, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use mandara_ui::backdrop::paint::FontNames;
-use mandara_ui::backdrop::widgets::{PreviewLayer, render_image};
+use mandara_ui::backdrop::widgets::{PreviewLayer, pets::Drawn, render_image};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::desktop_plugins::{self as dp, face_label, vis_label};
 use mandara_ui::lock::paint::TextPainter;
@@ -113,6 +113,9 @@ struct PageState {
     painter: Option<TextPainter>,
     /// Each gallery kind's tile (by kind key) and the key it was painted for.
     tiles: HashMap<String, (u64, Arc<RenderImage>)>,
+    /// Pets being drawn for a tile of this size (`None`), and drawn ones
+    /// until the tile is painted.
+    pets: HashMap<(String, (u32, u32)), Option<Option<Drawn>>>,
     density: f32,
     /// Each painted widget's picture, by widget id.
     layers: HashMap<String, Layer>,
@@ -552,11 +555,41 @@ impl StudioView {
         if let Some((_, img)) = cx.global::<PageState>().tiles.get(tile).filter(|(old, _)| *old == k) {
             return Some(img.clone());
         }
+        let mut pet = None;
+        if let [widget] = widgets
+            && let Some(draw) = mandara_ui::backdrop::widgets::gallery::pet_for(widget, size)
+        {
+            // Drawn in the background: until then the tile it had, or its icon.
+            let slot = (tile.to_string(), size);
+            let s = cx.global_mut::<PageState>();
+            match s.pets.get(&slot) {
+                Some(Some(Some(_))) => pet = s.pets.remove(&slot).flatten().flatten(),
+                known => {
+                    if known.is_none() {
+                        // One at the size the tile had before is of no use now.
+                        s.pets.retain(|(t, _), _| t != tile);
+                        s.pets.insert(slot.clone(), None);
+                        let drawn = cx.background_executor().spawn(async move { draw() });
+                        cx.spawn(async move |this, cx| {
+                            let drawn = drawn.await;
+                            let _ = this.update(cx, |_, cx| {
+                                if let Some(waiting) = cx.global_mut::<PageState>().pets.get_mut(&slot) {
+                                    *waiting = Some(drawn);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    return cx.global::<PageState>().tiles.get(tile).map(|(_, img)| img.clone());
+                }
+            }
+        }
         let s = cx.global_mut::<PageState>();
         let text = s.painter.get_or_insert_with(TextPainter::new);
         text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
         let rgba = if let [widget] = widgets {
-            mandara_ui::backdrop::widgets::gallery::thumbnail(widget, size, &fonts, p, text)?
+            mandara_ui::backdrop::widgets::gallery::thumbnail_of(widget, pet, size, &fonts, p, text)?
         } else {
             let shown: Vec<_> = widgets.iter().enumerate().map(|(i, widget)| {
                 let mut widget = widget.clone();
