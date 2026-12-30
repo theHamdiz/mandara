@@ -6,13 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Lists inside a page scroll on their own.
+Lists inside a page scroll on their own, and the Main Menu's corners match the bar.
 
 ### Fixed
 
 - **Scrolling a list no longer moves the page behind it.** In Studio and
   everywhere else, a list inside a page scrolls alone until it reaches its end,
   and only then the page goes on. Thanks to @Asanilo.
+- **Bright windows no longer show through the Main Menu's corners.** The two
+  curved corners now take the bar's colour, and the tab that slides out under
+  the pointer stays solid. Thanks to @Nasrullaunais.
 
 ## 0.76.0 — 2026-12-30
 
