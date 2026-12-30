@@ -3588,7 +3588,7 @@ impl Interactivity {
                         delta.y = Pixels::ZERO;
                     }
                     // What is left must not turn into the direction taken.
-                    let restrict_scroll_to_axis = restrict_scroll_to_axis || taken.x || taken.y;
+                    let keep_directions = restrict_scroll_to_axis || taken.x || taken.y;
 
                     if restrict_scroll_to_axis
                         && event.delta.precise()
@@ -3602,7 +3602,7 @@ impl Interactivity {
                     let mut delta_x = match overflow.x {
                         Overflow::Scroll if !delta.x.is_zero() => delta.x,
                         Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.y != Overflow::Scroll =>
+                            if !keep_directions && overflow.y != Overflow::Scroll =>
                         {
                             delta.y
                         }
@@ -3611,7 +3611,7 @@ impl Interactivity {
                     let mut delta_y = match overflow.y {
                         Overflow::Scroll if !delta.y.is_zero() => delta.y,
                         Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.x != Overflow::Scroll =>
+                            if !keep_directions && overflow.x != Overflow::Scroll =>
                         {
                             delta.x
                         }
@@ -6629,5 +6629,57 @@ mod tests {
         scroll(250., -40., 0.);
         assert_eq!(at(&page), (0., -30.));
         assert!(at(&strip).0 < 0.);
+    }
+
+    /// Mandara patch: a box that scrolls both ways in a page that does too.
+    struct NestedBothWays {
+        page: ScrollHandle,
+        inner: ScrollHandle,
+    }
+
+    impl Render for NestedBothWays {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let both = |id: &'static str, handle: &ScrollHandle| {
+                div().id(id).overflow_scroll().track_scroll(handle)
+            };
+            let inner = both("inner", &self.inner)
+                .flex_none()
+                .size(px(100.))
+                .child(div().size(px(900.)));
+            both("page", &self.page)
+                .size_full()
+                .child(div().size(px(3000.)).child(inner))
+        }
+    }
+
+    #[gpui::test]
+    fn a_direction_left_over_never_locks_the_area_around(cx: &mut TestAppContext) {
+        let page = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (page, inner) = (page.clone(), inner.clone());
+                move |_, _| NestedBothWays { page, inner }
+            })
+            .into();
+        for (dx, dy) in [(-10., -20.), (-4., -3.)] {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(50.), px(50.)),
+                        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        }
+        // The box moves by the larger part of each; the page by the rest.
+        assert_eq!(inner.offset(), point(px(-4.), px(-20.)));
+        assert_eq!(page.offset(), point(px(-10.), px(-3.)));
     }
 }

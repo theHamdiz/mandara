@@ -919,7 +919,8 @@ alone. An area at its end takes nothing, so the next one out goes on. A wheel
 turned sideways by a horizontal strip still scrolls the page too, as before.
 `on_scroll` listeners hear every event as they did.
 
-* Test: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`.
+* Tests: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`
+  and `elements::div::tests::a_direction_left_over_never_locks_the_area_around`.
 
 ## Packaging changes
 
