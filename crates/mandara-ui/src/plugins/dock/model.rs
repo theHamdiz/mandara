@@ -982,6 +982,16 @@ pub fn exec_with_uri(exec: &str, uri: &str) -> String {
 /// logical px (prevents jumping when a clock or counter changes by a few px).
 pub const INLINE_HYSTERESIS_PX: f32 = 16.0;
 
+/// The share of the icons' swelling (0 none, 1 all) that keeps a dock of
+/// `swollen` length, `rest` without any, inside `budget`.
+pub fn swell_share(rest: f32, swollen: f32, budget: f32) -> f32 {
+    if swollen <= budget || swollen <= rest {
+        1.0
+    } else {
+        ((budget - rest) / (swollen - rest)).clamp(0.0, 1.0)
+    }
+}
+
 /// Result of fitting an inline dock symmetrically into the bottom bar's gap.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct InlineFit {
@@ -1002,7 +1012,6 @@ pub struct InlineFit {
 ///    off while shrunk) so every open app stays visible.
 /// 3. Falling back above the bar (`fallback: true`) only when even `min_icon`
 ///    cannot fit.
-#[allow(clippy::too_many_arguments)]
 pub fn fit_inline(
     natural_icon: f32,
     min_icon: f32,
@@ -1647,6 +1656,14 @@ mod tests {
             back.push(previous);
         }
         assert_eq!(back, vec![20, 10, 30], "and the same way back");
+    }
+
+    #[test]
+    fn icons_swell_only_as_far_as_the_room_goes() {
+        assert_eq!(swell_share(600.0, 700.0, 800.0), 1.0);
+        assert_eq!(swell_share(600.0, 700.0, 650.0), 0.5);
+        assert_eq!(swell_share(600.0, 700.0, 500.0), 0.0);
+        assert_eq!(swell_share(600.0, 600.0, 500.0), 1.0);
     }
 
     #[test]

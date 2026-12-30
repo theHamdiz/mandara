@@ -1377,7 +1377,9 @@ impl Render for DockView {
         };
         // App icons decode once at the largest size magnification reaches
         // (crate::icon_raster): a size that springs never waits on a decode.
-        let decode_px = base * effective_magnify.max(1.0);
+        // The size set, not the one that fits between the bar's pills: that
+        // follows the pills' lengths.
+        let decode_px = cfg.icon_size.max(MIN_ICON_PX) * if cfg.magnification { cfg.magnify.max(1.0) } else { 1.0 };
         let thickness = base + cfg.padding * 2.0;
         if !cx.has_active_drag() {
             self.install_hover = false;
@@ -1572,20 +1574,29 @@ impl Render for DockView {
         if self.slots.len() > list.len() {
             self.slots.retain(|(k, _)| list.iter().any(|i| i.key == k.as_ref()));
         }
-        let mut len: f32 = (list.iter().zip(&frames).map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * f.scale + cfg.spacing }).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
-        // Clamp transient animation overshoot while inline so settling springs
-        // never overlap the neighbouring bar pills.
-        if inline_active
-            && let Some(budget) = inline_budget
-            && len > budget
-            && budget >= thickness
-        {
-            let ratio = ((budget - cfg.padding * 2.0).max(0.0)) / ((len - cfg.padding * 2.0).max(1.0));
+        let drawn = |frames: &[Frame], swell: bool| {
+            (list
+                .iter()
+                .zip(frames)
+                .map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * if swell { f.scale } else { 1.0 } + cfg.spacing })
+                .sum::<f32>()
+                - cfg.spacing
+                + cfg.padding * 2.0)
+                .max(thickness)
+        };
+        let mut len = drawn(&frames, true);
+        // Between the bar's pills the icons swell only as far as the room
+        // goes, whatever their springs are still doing: an icon arriving a
+        // little over its size, or swollen from before the room got less.
+        if let Some(budget) = inline_budget.filter(|b| inline_active && len > *b) {
             for f in &mut frames {
-                f.scale = (1.0 + (f.scale - 1.0) * ratio).max(1.0);
                 f.slot = f.slot.min(1.0);
             }
-            len = budget;
+            let share = model::swell_share(drawn(&frames, false), drawn(&frames, true), budget);
+            for f in &mut frames {
+                f.scale = 1.0 + (f.scale - 1.0) * share;
+            }
+            len = drawn(&frames, true);
         }
         // Grow symmetrically around the resting centre (start-aligned docks grow away from the start).
         let start = if inline_active {
@@ -2490,11 +2501,28 @@ fn classify_existing_surface(
 struct InlineFallbacks(std::collections::BTreeSet<String>);
 impl Global for InlineFallbacks {}
 
+/// Whether the dock sits between the bar's pills on `monitor`, or is about
+/// to: the bar's strip then keeps the dock's room too.
+pub(crate) fn shares_bar_edge(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> bool {
+    cfg.dock_enabled()
+        && cfg.dock_can_share_bar_edge(Some(monitor))
+        && !is_inline_fallback(monitor, cx)
+        && crate::outputs::geometries(cx).iter().position(|o| o.name == monitor).is_some_and(|index| cfg.dock_on_output(monitor, index))
+}
+
+/// Calls `f` when a dock moves above the bar, or back between its pills.
+pub(crate) fn observe_inline_fallback<V: 'static>(cx: &mut Context<V>, mut f: impl FnMut(&mut V, &mut Context<V>) + 'static) -> gpui::Subscription {
+    cx.observe_global::<InlineFallbacks>(move |view, cx| f(view, cx))
+}
+
 pub(crate) fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
     cx.try_global::<InlineFallbacks>().is_some_and(|f| f.0.contains(monitor))
 }
 
 fn set_inline_fallback(monitor: &str, fallback: bool, cx: &mut App) {
+    if is_inline_fallback(monitor, cx) == fallback {
+        return;
+    }
     let set = &mut cx.default_global::<InlineFallbacks>().0;
     if fallback {
         set.insert(monitor.to_string());
@@ -2513,7 +2541,7 @@ fn inline_active_for(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App)
 /// reopens between the pills without waiting for another event.
 pub fn notify_inline_span(monitor: &str, cx: &mut App) {
     if let Some(docks) = cx.try_global::<Docks>() {
-        let handles: Vec<_> = docks.0.iter().filter(|(n, ..)| n == monitor).map(|(_, _, h)| *h).collect();
+        let handles: smallvec::SmallVec<[_; 2]> = docks.0.iter().filter(|(n, ..)| n == monitor).map(|(_, _, h)| *h).collect();
         for h in handles {
             let _ = h.update(cx, |_, _, cx| cx.notify());
         }
@@ -2608,7 +2636,14 @@ fn reconcile(cx: &mut App) {
             Err(err) => tracing::error!("dock surface: {err:#}"),
         }
     }
+    // The bars make no more room for a dock that is gone.
+    let gone = crate::bar::gaps::drop_dock_widths(|monitor| docks.iter().any(|(name, ..)| name == monitor), cx);
     cx.set_global(Docks(docks));
+    for monitor in gone {
+        if let Some(view) = crate::floating::shell_view(&monitor, cx) {
+            view.update(cx, |_, cx| cx.notify());
+        }
+    }
 }
 
 /// Starts the dock (when enabled) and follows the config and outputs.

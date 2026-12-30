@@ -194,7 +194,12 @@ fn is_strip(card: &str) -> bool {
 /// The output area a card may use: the output less every bar stack reserved
 /// on each of its edges (and a side bar's reservation), so a bottom-anchored
 /// card never runs under an extra bar on the bottom edge.
-pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Bounds<Pixels> {
+pub fn usable_area(
+    cfg: &ShellConfig,
+    monitor: &str,
+    output: (f32, f32),
+    live: &crate::bar::gaps::Live,
+) -> Bounds<Pixels> {
     use mandara_config::BarPosition;
     let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, output.0, output.1);
     for position in [
@@ -203,7 +208,7 @@ pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Boun
         BarPosition::Left,
         BarPosition::Right,
     ] {
-        let zone = crate::shell::ExclusionView::zone_for(position, cfg, monitor);
+        let zone = crate::shell::ExclusionView::zone_for(position, cfg, monitor, live);
         if zone <= 0.0 {
             continue;
         }
@@ -436,6 +441,7 @@ fn plan(
     clock: &MediaClock,
     rtl: bool,
     now: Instant,
+    live: impl Fn(&str) -> crate::bar::gaps::Live,
 ) -> (Vec<(Key, usize)>, Option<Instant>) {
     let mut want = Vec::new();
     let mut next: Option<Instant> = None;
@@ -452,7 +458,7 @@ fn plan(
                 continue;
             }
             let output = (o.width as f32, o.height as f32);
-            let area = usable_area(cfg, &o.name, output);
+            let area = usable_area(cfg, &o.name, output, &live(&o.name));
             let card = card_size(&c.card, w, (f32::from(area.size.width), output.1));
             if card.0 < 1.0 || card.1 < 1.0 {
                 continue;
@@ -517,7 +523,9 @@ fn reconcile(cx: &mut App) {
     let mut host = cx.remove_global::<Host>();
     host.clock.observe(presence, now);
     let outs = outputs(cx);
-    let (want, next) = plan(&cfg, &outs, &host.clock, crate::bidi::rtl(), now);
+    let (want, next) = plan(&cfg, &outs, &host.clock, crate::bidi::rtl(), now, |output| {
+        crate::bar::gaps::Live::on(&cfg, output, cx)
+    });
     // Close what is no longer wanted (or whose window / display went away).
     let mut keep = Vec::new();
     for entry in std::mem::take(&mut host.open) {
@@ -786,6 +794,16 @@ pub fn init(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plan(
+        cfg: &ShellConfig,
+        outs: &[mandara_core::OutputGeometry],
+        clock: &MediaClock,
+        rtl: bool,
+        now: Instant,
+    ) -> (Vec<(Key, usize)>, Option<Instant>) {
+        super::plan(cfg, outs, clock, rtl, now, |_| Default::default())
+    }
     use mandara_config::desktop_widgets::Anchor;
 
     fn cfg_with(cards: &[(&str, Anchor)]) -> ShellConfig {
@@ -975,7 +993,7 @@ mod tests {
     fn side_bar_keeps_cards_beside_it() {
         let mut cfg = cfg_with(&[(CALENDAR, Anchor::TopLeft)]);
         cfg.bar_mut().position = mandara_config::BarPosition::Left;
-        let area = usable_area(&cfg, "DP-1", (2560.0, 1440.0));
+        let area = usable_area(&cfg, "DP-1", (2560.0, 1440.0), &Default::default());
         assert_eq!(f32::from(area.origin.x), cfg.bar().vertical_width());
         let (want, _) = plan(
             &cfg,

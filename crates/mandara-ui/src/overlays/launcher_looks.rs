@@ -776,6 +776,7 @@ impl LauncherView {
             modes.len(),
             rtl,
             self.output.as_deref(),
+            &crate::bar::gaps::Live::on_any(&cfg, self.output.as_deref(), cx),
         );
         let accent = readable(palette.primary, &palette);
 

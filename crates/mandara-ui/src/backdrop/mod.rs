@@ -502,6 +502,8 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
         .detach();
     }
     cx.observe_global::<crate::fonts::Fonts>(refresh).detach();
+    // A bar that grows by a row leaves the widgets less room.
+    cx.observe_global::<crate::bar::gaps::BarRows>(refresh).detach();
     // Calendar events (the calendar widgets).
     if let Some(store) = crate::calendar::store(cx) {
         cx.observe(&store, |_, cx| refresh(cx)).detach();
@@ -775,8 +777,8 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         reduce_motion: cfg.motion.reduced(mandara_core::spring::system_reduced_motion()),
         depth_clock_displays: cfg.desktop.widgets.depth_clock().map(|(w, _)| w.place.displays.clone()).unwrap_or_default(),
         widgets,
-        safe_bar: widgets::safe_insets(&cfg, true),
-        safe_bare: widgets::safe_insets(&cfg, false),
+        safe_bar: widgets::safe_insets(&cfg, true, crate::bar::gaps::main_rows(&cfg, cx)),
+        safe_bare: widgets::safe_insets(&cfg, false, 1),
         editing,
         video_play,
         intensity: cfg.motion.intensity(),

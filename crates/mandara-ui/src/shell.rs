@@ -132,6 +132,8 @@ pub struct ShellView {
     sides: [side_bars::SideBar; 2],
     /// The other visible bars (`[bars]`, after the primary).
     extras: Vec<side_bars::ExtraBar>,
+    /// The rows of the main bar's pills in the last frame.
+    zone_rows: [u8; 3],
     /// Room between the primary bar's inner edge and the innermost bar on
     /// its edge (panels start past all of them).
     main_panel_clear: f32,
@@ -169,9 +171,9 @@ pub struct ShellView {
     pill_radius: SpringValue<Pixels>,
     backdrop: SpringValue<Bounds<Pixels>>,
     applied: Option<LayoutKey>,
-    /// Free gap between the left and right pills of a bottom `FloatingPills`
-    /// bar, published to the dock so it can share the edge without overlapping.
-    inline_span: Option<crate::bar::gaps::InlineSpan>,
+    /// The room each pill has held since it set out for its present size
+    /// ([`crate::bar::gaps::held_extent`]): what the dock keeps clear of.
+    held_pills: [Bounds<Pixels>; 3],
 
     panel: SpringValue<Bounds<Pixels>>,
     /// The panel's size when it set out for its present target.
@@ -265,6 +267,11 @@ pub(crate) struct LayoutKey {
     metrics: Metrics,
     /// Available span along a vertical bar (between top/bottom stacks).
     along: u32,
+}
+
+/// Whether two items of a horizontal bar sit on the same row.
+fn same_row(a: &Bounds<Pixels>, b: &Bounds<Pixels>) -> bool {
+    (f32::from(a.origin.y) - f32::from(b.origin.y)).abs() < 1.0
 }
 
 pub(crate) fn layout_key(
@@ -820,7 +827,7 @@ impl ShellView {
                 if crate::bar::gaps::publish_inline_span(&monitor, None, cx) {
                     crate::plugins::dock::notify_inline_span(&monitor, cx);
                 }
-                crate::bar::gaps::publish_zone_rows(&monitor, None, cx);
+                crate::bar::gaps::publish_rows(&monitor, std::iter::empty(), cx);
             }
         })
         .detach();
@@ -841,6 +848,7 @@ impl ShellView {
                 side_bars::SideBar::new(true),
             ],
             extras: Vec::new(),
+            zone_rows: [1; 3],
             main_panel_clear: 0.0,
             origin: None,
             sidebar_release: None,
@@ -864,7 +872,7 @@ impl ShellView {
             pill_radius: SpringValue::new(px(INITIAL_PILL_RADIUS_PX), spring),
             backdrop: SpringValue::new(zero, spring),
             applied: None,
-            inline_span: None,
+            held_pills: [zero; 3],
             panel: SpringValue::new(zero, PANEL_SPRING),
             panel_from: zero.size,
             panel_slot: None,
@@ -1142,10 +1150,10 @@ impl ShellView {
                 .collect::<smallvec::SmallVec<[bool; 16]>>()
         };
         [
-            if m.supports_two_row_pills() && m.zone_rows[0] >= 2 {
-                layout::zone_width_for_rows(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m, m.zone_rows[0])
-            } else {
+            if m.zone_rows[0] < 2 {
                 layout::start_zone_width_for(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m)
+            } else {
+                layout::zone_width_for_rows(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m, m.zone_rows[0])
             },
             layout::zone_width_for_rows(&extents(&self.zones[1]), &capsules(&self.zones[1]), &m, m.zone_rows[1]),
             layout::zone_width_for_rows(&extents(&self.zones[2]), &capsules(&self.zones[2]), &m, m.zone_rows[2]),
@@ -1157,8 +1165,9 @@ impl ShellView {
     /// ellipsized short of the clock instead of sliding under it (issue
     /// #21). Sets every slot's limit for this frame. The notch first grows
     /// to hold its items ([`layout::notch_fit`]), so they're only squeezed
-    /// once it reaches the edge.
-    fn fit_zones(&mut self, inline_dock_width: Option<f32>) {
+    /// once it reaches the edge. `dock`: the length of a dock between the
+    /// pills, which `bar.pill_rows` makes room for.
+    fn fit_zones(&mut self, dock: Option<f32>) {
         let along = if self.metrics.vertical {
             self.main_along
         } else {
@@ -1193,111 +1202,12 @@ impl ShellView {
                     }
                 });
         }
-        let mut zone_rows = [1u8; 3];
-        if self.metrics.supports_two_row_pills() {
-            let visible = |z: usize| lengths[z].iter().filter(|w| **w >= 1.0).count();
-            match self.metrics.pill_rows {
-                mandara_config::BarPillRows::Single => {}
-                mandara_config::BarPillRows::Double => {
-                    for (z, rows) in zone_rows.iter_mut().enumerate() {
-                        if visible(z) >= 2 {
-                            *rows = 2;
-                        }
-                    }
-                }
-                mandara_config::BarPillRows::Auto => {
-                    let single_wanted: [f32; 3] = std::array::from_fn(|z| {
-                        layout::zone_width_for(&lengths[z], &capsules[z], &self.metrics)
-                    });
-                    let non_empty = single_wanted.iter().filter(|w| **w > 0.0).count();
-                    let pad = self.metrics.pill_inset() * 2.0 * non_empty as f32;
-                    let gaps = layout::ZONE_GAP * non_empty.saturating_sub(1) as f32;
-                    let available = (along - self.metrics.side_gap * 2.0 - pad - gaps).max(0.0);
-                    let mut cur = single_wanted;
-                    // First wrap the widest eligible pill whenever the bar alone overflows.
-                    while cur.iter().sum::<f32>() > available {
-                        let pick = (0..3)
-                            .filter(|&z| zone_rows[z] == 1 && visible(z) >= 2)
-                            .max_by(|&a, &b| cur[a].total_cmp(&cur[b]));
-                        let Some(z) = pick else { break };
-                        zone_rows[z] = 2;
-                        cur[z] = layout::split_two_rows(&lengths[z], &capsules[z], &self.metrics).max_width;
-                    }
-                    // Also wrap side pills (start/end) before an inline bottom dock
-                    // has to shrink, keeping the dock centered and full-size.
-                    if let Some(dock_w) = inline_dock_width
-                        && self.metrics.position == BarPosition::Bottom
-                        && visible(1) == 0
-                    {
-                        let pill_pad = self.metrics.pill_inset() * 2.0;
-                        let gap = mandara_config::dock::defaults::DOCK_INLINE_GAP_PX;
-                        let half = along / 2.0;
-                        let side_room = |cur: &[f32; 3]| -> (f32, f32) {
-                            let lp = if cur[0] > 0.0 { cur[0] + pill_pad } else { 0.0 };
-                            let rp = if cur[2] > 0.0 { cur[2] + pill_pad } else { 0.0 };
-                            (half - self.metrics.side_gap - lp - gap, half - self.metrics.side_gap - rp - gap)
-                        };
-                        while {
-                            let (lr, rr) = side_room(&cur);
-                            dock_w > (lr.min(rr) * 2.0).max(0.0)
-                        } {
-                            let (lr, rr) = side_room(&cur);
-                            // Prefer wrapping the tighter side first (the one
-                            // constraining the symmetric budget).
-                            let mut order = if lr <= rr { [0, 2] } else { [2, 0] };
-                            if zone_rows[order[0]] >= 2 || visible(order[0]) < 2 {
-                                order.swap(0, 1);
-                            }
-                            let z = order[0];
-                            if zone_rows[z] >= 2 || visible(z) < 2 {
-                                break;
-                            }
-                            zone_rows[z] = 2;
-                            cur[z] = layout::split_two_rows(&lengths[z], &capsules[z], &self.metrics).max_width;
-                        }
-                    }
-                }
-            }
-        }
-        self.metrics.zone_rows = zone_rows;
-        let m = &self.metrics;
-        let wanted: [f32; 3] = std::array::from_fn(|z| {
-            if z == 0 && m.zone_rows[0] < 2 {
-                layout::start_zone_width_for(&lengths[z], &capsules[z], m)
-            } else {
-                layout::zone_width_for_rows(&lengths[z], &capsules[z], m, m.zone_rows[z])
-            }
-        });
-        let limits = layout::zone_limits(m, along, wanted);
-        for (z, zone) in self.zones.iter().enumerate() {
-            // The corner's extra room comes out of the start zone's share.
-            let base_limit = if z == 0 {
-                (limits[z] - m.corner_gap()).max(0.0)
-            } else {
-                limits[z]
-            };
-            // A two-row pill splits its content across two rows, so each item
-            // gets roughly twice the single-row horizontal budget before hiding.
-            let limit = if m.supports_two_row_pills() && m.zone_rows[z] >= 2 {
-                base_limit * 2.0
-            } else {
-                base_limit
-            };
-            let fit = layout::fit_slots_for(
-                &lengths[z],
-                &capsules[z],
-                m,
-                limit,
-                z == layout::Group::Right.index(),
-            );
+        let (rows, fits) = layout::fit_zones(&self.metrics, along, &lengths, &capsules, dock, self.zone_rows);
+        self.metrics.zone_rows = rows;
+        self.zone_rows = rows;
+        for (zone, fit) in self.zones.iter().zip(fits) {
             for (slot, limit) in zone.iter().zip(fit) {
-                // In a two-row pill no single item may exceed one full row.
-                let capped = if m.supports_two_row_pills() && m.zone_rows[z] >= 2 {
-                    limit.map(|l| l.min(base_limit))
-                } else {
-                    limit
-                };
-                slot.limit.set(capped);
+                slot.limit.set(limit);
             }
         }
     }
@@ -1322,8 +1232,7 @@ impl ShellView {
         self.metrics.capsule_min > 0.0 && self.capsule_ids.iter().any(|id| id == &slot.id)
     }
 
-    fn update_targets(&mut self, cfg: &ShellConfig, inline_dock_width: Option<f32>) {
-        self.fit_zones(inline_dock_width);
+    fn update_targets(&mut self, cfg: &ShellConfig) {
         let widths = self.zone_widths();
         // Items that have no length yet keep the shape that is there; a bar
         // without any (the last one was hidden) lets it go.
@@ -1338,19 +1247,7 @@ impl ShellView {
             self.surface.0
         };
         let key = layout_key(widths, self.metrics, self.surface, along_for_key);
-        let bar = cfg.bar();
-        let center_empty = bar.center.iter().all(|id| id.trim().is_empty());
-        let auto_hides = !crate::bar::autohide::reserves(bar);
         if self.applied.as_ref() == Some(&key) {
-            let oriented = self.groups.each_ref().map(|g| g.target());
-            self.inline_span = crate::bar::gaps::compute_inline_span(
-                oriented,
-                self.surface.0,
-                pos,
-                self.metrics.layout,
-                center_empty,
-                auto_hides,
-            );
             return;
         }
         // Switching edges jumps rather than flying the pills across the screen.
@@ -1368,18 +1265,9 @@ impl ShellView {
         };
         let geo: BarGeometry = layout::compute(&self.metrics, along, widths);
         let surface = self.surface;
-        let oriented = geo.pills.map(|t| layout::orient(pos, t, surface));
-        for (s, t) in self.groups.iter_mut().zip(oriented) {
-            s.set_target(t);
+        for (s, t) in self.groups.iter_mut().zip(geo.pills) {
+            s.set_target(layout::orient(pos, t, surface));
         }
-        self.inline_span = crate::bar::gaps::compute_inline_span(
-            oriented,
-            surface.0,
-            pos,
-            self.metrics.layout,
-            center_empty,
-            auto_hides,
-        );
         self.backdrop
             .set_target(layout::orient(pos, geo.backdrop, surface));
         self.pill_radius.set_target(geo.pill_radius);
@@ -1394,6 +1282,40 @@ impl ShellView {
             self.pill_alpha.snap_to_target();
         }
         self.applied = Some(key);
+    }
+
+    /// The room between the pills of the bar at the bottom edge, for a dock
+    /// that shares it: none while no dock may.
+    fn inline_span(&mut self, cfg: &ShellConfig) -> Option<crate::bar::gaps::InlineSpan> {
+        for (held, spring) in self.held_pills.iter_mut().zip(&self.groups) {
+            *held = crate::bar::gaps::held_extent(
+                *held,
+                spring.value(),
+                spring.target(),
+                spring.is_animating(),
+            );
+        }
+        if !cfg.dock.share_bar_edge {
+            return None;
+        }
+        let (id, bar) = cfg.bottom_edge_bar(&self.monitor)?;
+        let (pills, layout) = if cfg.bars.primary_id() == Some(id) {
+            (self.held_pills, self.metrics.layout)
+        } else {
+            let extra = self.extras.iter().find(|e| e.id == id)?;
+            (
+                extra.geometry.pills.map(|p| self.extra_rect(extra, p)),
+                extra.metrics.layout,
+            )
+        };
+        crate::bar::gaps::compute_inline_span(
+            pills,
+            self.surface.0,
+            bar.position,
+            layout,
+            bar.center.iter().all(|id| id.trim().is_empty()),
+            !crate::bar::autohide::reserves(bar),
+        )
     }
 
     /// Chip rects of every visible slot in a zone, from the zone's animated
@@ -1447,28 +1369,11 @@ impl ShellView {
         }
         let floating = !m.attached();
         let inset = if floating { m.pill_inset() } else { 0.0 };
-        if floating && m.supports_two_row_pills() && m.zone_rows[zone] >= 2 {
-            let extents: smallvec::SmallVec<[f32; 16]> =
-                self.zones[zone].iter().map(|s| self.slot_extent(s)).collect();
-            let capsules: smallvec::SmallVec<[bool; 16]> =
-                self.zones[zone].iter().map(|s| self.slot_capsule(s)).collect();
-            let plan = layout::split_two_rows(&extents, &capsules, m);
-            let row_h = m.row_height();
-            let y0 = f32::from(g.origin.y) + inset + self.bar_shift;
-            let mut row_x = [inset, inset];
-            return self.zones[zone]
-                .iter()
-                .enumerate()
-                .map(|(i, _slot)| {
-                    let row = plan.row_of[i]?;
-                    let w = extents[i];
-                    let chip_w = m.chip_length_for(w, capsules[i]);
-                    let y = y0 + f32::from(row) * (row_h + layout::ROW_GAP_PX);
-                    let r = m.slot_rect(&g, row_x[usize::from(row)], y, chip_w, row_h);
-                    row_x[usize::from(row)] += chip_w + m.chip_gap;
-                    Some(r)
-                })
-                .collect();
+        if m.zone_rows[zone] >= 2 {
+            let extents: layout::PerItem<f32> = self.zones[zone].iter().map(|s| self.slot_extent(s)).collect();
+            let capsules: layout::PerItem<bool> = self.zones[zone].iter().map(|s| self.slot_capsule(s)).collect();
+            let g = Bounds { origin: point(g.origin.x, g.origin.y + px(self.bar_shift)), ..g };
+            return layout::two_row_slots(m, zone, &g, &extents, &capsules, false).into_vec();
         }
         let (y, h) = if floating {
             (
@@ -1608,14 +1513,21 @@ impl ShellView {
     /// of it the panel was opened at, as deep as the item.
     fn panel_chip(&self, (z, i): (usize, usize)) -> Option<Bounds<Pixels>> {
         let mut chip = self.slot_rects(z).get(i).copied().flatten()?;
-        // On a two-row pill, hang panels from the full pill height so a row-0
-        // panel never overlaps row 1.
-        if matches!(zone_kind(z, self.extras.len()), Some(Zone::Main(mz)) if self.metrics.zone_rows[mz] >= 2)
-            && let Some(Zone::Main(mz)) = zone_kind(z, self.extras.len())
-        {
-            let group = self.groups[mz].value();
-            chip.origin.y = group.origin.y;
-            chip.size.height = group.size.height;
+        // A panel hangs from the whole height of a pill with two rows, clear
+        // of the other row.
+        let pill = match zone_kind(z, self.extras.len()) {
+            Some(Zone::Main(g)) if self.metrics.zone_rows[g] >= 2 => {
+                let pill = self.groups[g].value();
+                Some(Bounds { origin: point(pill.origin.x, pill.origin.y + px(self.bar_shift)), ..pill })
+            }
+            Some(Zone::Extra(e, g)) if self.extras[e].metrics.zone_rows[g] >= 2 => {
+                Some(self.extra_rect(&self.extras[e], self.extras[e].geometry.pills[g]))
+            }
+            _ => None,
+        };
+        if let Some(pill) = pill {
+            chip.origin.y = pill.origin.y;
+            chip.size.height = pill.size.height;
         }
         let Some(item) = self.panel_item else {
             return Some(chip);
@@ -2273,7 +2185,9 @@ impl ShellView {
         );
         let mut animating = false;
         for s in &mut self.groups {
-            animating |= s.step(dt);
+            // (And the frame after the last: the dock gets the room a pill
+            // leaves once it rests.)
+            animating |= s.is_animating() | s.step(dt);
         }
         for zone in &mut self.zones {
             for slot in zone {
@@ -2946,16 +2860,30 @@ impl Render for ShellView {
         self.ensure_detached(window, cx);
         // Stack depths before primary layout: a vertical bar's available
         // span and the LayoutKey depend on the extras above and below it.
-        self.update_extras(&cfg);
-        let inline_dock_width = cfg
+        // (And a horizontal bar's rows before those depths.)
+        let dock = cfg
             .dock_can_share_bar_edge(Some(&self.monitor))
             .then(|| crate::bar::gaps::dock_natural_width(&self.monitor, cx))
-            .flatten();
-        self.update_targets(&cfg, inline_dock_width);
-        if crate::bar::gaps::publish_inline_span(&self.monitor, self.inline_span, cx) {
+            .flatten()
+            .and_then(|dock| {
+                let (id, _) = cfg.bottom_edge_bar(&self.monitor)?;
+                Some((self.extras.iter().position(|e| e.id == id), dock))
+            });
+        if !self.metrics.vertical {
+            self.fit_zones(dock.filter(|(extra, _)| extra.is_none()).map(|(_, dock)| dock));
+        }
+        self.update_extras(&cfg, dock);
+        if self.metrics.vertical {
+            self.fit_zones(None);
+        }
+        self.update_targets(&cfg);
+        let span = self.inline_span(&cfg);
+        if crate::bar::gaps::publish_inline_span(&self.monitor, span, cx) {
             crate::plugins::dock::notify_inline_span(&self.monitor, cx);
         }
-        crate::bar::gaps::publish_zone_rows(&self.monitor, Some(self.metrics.zone_rows), cx);
+        let rows = cfg.bars.primary_id().map(|id| (id, self.metrics.zone_rows)).into_iter();
+        let rows = rows.chain(self.extras.iter().map(|e| (e.id.as_str(), e.metrics.zone_rows)));
+        crate::bar::gaps::publish_rows(&self.monitor, rows, cx);
         self.update_sides(&cfg);
         self.soft_dim
             .set_target(crate::soft_brightness::alpha(cx).clamp(0.0, 1.0));
@@ -4519,12 +4447,25 @@ impl Render for ShellView {
                                 || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)),
                         );
                     }
+                    // A pill's second row starts a new run of capsules.
+                    let row_start = if zone_vertical {
+                        0
+                    } else {
+                        visible
+                            .windows(2)
+                            .position(|w| rects[w[0]].zip(rects[w[1]]).is_some_and(|(a, b)| !same_row(&a, &b)))
+                            .map_or(0, |at| at + 1)
+                    };
+                    let (first, second) = on.split_at(row_start);
                     rects
                         .iter()
                         .enumerate()
                         .map(|(i, r)| {
                             let pos = visible.iter().position(|&slot| slot == i)?;
-                            let (index, count) = crate::bar::items::capsule_run(&on, pos)?;
+                            let (index, count) = match pos.checked_sub(row_start) {
+                                Some(pos) => crate::bar::items::capsule_run(second, pos)?,
+                                None => crate::bar::items::capsule_run(first, pos)?,
+                            };
                             r.map(|r| crate::bar::items::tile(&item_look, r, zm.screen_index(index, count), count))
                         })
                         .collect()
@@ -4544,11 +4485,8 @@ impl Render for ShellView {
                 let mut prev: Option<Bounds<Pixels>> = None;
                 for r in rects.iter().flatten() {
                     if let Some(p) = prev {
-                        // In a two-row pill, never draw a separator between the
-                        // end of row 0 and the start of row 1.
-                        let same_row = zone_vertical
-                            || (f32::from(p.origin.y) - f32::from(r.origin.y)).abs() < 1.0;
-                        if !same_row {
+                        // None from the end of one row to the start of the next.
+                        if !zone_vertical && !same_row(&p, r) {
                             prev = Some(*r);
                             continue;
                         }
@@ -5525,8 +5463,9 @@ pub fn open_exclusion_strips(
         let cfg = config(cx).read(cx).snapshot();
         let sidebar_reserves = sidebar_may_reserve(&cfg);
         let mut state = opened.get();
+        let live = crate::bar::gaps::Live::on(&cfg, &monitor, cx);
         for (i, position) in BarPosition::ALL.into_iter().enumerate() {
-            let zone = ExclusionView::zone_for(position, &cfg, &monitor);
+            let zone = ExclusionView::zone_for(position, &cfg, &monitor, &live);
             if state[i] || zone <= 0.0 {
                 continue;
             }
@@ -5726,6 +5665,8 @@ impl ExclusionView {
         // `bar hide` / `bar show` notify the shell state.
         cx.observe(&crate::state::shell(cx), |_, _, cx| cx.notify())
             .detach();
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
+        crate::bar::gaps::observe_rows(cx, |_, cx| cx.notify()).detach();
         Self {
             config,
             settle: ZoneSettle::default(),
@@ -5743,8 +5684,9 @@ impl ExclusionView {
     /// The zone this strip should reserve for `cfg` on `monitor`: none when
     /// the bar is hidden there or floats over windows (auto-hide); the bar
     /// plus its gap to windows (`bar.window_gap`) otherwise. A left / right
-    /// strip also reserves a pinned side bar's depth.
-    pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
+    /// strip also reserves a pinned side bar's depth, and the bottom one the
+    /// dock's where it sits between the bar's pills.
+    pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str, live: &crate::bar::gaps::Live) -> f32 {
         let scale = crate::style::radius_scale();
         let primary = cfg.bars.primary_id();
         let mut zone = 0.0;
@@ -5759,15 +5701,14 @@ impl ExclusionView {
                 continue;
             }
             let joined = primary == Some(id) && cfg.side_bars_join_on(monitor);
-            let m = Metrics::of_bar(cfg, bar, joined, scale);
+            let m = live.metrics_of(cfg, id, bar, joined, scale);
             zone += layout::exclusive_zone(&m) + bar.window_gap();
         }
         if position.is_vertical() {
             zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
         }
         if position == BarPosition::Bottom
-            && cfg.dock_enabled()
-            && cfg.dock_can_share_bar_edge(Some(monitor))
+            && live.dock_inline
         {
             let dock = cfg.dock_sanitized();
             if dock.reserve_space && dock.auto_hide == mandara_config::dock::DockAutoHide::Never {
@@ -5776,66 +5717,12 @@ impl ExclusionView {
         }
         zone
     }
-
-    fn effective_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str, cx: &App) -> f32 {
-        let mut zone = Self::bar_only_zone_with_rows(
-            position,
-            cfg,
-            monitor,
-            crate::bar::gaps::zone_rows_for(monitor, cx),
-        );
-        if position == BarPosition::Bottom
-            && cfg.dock_enabled()
-            && cfg.dock_can_share_bar_edge(Some(monitor))
-        {
-            let output_index = crate::outputs::geometries(cx)
-                .iter()
-                .position(|o| o.name == monitor)
-                .unwrap_or(0);
-            let dock_here = cfg.dock_on_output(monitor, output_index);
-            let in_fallback = crate::plugins::dock::is_inline_fallback(monitor, cx);
-            if dock_here && !in_fallback {
-                let dock = cfg.dock_sanitized();
-                if dock.reserve_space && dock.auto_hide == mandara_config::dock::DockAutoHide::Never {
-                    zone = zone.max(dock.band().round());
-                }
-            }
-        }
-        zone
-    }
-
-    fn bar_only_zone_with_rows(
-        position: BarPosition,
-        cfg: &ShellConfig,
-        monitor: &str,
-        zone_rows: [u8; 3],
-    ) -> f32 {
-        let scale = crate::style::radius_scale();
-        let primary = cfg.bars.primary_id();
-        let mut zone = 0.0;
-        for (id, bar) in cfg.bars_on_output(monitor) {
-            if bar.position != position || !crate::bar::autohide::reserves(bar) {
-                continue;
-            }
-            let is_primary = primary == Some(id);
-            let joined = is_primary && cfg.side_bars_join_on(monitor);
-            let mut m = Metrics::of_bar(cfg, bar, joined, scale);
-            if is_primary && m.supports_two_row_pills() {
-                m.zone_rows = zone_rows;
-            }
-            zone += layout::exclusive_zone(&m) + bar.window_gap();
-        }
-        if position.is_vertical() {
-            zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
-        }
-        zone
-    }
 }
 
 impl Render for ExclusionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = self.config.read(cx).snapshot();
-        let zone = Self::effective_zone(self.position, &cfg, &self.monitor, cx);
+        let zone = Self::zone_for(self.position, &cfg, &self.monitor, &crate::bar::gaps::Live::on(&cfg, &self.monitor, cx));
         let now = Instant::now();
         if let Some(zone) = self.settle.offer(zone, now) {
             window.set_exclusive_zone(px(zone));

@@ -227,8 +227,8 @@ fn output_size(output: &str, m: &Model, cx: &App) -> (f32, f32) {
     m.boxes.iter().find(|b| b.output == output).map(|b| b.size).unwrap_or_else(|| crate::plugins::dock::output_size(output, cx))
 }
 
-fn safe_of(output: &str, m: &Model, cfg: &ShellConfig) -> Insets {
-    m.boxes.iter().find(|b| b.output == output).map(|b| b.safe).unwrap_or_else(|| crate::backdrop::widgets::safe_insets(cfg, cfg.bar_on_output(output)))
+fn safe_of(output: &str, m: &Model, cfg: &ShellConfig, cx: &App) -> Insets {
+    m.boxes.iter().find(|b| b.output == output).map(|b| b.safe).unwrap_or_else(|| crate::backdrop::widgets::safe_insets(cfg, cfg.bar_on_output(output), crate::bar::gaps::main_rows(cfg, cx)))
 }
 
 fn label_of(w: &DesktopWidget) -> (SharedString, &'static str) {
@@ -240,7 +240,7 @@ fn label_of(w: &DesktopWidget) -> (SharedString, &'static str) {
 /// above the wallpaper).
 fn items(output: &str, cfg: &ShellConfig, m: &Model, cx: &App) -> Vec<Item> {
     let size = output_size(output, m, cx);
-    let safe = Area::of(size, safe_of(output, m, cfg));
+    let safe = Area::of(size, safe_of(output, m, cfg, cx));
     let list = &cfg.desktop.widgets.items;
     let index = |id: &str| list.iter().position(|w| w.id == id).unwrap_or(usize::MAX);
     let mut out: Vec<(usize, Item)> = Vec::new();
@@ -261,7 +261,7 @@ fn items(output: &str, cfg: &ShellConfig, m: &Model, cx: &App) -> Vec<Item> {
         if !w.place.shows_on(&[output]) {
             continue;
         }
-        let a = crate::cards::usable_area(cfg, output, size);
+        let a = crate::cards::usable_area(cfg, output, size, &crate::bar::gaps::Live::on(cfg, output, cx));
         let (ax, ay, aw, ah) = (f32::from(a.origin.x), f32::from(a.origin.y), f32::from(a.size.width), f32::from(a.size.height));
         let card = crate::cards::card_size(&c.card, w, (aw, size.1));
         if card.0 < 1.0 || card.1 < 1.0 {
@@ -362,7 +362,7 @@ pub fn add_at(kind: NewWidget, output: &str, at: Option<(f32, f32)>, cx: &mut Ap
     let card = matches!(w.kind, WidgetKind::Card(_));
     let (anchor, x, y) = match at {
         Some(p) if card => {
-            let a = crate::cards::usable_area(&cfg, output, size);
+            let a = crate::cards::usable_area(&cfg, output, size, &crate::bar::gaps::Live::on(&cfg, output, cx));
             let (ax, ay) = (f32::from(a.origin.x), f32::from(a.origin.y));
             let (anchor, x, y) = geom::place_at((p.0 - ax, p.1 - ay), (f32::from(a.size.width), f32::from(a.size.height)));
             let stored = geom::card_stored_place(&Placement { anchor, x, y, ..w.place.clone() }, crate::bidi::rtl());
@@ -1092,7 +1092,7 @@ impl Render for EditView {
         let cfg = config(cx).read(cx).snapshot();
         let m = self.model.read(cx).clone();
         let size = output_size(&self.output, &m, cx);
-        let safe = safe_of(&self.output, &m, &cfg);
+        let safe = safe_of(&self.output, &m, &cfg, cx);
         let items = items(&self.output, &cfg, &m, cx);
         let accent = readable(palette.primary, &palette);
         let guides: Vec<Guide> = m.guides.iter().filter(|(o, _)| *o == self.output).map(|(_, g)| *g).collect();

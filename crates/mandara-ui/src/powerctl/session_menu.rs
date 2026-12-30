@@ -36,6 +36,7 @@ use mandara_services::{SessionAction, hooks, sleep};
 use mandara_theme::Color;
 use serde_json::json;
 
+use crate::bar::gaps::Live;
 use crate::bar::layout::Metrics;
 use crate::bidi::Bidi as _;
 use crate::components::surfaces::{CardSurface as _, Fill, Surface as _};
@@ -423,9 +424,9 @@ fn edge_attached(on_left: bool, x: f32, w: f32, screen_w: f32) -> (f32, f32) {
 
 /// The room the cards centre in on a `screen`-sized output: all of it but
 /// the bar's band (when the bar shows here, `bar_here`) and a bottom dock.
-fn free_area(cfg: &ShellConfig, bar_here: bool, screen: (f32, f32)) -> Rect {
+fn free_area(cfg: &ShellConfig, bar_here: bool, screen: (f32, f32), live: &Live) -> Rect {
     use mandara_config::BarPosition;
-    let m = Metrics::of(cfg, crate::style::radius_scale());
+    let m = live.main_metrics(cfg, crate::style::radius_scale());
     let band = if bar_here {
         crate::bar::layout::exclusive_zone(&m)
     } else {
@@ -960,11 +961,12 @@ impl Render for SessionView {
             _ => label,
         };
         let rtl = crate::bidi::rtl();
+        let live = Live::on_any(&cfg, self.output.as_deref(), cx);
         let cards_grid = cards.then(|| {
             CardsGrid::within(
                 menu.cards_layout,
                 n,
-                free_area(&cfg, self.bar_here, (sw, sh)),
+                free_area(&cfg, self.bar_here, (sw, sh), &live),
             )
         });
 
@@ -975,13 +977,13 @@ impl Render for SessionView {
         let place = dock_place(
             menu.position,
             cfg.sidebar_on_right(),
-            Metrics::of(&cfg, scale),
+            live.main_metrics(&cfg, scale),
             self.bar_here,
             cfg.dock_bottom_clearance(),
             (sw, sh),
             (dock_w, dock_h),
-            launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale),
-            launcher_place::side_depths_for(&cfg, self.output.as_deref(), scale),
+            launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale, &live),
+            launcher_place::side_depths_for(&cfg, self.output.as_deref(), scale, &live),
         );
         // Hanging from the bar, the scrim leaves the bar bright (it
         // still closes the menu when clicked).
@@ -991,7 +993,7 @@ impl Render for SessionView {
         };
         let dim = crate::bar::scrim::element(
             (sw, sh),
-            &Metrics::of(&cfg, crate::style::radius_scale()),
+            &live.main_metrics(&cfg, scale),
             keep_bright,
             gpui::black().opacity(SCRIM_ALPHA * p.min(1.0)),
             window.scale_factor(),
@@ -1931,19 +1933,19 @@ mod tests {
         cfg.bar_mut().position = BarPosition::Top;
         let band =
             crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
-        let area = free_area(&cfg, true, screen);
+        let area = free_area(&cfg, true, screen, &Live::default());
         assert_eq!((area.x, area.y, area.w), (0.0, band, screen.0));
         assert_eq!(
             area.bottom(),
             screen.1 - cfg.dock_bottom_clearance().unwrap_or(0.0)
         );
         // The bar on another display: the whole height.
-        assert_eq!(free_area(&cfg, false, screen).y, 0.0);
+        assert_eq!(free_area(&cfg, false, screen, &Live::default()).y, 0.0);
         // A side bar narrows it instead.
         cfg.bar_mut().position = BarPosition::Left;
         let band =
             crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
-        let side = free_area(&cfg, true, screen);
+        let side = free_area(&cfg, true, screen, &Live::default());
         assert_eq!((side.x, side.y), (band, 0.0));
         let g = CardsGrid::within(mandara_config::power::SessionCardsLayout::Row, 9, side);
         assert!(g.block.x >= band && g.block.right() <= screen.0);

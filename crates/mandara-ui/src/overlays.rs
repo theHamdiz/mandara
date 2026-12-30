@@ -5005,6 +5005,7 @@ impl Render for LauncherView {
         let n = self.count();
         let output = self.output.as_deref();
         let bar_here = output.is_none_or(|o| cfg.bar_on_output(o));
+        let live = crate::bar::gaps::Live::on_any(&cfg, output, cx);
         let anchor = crate::launcher_place::anchor_on(output, cx);
         let button = anchor.and_then(|anchor| anchor.button);
         let bar_span = anchor.map(|anchor| anchor.span);
@@ -5018,6 +5019,7 @@ impl Render for LauncherView {
                 bar_span,
                 button,
                 output,
+                &live,
             )
             .rect
             .w;
@@ -5065,6 +5067,7 @@ impl Render for LauncherView {
             bar_span,
             button,
             output,
+            &live,
         );
         let full_h = place.rect.h;
         // Springs: the panels' spring (or the user's own), the panels'
@@ -5403,7 +5406,7 @@ impl Render for LauncherView {
         let dim = look.dim.clamp(0.0, DIM_MAX) * progress;
         // Joined to the bar, the dim follows its shape.
         let dim_el = (dim > 0.0).then(|| {
-            let mut bar = crate::bar::layout::Metrics::of(&cfg, crate::style::radius_scale());
+            let mut bar = live.main_metrics(&cfg, crate::style::radius_scale());
             // A notch grown to hold its items stays bright whole.
             if let Some((_, width)) = bar_span {
                 bar.notch_fit = width;
