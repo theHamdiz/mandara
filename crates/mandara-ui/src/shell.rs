@@ -33,6 +33,7 @@ use mandara_theme::{Color, MandaraPalette};
 use crate::bar::layout::{self, BarGeometry, Metrics};
 use crate::fonts::fonts;
 use crate::kit::{reveal, tokens};
+use crate::plugins::dock::DockRoom;
 use crate::state::{ShellState, config, shell};
 
 mod key_navigation;
@@ -5599,6 +5600,8 @@ impl ZoneSettle {
 pub struct ExclusionView {
     config: Entity<ConfigStore>,
     settle: ZoneSettle,
+    /// The dock's room last reserved, and why.
+    dock: (DockRoom, f32),
     /// Looks again once a waiting resize is due.
     recheck: Option<Task<()>>,
     position: BarPosition,
@@ -5617,6 +5620,7 @@ impl ExclusionView {
         Self {
             config,
             settle: ZoneSettle::default(),
+            dock: Default::default(),
             recheck: None,
             position,
             monitor: String::new(),
@@ -5654,24 +5658,30 @@ impl ExclusionView {
         if position.is_vertical() {
             zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
         }
-        if position == BarPosition::Bottom
-            && live.dock_inline
-        {
-            let dock = cfg.dock_sanitized();
-            if dock.reserve_space && dock.auto_hide == mandara_config::dock::DockAutoHide::Never {
-                zone = zone.max(dock.band().round());
-            }
+        let dock = Self::dock_zone(position, cfg, live);
+        // Beside the bar's pills, or after the bar.
+        if live.dock == DockRoom::BetweenPills { zone.max(dock) } else { zone + dock }
+    }
+
+    /// The dock's part of the strip at `position`.
+    pub(crate) fn dock_zone(position: BarPosition, cfg: &ShellConfig, live: &crate::bar::gaps::Live) -> f32 {
+        if live.dock == DockRoom::Own || crate::plugins::dock::bar_edge(cfg.dock.position) != position {
+            return 0.0;
         }
-        zone
+        cfg.dock_sanitized().reserved().unwrap_or_default()
     }
 }
 
 impl Render for ExclusionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = self.config.read(cx).snapshot();
-        let zone = Self::zone_for(self.position, &cfg, &self.monitor, &crate::bar::gaps::Live::on(&cfg, &self.monitor, cx));
+        let live = crate::bar::gaps::Live::on(&cfg, &self.monitor, cx);
+        let zone = Self::zone_for(self.position, &cfg, &self.monitor, &live);
         let now = Instant::now();
-        if let Some(zone) = self.settle.offer(zone, now) {
+        // The dock has already moved: its room follows at once.
+        let dock = (live.dock, Self::dock_zone(self.position, &cfg, &live));
+        let offered = if std::mem::replace(&mut self.dock, dock) == dock { self.settle.offer(zone, now) } else { self.settle.apply(zone) };
+        if let Some(zone) = offered {
             window.set_exclusive_zone(px(zone));
             window.set_input_region(Some(&[]));
             self.recheck = None;

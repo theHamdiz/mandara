@@ -15,6 +15,12 @@ The dock can sit right between the pills of a bottom bar.
   *Share the edge with the bar*. Its icons shrink to fit, and where there isn't
   enough room it goes back above the bar. Thanks to @Mesyme.
 
+### Fixed
+
+- **The dock always stands above a bar on its edge.** Moving the bar to the
+  dock's edge, or switching the dock off and on, could leave it on top of the
+  bar's items. Its menus open right at their icons there too.
+
 ## 0.75.0 — 2026-12-29
 
 Unlock with a fingerprint, your face or a security key, see birthdays in your

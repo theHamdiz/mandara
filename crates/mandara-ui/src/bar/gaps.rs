@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use gpui::{App, Bounds, Global, Pixels};
 use mandara_config::{BarLayout, BarPosition};
 
+use crate::plugins::dock::DockRoom;
 use crate::state::{config, shell};
 
 /// Horizontal gap between the left and right pills of a bottom `FloatingPills`
@@ -82,14 +83,14 @@ impl InlineSpan {
 /// the settings alone don't say: what their reservations go by.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Live {
-    /// The dock sits between the pills of the bar at the bottom edge.
-    pub dock_inline: bool,
+    /// Who keeps the dock's room.
+    pub dock: DockRoom,
 }
 
 impl Live {
     pub fn on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> Self {
         Self {
-            dock_inline: crate::plugins::dock::shares_bar_edge(cfg, monitor, cx),
+            dock: crate::plugins::dock::room_on(cfg, monitor, cx),
         }
     }
 }
