@@ -96,6 +96,8 @@ pub fn forget(c: &mut ShellConfig, id: &str) {
     put(list, SHARED, theirs);
     if c.looks.active == id {
         no_look(c);
+    } else if owner(&c.looks) == SHARED {
+        bring_back(&mut c.desktop.widgets);
     }
     LooksState::set_hidden(&mut c.looks.hidden, id, false);
 }
@@ -103,7 +105,14 @@ pub fn forget(c: &mut ShellConfig, id: &str) {
 /// No Look is on any more, and the desktop stays as it is: all of it is
 /// yours now, so nothing on it leaves, and what was set aside is back.
 pub(crate) fn no_look(c: &mut ShellConfig) {
-    let list = &mut c.desktop.widgets;
+    bring_back(&mut c.desktop.widgets);
+    c.looks.active.clear();
+    c.looks.whole_desktop = false;
+}
+
+/// Adds what waits aside for your ordinary desktop to the widgets in sight,
+/// as far as there is room.
+fn bring_back(list: &mut DesktopWidgetsConfig) {
     let mut back = take(list, SHARED);
     let room = MAX_WIDGETS.saturating_sub(list.items.len());
     let rest = back.split_off(room.min(back.len()));
@@ -114,8 +123,6 @@ pub(crate) fn no_look(c: &mut ShellConfig) {
         }
         list.items.push(w);
     }
-    c.looks.active.clear();
-    c.looks.whole_desktop = false;
 }
 
 /// Whether anything of `c` names your Look `id`: it is on, put away, or has

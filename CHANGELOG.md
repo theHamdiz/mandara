@@ -22,7 +22,7 @@ two rows.
   a brush stroke, hills, a skyline and more, in your theme's colors: Studio →
   Desktop → Widgets → *Decoration*. *Another variation* draws it anew.
 - **How many community plugins there are.** The Community tab in Studio → Plugins
-  shows their number on GitHub, and new plugins appear there within the hour.
+  shows their number on GitHub, read again every hour while the page is open.
 - **The dock between the bar's pills.** With glass pills at the bottom and
   nothing in their middle, the dock can sit right between them: Studio → Dock →
   *Share the edge with the bar*. Its icons shrink to fit, and where there isn't
@@ -41,7 +41,7 @@ two rows.
 
 - **A generated look starts from a clear desktop.** Widgets of the theme before it
   no longer lie across it. Yours are set aside, and come back with *Put back* or
-  one of the ready-made looks.
+  one of the ready-made looks, up to the 24 widgets a desktop holds.
 - **Clock dials are easier to read.** On an analog clock with the day in its dial,
   the day takes the place of a number and no longer covers it, and on dials that
   aren't round the hour marks stay inside.

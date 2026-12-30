@@ -412,6 +412,12 @@ fn a_note_of_a_deleted_look_is_back_too() {
     looks::aside::forget(&mut on, "a-look-of-mine");
     let back = put_back(&on).unwrap();
     assert_eq!((notes(&back), back.looks.active.as_str(), back.looks.whole_desktop), (1, "", false));
+    // Deleted while a ready-made look is on: there at once, and that look
+    // stays on.
+    let mut plain = looks::LOOKS[0].apply(&mine, LookOptions::default());
+    assert_eq!(notes(&plain), 0);
+    looks::aside::forget(&mut plain, "a-look-of-mine");
+    assert_eq!((notes(&plain), plain.looks.active.as_str()), (1, looks::LOOKS[0].id));
 }
 
 /// The bar's details and a dock between its pills arrive as they were drawn,
