@@ -1613,7 +1613,7 @@ Choose at most 32 source folders, using absolute paths.
 Choose between 1 and {max} reminders a day
 Choose displays
 Choose it again to make it your wallpaper.
-Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
+Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
 Choose shared, sockets, devices or filesystems.
@@ -7467,6 +7467,7 @@ Run {command}
 Run {program}
 Run “mandara setup --compositor jay” for the lines that start Mandara with Jay
 Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle
+Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander
 Running
 Running apps
 Running apps count only windows on the dock's own display
@@ -9693,6 +9694,7 @@ To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.co
 To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:
 To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
+To start Mandara with Zoolander, add this line to ~/.config/zoolander/init.lua:
 To start Mandara with dwl, start dwl like this, without an & after it: that is also how dwl tells Mandara about its tags.
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To switch tags and layouts from Mandara, build dwl with its ipc patch.
@@ -9894,7 +9896,6 @@ Turn to Him morning and evening with a sincere plea for forgiveness.
 Turned pieces
 Turning on and off
 Turning on and off, including automatically
-Turning the launcher on, dimming the screen, the keyboard and how apps start
 Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back
 Turns while playing
 Twelve
@@ -10835,6 +10836,11 @@ Yours
 Zen
 Zhuangzi
 Zhuangzi 17
+Zoolander settings stay in your own Lua config in ~/.config/zoolander
+Zoolander switches keyboard layouts with its own shortcut
+Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara.
+Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there.
+Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs.
 Zoom
 [recipe|random|variation|reseed|<style>] [--size ID|WxH] [--format lossless|webp|png|jpeg] [--palette ID|theme|#hex,…] [--seed N] [--light|--dark] [--apply|--no-apply] [--video [--seconds N] [--fps N]] [--detach]
 `all` also forgets pinned and collected entries

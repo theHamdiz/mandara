@@ -563,6 +563,7 @@ fn sync_enabled(manage: bool, kind: mandara_compositor::CompositorKind) -> bool 
         | mandara_compositor::CompositorKind::DriftWM
         | mandara_compositor::CompositorKind::Jay
         | mandara_compositor::CompositorKind::Pinnacle
+        | mandara_compositor::CompositorKind::Zoolander
         | mandara_compositor::CompositorKind::Dwl => false,
         _ => manage,
     }
@@ -887,6 +888,7 @@ mod tests {
             CompositorKind::DriftWM,
             CompositorKind::Jay,
             CompositorKind::Pinnacle,
+            CompositorKind::Zoolander,
             CompositorKind::Dwl,
         ] {
             assert!(

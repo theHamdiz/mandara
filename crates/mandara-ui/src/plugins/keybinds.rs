@@ -134,7 +134,7 @@ fn written(cfg: &ShellConfig, target: Option<Target>) -> &[Keybind] {
 /// Mandara. KWin's can't even say that: `kglobalshortcutsrc` names a key's
 /// action, never the command behind it.
 fn only_mandaras(target: Target) -> bool {
-    target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle)
+    target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle | Target::Zoolander)
 }
 
 /// The words for a sheet without a single shortcut.
@@ -200,7 +200,7 @@ fn load(cx: &mut App, done: impl FnOnce(Vec<Entry>, &mut App) + 'static) {
     let backend = crate::hub::hub(cx).read(cx).compositor.clone();
     let scan = mandara_services::runtime::unblock(move || {
         let mut entries = target.map(|t| user_entries(t, &compositor_cfg)).unwrap_or_default();
-        // A config that is a program (Pinnacle) can't be read: the running
+        // A config that is a program (Pinnacle, Zoolander) can't be read: the running
         // compositor lists its shortcuts instead.
         match backend.map(|b| b.live_binds()) {
             Some(Ok(binds)) => entries.extend(binds.into_iter().map(live_entry)),
@@ -675,7 +675,7 @@ mod tests {
             let (title, text) = nothing_listed(Some(target));
             assert!(title.contains("runs Mandara") && text.contains(target.name()), "{target:?} {title}: {text}");
         }
-        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Sway), Some(Target::Scroll), None] {
+        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Zoolander), Some(Target::Sway), Some(Target::Scroll), None] {
             assert_eq!(nothing_listed(target).0, "No shortcuts found", "{target:?}");
         }
     }

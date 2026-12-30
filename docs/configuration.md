@@ -556,6 +556,14 @@ program it starts, or controls them when your dwl has the `ipc` patch. See
 [scroll](install.md#scroll) and [dwl](install.md#dwl) for setup and what the
 bar can control.
 
+## Zoolander integration
+
+Zoolander is followed over its control socket
+(`$XDG_RUNTIME_DIR/zoolander-<display>.sock`). Its settings are a Lua program of
+your own in `~/.config/zoolander`, so Mandara writes nothing there and Studio
+explains why the settings it can't apply are locked. See
+[Zoolander](install.md#zoolander) for setup and what the bar can control.
+
 ## Desktop widgets
 
 `[desktop.widgets]` lists everything painted on the wallpaper layer

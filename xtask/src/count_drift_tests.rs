@@ -26,6 +26,7 @@ const COMPOSITOR_NAMES: &[&str] = &[
     "Pinnacle",
     "scroll",
     "dwl",
+    "Zoolander",
 ];
 const COMPOSITORS: usize = COMPOSITOR_NAMES.len();
 

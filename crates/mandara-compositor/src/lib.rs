@@ -8,7 +8,8 @@
 //! COSMIC and Jay (the standard ext-workspace Wayland protocol, with Jay's
 //! own window tree where it allows it), dwl (bitmask tags, from its `ipc`
 //! patch's Wayland protocol or its status lines), DriftWM (canvas bookmarks, JSON
-//! socket) and Pinnacle (per-output tags, gRPC socket).
+//! socket), Pinnacle (per-output tags, gRPC socket) and Zoolander
+//! (per-output workspaces, its control socket's lines and JSON).
 
 pub mod aqueous;
 pub mod backend;
@@ -28,6 +29,7 @@ pub mod scroll;
 mod stream;
 pub mod sway;
 pub mod umbriel;
+pub mod zoolander;
 
 use std::sync::Arc;
 
@@ -44,6 +46,7 @@ pub use pinnacle::PinnacleDriver;
 pub use river::RiverDriver;
 pub use sway::SwayDriver;
 pub use umbriel::UmbrielDriver;
+pub use zoolander::ZoolanderDriver;
 
 /// Detects the running compositor from the environment. Umbriel exports
 /// `UMBRIEL_SOCKET` and always sets `XDG_CURRENT_DESKTOP=umbriel` for its
@@ -80,7 +83,9 @@ pub use umbriel::UmbrielDriver;
 /// they differ, Sway runs inside scroll. dwl exports nothing and names
 /// itself nowhere: it is found by its process, by a session that says `dwl`,
 /// and at the very last by what it offers ([`dwl::running`]), so MangoWM,
-/// which grew out of dwl, is never taken for it.
+/// which grew out of dwl, is never taken for it. Zoolander exports nothing
+/// of its own either: its session says `Zoolander`, and its control socket
+/// carries this display's name ([`zoolander::present`]).
 ///
 /// A compositor nested inside another inherits the outer one's variables,
 /// and some (Sway, Niri outside a full session) don't rename the desktop,
@@ -95,6 +100,7 @@ pub fn detect() -> Option<CompositorKind> {
             (std::env::var_os("WAYLAND_DISPLAY").is_some() && river::running())
                 .then_some(CompositorKind::River)
         })
+        .or_else(|| zoolander::present().then_some(CompositorKind::Zoolander))
         .or_else(|| dwl::running().then_some(CompositorKind::Dwl))
 }
 
@@ -189,6 +195,7 @@ pub(crate) fn kind_of_process(name: &str) -> Option<CompositorKind> {
         "pinnacle" => Some(CompositorKind::Pinnacle),
         "scroll" => Some(CompositorKind::Scroll),
         "dwl" => Some(CompositorKind::Dwl),
+        "zoolander" => Some(CompositorKind::Zoolander),
         _ => None,
     }
 }
@@ -281,6 +288,8 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
         Some(CompositorKind::DriftWM)
     } else if desktop("dwl") {
         Some(CompositorKind::Dwl)
+    } else if desktop("zoolander") {
+        Some(CompositorKind::Zoolander)
     } else {
         None
     }
@@ -351,6 +360,9 @@ pub fn connect() -> Option<Arc<dyn CompositorBackend>> {
         }
         CompositorKind::Pinnacle => {
             PinnacleDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        CompositorKind::Zoolander => {
+            ZoolanderDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
         kind @ (CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay | CompositorKind::Dwl) => {
             ExtWorkspaceDriver::from_env(kind).map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)

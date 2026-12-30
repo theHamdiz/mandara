@@ -8561,7 +8561,7 @@
 "On NixOS, install Mandara through your flake." = "在 NixOS 上，请通过你的 flake 安装 Mandara。"
 
 "Compositor (default: detected)" = "合成器（默认：自动检测）"
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "选择 mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll 或 dwl（默认：自动检测）。缺少的合成器可在询问后安装。KWin 需要已安装的 Plasma 环境。"
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "选择 mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl 或 zoolander（默认：自动检测）。缺少的合成器可在询问后安装。KWin 需要已安装的 Plasma 环境。"
 
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "检查或更改合成器快捷键之前，请先安装 libxkbcommon。"
@@ -12858,3 +12858,10 @@
 "In plain searches" = "在普通搜索中显示"
 "Type a kind's prefix first to search only that kind." = "先输入某一类的前缀，即可只搜索该类。"
 "Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "仅在没有其他人使用的电脑上这样做：之后 `sudo mandara` 会运行您主目录中的文件。"
+"Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander" = "运行“mandara setup --compositor zoolander”可查看随 Zoolander 启动 Mandara 的行"
+"Zoolander settings stay in your own Lua config in ~/.config/zoolander" = "Zoolander 的设置保存在 ~/.config/zoolander 中你自己的配置程序里"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara." = "Zoolander 的设置是 ~/.config/zoolander 中你自己的 Lua 程序。Mandara 通过其套接字显示和切换工作区和布局、列出快捷键，并且不向那里写入任何内容。运行 “mandara setup --compositor zoolander” 可查看启动 Mandara 的那一行。"
+"Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs." = "Zoolander 的快捷键属于你自己的配置程序。Zoolander 运行时，快捷键表会列出它们。"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there." = "Zoolander 的设置是 ~/.config/zoolander 中你自己的 Lua 程序。Zoolander 会在加载时检查它。Mandara 从不运行它，也不向那里写入任何内容。"
+"To start Mandara with Zoolander, add this line to ~/.config/zoolander/init.lua:" = "要让 Mandara 随 Zoolander 启动，请把这一行加入 ~/.config/zoolander/init.lua："
+"Zoolander switches keyboard layouts with its own shortcut" = "Zoolander 用自己的快捷键切换键盘布局"

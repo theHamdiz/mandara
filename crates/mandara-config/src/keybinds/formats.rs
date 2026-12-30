@@ -12,6 +12,7 @@ mod lines;
 pub(crate) mod lua;
 pub(crate) mod niri;
 mod pinnacle;
+mod zoolander;
 mod toml;
 
 use std::path::Path;
@@ -37,6 +38,7 @@ pub(super) fn format(target: Target, file: &Path, source: &str) -> &'static dyn 
         Target::Jay => &jay::Jay,
         Target::Pinnacle => &pinnacle::Pinnacle,
         Target::Dwl => &dwl::Dwl,
+        Target::Zoolander => &zoolander::Zoolander,
     }
 }
 

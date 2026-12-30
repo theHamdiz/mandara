@@ -8322,7 +8322,7 @@
 "On NixOS, install Mandara through your flake." = "Di NixOS, pasang Mandara melalui flake Anda."
 
 "Compositor (default: detected)" = "Kompositor (bawaan: terdeteksi)"
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Pilih mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll atau dwl (bawaan: terdeteksi). Kompositor yang belum ada dapat dipasang setelah meminta persetujuan. KWin memerlukan instalasi Plasma yang sudah ada."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Pilih mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl atau zoolander (bawaan: terdeteksi). Kompositor yang belum ada dapat dipasang setelah meminta persetujuan. KWin memerlukan instalasi Plasma yang sudah ada."
 
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "Pasang libxkbcommon sebelum memeriksa atau mengubah pintasan kompositor."
@@ -12623,3 +12623,10 @@
 "In plain searches" = "Dalam pencarian biasa"
 "Type a kind's prefix first to search only that kind." = "Ketik dulu prefiks suatu jenis untuk hanya mencari jenis itu."
 "Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Hanya di komputer yang tidak dipakai orang lain: setelah itu `sudo mandara` menjalankan berkas di folder home Anda."
+"Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander" = "Jalankan “mandara setup --compositor zoolander” untuk baris yang memulai Mandara bersama Zoolander"
+"Zoolander settings stay in your own Lua config in ~/.config/zoolander" = "Pengaturan Zoolander tetap di program konfigurasi Anda sendiri di ~/.config/zoolander"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara." = "Pengaturan Zoolander adalah program Lua Anda sendiri di ~/.config/zoolander. Mandara menampilkan dan mengganti ruang kerja dan tata letaknya lewat soketnya, mendaftar pintasannya, dan tidak menulis apa pun di sana. Jalankan “mandara setup --compositor zoolander” untuk baris yang memulai Mandara."
+"Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs." = "Pintasan Zoolander adalah bagian dari program konfigurasi Anda sendiri. Lembar pintasan menampilkannya saat Zoolander berjalan."
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there." = "Pengaturan Zoolander adalah program Lua Anda sendiri di ~/.config/zoolander. Zoolander memeriksanya saat memuatnya. Mandara tidak pernah menjalankannya dan tidak menulis apa pun di sana."
+"To start Mandara with Zoolander, add this line to ~/.config/zoolander/init.lua:" = "Untuk memulai Mandara bersama Zoolander, tambahkan baris ini ke ~/.config/zoolander/init.lua:"
+"Zoolander switches keyboard layouts with its own shortcut" = "Zoolander mengganti tata letak keyboard dengan pintasannya sendiri"
