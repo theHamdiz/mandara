@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Audio visualizers can follow playback when you switch outputs on PipeWire.
+
+### Fixed
+
+- **No more repeated permission errors from the visualizer.** When playback
+  moves, the visualizer registers with PipeWire before asking which output
+  is playing.
+
 ## 0.77.0 — 2026-12-30
 
 Studio's desktop pages are tidied into tabs, so every setting is a glance away.
