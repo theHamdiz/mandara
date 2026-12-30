@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The dock can sit right between the pills of a bottom bar.
+
 ### New
 
 - **The dock between the bar's pills.** With glass pills at the bottom and
