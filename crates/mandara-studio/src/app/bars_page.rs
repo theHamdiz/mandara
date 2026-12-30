@@ -45,7 +45,7 @@ enum ManagerAct {
 }
 
 /// What a bar is called: its own name, else its id.
-fn bar_name(id: &str, bar: &mandara_config::BarConfig) -> String {
+pub(super) fn bar_name(id: &str, bar: &mandara_config::BarConfig) -> String {
     if bar.name.trim().is_empty() { id.to_string() } else { bar.name.clone() }
 }
 

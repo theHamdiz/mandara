@@ -2059,6 +2059,9 @@ impl StudioView {
         let mut body = card(p).gap_0().py(px(SPACE_6_PX));
         for (k, kind) in SurfaceKind::ALL.into_iter().enumerate() {
             let set = surface_set(cfg, kind, target.as_deref()).clone();
+            // Opened for one bar, its row says which.
+            let own = target.as_deref().filter(|_| kind == SurfaceKind::Bar).and_then(|id| cfg.bars.get(id).map(|bar| super::bars_page::bar_name(id, bar)));
+            let label = own.unwrap_or_else(|| tr(surface_label(kind)));
             let mut chips = div().row().flex_wrap().gap(px(SPACE_6_PX));
             chips = chips
                 .child(
@@ -2164,7 +2167,7 @@ impl StudioView {
                                             .truncate()
                                             .text_size(px(TEXT_13_PX))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(tr(surface_label(kind))),
+                                            .child(label),
                                     )
                                     .child(
                                         div()

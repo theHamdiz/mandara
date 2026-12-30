@@ -1457,7 +1457,7 @@ Change one editable personal grant and retain Undo
 Change one setting live (value is JSON; bare words are strings)
 Change password
 Change profile photo
-Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies.
+Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell.
 Change the current recipe: key=value pairs (style, seed, palette, light or any parameter) or a whole TOML recipe
 Change the fonts in use when you switch it off
 Change the time or formats you see when you switch it off
