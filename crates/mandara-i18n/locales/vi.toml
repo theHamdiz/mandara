@@ -12513,3 +12513,7 @@
 "Which art style do you like?" = "Bạn thích phong cách nghệ thuật nào?"
 "Woven star" = "Ngôi sao đan"
 "Zen" = "Thiền"
+"Turn on Glass menu first" = "Hãy bật «Trình đơn kính» trước"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "Trình kết hợp của bạn làm mờ trực tiếp trình đơn kính; tùy chọn này chỉ chỉnh hình nền kính mờ dự phòng"
+"Turn on Glass menu or Frosted glass side bars first" = "Hãy bật «Trình đơn kính» hoặc thanh bên «Kính mờ» trước"
+"Choose Custom under Glass blur first" = "Hãy chọn «Tùy chỉnh» trong «Độ mờ của kính» trước"

@@ -1116,7 +1116,7 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     if setting.path.starts_with("/studio/") && cfg.studio.is_none() {
         return Some(tk("Choose a Studio Look in Themes → Studio first."));
     }
-    if let Some(reason) = studio_settings::locked(setting.path) {
+    if let Some(reason) = studio_settings::locked(setting.path, cfg) {
         return Some(reason);
     }
     if let Some(reason) = platform_settings::locked(setting.path) {

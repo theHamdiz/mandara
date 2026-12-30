@@ -12855,3 +12855,7 @@
 "Which art style do you like?" = "Quel style artistique vous plaît ?"
 "Woven star" = "Étoile entrelacée"
 "Zen" = "Zen"
+"Turn on Glass menu first" = "Activez d’abord « Menu en verre »"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "Votre compositeur floute le menu en verre en direct ; ceci ne règle que le fond d’écran dépoli de secours"
+"Turn on Glass menu or Frosted glass side bars first" = "Activez d’abord « Menu en verre » ou les barres latérales en « Verre dépoli »"
+"Choose Custom under Glass blur first" = "Choisissez d’abord « Personnalisé » sous « Flou du verre »"

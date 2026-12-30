@@ -36,9 +36,12 @@ use crate::kit::{reveal, tokens};
 use crate::plugins::dock::DockRoom;
 use crate::state::{ShellState, config, shell};
 
+mod backdrop;
 mod key_navigation;
 mod placement;
 mod side_bars;
+use backdrop::{FrostCache, PanelBackdropSurface};
+use mandara_config::backdrop::{BackdropCaps, BackdropPolicy, PanelSource};
 use placement::Placement;
 use side_bars::{MAIN_ZONES, Zone, ZoneLook, content_length, zone_count, zone_kind};
 
@@ -249,10 +252,7 @@ pub struct ShellView {
     stack_bottom: f32,
     /// Wheel travel over empty bar space not yet turned into a step.
     empty_scroll: f32,
-    /// The frosted wallpaper shown last.
-    frost: Option<ShownFrost>,
-    /// A redraw waiting for the main menu's frosted wallpaper.
-    frost_wait: Option<Task<()>>,
+    frost: FrostCache,
     /// Hot corners (and rounded screen corners).
     corners: crate::corners::HotCorners,
 }
@@ -321,11 +321,7 @@ pub(crate) fn bar_weight_for(
 ) -> gpui::FontWeight {
     gpui::FontWeight(f32::from(bar.font_weight(cfg.typography.weight)))
 }
-/// Bar opacity at or above which fills count as opaque (overlap seams).
-pub(crate) const OPAQUE_ALPHA: f32 = 0.999;
-/// A fading shape is blurred behind once it is this visible: the compositor's
-/// blur is on or off, and under a barely drawn shape it would stand alone.
-pub(crate) const BLUR_FROM_ALPHA: f32 = 0.5;
+pub(crate) use mandara_config::backdrop::{BLUR_FROM_ALPHA, OPAQUE_ALPHA};
 /// Specular rim highlight / shade alphas of the floating glass pills.
 const RIM_LIGHT_ALPHA: f32 = 0.12;
 const RIM_SHADOW_ALPHA: f32 = 0.3;
@@ -388,9 +384,6 @@ const SIDEBAR_TRIGGER_INSET: f32 = 0.1;
 /// fractions of the surface.
 const EDGE_TRIGGER_START: f32 = 0.3;
 const EDGE_TRIGGER_SPAN: f32 = 0.4;
-/// How soon the main menu looks again for a frosted wallpaper copy that
-/// is still being made.
-const FROST_RETRY: Duration = Duration::from_millis(150);
 /// Exclusive-zone changes smaller than this are ignored, in px.
 const ZONE_EPSILON_PX: f32 = 0.5;
 
@@ -605,29 +598,6 @@ fn edge_menu_owns(
         .menus
         .iter()
         .any(|menu| menu.edge == edge && cfg.edge_menu_on(menu, output))
-}
-
-/// A frosted wallpaper on screen: the wallpaper, its copy's file and that
-/// file decoded.
-struct ShownFrost {
-    wall: std::path::PathBuf,
-    path: std::path::PathBuf,
-    image: std::sync::Arc<gpui::RenderImage>,
-    /// The darkest and the brightest it gets, for the text over it.
-    range: (f32, f32),
-}
-
-/// The darkest and brightest gray level (0 to 1) of a picture. A frosted
-/// copy is small and blurred, so this reads little and finds no outliers.
-fn gray_range(image: &gpui::RenderImage) -> (f32, f32) {
-    /// Rec. 709 weights of blue, green and red, the order of its bytes.
-    const WEIGHTS: [f32; 3] = [0.0722, 0.7152, 0.2126];
-    let bytes = image.as_bytes(0).unwrap_or_default();
-    let (low, high) = bytes.as_chunks::<4>().0.iter().fold((f32::MAX, f32::MIN), |(low, high), px| {
-        let gray = px.iter().zip(WEIGHTS).map(|(v, w)| f32::from(*v) * w).sum::<f32>() / 255.0;
-        (low.min(gray), high.max(gray))
-    });
-    if low > high { (0.0, 1.0) } else { (low, high) }
 }
 
 /// How far a panel's edge has swung past where it comes to rest, moving
@@ -918,8 +888,7 @@ impl ShellView {
             stack_top: 0.0,
             stack_bottom: 0.0,
             empty_scroll: 0.0,
-            frost: None,
-            frost_wait: None,
+            frost: FrostCache::default(),
             corners: crate::corners::HotCorners::new(
                 monitor_for_corners,
                 |v: &mut ShellView| &mut v.corners,
@@ -1957,67 +1926,6 @@ impl ShellView {
         layout::band_hit(&self.metrics, output, at)
     }
 
-    /// The main menu's frosted wallpaper, decoded and ready to draw: `None`
-    /// without a wallpaper Mandara can read, or while the copy is still
-    /// being made (a redraw is scheduled) or decoded (GPUI redraws this view
-    /// when it is).
-    fn menu_frost(
-        &mut self,
-        cfg: &ShellConfig,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<std::sync::Arc<gpui::RenderImage>> {
-        let wall = mandara_config::desktop::effective_wallpaper(
-            cfg.wallpaper.path.as_ref(),
-            &cfg.wallpaper.variants,
-            Some(&self.monitor),
-            cfg.theme.mode.is_dark(),
-        )?;
-        // The last copy stays while one with another strength is on its way,
-        // so moving the slider never flashes the menu solid.
-        let last = self.frost.as_ref().filter(|frost| frost.wall == wall).map(|frost| frost.image.clone());
-        match crate::wallpaper::frosted(&wall, cfg.panels.glass_blur()) {
-            crate::wallpaper::Frost::Ready(path) => match window
-                .use_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(path.as_path().into()), cx)
-            {
-                Some(Ok(image)) => {
-                    let range = match &self.frost {
-                        Some(last) if std::sync::Arc::ptr_eq(&last.image, &image) => last.range,
-                        _ => gray_range(&image),
-                    };
-                    let shown = ShownFrost { wall, path, image: image.clone(), range };
-                    let path = shown.path.clone();
-                    if let Some(old) = self.frost.replace(shown).filter(|old| old.path != path) {
-                        crate::image_cache::evict_path(&old.path, window, cx);
-                    }
-                    Some(image)
-                }
-                Some(Err(_)) => {
-                    // Another display's newer copy took its place on disk:
-                    // it is made again on the next frame that needs it.
-                    if !path.is_file() {
-                        crate::image_cache::forget_failed(&path, cx);
-                    }
-                    last
-                }
-                None => last,
-            },
-            crate::wallpaper::Frost::Making => {
-                if self.frost_wait.is_none() {
-                    self.frost_wait = Some(cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(FROST_RETRY).await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.frost_wait = None;
-                            cx.notify();
-                        });
-                    }));
-                }
-                last
-            }
-            crate::wallpaper::Frost::Unavailable => None,
-        }
-    }
-
     /// A middle click on empty bar space: `bar.middle_click`.
     fn bar_middle_click(&mut self, bar: &mandara_config::BarConfig, cx: &mut Context<Self>) {
         let corner = bar.middle_click.clone();
@@ -2942,38 +2850,26 @@ impl Render for ShellView {
         } else {
             crate::launcher_place::publish_anchor(&self.monitor, None, cx);
         }
-        // The main menu is glass with solid cards on it (panels.menu_*),
-        // over your frosted wallpaper; until that is decoded (or without a
-        // wallpaper Mandara can read) it stays solid, never see-through to
-        // the desktop's widgets.
-        let menu_frost = if self.panel_slot == Some(MENU_SLOT) && cfg.panels.menu_translucent {
-            self.menu_frost(&cfg, window, cx)
-        } else {
-            None
+        let backdrop_caps = BackdropCaps {
+            live_blur: window.supports_background_blur(),
         };
-        // What the frosted wallpaper puts behind text at worst.
-        let frost_behind = |frost: &Option<ShownFrost>| {
-            frost.as_ref().map(|frost| {
-                let gray = if palette.is_dark { frost.range.1 } else { frost.range.0 };
-                gpui::Rgba { r: gray, g: gray, b: gray, a: 1.0 }
-            })
-        };
-        let menu_behind = menu_frost.as_ref().and_then(|_| frost_behind(&self.frost));
-        // Separate glass side bars show the same frosted wallpaper.
-        let side_frost =
-            if cfg.side_bars.glass && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
-                self.menu_frost(&cfg, window, cx)
-            } else {
-                None
-            };
-        let side_behind = side_frost.as_ref().and_then(|_| frost_behind(&self.frost));
-        // No glass left to show it on.
-        if !cfg.panels.menu_translucent
-            && !cfg.side_bars.glass
-            && let Some(old) = self.frost.take()
-        {
-            crate::image_cache::evict_path(&old.path, window, cx);
-        }
+        let backdrop_policy = BackdropPolicy::for_output(&cfg, &self.monitor, backdrop_caps);
+        let frost_demand = backdrop_policy.frost_demand();
+        self.frost.sync(frost_demand, window, cx);
+        let need_menu_frost = self.panel_slot == Some(MENU_SLOT) && frost_demand.menu_texture;
+        let need_side_frost = frost_demand.side_bars_texture && self.sides.iter().any(|b| b.on);
+        let shared_frost = self.frost.acquire(
+            need_menu_frost || need_side_frost,
+            &cfg,
+            &self.monitor,
+            window,
+            cx,
+        );
+        let menu_frost = need_menu_frost.then(|| shared_frost.clone()).flatten();
+        let side_frost = need_side_frost.then_some(shared_frost).flatten();
+        let side_behind = side_frost
+            .as_ref()
+            .map(|ready| ready.worst_behind(palette.is_dark));
         let (panel_open, panel_pinned) = {
             let shell_state = self.shell.read(cx);
             (
@@ -3043,17 +2939,7 @@ impl Render for ShellView {
             bar_glass.flare(x, y, r, center);
             concave_flare(x, y, r, center, bar_fill_h)
         };
-        // Drop-down panels / side panels carry their own opacity.
-        let menu_glass = menu_frost.is_some();
         mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
-        let panel_alpha = ranges::OPACITY.clamp(
-            if menu_glass {
-                cfg.panels.menu_opacity.min(cfg.panels.opacity)
-            } else {
-                cfg.panels.opacity
-            },
-            1.0,
-        );
         let side_alpha = ranges::OPACITY.clamp(cfg.sidebar.look.opacity, 1.0);
         let panel_radius = crate::style::panel_radius(cfg.bar());
         let side_look = &cfg.sidebar.look;
@@ -3148,7 +3034,7 @@ impl Render for ShellView {
         // Frame pieces overlap by a device pixel to hide seams; translucent
         // fills would double up there, so they butt edge to edge instead.
         let seam = if cfg.bar().opacity >= OPAQUE_ALPHA && !m.floating_frame {
-            1.0
+            mandara_config::backdrop::SEAM_OVERLAP_PX
         } else {
             0.0
         };
@@ -3734,9 +3620,10 @@ impl Render for ShellView {
                 joined_span,
                 seam,
                 scale,
-                side_frost.as_ref(),
+                side_frost.as_ref().map(|ready| &ready.image),
                 out,
                 &bar_glass,
+                backdrop_policy,
             ));
         }
         // Hairline: a 1 px accent line along the bar's inner edge (over the
@@ -4061,26 +3948,46 @@ impl Render for ShellView {
             Some(Zone::Extra(e, _)) => f32::from(self.extras[e].geometry.pill_radius),
             _ => f32::from(pill_radius),
         };
-        // A separate side bar's or an extra bar's panel takes that bar's
-        // own fill.
-        let panel_bar_fill = match panel_zone {
-            Some(Zone::Side(s, _)) if !cfg.side_bars_join_on(&self.monitor) => self.side_fill(&cfg, s, &palette),
-            Some(Zone::Extra(e, _)) => side_bars::extra_bar_fill(&self.extras[e].bar, &palette),
-            _ => bar_fill.with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0)),
+        let (panel_bar_rgb, panel_bar_opacity, panel_bar_blur) = match panel_zone {
+            Some(Zone::Side(s, _)) if !cfg.side_bars_join_on(&self.monitor) => (
+                self.side_base_fill(&cfg, s, &palette),
+                cfg.side_bars.opacity(),
+                cfg.bar().blur,
+            ),
+            Some(Zone::Extra(e, _)) => (
+                side_bars::extra_bar_base_fill(&self.extras[e].bar, &palette),
+                ranges::OPACITY.clamp(self.extras[e].bar.opacity, 1.0),
+                self.extras[e].bar.blur,
+            ),
+            _ => (
+                bar_fill,
+                ranges::OPACITY.clamp(cfg.bar().opacity, 1.0),
+                cfg.bar().blur,
+            ),
         };
-        // It is blurred like that bar, unless it carries its own frosted
-        // wallpaper or is only fading in.
-        let panel_blurred = match panel_zone {
-            Some(Zone::Extra(e, _)) => self.extras[e].bar.blur,
-            _ => cfg.bar().blur,
-        } && !menu_glass
-            && panel_fade >= BLUR_FROM_ALPHA;
-        // What the panel's text stands on.
-        let panel_ground = if p_attached {
-            panel_bar_fill.with_alpha(panel_opacity(panel_bar_fill.alpha(), panel_alpha, over_sidebar))
-        } else {
-            fill.with_alpha(panel_opacity(fill.alpha(), panel_alpha, over_sidebar))
-        };
+        let panel_base = if p_attached { panel_bar_rgb } else { fill };
+        let panel_resolved = backdrop_policy.resolve_panel(
+            PanelSource {
+                is_main_menu: self.panel_slot == Some(MENU_SLOT),
+                attached: p_attached,
+                floating_frame: pm.floating_frame,
+                over_sidebar,
+                bar_blur: panel_bar_blur,
+                bar_opacity: panel_bar_opacity,
+                frame_alpha: panel_base.alpha(),
+                fade: panel_fade,
+            },
+            menu_frost.is_some(),
+        );
+        let panel_surface = PanelBackdropSurface::new(
+            panel_resolved,
+            panel_base,
+            panel_base.alpha() * panel_bar_opacity,
+            menu_frost.as_ref(),
+            palette.is_dark,
+        );
+        let panel_ground = panel_surface.body_color;
+        let menu_behind = panel_surface.behind;
         if self.panel_visible {
             let b = self.panel.value();
             let (x, y, w, h) = (
@@ -4100,38 +4007,38 @@ impl Render for ShellView {
                 p_right,
                 p_bottom,
             );
-            let panel_fill = panel_ground.hsla();
+            let panel_fill = panel_surface.body_color.hsla();
             let panel_shape = Bounds {
                 origin: point(px(x), px(y)),
                 size: size(px(w), px(h)),
             };
+            let floating_radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
+            let panel_seam = panel_surface.resolved.panel_seam;
             let drawer = if p_attached {
-                // Grows out of its bar's edge, overlapping the bar by the seam.
                 let (edge, x, y, w, h) = if p_vertical && p_right {
-                    (Edge::Right, x, y, w + seam, h)
+                    (Edge::Right, x, y, w + panel_seam, h)
                 } else if p_vertical {
-                    (Edge::Left, x - seam, y, w + seam, h)
+                    (Edge::Left, x - panel_seam, y, w + panel_seam, h)
                 } else if p_bottom {
-                    (Edge::Bottom, x, y, w, h + seam)
+                    (Edge::Bottom, x, y, w, h + panel_seam)
                 } else {
-                    (Edge::Top, x, y - seam, w, h + seam)
+                    (Edge::Top, x, y - panel_seam, w, h + panel_seam)
                 };
                 let end = DrawerEnd::flared(panel_radius, pm.flare);
                 self.blur
-                    .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
+                    .layer(panel_surface.resolved.blur_panel)
                     .drawer(edge, (x, y, w, h), end, end, scale);
-                edge_drawer_ends(edge, x, y, w, h, end, end, panel_fill, scale)
+                edge_drawer_ends(edge, x, y, w, h, end, end, panel_surface.drawer_fill(), scale)
             } else {
-                let radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
                 self.blur
-                    .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
-                    .rounded(panel_shape, Corners::all(radius));
+                    .layer(panel_surface.resolved.blur_panel)
+                    .rounded(panel_shape, Corners::all(floating_radius));
                 place(panel_shape)
-                .rounded(radius)
+                .rounded(floating_radius)
                 .bg(panel_fill)
                 .children(crate::components::grain::layer(
                     crate::components::grain::Slot::Panels,
-                    Corners::all(radius),
+                    Corners::all(floating_radius),
                 ))
                 // One even hairline edge + soft elevation (the old
                 // top-highlight / bottom-shade rim faded along the
@@ -4155,52 +4062,37 @@ impl Render for ShellView {
                 })
                 .into_any_element()
             };
-            // The main menu's glass shows your wallpaper, blurred, not
-            // whatever sits on the desktop behind it (clipped like the
-            // panel's content: square where it joins an attached bar).
-            if let Some(frost) = menu_frost {
-                let (out_w, out_h) = crate::plugins::dock::output_size(&self.monitor, cx);
-                let dy = if bottom { out_h - self.surface.1 } else { 0.0 };
-                // Match the drawer's rounding rule: attached drawers use snap_rect,
-                // floating panels use raw bounds so GPUI rounds both edges identically.
-                let (sx, sy, sw, sh) = if p_attached {
-                    mandara_core::frame::snap_rect(x, y, w, h, scale)
+            if panel_surface.resolved.uses_frost()
+                && let Some(frost) = menu_frost
+            {
+                let out = crate::plugins::dock::output_size(&self.monitor, cx);
+                let attached_edge = p_attached.then_some(if p_vertical && p_right {
+                    Edge::Right
+                } else if p_vertical {
+                    Edge::Left
+                } else if p_bottom {
+                    Edge::Bottom
                 } else {
-                    (x, y, w, h)
+                    Edge::Top
+                });
+                let frost_radius = if p_attached {
+                    px(panel_radius)
+                } else {
+                    floating_radius
                 };
-                let snapped_b = Bounds {
-                    origin: point(px(sx), px(sy)),
-                    size: size(px(sw), px(sh)),
-                };
-                root = root.child(
-                    place(snapped_b)
-                        .overflow_hidden()
-                        .opacity(panel_fade)
-                        .when(p_attached && p_vertical && !p_right, |el| {
-                            el.rounded_r(px(panel_radius))
-                        })
-                        .when(p_attached && p_vertical && p_right, |el| {
-                            el.rounded_l(px(panel_radius))
-                        })
-                        .when(p_attached && !p_vertical && !p_bottom, |el| {
-                            el.rounded_b(px(panel_radius))
-                        })
-                        .when(p_attached && !p_vertical && p_bottom, |el| {
-                            el.rounded_t(px(panel_radius))
-                        })
-                        .when(!p_attached, |el| el.rounded(px(panel_radius)))
-                        .child(
-                            gpui::StyledImage::object_fit(
-                                gpui::img(gpui::ImageSource::Render(frost)),
-                                gpui::ObjectFit::Cover,
-                            )
-                            .absolute()
-                            .left(px(-sx))
-                            .top(px(-(sy + dy)))
-                            .w(px(out_w))
-                            .h(px(out_h)),
-                        ),
-                );
+                let surface_y_offset = if p_bottom { out.1 - self.surface.1 } else { 0.0 };
+                root = root.child(backdrop::frost_underlay(
+                    frost.image,
+                    backdrop::FrostUnderlay {
+                        rect: (x, y, w, h),
+                        attached_edge,
+                        radius: frost_radius,
+                        fade: panel_fade,
+                        scale,
+                        output: out,
+                        surface_y_offset,
+                    },
+                ));
             }
             root = root.child(if panel_fade < 1.0 {
                 div()
@@ -4922,7 +4814,8 @@ impl Render for ShellView {
         {
             let pinned = self.shell.read(cx).is_pinned(&id);
             let capture = self.capture_for(&id, cx);
-            let fill = panel_ground;
+            let fill = panel_surface.tab_color;
+            let tab_seam = panel_surface.resolved.tab_seam;
             let controls = if slot == MENU_SLOT { 1.0 } else { 3.0 };
             let len = controls * TAB_BUTTON_PX + (controls - 1.0) * TAB_GAP_PX + 2.0 * TAB_PAD_PX;
             let depth = TAB_BUTTON_PX + 2.0 * TAB_PAD_PX;
@@ -4936,16 +4829,15 @@ impl Render for ShellView {
             );
             self.panel_tab_rect = Some(t.rect);
             let d = depth * tab_p;
-            // The part slid out so far, overlapping the panel by the seam.
             let (dx, dy, dw, dh) = match t.edge {
-                Edge::Top => (t.rect.x, t.rect.y - seam, t.rect.w, d + seam),
-                Edge::Bottom => (t.rect.x, t.rect.y + depth - d, t.rect.w, d + seam),
-                Edge::Left => (t.rect.x - seam, t.rect.y, d + seam, t.rect.h),
-                Edge::Right => (t.rect.x + depth - d, t.rect.y, d + seam, t.rect.h),
+                Edge::Top => (t.rect.x, t.rect.y - tab_seam, t.rect.w, d + tab_seam),
+                Edge::Bottom => (t.rect.x, t.rect.y + depth - d, t.rect.w, d + tab_seam),
+                Edge::Left => (t.rect.x - tab_seam, t.rect.y, d + tab_seam, t.rect.h),
+                Edge::Right => (t.rect.x + depth - d, t.rect.y, d + tab_seam, t.rect.h),
             };
             let end = DrawerEnd::flared(depth / 2.0, TAB_FLARE_PX);
             self.blur
-                .layer(panel_blurred && fill.alpha() < OPAQUE_ALPHA)
+                .layer(panel_surface.resolved.blur_tab)
                 .drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
             let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, fill.hsla(), scale);
             let (pin_id, float_id, monitor) = (id.clone(), id.clone(), self.monitor.clone());
@@ -5753,11 +5645,6 @@ impl Render for ExclusionView {
     }
 }
 
-/// Overlapping panels fully cover the sidebar, regardless of bar opacity.
-fn panel_opacity(base: f32, opacity: f32, over_sidebar: bool) -> f32 {
-    if over_sidebar { 1.0 } else { base * opacity }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5844,12 +5731,6 @@ mod tests {
             "leaving the surface after the shell saw the pointer ends the hold"
         );
         assert!(!edge_hold_ends(false, false, true, false, true));
-    }
-
-    #[test]
-    fn sidebar_overlap_overrides_both_bar_and_panel_opacity() {
-        assert_eq!(panel_opacity(0.4, 0.5, true), 1.0);
-        assert_eq!(panel_opacity(0.4, 0.5, false), 0.2);
     }
 
     #[test]

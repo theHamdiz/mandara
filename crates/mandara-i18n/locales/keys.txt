@@ -1572,6 +1572,7 @@ Chip refresh every
 Chips and choices
 Chips for text, links, Markdown, code, CSS, colors, images and files above the list
 Choices between a few options in Studio and in panels, and filter chips
+Choose Custom under Glass blur first
 Choose Qur'an, hadith or both in Studio
 Choose a .conf or .ovpn file first
 Choose a Studio Look in Themes → Studio first.
@@ -2801,6 +2802,7 @@ Event hooks: every event with its rules (JSON)
 Event reminders
 Events
 Events come from Studio → Calendar.
+Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays
 Every
 Every app
 Every app as a large icon in a card in the middle of the screen, with category chips
@@ -3228,10 +3230,10 @@ Fonts in use
 Fonts left to do: {count}
 Food
 For Liquid glass
-For glass pills at the top or bottom
 For developers
 For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
+For glass pills at the top or bottom
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
 For sessions that don't start them (MangoWM, Niri, Hyprland without uwsm). Skipped when systemd's xdg-autostart does; leave off if your compositor config starts the same apps
@@ -3616,6 +3618,7 @@ Hidden apps
 Hidden by default. Blurred shows them covered until you choose to see one
 Hidden docks come back when the pointer touches their screen edge
 Hide
+Hide Plasma's own pills
 Hide and show speed
 Hide code
 Hide corners between displays
@@ -3781,6 +3784,7 @@ How many of the latest Arch news posts the panel lists
 How many of the newest files a stack shows
 How many recent apps
 How many recent log lines the logs view loads
+How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 How many windows are listed
 How many, evenly apart from the first to the last
 How meters and progress bars are drawn
@@ -4279,7 +4283,6 @@ KeePassXC hasn't opened a database yet. Open one in KeePassXC once; after that M
 KeePassXC isn't running. Start it, then unlock your database here.
 KeePassXC unlock dialog
 Keep
-How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 Keep a history
 Keep a message under 8 KiB
 Keep a translation under 5,000 characters
@@ -4958,6 +4961,7 @@ Mandara's balanced spring with a soft landing
 Mandara's drop-in
 Mandara's launcher, dock and tray use it, and GTK, Qt and KDE apps follow (apps already open may need a restart).
 Mandara's launcher, dock and tray use it.
+Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.
 Mandara's own look, as it has always been
 Mandara's own sounds are off: switch Shell sounds on below to hear them on events.
 Mandara's password dialog isn't available, so the AUR helper can't ask for your password.
@@ -6559,6 +6563,8 @@ Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {M
 Placement
 Plain
 Plain labels over a hairline; the chosen one gets an accent bar
+Plasma only
+Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.
 Plasma's secure locker controls this screen. Custom lock widgets are available with Mandara's native locker on supported compositors.
 Plate
 Plate corners
@@ -8481,6 +8487,7 @@ Subject of online photos
 Subscribe in Feeds: {site}
 Subscribe to a feed, or to the feed a website offers (turns Feeds on)
 Subscribe to a site or pick from tested starter feeds
+Subscribe to an ICS calendar (https / webcal URL, .ics file or folder) or show the birthdays in a contacts file (.vcf)
 Subscribed to {feed}
 Subtle
 Success
@@ -8857,6 +8864,7 @@ The Trash: count its items, or empty it (asks for --yes)
 The XCursor theme name, e.g. Bibata-Modern-Ice; pick one from the gallery above
 The XDG folder is disabled or not configured on this system.
 The accounts on this computer and their pictures
+The active keyboard layout; click to switch, right-click to pick one
 The address has no server name
 The adhan for {prayer} is playing
 The adhan is playing
@@ -9842,6 +9850,8 @@ Turn on Custom spring first
 Turn on Feeds
 Turn on Files first
 Turn on Files from skwird first
+Turn on Glass menu first
+Turn on Glass menu or Frosted glass side bars first
 Turn on Item capsules first
 Turn on Magnification first
 Turn on Only at certain times first
@@ -9887,6 +9897,7 @@ Turned pieces
 Turning on and off
 Turning on and off, including automatically
 Turning the launcher on, dimming the screen, the keyboard and how apps start
+Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back
 Turns while playing
 Twelve
 Twenty past {hour}
@@ -10728,6 +10739,7 @@ Your command
 Your communities
 Your communities in order, separated by spaces; add, remove and reorder them in the panel's Discover page too
 Your communities, in order
+Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback
 Your compositor doesn't offer blur to apps
 Your compositor draws Studio's title bar.
 Your compositor's cursor
@@ -11414,6 +11426,7 @@ today, +N / -N days or YYYY-MM-DD
 today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD
 todo:<id>, toggle:<wifi|bluetooth|dnd|night-light|keep-awake|dark|mute>, media:<play-pause|next|previous>, launch:<app>, open:<path>, level:<volume|brightness>:<0-1>, pomodoro, next, search…
 toggle
+too many included files
 top edge, logical px from the output's top
 top-level section, e.g. bar, launcher, compositor
 topic name (one word) or id
@@ -11781,6 +11794,7 @@ your default
 {name} won't be able to sign in any more. This can't be undone.
 {name} · changed
 {name} · on the desktop
+{name}'s birthday
 {name}: {reason}
 {network} needs a password to connect.
 {n} accounts · {backend}
@@ -12061,10 +12075,3 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
-The active keyboard layout; click to switch, right-click to pick one
-Subscribe to an ICS calendar (https / webcal URL, .ics file or folder) or show the birthdays in a contacts file (.vcf)
-Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays
-{name}'s birthday
-Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.
-too many included files
-Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.

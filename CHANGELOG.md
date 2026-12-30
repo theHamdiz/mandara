@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **The main menu blurs live with the bar.** On compositors that offer
+  background blur, turning on bar blur now blurs the glass main menu, its
+  curved corners and its hover pin tab live instead of falling back to a
+  static frosted wallpaper, and matches the bar's opacity instead of
+  multiplying both opacities together. Where a compositor cannot blur, the
+  menu's curved corners match the bar and the hover tab stays solid so
+  unblurred windows never show through.
+
 ## 0.76.0 — 2026-12-30
 
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit

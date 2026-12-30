@@ -12614,3 +12614,7 @@
 "Which art style do you like?" = "어떤 아트 스타일이 좋으세요?"
 "Woven star" = "엮은 별"
 "Zen" = "젠"
+"Turn on Glass menu first" = "먼저 ‘글래스 메뉴’를 켜세요"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "컴포지터가 글래스 메뉴를 실시간으로 흐리게 처리합니다. 이 설정은 반투명 배경화면 대체 효과만 조절합니다"
+"Turn on Glass menu or Frosted glass side bars first" = "먼저 ‘글래스 메뉴’ 또는 ‘반투명 유리’ 사이드바를 켜세요"
+"Choose Custom under Glass blur first" = "먼저 ‘글래스 흐림’에서 ‘사용자 지정’을 선택하세요"

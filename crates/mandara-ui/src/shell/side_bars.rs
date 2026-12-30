@@ -480,17 +480,19 @@ impl ShellView {
         cfg.side_bars_join_on(&self.monitor) && self.sides[s].on
     }
 
-    /// A separate side bar's fill: the frame colour, tinted toward its
-    /// accent, at its opacity.
-    pub(super) fn side_fill(&self, cfg: &ShellConfig, s: usize, palette: &MandaraPalette) -> Color {
+    pub(super) fn side_base_fill(&self, cfg: &ShellConfig, s: usize, palette: &MandaraPalette) -> Color {
         let sb = &cfg.side_bars;
         let base = frame_color(palette);
-        let tinted = if sb.tint() > 0.0 {
+        if sb.tint() > 0.0 {
             base.mix(accent_color(sb.side(s == 1).accent, palette), sb.tint())
         } else {
             base
-        };
-        tinted.with_alpha(base.alpha() * sb.opacity())
+        }
+    }
+
+    pub(super) fn side_fill(&self, cfg: &ShellConfig, s: usize, palette: &MandaraPalette) -> Color {
+        let base = self.side_base_fill(cfg, s, palette);
+        base.with_alpha(base.alpha() * cfg.side_bars.opacity())
     }
 
     /// How side bar `s`'s chips are drawn.
@@ -560,6 +562,7 @@ impl ShellView {
         frost: Option<&Arc<RenderImage>>,
         out: (f32, f32),
         joined_glass: &mandara_core::BlurLayer,
+        backdrop_policy: mandara_config::backdrop::BackdropPolicy,
     ) -> Vec<AnyElement> {
         let mut els = Vec::new();
         let joined = cfg.side_bars_join_on(&self.monitor);
@@ -615,7 +618,12 @@ impl ShellView {
             }
             // Separate: glass shapes with their own fill, rim and shadow.
             let m = &bar.metrics;
-            let fill = self.side_fill(cfg, s, palette).hsla();
+            let base_fill = self.side_base_fill(cfg, s, palette);
+            let side_bd = backdrop_policy.resolve_separate_side_bar(
+                base_fill.alpha(),
+                frost.is_some(),
+            );
+            let fill = base_fill.with_alpha(side_bd.alpha).hsla();
             let rim_k = sb.rim_intensity() * if crate::style::borders() { 1.0 } else { 0.0 };
             let rim = mandara_core::glass_rim_width(
                 palette
@@ -651,11 +659,7 @@ impl ShellView {
                     .filter(|(g, _)| f32::from(g.size.width) >= 1.0)
                     .collect(),
             };
-            // A frosted side bar carries its own blurred wallpaper.
-            let frosted = sb.glass && frost.is_some();
-            let glass = self
-                .blur
-                .layer(cfg.bar().blur && !frosted && fill.a < OPAQUE_ALPHA);
+            let glass = self.blur.layer(side_bd.blur);
             for (shape, radius) in shapes {
                 let b = self.side_rect(s, shape);
                 glass.rounded(b, Corners::all(px(radius)));
@@ -664,7 +668,7 @@ impl ShellView {
                     place(b)
                         .rounded(px(radius))
                         .shadow(depth.clone())
-                        .when_some(frost.filter(|_| sb.glass), |el, frost| {
+                        .when_some(frost.filter(|_| side_bd.uses_frost()), |el, frost| {
                             // The wallpaper, frosted, under a translucent fill.
                             el.child(
                                 div()
@@ -672,17 +676,11 @@ impl ShellView {
                                     .size_full()
                                     .rounded(px(radius))
                                     .overflow_hidden()
-                                    .child(
-                                        gpui::StyledImage::object_fit(
-                                            gpui::img(gpui::ImageSource::Render(frost.clone())),
-                                            gpui::ObjectFit::Cover,
-                                        )
-                                        .absolute()
-                                        .left(px(-x))
-                                        .top(px(-y))
-                                        .w(px(out.0))
-                                        .h(px(out.1)),
-                                    ),
+                                    .child(super::backdrop::frost_wallpaper_image(
+                                        frost.clone(),
+                                        (x, y),
+                                        out,
+                                    )),
                             )
                         })
                         .child(div().absolute().size_full().rounded(px(radius)).bg(fill))
@@ -1167,16 +1165,18 @@ impl ShellView {
     }
 }
 
-/// A bar's glass fill: the frame colour tinted toward the accent, at the
-/// bar's own opacity.
-pub(super) fn extra_bar_fill(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> Color {
+pub(super) fn extra_bar_base_fill(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> Color {
     let base = frame_color(palette);
-    let tinted = if bar.tint > 0.0 {
+    if bar.tint > 0.0 {
         base.mix(palette.primary, ranges::BAR_TINT.clamp(bar.tint, 0.0))
     } else {
         base
-    };
-    tinted.with_alpha(base.alpha() * ranges::OPACITY.clamp(bar.opacity, 1.0))
+    }
+}
+
+pub(super) fn extra_bar_fill(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> Color {
+    let base = extra_bar_base_fill(bar, palette);
+    base.with_alpha(base.alpha() * ranges::OPACITY.clamp(bar.opacity, 1.0))
 }
 
 /// A slot's content length along its bar; 0 (hidden) for content wider

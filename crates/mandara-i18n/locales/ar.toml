@@ -12941,3 +12941,7 @@
 "Which art style do you like?" = "أي نمط فني يعجبك؟"
 "Woven star" = "نجمة متشابكة"
 "Zen" = "زِن"
+"Turn on Glass menu first" = "شغّل «قائمة زجاجية» أولًا"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "يموّه مدير النوافذ القائمة الزجاجية مباشرةً؛ هذا الإعداد يضبط بديل الخلفية المصنفرة فقط"
+"Turn on Glass menu or Frosted glass side bars first" = "شغّل «قائمة زجاجية» أو الأشرطة الجانبية «زجاج مصنفر» أولًا"
+"Choose Custom under Glass blur first" = "اختر «مخصص» تحت «تمويه الزجاج» أولًا"

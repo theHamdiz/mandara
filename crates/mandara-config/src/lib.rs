@@ -6,6 +6,7 @@ pub mod alerts;
 pub mod app_themes;
 pub mod apps;
 pub mod auth_design;
+pub mod backdrop;
 pub mod bar_display;
 pub mod bar_items;
 pub mod bar_menu;

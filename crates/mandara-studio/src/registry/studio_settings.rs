@@ -1,6 +1,8 @@
 //! Studio refinements reuse the shell's control definitions and ranges.
 
+use mandara_config::backdrop::{BackdropCaps, BackdropPolicy, WallpaperFrostUsage};
 use mandara_config::studio::ranges;
+use mandara_config::surfaces::SurfaceBlur;
 use mandara_i18n::tk;
 
 use super::{Control, Section, Setting, s, span};
@@ -20,13 +22,52 @@ pub(super) fn set_blur_support(on: bool) {
     BLUR.with(|value| value.set(on));
 }
 
-pub(super) fn locked(path: &str) -> Option<&'static str> {
+pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'static str> {
+    locked_with_blur(path, cfg, BLUR.with(std::cell::Cell::get))
+}
+
+fn locked_with_blur(
+    path: &str,
+    cfg: &mandara_config::ShellConfig,
+    blur_supported: bool,
+) -> Option<&'static str> {
     if matches!(
         path,
         "/bar/blur" | "/studio/frame/blur" | "/studio/frame/sidebar_blur"
-    ) && !BLUR.with(std::cell::Cell::get)
+    ) && !blur_supported
     {
         return Some(tk("Your compositor doesn't offer blur to apps"));
+    }
+    if path == "/panels/menu_opacity" && !cfg.panels.menu_translucent {
+        return Some(tk("Turn on Glass menu first"));
+    }
+    if matches!(path, "/panels/surface_blur" | "/panels/blur_intensity") {
+        let demand = BackdropPolicy::for_session(
+            cfg,
+            BackdropCaps {
+                live_blur: blur_supported,
+            },
+        )
+        .frost_demand();
+        match demand.usage {
+            WallpaperFrostUsage::SupersededByLiveBlur => {
+                return Some(tk(
+                    "Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback",
+                ));
+            }
+            WallpaperFrostUsage::Unused => {
+                return Some(tk(
+                    "Turn on Glass menu or Frosted glass side bars first",
+                ));
+            }
+            WallpaperFrostUsage::Active
+                if path == "/panels/blur_intensity"
+                    && cfg.panels.surface_blur != SurfaceBlur::Frost =>
+            {
+                return Some(tk("Choose Custom under Glass blur first"));
+            }
+            WallpaperFrostUsage::Active => {}
+        }
     }
     if matches!(
         path,
@@ -48,9 +89,8 @@ pub(super) fn note(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'st
     match path {
         "/bar/blur"
             if cfg.bar().blur
-                && !clear(cfg.bar().opacity)
-                && !clear(cfg.panels.opacity)
-                && !clear(cfg.sidebar.look.opacity) =>
+                && !BackdropPolicy::for_session(cfg, BackdropCaps { live_blur: true })
+                    .any_live_blur_visible() =>
         {
             Some(tk(
                 "Lower the bar's or the panels' opacity to see the blur through them",
@@ -309,14 +349,14 @@ mod tests {
             "/studio/frame/blur",
             "/studio/frame/sidebar_blur",
         ];
-        set_blur_support(false);
-        assert!(paths.iter().all(|path| locked(path).is_some()));
-        set_blur_support(true);
-        assert!(paths.iter().all(|path| locked(path).is_none()));
         let mut cfg = ShellConfig {
             studio: Some(Box::new(StudioLook::Mandara.appearance())),
             ..Default::default()
         };
+        set_blur_support(false);
+        assert!(paths.iter().all(|path| locked(path, &cfg).is_some()));
+        set_blur_support(true);
+        assert!(paths.iter().all(|path| locked(path, &cfg).is_none()));
         assert!(paths.iter().all(|path| note(path, &cfg).is_none()), "off");
         let frame = &mut cfg.studio.as_mut().unwrap().frame;
         (frame.blur, frame.sidebar_blur, frame.opacity) = (true, true, 0.8);
@@ -326,29 +366,65 @@ mod tests {
             "the sidebar is still opaque"
         );
         cfg.bar_mut().blur = true;
+        assert!(note("/bar/blur", &cfg).is_none(), "the glass menu shows it");
+        cfg.panels.menu_translucent = false;
         assert!(note("/bar/blur", &cfg).is_some());
         cfg.panels.opacity = 0.9;
         assert!(note("/bar/blur", &cfg).is_none(), "the panels show it");
     }
 
     #[test]
+    fn menu_glass_blur_controls_lock_when_live_blur_handles_the_menu() {
+        let mut cfg = ShellConfig::default();
+        cfg.bar_mut().blur = true;
+        cfg.panels.menu_translucent = true;
+        cfg.panels.surface_blur = SurfaceBlur::Frost;
+
+        assert!(locked_with_blur("/panels/surface_blur", &cfg, true).is_some());
+        assert!(locked_with_blur("/panels/blur_intensity", &cfg, true).is_some());
+        assert!(locked_with_blur("/panels/menu_opacity", &cfg, true).is_none());
+
+        assert!(locked_with_blur("/panels/surface_blur", &cfg, false).is_none());
+        assert!(locked_with_blur("/panels/blur_intensity", &cfg, false).is_none());
+
+        cfg.panels.surface_blur = SurfaceBlur::Solid;
+        assert!(locked_with_blur("/panels/surface_blur", &cfg, false).is_none());
+        assert!(locked_with_blur("/panels/blur_intensity", &cfg, false).is_some());
+
+        cfg.panels.surface_blur = SurfaceBlur::Frost;
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = false;
+        cfg.side_bars.glass = true;
+        cfg.side_bars.left.enabled = true;
+        assert!(locked_with_blur("/panels/surface_blur", &cfg, true).is_none());
+        assert!(locked_with_blur("/panels/blur_intensity", &cfg, true).is_none());
+
+        cfg.panels.menu_translucent = false;
+        cfg.side_bars.glass = false;
+        assert!(locked_with_blur("/panels/menu_opacity", &cfg, true).is_some());
+        assert!(locked_with_blur("/panels/surface_blur", &cfg, false).is_some());
+        assert!(locked_with_blur("/panels/blur_intensity", &cfg, false).is_some());
+    }
+
+    #[test]
     fn native_window_chrome_locks_only_the_controls_the_compositor_owns() {
+        let cfg = ShellConfig::default();
         set_client_controls(false);
         for path in [
             "/studio/frame/header_accent",
             "/studio/frame/title_height",
             "/studio/frame/controls_at_start",
         ] {
-            assert!(locked(path).is_some(), "{path}");
+            assert!(locked(path, &cfg).is_some(), "{path}");
         }
         for path in [
             "/studio/frame/design",
             "/studio/frame/sidebar_width",
             "/studio/style/button_design",
         ] {
-            assert!(locked(path).is_none(), "{path}");
+            assert!(locked(path, &cfg).is_none(), "{path}");
         }
         set_client_controls(true);
-        assert!(locked("/studio/frame/title_height").is_none());
+        assert!(locked("/studio/frame/title_height", &cfg).is_none());
     }
 }

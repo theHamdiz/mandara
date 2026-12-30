@@ -12856,3 +12856,7 @@
 "Which art style do you like?" = "どのアートスタイルが好きですか？"
 "Woven star" = "編み込みの星"
 "Zen" = "禅"
+"Turn on Glass menu first" = "先に「ガラスメニュー」をオンにしてください"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "コンポジタがガラスメニューをリアルタイムでぼかします。この設定はすりガラス壁紙のフォールバックのみを調整します"
+"Turn on Glass menu or Frosted glass side bars first" = "先に「ガラスメニュー」または「すりガラス」サイドバーをオンにしてください"
+"Choose Custom under Glass blur first" = "先に「ガラスのぼかし」で「カスタム」を選んでください"

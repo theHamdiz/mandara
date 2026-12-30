@@ -12854,3 +12854,7 @@
 "Which art style do you like?" = "Hangi sanat tarzını seversiniz?"
 "Woven star" = "Örgülü yıldız"
 "Zen" = "Zen"
+"Turn on Glass menu first" = "Önce «Cam menü» seçeneğini açın"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "Kompozitörünüz cam menüyü canlı olarak bulanıklaştırır; bu ayar yalnızca buzlu duvar kâğıdı yedeğini düzenler"
+"Turn on Glass menu or Frosted glass side bars first" = "Önce «Cam menü» veya «Buzlu cam» kenar çubuklarını açın"
+"Choose Custom under Glass blur first" = "Önce «Cam bulanıklığı» altında «Özel» seçeneğini seçin"

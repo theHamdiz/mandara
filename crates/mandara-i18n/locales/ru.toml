@@ -12889,3 +12889,7 @@
 "Which art style do you like?" = "Какой художественный стиль вам нравится?"
 "Woven star" = "Переплетённая звезда"
 "Zen" = "Дзен"
+"Turn on Glass menu first" = "Сначала включите «Стеклянное меню»"
+"Your compositor blurs the glass menu live; this only adjusts the frosted wallpaper fallback" = "Композитор размывает стеклянное меню в реальном времени; этот параметр настраивает только резервные матовые обои"
+"Turn on Glass menu or Frosted glass side bars first" = "Сначала включите «Стеклянное меню» или боковые панели «Матовое стекло»"
+"Choose Custom under Glass blur first" = "Сначала выберите «Свой» в «Размытие стекла»"
