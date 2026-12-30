@@ -5726,7 +5726,7 @@ impl ExclusionView {
         if live.dock == DockRoom::Own || position != BarPosition::Bottom {
             return 0.0;
         }
-        cfg.dock_sanitized().reserved().unwrap_or_default()
+        cfg.dock.sanitized_reserved().unwrap_or_default()
     }
 }
 

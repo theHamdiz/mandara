@@ -129,6 +129,11 @@ impl Live {
             None => Metrics::of_bar(cfg, cfg.bar(), joined, radius_scale),
         }
     }
+
+    /// The left / right side bar's metrics here.
+    pub fn side_metrics(&self, cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
+        crate::bar::side::metrics_joined(cfg, right, self.joined.unwrap_or_else(|| cfg.side_bars_join()), radius_scale)
+    }
 }
 
 /// The room a pill takes while it moves to `target`: all it has covered
@@ -242,13 +247,6 @@ pub fn observe_rows<V: 'static>(cx: &mut Context<V>, mut f: impl FnMut(&mut V, &
 /// [`observe_rows`] for the whole app.
 pub fn on_rows(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription {
     cx.observe_global::<BarRows>(f)
-}
-
-/// The outputs where the main bar has pills on two rows.
-pub fn main_on_two_rows<'a>(cfg: &'a ShellConfig, cx: &'a App) -> impl Iterator<Item = &'a str> {
-    let main = cfg.bars.primary_id();
-    let of_main = move |rows: &Rows| rows.iter().any(|(id, _)| Some(id.as_str()) == main);
-    cx.try_global::<BarRows>().into_iter().flat_map(|all| all.0.iter()).filter(move |(_, rows)| of_main(rows)).map(|(output, _)| output.as_str())
 }
 
 /// Computes the inline gap for a horizontal bar from its oriented pill rects.
