@@ -837,6 +837,7 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
         crate::plugins::quran::off_the_desktop(cx);
     }
     if items.is_empty() {
+        crate::desktop_media::retain_asked(cx);
         return widgets::WidgetScene::default();
     }
     let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
@@ -1114,6 +1115,12 @@ fn identity_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_w
                     if let Some(pic) = crate::desktop_media::picture(&path, edge(size, 1.0), cx) {
                         d.pictures.insert(w.id.clone(), pic);
                     }
+                }
+            }
+            K::Pet(x) => {
+                let pose = if widgets::pets::asleep(&chrono::Local::now()) { widgets::pets::sprites::Pose::Asleep } else { widgets::pets::sprites::Pose::Awake };
+                if let Some(drawn) = crate::desktop_media::pet(&w.id, x.animal, x.coat, edge(x.size, w.place.scale()), pose, cx) {
+                    d.pets.insert(w.id.clone(), drawn);
                 }
             }
             K::Sticker(st) if !st.image.trim().is_empty() => {

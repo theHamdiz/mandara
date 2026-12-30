@@ -63,6 +63,8 @@ const COVER_MIN_PX: u32 = 16;
 const COVER_MAX_PX: u32 = 256;
 /// A cover is this share of the picture's long side.
 const COVER_SHARE: u32 = 5;
+/// A pet is drawn at most this large for a preview.
+const PET_MAX_PX: u32 = 320;
 /// The glyph on a cover, as a share of its width.
 const COVER_GLYPH: f32 = 0.5;
 /// The search field's width in a gallery picture, reference px: the
@@ -92,6 +94,12 @@ pub fn has_sample(kind: &WidgetKind) -> bool {
     matches!(kind, WidgetKind::Fetch(_) | WidgetKind::ScreenTime(_) | WidgetKind::Prayer(_) | WidgetKind::Glance(_) | WidgetKind::Github(_) | WidgetKind::Currency(_) | WidgetKind::AiUsage(_) | WidgetKind::Games(_))
 }
 
+/// `x` as its picture `picture_px` large shows it: seconds of work at a
+/// tile's size, so off the UI thread.
+pub(super) fn pet(x: &mandara_config::desktop_widgets::PetWidget, picture_px: u32) -> Option<super::super::pets::Drawn> {
+    super::super::pets::Drawn::new(x.animal, x.coat, picture_px.min(PET_MAX_PX), super::super::pets::sprites::Pose::Still)
+}
+
 /// Fills `scene` with the example `widget` shows. A feed that still needs
 /// setting up (no GitHub user, fetching off) keeps its empty state, so a
 /// preview of your own widget shows what it will really say. `palette`
@@ -111,6 +119,11 @@ pub fn populate(scene: &mut WidgetScene, widget: &DesktopWidget, palette: Option
         }
         WidgetKind::AiUsage(a) if a.read_logs => {
             d.ai_usage.insert(widget.id.clone(), ready(tokens()));
+        }
+        WidgetKind::Pet(x) if !d.pets.contains_key(&widget.id) => {
+            if let Some(drawn) = pet(x, picture_px) {
+                d.pets.insert(widget.id.clone(), drawn);
+            }
         }
         WidgetKind::Games(g) => d.games = ready(games(count(g.count, ranges::GAMES) as usize, palette, picture_px)),
         _ => {}

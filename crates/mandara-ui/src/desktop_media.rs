@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 
+use mandara_config::desktop_widgets::PetAnimal;
+
 use crate::backdrop::widgets::layout::Picture;
+use crate::backdrop::widgets::pets::{self, sprites::Pose};
 
 /// Pictures larger than this many px on their longest side are never
 /// decoded (a widget is never that big).
@@ -33,7 +36,16 @@ struct Pictures {
     apps_loading: bool,
     /// Keys asked for since the last [`retain_asked`]: the rest is dropped.
     asked: HashSet<(PathBuf, u32)>,
+    /// Pets drawn at the size they are shown, kept like the pictures.
+    pets: HashMap<PetKey, Option<pets::Drawn>>,
+    drawing: HashSet<PetKey>,
+    pets_asked: HashSet<PetKey>,
+    /// The drawing each widget last showed: it stays until the next is ready.
+    pets_shown: HashMap<String, PetKey>,
 }
+
+/// The animal, its coat, its size in px and what it is doing.
+type PetKey = (PetAnimal, u32, u32, Pose);
 
 impl Global for Pictures {}
 
@@ -72,7 +84,39 @@ pub fn picture(path: &Path, edge: u32, cx: &mut App) -> Option<Picture> {
     None
 }
 
-/// Forgets every picture not asked for since the last call (a widget was
+/// The pet of `widget` drawn `px` large. The first call draws it in the
+/// background; until it is ready the widget keeps the drawing it had.
+pub fn pet(widget: &str, animal: PetAnimal, coat: u32, px: u32, pose: Pose, cx: &mut App) -> Option<pets::Drawn> {
+    let key = (animal, coat, px.min(pets::sprites::MAX_PX), pose);
+    let s = state(cx);
+    s.pets_asked.insert(key);
+    if let Some(p) = s.pets.get(&key) {
+        if s.pets_shown.get(widget) != Some(&key) {
+            s.pets_shown.insert(widget.to_string(), key);
+        }
+        return p.clone();
+    }
+    let before = s.pets_shown.get(widget).copied();
+    let before = before.and_then(|key| {
+        s.pets_asked.insert(key);
+        s.pets.get(&key).cloned().flatten()
+    });
+    if s.drawing.insert(key) {
+        cx.spawn(async move |cx| {
+            let drawn = cx.background_executor().spawn(async move { pets::Drawn::new(key.0, key.1, key.2, key.3) }).await;
+            cx.update(|cx| {
+                let s = state(cx);
+                s.drawing.remove(&key);
+                s.pets.insert(key, drawn);
+                crate::backdrop::refresh(cx);
+            });
+        })
+        .detach();
+    }
+    before
+}
+
+/// Forgets every picture and pet not asked for since the last call (a widget was
 /// removed or shows another one).
 pub fn retain_asked(cx: &mut App) {
     if !cx.has_global::<Pictures>() {
@@ -81,6 +125,10 @@ pub fn retain_asked(cx: &mut App) {
     let s = cx.global_mut::<Pictures>();
     let asked = std::mem::take(&mut s.asked);
     s.ready.retain(|k, _| asked.contains(k));
+    let asked = std::mem::take(&mut s.pets_asked);
+    s.pets.retain(|k, _| asked.contains(k));
+    let pets = &s.pets;
+    s.pets_shown.retain(|_, k| pets.contains_key(k));
 }
 
 /// Picture files in `folder`, sorted by name (listed again every few
@@ -202,6 +250,30 @@ fn decode(path: &Path, edge: u32) -> Result<tiny_skia::Pixmap, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_pet_stays_until_its_next_drawing_is_ready_and_goes_with_its_widget(cx: &mut gpui::TestAppContext) {
+        let ask = |pose, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                let drawn = pet("a", PetAnimal::Cat, 0, 16, pose, cx);
+                retain_asked(cx);
+                drawn
+            })
+        };
+        assert!(ask(Pose::Awake, cx).is_none(), "nothing to show yet");
+        cx.run_until_parked();
+        let awake = ask(Pose::Awake, cx).expect("drawn");
+        assert_eq!(ask(Pose::Asleep, cx).as_ref(), Some(&awake), "it stays while the next one is drawn");
+        assert_eq!(ask(Pose::Asleep, cx).as_ref(), Some(&awake));
+        cx.run_until_parked();
+        let asleep = ask(Pose::Asleep, cx).expect("drawn");
+        assert_ne!(asleep, awake);
+        cx.update(|cx| {
+            assert_eq!(state(cx).pets.len(), 1, "the one it replaced is gone");
+            retain_asked(cx);
+            assert!(state(cx).pets.is_empty() && state(cx).pets_shown.is_empty(), "no widget, no drawing");
+        });
+    }
 
     #[test]
     fn decodes_to_cover_the_edge() {

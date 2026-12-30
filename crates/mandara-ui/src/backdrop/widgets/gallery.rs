@@ -28,11 +28,18 @@ const SAMPLE_LEVEL: f32 = 0.65;
 
 /// Use labelled preview data without reading the user’s accounts or media history.
 fn sample_scene(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32) -> WidgetScene {
+    sample_scene_of(widget, palette, cover_px, None)
+}
+
+/// [`sample_scene`] with a pet already drawn.
+fn sample_scene_of(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32, pet: Option<super::pets::Drawn>) -> WidgetScene {
     let now = Local::now();
     let mut scene = WidgetScene::preview(vec![widget.clone()]);
     scene.on_surface = palette.on_surface;
     scene.surface = palette.surface_container;
     scene.data.palette = super::super::palette_colors(palette);
+    // The scene's own pets are tiny ones.
+    scene.data.pets = pet.map(|drawn| (widget.id.clone(), drawn)).into_iter().collect();
     faith::populate(&mut scene, &widget.kind);
     info::populate(&mut scene, widget, Some(palette), cover_px);
     if let WidgetKind::Toggles(toggles) = &widget.kind {
@@ -86,6 +93,19 @@ fn visible_layout(mut laid: super::Laid) -> super::Laid {
 /// Measure the widget, fit its vector layout, then paint once. Enlarging a
 /// tiny bitmap after painting would enlarge its pixels and glyph edges too.
 pub fn thumbnail(widget: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<image::RgbaImage> {
+    thumbnail_of(widget, None, size, fonts, palette, text)
+}
+
+/// Draws the pet of `widget` for its [`thumbnail_of`] `size`; `None` when
+/// it is something else. Seconds of work: call it off the UI thread.
+pub fn pet_for(widget: &DesktopWidget, size: (u32, u32)) -> Option<impl FnOnce() -> Option<super::pets::Drawn> + Send + 'static> {
+    let WidgetKind::Pet(pet) = &widget.kind else { return None };
+    let pet = pet.clone();
+    Some(move || info::pet(&pet, size.0.max(size.1)))
+}
+
+/// [`thumbnail`] with the drawing [`pet_for`] made.
+pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<image::RgbaImage> {
     let mut widget = widget.clone();
     widget.place.anchor = Anchor::Center;
     widget.place.x = 0.0;
@@ -93,7 +113,7 @@ pub fn thumbnail(widget: &DesktopWidget, size: (u32, u32), fonts: &FontNames, pa
     widget.place.scale = 1.0;
     widget.place.displays.clear();
     info::prepare(&mut widget);
-    let scene = sample_scene(&widget, palette, size.0.max(size.1));
+    let scene = sample_scene_of(&widget, palette, size.0.max(size.1), pet);
     let [r, g, b, _] = palette.surface_dim.to_rgba8();
     let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
     let names: [&str; 0] = [];

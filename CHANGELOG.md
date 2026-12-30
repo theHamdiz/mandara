@@ -9,8 +9,8 @@ About → What's new shows it too.
 Studio's Bars page gets a bar builder, and the System pages, Applications,
 Plugins and Compositor are tidied into tabs. Mandara runs on Zoolander, the
 sixteenth compositor it supports natively, window rules can decide how a window
-opens, the dock can preview an app's windows, and the visualizer follows your
-sound to another output.
+opens, the dock can preview an app's windows, four lifelike pets can sit on your
+desktop, and the visualizer follows your sound to another output.
 
 ### New
 
@@ -32,6 +32,11 @@ sound to another output.
 - **Pick what a middle click does in the dock.** Open another window of the app,
   as before, or close the one in front: Studio → Dock → Behaviour → *Middle
   click*. Thanks to @kamikaze211 for the idea.
+- **Real-looking desktop pets.** The old drawing makes way for a cat, a dog, a
+  rabbit and a fox with fur, whiskers and bright eyes. They breathe, blink, look
+  around, swing their tail, sway to your music, sleep after midnight and enjoy a
+  click. Pick a coat and a name, and set their size from 40 to 400 px with the
+  slider in Studio → Desktop → Widgets; a new pet starts small.
 - **A bar builder in Studio.** Studio → Bars → Items is now one place for your
   bars: add one, pick it, and see it drawn on your screen with its items. Drag
   items on the drawing or in the lists below it, move the bar to another edge

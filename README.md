@@ -200,7 +200,7 @@ and tick off tasks where they sit.
 ## Desktop widgets
 
 Put your day on your desktop with dozens of widgets: clocks, events, weather,
-music, tasks, quick toggles and a desk cat. Give each a glass or solid plate,
+music, tasks, quick toggles and a pet: a cat, dog, rabbit or fox. Give each a glass or solid plate,
 a circle, flower, scalloped or torn-paper shape, and a washi-tape or polaroid
 frame. Choose Western or Eastern Arabic digits, Gregorian or Hijri dates,
 and the language of day names. Switch on only the widget plugins you want,
@@ -214,7 +214,7 @@ Al-Dossary, Abdulrashid Sufi and Abdul Basit Abdul Samad.
 <table>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-desk-light.webp"/><img src="docs/screenshots/widgets-desk.webp" alt="Desktop widgets: a cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/></picture><br/><sub><b>Your day</b>: tick tasks, start the timer, see what's next.</sub></td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-music-light.webp"/><img src="docs/screenshots/widgets-music.webp" alt="Music widgets: a turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/></picture><br/><sub><b>What's playing</b>, painted six ways, with the desk cat bobbing along.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-music-light.webp"/><img src="docs/screenshots/widgets-music.webp" alt="Music widgets: a turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and a ginger cat sitting by them" width="100%"/></picture><br/><sub><b>What's playing</b>, painted six ways, with a desk pet swaying along.</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-sky-light.webp"/><img src="docs/screenshots/widgets-sky.webp" alt="A sky dashboard over the sea at golden hour: the sun's arc with sunrise and sunset rising over the horizon, a clock, a weather disc, the next hours as a temperature curve, tonight's moon and a day-and-night globe" width="100%"/></picture><br/><sub><b>The sky</b>: the sun's arc, the moon, the globe and the weather, as one dashboard.</sub></td>
