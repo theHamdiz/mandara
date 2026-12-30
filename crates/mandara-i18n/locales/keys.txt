@@ -5332,7 +5332,7 @@ Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
 Needs Super, Ctrl or Alt
-Needs a Floating pills bar on the bottom edge
+Needs a bar with glass pills at the bottom
 Needs a terminal (Studio → Applications)
 Needs a tray material
 Needs attention
@@ -8087,7 +8087,7 @@ Simplify, simplify.
 Simulate
 Since the link came up
 Sinhala
-Sit centered between the pills of a bottom Floating pills bar whose center zone is empty (shrinks icons to fit, falls back above the bar if still too narrow)
+Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar
 Six
 Size
 Size & placement
