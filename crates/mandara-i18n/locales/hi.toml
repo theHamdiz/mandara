@@ -3449,7 +3449,7 @@
 "Peripheral low at" = "पेरिफ़ेरल कम होने का स्तर"
 "Phonebook access" = "फ़ोनबुक एक्सेस"
 "Phones and laptops can join this network; they use this computer's connection." = "फ़ोन और लैपटॉप इस नेटवर्क से जुड़ सकते हैं; वे इस कंप्यूटर का कनेक्शन उपयोग करते हैं।"
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "चुनें कि शेल का हर हिस्सा किन डिस्प्ले पर दिखे। मुख्य डिस्प्ले ऊपर मुख्य के रूप में चिह्नित डिस्प्ले का अनुसरण करता है।"
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "चुनें कि शेल का हर हिस्सा किन डिस्प्ले पर दिखे। मुख्य डिस्प्ले “व्यवस्था” में मुख्य के रूप में चिह्नित डिस्प्ले का अनुसरण करता है।"
 "Pick the displays for the {surface} under Displays → Shell on each display" = "डिस्प्ले → हर डिस्प्ले पर शेल में {surface} के लिए डिस्प्ले चुनें"
 "Picture-in-picture floats on every workspace" = "पिक्चर-इन-पिक्चर हर वर्कस्पेस पर फ़्लोट करता है"
 "Pin an app to the dock" = "ऐप को डॉक पर पिन करें"

@@ -3396,7 +3396,7 @@
 "Peripheral low at" = "Низкий заряд периферии при"
 "Phonebook access" = "Доступ к телефонной книге"
 "Phones and laptops can join this network; they use this computer's connection." = "Телефоны и ноутбуки могут подключаться к этой сети; они используют подключение этого компьютера."
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "Выберите дисплеи, на которых появляется каждая часть оболочки. «Основной дисплей» — тот, что отмечен основным выше."
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "Выберите дисплеи, на которых появляется каждая часть оболочки. «Основной дисплей» — тот, что отмечен основным на вкладке «Расположение»."
 "Pick the displays for the {surface} under Displays → Shell on each display" = "Выберите дисплеи для элемента «{surface}» в разделе Дисплеи → Оболочка на каждом дисплее"
 "Picture-in-picture floats on every workspace" = "«Картинка в картинке» — плавающая на каждом рабочем столе"
 "Pin an app to the dock" = "Закрепить приложение в доке"

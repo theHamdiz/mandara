@@ -3890,7 +3890,7 @@
 "Pick colors from the screen, with formats, tonal ramps and contrast" = "화면에서 색상 추출(형식, 톤 단계, 대비 포함)"
 "Pick one from your folder below; it fades in on the desktop." = "아래 폴더에서 하나를 선택하면 데스크톱에 서서히 나타납니다."
 "Pick running window" = "실행 중인 창 선택"
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "셸의 각 부분이 표시될 디스플레이를 선택하세요. 주 디스플레이는 위에서 주 디스플레이로 지정한 것을 따릅니다."
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "셸의 각 부분이 표시될 디스플레이를 선택하세요. 주 디스플레이는 “배치”에서 주 디스플레이로 지정한 것을 따릅니다."
 "Pick the displays for the {surface} under Displays → Shell on each display" = "디스플레이 → 디스플레이별 셸에서 {surface}의 디스플레이를 선택하세요"
 "Pick wallpapers" = "배경화면 선택"
 "Picked colors, newest first" = "추출한 색상(최신순)"

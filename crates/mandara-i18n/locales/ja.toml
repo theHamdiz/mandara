@@ -3448,7 +3448,7 @@
 "Peripheral low at" = "周辺機器の残量低下の警告"
 "Phonebook access" = "電話帳へのアクセス"
 "Phones and laptops can join this network; they use this computer's connection." = "スマートフォンやノートパソコンがこのネットワークに接続でき、このコンピューターの接続を使用します。"
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "シェルの各部分を表示するディスプレイを選びます。メインディスプレイは上でメインに指定したものに従います。"
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "シェルの各部分を表示するディスプレイを選びます。メインディスプレイは「配置」でメインに指定したものに従います。"
 "Pick the displays for the {surface} under Displays → Shell on each display" = "{surface}を表示するディスプレイは ディスプレイ → 各ディスプレイのシェル で選択してください"
 "Picture-in-picture floats on every workspace" = "ピクチャーインピクチャーをすべてのワークスペースでフローティング表示"
 "Pin an app to the dock" = "アプリをドックにピン留め"

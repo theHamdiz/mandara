@@ -6496,7 +6496,7 @@ Pick pill items first
 Pick pills or islands for the items first
 Pick running window
 Pick the displays each part of the shell appears on.
-Pick the displays each part of the shell appears on. Main display follows the one marked as main above.
+Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement.
 Pick the displays for the {surface} under Displays → Shell on each display
 Pick wallpapers
 Pick “installed app”, give it any name and use http://localhost as the redirect address.

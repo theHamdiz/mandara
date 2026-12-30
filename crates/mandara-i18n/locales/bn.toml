@@ -3890,7 +3890,7 @@
 "Pick colors from the screen, with formats, tonal ramps and contrast" = "স্ক্রিন থেকে রং বেছে নিন, ফরম্যাট, টোনের ধাপ ও কনট্রাস্টসহ"
 "Pick one from your folder below; it fades in on the desktop." = "নিচে আপনার ফোল্ডার থেকে একটি বেছে নিন; এটি ধীরে ধীরে ডেস্কটপে ফুটে ওঠে।"
 "Pick running window" = "চলমান উইন্ডো বেছে নিন"
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "শেলের প্রতিটি অংশ কোন কোন ডিসপ্লেতে দেখা যাবে তা বেছে নিন। প্রধান ডিসপ্লে উপরে প্রধান হিসেবে চিহ্নিতটিকে অনুসরণ করে।"
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "শেলের প্রতিটি অংশ কোন কোন ডিসপ্লেতে দেখা যাবে তা বেছে নিন। প্রধান ডিসপ্লে “বিন্যাস” ট্যাবে প্রধান হিসেবে চিহ্নিতটিকে অনুসরণ করে।"
 "Pick the displays for the {surface} under Displays → Shell on each display" = "ডিসপ্লে → প্রতিটি ডিসপ্লেতে শেল-এ {surface}-এর জন্য ডিসপ্লে বেছে নিন"
 "Pick wallpapers" = "ওয়ালপেপার বেছে নিন"
 "Picked colors, newest first" = "বেছে নেওয়া রং, নতুনগুলো আগে"

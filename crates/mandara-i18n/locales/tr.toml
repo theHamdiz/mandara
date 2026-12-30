@@ -3391,7 +3391,7 @@
 "Peripheral low at" = "Çevre birimi zayıf düzeyi"
 "Phonebook access" = "Telefon rehberi erişimi"
 "Phones and laptops can join this network; they use this computer's connection." = "Telefonlar ve dizüstü bilgisayarlar bu ağa katılabilir; bu bilgisayarın bağlantısını kullanırlar."
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "Shell'in her bölümünün görüneceği ekranları seçin. Ana ekran, yukarıda ana olarak işaretleneni izler."
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "Shell'in her bölümünün görüneceği ekranları seçin. Ana ekran, “Yerleşim” altında ana olarak işaretleneni izler."
 "Pick the displays for the {surface} under Displays → Shell on each display" = "{surface} için ekranları Ekranlar → Her ekranda shell bölümünden seçin"
 "Picture-in-picture floats on every workspace" = "Resim içinde resim her çalışma alanında yüzer"
 "Pin an app to the dock" = "Bir uygulamayı dock'a sabitle"

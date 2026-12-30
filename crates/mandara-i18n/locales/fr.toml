@@ -3391,7 +3391,7 @@
 "Peripheral low at" = "Périphérique faible à"
 "Phonebook access" = "Accès au répertoire téléphonique"
 "Phones and laptops can join this network; they use this computer's connection." = "Les téléphones et portables peuvent rejoindre ce réseau ; ils utilisent la connexion de cet ordinateur."
-"Pick the displays each part of the shell appears on. Main display follows the one marked as main above." = "Choisissez les écrans sur lesquels apparaît chaque partie du shell. Écran principal suit celui marqué comme principal ci-dessus."
+"Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement." = "Choisissez les écrans sur lesquels apparaît chaque partie du shell. Écran principal suit celui marqué comme principal dans « Disposition »."
 "Pick the displays for the {surface} under Displays → Shell on each display" = "Choisissez les écrans de « {surface} » dans Écrans → Shell sur chaque écran"
 "Picture-in-picture floats on every workspace" = "L'incrustation vidéo flotte sur tous les espaces de travail"
 "Pin an app to the dock" = "Épingler une application au dock"
