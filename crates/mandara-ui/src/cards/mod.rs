@@ -728,6 +728,7 @@ type ConfigKey = (
     mandara_config::outputs::DisplaysConfig,
     mandara_config::Locale,
     (Vec<String>, Vec<String>),
+    mandara_config::dock::DockConfig,
 );
 
 fn config_key(cfg: &ShellConfig) -> ConfigKey {
@@ -739,6 +740,8 @@ fn config_key(cfg: &ShellConfig) -> ConfigKey {
         cfg.displays.clone(),
         cfg.general.locale,
         (cfg.plugins.enabled.clone(), cfg.plugins.disabled.clone()),
+        // And the dock, whose room the bar's strip keeps.
+        cfg.dock.clone(),
     )
 }
 
@@ -775,6 +778,13 @@ pub fn init(cx: &mut App) {
             cx.global_mut::<Host>()
                 .clock
                 .observe(presence, Instant::now());
+        }
+    })
+    .detach();
+    // The dock moved above the bar, or back between its pills.
+    crate::plugins::dock::on_inline_fallback(cx, |cx| {
+        if dc::enabled_cards(&config(cx).read(cx).get().desktop.widgets).next().is_some() {
+            reconcile(cx);
         }
     })
     .detach();

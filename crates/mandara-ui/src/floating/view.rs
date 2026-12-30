@@ -186,6 +186,8 @@ impl FloatingView {
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
+        // The dock left the bar's pills: less room to stand in.
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
         Self {
             output,
             surface,

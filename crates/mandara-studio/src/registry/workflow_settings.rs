@@ -98,6 +98,8 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         "/dock/share_bar_edge" => match cfg.dock_inline_blocker(None) {
             Some(mandara_config::DockInlineBlocker::DockNotBottom) => Some(tk("Place the dock on the bottom edge first")),
             Some(mandara_config::DockInlineBlocker::NoBottomFloatingPillsBar) => Some(tk("Needs a bar with glass pills at the bottom")),
+            Some(mandara_config::DockInlineBlocker::BarJoined) => Some(tk("Joined side bars hang from the bar as one frame")),
+            Some(mandara_config::DockInlineBlocker::AnotherBottomBar) => Some(tk("Keep only one bar at the bottom first")),
             Some(mandara_config::DockInlineBlocker::BarAutoHides) => Some(tk("Turn off auto-hide on the bottom bar first")),
             Some(mandara_config::DockInlineBlocker::CenterNotEmpty) => Some(tk("Clear the bottom bar's center zone first")),
             None => None,

@@ -2544,6 +2544,11 @@ pub(crate) fn observe_inline_fallback<V: 'static>(cx: &mut Context<V>, mut f: im
     cx.observe_global::<InlineFallbacks>(move |view, cx| f(view, cx))
 }
 
+/// [`observe_inline_fallback`] for the whole app.
+pub(crate) fn on_inline_fallback(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> gpui::Subscription {
+    cx.observe_global::<InlineFallbacks>(f)
+}
+
 pub(crate) fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
     cx.try_global::<InlineFallbacks>().is_some_and(|f| f.0.contains(monitor))
 }

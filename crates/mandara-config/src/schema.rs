@@ -171,9 +171,15 @@ pub const WEATHER_PLUGIN: &str = "weather";
 
 /// What keeps `bar`, at the bottom edge, from having the dock between its
 /// pills.
-fn bar_inline_blocker(bar: &BarConfig) -> Option<DockInlineBlocker> {
+/// `joined`: side bars make it one frame with them; `crowded`: another bar
+/// stands on it.
+fn bar_inline_blocker(bar: &BarConfig, joined: bool, crowded: bool) -> Option<DockInlineBlocker> {
     if bar.layout != BarLayout::FloatingPills {
         Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+    } else if joined {
+        Some(DockInlineBlocker::BarJoined)
+    } else if crowded {
+        Some(DockInlineBlocker::AnotherBottomBar)
     } else if bar.auto_hide.mode != crate::desktop::AutoHideMode::Never {
         Some(DockInlineBlocker::BarAutoHides)
     } else if bar.center.iter().any(|id| !id.trim().is_empty()) {
@@ -191,6 +197,10 @@ pub enum DockInlineBlocker {
     DockNotBottom,
     /// There is no enabled `FloatingPills` bar on the bottom edge.
     NoBottomFloatingPillsBar,
+    /// The side bars join the bottom bar, which draws it as one long frame.
+    BarJoined,
+    /// Another bar stands on the bottom one, where the dock would reach.
+    AnotherBottomBar,
     /// The bottom bar hides automatically, so there is no fixed row to share.
     BarAutoHides,
     /// The bottom bar's center zone still holds items.
@@ -263,19 +273,24 @@ impl ShellConfig {
         }
         if let Some(name) = monitor {
             return match self.bottom_edge_bar(name) {
-                Some((_, bar)) => bar_inline_blocker(bar),
+                Some((id, bar)) => {
+                    let joined = self.bars.primary_id() == Some(id) && self.side_bars_join_on(name);
+                    let crowded = self.bars_on_output(name).any(|(other, bar)| other != id && bar.position == BarPosition::Bottom);
+                    bar_inline_blocker(bar, joined, crowded)
+                }
                 None => Some(DockInlineBlocker::NoBottomFloatingPillsBar),
             };
         }
         // (The main bar on every display is at the edge wherever it is at the
         // bottom: no other bar gets there.)
-        let everywhere = self.bars.primary().is_some_and(|bar| {
+        let at_every_bottom = |bar: &BarConfig| {
             bar.enabled
                 && bar.position == BarPosition::Bottom
                 && bar.displays == crate::outputs::ScreenSet::default()
                 && self.displays.surfaces.bar == crate::outputs::ScreenSet::default()
                 && bar.monitors.trim().is_empty()
-        });
+        };
+        let everywhere = self.bars.primary().is_some_and(at_every_bottom);
         let primary = self.bars.primary_id();
         let mut first = None;
         for (id, bar) in self.bars.in_order() {
@@ -286,7 +301,9 @@ impl ShellConfig {
                 continue;
             }
             // (`?`: this bar has room, so nothing blocks it.)
-            let blocker = bar_inline_blocker(bar)?;
+            let joined = primary == Some(id) && self.side_bars_join();
+            let crowded = self.bars.in_order().any(|(other, bar)| other != id && at_every_bottom(bar));
+            let blocker = bar_inline_blocker(bar, joined, crowded)?;
             first = first.or(Some(blocker));
         }
         Some(first.unwrap_or(DockInlineBlocker::NoBottomFloatingPillsBar))
@@ -3185,6 +3202,22 @@ mod dock_inline_tests {
     }
 
     #[test]
+    fn a_bar_joined_by_side_bars_has_no_room_for_the_dock() {
+        let mut cfg = eligible_cfg();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = true;
+        cfg.side_bars.left.enabled = true;
+        for monitor in [None, Some("DP-1")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), Some(DockInlineBlocker::BarJoined), "{monitor:?}");
+        }
+        // Side by side with it, they leave its pills alone.
+        cfg.side_bars.joined = false;
+        for monitor in [None, Some("DP-1")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), None, "{monitor:?}");
+        }
+    }
+
+    #[test]
     fn a_second_bottom_bar_can_hold_the_dock_where_it_reaches_the_edge() {
         let mut cfg = eligible_cfg();
         let pills = cfg.bar().clone();
@@ -3206,6 +3239,11 @@ mod dock_inline_tests {
             cfg.dock_inline_blocker(None),
             Some(DockInlineBlocker::NoBottomFloatingPillsBar)
         );
+        // Glass pills too: the other bar stands where the dock would reach.
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        for monitor in [None, Some("DP-1")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), Some(DockInlineBlocker::AnotherBottomBar), "{monitor:?}");
+        }
         // The main bar on DP-1 alone: the others have the second one.
         cfg.bar_mut().monitors = "DP-1".into();
         assert_eq!(cfg.dock_inline_blocker(Some("HDMI-A-1")), None);

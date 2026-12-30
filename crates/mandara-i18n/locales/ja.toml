@@ -12805,5 +12805,6 @@
 "Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar" = "下のバーのガラスピルの間に収まります。アイコンは幅に合わせて縮み、場所が足りなければドックはバーの上に移ります"
 "Place the dock on the bottom edge first" = "先にドックを下端に配置してください"
 "Needs a bar with glass pills at the bottom" = "下端にガラスピルのバーが必要です"
+"Keep only one bar at the bottom first" = "先に下端のバーを1つだけにしてください"
 "Turn off auto-hide on the bottom bar first" = "先に下部バーの自動非表示をオフにしてください"
 "Clear the bottom bar's center zone first" = "先に下部バーの中央エリアを空にしてください"
