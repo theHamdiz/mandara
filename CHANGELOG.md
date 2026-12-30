@@ -6,11 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Fixes translucent corner flare and hover tab leaks on the wallpaper-frosted Main Menu.
 Maintenance now matches your Screenshot text recognition setting when checking
 and repairing OCR models.
 
 ### Fixed
 
+- **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
+  two curved corner flares to the host bar and keep the hover tab opaque so
+  unblurred windows behind the menu no longer show through the corners or tab.
 - **Maintenance follows your Screenshot text recognition setting.** The overview
   count and Repair all only expect the OCR models for your chosen script
   (Latin, Arabic, or Auto), and skip them while the Screenshot plugin is off.
