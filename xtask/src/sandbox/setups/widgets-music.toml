@@ -101,7 +101,7 @@ depth = "front"
 [[desktop.widgets.items]]
 id = "music-cat"
 kind = "pet"
-size = 170.0
+size = 110.0
 
 [desktop.widgets.items.place]
 anchor = "bottom-right"

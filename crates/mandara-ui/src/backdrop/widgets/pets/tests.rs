@@ -24,7 +24,7 @@ fn every_movement_stays_inside_the_same_box() {
         for (pose, hour) in [(Pose::Awake, 14), (Pose::Asleep, 2)] {
             let d = drawn(animal, pose);
             for i in 0..240 {
-                for mood in [Mood::default(), Mood { poked: Some(i * 12), music: false }, Mood { poked: None, music: true }] {
+                for mood in [Mood::default(), Mood { poked: Some(i * 12), music: false, ahead: 0.0 }, Mood { poked: None, music: true, ahead: ahead("pet-dog") }] {
                     let c = pet(&widget(animal), Some(&d), &at(hour, i * 83), mood, 1.0, &mut Fixed);
                     assert!((c.size.0 - 160.0).abs() < 0.01 && (c.size.1 - 150.0).abs() < 0.01, "{animal:?} {pose:?} frame {i}: {:?}", c.size);
                     assert!(c.marks.iter().all(|m| m.live && !m.casts) && c.hits.len() == 1);
@@ -80,4 +80,15 @@ fn each_coat_named_is_drawn_and_looks_its_own_way() {
 fn a_huge_pet_is_stretched_not_drawn_larger() {
     let d = sprites::make(PetAnimal::Rabbit, 1, 100_000, Pose::Still).unwrap();
     assert!(d.body.pixmap.width() < sprites::MAX_PX * 2 && d.body.pixmap.height() < sprites::MAX_PX * 2);
+}
+
+/// Pets side by side each blink and look around in their own time.
+#[test]
+fn each_pet_lives_a_little_ahead_of_the_clock() {
+    let all = ["pet-cat", "pet-dog", "pet-rabbit", "pet-fox"].map(ahead);
+    assert!(all.iter().all(|a| (0.0..300.0).contains(a)));
+    for (i, a) in all.iter().enumerate() {
+        assert!(all[i + 1..].iter().all(|b| ((a - b) % BLINK_EVERY_S).abs() > BLINK[2]), "{all:?}");
+    }
+    assert_eq!(ahead("pet-cat"), ahead("pet-cat"));
 }

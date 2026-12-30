@@ -558,7 +558,7 @@ pub fn finish(cv: &Canvas) -> Option<(tiny_skia::Pixmap, (u32, u32))> {
     let left = (0..w).find(|x| (top..=bottom).any(|y| seen(*x, y)))?;
     let right = (left..w).rev().find(|x| (top..=bottom).any(|y| seen(*x, y)))?;
     let mut out = tiny_skia::Pixmap::new((right - left + 1) as u32, (bottom - top + 1) as u32)?;
-    let mut to = out.data_mut().chunks_exact_mut(4);
+    let mut to = out.data_mut().as_chunks_mut::<4>().0.iter_mut();
     for y in top..=bottom {
         for x in left..=right {
             let mut s = [0.0f32; 4];

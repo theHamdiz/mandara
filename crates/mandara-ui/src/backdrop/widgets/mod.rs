@@ -1961,7 +1961,7 @@ fn lay_out_fit(
             0.0,
         ),
         WidgetKind::Pet(pw) => {
-            let mood = pets::Mood { poked: pets::poked(scene, &w.id, now), music: scene.active_audio() };
+            let mood = pets::Mood { poked: pets::poked(scene, &w.id, now), music: scene.active_audio(), ahead: pets::ahead(&w.id) };
             (
                 pets::pet(pw, scene.data.pets.get(&w.id), now, mood, k, &mut m),
                 0.0,

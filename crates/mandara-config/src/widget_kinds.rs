@@ -59,8 +59,8 @@ pub mod ranges {
     pub const SLIDER_THICKNESS_PX: (f32, f32) = (12.0, 90.0);
     pub const SLIDER_THICKNESS_DEFAULT_PX: f32 = 44.0;
     /// The pet's size, reference px.
-    pub const PET_SIZE_PX: (f32, f32) = (60.0, 400.0);
-    pub const PET_SIZE_DEFAULT_PX: f32 = 140.0;
+    pub const PET_SIZE_PX: (f32, f32) = (40.0, 400.0);
+    pub const PET_SIZE_DEFAULT_PX: f32 = 84.0;
     /// Bubbles: how many, their size range, rise speed (reference px per
     /// second) and the area they float in.
     pub const BUBBLES: (u32, u32) = (3, 40);

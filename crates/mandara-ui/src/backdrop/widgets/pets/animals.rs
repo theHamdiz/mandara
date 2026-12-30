@@ -203,7 +203,7 @@ pub fn body(k: Kind, ct: Coat) -> (Vec<Part>, Paint) {
     b.extend(both(egg(V(0.205 * g, 0.27, -0.07), V(0.14, 0.24, 0.28), 0.07, V(0.15, -0.55, -0.6), 0.07 * fl)));
     b.extend(both(limb(V(0.23, 0.07, 0.05), V(0.235, 0.052, 0.27), 0.062, 0.052, 0.06, V(0.0, -0.1, 1.0), 0.035)));
     b.extend(both(limb(V(0.105 * g, 0.64, 0.16), V(0.095 * g, 0.13, 0.27), 0.095 * leg, 0.058 * leg, 0.09, down, 0.05)));
-    b.extend(both(egg(V(0.095 * g, 0.056, 0.318), V(0.068 * leg, 0.056, 0.088), 0.05, V(0.0, -0.3, 1.0), 0.026)));
+    b.extend(both(egg(V(0.095 * g, 0.056, 0.3185), V(0.068 * leg, 0.056, 0.088), 0.05, V(0.0, -0.3, 1.0), 0.026)));
     for x in [-1.0f32, 0.0, 1.0] { b.extend(both(egg(V(0.095 * g + 0.040 * x * leg, 0.040, 0.385 - 0.012 * x * x), V(0.025 * leg, 0.034, 0.034), 0.014, V(0.0, -0.3, 1.0), 0.018))); }
     for x in [-1.0f32, 0.0, 1.0] { b.extend(both(egg(V(0.235 + 0.036 * x, 0.038, 0.325 - 0.012 * x * x), V(0.024, 0.032, 0.034), 0.014, V(0.0, -0.3, 1.0), 0.018))); }
     let coat = move |p: V, n: V| {
@@ -291,7 +291,11 @@ pub fn curled(k: Kind, ct: Coat) -> (Vec<Part>, Paint) {
                 c = c.mixed(ct.dark, ct.mark * smooth(0.15, 0.75, s) * 0.95);
                 if ct.socks < 0.0 { c = c.mixed(ct.dark, if on_tail { 1.0 } else { 0.0 }); }
             }
-            Kind::Rabbit => { c = c.mixed(ct.dark, ct.mark * smooth(0.42, 0.68, fbm(p * 22.0)) * 0.75); if ct.bib > 1.5 { c = c.mixed(ct.white, smooth(0.02, -0.06, p.0 + j)); } if p.0 > 0.62 { c = ct.white.mixed(ct.main, if ct.bib > 1.5 { 0.9 } else { 0.15 }); } }
+            Kind::Rabbit => {
+                c = c.mixed(ct.dark, ct.mark * smooth(0.42, 0.68, fbm(p * 22.0)) * 0.75);
+                if ct.bib > 1.5 { c = c.mixed(ct.white, smooth(0.02, -0.06, p.0 + j)); }
+                if p.0 > 0.62 { c = ct.white.mixed(ct.main, if ct.bib > 1.5 { 0.9 } else { 0.15 }); }
+            }
             _ => {
                 c = c.mixed(ct.dark, 0.5 * smooth(0.45, 0.68, fbm(p * 11.0)) * smooth(-0.1, 0.5, n.1));
                 if on_tail { let tip = smooth(1.35, 1.65, a + j * 2.0); c = if k == Kind::Fox { c.mixed(ct.white, tip) } else { c.mixed(ct.white, 0.5 * smooth(0.3, -0.5, n.1)) }; }

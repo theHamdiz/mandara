@@ -1452,11 +1452,11 @@ impl StudioView {
                 let coats: Vec<(u32, &'static str)> = (1..).zip(x.animal.coats().iter().copied()).collect();
                 let coat = x.coat.clamp(1, coats.len() as u32);
                 rows.push(choice_row(t("Coat"), &id, "petcoat", coat, &coats, pet_set(|x, v| x.coat = v), p, cx));
+                rows.push(row(p, t("Size"), slider(&id, "petsize", x.size, kr::PET_SIZE_PX, 2.0, " px", pet_set(|x, v| x.size = v), p)));
                 let f = self.list_field(format!("dw-petname-{id}"), &x.name, tk("Its name (optional)"), Rc::new(edit_field(&id, |w, v| {
                         if let WidgetKind::Pet(x) = &mut w.kind { x.name = v }
                     })), cx);
                 rows.push(row(p, t("Name"), div().w(px(TRACK_W_PX)).child(f).into_any_element()));
-                rows.push(row(p, t("Size"), slider(&id, "petsize", x.size, kr::PET_SIZE_PX, 2.0, " px", pet_set(|x, v| x.size = v), p)));
                 rows.push(hint(t("It moves only while the desktop shows, a few frames a second."), p));
             }
             WidgetKind::Bubbles(x) => {

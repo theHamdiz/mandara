@@ -17,11 +17,11 @@ migrated = true
 id = "pet-cat"
 kind = "pet"
 animal = "cat"
-size = 300.0
+size = 130.0
 
 [desktop.widgets.items.place]
 anchor = "bottom"
-x = -0.33
+x = -0.225
 y = -0.13
 depth = "front"
 
@@ -29,11 +29,11 @@ depth = "front"
 id = "pet-dog"
 kind = "pet"
 animal = "dog"
-size = 300.0
+size = 130.0
 
 [desktop.widgets.items.place]
 anchor = "bottom"
-x = -0.11
+x = -0.078
 y = -0.13
 depth = "front"
 
@@ -41,11 +41,11 @@ depth = "front"
 id = "pet-rabbit"
 kind = "pet"
 animal = "rabbit"
-size = 300.0
+size = 130.0
 
 [desktop.widgets.items.place]
 anchor = "bottom"
-x = 0.115
+x = 0.072
 y = -0.13
 depth = "front"
 
@@ -53,11 +53,11 @@ depth = "front"
 id = "pet-fox"
 kind = "pet"
 animal = "fox"
-size = 300.0
+size = 130.0
 
 [desktop.widgets.items.place]
 anchor = "bottom"
-x = 0.32
+x = 0.222
 y = -0.13
 depth = "front"
 
@@ -69,4 +69,4 @@ defaults_version = 1
 enabled = ["dock", "desktop-clocks", "desktop-now-playing", "desktop-visualizers", "desktop-fun", "wallpaper-generator"]
 
 [wallpaper]
-path = "/home/demo/Pictures/Wallpapers/Generated/mesh-000030-2880x1620.png"
+path = "/home/demo/Pictures/Wallpapers/Generated/mesh-000051-2880x1620.png"

@@ -66,6 +66,8 @@ const NUZZLE: f32 = 0.11;
 const HOP: f32 = 0.035;
 /// Hearts, notes and snores: seconds from rising to gone.
 const RISE_S: f32 = 2.0;
+/// The most a pet lives ahead of the clock, in tenths of a second.
+const AHEAD_TENTHS: u64 = 3000;
 /// Points along a heart's outline.
 const HEART_POINTS: usize = 20;
 const MS_PER_S: f32 = 1000.0;
@@ -116,6 +118,15 @@ pub fn poked(scene: &WidgetScene, id: &str, now: &DateTime<Local>) -> Option<i64
 pub struct Mood {
     pub poked: Option<i64>,
     pub music: bool,
+    /// Seconds this pet is ahead of the clock, so two never move as one.
+    pub ahead: f32,
+}
+
+/// How far ahead of the clock pet `id` lives, up to a few minutes.
+pub fn ahead(id: &str) -> f32 {
+    let mut h = std::hash::DefaultHasher::new();
+    id.hash(&mut h);
+    (h.finish() % AHEAD_TENTHS) as f32 / 10.0
 }
 
 /// Which way the head looks at `t`: a turn of the drawings, and whether it
@@ -166,7 +177,7 @@ pub fn pet(w: &PetWidget, drawn: Option<&Drawn>, now: &DateTime<Local>, mood: Mo
     let area = (BOX.0 * s, BOX.1 * s);
     let mut marks = vec![Mark::new(MarkKind::Rect { x: 0.0, y: 0.0, w: area.0, h: area.1, radius: 0.0, width: 0.0 }, InkRole::Fg).dim(0.0)];
     if let Some(d) = drawn {
-        let t = (now.timestamp_millis() % 10_000_000) as f32 / MS_PER_S;
+        let t = (now.timestamp_millis() % 10_000_000) as f32 / MS_PER_S + mood.ahead;
         place(w, d, t, mood, s, m, &mut marks);
     }
     for mark in &mut marks {

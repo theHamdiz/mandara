@@ -98,6 +98,9 @@ fn cut(cv: &Canvas, home: (f32, f32)) -> Option<Layer> {
     Some(Layer { pixmap: Arc::new(pixmap), at })
 }
 
+/// How far a blinking eye is open half way.
+const HALF_OPEN: f32 = 0.62;
+
 fn furred(parts: Vec<Part>, coat: &Paint, rot: Rot, room: Room, scale: f32, seed: u32) -> Option<Layer> {
     let m = Model { parts, ears: Vec::new(), nose: None, strokes: Vec::new(), coat: &**coat, whorl: None, rot, at: V::default(), ground: true };
     let mut cv = canvas(room, scale);
@@ -159,15 +162,16 @@ pub fn make(animal: PetAnimal, coat: u32, px: u32, pose: Pose) -> Option<Sprites
                 paint(&mut on_top);
                 cut(&on_top, home)
             };
+            // Lids meeting level: a slanted half-shut eye looks angry.
             let eyes = |open: f32| {
-                let e = Eye { open: head.eye.open * open, ..head.eye };
+                let e = Eye { open: head.eye.open * open, tilt: head.eye.tilt * open.powi(3), ..head.eye };
                 [e, e.mirrored()]
             };
             let shut = |glad: bool| lashes(&head.eye, &ct, glad);
             Some(Face {
                 head: cut(&cv, home)?,
                 open: if asleep { None } else { with(&|c| eyes(1.0).iter().for_each(|e| fur::eye(&m, c, e, &depth))) },
-                half: if pose == Pose::Awake { with(&|c| eyes(0.45).iter().for_each(|e| fur::eye(&m, c, e, &depth))) } else { None },
+                half: if pose == Pose::Awake { with(&|c| eyes(HALF_OPEN).iter().for_each(|e| fur::eye(&m, c, e, &depth))) } else { None },
                 shut: if pose == Pose::Still { None } else { with(&|c| shut(false).iter().for_each(|s| fur::stroke(&m, c, s))) },
                 glad: if pose == Pose::Still { None } else { with(&|c| shut(true).iter().for_each(|s| fur::stroke(&m, c, s))) },
             })
@@ -188,7 +192,7 @@ pub fn make(animal: PetAnimal, coat: u32, px: u32, pose: Pose) -> Option<Sprites
 fn shadow() -> Pixmap {
     let mut pm = Pixmap::new(SHADOW_PX, SHADOW_PX).expect("a small picture");
     let half = SHADOW_PX as f32 / 2.0;
-    for (i, px) in pm.data_mut().chunks_exact_mut(4).enumerate() {
+    for (i, px) in pm.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((i as u32 % SHADOW_PX) as f32 + 0.5 - half, (i as u32 / SHADOW_PX) as f32 + 0.5 - half);
         px[3] = (fur::smooth(1.0, 0.25, x.hypot(y) / half) * SHADOW_ALPHA * 255.0) as u8;
     }
