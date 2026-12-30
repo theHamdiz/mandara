@@ -12544,3 +12544,5 @@
 "No description in your config" = "तुमच्या कॉन्फिगमध्ये वर्णन नाही"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} हे करू शकत नाही. रंगीत अक्षरे हे करू शकणारे कंपोझिटर दाखवतात."
 "On a running app: open another window, or close the one in front" = "चालू अॅपवर: आणखी एक खिडकी उघडा, किंवा समोरची बंद करा"
+"Pin in Launcher" = "लॉन्चरमध्ये पिन करा"
+"Unpin from Launcher" = "लॉन्चरमधून अनपिन करा"

@@ -12880,3 +12880,5 @@
 "No description in your config" = "你的配置中没有说明"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} 做不到这一点。彩色字母是支持它的合成器。"
 "On a running app: open another window, or close the one in front" = "对正在运行的应用：再打开一个窗口，或关闭最前面的窗口"
+"Pin in Launcher" = "固定到启动器"
+"Unpin from Launcher" = "从启动器取消固定"

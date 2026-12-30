@@ -30,6 +30,11 @@ windows, and the visualizer follows your sound to another output.
 - **Pick what a middle click does in the dock.** Open another window of the app,
   as before, or close the one in front: Studio → Dock → Behaviour → *Middle
   click*. Thanks to @kamikaze211 for the idea.
+- **Right-click an app in the launcher.** A small menu opens with the app's own
+  actions, such as a private window or its profile manager, next to Open, New
+  Window, Keep in Dock and Pin in Launcher. The Menu key or Shift+F10 opens it
+  for the selected app, in every launcher look. Thanks to @amirhossein-fzl for
+  the idea.
 
 ### Fixed
 

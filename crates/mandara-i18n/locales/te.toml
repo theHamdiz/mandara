@@ -12544,3 +12544,5 @@
 "No description in your config" = "మీ కాన్ఫిగ్‌లో వివరణ లేదు"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} దీన్ని చేయలేదు. రంగు అక్షరాలు దీన్ని చేయగల కంపోజిటర్లు."
 "On a running app: open another window, or close the one in front" = "నడుస్తున్న యాప్‌పై: మరో విండో తెరవండి, లేదా ముందున్నది మూసివేయండి"
+"Pin in Launcher" = "లాంచర్‌లో పిన్ చేయండి"
+"Unpin from Launcher" = "లాంచర్ నుంచి అన్‌పిన్ చేయండి"

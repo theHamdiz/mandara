@@ -12879,3 +12879,5 @@
 "No description in your config" = "Sin descripción en tu configuración"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} no puede hacerlo. Las letras de color son los compositores que sí pueden."
 "On a running app: open another window, or close the one in front" = "En una app en ejecución: abrir otra ventana o cerrar la que está delante"
+"Pin in Launcher" = "Fijar en el lanzador"
+"Unpin from Launcher" = "Desfijar del lanzador"

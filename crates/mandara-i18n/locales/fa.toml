@@ -12646,3 +12646,5 @@
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} این کار را نمی‌تواند. حرف‌های رنگی کامپوزیتورهایی هستند که می‌توانند."
 "On a running app: open another window, or close the one in front" = "روی برنامهٔ در حال اجرا: پنجرهٔ دیگری باز کنید یا پنجرهٔ جلویی را ببندید"
 "New window" = "پنجرهٔ جدید"
+"Pin in Launcher" = "سنجاق کردن در اجراگر"
+"Unpin from Launcher" = "برداشتن سنجاق از اجراگر"

@@ -12646,3 +12646,5 @@
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} tidak bisa melakukan ini. Huruf berwarna adalah compositor yang bisa."
 "On a running app: open another window, or close the one in front" = "Pada aplikasi yang berjalan: buka jendela lain, atau tutup yang di depan"
 "New window" = "Jendela baru"
+"Pin in Launcher" = "Sematkan di Peluncur"
+"Unpin from Launcher" = "Lepas dari Peluncur"

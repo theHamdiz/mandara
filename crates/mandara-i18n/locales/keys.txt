@@ -6538,6 +6538,7 @@ Pin a plugin's panel open in the bar: outside clicks, focus changes and the laun
 Pin a side bar (it stays and windows tile beside it) or let it slide away until the pointer touches its edge
 Pin an app to the top of the launcher
 Pin an entry (survives clears)
+Pin in Launcher
 Pin the left side bar
 Pin the right side bar
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
@@ -10079,6 +10080,7 @@ Unpin a plugin's panel: it stays open until the next outside click
 Unpin a side bar first
 Unpin an app
 Unpin an entry
+Unpin from Launcher
 Unpinned entries are forgotten when Mandara starts
 Unpinned entries are forgotten when the session locks
 Unpinned entries older than this are dropped (0 = never)

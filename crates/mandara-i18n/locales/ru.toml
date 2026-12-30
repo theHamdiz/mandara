@@ -12919,3 +12919,5 @@
 "No description in your config" = "Без описания в вашей конфигурации"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} этого не умеет. Цветные буквы — композиторы, которые умеют."
 "On a running app: open another window, or close the one in front" = "На запущенном приложении: открыть ещё одно окно или закрыть переднее"
+"Pin in Launcher" = "Закрепить в лаунчере"
+"Unpin from Launcher" = "Открепить от лаунчера"

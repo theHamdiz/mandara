@@ -12886,3 +12886,5 @@
 "No description in your config" = "設定に説明がありません"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} ではできません。色付きの文字は対応しているコンポジターです。"
 "On a running app: open another window, or close the one in front" = "実行中のアプリで：ウィンドウをもう1つ開くか、手前のものを閉じます"
+"Pin in Launcher" = "ランチャーにピン留め"
+"Unpin from Launcher" = "ランチャーのピン留めを解除"
