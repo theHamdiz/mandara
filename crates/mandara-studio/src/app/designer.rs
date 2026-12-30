@@ -145,12 +145,6 @@ impl Lane {
     pub(super) fn can_hide(self) -> bool {
         matches!(self, Lane::Left | Lane::Center | Lane::Right | Lane::Side(..))
     }
-
-    /// Whether the bar builder's card holds this zone: it draws plain rows
-    /// there, not a box of its own.
-    fn in_builder(self) -> bool {
-        matches!(self, Lane::Left | Lane::Center | Lane::Right)
-    }
 }
 
 /// Hides `id` on `lane`'s bar, or shows it again where it was.
@@ -873,19 +867,11 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_8_PX))
             .cursor_grab()
-            .map(|el| if lane.in_builder() {
-                el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
-            } else {
-                el.bg(p.surface_base.hsla())
-                    .border_1()
-                    .border_color(p.on_surface.with_alpha(ALPHA_8).hsla())
-                    .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
-                    .hover(|s| s.border_color(p.primary.with_alpha(ALPHA_60).hsla()))
-            })
+            .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
             .child(
                 div()
                     .flex_none()
-                    .opacity(if lane.in_builder() { ALPHA_25 } else { ALPHA_50 })
+                    .opacity(ALPHA_25)
                     .group_hover("zone-item", |s| s.opacity(1.0))
                     .child(icon("grid", ICON_11_PX, p.on_surface_variant)),
             )
@@ -957,8 +943,8 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// A zone (a bar zone, a side bar group, a sidebar tab): its title and
-    /// count, then its items stacked top to bottom in order. Dropping on
+    /// A zone (a bar zone, a side bar group, a sidebar tab), a part of the
+    /// card it is on: its title and count, then its items stacked top to bottom in order. Dropping on
     /// the zone's free space appends.
     pub(super) fn lane(
         &self,
@@ -991,7 +977,6 @@ impl StudioView {
             .rounded(px(RADIUS_16_PX))
             .border_1()
             .border_color(gpui::transparent_black())
-            .when(!lane.in_builder(), |el| el.border_color(p.on_surface.with_alpha(ALPHA_6).hsla()).bg(p.on_surface.with_alpha(ALPHA_3).hsla()))
             .row()
             .flex_col()
             .gap(px(SPACE_4_PX))
@@ -1060,44 +1045,21 @@ impl StudioView {
                 .min_w(px(0.0))
                 .row()
                 .flex_col()
-                .gap(px(SPACE_6_PX))
+                .gap(px(SPACE_10_PX))
                 .child(
                     div()
-                        .text_size(px(TEXT_12_PX))
+                        .px(px(SPACE_4_PX))
+                        .text_size(px(TEXT_15_PX))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.primary.hsla())
                         .child(tr(title)),
                 )
                 .child(side_style_row(cfg, right, p))
-                .child(self.lane(
-                    Lane::Side(right, SideZone::Top),
-                    tk("Top"),
-                    &settings.top,
-                    cfg,
+                .child(super::grouped::group(
+                    [(SideZone::Top, tk("Top"), &settings.top), (SideZone::Middle, tk("Middle"), &settings.middle), (SideZone::Bottom, tk("Bottom"), &settings.bottom)]
+                        .map(|(zone, title, ids)| div().p(px(SPACE_8_PX)).child(self.lane(Lane::Side(right, zone), title, ids, cfg, false, scale, p, cx)).into_any_element())
+                        .into(),
                     false,
-                    scale,
                     p,
-                    cx,
-                ))
-                .child(self.lane(
-                    Lane::Side(right, SideZone::Middle),
-                    tk("Middle"),
-                    &settings.middle,
-                    cfg,
-                    false,
-                    scale,
-                    p,
-                    cx,
-                ))
-                .child(self.lane(
-                    Lane::Side(right, SideZone::Bottom),
-                    tk("Bottom"),
-                    &settings.bottom,
-                    cfg,
-                    false,
-                    scale,
-                    p,
-                    cx,
                 ))
         };
         let left = show_left.then(|| side(false, tk("Left side bar")));

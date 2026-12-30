@@ -1738,7 +1738,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Bars,
-            tk("Tabs"),
+            tk("Behaviour"),
             "/sidebar/always_first_tab",
             tk("Always open on the first tab"),
             tk("Every opening shows the first tab instead of the one you used last"),
@@ -1746,7 +1746,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Bars,
-            tk("Tabs"),
+            tk("Behaviour"),
             "/sidebar/add_tab_button",
             tk("New-tab button"),
             tk("A + at the end of the tab strip makes a tab in place"),

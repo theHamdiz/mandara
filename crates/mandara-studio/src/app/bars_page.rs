@@ -19,7 +19,7 @@ use crate::tokens::*;
 
 mod builder;
 mod menus;
-mod sidebars;
+pub(super) mod sidebars;
 
 impl page_tabs::PageTab for BarsTab {
     fn slug(self) -> &'static str {
@@ -58,7 +58,6 @@ impl StudioView {
         super::page_tabs::choose_plugin_tab("bars", None, cx);
         self.show(Section::Bars, cx);
         self.bars_tab = tab;
-        sidebars::forget_scroll(cx);
         self.content_scroll
             .set_offset(gpui::point(px(0.0), px(0.0)));
         cx.notify();
@@ -162,7 +161,9 @@ impl StudioView {
         if tab == BarsTab::Presets {
             body.push(self.bar_presets(view, p, cx));
         } else {
-            let settings = registry::in_section(Section::Bars).filter(|s| BarsTab::for_path(s.path) == Some(tab));
+            // A setting only one choice above it uses shows with that choice.
+            let idle = |s: &registry::Setting| matches!(s.path, "/bar/middle_click/command" | "/bar/right_click_gaps") && registry::locked(s, view).is_some();
+            let settings = registry::in_section(Section::Bars).filter(|s| BarsTab::for_path(s.path) == Some(tab) && !idle(s));
             body.push(self.rows(settings, view, p, cx));
         }
         match tab {

@@ -221,6 +221,7 @@ pub struct StudioView {
     launcher_data: launcher_data::LauncherData,
     /// Studio → Bars → Sidebar editor state.
     sidebar_tabs: sidebar_tabs_page::TabsEditor,
+    sidebars: bars_page::sidebars::SidebarsView,
     /// Studio → Bars → Items: the plugin pool's search and menu.
     designer: plugin_pool::Designer,
     /// Responsive breakpoints, recomputed from the window width each frame.
@@ -449,6 +450,7 @@ impl StudioView {
             icon_matches: None,
             launcher_data: Default::default(),
             sidebar_tabs: Default::default(),
+            sidebars: Default::default(),
             designer: Default::default(),
             rail: false,
             stack_rows: false,

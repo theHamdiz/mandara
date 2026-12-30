@@ -4197,7 +4197,6 @@ Item spacing
 Item style
 Items
 Its fonts are checked against the index, but nobody at Mandara has looked at them. Add only addresses you trust.
-Its items, shape and look. Drag plugins into its groups below.
 Its name (optional)
 Its output didn't appear in time
 Its own speed
@@ -5936,7 +5935,7 @@ Notification server
 Notifications
 Notifications from your apps land here
 Notifications in their own tab after yours, instead of a card
-Notifications is a built-in tab after yours (switch it under Behaviour)
+Notifications is a built-in tab after yours. Turn it on or off in Settings.
 Notifications kept
 Notifications pop up as comic speech bubbles, their tail toward the notification corner
 Notifications tab
@@ -6184,6 +6183,7 @@ Open network
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
 Open on hover
+Open on right-click
 Open or close the main menu
 Open or close the shortcuts cheatsheet (bind this to a key yourself)
 Open sea: a full-width glowing wave, a katakana accent and one tiny pill.
@@ -6249,6 +6249,7 @@ Opens drives and folders from Mandara; empty uses your default
 Opens files and links
 Opens links from Mandara; empty uses your default
 Opens on Alt+Tab with live previews of your windows, most recent first
+Opens on right-click
 Opens on the first entry
 Opens on “{entry}”
 Opens the launcher
@@ -8102,13 +8103,10 @@ Side
 Side bar
 Side bar items
 Side bar material
-Side bar on the left
-Side bar on the right
 Side bar shape
 Side bar width
 Side bar, edge frame and hairline only
 Side bars
-Side bars on the left and right
 Side by side
 Side inset
 Side pill
@@ -8117,8 +8115,6 @@ Sidebar card community
 Sidebar inset
 Sidebar on hover
 Sidebar opacity
-Sidebar panel
-Sidebar tabs
 Sidebar width
 Sidebars
 Sidebars & hover
@@ -8196,8 +8192,6 @@ Slider visualizer style
 Slider with min and max, otherwise a number field
 Sliders
 Sliders as visualizers
-Slides out from the left edge: its tabs and cards, how it behaves and how it looks.
-Slides out from the right edge: its tabs and cards, how it behaves and how it looks.
 Slides out with tabs and cards
 Slideshow
 Slideshow transition
@@ -8646,6 +8640,7 @@ Tabbed
 Tablet
 Tabs
 Tabs and buttons above the cards, or pinned at the bottom
+Tabs and widgets
 Tag & layout studio
 Tag the repository
 Tag {id}
@@ -10188,7 +10183,6 @@ Use the icons as they are on disk now (Studio does this after installing them)
 Use the library's fonts as they are on disk now (Studio does this after installing or removing one)
 Use the named key Comma in an Aqueous shortcut list.
 Use the preset's items
-Use the shortcuts menu on right-click
 Use the time an app asks for instead of the values above
 Use this location publicly
 Use this variation
@@ -10438,7 +10432,6 @@ Western (123)
 What Mandara writes for {compositor} from these settings, in {file}
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
-What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program.
 What changed between two NixOS generations (packages and closure size)
 What clicking an entry does
 What do we live for, if it is not to make life less difficult to each other?
@@ -10472,6 +10465,7 @@ What the bar shows for this layout, e.g. EN or ع
 What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
 What the launcher shows for a query (apps, settings, commands, slash commands, skills)
+What the menu offers, top to bottom. Add your own programs at the end.
 What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet
 What the record shortcut and `record start` capture
