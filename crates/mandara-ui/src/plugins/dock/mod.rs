@@ -49,6 +49,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::dock::{AttentionFeedback, HoverMotion, IndicatorMotion, ItemMotion, LaunchFeedback, MinimizeFeedback, SeparatorStyle, TooltipStyle};
+use mandara_config::BarPosition;
 use mandara_config::workflow::{DockAlignment, DockAutoHide, DockConfig, DockIndicator, DockPosition};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
@@ -1008,10 +1009,21 @@ impl DockView {
         let (ow, oh) = output_size(&self.monitor, cx);
         let thick = surface_thickness(&self.cfg);
         match self.cfg.position {
-            DockPosition::Bottom => (r.0, oh - thick + r.1, r.2, r.3),
-            DockPosition::Left => r,
-            DockPosition::Right => (ow - thick + r.0, r.1, r.2, r.3),
+            DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) + r.1, r.2, r.3),
+            DockPosition::Left => (r.0 + self.off_edge(cx), r.1, r.2, r.3),
+            DockPosition::Right => (ow - thick - self.off_edge(cx) + r.0, r.1, r.2, r.3),
         }
+    }
+
+    /// How far a bar on the same edge keeps the surface off it.
+    fn off_edge(&self, cx: &App) -> f32 {
+        let cfg = config(cx).read(cx).get();
+        if inline_active_for(cfg, &self.monitor, cx) {
+            return 0.0;
+        }
+        let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
+        let edge = bar_edge(self.cfg.position);
+        crate::shell::ExclusionView::zone_for(edge, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(edge, cfg, &live)
     }
 
     fn rect(&self, key: &str) -> Option<(f32, f32, f32, f32)> {
@@ -2423,14 +2435,47 @@ pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
     crate::outputs::display_for(monitor, cx)
 }
 
+/// How a dock surface stands at its edge: its exclusive zone, and its margin
+/// to that edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Seat {
+    zone: i32,
+    margin: i32,
+}
+
+impl Seat {
+    /// The seat of a dock in `room`. Which of two surfaces reserving the same
+    /// edge gets the outer place is up to the compositor, often the one
+    /// opened last: where a bar is on the dock's edge, the bar's strip keeps
+    /// the dock's room too, and the dock steps back into it.
+    fn of(d: &DockConfig, room: DockRoom, between_pills: bool) -> Self {
+        let band = d.reserved().map_or(0, |zone| zone as i32);
+        if between_pills {
+            Self { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: 0 }
+        } else if room == DockRoom::Own {
+            Self { zone: band, margin: 0 }
+        } else {
+            Self { zone: 0, margin: -band }
+        }
+    }
+
+    /// The layer surface's margins: top, right, bottom, left.
+    fn margins(self, position: DockPosition) -> (gpui::Pixels, gpui::Pixels, gpui::Pixels, gpui::Pixels) {
+        let (none, margin) = (px(0.0), px(self.margin as f32));
+        match position {
+            DockPosition::Bottom => (none, none, margin, none),
+            DockPosition::Left => (none, none, none, margin),
+            DockPosition::Right => (none, margin, none, none),
+        }
+    }
+}
+
 /// What a dock surface was opened with (a change reopens it).
 #[derive(Clone, Debug, PartialEq)]
 struct SurfaceKey {
     position: DockPosition,
     overlay: bool,
-    exclusive: Option<i32>,
-    /// True while sharing the bottom bar's row (`exclusive_zone = -1`).
-    inline_active: bool,
+    seat: Seat,
     thickness: i32,
     /// Output display handle and logical surface span `(w, h)` so a
     /// re-added `wl_output` or mode/scale change reopens the surface.
@@ -2448,8 +2493,7 @@ fn surface_layout(d: &DockConfig, output: &mandara_core::OutputGeometry, thickne
 
 fn surface_key(
     d: &DockConfig,
-    exclusive: Option<i32>,
-    inline_active: bool,
+    seat: Seat,
     thickness: f32,
     output: &mandara_core::OutputGeometry,
     display: Option<gpui::DisplayId>,
@@ -2458,8 +2502,7 @@ fn surface_key(
     let key = SurfaceKey {
         position: d.position,
         overlay: d.overlay,
-        exclusive,
-        inline_active,
+        seat,
         thickness: thickness as i32,
         display,
         size: (sz.0.round() as i32, sz.1.round() as i32),
@@ -2478,8 +2521,7 @@ fn classify_existing_surface(
     current_key: &SurfaceKey,
     target: Option<(&mandara_core::OutputGeometry, Option<gpui::DisplayId>)>,
     d: &DockConfig,
-    exclusive: Option<i32>,
-    inline_active: bool,
+    seat: Seat,
     thickness: f32,
 ) -> Option<ExistingSurfaceAction> {
     if !alive {
@@ -2488,7 +2530,7 @@ fn classify_existing_surface(
     let Some((output, display)) = target.filter(|(o, _)| o.has_size()) else {
         return Some(ExistingSurfaceAction::Close);
     };
-    let (_, _, want_key) = surface_key(d, exclusive, inline_active, thickness, output, display);
+    let (_, _, want_key) = surface_key(d, seat, thickness, output, display);
     if want_key == *current_key {
         Some(ExistingSurfaceAction::Keep { origin: (output.x as f32, output.y as f32) })
     } else {
@@ -2501,13 +2543,46 @@ fn classify_existing_surface(
 struct InlineFallbacks(std::collections::BTreeSet<String>);
 impl Global for InlineFallbacks {}
 
-/// Whether the dock sits between the bar's pills on `monitor`, or is about
-/// to: the bar's strip then keeps the dock's room too.
-pub(crate) fn shares_bar_edge(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> bool {
-    cfg.dock_enabled()
-        && cfg.dock_can_share_bar_edge(Some(monitor))
-        && !is_inline_fallback(monitor, cx)
-        && crate::outputs::geometries(cx).iter().position(|o| o.name == monitor).is_some_and(|index| cfg.dock_on_output(monitor, index))
+/// Who keeps windows clear of the dock on one output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DockRoom {
+    /// The dock itself; also where there is none.
+    #[default]
+    Own,
+    /// The strip of the bar whose pills it sits between, or is about to.
+    BetweenPills,
+    /// The strip of the bar on its edge: the dock comes after the bar.
+    AfterBar,
+}
+
+/// Who keeps the dock's room on `monitor`.
+pub(crate) fn room_on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> DockRoom {
+    if !cfg.dock_enabled() || !crate::outputs::geometries(cx).iter().position(|o| o.name == monitor).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
+        return DockRoom::Own;
+    }
+    room_for(cfg, monitor, is_inline_fallback(monitor, cx))
+}
+
+/// [`room_on`] an output the dock shows on; `fallback`: it found too little
+/// room between the pills there.
+fn room_for(cfg: &mandara_config::ShellConfig, monitor: &str, fallback: bool) -> DockRoom {
+    if !fallback && cfg.dock_can_share_bar_edge(Some(monitor)) {
+        return DockRoom::BetweenPills;
+    }
+    let edge = bar_edge(cfg.dock.position);
+    let reserves = cfg.dock.reserve_space && cfg.dock.auto_hide == DockAutoHide::Never;
+    // A hidden bar counts: hiding it then only moves the dock.
+    let bar = || cfg.bars_on_output(monitor).any(|(_, bar)| bar.position == edge) || edge.is_vertical() && crate::bar::side::reserved(cfg, edge == BarPosition::Right, monitor, crate::style::radius_scale()) > 0.0;
+    if reserves && bar() { DockRoom::AfterBar } else { DockRoom::Own }
+}
+
+/// The bar's name for the dock's edge.
+pub(crate) fn bar_edge(position: DockPosition) -> BarPosition {
+    match position {
+        DockPosition::Bottom => BarPosition::Bottom,
+        DockPosition::Left => BarPosition::Left,
+        DockPosition::Right => BarPosition::Right,
+    }
 }
 
 /// Calls `f` when a dock moves above the bar, or back between its pills.
@@ -2579,14 +2654,13 @@ fn reconcile(cx: &mut App) {
     }
     let d = cfg.dock_sanitized();
     let thickness = surface_thickness(&d);
-    let exclusive = d.reserved().map(|zone| zone as i32);
     let all: Vec<_> = outputs(cx).into_iter().filter(|o| o.has_size()).collect();
     let names: Vec<String> = all.iter().map(|o| o.name.clone()).collect();
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);
     docks.retain(|(name, k, h)| {
         let target = all.iter().find(|o| o.name == *name).map(|o| (o, crate::outputs::display_for(&o.name, cx)));
-        let inline_active = inline_active_for(&cfg, name, cx);
-        match classify_existing_surface(alive(h, cx), k, target, &d, exclusive, inline_active, thickness) {
+        let seat = Seat::of(&d, room_on(&cfg, name, cx), inline_active_for(&cfg, name, cx));
+        match classify_existing_surface(alive(h, cx), k, target, &d, seat, thickness) {
             Some(ExistingSurfaceAction::Keep { origin }) => {
                 let _ = h.update(cx, |v, _, cx| {
                     if v.origin != origin {
@@ -2615,17 +2689,15 @@ fn reconcile(cx: &mut App) {
     for name in to_open {
         let Some(o) = all.iter().find(|o| o.name == name) else { continue };
         let display = crate::outputs::display_for(&o.name, cx);
-        let inline_active = inline_active_for(&cfg, &o.name, cx);
-        let (anchor, sz, key) = surface_key(&d, exclusive, inline_active, thickness, o, display);
+        let seat = Seat::of(&d, room_on(&cfg, &o.name, cx), inline_active_for(&cfg, &o.name, cx));
+        let (anchor, sz, key) = surface_key(&d, seat, thickness, o, display);
         let layer = if d.overlay { Layer::Overlay } else { Layer::Top };
         // Sharing the bottom bar's row ignores its exclusion strip (-1); otherwise
         // a zone of 0 keeps clear of other surfaces' zones (a bottom bar).
-        let zone = if inline_active {
-            crate::desktop_menu::IGNORE_ZONES
-        } else {
-            exclusive.map(|z| z as f32).unwrap_or(0.0)
-        };
-        let options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(zone), KeyboardInteractivity::None, display);
+        let mut options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(seat.zone as f32), KeyboardInteractivity::None, display);
+        if let WindowKind::LayerShell(shell) = &mut options.kind {
+            shell.margin = Some(seat.margins(d.position));
+        }
         let n = o.name.clone();
         let origin = (o.x as f32, o.y as f32);
         match cx.open_window(options, move |_, cx| cx.new(|cx| DockView::new(n, origin, true, cx))) {
@@ -2677,7 +2749,7 @@ pub fn init(cx: &mut App) {
     let mut last = config(cx).read(cx).snapshot();
     cx.observe(&config(cx), move |store, cx| {
         let next = store.read(cx).snapshot();
-        if next.dock != last.dock || next.plugins != last.plugins || next.displays != last.displays {
+        if next.dock != last.dock || next.plugins != last.plugins || next.displays != last.displays || next.bars != last.bars || next.side_bars != last.side_bars {
             if cx.global::<PluginRegistry>().is_enabled(ID, &next.plugins) {
                 ensure_tracking(cx);
             }
@@ -3171,54 +3243,97 @@ mod tests {
         assert!((slot.hover.value() - 1.0).abs() <= HOVER_EPSILON);
     }
 
+    /// Whichever of the two opens last, the dock stands after the bar: one
+    /// strip reserves both, and the dock steps back by its own part of it.
+    #[test]
+    fn a_dock_on_the_bars_edge_stands_after_the_bar() {
+        use mandara_config::{BarLayout, ShellConfig};
+        let mut cfg = ShellConfig::default();
+        cfg.dock.position = DockPosition::Bottom;
+        cfg.dock.reserve_space = true;
+        cfg.dock.auto_hide = DockAutoHide::Never;
+        cfg.bar_mut().position = BarPosition::Top;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::Own, "another edge");
+        cfg.bar_mut().position = BarPosition::Bottom;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
+
+        let band = cfg.dock_sanitized().reserved().unwrap();
+        let seat = |room, between| Seat::of(&cfg.dock_sanitized(), room, between);
+        assert_eq!(seat(DockRoom::Own, false), Seat { zone: band as i32, margin: 0 });
+        let after = seat(DockRoom::AfterBar, false);
+        assert_eq!(after, Seat { zone: 0, margin: -(band as i32) });
+        assert_eq!(after.margins(DockPosition::Bottom), (px(0.0), px(0.0), px(-band), px(0.0)));
+
+        let zone = |cfg: &ShellConfig, dock| {
+            let mut live = crate::bar::gaps::Live::default();
+            live.dock = dock;
+            crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, "DP-1", &live)
+        };
+        let bar = zone(&cfg, DockRoom::Own);
+        assert!(bar > 0.0);
+        assert_eq!(zone(&cfg, DockRoom::AfterBar), bar + band);
+        assert_eq!(zone(&cfg, DockRoom::BetweenPills), bar.max(band));
+
+        // Between the pills, until there is too little room there.
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        cfg.bar_mut().center.clear();
+        cfg.dock.share_bar_edge = true;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::BetweenPills);
+        assert_eq!(room_for(&cfg, "DP-1", true), DockRoom::AfterBar);
+
+        // Windows go under it: it reserves nothing anywhere.
+        cfg.dock.reserve_space = false;
+        assert_eq!(room_for(&cfg, "DP-1", true), DockRoom::Own);
+    }
+
     #[test]
     fn surface_key_and_reconcile_handle_hotplug_dpms_and_origin_shifts() {
         let d = DockConfig::default();
         let thickness = surface_thickness(&d);
-        let exclusive = None;
+        let own = Seat::of(&d, DockRoom::Own, false);
         let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080, mode: None };
         let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152, mode: None };
 
-        let (_, _, key_hdmi1) = surface_key(&d, exclusive, false, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
-        let (_, _, key_hdmi2) = surface_key(&d, exclusive, false, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
+        let (_, _, key_hdmi1) = surface_key(&d, own, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
+        let (_, _, key_hdmi2) = surface_key(&d, own, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
         assert_ne!(key_hdmi1, key_hdmi2);
 
         // Kept output whose global origin shifted keeps the surface and returns the new origin.
         let shifted_hdmi2 = mandara_core::OutputGeometry { x: 0, ..hdmi2.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, exclusive, false, thickness),
+            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
 
         // Toggling inline mode reopens the surface with the new exclusive zone.
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, true, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(1)))), &d, Seat::of(&d, DockRoom::BetweenPills, true), thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Recreated wl_output (new DisplayId) with identical geometry forces a reopen even before Closed lands.
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, exclusive, false, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Logical size / fractional scale change on the bottom edge forces a reopen; height-only does not.
         let taller_hdmi1 = mandara_core::OutputGeometry { height: 1200, ..hdmi1.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
         let wider_hdmi1 = mandara_core::OutputGeometry { width: 2560, ..hdmi1.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Disconnected or zero-sized output closes cleanly; already-closed window is dropped without remove_window.
         let zero_hdmi1 = mandara_core::OutputGeometry { width: 0, height: 0, ..hdmi1 };
-        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, exclusive, false, thickness), Some(ExistingSurfaceAction::Close));
-        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness), Some(ExistingSurfaceAction::Close));
-        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, false, thickness), None);
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, own, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness), None);
 
         // Multi-output delayed arrival + DPMS cycle planning.
         let cfg = mandara_config::ShellConfig::default();

@@ -21,6 +21,7 @@ use gpui::{App, Bounds, Context, Global, Pixels, Subscription};
 use mandara_config::{BarConfig, BarLayout, BarPosition, ShellConfig};
 
 use super::layout::Metrics;
+use crate::plugins::dock::DockRoom;
 use crate::state::{config, shell};
 
 /// Horizontal gap between the left and right pills of a bottom `FloatingPills`
@@ -87,8 +88,8 @@ type Rows = Rc<[(String, [u8; 3])]>;
 /// the settings alone don't say: what their reservations go by.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Live {
-    /// The dock sits between the pills of the bar at the bottom edge.
-    pub dock_inline: bool,
+    /// Who keeps the dock's room.
+    pub dock: DockRoom,
     /// The bars with pills on two rows.
     rows: Option<Rows>,
 }
@@ -96,7 +97,7 @@ pub struct Live {
 impl Live {
     pub fn on(cfg: &ShellConfig, monitor: &str, cx: &App) -> Self {
         Self {
-            dock_inline: crate::plugins::dock::shares_bar_edge(cfg, monitor, cx),
+            dock: crate::plugins::dock::room_on(cfg, monitor, cx),
             rows: rows_on(monitor, cx).cloned(),
         }
     }
