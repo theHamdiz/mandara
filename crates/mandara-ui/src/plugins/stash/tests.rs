@@ -293,6 +293,7 @@ fn can_open_on_outputs_waits_for_sized_outputs() {
         y: 0,
         width: 0,
         height: 1080,
+        mode: None,
     }])));
     assert!(can_open_on_outputs(Some(&[mandara_core::OutputGeometry {
         name: "HDMI-A-1".into(),
@@ -300,6 +301,7 @@ fn can_open_on_outputs_waits_for_sized_outputs() {
         y: 0,
         width: 1920,
         height: 1080,
+        mode: None,
     }])));
 }
 

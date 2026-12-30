@@ -6,6 +6,148 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.74.0 — 2026-12-29
+
+The bar turns around in Arabic and other right-to-left languages, Studio shows
+everyone who built Mandara, a bar item hides without losing its place,
+networks and Bluetooth devices show as their panels open, and Mandara settles
+on less memory.
+
+### New
+
+- **Hide a bar item for now.** In Studio → Bars, every item in the layout
+  designer has an eye button: press it and the item leaves the bar but keeps
+  its place, press it again and it is back where it was. Works on the side bars
+  too. Thanks to @pirate-boop.
+- **A bar that reads right to left.** In Arabic, Persian and Urdu the whole bar
+  is mirrored: the launcher and workspace 1 start on the right, the status items
+  end on the left, and every item, custom ones and plugins included, follows.
+  Studio's bar designer shows it the same way.
+- **Meet the people behind Mandara.** Studio → About shows them as a grid of
+  round pictures. Rest the pointer on one and it grows into a card with their
+  name and contributions; click it to open their profile. Search finds anyone,
+  and the arrow keys work too.
+
+### Improved
+
+- **The sidebar opens on hover only where you want it.** Studio → Displays →
+  Shell on each display has a row for it: leave out the laptop's own screen,
+  for example, and its edge stays quiet. Your shortcut and the bar's button
+  open the sidebar everywhere. Thanks to @522247020 for the idea.
+- **The lock screen can ask for more than a password.** Live messages from PAM
+  modules now appear while checking, and multi-step prompts — such as one-time
+  codes or a password after a biometric check — hand control straight to the
+  field. Password-only setups keep their existing behaviour. Thanks to
+  @Nasrullaunais.
+- **Lighter in memory.** Mandara takes about a fifth less memory at rest and
+  over a quarter less after you have opened many panels, and is just as fast.
+- **Nearby networks and devices, without asking.** Opening the Network panel
+  looks for Wi-Fi networks right away. Opening the Bluetooth panel searches for
+  devices when none is connected, and a search you start there ends when the
+  panel closes. Thanks to @tachy001 for the idea.
+- **The machine card names your real screen.** The desktop widget shows the
+  display's own resolution, refresh rate and scale, such as 2256×1504 @ 60 Hz
+  (1.5×), and Studio lets you pick which lines it shows. Thanks to @tachy001.
+- **Crisper Arabic on the bar.** Arabic text now rests on exactly the same line
+  as the Latin text and numbers beside it, and Arabic dates spell the day and
+  month in full (الثلاثاء 29 ديسمبر).
+
+### Fixed
+
+- **The Arch packages build from source again,** with their own tests on.
+  Thanks to @THMonster for the report.
+- **Log out on newer Hyprland.** With a Lua config, the only kind Hyprland 0.57
+  reads, Mandara now asks it to exit the way it expects. Older versions log out
+  as before. Thanks to @haooodev for the fix.
+- **Snip on a rotated monitor.** With a screen turned on its side, upside down
+  or mirrored, the snipping tool now shows it upright and takes exactly the
+  part you select. The color picker, panel pictures and screen recordings
+  follow it too. Thanks to @arcesannemannmartin for the report.
+- **Turn a monitor and the bar turns with it.** Rotate a screen while Mandara
+  is running and its bar takes the new width and edge right away.
+- **Every snipping button on narrow screens.** Where the toolbar doesn't fit in
+  one row, it now takes two.
+- **No tinted bar at the edge of translucent lists.** Lists in panels, the
+  sidebar tab strip and Studio now fade out into the glass behind them instead
+  of painting a solid strip on top, and each edge fades only while there is
+  more to scroll. Thanks to @Nasrullaunais.
+- **The Dock's menus open beside the Dock** on every edge of the screen, also
+  where the Dock or the bar keeps windows away. Thanks to @JiangZichuanl for the
+  report.
+- **Fewer false alarms from `mandara setup --check`.** A key that uses a launcher
+  only to pick from another tool's list is left alone, and an old `auto`
+  location no longer warns on every command. Thanks to @tachy001 for the report.
+- **Click a search field where you like.** On Studio's About and GPUI Universe
+  pages the whole field now takes the click, not only its text.
+
+## 0.73.0 — 2026-12-29
+
+Make as many new Looks as you like, see your windows from the taskbar, and
+start typing in any panel you open with a shortcut.
+
+### New
+
+- **A new Look whenever you want one.** Studio → Themes → Looks makes them for
+  you, without end: answer a few friendly questions, or set the colors, bar,
+  clock, motion and more yourself, and leave the rest to surprise you. Try one
+  on, put your desktop back with one click, and press *Save* only for the ones
+  you want to keep. Nothing is saved before that.
+- **Every new Look brings its own bar.** The launcher, workspaces, clock, sound,
+  notifications and power button are always on it; everything else turns up by
+  chance, the most useful items most often. Studio's Style tab sets how many
+  there are or draws them again, and items you placed yourself stay.
+- **Save your desktop as a Look at any time,** with or without a Look on. It gets
+  a two-word name that suits its colors, ready to type over, and you can rename
+  a saved Look whenever you like.
+- **Looks have a tab of their own** in Studio → Themes, right after Colors &
+  style.
+- **Window previews in the taskbar.** Rest the pointer on an app, or
+  right-click it, to see its windows: click one to switch to it, or close it
+  right there. Apps with many windows get a list that scrolls. Pin the panel
+  or pop it out to keep it. Turn it on in Studio → Plugins → Taskbar →
+  Window previews. Thanks to @pirate-boop for the idea.
+- **Name your display profiles.** Studio → Displays lets you type a name as you
+  save a profile, or change it later with the pencil. Keep several for the same
+  monitors: the one you used last comes back on its own. The round arrow on a
+  profile saves the current arrangement in it. Thanks to @TheDifferentOne for
+  the idea.
+- **A wallpaper that stays put on Niri.** Turn on *Keep the wallpaper still*
+  in Studio → Wallpaper and one wallpaper stays in place behind your
+  workspaces, in the Overview too, while windows and widgets move. Transitions
+  and video wallpapers play as before. Thanks to @Asanilo for the idea.
+- **A border for the dock.** Studio → Dock → Appearance draws a line around it,
+  as wide and as see-through as you like, in your theme's accent, a neutral
+  tone or a color of your own. Thanks to @TheDifferentOne for the idea.
+- **Plugins can build a taskbar of their own:** app icons, hover and right
+  clicks on any part of a bar item, a panel that opens right at that part,
+  and, with your permission, live window pictures they show but never get.
+  PLUGINS.md has the details.
+
+### Improved
+
+- **The plugin store asks GitHub once.** Every community plugin now arrives
+  in a single request, kept for six hours, and searching it is instant.
+
+### Fixed
+
+- **Panels are ready for typing.** Open clipboard history or any other panel
+  with a shortcut and start searching or use the arrow keys without clicking
+  first, also on Niri and popped out of the bar. What you type first in the
+  clipboard starts a new search. Thanks to @Asanilo.
+- **Brightness follows the screen you use.** With the laptop's own screen off,
+  the sidebar's slider and the brightness keys now change the monitor that is
+  on, starting from its real level. Thanks to @TheDifferentOne for the report.
+- **World clocks sit straight on the bar.** A city's short name and its time now
+  share one line. Thanks to @TheDifferentOne for the report.
+- **One press of Enter is one press.** Buttons, switches and cards in plugins
+  no longer react twice when you use the keyboard.
+- **Your motion comes back too.** Leaving one of your own Looks also gives back
+  the motion, launcher look and hot corners you had before it.
+- **Your login apps start your way.** When you keep your own copy of an app's
+  startup file in `~/.config/autostart`, Mandara now uses all of it, with your
+  command and options, in place of the system's. Thanks to @haooodev for the
+  report.
+
 ## 0.72.2 — 2026-12-29
 
 Switch app templates on without waiting for all the others, and on NixOS,

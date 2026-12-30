@@ -33,7 +33,7 @@ use serde_json::json;
 use super::extras::{CONTROL_H, Flash, Segment, search_box, segmented, toast};
 use super::model_view as fn_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable,
+    ANGLE_DIAGONAL_DEG, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable, scroll_list,
     redraw_in,
 };
 use crate::bidi::Bidi as _;
@@ -97,7 +97,6 @@ const ARMED_GLOW: (f32, f32, f32) = (0.3, 8.0, 1.0);
 /// Rows visible before the list scrolls (the cut row hints at more).
 const VISIBLE_ROWS: f32 = 6.5;
 const LIST_MAX_H: f32 = VISIBLE_ROWS * (ROW_H + ROW_GAP);
-const LIST_FADE_PX: f32 = 22.0;
 const EMPTY_H: f32 = 170.0;
 /// Bar chip.
 const CHIP_ICON_PX: f32 = 15.0;
@@ -750,14 +749,7 @@ impl View {
         } else if rows.is_empty() {
             empty_state("search", tf("No port matches \u{201c}{query}\u{201d}", &[("query", &query.trim())]), t("Try a port number or a process name"), EMPTY_H, palette).into_any_element()
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = list_h >= LIST_MAX_H - SIZE_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("ports-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element()
+            scroll_list("ports-list", list_h, ROW_GAP, rows)
         };
 
         let height = PAD * 2.0 + HEADER_H + GAP + STATS_H + GAP + CONTROL_H + GAP + list_h;

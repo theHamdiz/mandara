@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, ClickEvent, Context, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Task, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, ClickEvent, Context, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Task, Window, div, prelude::FluentBuilder as _, px};
 use mandara_config::looks::{self, LookOptions};
 use mandara_config::user_looks::{self as ul, Customized, UserLook};
 use mandara_config::ShellConfig;
@@ -56,6 +56,8 @@ pub(crate) struct Yours {
     pub(super) note: Option<(String, bool)>,
     armed: Option<(String, Instant)>,
     pub(super) renaming: Option<String>,
+    /// The name field just opened: the next frame gives it the keyboard.
+    type_name: bool,
     /// This session's child of each built-in Look you applied (applied id →
     /// child id), and the names they were given (an untouched name may go again
     /// when the child turns back into its parent).
@@ -157,6 +159,36 @@ fn reload(cx: &mut App) {
     .detach();
 }
 
+/// `name`, or with a number when one of your Looks has it.
+pub(super) fn free_name(name: &str, cx: &mut App) -> String {
+    ul::free_name(name, &names(cx))
+}
+
+/// What your Looks are called.
+pub(super) fn names(cx: &mut App) -> Vec<String> {
+    looks(cx).map(|l| l.iter().map(|x| x.name.clone()).collect()).unwrap_or_default()
+}
+
+/// What your Look `id` is called now; `None` when it is gone.
+pub(super) fn name_of(id: &str, cx: &mut App) -> Option<String> {
+    looks(cx)?.iter().find(|l| l.id == id).map(|l| l.name.clone())
+}
+
+/// Says `text` over the Looks (an error, or how it went).
+pub(super) fn say(text: String, error: bool, cx: &mut App) {
+    st(cx).note = Some((text, error));
+}
+
+/// Takes back what was last said there.
+pub(super) fn hush(cx: &mut App) {
+    st(cx).note = None;
+}
+
+/// What was last said over the Looks, and whether it was an error.
+pub(super) fn said(cx: &mut App) -> Option<(String, bool)> {
+    st(cx).note.clone()
+}
+
 /// Puts `look` into the cached list (replacing the one with its id).
 fn remember(look: UserLook, cx: &mut App) {
     let s = st(cx);
@@ -179,7 +211,7 @@ fn forget(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn today() -> String {
+pub(super) fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
@@ -328,11 +360,22 @@ fn settle(cfg: &ShellConfig, own: Option<UserLook>, outcome: Customized, print: 
 
 // ── Actions ─────────────────────────────────────────────────────────────
 
+/// What became of the changes you made while a Look was on.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Kept {
+    /// There were none.
+    Nothing,
+    /// They are in this Look of yours.
+    As(String),
+    /// They couldn't be saved (the note says why): the desktop stays as it
+    /// is.
+    Failed,
+}
+
 /// Keeps what you changed while the active Look was on as a Look of your
 /// own now, not after the watcher's pause, before a switch or a restore
-/// replaces it. `false` when that failed (the note says why): the caller
-/// then leaves your desktop as it is.
-pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
+/// replaces it.
+pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> Kept {
     let active = cfg.looks.active.clone();
     // A check still waiting would compare against the switched config.
     st(cx).check += 1;
@@ -344,14 +387,15 @@ pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
                 s.session.insert(active, look.id.clone());
                 s.auto_names.insert(look.id.clone(), look.name.clone());
             }
+            let id = look.id.clone();
             remember(look, cx);
-            true
+            Kept::As(id)
         }
-        Ok(None) => true,
+        Ok(None) => Kept::Nothing,
         Err(err) => {
             tracing::warn!("looks: keeping your changes failed: {err:#}");
             st(cx).note = Some((format!("{err:#}"), true));
-            false
+            Kept::Failed
         }
     }
 }
@@ -359,7 +403,7 @@ pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
 /// Applies one of your Looks (your setup saved first, as for a built-in).
 pub(super) fn apply(look: &UserLook, cx: &mut App) {
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-    if !keep_changes(&cfg, cx) {
+    if keep_changes(&cfg, cx) == Kept::Failed {
         return;
     }
     if let Some(before) = looks::before_snapshot(&cfg, &chrono::Local::now().format("%Y-%m-%d %H:%M").to_string())
@@ -374,6 +418,13 @@ pub(super) fn apply(look: &UserLook, cx: &mut App) {
         Ok(next) => update_config(cx, move |c| *c = next),
         Err(err) => st(cx).note = Some((format!("{err:#}"), true)),
     }
+}
+
+/// Whether the desktop still wears what was saved while `then` was its
+/// `[looks]`: another Look may have been put on, or the one tried on taken
+/// off, before its file was written. `print`: of what was saved.
+fn still_on(now: &ShellConfig, then: &looks::LooksState, print: &str) -> bool {
+    now.looks.active == then.active && now.looks.trial == then.trial && (then.trial.is_none() || ul::owned_print(now) == print)
 }
 
 fn arm(key: &str, cx: &mut App) -> bool {
@@ -393,21 +444,52 @@ fn armed(key: &str, cx: &mut App) -> bool {
 
 impl StudioView {
     /// Saves what you changed on the active Look as a new Look of yours.
-    pub(super) fn looks_save_new(cx: &mut Context<Self>) {
+    /// `made`: the name to give it and the maker's number of this save.
+    /// Without them it gets two words, and its card opens the name field to
+    /// change them.
+    pub(super) fn looks_save_new(made: Option<(String, u64)>, cx: &mut Context<Self>) {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        let (name, save) = made.unzip();
+        let suggested = name.is_none();
+        let saved_of = cfg.looks.clone();
         form::job(
             cx,
-            move || mandara_ui::plugins::core_commands::save_current_look(&cfg, None).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
-            move |_, result, cx| match result {
+            move || mandara_ui::plugins::core_commands::save_current_look(&cfg, name.as_deref(), &palette).map(|l| (l, ul::owned_print(&cfg))).map_err(|e| format!("{e:#}")),
+            move |this, result, cx| match result {
                 Ok((look, print)) => {
                     let id = look.id.clone();
+                    if let Some(save) = save {
+                        this.look_maker.kept_as(save, &id);
+                    }
                     let s = st(cx);
                     s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
+                    if suggested {
+                        Self::looks_start_rename(&look, cx);
+                    }
                     remember(look, cx);
-                    update_config(cx, move |c| {
-                        c.looks.active = id;
-                        c.looks.print = print;
-                    });
+                    if still_on(mandara_ui::state::config(cx).read(cx).get(), &saved_of, &print) {
+                        update_config(cx, move |c| mandara_ui::plugins::core_commands::wear_look(c, id, print));
+                    }
+                }
+                Err(e) => st(cx).note = Some((e, true)),
+            },
+        );
+    }
+
+    /// Saves `look`, which isn't on, among yours; it gets an id of its own.
+    /// `save`: the maker's number of this save.
+    pub(super) fn looks_save_made(mut look: UserLook, save: u64, cx: &mut Context<Self>) {
+        form::job(
+            cx,
+            move || {
+                ul::save_new(&mut look).map(|_| look).map_err(|e| format!("{e:#}"))
+            },
+            move |this, result, cx| match result {
+                Ok(look) => {
+                    this.look_maker.kept_as(save, &look.id);
+                    st(cx).note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
+                    remember(look, cx);
                 }
                 Err(e) => st(cx).note = Some((e, true)),
             },
@@ -471,15 +553,38 @@ impl StudioView {
         });
     }
 
+    /// Opens the name field on `look`'s card.
+    fn looks_start_rename(look: &UserLook, cx: &mut Context<Self>) {
+        st(cx).renaming = Some(look.id.clone());
+        st(cx).type_name = true;
+        // The field exists before it is filled.
+        form::input(RENAME_FIELD, tk("Name"), false, cx);
+        form::fill(RENAME_FIELD, &look.name, cx);
+        cx.notify();
+    }
+
+    /// Gives a name field that just opened the keyboard, its text selected.
+    pub(super) fn looks_type_name(window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut st(cx).type_name) {
+            form::type_over(RENAME_FIELD, window, cx);
+        }
+    }
+
     fn looks_rename(id: String, cx: &mut Context<Self>) {
         let name = form::value(RENAME_FIELD, cx);
-        if name.is_empty() {
-            return;
+        if !name.is_empty() {
+            Self::looks_rename_to(id, name, cx);
         }
+    }
+
+    /// Calls your Look `id` `name`.
+    pub(super) fn looks_rename_to(id: String, name: String, cx: &mut Context<Self>) {
         form::job(cx, move || ul::rename_in(&ul::looks_dir(), &id, &name).map_err(|e| format!("{e:#}")), |_, result, cx| {
             match result {
                 Ok(look) => {
-                    st(cx).renaming = None;
+                    let s = st(cx);
+                    s.renaming = None;
+                    s.note = Some((tf("Saved as {name}", &[("name", &look.name)]), false));
                     remember(look, cx);
                 }
                 Err(e) => st(cx).note = Some((e, true)),
@@ -487,12 +592,12 @@ impl StudioView {
         });
     }
 
-    /// The Looks heading's buttons of your own: Save as new Look (while a
-    /// Look is applied) and Import.
-    pub(super) fn looks_yours_options(cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The Looks heading's buttons of your own: Save as new Look (`save`) and
+    /// Import.
+    pub(super) fn looks_yours_options(save: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::with_capacity(2);
-        if !cfg.looks.active.is_empty() {
-            out.push(chip("looks-save-new", t("Save as new Look"), false, p).child(icon("plus", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_save_new(cx))).into_any_element());
+        if save {
+            out.push(chip("looks-save-new", t("Save as new Look"), false, p).child(icon("plus", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_save_new(None, cx))).into_any_element());
         }
         out.push(chip("looks-import", t("Import a Look…"), false, p).child(icon("arrow-up", ICON_12_PX, p.primary)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::looks_import(cx))).into_any_element());
         out
@@ -526,12 +631,9 @@ impl StudioView {
             let rid = id.to_string();
             row = row.child(button(format!("look-rename-{id}"), "pencil", t("Rename"), false).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                let name = st(cx).looks.as_deref().and_then(|l| l.iter().find(|x| x.id == rid).map(|x| x.name.clone())).unwrap_or_default();
-                st(cx).renaming = Some(rid.clone());
-                // The field exists before it is filled.
-                form::input(RENAME_FIELD, tk("Name"), false, cx);
-                form::fill(RENAME_FIELD, &name, cx);
-                cx.notify();
+                if let Some(look) = st(cx).looks.as_deref().and_then(|l| l.iter().find(|x| x.id == rid)).cloned() {
+                    Self::looks_start_rename(&look, cx);
+                }
             })));
             let did = id.to_string();
             row = row.child(button(format!("look-duplicate-{id}"), "copy", t("Duplicate"), false).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -570,7 +672,7 @@ impl StudioView {
             return None;
         }
         let field = form::input(RENAME_FIELD, tk("Name"), false, cx);
-        let (save_id, _) = (id.to_string(), ());
+        let (save_id, enter_id) = (id.to_string(), id.to_string());
         Some(
             div()
                 .id(SharedString::from(format!("look-rename-row-{id}")))
@@ -578,6 +680,18 @@ impl StudioView {
                 .flex_col()
                 .gap(px(SPACE_6_PX))
                 .on_click(|_, _, cx| cx.stop_propagation())
+                .capture_key_down(cx.listener(move |_, e: &gpui::KeyDownEvent, window, cx| {
+                    match e.keystroke.key.as_str() {
+                        "enter" => Self::looks_rename(enter_id.clone(), cx),
+                        "escape" => {
+                            st(cx).renaming = None;
+                            window.blur(cx);
+                            cx.notify();
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }))
                 .child(div().w_full().child(field))
                 .child(div().row().justify_end().gap(px(SPACE_6_PX)).child(chip(SharedString::from(format!("look-rename-save-{id}")), t("Save"), true, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();

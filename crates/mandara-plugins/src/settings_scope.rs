@@ -192,6 +192,10 @@ pub const PRESENTATION: &[&str] = &[
     "/desktop/widgets/hidden",
     "/dock/alignment",
     "/dock/auto_squircle",
+    "/dock/border_width",
+    "/dock/border_color",
+    "/dock/border_custom",
+    "/dock/border_opacity",
     "/dock/fan_items",
     "/dock/gloss",
     "/dock/grain/style",
@@ -807,13 +811,13 @@ const SYNCED_FONTS: &[&str] = &["/typography/ui_font", "/typography/display_font
 
 /// Text settings that hold a `#rrggbb` colour (anything else would be
 /// drawn black), as Studio checks them.
-const HEX_COLORS: &[&str] = &["/wallpaper/fill_color"];
+const HEX_COLORS: &[&str] = &["/wallpaper/fill_color", "/dock/border_custom"];
 
 /// The `[wallpaper]` keys that mirror the desktop clock widget.
 const DEPTH_CLOCK_KEYS: &[&str] = &["/wallpaper/desktop_clock", "/wallpaper/clock_style", "/wallpaper/clock_x", "/wallpaper/clock_y", "/wallpaper/clock_scale", "/wallpaper/show_date"];
 
 /// The sections [`live_check`] looks at.
-const LIVE_SECTIONS: &[&str] = &["theme", "typography", "wallpaper"];
+const LIVE_SECTIONS: &[&str] = &["theme", "typography", "wallpaper", "dock"];
 
 /// What the live config allows beyond the lists, once a write is merged
 /// into `tree` (`section`'s new values; `changed` names the settings the

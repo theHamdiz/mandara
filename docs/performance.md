@@ -68,6 +68,34 @@ taking turns, at 1920 × 1200 with the demo configuration, 65 seconds in, MiB:
 | Fair share | 94, 95, 94 | 54, 55, 55 |
 | Resident memory (RSS), shared parts counted whole | 126, 127, 126 | 67, 68, 68 |
 
+How much of it comes back depends on the file system the program is installed
+on, not on Mandara alone. Linux maps the code around the piece a program runs
+as well: 64 KiB at a time on tmpfs, 256 KiB on a compressed Btrfs drive with
+Linux 7.4. A shell in daily use there went from 109 to 41 MiB of shared memory
+when its code was let go, and was at 107 MiB again 15 seconds later after 330
+small page faults, none of them a read from disk. That code is the system's
+file cache: it is counted for Mandara, and the system can take it back whenever
+another program needs the room.
+
+Since 2026-12-29 the functions a running shell calls also lie side by side in
+the program ([how](releasing.md)), so the neighbourhood the kernel maps is
+mostly code that is needed. The same code linked both ways, installed on a
+compressed Btrfs drive, at 3840 × 2160, scale 1.5, four runs each, MiB:
+
+| | Before | Now |
+|---|---|---|
+| Fair share, a minute after the start | 61 to 70 | 48 to 53 |
+| Fair share after opening nine panels | 86 to 89 | 62 to 64 |
+| Resident memory (RSS), a minute after the start | 84 to 94 | 71 to 77 |
+| Resident memory after opening nine panels | 110 to 113 | 86 to 88 |
+| Mandara's own code in memory after that | 39 to 41 | 15 to 16 |
+
+Speed did not change: 0.48 s to a running shell, frames built in 0.03 ms
+(95 % within 0.1 ms) and shown every 16.1 ms while panels opened, the same
+processor time, and a few thousand fewer page faults. A desktop with more on it
+adds what its settings, pictures and widgets need. This holds for the x86-64
+downloads with glibc; the others keep their linker's order.
+
 The first launcher, sidebar and media panel opened right afterwards at 4K were
 as quick as before, over six rounds each: 95 % of frames within 16.6 ms on the
 60 Hz display (16.8 before) and built within 0.24 ms (0.26 before).
@@ -195,7 +223,8 @@ resources through these controls:
   painted in software on a separate thread into shared-memory buffers.
   Crossfades run inside the compositor (`wp_alpha_modifier_v1`). A still
   wallpaper's buffer is dropped once the compositor releases it. Only two
-  surfaces keep a full-size copy: Niri's Overview backdrop, and on Umbriel,
+  surfaces keep a full-size copy: Niri's Overview backdrop (the only one with
+  *Keep the wallpaper still*), and on Umbriel,
   whose overview mirrors only the root surface, that root. That removed a GPU
   window per display, about 130 MiB of swapchain at 4K.
 - **A lean start.** Fallback fonts

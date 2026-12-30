@@ -1899,7 +1899,7 @@ impl Render for DockView {
             let tip = match cfg.tooltip_style {
                 TooltipStyle::Pill => tip.rounded_full().bg(crate::shell::frame_color(&palette).hsla()).shadow(rim(&palette)),
                 // The dock's own glass and texture, on a pill.
-                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material::dock(cfg), h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
+                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material { border: None, ..crate::components::materials::Material::dock(cfg) }, h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
             };
             children.push(tip.child(label).into_any_element());
         }
@@ -2974,8 +2974,8 @@ mod tests {
         let d = DockConfig::default();
         let thickness = surface_thickness(&d);
         let exclusive = None;
-        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080 };
-        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152 };
+        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080, mode: None };
+        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152, mode: None };
 
         let (_, _, key_hdmi1) = surface_key(&d, exclusive, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
         let (_, _, key_hdmi2) = surface_key(&d, exclusive, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));

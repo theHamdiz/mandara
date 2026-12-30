@@ -698,6 +698,32 @@ impl TextPainter {
         (w, h.max(font.size * 1.25))
     }
 
+    /// [`Self::measure`] for text someone typed: nothing of it stays in the
+    /// cache.
+    pub fn measure_once(&mut self, text: &str, font: &Font<'_>) -> (f32, f32) {
+        let size = self.measure(text, font);
+        self.forget(text, font);
+        size
+    }
+
+    /// [`Self::draw`] for text someone typed: nothing of it stays in the
+    /// cache.
+    #[expect(clippy::too_many_arguments, reason = "text position, colour and opacity, like draw")]
+    pub fn draw_once(&mut self, pm: &mut PixmapMut<'_>, text: &str, font: &Font<'_>, x: f32, y: f32, color: Color, opacity: f32) {
+        self.draw(pm, text, font, x, y, color, opacity);
+        self.forget(text, font);
+    }
+
+    /// Drops the cached shaping of `text` and wipes its copies of the text.
+    fn forget(&mut self, text: &str, font: &Font<'_>) {
+        use zeroize::Zeroize as _;
+        let Some(mut shaped) = self.shaped.remove(&Self::shape_id(text, font.family, Style::of(font))) else { return };
+        shaped.text.zeroize();
+        for line in std::mem::take(&mut shaped.buffer.lines) {
+            line.into_text().zeroize();
+        }
+    }
+
     /// `text`, or as much of it as `room` physical pixels hold and "…".
     pub fn shortened(&mut self, text: String, font: &Font<'_>, room: f32) -> String {
         if self.measure(&text, font).0 <= room {
@@ -882,6 +908,21 @@ mod tests {
         painter.shaped.get_mut(&id).expect("entry").text = "impostor".into();
         assert_eq!(painter.shape("12:00", &font), id);
         assert_eq!(painter.shaped[&id].text, "12:00");
+    }
+
+    /// What someone types into a visible prompt is measured and drawn like
+    /// any text, and leaves the cache as it was.
+    #[test]
+    fn typed_text_stays_out_of_the_shape_cache() {
+        let mut painter = TextPainter::new();
+        let font = Font { family: "Inter", size: 20.0, weight: 400, tabular: false, tracking: 0.0 };
+        painter.measure("12:34", &font);
+        let once = painter.measure_once("answer", &font);
+        let mut pm = tiny_skia::Pixmap::new(200, 40).expect("a small canvas");
+        painter.draw_once(&mut pm.as_mut(), "answer", &font, 4.0, 4.0, Color::hex("#ffffff"), 1.0);
+        assert!(pm.data().iter().any(|b| *b != 0), "it is drawn");
+        assert_eq!(painter.shaped.values().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["12:34"]);
+        assert_eq!(painter.measure("answer", &font), once);
     }
 
     #[test]

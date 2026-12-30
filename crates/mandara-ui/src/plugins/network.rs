@@ -31,7 +31,7 @@ use super::panel_fx::{
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::bidi::Bidi as _;
 use crate::hub::Domains;
-use super::{domain_view, json};
+use super::{domain_view, domain_view_observing, json, on_panel_shown};
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
@@ -57,6 +57,8 @@ pub const VPNS_SHOWN_RANGE: (i64, i64) = (1, 20);
 /// profiles imported or removed elsewhere show up (a change in the
 /// connected set reloads at once).
 const VPN_REFRESH: Duration = Duration::from_secs(5);
+/// Opening the panel looks for networks at most this often.
+const SCAN_COOLDOWN: Duration = Duration::from_secs(15);
 const GAP: f32 = 12.0;
 /// Height of the "no networks" empty state.
 const EMPTY_LIST_H: f32 = 96.0;
@@ -132,6 +134,27 @@ pub fn status_icon(state: &NetworkState) -> &'static str {
 fn request(cx: &mut App, command: NetworkCommand) -> Result<Output, String> {
     let service = hub(cx).read(cx).network_service.clone().ok_or("network service unavailable")?;
     Ok(Output::Pending(service.request(command)))
+}
+
+/// Whether opening the panel looks for networks again.
+/// When a Network panel last looked for networks: one time for the panels of
+/// every bar, which all hear of an opening.
+#[derive(Default)]
+struct LastScan(Option<Instant>);
+
+impl gpui::Global for LastScan {}
+
+/// The panel opened or closed: opening it looks for networks.
+fn panel_shown(open: bool, cx: &mut App) {
+    let now = Instant::now();
+    if open && hub(cx).read(cx).network.wifi_enabled && scan_due(cx.default_global::<LastScan>().0, now) {
+        cx.set_global(LastScan(Some(now)));
+        send(cx, NetworkCommand::Scan);
+    }
+}
+
+fn scan_due(last: Option<Instant>, now: Instant) -> bool {
+    last.is_none_or(|last| now.saturating_duration_since(last) >= SCAN_COOLDOWN)
 }
 
 fn send(cx: &mut App, command: NetworkCommand) {
@@ -702,7 +725,7 @@ pub fn register(r: &mut PluginRegistry) {
         let name = RefCell::new(bar_chip::TextSlot::default());
         let bar = domain_view(Domains::NETWORK, None, move |palette, _, cx| bar_view(&name, palette, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
-        let panel = domain_view(Domains::NETWORK, None, panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
+        let panel = domain_view_observing(Domains::NETWORK, None, move |cx| on_panel_shown(ID, cx, panel_shown), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),
@@ -757,6 +780,14 @@ mod tests {
         assert_eq!((r.down, r.up), (1000.0, 500.0));
         assert!(!r.due(), "a fresh sample is not retaken");
         assert_eq!(r.down_text.get(r.down as u64, rate).as_ref(), rate(&1000).as_str());
+    }
+
+    #[test]
+    fn opening_the_panel_scans_again_after_a_while() {
+        let now = Instant::now();
+        assert!(scan_due(None, now));
+        assert!(!scan_due(Some(now), now + SCAN_COOLDOWN / 2));
+        assert!(scan_due(Some(now), now + SCAN_COOLDOWN));
     }
 
     #[test]

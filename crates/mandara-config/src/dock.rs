@@ -35,6 +35,9 @@ pub mod defaults {
     pub const DOCK_OPACITY: f32 = 1.0;
     /// Accent mixed into the glass (0 = the plain frame colour).
     pub const DOCK_TINT: f32 = 0.0;
+    pub const DOCK_BORDER_PX: f32 = 0.0;
+    pub const DOCK_BORDER_CUSTOM: &str = "#ffffff";
+    pub const DOCK_BORDER_OPACITY: f32 = 1.0;
     /// Peak scale of the icon under the pointer.
     pub const DOCK_MAGNIFY: f32 = 1.55;
     /// Icons on each side of the pointer that grow with it.
@@ -81,6 +84,9 @@ pub mod ranges {
     pub const OPACITY: Span = Span::new(0.0, 1.0, 0.05);
     /// Accent tint of the glass, 0–0.5.
     pub const TINT: Span = Span::new(0.0, 0.5, 0.01);
+    /// The border's width (0 = none) and opacity.
+    pub const BORDER_WIDTH: Span = Span::new(0.0, 6.0, 0.5);
+    pub const BORDER_OPACITY: Span = Span::new(0.05, 1.0, 0.05);
     pub const INACTIVE_OPACITY: Span = Span::new(0.3, 1.0, 0.05);
     /// Peak magnification, × the icon size.
     pub const MAGNIFY: Span = Span::new(1.0, 2.5, 0.05);
@@ -193,6 +199,23 @@ pub enum SeparatorStyle {
 
 impl SeparatorStyle {
     pub const ALL: [Self; 2] = [Self::Line, Self::Space];
+}
+
+/// The color of the border around the dock (`dock.border_color`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockBorderColor {
+    /// The theme's accent.
+    #[default]
+    Accent,
+    /// The theme's text color.
+    Neutral,
+    /// `dock.border_custom`.
+    Custom,
+}
+
+impl DockBorderColor {
+    pub const ALL: [Self; 3] = [Self::Accent, Self::Neutral, Self::Custom];
 }
 
 /// What the name label on hover is made of (`dock.tooltip_style`).
@@ -713,6 +736,13 @@ pub struct DockConfig {
     pub tint: f32,
     /// 1 px specular rim on the glass.
     pub rim: bool,
+    /// A line around the glass, logical px (0 = none).
+    pub border_width: f32,
+    pub border_color: DockBorderColor,
+    /// `#rrggbb` for [`DockBorderColor::Custom`].
+    pub border_custom: String,
+    /// The border's opacity (0–1).
+    pub border_opacity: f32,
     pub shadow: bool,
     /// Opacity of pinned apps that aren't running.
     pub inactive_opacity: f32,
@@ -789,6 +819,10 @@ impl Default for DockConfig {
             opacity: defaults::DOCK_OPACITY,
             tint: defaults::DOCK_TINT,
             rim: true,
+            border_width: defaults::DOCK_BORDER_PX,
+            border_color: DockBorderColor::default(),
+            border_custom: defaults::DOCK_BORDER_CUSTOM.into(),
+            border_opacity: defaults::DOCK_BORDER_OPACITY,
             shadow: true,
             inactive_opacity: defaults::DOCK_INACTIVE_OPACITY,
         }
@@ -892,6 +926,8 @@ impl DockConfig {
             margin: ranges::MARGIN.clamp(self.margin, d.margin),
             opacity: ranges::OPACITY.clamp(self.opacity, d.opacity),
             tint: ranges::TINT.clamp(self.tint, d.tint),
+            border_width: ranges::BORDER_WIDTH.clamp(self.border_width, d.border_width),
+            border_opacity: ranges::BORDER_OPACITY.clamp(self.border_opacity, d.border_opacity),
             inactive_opacity: ranges::INACTIVE_OPACITY
                 .clamp(self.inactive_opacity, d.inactive_opacity),
             magnify: ranges::MAGNIFY.clamp(self.magnify, d.magnify),

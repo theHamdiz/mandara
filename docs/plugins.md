@@ -36,7 +36,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Session** | Power and session menu |
 | **Launcher** | Application launcher (Super+Space) |
 | **Workspaces** | Tags / workspaces with their apps |
-| **Taskbar** | Pinned and running apps in the bar, sharing pins with the dock; click to launch, focus or minimize, or middle-click for a new window. Its settings pick a tray of the dock's classic or liquid glass (with grain), the running mark, how the focused app stands out, app names, one button per app or per window, window counts and coral for apps asking for attention *(opt-in)* |
+| **Taskbar** | Pinned and running apps in the bar, sharing pins with the dock; click to launch, focus or minimize, or middle-click for a new window. Its settings pick a tray of the dock's classic or liquid glass (with grain), the running mark, how the focused app stands out, app names, one button per app or per window, window counts and coral for apps asking for attention, and whether resting the pointer on an app or right-clicking it shows **previews of its windows**, to switch to one or close it *(opt-in)* |
 | **Active window** | Focused window title |
 | **Clock** | Time, date and calendar |
 | **Keyboard layout** | The active keyboard layout; click to switch |
@@ -208,7 +208,8 @@ and every plugin keeps its classic look until you pick another one.
 Chips are content only: the bar's own capsules, tiles and shapes go under
 them, so they fit every bar style, in light and dark. Figures use tabular
 numerals in fixed-width slots, so nothing shifts as values change; graphs
-and figures read left to right in right-to-left languages too. A side bar
+and figures read left to right in right-to-left languages too, while the
+chip's parts follow the reading direction like the bar itself. A side bar
 has no room for text, so it keeps each plugin's classic look there.
 
 They cost nothing while hidden. The Notifications, Network and Bluetooth
@@ -830,8 +831,9 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   right to left in Arabic, with rich controls: text fields, switches,
   sliders, segmented controls, grouped sections, grids, virtual lists,
   images and charts. Rows and grids turn around by themselves in
-  right-to-left languages, so list their children in reading order; on the
-  bar a row stays left to right.
+  right-to-left languages, on the bar too, so list their children in
+  reading order. What always reads left to right, such as a time, goes in
+  one text (`12:34`), not in a row of pieces.
 - **Deeply integrated, on your terms.** Plugins can add tabs to
   Studio's Themes, Bars, Desktop and Wallpaper pages, and up to two whole
   pages of their own (listed under Extend in Studio's sidebar while the

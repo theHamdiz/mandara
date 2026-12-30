@@ -256,10 +256,11 @@ pub(super) fn tiles_with(
                 let row4 = (presentation.is_some() || keepass.is_some()).then(|| div().row().gap(px(tokens::SM)).children(presentation).children(keepass));
                 // Screen brightness, when this machine can change it.
                 let brightness = crate::osd::brightness_level(cx).map(|level| {
-                    let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
+                    let held = crate::slider_model::held(&BRIGHTNESS_SLIDER.into());
+                    let shown = held.unwrap_or(level);
                     let soft = crate::soft_brightness::software(cx);
                     let zone = crate::soft_brightness::software_zone(cx);
-                    let chip = software_chip(shown, zone, crate::soft_brightness::effective_floor(cx));
+                    let chip = (soft || held.is_some()).then(|| software_chip(shown, zone, crate::soft_brightness::effective_floor(cx))).flatten();
                     // A tint over the software part of the track and a tick at
                     // the hardware floor: the one slider reads as two ranges.
                     let marker = zone.map(|zone| {
@@ -326,8 +327,7 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
     let soft = crate::soft_brightness::software(cx);
     let ink = if soft { palette.primary } else { palette.on_surface };
     div()
-        // The bar's chips read left to right in every language.
-        .ltr_row()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))

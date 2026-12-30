@@ -1035,18 +1035,6 @@ fn bar_lane(cfg: &ShellConfig, id: &str) -> Option<Lane> {
     }
 }
 
-fn lane_label(lane: Lane) -> &'static str {
-    match lane {
-        Lane::Left => tk("Left"),
-        Lane::Center => tk("Center"),
-        Lane::Right => tk("Right"),
-        Lane::Side(false, _) => tk("Left side bar"),
-        Lane::Side(true, _) => tk("Right side bar"),
-        Lane::Sidebar | Lane::Tab(_) => tk("Sidebar"),
-        Lane::Tray => tk("Not placed"),
-    }
-}
-
 fn zone_lane(zone: Option<Zone>) -> Lane {
     match zone {
         Some(Zone::Left) => Lane::Left,
@@ -2165,16 +2153,16 @@ impl StudioView {
                     p.on_surface_variant
                 };
                 let label = if l == default && !here {
-                    tf("{zone} · default", &[("zone", &tr(lane_label(l)))])
+                    tf("{zone} · default", &[("zone", &tr(super::plugin_pool::zone_title(l, cfg.bar().position.is_vertical())))])
                 } else {
-                    tr(lane_label(l))
+                    tr(super::plugin_pool::zone_title(l, cfg.bar().position.is_vertical()))
                 };
                 fits = fits.child(chip(label, color));
             }
         }
         if sidebar_capable {
             fits = fits.child(chip(
-                tr(lane_label(Lane::Sidebar)),
+                tr(super::plugin_pool::zone_title(Lane::Sidebar, cfg.bar().position.is_vertical())),
                 if in_sidebar {
                     p.primary
                 } else {
@@ -2213,7 +2201,7 @@ impl StudioView {
                         "minus",
                         tf(
                             "Remove from bar ({zone})",
-                            &[("zone", &tr(lane_label(from)))],
+                            &[("zone", &tr(super::plugin_pool::zone_title(from, cfg.bar().position.is_vertical())))],
                         ),
                         false,
                         p,
@@ -2688,13 +2676,7 @@ impl StudioView {
             Ok(()) => {
                 update_config(cx, |c| {
                     c.plugins.enabled.retain(|x| x != &id);
-                    let bar = c.bar_mut();
-                    for lane in [&mut bar.left, &mut bar.center, &mut bar.right] {
-                        lane.retain(|x| x != &id);
-                    }
-                    for tab in &mut c.sidebar.tabs {
-                        tab.cards.retain(|x| x != &id);
-                    }
+                    c.take_plugin_places(&id);
                 });
                 reload_plugins(cx);
                 self.close_plugin(cx);

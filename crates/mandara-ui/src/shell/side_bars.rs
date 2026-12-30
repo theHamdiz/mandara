@@ -447,7 +447,7 @@ impl ShellView {
             return None;
         };
         let bar = &self.sides[s];
-        let chip = self.side_slot_rects(z).get(i).copied().flatten()?;
+        let chip = self.panel_chip((z, i))?;
         Some(side::panel_rects(
             &bar.metrics,
             s == 1,
@@ -845,7 +845,7 @@ impl ShellView {
         for extra in &mut self.extras {
             let vertical = extra.bar.position.is_vertical();
             let wanted: [Vec<String>; 3] = [&extra.bar.left, &extra.bar.center, &extra.bar.right]
-                .map(|ids| ids.iter().filter(|id| enabled(id)).cloned().collect());
+                .map(|ids| extra.bar.shown(ids).filter(|id| enabled(id)).cloned().collect());
             let same = (0..3).all(|g| {
                 extra.zones[g].len() == wanted[g].len()
                     && extra.zones[g]
@@ -1078,7 +1078,7 @@ impl ShellView {
                 f32::from(gb.size.height) - m.pill_inset() * 2.0,
             )
         };
-        let mut x = f32::from(gb.origin.x) + if m.attached() { 0.0 } else { m.pill_inset() };
+        let mut x = if m.attached() { 0.0 } else { m.pill_inset() };
         let mut out = Vec::with_capacity(bar.zones[g].len());
         for slot in &bar.zones[g] {
             let w = slot.limit.get().map_or(0.0, |l| {
@@ -1092,10 +1092,7 @@ impl ShellView {
                 w,
                 m.capsule_min > 0.0 && bar.bar.item_has_capsule(&slot.id),
             );
-            let r = Bounds {
-                origin: point(px(x), px(y)),
-                size: size(px(chip_w), px(h)),
-            };
+            let r = m.slot_rect(&gb, x, y, chip_w, h);
             x += chip_w + m.chip_gap;
             out.push(Some(self.extra_rect(bar, r)));
         }

@@ -328,7 +328,7 @@ impl StudioView {
             )
             .child(whats_new)
             .child(pair)
-            .child(self.contributors_card(p, cx))
+            .child(self.contributors_card(cfg, p, window, cx))
             .child(support)
             .into_any_element()
     }

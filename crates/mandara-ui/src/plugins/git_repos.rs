@@ -34,7 +34,7 @@ use serde_json::json;
 use super::extras::{Flash, toast};
 use super::model_view as fn_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, redraw_in,
+    ANGLE_DIAGONAL_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, redraw_in, scroll_list,
     rim,
 };
 use crate::bidi::Bidi as _;
@@ -97,7 +97,6 @@ const PATH_TEXT_PX: f32 = 10.5;
 /// Rows visible before the list scrolls.
 const VISIBLE_ROWS: f32 = 6.5;
 const LIST_MAX_H: f32 = VISIBLE_ROWS * (ROW_H + ROW_GAP);
-const LIST_FADE_PX: f32 = 22.0;
 const EMPTY_H: f32 = 180.0;
 const REFRESH_BTN_PX: f32 = 30.0;
 /// Bar chip.
@@ -671,14 +670,7 @@ impl View {
             }
             .into_any_element()
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = content_h > LIST_MAX_H + SIZE_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("git-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element()
+            scroll_list("git-list", list_h, ROW_GAP, rows)
         };
         let height = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {

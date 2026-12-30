@@ -45,12 +45,12 @@ pub(super) fn bar_chip(palette: &MandaraPalette, cx: &mut App) -> AnyElement {
     let coral = palette.urgent_coral;
     let timer = |text: String, dim: bool| div().font_features(crate::fonts::tabular_nums()).text_color(if dim { palette.on_surface_variant.hsla() } else { coral.hsla() }).child(text);
     if let Some(left) = r.countdown_left() {
-        return div().ltr_row().items_center().gap(px(REC_GAP_PX)).child(icon("timer", crate::style::bar_icon(BAR_ICON_PX), coral)).child(timer(left.to_string(), false)).into_any_element();
+        return div().row().items_center().gap(px(REC_GAP_PX)).child(icon("timer", crate::style::bar_icon(BAR_ICON_PX), coral)).child(timer(left.to_string(), false)).into_any_element();
     }
     match (r.clock(), r.paused(), r.busy) {
-        (Some(clock), true, _) => div().ltr_row().items_center().gap(px(REC_GAP_PX)).child(icon("pause", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface_variant)).child(timer(clock, true)).into_any_element(),
+        (Some(clock), true, _) => div().row().items_center().gap(px(REC_GAP_PX)).child(icon("pause", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface_variant)).child(timer(clock, true)).into_any_element(),
         // Recording: red dot + elapsed time (click to stop).
-        (Some(clock), false, _) => div().ltr_row().items_center().gap(px(REC_GAP_PX)).child(div().size(px(REC_DOT_PX)).rounded_full().bg(coral.hsla())).child(timer(clock, false)).into_any_element(),
+        (Some(clock), false, _) => div().row().items_center().gap(px(REC_GAP_PX)).child(div().size(px(REC_DOT_PX)).rounded_full().bg(coral.hsla())).child(timer(clock, false)).into_any_element(),
         (None, _, true) => div().flex().items_center().child(icon("timer", crate::style::bar_icon(BAR_ICON_PX), coral)).into_any_element(),
         _ => camera(palette),
     }

@@ -833,6 +833,76 @@ pictures (the weather's sky) can fade each.
 the keyboard for a panel opened by a shortcut. The platform hook defaults to
 a no-op. See patch 13 in `gpui_linux` for the Wayland implementation.
 
+## 37. Scroll edge fades (`color.rs`, `scene.rs`, `view.rs`, `window.rs`, `window/live.rs`, `elements/div.rs`, `elements/list.rs`, `elements/uniform_list.rs`)
+
+Painting a scrollable list's fade-out cue as a gradient quad in the panel's
+background colour breaks on translucent glass surfaces: the opaque fill draws
+a solid strip over the blurred backdrop. Instead, the renderer attenuates each
+clipped primitive's own alpha along scrolled viewport edges through a
+per-frame, parent-linked fade table (`gpui_wgpu` patch 31 is the GPU half).
+
+* **Zero bytes added per primitive.** `ContentMask<P>` stays 32 bytes
+  (`bounds`, `corner_radii`), and every scene primitive keeps its exact size
+  (`Quad` 176 B, `Shadow` / `MonochromeSprite` / `SubpixelSprite` 128 B,
+  `Underline` 80 B, `PolychromeSprite` 168 B, `PathRasterizationVertex`
+  136 B). Instead of widening primitives, `EdgeFadeId` (`u32`,
+  `EdgeFadeId::NONE = 0`) is packed into each primitive's existing alignment
+  padding slot: `Quad.background.pad` (`Background::set_edge_fade_id` /
+  `edge_fade_id`, ignored by `Background`'s `PartialEq`), `Path.edge_fade_id`
+  (CPU-only, stamped into `PathRasterizationVertex.color.pad` on upload),
+  `Underline.pad`, `Shadow.pad`, `MonochromeSprite.tile.padding`,
+  `SubpixelSprite.tile.padding` (matching `MonochromeSprite` so the fallback to
+  the monochrome pipeline reads the same slot) and `PolychromeSprite.pad`.
+* **Per-frame parent-linked table.** `Scene::edge_fades` stores deduplicated
+  `EdgeFadeEntry` nodes (`#[repr(C)]`, 32 bytes: `[start_pos, start_len,
+  end_pos, end_len]` in device pixels with positive lengths for vertical / `y`
+  fades and negative lengths for horizontal / `x` fades, plus `meta[0]`
+  holding the parent `EdgeFadeId`). Capacity is `MAX_EDGE_FADES = 64` (slot 0
+  reserved for `NONE`, leaving 63 entries), and nothing is allocated when a
+  frame has no active fades. `Scene::intern_edge_fade_entry` /
+  `intern_edge_fade_chain` deduplicate `(band, parent)` pairs and saturate
+  gracefully at capacity; `Scene::replay` remaps fade chains into the new
+  scene's table (`remap_edge_fade_id`), and `clear` / `shrink_to_fit` reset
+  and release it.
+* **Window stack, pruning, caching and deferred draws.** `Window` tracks
+  `edge_fade_stack` (`EdgeFadeChain<Pixels>`, inline storage for up to 2
+  absolute-coordinate `EdgeFadeBand`s) with a lazily cached
+  `current_scene_edge_fade: Option<EdgeFadeId>`. `with_content_mask` prunes
+  bands that do not overlap tighter child clips (`prune_to_bounds`), dropping
+  unaffected primitives in the clear middle back to `EdgeFadeId::NONE`.
+  `with_edge_fade` and `with_content_mask_and_edge_fade` compose nested
+  same-axis and cross-axis fades (as well as 2D `overflow_scroll()`) without
+  dropping outer bands. `ViewElementCacheKey` carries `edge_fade` so cached
+  views replay when unchanged and invalidate when the fade changes, and
+  `DeferredDraw` captures and restores `edge_fade` alongside `content_mask`.
+  `Window::paint_live` / `move_live` (`window/live.rs`) likewise capture the
+  active `edge_fade` chain and remap quad fade ids into `rendered_frame.scene`
+  so live meters inside a scrolled edge keep their fade across refreshes.
+* **Scrollable divs and lists.** `StatefulInteractiveElement::scroll_fade`
+  (`Div`) and `List::scroll_fade` share `EdgeFadeBand::from_scroll`, ramping
+  each edge smoothly from `0` (past `SCROLL_FADE_EPSILON_PX` = 0.5 px) up to
+  `min(fade, viewport / 4)` according to how much content is hidden past that
+  edge—handling top/middle/end, 2D `overflow_scroll()`, exact item boundaries,
+  unmeasured leading items (after `scroll_to_end()` or width-resize
+  invalidation) and `ListAlignment::Bottom`. Both `prepaint` and `paint` push
+  the identical mask and fade bands.
+* **Uniform lists settle a scroll request first.** `scrolled_to_item` answers a
+  `UniformListScrollHandle` request before the container's own prepaint, so the
+  fades match where the items go. The container's content size includes the
+  list's borders, so the last item is never cut; a `Bottom` request keeps its
+  offset free below the item, and a request past the end of a flipped list
+  goes to the visual bottom.
+* Tests: `scene::tests::edge_fade_table_interns_deduplicates_chains_and_saturates`,
+  `scene::tests::scene_replay_remaps_edge_fade_ids_across_scenes`,
+  `window::mandara_rounded_mask_tests::edge_fade_chain_prunes_outside_fade_bands_and_preserves_nested_fades`,
+  `elements::div::tests::div_scroll_fade_top_middle_end_short_and_2d`,
+  `elements::div::tests::cached_view_replays_and_invalidates_when_edge_fade_changes`,
+  `elements::list::test::list_scroll_fade_top_middle_end_boundary_unmeasured_and_bottom_alignment`
+  `elements::uniform_list::test::a_scroll_request_settles_before_the_edge_fade`,
+  `elements::uniform_list::test::a_scroll_request_keeps_to_its_edge_and_its_offset`,
+  `elements::uniform_list::test::the_last_item_clears_the_border`
+  and `window::live::tests::live_quads_keep_scroll_edge_fade_across_refreshes`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
