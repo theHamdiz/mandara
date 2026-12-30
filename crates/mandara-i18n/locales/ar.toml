@@ -12888,6 +12888,7 @@
 "Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}." = "تعذّرت قراءة قائمة الإعدادات التي غيّرتها المندرة ({record}). إن لم تعد مؤشرات الصوت والسطوع الخاصة بـ Plasma للظهور، فاحذف السطر Enabled=false الموجود تحت [OSD] في {file}."
 "Share the edge with the bar" = "مشاركة الحافة مع الشريط"
 "Place the dock on the bottom edge first" = "ضع المرسى في الأسفل أولًا"
+"Keep only one bar at the bottom first" = "أبقِ شريطًا واحدًا فقط في الأسفل أولًا"
 "Turn off auto-hide on the bottom bar first" = "أوقف الإخفاء التلقائي للشريط السفلي أولًا"
 "Clear the bottom bar's center zone first" = "أفرغ وسط الشريط السفلي أولًا"
 "Pill rows" = "صفوف الكبسولات"

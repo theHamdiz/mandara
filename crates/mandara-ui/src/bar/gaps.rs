@@ -238,6 +238,11 @@ pub fn observe_rows<V: 'static>(cx: &mut Context<V>, mut f: impl FnMut(&mut V, &
     cx.observe_global::<BarRows>(move |view, cx| f(view, cx))
 }
 
+/// [`observe_rows`] for the whole app.
+pub fn on_rows(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription {
+    cx.observe_global::<BarRows>(f)
+}
+
 /// The most rows a pill of the main bar takes on any output.
 pub fn main_rows(cfg: &ShellConfig, cx: &App) -> u8 {
     let main = cfg.bars.primary_id();

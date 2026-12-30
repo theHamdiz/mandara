@@ -4285,6 +4285,7 @@ Keep it visible
 Keep low-urgency ones
 Keep my component designs when changing looks
 Keep old articles for
+Keep only one bar at the bottom first
 Keep passive (idle) tray icons in the bar; they're always listed in the tray panel
 Keep playing
 Keep split direction
