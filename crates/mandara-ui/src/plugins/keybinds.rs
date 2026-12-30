@@ -134,7 +134,7 @@ fn written(cfg: &ShellConfig, target: Option<Target>) -> &[Keybind] {
 /// Mandara. KWin's can't even say that: `kglobalshortcutsrc` names a key's
 /// action, never the command behind it.
 fn only_mandaras(target: Target) -> bool {
-    target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle)
+    target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle | Target::Zoolander)
 }
 
 /// The words for a sheet without a single shortcut.
@@ -159,28 +159,28 @@ fn nothing_listed(target: Option<Target>) -> (&'static str, String) {
     }
 }
 
+/// The words for a sheet whose shortcuts couldn't be read.
+fn not_read(target: Option<Target>) -> (&'static str, String) {
+    let name = target.map_or("Mandara", Target::name);
+    (t("Couldn't read your shortcuts"), tf("{compositor} gave no answer. Close this sheet and open it again to try once more.", &[("compositor", &name)]))
+}
+
 /// The user's binds for `target` (reads files: call off the UI thread).
-fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConfig) -> Vec<Entry> {
+fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConfig) -> Result<Vec<Entry>, String> {
     // KWin's name no command, and dwl's are compiled into it.
     if matches!(target, Target::KWin | Target::Dwl) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // Aqueous, labwc, COSMIC and DriftWM: the keys the person gave Mandara's
     // commands in the compositor's own shortcuts, by hand or in Studio's
     // Compositor tab.
     if only_mandaras(target) {
-        return match mandara_services::shortcuts::load() {
-            Ok(session) => kb::mandara_binds(&session.scan),
-            Err(err) => {
-                tracing::warn!("shortcuts: {err:#}");
-                Vec::new()
-            }
-        };
+        return mandara_services::shortcuts::load().map(|session| kb::mandara_binds(&session.scan)).map_err(|err| format!("{err:#}"));
     }
-    mandara_config::conflicts::user_binds(target, cfg)
+    Ok(mandara_config::conflicts::user_binds(target, cfg)
         .into_values()
         .map(|b| kb::user_entry(target, &b.chord, &b.body, b.file.display().to_string(), b.line))
-        .collect()
+        .collect())
 }
 
 /// A shortcut the running compositor listed, under the heading its own
@@ -188,34 +188,48 @@ fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConf
 fn live_entry(bind: mandara_compositor::LiveBind) -> Entry {
     let words = format!("{} {}", bind.group, bind.description).to_lowercase().replace(' ', "-");
     let group = if ["process", "spawn", "launch"].iter().any(|word| words.contains(word)) { Group::Apps } else { kb::group_of(&words, &bind.chord) };
-    let text = if bind.description.is_empty() { bind.group } else { bind.description };
-    Entry::new(bind.chord, text.clone(), text, group, String::new(), None)
+    let action = if bind.description.is_empty() { bind.group } else { bind.description };
+    let text = if action.is_empty() { t("No description in your config").to_string() } else { action.clone() };
+    Entry::new(bind.chord, action, text, group, String::new(), None)
 }
 
-/// Reads every bind on the background executor; `done` gets the entries.
-fn load(cx: &mut App, done: impl FnOnce(Vec<Entry>, &mut App) + 'static) {
+/// What could be read: every bind, and why some are missing.
+struct Read {
+    entries: Vec<Entry>,
+    failed: Option<String>,
+}
+
+/// Reads every bind on the background executor; `done` gets them.
+fn load(cx: &mut App, done: impl FnOnce(Read, &mut App) + 'static) {
     let cfg = config(cx).read(cx).snapshot();
     let target = compositor(cx).map(CompositorKind::target);
     let compositor_cfg = cfg.compositor.clone();
     let backend = crate::hub::hub(cx).read(cx).compositor.clone();
     let scan = mandara_services::runtime::unblock(move || {
-        let mut entries = target.map(|t| user_entries(t, &compositor_cfg)).unwrap_or_default();
-        // A config that is a program (Pinnacle) can't be read: the running
+        let mut failed = None;
+        let mut entries = target.map_or(Ok(Vec::new()), |t| user_entries(t, &compositor_cfg)).unwrap_or_else(|err| {
+            failed = Some(err);
+            Vec::new()
+        });
+        // A config that is a program (Pinnacle, Zoolander) can't be read: the running
         // compositor lists its shortcuts instead.
         match backend.map(|b| b.live_binds()) {
             Some(Ok(binds)) => entries.extend(binds.into_iter().map(live_entry)),
-            Some(Err(err)) => tracing::warn!("shortcuts: {err:#}"),
+            Some(Err(err)) => failed = Some(format!("{err:#}")),
             None => {}
         }
-        entries
+        if let Some(err) = &failed {
+            tracing::warn!("shortcuts: {err}");
+        }
+        (entries, failed)
     });
     cx.spawn(async move |cx| {
-        let user = scan.await;
+        let (user, failed) = scan.await;
         cx.update(|cx| {
             let chords: Vec<String> = user.iter().map(|e| e.chord.clone()).collect();
             let mut all = mandara_entries(&cfg, target, &chords, cx);
             all.extend(user);
-            done(all, cx);
+            done(Read { entries: all, failed }, cx);
         });
     })
     .detach();
@@ -355,6 +369,8 @@ struct Sheet {
     /// Height of the unfiltered columns (kept while typing, so the card
     /// doesn't jump).
     height: f32,
+    /// The compositor's shortcuts couldn't be read.
+    failed: bool,
 }
 
 /// The filtered column layout for one query over one loaded sheet.
@@ -402,10 +418,10 @@ impl SheetView {
         });
         let this = cx.entity().downgrade();
         let kind = compositor(cx);
-        load(cx, move |entries, cx| {
+        load(cx, move |Read { entries, failed }, cx| {
             let height = sheet_height(&columns(&kb::grouped(&entries, ""), COLUMNS));
             let _ = this.update(cx, |v, cx| {
-                v.sheet = Some(Sheet { entries: entries.into(), compositor: kind, height });
+                v.sheet = Some(Sheet { entries: entries.into(), compositor: kind, height, failed: failed.is_some() });
                 cx.notify();
             });
         });
@@ -456,7 +472,8 @@ impl Render for SheetView {
         let body: AnyElement = if self.sheet.is_none() {
             div().h(px(sheet_h)).into_any_element()
         } else if entries.is_empty() {
-            let (title, text) = nothing_listed(kind.map(CompositorKind::target));
+            let target = kind.map(CompositorKind::target);
+            let (title, text) = if self.sheet.as_ref().is_some_and(|s| s.failed) { not_read(target) } else { nothing_listed(target) };
             empty_state("keyboard", title, text, sheet_h, &palette).into_any_element()
         } else if shown == 0 {
             empty_state("search", t("Nothing matches"), tf("No shortcut matches \u{201c}{query}\u{201d}", &[("query", &query)]), sheet_h, &palette).into_any_element()
@@ -577,8 +594,11 @@ pub fn register(r: &mut PluginRegistry) {
         ID,
         CommandSpec::new_output("keybinds list", tk("Every shortcut: chord, keys, action, description, group and source file (JSON)"), |_, cx| {
             let (tx, rx) = async_channel::bounded(1);
-            load(cx, move |entries, _| {
-                let _ = tx.try_send(serde_json::to_string(&entries).map_err(|e| e.to_string()));
+            load(cx, move |read, _| {
+                let _ = tx.try_send(match read.failed {
+                    Some(err) if read.entries.is_empty() => Err(err),
+                    _ => serde_json::to_string(&read.entries).map_err(|e| e.to_string()),
+                });
             });
             Ok(Output::Pending(rx))
         })
@@ -666,6 +686,20 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_without_a_description_says_so() {
+        let bind = |description: &str, group: &str| live_entry(mandara_compositor::LiveBind { chord: "super+x".into(), description: description.into(), group: group.into() });
+        assert_eq!(bind("", "").description, "No description in your config");
+        assert_eq!((bind("", "Windows").description.as_str(), bind("Close", "Windows").description.as_str()), ("Windows", "Close"));
+    }
+
+    #[test]
+    fn a_sheet_that_could_not_be_read_does_not_claim_to_be_empty() {
+        let (title, text) = not_read(Some(Target::Zoolander));
+        assert_ne!(title, nothing_listed(Some(Target::Zoolander)).0);
+        assert!(text.contains("Zoolander"), "{text}");
+    }
+
+    #[test]
     fn an_empty_sheet_says_what_to_do_on_each_compositor() {
         let (title, text) = nothing_listed(Some(Target::KWin));
         assert!(title.contains("System Settings") && text.contains("mandara msg launcher toggle"), "{title}: {text}");
@@ -675,7 +709,7 @@ mod tests {
             let (title, text) = nothing_listed(Some(target));
             assert!(title.contains("runs Mandara") && text.contains(target.name()), "{target:?} {title}: {text}");
         }
-        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Sway), Some(Target::Scroll), None] {
+        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Zoolander), Some(Target::Sway), Some(Target::Scroll), None] {
             assert_eq!(nothing_listed(target).0, "No shortcuts found", "{target:?}");
         }
     }

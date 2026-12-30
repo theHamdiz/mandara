@@ -8613,7 +8613,7 @@
 "On NixOS, install Mandara through your flake." = "على NixOS، ثبّت Mandara من خلال إعدادات flake."
 
 "Compositor (default: detected)" = "مُركّب النوافذ (الافتراضي: الكشف التلقائي)"
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "اختر mango، niri، hyprland، umbriel، sway، river، kwin، aqueous، labwc، cosmic، driftwm، jay، pinnacle، scroll أو dwl (الافتراضي: الكشف التلقائي). يمكن تثبيت مُركّبات النوافذ المفقودة بعد سؤالك. يتطلب KWin وجود Plasma مثبتًا مسبقًا."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "اختر mango، niri، hyprland، umbriel، sway، river، kwin، aqueous، labwc، cosmic، driftwm، jay، pinnacle، scroll، dwl أو zoolander (الافتراضي: الكشف التلقائي). يمكن تثبيت مُركّبات النوافذ المفقودة بعد سؤالك. يتطلب KWin وجود Plasma مثبتًا مسبقًا."
 
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "ثبّت libxkbcommon قبل فحص اختصارات مُركّب النوافذ أو تغييرها."
@@ -12949,3 +12949,13 @@
 "In plain searches" = "في عمليات البحث العادية"
 "Type a kind's prefix first to search only that kind." = "اكتب بادئة النوع أولًا للبحث فيه وحده."
 "Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "افعل ذلك فقط على حاسوب لا يستخدمه غيرك: بعدها يشغّل `sudo mandara` الملف الموجود في مجلدك الشخصي."
+"Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander" = "شغّل «mandara setup --compositor zoolander» لعرض السطر الذي يشغّل المندرة مع Zoolander"
+"Zoolander settings stay in your own Lua config in ~/.config/zoolander" = "تبقى إعدادات Zoolander في برنامج إعداداتك الخاص في ‎~/.config/zoolander"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara." = "إعدادات Zoolander هي برنامجك الخاص بلغة Lua في ‎~/.config/zoolander. تعرض المندرة مساحات عمله وتخطيطاتها وتبدّل بينها عبر مقبسه، وتسرد اختصاراته، ولا تكتب شيئًا هناك. شغّل «mandara setup --compositor zoolander» لعرض السطر الذي يشغّل المندرة."
+"Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs." = "اختصارات Zoolander جزء من برنامج إعداداتك الخاص. تعرضها ورقة الاختصارات أثناء تشغيل Zoolander."
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there." = "إعدادات Zoolander هي برنامجك الخاص بلغة Lua في ‎~/.config/zoolander. يفحصها Zoolander عند تحميلها. لا تشغّلها المندرة أبدًا ولا تكتب شيئًا هناك."
+"To start Mandara with Zoolander, add this line to {path}:" = "لتشغيل المندرة مع Zoolander، أضف هذا السطر إلى ‎{path}:"
+"Zoolander switches keyboard layouts with its own shortcut" = "يبدّل Zoolander تخطيطات لوحة المفاتيح باختصاره الخاص"
+"Couldn't read your shortcuts" = "تعذرت قراءة اختصاراتك"
+"{compositor} gave no answer. Close this sheet and open it again to try once more." = "لم يرد {compositor}. أغلق هذه الورقة وافتحها مجددًا للمحاولة مرة أخرى."
+"No description in your config" = "بلا وصف في إعداداتك"

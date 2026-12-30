@@ -87,10 +87,11 @@ pub enum Target {
     Pinnacle,
     Scroll,
     Dwl,
+    Zoolander,
 }
 
 impl Target {
-    pub const ALL: [Target; 15] = [
+    pub const ALL: [Target; 16] = [
         Target::Mango,
         Target::Niri,
         Target::Hyprland,
@@ -106,11 +107,12 @@ impl Target {
         Target::Pinnacle,
         Target::Scroll,
         Target::Dwl,
+        Target::Zoolander,
     ];
 
     /// This compositor's column in the `[MangoWM, Niri, Hyprland, Umbriel,
     /// Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle,
-    /// scroll, dwl]` support tables ([`RULE_OPTIONS`], `input::INPUT_OPTIONS`).
+    /// scroll, dwl, Zoolander]` support tables ([`RULE_OPTIONS`], `input::INPUT_OPTIONS`).
     pub const fn index(self) -> usize {
         match self {
             Target::Mango => 0,
@@ -128,6 +130,7 @@ impl Target {
             Target::Pinnacle => 12,
             Target::Scroll => 13,
             Target::Dwl => 14,
+            Target::Zoolander => 15,
         }
     }
 
@@ -144,7 +147,8 @@ impl Target {
     /// Mandara's drop-in could use safely), COSMIC (COSMIC Settings,
     /// stored in its own files under `~/.config/cosmic`), DriftWM and Jay
     /// (one TOML file each, without includes), Pinnacle (its config is
-    /// the user's own Rust or Lua program) and dwl (its settings are
+    /// the user's own Rust or Lua program), Zoolander (a Lua program too)
+    /// and dwl (its settings are
     /// compiled into it from `config.h`). Mandara drives them over their
     /// native protocols only.
     pub const fn self_configured(self) -> bool {
@@ -157,6 +161,7 @@ impl Target {
                 | Target::Drift
                 | Target::Jay
                 | Target::Pinnacle
+                | Target::Zoolander
                 | Target::Dwl
         )
     }
@@ -173,6 +178,7 @@ impl Target {
             Target::Jay => Some(JAY_SETTINGS),
             Target::Pinnacle => Some(PINNACLE_SETTINGS),
             Target::Dwl => Some(DWL_SETTINGS),
+            Target::Zoolander => Some(ZOOLANDER_SETTINGS),
             _ => None,
         }
     }
@@ -196,6 +202,7 @@ impl Target {
             "pinnacle" => Some(Target::Pinnacle),
             "scroll" => Some(Target::Scroll),
             "dwl" => Some(Target::Dwl),
+            "zoolander" => Some(Target::Zoolander),
             _ => None,
         }
     }
@@ -218,6 +225,7 @@ impl Target {
             Target::Pinnacle => "pinnacle",
             Target::Scroll => "scroll",
             Target::Dwl => "dwl",
+            Target::Zoolander => "zoolander",
         }
     }
 
@@ -239,6 +247,7 @@ impl Target {
             Target::Pinnacle => "Pinnacle",
             Target::Scroll => "scroll",
             Target::Dwl => "dwl",
+            Target::Zoolander => "Zoolander",
         }
     }
 
@@ -269,6 +278,7 @@ impl Target {
             Target::Drift => "driftwm.conf",
             Target::Jay => "jay.conf",
             Target::Pinnacle => "pinnacle.conf",
+            Target::Zoolander => "zoolander.conf",
             Target::Scroll => "scroll.conf",
             // Never written: dwl reads no file at all.
             Target::Dwl => "dwl.conf",
@@ -313,6 +323,7 @@ impl Target {
             // How Pinnacle starts the user's config program (`run`), next
             // to that program.
             Target::Pinnacle => config.join("pinnacle/pinnacle.toml"),
+            Target::Zoolander => config.join("zoolander/init.lua"),
             Target::Scroll => scroll_user_config(config, home),
             // dwl reads no file: this is the header it is built from, which
             // has no fixed place. Never opened.
@@ -352,6 +363,7 @@ impl Target {
             | Target::Drift
             | Target::Jay
             | Target::Pinnacle
+            | Target::Zoolander
             | Target::Dwl => String::new(),
         }
     }
@@ -377,6 +389,9 @@ pub const JAY_SETTINGS: &str = mandara_i18n::tk("Jay settings stay in ~/.config/
 /// [`Target::settings_elsewhere`] for Pinnacle.
 pub const PINNACLE_SETTINGS: &str =
     mandara_i18n::tk("Pinnacle settings stay in your own config program in ~/.config/pinnacle");
+/// [`Target::settings_elsewhere`] for Zoolander.
+pub const ZOOLANDER_SETTINGS: &str =
+    mandara_i18n::tk("Zoolander settings stay in your own Lua config in ~/.config/zoolander");
 /// [`Target::settings_elsewhere`] for dwl.
 pub const DWL_SETTINGS: &str =
     mandara_i18n::tk("dwl's settings are part of dwl itself: change config.h and build it again");
@@ -580,6 +595,8 @@ pub fn installed_version(target: Target) -> Option<(u32, u32)> {
         Target::Jay => "jay",
         // `pinnacle 0.2.2`, then its build details.
         Target::Pinnacle => "pinnacle",
+        // It has no option that prints a version.
+        Target::Zoolander => return None,
         // `scroll version 1.13-dev`.
         Target::Scroll => "scroll",
         // `dwl v0.9`, on standard error.
@@ -654,63 +671,63 @@ pub const RULE_OPTIONS: &[(&str, [bool; Target::ALL.len()])] = &[
         "floating",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "global",
         [
             true, false, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "overlay",
         [
             true, false, false, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "focused_opacity",
         [
             true, true, true, true, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "unfocused_opacity",
         [
             true, true, true, true, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "no_blur",
         [
             true, false, true, true, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "no_shadow",
         [
             true, true, true, true, false, false, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "confine_pointer",
         [
             true, false, false, true, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "force_tiled_state",
         [
             true, false, false, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
 ];
@@ -1117,7 +1134,7 @@ pub(crate) fn normalize_mod(m: &str) -> Option<&'static str> {
 }
 
 /// The modifiers a Studio-captured chord may carry, as each compositor
-/// spells them: `(normalized, [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl])`.
+/// spells them: `(normalized, [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl, Zoolander])`.
 /// From Aqueous on, binds stay in their own settings, which
 /// Mandara never writes: their columns only name the modifiers for display.
 /// Umbriel documents Super, Ctrl, Alt and Shift only (its `Mod` follows
@@ -1130,42 +1147,42 @@ const MOD_NAMES: &[(&str, [&str; Target::ALL.len()])] = &[
         "super",
         [
             "SUPER", "Mod", "SUPER", "Super", "Mod4", "Super", "Meta", "Super", "Super",
-            "Super", "Super", "logo", "super", "Mod4", "Super",
+            "Super", "Super", "logo", "super", "Mod4", "Super", "Super",
         ],
     ),
     (
         "ctrl",
         [
             "CTRL", "Ctrl", "CTRL", "Ctrl", "Ctrl", "Control", "Ctrl", "Ctrl", "Ctrl", "Ctrl",
-            "Ctrl", "ctrl", "ctrl", "Ctrl", "Ctrl",
+            "Ctrl", "ctrl", "ctrl", "Ctrl", "Ctrl", "Ctrl",
         ],
     ),
     (
         "alt",
         [
             "ALT", "Alt", "ALT", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "Alt", "alt",
-            "alt", "Alt", "Alt",
+            "alt", "Alt", "Alt", "Alt",
         ],
     ),
     (
         "shift",
         [
             "SHIFT", "Shift", "SHIFT", "Shift", "Shift", "Shift", "Shift", "Shift", "Shift",
-            "Shift", "Shift", "shift", "shift", "Shift", "Shift",
+            "Shift", "Shift", "shift", "shift", "Shift", "Shift", "Shift",
         ],
     ),
     (
         "hyper",
         [
             "HYPER", "Mod3", "MOD3", "", "Mod3", "Mod3", "Hyper", "", "", "", "", "mod3", "",
-            "Mod3", "",
+            "Mod3", "", "",
         ],
     ),
     (
         "mod5",
         [
             "", "ISO_Level3_Shift", "MOD5", "", "Mod5", "Mod5", "Mod5", "", "", "", "", "mod5",
-            "", "Mod5", "",
+            "", "Mod5", "", "",
         ],
     ),
 ];
@@ -1481,7 +1498,7 @@ pub fn user_autostarts(target: Target) -> bool {
     // nothing there (users add it to their own startup settings).
     if matches!(
         target,
-        Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Pinnacle | Target::Dwl
+        Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Pinnacle | Target::Dwl | Target::Zoolander
     ) {
         return false;
     }
@@ -3317,6 +3334,7 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
         // program. Neither has a file Mandara could own.
         Target::Jay => Emitted { text: "# Jay settings remain in ~/.config/jay/config.toml. Mandara follows Jay over Wayland and changes only its colours there, once you turn on Jay in App themes.\n".into(), skipped: Vec::new() },
         Target::Pinnacle => Emitted { text: "# Pinnacle settings remain in your config program in ~/.config/pinnacle. Mandara talks to its gRPC socket and writes nothing for it.\n".into(), skipped: Vec::new() },
+        Target::Zoolander => Emitted { text: "# Zoolander settings remain in your own Lua config in ~/.config/zoolander. Mandara talks to its control socket and writes nothing for it.\n".into(), skipped: Vec::new() },
         // dwl has no config file: config.h is compiled in.
         Target::Dwl => Emitted { text: "# dwl settings remain in the config.h it is built from. Mandara follows dwl over Wayland and its status lines and writes nothing for it.\n".into(), skipped: Vec::new() },
     }
@@ -3385,6 +3403,7 @@ fn include_load(target: Target, line: &str) -> Option<(String, Load)> {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => None,
         // `include <path>`: a shell word (`~`, `$VAR`, globs), expanded by
         // [`included_files`].
@@ -4028,6 +4047,7 @@ pub fn chords_by_line(target: Target, text: &str) -> Vec<(usize, String)> {
         | Target::Cosmic
         | Target::Drift
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => Vec::new(),
         // A file that doesn't parse has no binds to show; the doctor says why.
         Target::Jay => crate::keybinds::parse(target, Path::new("config.toml"), text)

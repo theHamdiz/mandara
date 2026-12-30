@@ -6,6 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara runs on Zoolander, the sixteenth compositor it supports natively.
+
+### New
+
+- **Mandara runs on Zoolander.** PikaOS's compositor gets its own driver: each
+  monitor's workspaces on its bar, the layout pill (a click takes the next one),
+  windows you can move between workspaces, and a shortcut sheet read from the
+  running config. Your config stays yours; `mandara setup --compositor zoolander`
+  shows the one line that starts Mandara. It follows Zoolander's published
+  protocol and hasn't met a running Zoolander yet, so tell us how it does on
+  yours.
+
 ## 0.77.0 — 2026-12-30
 
 Studio's desktop pages are tidied into tabs, so every setting is a glance away.

@@ -39,6 +39,7 @@ pub mod outputs;
 pub mod patch;
 pub mod paths;
 pub mod pinnacle;
+pub mod zoolander;
 mod plugin_grants;
 pub mod plugin_switches;
 pub mod power;
