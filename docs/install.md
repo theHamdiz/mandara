@@ -195,6 +195,11 @@ Make its path lead to the copy in your home, then log in again:
 sudo ln -sf "$HOME/.local/bin/mandara" /usr/local/bin/mandara
 ```
 
+Do this only on a computer nobody else uses: from then on, `sudo mandara`
+runs the file in your home. On a shared computer, remove the old copy instead
+(`sudo rm /usr/local/bin/mandara`) and have your desktop start
+`~/.local/bin/mandara run`.
+
 `type -a mandara` lists every copy you have.
 
 ### Updating from 0.55 or earlier

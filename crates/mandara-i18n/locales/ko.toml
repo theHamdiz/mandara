@@ -12615,3 +12615,4 @@
 "Which art style do you like?" = "어떤 아트 스타일이 좋으세요?"
 "Woven star" = "엮은 별"
 "Zen" = "젠"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "다른 사람이 쓰지 않는 컴퓨터에서만 하세요. 이후 `sudo mandara`는 홈 폴더의 파일을 실행합니다."

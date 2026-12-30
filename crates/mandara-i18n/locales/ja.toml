@@ -12857,3 +12857,4 @@
 "Which art style do you like?" = "どのアートスタイルが好きですか？"
 "Woven star" = "編み込みの星"
 "Zen" = "禅"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "ほかに誰も使わないコンピューターでのみ行ってください。以後 `sudo mandara` はホームフォルダーのファイルを実行します。"

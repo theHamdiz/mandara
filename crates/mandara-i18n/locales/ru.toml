@@ -12890,3 +12890,4 @@
 "Which art style do you like?" = "Какой художественный стиль вам нравится?"
 "Woven star" = "Переплетённая звезда"
 "Zen" = "Дзен"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Только на компьютере, которым больше никто не пользуется: после этого `sudo mandara` запускает файл из вашей домашней папки."
