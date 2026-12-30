@@ -32,7 +32,7 @@ of them, from one native binary:
   DriftWM's in `~/.config/driftwm/config.toml`, Jay's in
   `~/.config/jay/config.toml`, Pinnacle's and Zoolander's in your own config program and
   dwl's in the `config.h` it is built from.
-- **Everything included**: bar, dynamic island, dock, launcher, side bars,
+- **Everything included**: bar, dynamic island, dock, launcher, regular sidebars,
   notifications, on-screen displays, wallpaper engine, desktop widgets,
   clipboard manager, screenshots, screen recording, offline OCR, polkit
   agent, lock screen, login manager and a live settings app.

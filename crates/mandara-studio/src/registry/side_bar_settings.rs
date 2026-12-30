@@ -11,10 +11,10 @@ use mandara_i18n::tk;
 use super::{Control, Section, Setting, s, span};
 
 /// Group names (in the Sidebars tab's side bar section, in order).
-pub const SIDE_BARS: &str = tk("Side bars");
-pub const SIDE_BAR_SHAPE: &str = tk("Side bar shape");
-pub const SIDE_BAR_ITEMS: &str = tk("Side bar items");
-pub const SIDE_BAR_MATERIAL: &str = tk("Side bar material");
+pub const SIDE_BARS: &str = tk("Regular sidebars");
+pub const SIDE_BAR_SHAPE: &str = tk("Regular sidebar shape");
+pub const SIDE_BAR_ITEMS: &str = tk("Regular sidebar items");
+pub const SIDE_BAR_MATERIAL: &str = tk("Regular sidebar material");
 /// Every side bar group, so a fold can tell which section it is in.
 pub const GROUPS: [&str; 4] = [SIDE_BARS, SIDE_BAR_SHAPE, SIDE_BAR_ITEMS, SIDE_BAR_MATERIAL];
 
@@ -44,22 +44,22 @@ const ACCENTS: &[(&str, &str)] = &[
 ];
 
 /// Notes shown in place of a control that does nothing right now.
-const TURN_ON_FIRST: &str = tk("Turn on Side bars first");
-const TOP_OR_BOTTOM_ONLY: &str = tk("Only a top or bottom bar joins the side bars");
+const TURN_ON_FIRST: &str = tk("Turn on Regular sidebars first");
+const TOP_OR_BOTTOM_ONLY: &str = tk("Only a top or bottom bar joins the regular sidebars");
 const SHARES_BAR_MATERIAL: &str =
-    tk("Joined side bars share the bar's material, so the frame reads as one piece");
-const JOINED_IS_FRAME: &str = tk("Joined side bars hang from the bar as one frame");
-const FLARES_ONLY: &str = tk("Joined side bars and the slab only");
+    tk("Joined regular sidebars share the bar's material, so the frame reads as one piece");
+const JOINED_IS_FRAME: &str = tk("Joined regular sidebars hang from the bar as one frame");
+const FLARES_ONLY: &str = tk("Joined regular sidebars and the slab only");
 const RIM_FIRST: &str = tk("Turn on Rim light first");
 const WASH_FIRST: &str = tk("Pick pills or islands for the items first");
 const PILLS_FIRST: &str = tk("Pick pill items first");
-const UNPIN_FIRST: &str = tk("Unpin a side bar first");
-const SIDE_OFF: &str = tk("Turn on this side bar first");
+const UNPIN_FIRST: &str = tk("Unpin a regular sidebar first");
+const SIDE_OFF: &str = tk("Turn on this regular sidebar first");
 const JOINED_EDGE_FRAME: &str = tk(
-    "Joined side bars draw the bar as the edge frame; your style comes back when they're separate",
+    "Joined regular sidebars draw the bar as the edge frame; your style comes back when they're separate",
 );
 const SIDE_BAR_EDGE: &str = tk(
-    "A side bar holds this edge now; choose Sidebar for an edge under Bars → Sidebars to use the sidebar",
+    "A regular sidebar holds this edge now; choose Widget sidebar for an edge under Bars → Sidebars to use it",
 );
 
 pub fn entries() -> Vec<Setting> {
@@ -72,7 +72,7 @@ pub fn entries() -> Vec<Setting> {
             Bars,
             SIDE_BARS,
             "/side_bars/enabled",
-            tk("Side bars"),
+            tk("Regular sidebars"),
             tk(
                 "A slim bar of plugin icons and pills on the left and right edges; panels pour out sideways. They replace the widget sidebar on their edges",
             ),
@@ -84,7 +84,7 @@ pub fn entries() -> Vec<Setting> {
             "/side_bars/joined",
             tk("Join with the bar"),
             tk(
-                "The top bar and the side bars become one frame with curved corners. The bar is drawn as the edge frame while they're joined; its own style comes back when they're separate",
+                "The top bar and the regular sidebars become one frame with curved corners. The bar is drawn as the edge frame while they're joined; its own style comes back when they're separate",
             ),
             Toggle,
         ),
@@ -92,7 +92,7 @@ pub fn entries() -> Vec<Setting> {
             Bars,
             SIDE_BARS,
             "/side_bars/left/enabled",
-            tk("Left side bar"),
+            tk("Left regular sidebar"),
             tk("Show the bar on the left edge"),
             Toggle,
         ),
@@ -100,7 +100,7 @@ pub fn entries() -> Vec<Setting> {
             Bars,
             SIDE_BARS,
             "/side_bars/left/pinned",
-            tk("Pin the left side bar"),
+            tk("Pin the left regular sidebar"),
             tk(
                 "Pinned, it stays and windows tile beside it; unpinned, it slides away and comes back when the pointer touches the edge",
             ),
@@ -158,7 +158,7 @@ pub fn entries() -> Vec<Setting> {
             Bars,
             SIDE_BARS,
             "/side_bars/right/enabled",
-            tk("Right side bar"),
+            tk("Right regular sidebar"),
             tk("Show the bar on the right edge"),
             Toggle,
         ),
@@ -166,7 +166,7 @@ pub fn entries() -> Vec<Setting> {
             Bars,
             SIDE_BARS,
             "/side_bars/right/pinned",
-            tk("Pin the right side bar"),
+            tk("Pin the right regular sidebar"),
             tk(
                 "Pinned, it stays and windows tile beside it; unpinned, it slides away and comes back when the pointer touches the edge",
             ),
@@ -225,7 +225,7 @@ pub fn entries() -> Vec<Setting> {
             SIDE_BARS,
             "/side_bars/reveal_delay_ms",
             tk("Reveal delay"),
-            tk("How long the pointer rests on the edge before an unpinned side bar slides out"),
+            tk("How long the pointer rests on the edge before an unpinned regular sidebar slides out"),
             ms(ranges::REVEAL_DELAY_MS),
         ),
         s(
@@ -234,7 +234,7 @@ pub fn entries() -> Vec<Setting> {
             "/side_bars/hide_delay_ms",
             tk("Hide delay"),
             tk(
-                "How long an unpinned side bar waits after the pointer leaves before it slides away",
+                "How long an unpinned regular sidebar waits after the pointer leaves before it slides away",
             ),
             ms(ranges::HIDE_DELAY_MS),
         ),
@@ -244,7 +244,7 @@ pub fn entries() -> Vec<Setting> {
             SIDE_BAR_SHAPE,
             "/side_bars/width",
             tk("Width"),
-            tk("How wide each side bar is"),
+            tk("How wide each regular sidebar is"),
             span(ranges::WIDTH, " px"),
         ),
         s(
@@ -253,7 +253,7 @@ pub fn entries() -> Vec<Setting> {
             "/side_bars/shape",
             tk("Shape"),
             tk(
-                "Separate side bars: a glass pill per group, one island, or a slab along the whole edge",
+                "Separate regular sidebars: a glass pill per group, one island, or a slab along the whole edge",
             ),
             Choice(SHAPES),
         ),
@@ -263,7 +263,7 @@ pub fn entries() -> Vec<Setting> {
             "/side_bars/edge_gap",
             tk("Edge gap"),
             tk(
-                "Space between a separate side bar and the screen edge, and around the groups at its ends",
+                "Space between a separate regular sidebar and the screen edge, and around the groups at its ends",
             ),
             span(ranges::EDGE_GAP, " px"),
         ),
@@ -281,7 +281,7 @@ pub fn entries() -> Vec<Setting> {
             "/side_bars/flare_radius",
             tk("Corner curves"),
             tk(
-                "The curves where a side bar meets the bar and the screen edge, and where its panels pour out",
+                "The curves where a regular sidebar meets the bar and the screen edge, and where its panels pour out",
             ),
             span(ranges::FLARE_RADIUS, " px"),
         ),
@@ -317,7 +317,7 @@ pub fn entries() -> Vec<Setting> {
             SIDE_BAR_ITEMS,
             "/side_bars/chip_size",
             tk("Item size"),
-            tk("How wide each item is across the side bar"),
+            tk("How wide each item is across the regular sidebar"),
             span(ranges::CHIP_SIZE, " px"),
         ),
         s(
@@ -358,7 +358,7 @@ pub fn entries() -> Vec<Setting> {
             SIDE_BAR_MATERIAL,
             "/side_bars/tint",
             tk("Accent tint"),
-            tk("Mixes each side bar's accent into its background"),
+            tk("Mixes each regular sidebar's accent into its background"),
             span(ranges::TINT, ""),
         ),
         s(
@@ -366,7 +366,7 @@ pub fn entries() -> Vec<Setting> {
             SIDE_BAR_MATERIAL,
             "/side_bars/glass",
             tk("Frosted glass"),
-            tk("Your wallpaper, frosted, behind the side bars; lower the opacity to see it"),
+            tk("Your wallpaper, frosted, behind the regular sidebars; lower the opacity to see it"),
             Toggle,
         ),
         s(
@@ -390,7 +390,7 @@ pub fn entries() -> Vec<Setting> {
             SIDE_BAR_MATERIAL,
             "/side_bars/shadow",
             tk("Shadow"),
-            tk("A soft shadow under separate side bars"),
+            tk("A soft shadow under separate regular sidebars"),
             Toggle,
         ),
     ]

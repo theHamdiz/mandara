@@ -60,7 +60,7 @@ open = true
 
 [[groups.pages]]
 title = "Bar Styles"
-about = "Bar presets, side bars, the main menu and panels"
+about = "Bar presets, regular sidebars, the main menu and panels"
 parts = [{ file = "docs/desktop.md", rest = true }]
 
 [[groups.pages]]
@@ -224,8 +224,8 @@ parts = [{ file = "docs/configuration.md", rest = true }]
 
 [[groups.pages]]
 title = "Bar and Menu Settings"
-about = "Bars, side bars, the main menu and the desktop menu"
-parts = [{ file = "docs/configuration.md", sections = ["Side bar", "Side bars ([side_bars])", "Main menu", "Desktop menu"] }]
+about = "Bars, regular sidebars, the main menu and the desktop menu"
+parts = [{ file = "docs/configuration.md", sections = ["A bar on a side edge", "Regular sidebars ([side_bars])", "Main menu", "Desktop menu"] }]
 
 [[groups.pages]]
 title = "Look and Font Settings"
