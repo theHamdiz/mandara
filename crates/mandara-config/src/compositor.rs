@@ -625,6 +625,13 @@ pub struct WindowRule {
     pub no_shadow: Option<bool>,
     pub confine_pointer: Option<bool>,
     pub force_tiled_state: Option<bool>,
+    /// Open in fullscreen.
+    pub fullscreen: Option<bool>,
+    /// Open maximized (Niri: in a maximized column).
+    pub maximized: Option<bool>,
+    /// Open without taking the focus. `false` always takes it where the
+    /// compositor can say so (Niri, MangoWM).
+    pub no_focus: Option<bool>,
 }
 
 /// MangoWM per-tag defaults.
@@ -710,6 +717,27 @@ pub const RULE_OPTIONS: &[(&str, [bool; Target::ALL.len()])] = &[
         "force_tiled_state",
         [
             true, false, false, false, false, false, false, false, false, false, false,
+            false, false, false, false,
+        ],
+    ),
+    (
+        "fullscreen",
+        [
+            true, true, true, false, false, false, false, false, false, false, false,
+            false, false, false, false,
+        ],
+    ),
+    (
+        "maximized",
+        [
+            true, true, true, false, false, false, false, false, false, false, false,
+            false, false, false, false,
+        ],
+    ),
+    (
+        "no_focus",
+        [
+            true, true, true, false, false, false, false, false, false, false, false,
             false, false, false, false,
         ],
     ),
@@ -1804,6 +1832,9 @@ pub fn emit_mango(cfg: &ManagedConfig) -> Emitted {
         flag(&mut props, "no_shadow", r.no_shadow);
         flag(&mut props, "confine_pointer", r.confine_pointer);
         flag(&mut props, "force_tiled_state", r.force_tiled_state);
+        flag(&mut props, "is_fullscreen", r.fullscreen);
+        flag(&mut props, "is_maximized", r.maximized);
+        flag(&mut props, "is_open_silent", r.no_focus);
         if let Some(o) = r.unfocused_opacity {
             props.push(format!("unfocused_opacity:{:.2}", o.clamp(0.1, 1.0)));
         }
@@ -2119,6 +2150,15 @@ pub fn emit_niri(cfg: &ManagedConfig) -> Emitted {
         if let Some(f) = r.floating {
             let _ = writeln!(body, "    open-floating {f}");
         }
+        if let Some(f) = r.fullscreen {
+            let _ = writeln!(body, "    open-fullscreen {f}");
+        }
+        if let Some(m) = r.maximized {
+            let _ = writeln!(body, "    open-maximized {m}");
+        }
+        if let Some(n) = r.no_focus {
+            let _ = writeln!(body, "    open-focused {}", !n);
+        }
         if r.no_shadow == Some(true) {
             let _ = writeln!(body, "    shadow {{ off; }}");
         }
@@ -2344,6 +2384,15 @@ pub fn emit_hyprland_conf(cfg: &ManagedConfig) -> Emitted {
         if r.no_shadow == Some(true) {
             effects.push("no_shadow on".to_string());
         }
+        if r.fullscreen == Some(true) {
+            effects.push("fullscreen on".to_string());
+        }
+        if r.maximized == Some(true) {
+            effects.push("maximize on".to_string());
+        }
+        if r.no_focus == Some(true) {
+            effects.push("no_initial_focus on".to_string());
+        }
         for e in effects {
             let _ = writeln!(s, "windowrule = {m}, {e}");
         }
@@ -2553,6 +2602,15 @@ pub fn emit_hyprland_lua(cfg: &ManagedConfig) -> Emitted {
         }
         if r.no_shadow == Some(true) {
             effects.push("no_shadow = true".to_string());
+        }
+        if r.fullscreen == Some(true) {
+            effects.push("fullscreen = true".to_string());
+        }
+        if r.maximized == Some(true) {
+            effects.push("maximize = true".to_string());
+        }
+        if r.no_focus == Some(true) {
+            effects.push("no_initial_focus = true".to_string());
         }
         if !effects.is_empty() {
             let _ = writeln!(
@@ -5262,6 +5320,7 @@ mod look_tests {
             no_shadow: Some(true),
             confine_pointer: Some(false),
             force_tiled_state: Some(true),
+            ..Default::default()
         });
         c.tag_rules = vec![
             TagRule {
@@ -5382,6 +5441,40 @@ mod look_tests {
         );
     }
 
+    /// How a window opens: Off is written where the compositor has it.
+    #[test]
+    fn rules_say_how_a_window_opens() {
+        let rule = |on| WindowRule {
+            app_id: Some("^mpv$".into()),
+            fullscreen: Some(on),
+            maximized: Some(on),
+            no_focus: Some(on),
+            ..Default::default()
+        };
+        let text = |target, on| {
+            let c = CompositorConfig {
+                window_rules: vec![rule(on)],
+                keybinds: Vec::new(),
+                ..Default::default()
+            };
+            emit(target, &managed(&c)).text
+        };
+        for on in [true, false] {
+            let niri = text(Target::Niri, on);
+            for line in [
+                format!("open-fullscreen {on}"),
+                format!("open-maximized {on}"),
+                format!("open-focused {}", !on),
+            ] {
+                assert!(niri.contains(&line), "{line} in {niri}");
+            }
+            let n = u8::from(on);
+            assert!(text(Target::Mango, on).contains(&format!(
+                "is_fullscreen:{n},is_maximized:{n},is_open_silent:{n},app_id:^mpv$"
+            )));
+        }
+    }
+
     /// The support table Studio shows matches what each emitter writes.
     #[test]
     fn rule_support_table_matches_emitters() {
@@ -5401,6 +5494,9 @@ mod look_tests {
                 "no_shadow" => r.no_shadow = Some(true),
                 "confine_pointer" => r.confine_pointer = Some(true),
                 "force_tiled_state" => r.force_tiled_state = Some(true),
+                "fullscreen" => r.fullscreen = Some(true),
+                "maximized" => r.maximized = Some(true),
+                "no_focus" => r.no_focus = Some(true),
                 other => panic!("untested option {other}"),
             }
             r
@@ -5457,6 +5553,9 @@ mod look_tests {
                 "no_shadow" => r.no_shadow = Some(true),
                 "confine_pointer" => r.confine_pointer = Some(true),
                 "force_tiled_state" => r.force_tiled_state = Some(true),
+                "fullscreen" => r.fullscreen = Some(true),
+                "maximized" => r.maximized = Some(true),
+                "no_focus" => r.no_focus = Some(true),
                 other => panic!("untested option {other}"),
             }
             assert_eq!(render(r) != plain, support[2], "Lua / {name}");
@@ -6185,6 +6284,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             no_shadow: Some(true),
             confine_pointer: Some(false),
             force_tiled_state: Some(true),
+            ..Default::default()
         });
         cfg.tag_rules.push(TagRule {
             id: 2,

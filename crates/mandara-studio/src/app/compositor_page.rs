@@ -568,6 +568,9 @@ fn option_label(name: &str) -> (&'static str, &'static str) {
             tk("Force tiled state"),
             tk("Tell the app it is tiled, even when floating"),
         ),
+        "fullscreen" => (tk("Fullscreen"), tk("Open in fullscreen")),
+        "maximized" => (tk("Maximized"), tk("Open maximized")),
+        "no_focus" => (tk("No focus"), tk("Open without taking the focus")),
         _ => ("", ""),
     }
 }
@@ -581,6 +584,9 @@ fn rule_flag<'a>(r: &'a mut WindowRule, name: &str) -> Option<&'a mut Option<boo
         "no_shadow" => &mut r.no_shadow,
         "confine_pointer" => &mut r.confine_pointer,
         "force_tiled_state" => &mut r.force_tiled_state,
+        "fullscreen" => &mut r.fullscreen,
+        "maximized" => &mut r.maximized,
+        "no_focus" => &mut r.no_focus,
         _ => return None,
     })
 }

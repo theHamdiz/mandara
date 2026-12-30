@@ -8,6 +8,12 @@ About → What's new shows it too.
 
 Fixes translucent corner flare and hover tab leaks on the wallpaper-frosted Main Menu.
 
+### New
+
+- **Window rules say how a window opens.** Open an app in fullscreen, maximized
+  or without taking the focus: three new options under Studio → Compositor →
+  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+
 ### Fixed
 
 - **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
