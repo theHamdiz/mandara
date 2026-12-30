@@ -684,6 +684,9 @@ fn mango_accepts_every_studio_option() {
         no_shadow: Some(true),
         confine_pointer: Some(true),
         force_tiled_state: Some(true),
+        fullscreen: Some(true),
+        maximized: Some(true),
+        no_focus: Some(true),
     });
     let dir = tempfile::tempdir().unwrap();
     for chunk in super::compositor_page::MANGO_LAYOUTS.chunks(9) {

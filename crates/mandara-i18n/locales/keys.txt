@@ -3364,6 +3364,7 @@ Full name, e.g. Salma Adel
 Full snapshot id from backups list
 Full speed, more heat
 Full update: {size} (no patch from your version)
+Fullscreen
 Fullscreen only
 Fully charged
 Fully rounded pills and round icon buttons
@@ -5061,6 +5062,7 @@ Mathematical Notation
 Matsuo Bashō
 Maximize
 Maximize or restore a window
+Maximized
 Maxims and Reflections
 Maximum generated tokens; the server owns its model and hardware limits
 Maximum height
@@ -5624,6 +5626,7 @@ No file manager found — choose one in Studio → Applications
 No files match “{query}”
 No files qualify for removal. Recent files, links and protected locations stay untouched.
 No filesystem access
+No focus
 No folder to write into
 No fonts here yet
 No fonts match
@@ -6185,10 +6188,12 @@ Open in Jannah
 Open in Mandara Studio
 Open in Studio
 Open in editor
+Open in fullscreen
 Open in terminal
 Open in the reader
 Open its page
 Open link
+Open maximized
 Open network
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
@@ -6229,6 +6234,7 @@ Open when the pointer touches the sidebar's edge
 Open windows
 Open windows, most recently used first
 Open with
+Open without taking the focus
 Open {community} in Reddit
 Open {folder}
 Open {folder} · {n} more
@@ -11599,6 +11605,7 @@ your default
 {command} failed ({status})
 {compositor} (installed)
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
+{compositor} can't do this. The coloured letters are the compositors that can.
 {compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
 {compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
 {compositor} gave no answer. Close this sheet and open it again to try once more.

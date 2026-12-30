@@ -280,6 +280,35 @@ as entered, so update old `hyprctl dispatch
 movefocus l` commands to Hyprland's current syntax. See the official
 [Hyprland dispatcher reference](https://wiki.hypr.land/configuring/core/dispatchers/).
 
+### Window rules
+
+A rule picks windows by app id, title or both (regular expressions) and says
+how they open and look. Studio → Compositor → Window rules writes them; in
+`config.toml` each rule is one `[[compositor.window_rules]]`:
+
+```toml
+[[compositor.window_rules]]
+app_id = "^mpv$"
+fullscreen = true
+no_focus = true
+```
+
+Every option may be left out: Mandara then writes nothing for it, and the
+compositor decides. The options that say how a window opens:
+
+| Key | `true` | `false` |
+|---|---|---|
+| `floating` | opens floating | opens tiled, where the compositor can be told so |
+| `fullscreen` | opens in fullscreen | keeps the app from opening in fullscreen (Niri, MangoWM; nothing on Hyprland) |
+| `maximized` | opens maximized, on Niri in a maximized column | keeps it from opening maximized (Niri, MangoWM; nothing on Hyprland) |
+| `no_focus` | opens without taking the focus | always takes the focus (Niri, MangoWM; nothing on Hyprland) |
+
+`fullscreen`, `maximized` and `no_focus` work on Niri, MangoWM and Hyprland. The
+other options are `global`, `overlay`, `focused_opacity` and
+`unfocused_opacity` (`0.3` to `1.0`), `no_blur`, `no_shadow`, `confine_pointer`
+and `force_tiled_state`. An option your compositor can't do is left out of what
+Mandara writes; Studio greys it out there and shows which compositors can.
+
 ### Studio appearance
 
 **Themes → Studio** stores its own appearance in `[studio]`: the selected
