@@ -12994,3 +12994,4 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "لم يرد {compositor}. أغلق هذه الورقة وافتحها مجددًا للمحاولة مرة أخرى."
 "No description in your config" = "بلا وصف في إعداداتك"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "لا يستطيع {compositor} ذلك. الحروف الملونة هي مديرو النوافذ التي تستطيع."
+"On a running app: open another window, or close the one in front" = "على تطبيق يعمل: افتح نافذة أخرى، أو أغلق النافذة التي في المقدمة"

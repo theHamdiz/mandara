@@ -1158,7 +1158,10 @@ impl DockView {
             }
             MouseButton::Middle => {
                 if let Some(item) = self.item(key).filter(|i| i.is_app()) {
-                    launch_item(&item, None, cx);
+                    match model::middle_click_closes(self.cfg.middle_click, &item.windows) {
+                        Some(id) => crate::windows::close(id, cx),
+                        None => launch_item(&item, None, cx),
+                    }
                 }
             }
             MouseButton::Right => self.open_menu_for(Some(key), e.modifiers.alt, at, cx),
@@ -2203,7 +2206,7 @@ impl Render for DockView {
             // Tooltip / label headroom only while something is hovered or a tip is up,
             // so transparent magnification room never blocks clicks when idle.
             let tip_room = if self.hovered.is_some() { TOOLTIP_SPACE } else { 0.0 };
-            model::place(cfg.position, surface, cfg.margin, start, 0.0, len, max_cross.max(thickness) + tip_room)
+            model::shown_region(cfg.position, surface, cfg.margin, (start, len), max_cross.max(thickness) + tip_room, cfg.auto_hide != DockAutoHide::Never)
         } else {
             model::reveal_strip(cfg.position, surface, rest_start, rest_len, REVEAL_STRIP_PX)
         };
@@ -2962,6 +2965,7 @@ fn status_json(cx: &mut App) -> serde_json::Value {
         "magnify": cfg.magnify,
         "spring_feel": cfg.spring_feel,
         "click_behavior": cfg.click_behavior,
+        "middle_click": cfg.middle_click,
         "auto_squircle": cfg.auto_squircle,
         "pinned": cfg.pinned,
         "items": list.iter().filter(|i| i.is_app()).map(|i| json!({ "app": i.key, "name": i.name, "pinned": i.pinned, "recent": i.recent, "windows": i.windows.iter().map(|w| w.id).collect::<Vec<_>>() })).collect::<Vec<_>>(),

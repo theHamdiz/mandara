@@ -12566,3 +12566,4 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} haikujibu. Funga karatasi hii na uifungue tena ili kujaribu tena."
 "No description in your config" = "Hakuna maelezo kwenye usanidi wako"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} haiwezi kufanya hivi. Herufi zenye rangi ni kompoziti zinazoweza."
+"On a running app: open another window, or close the one in front" = "Kwenye programu inayoendeshwa: fungua dirisha lingine, au funga lililo mbele"

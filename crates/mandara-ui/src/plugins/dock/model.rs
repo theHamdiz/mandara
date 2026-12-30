@@ -371,6 +371,15 @@ pub fn focus_cycle_target(windows: &[Toplevel], forward: bool) -> Option<&Toplev
     }
 }
 
+/// The window a middle click closes: the focused one, else the one used last
+/// (`windows` arrives in MRU order). `None` opens a window instead.
+pub fn middle_click_closes(action: mandara_config::dock::DockMiddleClick, windows: &[Toplevel]) -> Option<u64> {
+    match action {
+        mandara_config::dock::DockMiddleClick::NewWindow => None,
+        mandara_config::dock::DockMiddleClick::CloseWindow => windows.iter().find(|w| w.activated).or(windows.first()).map(|w| w.id),
+    }
+}
+
 /// The icon drawn under `at`, by its rectangle on the surface.
 pub fn icon_at(rects: &[(String, (f32, f32, f32, f32))], at: (f32, f32)) -> Option<&str> {
     rects.iter().find(|(_, r)| at.0 >= r.0 && at.0 < r.0 + r.2 && at.1 >= r.1 && at.1 < r.1 + r.3).map(|(key, _)| key.as_str())
@@ -663,6 +672,15 @@ pub fn place(pos: DockPosition, surface: (f32, f32), margin: f32, along: f32, cr
 /// never be revealed.)
 pub fn reveal_strip(pos: DockPosition, surface: (f32, f32), along: f32, len: f32, thickness: f32) -> (f32, f32, f32, f32) {
     place(pos, surface, 0.0, along, 0.0, len, thickness)
+}
+
+/// The input region of a dock that is out, `depth` deep from its margin. A
+/// dock that hides (`hides`) keeps the gap to the screen edge too: the
+/// pointer that called it out rests there, and losing it would hide the dock
+/// and call it out again without end.
+pub fn shown_region(pos: DockPosition, surface: (f32, f32), margin: f32, (along, len): (f32, f32), depth: f32, hides: bool) -> (f32, f32, f32, f32) {
+    let gap = if hides { margin.max(0.0) } else { 0.0 };
+    place(pos, surface, margin - gap, along, 0.0, len, depth + gap)
 }
 
 /// Distance of `point` (surface coords) from the dock's screen edge.
@@ -1420,6 +1438,21 @@ mod tests {
         assert_eq!(edge_distance(DockPosition::Right, (100.0, 800.0), (90.0, 5.0)), 10.0);
     }
 
+    /// The strip that calls a hidden dock out must still belong to it once
+    /// it is out, or a pointer resting on the edge makes it flicker.
+    #[test]
+    fn a_dock_that_is_out_keeps_the_strip_that_called_it() {
+        for pos in [DockPosition::Bottom, DockPosition::Left, DockPosition::Right] {
+            let (surface, margin) = ((1200.0, 900.0), 10.0);
+            let strip = reveal_strip(pos, surface, 300.0, 500.0, 3.0);
+            let holds = |r: (f32, f32, f32, f32)| r.0 <= strip.0 && r.1 <= strip.1 && r.0 + r.2 >= strip.0 + strip.2 && r.1 + r.3 >= strip.1 + strip.3;
+            assert!(holds(shown_region(pos, surface, margin, (300.0, 500.0), 80.0, true)), "{pos:?}");
+            assert!(holds(shown_region(pos, surface, 0.0, (300.0, 500.0), 80.0, true)), "{pos:?} flush");
+            // One that never hides leaves the gap to what is behind it.
+            assert_eq!(shown_region(pos, surface, margin, (300.0, 500.0), 80.0, false), place(pos, surface, margin, 300.0, 0.0, 500.0, 80.0));
+        }
+    }
+
     /// Regression: the hidden dock's reveal strip must lie inside its
     /// surface, flush with the screen edge, or the dock never comes back.
     #[test]
@@ -1659,6 +1692,17 @@ mod tests {
             back.push(previous);
         }
         assert_eq!(back, vec![20, 10, 30], "and the same way back");
+    }
+
+    #[test]
+    fn a_middle_click_opens_a_window_or_closes_the_one_in_front() {
+        use mandara_config::dock::DockMiddleClick::{CloseWindow, NewWindow};
+        let mut windows = vec![win(30, "foot"), win(10, "foot")];
+        assert_eq!(middle_click_closes(NewWindow, &windows), None);
+        assert_eq!(middle_click_closes(CloseWindow, &windows), Some(30), "none focused: the one used last");
+        windows[1].activated = true;
+        assert_eq!(middle_click_closes(CloseWindow, &windows), Some(10));
+        assert_eq!(middle_click_closes(CloseWindow, &[]), None, "nothing to close: the app opens");
     }
 
     #[test]
