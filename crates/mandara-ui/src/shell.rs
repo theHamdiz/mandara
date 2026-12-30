@@ -169,9 +169,9 @@ pub struct ShellView {
     pill_radius: SpringValue<Pixels>,
     backdrop: SpringValue<Bounds<Pixels>>,
     applied: Option<LayoutKey>,
-    /// Free gap between the left and right pills of a bottom `FloatingPills`
-    /// bar, published to the dock so it can share the edge without overlapping.
-    inline_span: Option<crate::bar::gaps::InlineSpan>,
+    /// The room each pill has held since it set out for its present size
+    /// ([`crate::bar::gaps::held_extent`]): what the dock keeps clear of.
+    held_pills: [Bounds<Pixels>; 3],
 
     panel: SpringValue<Bounds<Pixels>>,
     /// The panel's size when it set out for its present target.
@@ -863,7 +863,7 @@ impl ShellView {
             pill_radius: SpringValue::new(px(INITIAL_PILL_RADIUS_PX), spring),
             backdrop: SpringValue::new(zero, spring),
             applied: None,
-            inline_span: None,
+            held_pills: [zero; 3],
             panel: SpringValue::new(zero, PANEL_SPRING),
             panel_from: zero.size,
             panel_slot: None,
@@ -1253,19 +1253,7 @@ impl ShellView {
             self.surface.0
         };
         let key = layout_key(widths, self.metrics, self.surface, along_for_key);
-        let bar = cfg.bar();
-        let center_empty = bar.center.iter().all(|id| id.trim().is_empty());
-        let auto_hides = !crate::bar::autohide::reserves(bar);
         if self.applied.as_ref() == Some(&key) {
-            let oriented = self.groups.each_ref().map(|g| g.target());
-            self.inline_span = crate::bar::gaps::compute_inline_span(
-                oriented,
-                self.surface.0,
-                pos,
-                self.metrics.layout,
-                center_empty,
-                auto_hides,
-            );
             return;
         }
         // Switching edges jumps rather than flying the pills across the screen.
@@ -1283,18 +1271,9 @@ impl ShellView {
         };
         let geo: BarGeometry = layout::compute(&self.metrics, along, widths);
         let surface = self.surface;
-        let oriented = geo.pills.map(|t| layout::orient(pos, t, surface));
-        for (s, t) in self.groups.iter_mut().zip(oriented) {
-            s.set_target(t);
+        for (s, t) in self.groups.iter_mut().zip(geo.pills) {
+            s.set_target(layout::orient(pos, t, surface));
         }
-        self.inline_span = crate::bar::gaps::compute_inline_span(
-            oriented,
-            surface.0,
-            pos,
-            self.metrics.layout,
-            center_empty,
-            auto_hides,
-        );
         self.backdrop
             .set_target(layout::orient(pos, geo.backdrop, surface));
         self.pill_radius.set_target(geo.pill_radius);
@@ -1309,6 +1288,40 @@ impl ShellView {
             self.pill_alpha.snap_to_target();
         }
         self.applied = Some(key);
+    }
+
+    /// The room between the pills of the bar at the bottom edge, for a dock
+    /// that shares it: none while no dock may.
+    fn inline_span(&mut self, cfg: &ShellConfig) -> Option<crate::bar::gaps::InlineSpan> {
+        for (held, spring) in self.held_pills.iter_mut().zip(&self.groups) {
+            *held = crate::bar::gaps::held_extent(
+                *held,
+                spring.value(),
+                spring.target(),
+                spring.is_animating(),
+            );
+        }
+        if !cfg.dock.share_bar_edge {
+            return None;
+        }
+        let (id, bar) = cfg.bottom_edge_bar(&self.monitor)?;
+        let (pills, layout) = if cfg.bars.primary_id() == Some(id) {
+            (self.held_pills, self.metrics.layout)
+        } else {
+            let extra = self.extras.iter().find(|e| e.id == id)?;
+            (
+                extra.geometry.pills.map(|p| self.extra_rect(extra, p)),
+                extra.metrics.layout,
+            )
+        };
+        crate::bar::gaps::compute_inline_span(
+            pills,
+            self.surface.0,
+            bar.position,
+            layout,
+            bar.center.iter().all(|id| id.trim().is_empty()),
+            !crate::bar::autohide::reserves(bar),
+        )
     }
 
     /// Chip rects of every visible slot in a zone, from the zone's animated
@@ -2156,7 +2169,9 @@ impl ShellView {
         );
         let mut animating = false;
         for s in &mut self.groups {
-            animating |= s.step(dt);
+            // (And the frame after the last: the dock gets the room a pill
+            // leaves once it rests.)
+            animating |= s.is_animating() | s.step(dt);
         }
         for zone in &mut self.zones {
             for slot in zone {
@@ -2831,7 +2846,8 @@ impl Render for ShellView {
         // span and the LayoutKey depend on the extras above and below it.
         self.update_extras(&cfg);
         self.update_targets(&cfg);
-        if crate::bar::gaps::publish_inline_span(&self.monitor, self.inline_span, cx) {
+        let span = self.inline_span(&cfg);
+        if crate::bar::gaps::publish_inline_span(&self.monitor, span, cx) {
             crate::plugins::dock::notify_inline_span(&self.monitor, cx);
         }
         self.update_sides(&cfg);
@@ -5395,8 +5411,9 @@ pub fn open_exclusion_strips(
         let cfg = config(cx).read(cx).snapshot();
         let sidebar_reserves = sidebar_may_reserve(&cfg);
         let mut state = opened.get();
+        let live = crate::bar::gaps::Live::on(&cfg, &monitor, cx);
         for (i, position) in BarPosition::ALL.into_iter().enumerate() {
-            let zone = ExclusionView::zone_for(position, &cfg, &monitor);
+            let zone = ExclusionView::zone_for(position, &cfg, &monitor, &live);
             if state[i] || zone <= 0.0 {
                 continue;
             }
@@ -5596,6 +5613,7 @@ impl ExclusionView {
         // `bar hide` / `bar show` notify the shell state.
         cx.observe(&crate::state::shell(cx), |_, _, cx| cx.notify())
             .detach();
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
         Self {
             config,
             settle: ZoneSettle::default(),
@@ -5613,8 +5631,9 @@ impl ExclusionView {
     /// The zone this strip should reserve for `cfg` on `monitor`: none when
     /// the bar is hidden there or floats over windows (auto-hide); the bar
     /// plus its gap to windows (`bar.window_gap`) otherwise. A left / right
-    /// strip also reserves a pinned side bar's depth.
-    pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
+    /// strip also reserves a pinned side bar's depth, and the bottom one the
+    /// dock's where it sits between the bar's pills.
+    pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str, live: &crate::bar::gaps::Live) -> f32 {
         let scale = crate::style::radius_scale();
         let primary = cfg.bars.primary_id();
         let mut zone = 0.0;
@@ -5636,8 +5655,7 @@ impl ExclusionView {
             zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
         }
         if position == BarPosition::Bottom
-            && cfg.dock_enabled()
-            && cfg.dock_can_share_bar_edge(Some(monitor))
+            && live.dock_inline
         {
             let dock = cfg.dock_sanitized();
             if dock.reserve_space && dock.auto_hide == mandara_config::dock::DockAutoHide::Never {
@@ -5646,51 +5664,12 @@ impl ExclusionView {
         }
         zone
     }
-
-    fn effective_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str, cx: &App) -> f32 {
-        let mut zone = Self::zone_for(position, cfg, monitor);
-        // Strip the extra dock-band reservation when the dock is not assigned
-        // to this output or has fallen back above the bar.
-        if position == BarPosition::Bottom
-            && cfg.dock_enabled()
-            && cfg.dock_can_share_bar_edge(Some(monitor))
-        {
-            let output_index = crate::outputs::geometries(cx)
-                .iter()
-                .position(|o| o.name == monitor)
-                .unwrap_or(0);
-            let dock_here = cfg.dock_on_output(monitor, output_index);
-            let in_fallback = crate::plugins::dock::is_inline_fallback(monitor, cx);
-            if !dock_here || in_fallback {
-                zone = Self::bar_only_zone(position, cfg, monitor);
-            }
-        }
-        zone
-    }
-
-    fn bar_only_zone(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
-        let scale = crate::style::radius_scale();
-        let primary = cfg.bars.primary_id();
-        let mut zone = 0.0;
-        for (id, bar) in cfg.bars_on_output(monitor) {
-            if bar.position != position || !crate::bar::autohide::reserves(bar) {
-                continue;
-            }
-            let joined = primary == Some(id) && cfg.side_bars_join_on(monitor);
-            let m = Metrics::of_bar(cfg, bar, joined, scale);
-            zone += layout::exclusive_zone(&m) + bar.window_gap();
-        }
-        if position.is_vertical() {
-            zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
-        }
-        zone
-    }
 }
 
 impl Render for ExclusionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = self.config.read(cx).snapshot();
-        let zone = Self::effective_zone(self.position, &cfg, &self.monitor, cx);
+        let zone = Self::zone_for(self.position, &cfg, &self.monitor, &crate::bar::gaps::Live::on(&cfg, &self.monitor, cx));
         let now = Instant::now();
         if let Some(zone) = self.settle.offer(zone, now) {
             window.set_exclusive_zone(px(zone));

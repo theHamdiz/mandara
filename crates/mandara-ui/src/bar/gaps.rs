@@ -78,6 +78,43 @@ impl InlineSpan {
     }
 }
 
+/// What the bars and the dock on one output settled on by themselves, which
+/// the settings alone don't say: what their reservations go by.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Live {
+    /// The dock sits between the pills of the bar at the bottom edge.
+    pub dock_inline: bool,
+}
+
+impl Live {
+    pub fn on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> Self {
+        Self {
+            dock_inline: crate::plugins::dock::shares_bar_edge(cfg, monitor, cx),
+        }
+    }
+}
+
+/// The room a pill takes while it moves to `target`: all it has covered
+/// since it set out, so that the dock never moves in under a pill still
+/// shrinking, and makes way at once for one that grows.
+pub fn held_extent(
+    held: Bounds<Pixels>,
+    now: Bounds<Pixels>,
+    target: Bounds<Pixels>,
+    moving: bool,
+) -> Bounds<Pixels> {
+    if !moving {
+        return target;
+    }
+    let mut all: Option<Bounds<Pixels>> = None;
+    for b in [held, now, target] {
+        if f32::from(b.size.width) > 0.0 {
+            all = Some(all.map_or(b, |a| a.union(&b)));
+        }
+    }
+    all.unwrap_or(target)
+}
+
 /// Last published [`InlineSpan`] per output name.
 #[derive(Default)]
 struct BarInlineSpans(BTreeMap<String, InlineSpan>);
@@ -149,18 +186,26 @@ pub fn compute_inline_span(
 /// Updates the stored [`InlineSpan`] for `monitor`. Returns `true` when it
 /// changed (so the dock only refreshes when geometry actually moved).
 pub fn publish_inline_span(monitor: &str, span: Option<InlineSpan>, cx: &mut App) -> bool {
+    // (Read first: this runs every frame, and taking the global to write to
+    // tells everyone who watches it.)
+    if inline_span(monitor, cx) == span {
+        return false;
+    }
     let spans = &mut cx.default_global::<BarInlineSpans>().0;
     match span {
-        Some(new_span) => {
-            if spans.get(monitor) == Some(&new_span) {
-                false
+        Some(span) => {
+            // (Its place is there after the first time: no new name.)
+            if let Some(kept) = spans.get_mut(monitor) {
+                *kept = span;
             } else {
-                spans.insert(monitor.to_string(), new_span);
-                true
+                spans.insert(monitor.to_string(), span);
             }
         }
-        None => spans.remove(monitor).is_some(),
+        None => {
+            spans.remove(monitor);
+        }
     }
+    true
 }
 
 /// Last published [`InlineSpan`] for `monitor`, if any.
@@ -294,6 +339,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(span.symmetric_budget(12.0), 0.0);
+    }
+
+    #[test]
+    fn a_pill_keeps_its_room_until_it_has_shrunk() {
+        let (wide, narrow) = (pill(12.0, 300.0), pill(12.0, 100.0));
+        let mid = pill(12.0, 180.0);
+        // Shrinking: the old room, until it rests.
+        let held = held_extent(wide, mid, narrow, true);
+        assert_eq!(f32::from(held.size.width), 300.0);
+        assert_eq!(held_extent(held, narrow, narrow, false), narrow);
+        // Growing: the new room at once.
+        assert_eq!(f32::from(held_extent(narrow, mid, wide, true).size.width), 300.0);
+        // Appearing from nothing: no room at the place it had none.
+        assert_eq!(held_extent(pill(0.0, 0.0), pill(0.0, 0.0), narrow, true), narrow);
     }
 
     #[test]
