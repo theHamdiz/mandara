@@ -7,11 +7,11 @@ format = 1
 id = "community"
 repository = "https://github.com/noctalia-dev/community-templates"
 path = ""
-commit = "527a009366930a45d39f3e082f92455796e1d61f"
+commit = "3879edae251ea8da6b39a1c7323f9c58722f624c"
 folders = 134
 files = 507
-bytes = 1674189
-packed = 357362
+bytes = 1674629
+packed = 357413
 notice = "Each template is the work of its authors in the repository above, bundled unchanged except that screenshots and preview images no template uses are left out. The repository has no licence file of its own; each folder's README.md credits and documents its template."
 
 [[catalog]]

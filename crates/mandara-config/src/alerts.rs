@@ -348,11 +348,14 @@ pub struct OsdConfig {
     /// Extra offset from the anchored edge, logical px.
     pub offset_x: f32,
     pub offset_y: f32,
+    /// On Plasma, turn its own volume and brightness pills off while
+    /// Mandara shows these. Put back when this or `general.osd` goes off.
+    pub hide_plasma: bool,
 }
 
 impl Default for OsdConfig {
     fn default() -> Self {
-        Self { kinds: OsdKinds::default(), hold_ms: defaults::OSD_HOLD_MS, scale: 1.0, opacity: 1.0, show_value: true, offset_x: 0.0, offset_y: 0.0 }
+        Self { kinds: OsdKinds::default(), hold_ms: defaults::OSD_HOLD_MS, scale: 1.0, opacity: 1.0, show_value: true, offset_x: 0.0, offset_y: 0.0, hide_plasma: false }
     }
 }
 

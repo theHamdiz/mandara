@@ -491,6 +491,10 @@ impl CompositorBackend for HyprlandDriver {
         expect_ok(&self.request(SWITCH_LAYOUT_REQUEST)?)
     }
 
+    fn select_keyboard_layout(&self, index: usize, _ahead: Option<usize>) -> Result<()> {
+        expect_ok(&self.request(&select_layout_request(index))?)
+    }
+
     fn apply_cursor(&self, theme: Option<&str>, size: Option<u32>) -> Result<()> {
         let fallback = std::env::var("XCURSOR_THEME").ok();
         match setcursor_request(theme, size, fallback.as_deref()) {
@@ -503,6 +507,12 @@ impl CompositorBackend for HyprlandDriver {
 /// `hyprctl switchxkblayout all next`: every keyboard to its next layout.
 /// A request, not a dispatcher.
 pub const SWITCH_LAYOUT_REQUEST: &str = "switchxkblayout all next";
+
+/// The same request for one layout, counted from 0.
+fn select_layout_request(index: usize) -> String {
+    format!("switchxkblayout all {index}")
+}
+
 /// The cursor size Hyprland's `setcursor` gets when only a theme is set.
 const DEFAULT_CURSOR_SIZE: u32 = 24;
 /// The theme `setcursor` gets when only a size is set and `XCURSOR_THEME`
@@ -540,6 +550,7 @@ mod tests {
         assert_eq!(setcursor_request(None, Some(40), Some("Adwaita")).as_deref(), Some("setcursor Adwaita 40"));
         assert_eq!(setcursor_request(Some(""), Some(40), None).as_deref(), Some("setcursor default 40"));
         assert_eq!(SWITCH_LAYOUT_REQUEST, "switchxkblayout all next");
+        assert_eq!(select_layout_request(2), "switchxkblayout all 2");
         assert!(expect_ok("ok\n").is_ok() && expect_ok("Invalid dispatcher").is_err());
     }
 

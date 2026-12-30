@@ -28,7 +28,11 @@ The rest of what's built in.
   that stretches as it travels. Neighbouring tags viewed together on MangoWM
   (right-click, `toggleview`) melt into one shape with a soft waist (a
   smooth minimum of their distance fields), and one Oklab gradient runs
-  across them all (River's, Pinnacle's and dwl's tags work the same way). Next to them, MangoWM
+  across them all (River's, Pinnacle's and dwl's tags work the same way).
+  Scrolling over them switches workspaces. Scrolling over the active
+  window's title moves the focus through the windows of the workspace; so
+  does Shift with the wheel over the pills, where the compositor tells the
+  bar that Shift is held. Next to them, MangoWM
   shows the tag's layout, Umbriel the active workspace's own layout, Sway
   its container layout, scroll whether new windows open side by side or one
   above another, dwl its layout symbol and River its layout generator (click to cycle),
@@ -57,7 +61,8 @@ The rest of what's built in.
 - **System tray**: Mandara is the StatusNotifierWatcher (or a host of an
   existing one); app icons sit in the bar and their menus open as styled
   panels with submenus, check and radio items. Left-click activates,
-  middle-click is the secondary action, the wheel scrolls.
+  middle-click is the secondary action, the wheel scrolls. A click also
+  gives the app the compositor's token to bring its window to the front.
 - **On-screen displays** for volume, microphone, output device, brightness,
   keyboard backlight, layout, Caps / Num / Scroll Lock, power mode, do not
   disturb, night light, now playing, privacy and your own scripts
@@ -74,7 +79,8 @@ The rest of what's built in.
   line under the track gives the software range. That range is three times
   the hardware floor: with a 1% floor the backlight stops at 1% but the
   slider reaches dark gradually through 0–3%.
-- **Language switcher & keyboard layout** in the bar.
+- **Language switcher & keyboard layout** in the bar. Click the layout to go to
+  the next one, right-click it to pick one from the list.
 
 Main menu theme cards preview each theme’s surfaces and accents. Home cards
 share the menu’s pattern, surface and shadow choices with action tiles;
@@ -170,6 +176,9 @@ the plugin off stops its watcher even when nothing is being copied.
   it too), so you can open a bar panel first, then pick **Capture now** or
   **Capture in 3 s** (a countdown that is never in the frame; Esc cancels
   the countdown back to the compact toolbar even when `escape = "close"`).
+  The toolbar's pointer button (or P) puts the mouse pointer in the picture or
+  takes it out, right where it was when the tool opened, and it stays that way
+  for the next one.
   The toolbar moves between the top and bottom edge with one click (or M),
   and `mandara msg screenshot region --delay 3` runs the same countdown
   from a keybind (Esc cancels and closes it).
@@ -219,6 +228,10 @@ displays at negative layout coordinates.
   colour and in the clock panel's agenda, with **reminders** as
   notifications (the events' own alarms or a lead time). Pure-Rust RFC 5545
   parser with recurring events.
+- **Birthdays**: add a contacts file (`.vcf`, or a folder of them) the same way
+  and everyone's birthday shows up each year. Google Contacts writes one with
+  Export → vCard; no account or sign-in in Mandara is involved. A folder kept
+  up to date by a sync tool is read again at every refresh.
 - **Date & time formats**: custom strftime patterns for the bar and lock
   screen, leading zeros, ISO week numbers, a separate date-name locale.
 - **One location** for weather and prayer times: typed, looked up by city

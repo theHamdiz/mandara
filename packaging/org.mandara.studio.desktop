@@ -12,3 +12,24 @@ Categories=Settings;DesktopSettings;
 Keywords=mandara;shell;theme;bar;wallpaper;settings;
 Keywords[ar]=المندرة;ستوديو;سمة;شريط;خلفية;إعدادات;
 StartupWMClass=org.mandara.studio
+Actions=launcher;session-menu;screenshot;lock;
+
+[Desktop Action launcher]
+Name=Open the launcher
+Name[ar]=فتح المشغّل
+Exec=mandara msg launcher toggle
+
+[Desktop Action session-menu]
+Name=Power menu
+Name[ar]=قائمة الطاقة
+Exec=mandara msg session menu toggle
+
+[Desktop Action screenshot]
+Name=Take a screenshot
+Name[ar]=التقاط لقطة شاشة
+Exec=mandara msg screenshot region
+
+[Desktop Action lock]
+Name=Lock the screen
+Name[ar]=قفل الشاشة
+Exec=mandara msg lock

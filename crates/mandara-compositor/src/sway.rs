@@ -631,6 +631,10 @@ impl CompositorBackend for SwayDriver {
         self.run("input type:keyboard xkb_switch_layout next")
     }
 
+    fn select_keyboard_layout(&self, index: usize, _ahead: Option<usize>) -> Result<()> {
+        self.run(&format!("input type:keyboard xkb_switch_layout {index}"))
+    }
+
     fn apply_cursor(&self, theme: Option<&str>, size: Option<u32>) -> Result<()> {
         // `seat * xcursor_theme <theme> [<size>]` applies at once (and sets
         // XCURSOR_THEME / XCURSOR_SIZE for apps sway starts later).

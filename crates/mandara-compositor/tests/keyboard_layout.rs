@@ -51,4 +51,8 @@ fn native_layout_switches_reach_the_shell_without_device_permissions() {
     assert_eq!(next_layout(&events), "Arabic");
     driver.switch_keyboard_layout().unwrap();
     assert_eq!(next_layout(&events), "English (US)");
+    driver.select_keyboard_layout(1, None).unwrap();
+    assert_eq!(next_layout(&events), "Arabic");
+    driver.select_keyboard_layout(0, None).unwrap();
+    assert_eq!(next_layout(&events), "English (US)");
 }

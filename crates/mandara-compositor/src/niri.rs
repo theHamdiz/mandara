@@ -133,6 +133,7 @@ pub fn unwrap_reply(reply: &Value, kind: &str) -> Result<Value> {
 pub struct NiriState {
     pub workspaces: Vec<NiriWorkspace>,
     pub windows: Vec<NiriWindow>,
+    focused_output: Option<String>,
     keyboard: keyboard::Layouts,
 }
 
@@ -233,6 +234,12 @@ impl NiriState {
             out.push(CompositorEvent::Clients(self.windows.iter().map(|w| w.client(&self.workspaces)).collect()));
         }
         if nav {
+            // Two empty workspaces look the same whichever has the focus.
+            let output = self.workspaces.iter().find(|w| w.is_focused).and_then(|w| w.output.clone());
+            if output.is_some() && output != self.focused_output {
+                self.focused_output.clone_from(&output);
+                out.extend(output.map(CompositorEvent::FocusedMonitor));
+            }
             out.extend(navigation(&self.workspaces, &self.windows).into_iter().map(|(monitor, model)| CompositorEvent::Navigation { monitor, model }));
         }
         Ok(out)
@@ -362,6 +369,11 @@ pub fn workspace_reference(workspaces: &[NiriWorkspace], monitor: &str, idx: u32
 /// The `SwitchLayout` action to the next keyboard layout.
 pub fn switch_layout_action() -> Value {
     json!({ "SwitchLayout": { "layout": "Next" } })
+}
+
+/// The same action for one layout, counted from 0.
+fn select_layout_action(index: usize) -> Value {
+    json!({ "SwitchLayout": { "layout": { "Index": index } } })
 }
 
 /// `(major, minor)` from a niri version string such as `26.04 (abc123)`.
@@ -513,6 +525,16 @@ impl CompositorBackend for NiriDriver {
         self.move_client_to(client_id, tag)
     }
 
+    fn focus_window_step(&self, monitor: &str, forward: bool) -> Result<bool> {
+        // The column actions are for the focused output only.
+        let focused = unwrap_reply(&self.request(json!("FocusedOutput"))?, "FocusedOutput")?;
+        if focused.get("name").and_then(Value::as_str) != Some(monitor) {
+            self.action(json!({ "FocusMonitor": { "output": monitor } }))?;
+        }
+        self.action(if forward { json!({ "FocusColumnRightOrFirst": {} }) } else { json!({ "FocusColumnLeftOrLast": {} }) })?;
+        Ok(true)
+    }
+
     fn cycle_layout(&self, _monitor: &str) -> Result<()> {
         self.action(json!({ "SwitchPresetColumnWidth": {} }))
     }
@@ -550,6 +572,10 @@ impl CompositorBackend for NiriDriver {
         self.action(switch_layout_action())
     }
 
+    fn select_keyboard_layout(&self, index: usize, _ahead: Option<usize>) -> Result<()> {
+        self.action(select_layout_action(index))
+    }
+
     fn overview(&self, step: OverviewStep) -> Result<()> {
         self.action(overview_action(step))
     }
@@ -571,6 +597,31 @@ fn overview_action(step: OverviewStep) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Column steps go to the focused output, so another one is focused first.
+    #[test]
+    fn a_focus_step_is_for_the_display_it_was_asked_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("niri.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let niri = std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for stream in listener.incoming().take(5) {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let reply = if request == "FocusedOutput" { json!({ "Ok": { "FocusedOutput": { "name": "DP-1" } } }) } else { json!({ "Ok": "Handled" }) };
+                writeln!(stream, "{reply}").unwrap();
+                asked.extend(request.get("Action").cloned());
+            }
+            asked
+        });
+        let driver = NiriDriver { socket };
+        assert!(driver.focus_window_step("DP-1", true).unwrap());
+        assert!(driver.focus_window_step("DP-2", false).unwrap());
+        assert_eq!(niri.join().unwrap(), [json!({ "FocusColumnRightOrFirst": {} }), json!({ "FocusMonitor": { "output": "DP-2" } }), json!({ "FocusColumnLeftOrLast": {} })]);
+    }
 
     #[test]
     fn only_the_synthetic_winit_output_selects_the_nested_modifier() {
@@ -716,6 +767,7 @@ mod tests {
             CompositorEvent::FocusedClient(_) => 'f',
             CompositorEvent::Clients(_) => 'c',
             CompositorEvent::Navigation { .. } => 'n',
+            CompositorEvent::FocusedMonitor(_) => 'm',
             _ => '?',
         }).collect::<String>();
         // The same window again: nothing.
@@ -729,8 +781,22 @@ mod tests {
         // A new window takes focus from the old one.
         assert_eq!(kinds(&st.apply(win(13, 5, "three", true)).unwrap()), "fcn");
         assert_eq!(st.windows.iter().filter(|w| w.is_focused).count(), 1);
-        // Workspace-only events leave the window list alone.
-        assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":5,"focused":true}})).unwrap()), "n");
+        // Workspace-only events leave the window list alone. The first one
+        // with the focus also says which monitor has it.
+        assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":5,"focused":true}})).unwrap()), "mn");
+        assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":4,"focused":true}})).unwrap()), "n");
+    }
+
+    #[test]
+    fn moving_between_empty_displays_is_heard() {
+        let mut st = NiriState::default();
+        let ws = |id: u64, output: &str, focused: bool| json!({"id":id,"idx":1,"name":null,"output":output,"is_urgent":false,"is_active":true,"is_focused":focused,"active_window_id":null});
+        let first = st.apply(json!({"WorkspacesChanged":{"workspaces":[ws(1, "DP-1", false), ws(2, "DP-2", true)]}})).unwrap();
+        assert!(first.contains(&CompositorEvent::FocusedMonitor("DP-2".into())), "{first:?}");
+        let moved = st.apply(json!({"WorkspaceActivated":{"id":1,"focused":true}})).unwrap();
+        assert!(moved.contains(&CompositorEvent::FocusedMonitor("DP-1".into())), "{moved:?}");
+        let again = st.apply(json!({"WorkspaceActivated":{"id":1,"focused":true}})).unwrap();
+        assert!(!again.iter().any(|e| matches!(e, CompositorEvent::FocusedMonitor(_))), "{again:?}");
     }
 
     #[test]

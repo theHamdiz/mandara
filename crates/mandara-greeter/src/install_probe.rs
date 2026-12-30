@@ -3,7 +3,9 @@
 //! what `greeter use mandara` / `greeter keyring-unlock` / `greeter
 //! power-rule` would change.
 
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use mandara_install::LoginProbe;
 
@@ -15,6 +17,20 @@ use crate::power_rule::PowerRulePlan;
 /// greetd's unit name without `.service`, as `display-manager.service`
 /// points to it.
 const GREETD: &str = "greetd";
+
+/// How long a shell asked to quit may take to be gone.
+const SHELL_EXIT_WAIT: Duration = Duration::from_secs(5);
+/// Between two looks whether it is.
+const SHELL_EXIT_LOOK: Duration = Duration::from_millis(50);
+
+/// Waits until no shell answers at `socket` any more (at most `limit`), so
+/// nothing it had still under way comes after what follows.
+fn wait_for_exit(socket: &Path, limit: Duration) {
+    let end = Instant::now() + limit;
+    while UnixStream::connect(socket).is_ok() && Instant::now() < end {
+        std::thread::sleep(SHELL_EXIT_LOOK);
+    }
+}
 
 /// [`LoginProbe`] on the real system.
 pub struct InstallerProbe;
@@ -77,6 +93,17 @@ impl LoginProbe for InstallerProbe {
             return Err(plan.errors.join(" "));
         }
         Ok(plan.changes().then(|| plan.describe()))
+    }
+
+    fn restore_desktop(&self) -> Result<Option<String>, String> {
+        wait_for_exit(&mandara_config::paths::ipc_socket(), SHELL_EXIT_WAIT);
+        let unsure = mandara_services::plasma_osd::restore().map_err(|err| mandara_i18n::tf("Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.", &[("error", &format!("{err:#}"))]))?;
+        Ok(unsure.map(|at| {
+            mandara_i18n::tf(
+                "Mandara's list of the settings it changed ({record}) can't be read. If Plasma's own volume and brightness pills stay away, delete the line Enabled=false under [OSD] in {file}.",
+                &[("record", &at.record.display()), ("file", &at.file.display())],
+            )
+        }))
     }
 }
 

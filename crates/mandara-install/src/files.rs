@@ -114,10 +114,29 @@ impl Paths {
     }
 }
 
+/// Quotes a path for `Exec=` (desktop entry spec: double quotes, with `"`,
+/// `` ` ``, `$` and `\` escaped) when it needs it.
+pub fn quote_exec_arg(arg: &str) -> String {
+    const RESERVED: &[char] = &[' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`'];
+    if !arg.contains(RESERVED) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in arg.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    // A desktop-file string value escapes backslashes once more.
+    out.replace('\\', "\\\\")
+}
+
 /// The desktop entry with `Exec=mandara…` pointing at the installed binary
 /// (the prefix need not be on `$PATH`).
 pub fn desktop_entry(template: &str, binary: &Path) -> String {
-    let exec = format!("Exec={}", binary.display());
+    let exec = format!("Exec={}", quote_exec_arg(&binary.to_string_lossy()));
     let mut out: String = template.lines().map(|l| if let Some(rest) = l.strip_prefix(EXEC_PREFIX) { format!("{exec}{rest}\n") } else { format!("{l}\n") }).collect();
     if !template.ends_with('\n') {
         out.pop();
@@ -832,9 +851,75 @@ pub fn refresh_installed_icon(icon: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// SHA-256 of every desktop entry earlier releases installed, with its
+/// `Exec=` as packaged. Only these are replaced; one the user edited stays.
+const SHIPPED_ENTRIES: &[&str] = &["06fa335da07915bcc45aea9141fc9fd9d123f6f6608c7f1edfc6965f3efd637d"];
+
+/// Replaces the Studio desktop entry an earlier `mandara install` put at
+/// `entry` with this build's, for the binary it starts, so self-updated
+/// installs get the actions too: the updater only swaps the binary. As with
+/// [`refresh_installed_icon`], a missing or edited entry is left alone.
+pub fn refresh_installed_entry(entry: &Path) -> std::io::Result<bool> {
+    let old = match std::fs::read_to_string(entry) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    // The path as earlier releases wrote it: whole, never quoted.
+    let Some(binary) = old.lines().find_map(|l| l.strip_prefix("Exec=")?.strip_suffix(" studio")) else { return Ok(false) };
+    let packaged = old.replacen(&format!("Exec={binary} studio"), &format!("{EXEC_PREFIX} studio"), 1);
+    // One program, spaces in its path included, not a command around it.
+    let program = Path::new(binary);
+    let ours = program.is_absolute() && program.file_name().is_some_and(|name| name == BINARY) && program.is_file();
+    if !ours || !SHIPPED_ENTRIES.contains(&mandara_delta::sha256_hex(packaged.as_bytes()).as_str()) {
+        return Ok(false);
+    }
+    let tmp = entry.with_extension(format!("desktop.{}.new", std::process::id()));
+    std::fs::write(&tmp, desktop_entry(DESKTOP_ENTRY, program))?;
+    // Edited since it was read: the edit stays.
+    if std::fs::read_to_string(entry).ok().as_ref() != Some(&old) {
+        std::fs::remove_file(&tmp)?;
+        return Ok(false);
+    }
+    std::fs::rename(&tmp, entry)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_earlier_releases_menu_entry_gets_the_actions() {
+        let shipped = include_str!("../tests/fixtures/studio-entry-first.desktop");
+        assert!(SHIPPED_ENTRIES.contains(&mandara_delta::sha256_hex(shipped.as_bytes()).as_str()));
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join(DESKTOP_FILE);
+        assert!(!refresh_installed_entry(&entry).unwrap() && !entry.exists());
+        for prefix in [".local", "My Apps"] {
+            let bin = dir.path().join(prefix).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join(BINARY), "").unwrap();
+            let binary = bin.join(BINARY).display().to_string();
+            // A command around it, or a program that isn't there: stays.
+            for exec in [format!("/usr/bin/env QT_QPA_PLATFORM=wayland {binary}"), "/nowhere/mandara".into()] {
+                let edited = shipped.replace(EXEC_PREFIX, &format!("Exec={exec}"));
+                std::fs::write(&entry, &edited).unwrap();
+                assert!(!refresh_installed_entry(&entry).unwrap(), "{exec}");
+                assert_eq!(std::fs::read_to_string(&entry).unwrap(), edited);
+            }
+            let old = shipped.replace(EXEC_PREFIX, &format!("Exec={binary}"));
+            // Edited by hand: stays.
+            let edited = format!("{old}NoDisplay=true\n");
+            std::fs::write(&entry, &edited).unwrap();
+            assert!(!refresh_installed_entry(&entry).unwrap());
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), edited);
+            std::fs::write(&entry, old).unwrap();
+            assert!(refresh_installed_entry(&entry).unwrap());
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), desktop_entry(DESKTOP_ENTRY, Path::new(&binary)));
+            assert!(!refresh_installed_entry(&entry).unwrap());
+        }
+    }
 
     #[test]
     fn a_program_is_written_whole_in_small_pieces() {
@@ -881,6 +966,11 @@ mod tests {
         let out = desktop_entry(DESKTOP_ENTRY, Path::new("/home/u/.local/bin/mandara"));
         assert!(out.contains("\nExec=/home/u/.local/bin/mandara studio\n"), "{out}");
         assert!(!out.contains("Exec=mandara"));
+        // The actions other desktops bind keys to start the same binary.
+        assert!(out.contains("\nExec=/home/u/.local/bin/mandara msg launcher toggle\n"), "{out}");
+        let spaced = desktop_entry(DESKTOP_ENTRY, Path::new("/home/u/My Apps/bin/mandara"));
+        assert!(spaced.contains("\nExec=\"/home/u/My Apps/bin/mandara\" studio\n"), "{spaced}");
+        assert!(spaced.contains("\nExec=\"/home/u/My Apps/bin/mandara\" msg lock\n"), "{spaced}");
         assert_eq!(out.lines().count(), DESKTOP_ENTRY.lines().count());
         assert!(out.contains("Name[ar]=ستوديو المندرة"));
         assert!(out.starts_with("[Desktop Entry]\n"));

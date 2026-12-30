@@ -414,6 +414,14 @@ pub fn entries() -> Vec<Setting> {
         s(
             Osd,
             OSD_LOOK,
+            "/osd/hide_plasma",
+            tk("Hide Plasma's own pills"),
+            tk("Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back"),
+            Toggle,
+        ),
+        s(
+            Osd,
+            OSD_LOOK,
             "/general/osd_position",
             tk("Position"),
             tk("Always clear of the bar; left and right draw a vertical pill"),

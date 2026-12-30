@@ -70,7 +70,7 @@ changes; an empty collection starts no painter or weather service.
   → [docs/login-manager.md](login-manager.md)
 - **Your login screen by default**: the installer asks once, installs
   greetd and cage, and switches to Mandara Login with a backup
-  (`--no-greeter` skips it; undo with `sudo mandara greeter restore latest`).
+  (`--no-greeter` skips it; undo with `sudo mandara greeter restore latest --apply`).
 - **Switch login screens any time**: Studio → Login & Lock Screens → Login → **Login
   manager** lists Mandara Login, tuigreet, ReGreet, gtkgreet, nwg-hello,
   QtGreet, agreety, SDDM, GDM, LightDM, Ly and LXDM. One that isn't installed
@@ -122,6 +122,27 @@ changes; an empty collection starts no painter or weather service.
   that keeps crashing is replaced by a bare
   one with the default look; if even that fails the session stays locked and
   `mandara msg lock` from a TTY starts a new one.
+- **Biometric & passwordless unlock**: Studio → Login & Lock Screens → Lock →
+  **Unlock** (`lock.biometric_trigger`) controls when Mandara Lock starts a
+  passwordless PAM attempt (for modules such as `pam_fprintd`, `pam_u2f`,
+  `pam_howdy` or `pam_gaze`):
+  - **`off`** (default): pressing Enter on an empty field does nothing and
+    never calls PAM.
+  - **`on-enter`**: pressing Enter on an empty field starts a passwordless
+    PAM check.
+  - **`on-wake`**: starts disarmed when the screen first locks (so locking at
+    your desk never immediately unlocks again), arms only after a suspend or
+    display-off event, and runs at most one automatic passwordless check when
+    waking from suspend or when displays turn back on (plus manual empty-Enter
+    retry). Starting to type always cancels an in-progress scan without losing
+    keystrokes, and an in-progress password or active PAM prompt is never
+    interrupted.
+  - Mandara Lock uses `/etc/pam.d/mandara-lock` (or `/usr/lib/pam.d/mandara-lock`
+    on Linux, `/usr/local/etc/pam.d/mandara-lock` on FreeBSD) when present,
+    falling back to `login`. Studio → Login & Lock Screens → Lock includes a
+    read-only **Lock PAM stack** card showing which service file is active and
+    whether a biometric or passwordless module was detected; Mandara never
+    modifies `/etc/pam.d/`.
 - **Password symbols**: on both screens each typed character defaults to
   popping in as one of ten small soft shapes after Material 3's expressive
   shape set (circle, rounded square, triangle, diamond, pentagon, arch,

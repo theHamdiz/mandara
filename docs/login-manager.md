@@ -11,7 +11,7 @@ mandara greeter                  # the real greeter (started by greetd)
 mandara greeter --demo           # preview on your running session (safe)
 mandara greeter list             # the active login screen and every choice
 mandara greeter use [NAME]       # switch the login screen (default: Mandara Login)
-mandara greeter restore latest   # undo the last switch (sudo)
+mandara greeter restore latest --apply   # undo the last switch (sudo)
 mandara greeter install          # register it as the login manager (sudo)
 mandara greeter apply-config     # install your Studio draft system-wide (sudo)
 mandara greeter uninstall        # restore the previous setup (sudo)
@@ -83,7 +83,7 @@ mandara greeter list                     # what's active, what's installed
 mandara greeter use tuigreet --dry-run   # print the plan only
 sudo mandara greeter use tuigreet        # write files (backed up) only
 sudo mandara greeter use sddm --apply    # …and switch display-manager.service
-sudo mandara greeter restore latest      # undo the last switch (--apply: units too)
+sudo mandara greeter restore latest --apply  # undo the last switch, services included
 ```
 
 Choices: **Mandara Login** (`mandara`, the default and recommended one) and
@@ -125,7 +125,7 @@ Login screen — switch plan
     systemctl enable greetd.service
 
   Takes effect at the next boot (or the next time the login screen starts); the running session is not touched.
-  Undo: sudo mandara greeter restore latest
+  Undo: sudo mandara greeter restore latest --apply
 ```
 
 * **greetd greeters**: only the `command` line of `[default_session]`

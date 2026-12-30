@@ -6,6 +6,69 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.75.0 — 2026-12-29
+
+Unlock with a fingerprint, your face or a security key, see birthdays in your
+calendar, pick a keyboard layout from a list, and scroll over the bar to change
+workspaces or windows. Plasma gets one volume pill and shortcuts that work.
+
+### New
+
+- **Unlock with a fingerprint, face, or security key.** Press Enter on an empty
+  lock screen or wake your computer to unlock without typing a password — and
+  start typing at any time to use your password instead. Off by default; turn it
+  on and see what sign-in methods your system has ready in Studio → Login & Lock
+  Screens → Lock. Thanks to @Nasrullaunais.
+- **The pointer in your screenshots, or not.** The snipping toolbar has a button
+  for it (or press P): the picture changes right away, so you can decide after
+  the screen is frozen. Your choice stays for the next one. Thanks to
+  @pirate-boop.
+- **Birthdays in your calendar.** Add a contacts file (.vcf) and everyone's
+  birthday shows up each year in the clock panel. Google Contacts writes one
+  with Export → vCard, so Mandara needs no access to your account. Thanks to
+  @TheDifferentOne.
+- **Scroll through workspaces and windows on the bar.** The wheel over the
+  workspace pills switches workspaces, over the active window's title it goes
+  through the windows. Thanks to @fmitesh007.
+
+### Improved
+
+- **Pick your keyboard layout from a list.** Right-click the layout in the bar;
+  a click still goes to the next one. Thanks to @pirate-boop.
+- **The brightness slider belongs to its display.** With several displays, the
+  slider in the sidebar and main menu changes the monitor you opened it on.
+  Thanks to @TheDifferentOne.
+- **One volume pill on Plasma.** Turn on *Hide Plasma's own pills* in Studio →
+  On-Screen Displays and only Mandara's show for volume and brightness. Plasma's
+  come back when you turn it off or uninstall Mandara.
+- **Shortcuts on Plasma are easy to set.** Add *Mandara Studio* in System
+  Settings → Shortcuts and give a key to the launcher, the power menu,
+  screenshots or the lock, wherever Mandara is installed.
+- **The Music app keeps to itself.** The Playhead that Mandara installs shares
+  no anonymous usage data unless you turn it on in its settings. Thanks to
+  @edinabazi, who added this for Mandara.
+
+### Fixed
+
+- **Going back to your old login screen takes one command.** The undo line
+  Mandara shows, also when you uninstall it, now switches the login service
+  back too: `sudo mandara greeter restore latest --apply`.
+- **Long lines in Studio's status cards stay inside them,** in Arabic, Persian
+  and Urdu too.
+- **A pinned panel stays open for a screenshot,** so you can take it together
+  with the desktop. Thanks to @pirate-boop.
+- **The login screen says what it waits for.** If your computer asks for a
+  fingerprint, "Place your finger on the reader" shows up right then, not
+  after. Updating asks for your password once to renew the login screen.
+  Thanks to @TheDifferentOne.
+- **Apps come to the front when you click their tray icon or notification,** if
+  they support it. Thanks to @kadheerk49.
+- **The recorder's "Focused display" is the one you're on,** also with the panel
+  open or no window there. Pop-up notifications follow the same rule. Thanks to
+  @TheDifferentOne.
+- **Sound works with every HDMI output,** those that offer Dolby TrueHD or
+  DTS-HD included. Thanks to @therealdealsuae-a11y.
+
 ## 0.74.0 — 2026-12-29
 
 The bar turns around in Arabic and other right-to-left languages, Studio shows

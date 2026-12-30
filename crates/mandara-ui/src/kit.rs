@@ -239,7 +239,7 @@ pub fn list_row(
     highlighted: bool,
     palette: &MandaraPalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let bg = if highlighted { palette.primary.with_alpha(alpha::SELECTED) } else { palette.on_surface.with_alpha(0.0) };
     let hover = palette.on_surface.with_alpha(alpha::HOVER);
     div()

@@ -372,7 +372,7 @@ These run directly (not through `msg`); see [login-manager.md](login-manager.md)
 ```bash
 mandara greeter list                       # the active login screen and every choice (Mandara Login is the default)
 mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [--compositor cage|niri|hyprland]; needs sudo to switch; --install first adds what it lacks (greeter, greetd, cage) with your package manager; `use mandara --apply --refresh-only` only updates an active Mandara Login (no login-manager switch, login compositor config kept)
-sudo mandara greeter restore latest        # undo a switch from its backup (--apply: the display manager too)
+sudo mandara greeter restore latest --apply # undo a switch from its backup, the display manager included
 sudo mandara greeter keyring-unlock --apply  # unlock GNOME Keyring / KWallet at a password login (--remove undoes it)
 sudo mandara greeter power-rule --apply     # FreeBSD: the login screen's power buttons through ConsoleKit2, a polkit rule for greetd's user alone (--remove undoes it)
 mandara greeter --demo                     # preview Mandara Login; install, apply-config, uninstall
@@ -579,6 +579,7 @@ mandara msg icons remove papirus/dark   # only what Mandara installed; folders a
 mandara msg icons import https://example.org/Some-icons.tar.xz --unverified  # your own: an archive, a folder, or a link (no checksum: needs --unverified)
 mandara msg icons reload             # use the icons on disk now, after installing some outside the shell (works with the plugin off)
 mandara msg calendar add webcal://example.com/holidays.ics Holidays  # calendar [days], sources, remove <n>, refresh
+mandara msg calendar add ~/contacts.vcf Birthdays  # the birthdays in a contacts file (Google Contacts → Export → vCard), every year
 mandara msg calendar open            # open the shell calendar without a calendar source
 mandara msg calendar goto 2026-12     # open the clock panel's calendar there: today, next, prev, +N / -N days, YYYY-MM, YYYY-MM-DD
 mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, day of the year and Hijri date
