@@ -367,7 +367,7 @@ A tab needs a name
 A talent is formed in stillness, a character in the world's torrent.
 A tall pill with the track down its side
 A task needs text after its list name.
-A thin border round the whole display, joined to a regular sidebar or a flush edge frame or hairline; it reserves no space of its own
+A thin border round the whole display, joined to a bar on a side edge or a flush edge frame or hairline; it reserves no space of its own
 A thin line along a popup's edge shows the time left
 A thin specular highlight around the glass
 A thin strip dense with live stats

@@ -246,7 +246,7 @@ pub fn entries() -> Vec<Setting> {
             "/bar/screen_frame",
             tk("Screen frame"),
             tk(
-                "A thin border round the whole display, joined to a regular sidebar or a flush edge frame or hairline; it reserves no space of its own",
+                "A thin border round the whole display, joined to a bar on a side edge or a flush edge frame or hairline; it reserves no space of its own",
             ),
             Toggle,
         ),

@@ -159,8 +159,8 @@ mandara msg plugins launch moon-phase moon full   # what Enter on a plugin's lau
 mandara msg config get /bar/height         # config set /bar/height 30, show, reload, export, import, reset
 mandara msg studio displays                 # open Studio on a page (docs/studio.md)
 mandara msg studio bars/sidebars            # Bars → Sidebars: what each edge holds, then its settings
-mandara msg studio bars/sidebars/sidebar    # … showing the sidebar's tabs and widgets
-mandara msg studio bars/sidebars/side-bar   # … showing the regular sidebar's items and settings
+mandara msg studio bars/sidebars/sidebar    # … the widget sidebar's tabs and widgets, or its settings while no edge holds it
+mandara msg studio bars/sidebars/side-bar   # … the regular sidebars' items and settings, once an edge holds one
 mandara msg studio desktop/context-menu     # Desktop → Context menu: the right-click ring or list
 mandara msg studio templates                # open Templates: browse, theme native apps and edit templates
 ```

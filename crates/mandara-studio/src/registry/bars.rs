@@ -175,10 +175,15 @@ impl BarsTab {
             Self::Panels => (None, "Bar"),
             Self::Items | Self::Presets | Self::Layout | Self::Look | Self::Behaviour => (Some("bar"), "Bar"),
         };
-        // Regular sidebars were called side bars then.
-        let group = group.replacen("Regular sidebar", "Side bar", 1);
+        let former = former_group(group);
+        let group = former.as_deref().unwrap_or(group);
         (tab.map(|tab| format!("Bars/{tab}/{group}")), format!("{page}/{group}"))
     }
+}
+
+/// The name of `group` from when regular sidebars were called side bars.
+pub(crate) fn former_group(group: &str) -> Option<String> {
+    group.contains("Regular sidebar").then(|| group.replacen("Regular sidebar", "Side bar", 1))
 }
 
 #[cfg(test)]

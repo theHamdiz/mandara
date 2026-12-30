@@ -134,7 +134,10 @@ impl StudioView {
         );
         rows.extend(self.profile_row(&items, p, cx));
         rows.push(custom_form(BAR_LABEL, BAR_COMMAND, "bar-menu-add", room(&items), self.stack_rows, p, cx, |c, item| c.bar_menu.add_custom(item)));
-        let opens = if cfg.bar().right_click == mandara_config::surfaces::BarRightClick::Menu {
+        let opens = if let Some(why) = crate::registry::surface_settings::locked("/bar/right_click", cfg) {
+            // Clicks on the empty bar pass through to the windows below.
+            grouped::status(t(why), p.on_surface_variant, p)
+        } else if cfg.bar().right_click == mandara_config::surfaces::BarRightClick::Menu {
             grouped::status(t("Opens on right-click"), p.success_emerald, p)
         } else {
             menu_button("bar-menu-use-right-click", "pointer", t("Open on right-click"), false, p)

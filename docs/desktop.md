@@ -87,7 +87,7 @@ How Mandara looks and feels, and how much of it you can shape.
 - **Sidebars fit like puzzle pieces:** a flush sidebar takes the bar's
   material and meets it with the same concave curves: it hangs from the
   edge frame, turns the hairline's accent line down its edge, merges into
-  the notch, and continues a regular sidebar's strip. Beside floating styles it
+  the notch, and continues the strip of a bar on a side edge. Beside floating styles it
   floats too.
 - **Panels you can shape:** drop-down panels get width, maximum height,
   padding, gap to the bar, anchoring, opacity, shadow, an open animation

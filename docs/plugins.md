@@ -157,7 +157,8 @@ widgets themselves are in [Your desktop](desktop.md#desktop-widgets).
 Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the Qur'an,
 Hadith, Radio, Feeds, Reddit, Sudoku, 2048, Picture puzzle, Number slide and
 Minesweeper (and any third-party plugin).
-Every one of them is in Studio → Bars → Sidebars → **Tabs** → *Add a widget*,
+Every one of them is in Studio → Bars → Sidebars → **Widget sidebar** →
+*Tabs and widgets* → *Add a widget* (choose *Widget sidebar* for an edge first),
 under *Add to sidebar* on its page in Studio → Plugins, and in
 `mandara msg sidebar tab widget add <tab> <id>`. Placing a card switches its
 plugin on; switching a plugin off hides its card, which stays on its tab
@@ -709,7 +710,7 @@ what plays.
 - **The sidebar card** is a compact player: the station's art, what plays
   with a live dot, a favourite heart, previous / play / next through your
   favourites and the volume in your slider design. Put it on any sidebar tab
-  in Studio → Bars → Sidebars → **Tabs** (or
+  in Studio → Bars → Sidebars → **Widget sidebar** → *Tabs and widgets* (or
   `mandara msg sidebar tab …`).
 - **The directory** (off until you switch it on) searches
   [radio-browser.info](https://www.radio-browser.info) from the *Stations*
