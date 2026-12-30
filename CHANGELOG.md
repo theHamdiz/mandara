@@ -32,6 +32,9 @@ windows, and the visualizer follows your sound to another output.
 
 - **An app's name shows again when you come back to it in the dock.** Leaving
   the dock from an icon and returning to the same one showed no name.
+- **The launcher's list stays where you scrolled it.** Moving the mouse to an app
+  after scrolling only highlights it; the list no longer jumps back. Thanks to
+  @oh-wind.
 - **The visualizer keeps up when you switch outputs.** Move what plays to a
   headset or another speaker and the bars follow it, with no more repeated
   “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
