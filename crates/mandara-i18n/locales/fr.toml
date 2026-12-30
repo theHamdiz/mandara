@@ -12870,6 +12870,7 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} n’a pas répondu. Fermez cette feuille et rouvrez-la pour réessayer."
 "No description in your config" = "Sans description dans votre configuration"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} ne sait pas le faire. Les lettres en couleur sont les compositeurs qui le peuvent."
+"On a running app: open another window, or close the one in front" = "Sur une appli en cours : ouvrir une autre fenêtre ou fermer celle au premier plan"
 "Auto-hide: {when}" = "Masquage automatique : {when}"
 "Bar name" = "Nom de la barre"
 "Choose a compositor" = "Choisir un compositeur"

@@ -12872,6 +12872,7 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} ने जवाब नहीं दिया। फिर कोशिश करने के लिए यह शीट बंद करके दोबारा खोलें।"
 "No description in your config" = "आपके कॉन्फ़िग में कोई विवरण नहीं"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} यह नहीं कर सकता। रंगीन अक्षर वे कंपोज़िटर हैं जो कर सकते हैं।"
+"On a running app: open another window, or close the one in front" = "चालू ऐप पर: एक और विंडो खोलें, या सामने वाली बंद करें"
 "Auto-hide: {when}" = "अपने-आप छिपाएँ: {when}"
 "Bar name" = "बार का नाम"
 "Choose a compositor" = "कंपोज़िटर चुनें"

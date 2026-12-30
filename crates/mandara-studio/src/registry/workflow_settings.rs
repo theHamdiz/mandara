@@ -81,6 +81,7 @@ const BORDER_COLORS: &[(&str, &str)] = &[("accent", tk("Accent")), ("neutral", t
 const TOOLTIP_STYLES: &[(&str, &str)] = &[("pill", tk("Pill")), ("material", tk("Dock material"))];
 const SPRING_FEELS: &[(&str, &str)] = &[("crisp", tk("Crisp")), ("fluid", tk("Fluid")), ("taut", tk("Taut")), ("off", tk("Off"))];
 const CLICK_BEHAVIORS: &[(&str, &str)] = &[("focus-cycle", tk("Focus / cycle windows")), ("minimize-restore", tk("Minimize / restore"))];
+const MIDDLE_CLICKS: &[(&str, &str)] = &[("new-window", tk("New window")), ("close-window", tk("Close window"))];
 /// The taskbar's choices (`[plugins.settings.taskbar]`), in their enums' order.
 pub const TASKBAR: &str = tk("Taskbar");
 const TASKBAR_MATERIALS: &[(&str, &str)] = &[("none", tk("None")), ("classic", tk("Classic glass")), ("liquid", tk("Liquid glass"))];
@@ -244,6 +245,7 @@ pub fn entries() -> Vec<Setting> {
         s(Dock, DOCK_HIDE, "/dock/reserve_space", tk("Keep windows clear of the dock"), tk("Windows tile around a dock that never hides"), Toggle),
         s(Dock, DOCK_HIDE, "/dock/overlay", tk("Above fullscreen windows"), tk("Put the dock on the overlay layer"), Toggle),
         s(Dock, DOCK_LAUNCHING, "/dock/click_behavior", tk("Click a running app"), tk("Focus and cycle its windows, or minimize and restore"), Choice(CLICK_BEHAVIORS)),
+        s(Dock, DOCK_LAUNCHING, "/dock/middle_click", tk("Middle click"), tk("On a running app: open another window, or close the one in front"), Choice(MIDDLE_CLICKS)),
         s(Dock, DOCK_LAUNCHING, "/dock/minimize_to_app", tk("Minimize windows into application icon"), tk("Off: each minimized window gets its own icon on the right side"), Toggle),
         s(Dock, DOCK_LAUNCHING, "/dock/bounce_on_launch", tk("Animate opening applications"), tk("Icons animate until the app's first window appears; pick the style on the Motion page"), Toggle),
         s(Dock, DOCK_LAUNCHING, "/dock/bounce_on_attention", tk("Bounce for attention"), tk("Apps with an urgent window or a critical notification animate; pick the style on the Motion page"), Toggle),

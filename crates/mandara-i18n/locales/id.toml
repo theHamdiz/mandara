@@ -12630,6 +12630,8 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} tidak menjawab. Tutup lembar ini dan buka lagi untuk mencoba sekali lagi."
 "No description in your config" = "Tanpa deskripsi di konfigurasi Anda"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} tidak bisa melakukan ini. Huruf berwarna adalah compositor yang bisa."
+"On a running app: open another window, or close the one in front" = "Pada aplikasi yang berjalan: buka jendela lain, atau tutup yang di depan"
+"New window" = "Jendela baru"
 "Auto-hide: {when}" = "Sembunyikan otomatis: {when}"
 "Bar name" = "Nama bilah"
 "Choose a compositor" = "Pilih kompositor"
