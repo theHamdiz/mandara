@@ -17,7 +17,7 @@ use gpui::{
 };
 use mandara_config::dock::{DockConfig, DockPosition};
 use mandara_core::{SpringConfig, ToGpui as _};
-use mandara_services::toplevels::{Toplevel, ToplevelCommand};
+use mandara_services::toplevels::ToplevelCommand;
 use mandara_theme::MandaraPalette;
 
 use super::sheet::{self, Sheet};
@@ -65,15 +65,28 @@ pub(super) struct Target {
     pub monitor: String,
 }
 
+/// Cached per-card fields rebuilt only when `target` or `Windows` changes, so
+/// `render()` never clones `Toplevel` values or allocates captions.
+#[derive(Clone, Debug)]
+struct CardData {
+    id: u64,
+    app_id: String,
+    caption: String,
+    activated: bool,
+    minimized: bool,
+}
+
 #[derive(Default)]
 struct State {
     handle: Option<gpui::WindowHandle<PreviewPopover>>,
     /// Any additional handles still waiting for Wayland teardown (ensures an
     /// orphaned preview window can never stay stuck on screen).
     extras: Vec<gpui::WindowHandle<PreviewPopover>>,
-    /// Key currently targeted by the active/pending preview (prevents
-    /// re-queuing `open_window` across consecutive render frames).
+    /// Key / monitor / window IDs targeted by the active or pending preview
+    /// (prevents re-queuing `open_window` across consecutive render frames).
     active_key: Option<String>,
+    active_monitor: Option<String>,
+    active_ids: Vec<u64>,
     close_task: Option<Task<()>>,
     /// True while the pointer is resting over the popover surface itself.
     pointer_inside: bool,
@@ -121,36 +134,56 @@ fn card_size(cfg: &DockConfig) -> (f32, f32) {
     (w, h)
 }
 
-fn panel_size(count: usize, cfg: &DockConfig) -> (f32, f32) {
+/// Computes `(width, height)` for `count` preview cards, hard-capping width to
+/// `output_w - EDGE_MARGIN_PX * 2.0` so horizontal scrolling stays reachable.
+pub(crate) fn panel_size(count: usize, cfg: &DockConfig, output_w: f32) -> (f32, f32) {
     let across = count.max(1).min(cfg.preview_count.max(1) as usize) as f32;
     let (cw, ch) = card_size(cfg);
-    let w = across * cw + (across - 1.0) * GAP_PX + PAD_PX * 2.0;
-    let h = ch + PAD_PX * 2.0;
-    (w, h)
+    let desired_w = across * cw + (across - 1.0) * GAP_PX + PAD_PX * 2.0;
+    let cap_w = (output_w - EDGE_MARGIN_PX * 2.0).max(cw + PAD_PX * 2.0);
+    let w = if output_w > 0.0 {
+        desired_w.min(cap_w)
+    } else {
+        desired_w
+    };
+    (w, ch + PAD_PX * 2.0)
 }
 
 fn window_alive(h: gpui::WindowHandle<PreviewPopover>, cx: &App) -> bool {
     cx.windows().iter().any(|w| w.window_id() == h.window_id())
 }
 
-pub(super) fn is_open(cx: &App) -> bool {
-    cx.try_global::<State>()
-        .and_then(|s| s.handle)
-        .is_some_and(|h| window_alive(h, cx))
+pub(super) fn is_open_on(monitor: &str, cx: &App) -> bool {
+    let Some(s) = cx.try_global::<State>() else {
+        return false;
+    };
+    if s.active_monitor.as_deref() != Some(monitor) {
+        return false;
+    }
+    if s.opening {
+        return true;
+    }
+    s.handle.is_some_and(|h| window_alive(h, cx))
 }
 
-pub(super) fn open_key(cx: &App) -> Option<String> {
-    let s = cx.try_global::<State>()?;
-    if let Some(h) = s.handle
-        && window_alive(h, cx)
-    {
-        return h
-            .read(cx)
-            .ok()
-            .map(|v| v.target.key.clone())
-            .or_else(|| s.active_key.clone());
+/// Returns `true` when the open (or opening) preview already matches `monitor`,
+/// `key`, and exact `window_ids` — zero allocations.
+pub(super) fn matches_target(
+    monitor: &str,
+    key: &str,
+    window_ids: impl Iterator<Item = u64>,
+    cx: &App,
+) -> bool {
+    let Some(s) = cx.try_global::<State>() else {
+        return false;
+    };
+    if !s.opening && !s.handle.is_some_and(|h| window_alive(h, cx)) {
+        return false;
     }
-    s.active_key.clone()
+    if s.active_monitor.as_deref() != Some(monitor) || s.active_key.as_deref() != Some(key) {
+        return false;
+    }
+    s.active_ids.iter().copied().eq(window_ids)
 }
 
 /// Whether a grace-close timer is currently armed.
@@ -162,6 +195,15 @@ pub(super) fn has_close_task(cx: &App) -> bool {
 /// Cancels any pending grace close (pointer entered the dock icon or popover).
 pub(super) fn cancel_close(cx: &mut App) {
     cx.default_global::<State>().close_task = None;
+}
+
+/// Schedules closing after [`HIDE_GRACE`] only if the open preview belongs to
+/// `monitor`.
+pub(super) fn schedule_close_on(monitor: &str, cx: &mut App) {
+    if !is_open_on(monitor, cx) {
+        return;
+    }
+    schedule_close(cx);
 }
 
 /// Schedules closing after [`HIDE_GRACE`] unless the pointer moves back onto
@@ -190,6 +232,16 @@ pub(super) fn schedule_close(cx: &mut App) {
     cx.default_global::<State>().close_task = Some(task);
 }
 
+/// Closes the preview popover if it belongs to `monitor`.
+pub(super) fn close_on(monitor: &str, cx: &mut App) {
+    if cx
+        .try_global::<State>()
+        .is_some_and(|s| s.active_monitor.as_deref() == Some(monitor))
+    {
+        close(cx);
+    }
+}
+
 /// Immediately closes all preview popover windows (including any orphans).
 pub(super) fn close(cx: &mut App) {
     let st = cx.default_global::<State>();
@@ -197,6 +249,8 @@ pub(super) fn close(cx: &mut App) {
     st.close_task = None;
     st.pointer_inside = false;
     st.active_key = None;
+    st.active_monitor = None;
+    st.active_ids.clear();
     let mut to_close = std::mem::take(&mut st.extras);
     if let Some(h) = st.handle.take() {
         to_close.push(h);
@@ -204,104 +258,6 @@ pub(super) fn close(cx: &mut App) {
     for h in to_close {
         let _ = h.update(cx, |_, window, _| window.remove_window());
         super::popover_closed(h.into(), cx);
-    }
-}
-
-/// Shows window previews for `target`, updating the open popover in place when
-/// possible so moving between apps never flickers or stacks multiple windows.
-pub(super) fn show(target: Target, cx: &mut App) {
-    if target.window_ids.is_empty() {
-        close(cx);
-        return;
-    }
-    // Always drain any leftover extra handles first.
-    let stale: Vec<_> = std::mem::take(&mut cx.default_global::<State>().extras);
-    for h in stale {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
-        super::popover_closed(h.into(), cx);
-    }
-    cancel_close(cx);
-    let st = cx.default_global::<State>();
-    st.epoch = st.epoch.wrapping_add(1);
-    st.active_key = Some(target.key.clone());
-
-    if let Some(h) = cx.try_global::<State>().and_then(|s| s.handle)
-        && window_alive(h, cx)
-    {
-        let monitor = target.monitor.clone();
-        let updated = h.update(cx, |v, _, cx| {
-            if v.target.monitor == monitor {
-                v.target = target.clone();
-                // Keep the already-open popover opaque for instant switching.
-                cx.notify();
-                true
-            } else {
-                false
-            }
-        });
-        if updated.unwrap_or(false) {
-            return;
-        }
-    }
-    // Close the old handle (e.g. different monitor) before opening the new one.
-    if let Some(old) = cx.default_global::<State>().handle.take() {
-        let _ = old.update(cx, |_, window, _| window.remove_window());
-        super::popover_closed(old.into(), cx);
-    }
-    let options = sheet::popover_options(&target.monitor, gpui::layer_shell::KeyboardInteractivity::None, cx);
-    let windows = crate::windows::init(cx);
-    let monitor = target.monitor.clone();
-    let key = target.key.clone();
-    cx.default_global::<State>().opening = true;
-    let handle = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| {
-            let focus = cx.focus_handle();
-            cx.observe(&windows, |this: &mut PreviewPopover, _, cx| {
-                this.prune_closed(cx);
-                cx.notify();
-            })
-            .detach();
-            // Poll hover state only while this popover is alive so leaving the
-            // shrunk Wayland input region always triggers `schedule_close`.
-            let _ = window;
-            let hover_poll = cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(HOVER_POLL).await;
-                    let keep_going = this.update(cx, |_, cx| {
-                        cx.notify();
-                        true
-                    });
-                    if !keep_going.unwrap_or(false) {
-                        break;
-                    }
-                }
-            });
-            PreviewPopover {
-                target,
-                windows,
-                sheet: Sheet::new(OPEN_SPRING),
-                scroll: ScrollHandle::new(),
-                focus,
-                region: None,
-                _hover_poll: hover_poll,
-            }
-        })
-    });
-    cx.default_global::<State>().opening = false;
-    match handle {
-        Ok(h) => {
-            let st = cx.default_global::<State>();
-            if let Some(prev) = st.handle.replace(h) {
-                st.extras.push(prev);
-            }
-            st.active_key = Some(key);
-            st.pointer_inside = false;
-            super::popover_opened(&monitor, h.into(), cx);
-        }
-        Err(err) => {
-            cx.default_global::<State>().active_key = None;
-            tracing::warn!("dock preview popover: {err:#}");
-        }
     }
 }
 
@@ -315,6 +271,8 @@ fn close_here(window: &mut Window, cx: &mut App) {
     st.close_task = None;
     st.pointer_inside = false;
     st.active_key = None;
+    st.active_monitor = None;
+    st.active_ids.clear();
     let mut extras = std::mem::take(&mut st.extras);
     if let Some(h) = st.handle.take()
         && h.window_id() != my_id
@@ -329,27 +287,146 @@ fn close_here(window: &mut Window, cx: &mut App) {
     }
 }
 
-fn activate_window(w: &Toplevel, window: &mut Window, cx: &mut App) {
-    if w.minimized
-        && let Some(windows) = crate::windows::windows(cx)
-    {
-        windows.read(cx).send(ToplevelCommand::SetMinimized(w.id, false));
+/// Shows window previews for `target`, updating the open popover in place when
+/// possible so moving between apps never flickers or stacks multiple windows.
+pub(super) fn show(target: Target, cx: &mut App) {
+    if target.window_ids.is_empty() {
+        close(cx);
+        return;
     }
-    crate::windows::activate(w.id, cx);
-    close_here(window, cx);
+    // Drain any leftover extra handles first.
+    let stale: Vec<_> = std::mem::take(&mut cx.default_global::<State>().extras);
+    for h in stale {
+        let _ = h.update(cx, |_, window, _| window.remove_window());
+        super::popover_closed(h.into(), cx);
+    }
+    cancel_close(cx);
+    let st = cx.default_global::<State>();
+    st.epoch = st.epoch.wrapping_add(1);
+    st.active_key = Some(target.key.clone());
+    st.active_monitor = Some(target.monitor.clone());
+    st.active_ids.clear();
+    st.active_ids.extend_from_slice(&target.window_ids);
+
+    if let Some(h) = cx.try_global::<State>().and_then(|s| s.handle)
+        && window_alive(h, cx)
+    {
+        let monitor = target.monitor.clone();
+        let updated = h.update(cx, |v, _, cx| {
+            if v.target.monitor == monitor {
+                v.target = target.clone();
+                v.rebuild_cards(cx);
+                // Keep the already-open popover opaque for instant switching.
+                cx.notify();
+                true
+            } else {
+                false
+            }
+        });
+        if updated.unwrap_or(false) {
+            return;
+        }
+    }
+    // Close the old handle (e.g. different monitor or compositor-closed) before opening.
+    if let Some(old) = cx.default_global::<State>().handle.take() {
+        let _ = old.update(cx, |_, window, _| window.remove_window());
+        super::popover_closed(old.into(), cx);
+    }
+    // Use `OnDemand` so Escape reaches this surface and closes the preview.
+    let options = sheet::popover_options(
+        &target.monitor,
+        gpui::layer_shell::KeyboardInteractivity::OnDemand,
+        cx,
+    );
+    let windows = crate::windows::init(cx);
+    let monitor = target.monitor.clone();
+    let key = target.key.clone();
+    let ids = target.window_ids.clone();
+    cx.default_global::<State>().opening = true;
+    let handle = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            cx.observe(&windows, |this: &mut PreviewPopover, _, cx| {
+                this.prune_closed(cx);
+                this.rebuild_cards(cx);
+                cx.notify();
+            })
+            .detach();
+            // Poll hover state only while this popover is alive so leaving the
+            // shrunk Wayland input region always triggers `schedule_close`,
+            // without repainting every 100 ms when state is unchanged.
+            let hover_poll = cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(HOVER_POLL).await;
+                    let keep_going = this.update_in(cx, |_, window, cx| {
+                        if !window.is_window_hovered() {
+                            let was_inside = cx
+                                .try_global::<State>()
+                                .is_some_and(|s| s.pointer_inside);
+                            if was_inside {
+                                cx.default_global::<State>().pointer_inside = false;
+                                schedule_close(cx);
+                            }
+                        }
+                        true
+                    });
+                    if !keep_going.unwrap_or(false) {
+                        break;
+                    }
+                }
+            });
+            let mut popover = PreviewPopover {
+                target,
+                windows,
+                cards: Vec::new(),
+                sheet: Sheet::new(OPEN_SPRING),
+                scroll: ScrollHandle::new(),
+                focus,
+                region: None,
+                _hover_poll: hover_poll,
+            };
+            popover.rebuild_cards(cx);
+            popover
+        })
+    });
+    cx.default_global::<State>().opening = false;
+    match handle {
+        Ok(h) => {
+            let st = cx.default_global::<State>();
+            if let Some(prev) = st.handle.replace(h) {
+                st.extras.push(prev);
+            }
+            st.active_key = Some(key);
+            st.active_monitor = Some(monitor.clone());
+            st.active_ids = ids;
+            st.pointer_inside = false;
+            super::popover_opened(&monitor, h.into(), cx);
+        }
+        Err(err) => {
+            let st = cx.default_global::<State>();
+            st.active_key = None;
+            st.active_monitor = None;
+            st.active_ids.clear();
+            tracing::warn!("dock preview popover: {err:#}");
+        }
+    }
 }
 
-fn caption(w: &Toplevel) -> String {
-    if w.title.trim().is_empty() {
-        super::super::window::app_name(&w.app_id)
-    } else {
-        w.title.clone()
+fn activate_window(id: u64, minimized: bool, window: &mut Window, cx: &mut App) {
+    if minimized
+        && let Some(windows) = crate::windows::windows(cx)
+    {
+        windows.read(cx).send(ToplevelCommand::SetMinimized(id, false));
     }
+    crate::windows::activate(id, cx);
+    close_here(window, cx);
 }
 
 struct PreviewPopover {
     target: Target,
     windows: Entity<Windows>,
+    cards: Vec<CardData>,
     sheet: Sheet,
     scroll: ScrollHandle,
     focus: gpui::FocusHandle,
@@ -358,12 +435,26 @@ struct PreviewPopover {
 }
 
 impl PreviewPopover {
-    fn matching_windows(&self, cx: &App) -> Vec<Toplevel> {
+    fn rebuild_cards(&mut self, cx: &App) {
         let list = self.windows.read(cx).list();
-        list.iter()
-            .filter(|w| self.target.window_ids.contains(&w.id))
-            .cloned()
-            .collect()
+        self.cards.clear();
+        for w in list {
+            if !self.target.window_ids.contains(&w.id) {
+                continue;
+            }
+            let caption = if w.title.trim().is_empty() {
+                super::super::window::app_name(&w.app_id)
+            } else {
+                w.title.clone()
+            };
+            self.cards.push(CardData {
+                id: w.id,
+                app_id: w.app_id.clone(),
+                caption,
+                activated: w.activated,
+                minimized: w.minimized,
+            });
+        }
     }
 
     fn prune_closed(&mut self, cx: &mut Context<Self>) {
@@ -371,14 +462,20 @@ impl PreviewPopover {
         self.target
             .window_ids
             .retain(|id| alive.iter().any(|w| w.id == *id));
+        if let Some(st) = cx.try_global::<State>()
+            && st.active_monitor.as_deref() == Some(self.target.monitor.as_str())
+            && st.active_key.as_deref() == Some(self.target.key.as_str())
+        {
+            let ids = self.target.window_ids.clone();
+            cx.default_global::<State>().active_ids = ids;
+        }
         if self.target.window_ids.is_empty() {
             cx.defer(close);
         }
     }
 
     fn render_card(
-        &self,
-        w: &Toplevel,
+        card: &CardData,
         card_w: f32,
         mono: bool,
         palette: &MandaraPalette,
@@ -387,17 +484,18 @@ impl PreviewPopover {
     ) -> impl IntoElement + use<> {
         let inner_w = card_w - CARD_PAD_PX * 2.0;
         let pic_h = (inner_w * ASPECT).round();
-        let (seen, watch) = crate::window_pictures::in_view(("dock-preview-well", w.id).into(), window, cx);
+        let (seen, watch) =
+            crate::window_pictures::in_view(("dock-preview-well", card.id).into(), window, cx);
         let shot = seen
-            .then(|| crate::window_pictures::picture("dock-preview", w.id, inner_w, window, cx))
+            .then(|| crate::window_pictures::picture("dock-preview", card.id, inner_w, window, cx))
             .flatten();
         let accent = super::super::panel_fx::readable(palette.primary, palette);
         let (hover, press) = (
             palette.on_surface.with_alpha(HOVER_ALPHA),
             palette.on_surface.with_alpha(PRESS_ALPHA),
         );
-        let target = w.clone();
-        let win_id = w.id;
+        let win_id = card.id;
+        let minimized = card.minimized;
         let r = crate::style::radius(CARD_RADIUS_PX);
         let pic_r = crate::style::radius(CARD_RADIUS_PX - CARD_PAD_PX * 0.5);
 
@@ -413,9 +511,9 @@ impl PreviewPopover {
                     .truncate()
                     .text_start()
                     .text_size(px(text::BODY_S))
-                    .when(w.activated, |el| el.font_weight(FontWeight::MEDIUM))
+                    .when(card.activated, |el| el.font_weight(FontWeight::MEDIUM))
                     .text_color(palette.on_surface.hsla())
-                    .child(crate::bidi::paragraph(caption(w))),
+                    .child(crate::bidi::paragraph(card.caption.clone())),
             )
             .child(icon_button(
                 ("dock-preview-close", win_id),
@@ -448,7 +546,7 @@ impl PreviewPopover {
                     .object_fit(ObjectFit::Contain),
             ),
             None => well.child(super::super::workspaces::app_icon(
-                &w.app_id,
+                &card.app_id,
                 FALLBACK_ICON_PX,
                 palette.on_surface_variant,
                 mono,
@@ -466,12 +564,14 @@ impl PreviewPopover {
             .flex()
             .flex_col()
             .gap(px(TITLE_GAP_PX))
-            .when(w.activated, |el| el.bg(accent.with_alpha(FOCUSED_ALPHA).hsla()))
-            .when(!w.activated, |el| {
+            .when(card.activated, |el| {
+                el.bg(accent.with_alpha(FOCUSED_ALPHA).hsla())
+            })
+            .when(!card.activated, |el| {
                 el.hover(move |s| s.bg(hover.hsla()))
                     .active(move |s| s.bg(press.hsla()))
             })
-            .on_click(move |_, window, cx| activate_window(&target, window, cx))
+            .on_click(move |_, window, cx| activate_window(win_id, minimized, window, cx))
             .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
                 crate::windows::close(win_id, cx);
             })
@@ -492,19 +592,6 @@ impl Render for PreviewPopover {
             window.remove_window();
             return div().into_any_element();
         }
-        // Sync Wayland hover state via `window.is_window_hovered()` (the same
-        // pattern `DockView::sync_reveal` uses), since GPUI does not always
-        // deliver `on_hover(false)` when exiting a shrunk input region.
-        let hovered_now = window.is_window_hovered();
-        if !hovered_now {
-            let was_inside = cx
-                .try_global::<State>()
-                .is_some_and(|s| s.pointer_inside);
-            if was_inside {
-                cx.default_global::<State>().pointer_inside = false;
-                cx.defer(schedule_close);
-            }
-        }
         let palette = mandara_core::frame_palette(window, cx);
         let cfg = crate::state::config(cx).read(cx).get();
         let dock_cfg = cfg.dock_sanitized();
@@ -513,9 +600,8 @@ impl Render for PreviewPopover {
             return div().into_any_element();
         }
         let scale = window.scale_factor();
-        let wins = self.matching_windows(cx);
-        let (pw, ph) = panel_size(wins.len(), &dock_cfg);
         let (ow, oh) = super::output_size(&self.target.monitor, cx);
+        let (pw, ph) = panel_size(self.cards.len(), &dock_cfg, ow);
         let (px0, py0) = popover_origin(
             dock_cfg.position,
             (ow, oh),
@@ -544,13 +630,8 @@ impl Render for PreviewPopover {
         let radius = crate::style::radius(POPOVER_RADIUS_PX);
         let mono = cfg.appearance.bar_icons == mandara_config::IconStyle::Monochrome;
         let (cw, _) = card_size(&dock_cfg);
-
         let opacity = self.sheet.step(false, window, cx).clamp(0.0, 1.0);
 
-        let cards: Vec<_> = wins
-            .iter()
-            .map(|w| self.render_card(w, cw, mono, &palette, window, cx))
-            .collect();
         let row = div()
             .id("dock-preview-row")
             .size_full()
@@ -558,7 +639,11 @@ impl Render for PreviewPopover {
             .track_scroll(&self.scroll)
             .row()
             .gap(px(GAP_PX))
-            .children(cards);
+            .children(
+                self.cards
+                    .iter()
+                    .map(|c| Self::render_card(c, cw, mono, &palette, window, cx)),
+            );
 
         let panel = div()
             .id("dock-preview-popover")
@@ -641,5 +726,18 @@ mod tests {
         // Right dock places to the left of the anchor crest.
         let (rrx, _) = popover_origin(DockPosition::Right, output, (1790.0, 500.0, 120.0, 60.0), panel, 10.0, 8.0);
         assert!((rrx - (1790.0 - 10.0 - 450.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn panel_size_hard_caps_width_to_output_viewport() {
+        let cfg = DockConfig {
+            preview_width: 320.0,
+            preview_count: 8,
+            ..DockConfig::default()
+        };
+        let (w, _) = panel_size(8, &cfg, 1920.0);
+        assert_eq!(w, 1920.0 - EDGE_MARGIN_PX * 2.0);
+        let (small_w, _) = panel_size(2, &cfg, 1920.0);
+        assert!(small_w < 1920.0);
     }
 }

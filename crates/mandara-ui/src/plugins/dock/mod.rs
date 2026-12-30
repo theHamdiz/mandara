@@ -709,6 +709,10 @@ pub struct DockView {
     /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
     /// deferring a closure on every frame when unchanged).
     last_natural_width: Option<f32>,
+    /// App key whose preview was dismissed by clicking its dock icon. Stays set
+    /// until the pointer moves to a different item or leaves the dock so the
+    /// preview does not immediately reopen under the cursor.
+    preview_dismissed: Option<String>,
 }
 
 impl DockView {
@@ -822,6 +826,7 @@ impl DockView {
             atlas_gen: atlas::generation(),
             inline_fallback: initial_fallback,
             last_natural_width: None,
+            preview_dismissed: None,
         }
     }
 
@@ -938,7 +943,8 @@ impl DockView {
             self.hovered = None;
             self.hover_since = None;
             self.tip_task = None;
-            previews::schedule_close(cx);
+            self.preview_dismissed = None;
+            previews::schedule_close_on(&self.monitor, cx);
         }
         self.sync_timers(cx);
         cx.notify();
@@ -992,6 +998,9 @@ impl DockView {
                 if !window.is_window_hovered() {
                     self.pointer = None;
                     self.hovered = None;
+                } else {
+                    self.reveal.pointer(true);
+                    self.hide_task = None;
                 }
             }
             self.sync_timers(cx);
@@ -1071,6 +1080,7 @@ impl DockView {
             }
             Kind::App => {
                 previews::close(cx);
+                self.preview_dismissed = Some(key.to_string());
                 match item.windows.as_slice() {
                 [] => launch_item(&item, None, cx),
                 list => match self.cfg.click_behavior {
@@ -2013,6 +2023,9 @@ impl Render for DockView {
             }));
         }
         let cfg = &self.cfg;
+        if self.hovered.as_deref() != self.preview_dismissed.as_deref() {
+            self.preview_dismissed = None;
+        }
         // Anchor for hover window previews: extends to the icon's maximum
         // magnified crest so zooming never covers or bounces the thumbnails.
         let preview_anchor = |r: (f32, f32, f32, f32), cx: &App| -> (f32, f32, f32, f32) {
@@ -2024,37 +2037,46 @@ impl Render for DockView {
             };
             let rest_band = cfg.margin + cfg.padding * 2.0 + cfg.icon_size + max_grow;
             match cfg.position {
-                DockPosition::Bottom => (r.0, oh - rest_band, r.2, rest_band),
+                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - rest_band, r.2, rest_band),
                 DockPosition::Left => (0.0, r.1, rest_band, r.3),
                 DockPosition::Right => (ow - rest_band, r.1, rest_band, r.3),
             }
         };
-        let preview_open = previews::is_open(cx);
-        let preview_candidate = self
+        let preview_open = previews::is_open_on(&self.monitor, cx);
+        let preview_item = self
             .hovered
-            .as_ref()
-            .filter(|_| {
+            .as_deref()
+            .filter(|h| {
                 cfg.window_previews
                     && removing.is_none()
                     && dragging.is_none()
                     && (!self.reveal.pinned || preview_open)
                     && shown > 0.5
                     && tip_ready
+                    && self.preview_dismissed.as_deref() != Some(*h)
             })
             .and_then(|h| {
-                let item = list.iter().find(|i| &i.key == h)?;
+                let item = list.iter().find(|i| i.key == h)?;
                 if !item.is_app() || item.windows.is_empty() {
                     return None;
                 }
                 let (_, r) = rects.iter().find(|(k, _)| k == h)?;
-                Some((
-                    item.key.clone(),
-                    item.windows.iter().map(|w| w.id).collect::<Vec<u64>>(),
-                    preview_anchor(*r, cx),
-                ))
+                Some((item, *r))
             });
-        if let Some((key, window_ids, anchor)) = preview_candidate {
-            if previews::open_key(cx).as_deref() != Some(key.as_str()) {
+        if let Some((item, r)) = preview_item {
+            if previews::matches_target(
+                &self.monitor,
+                &item.key,
+                item.windows.iter().map(|w| w.id),
+                cx,
+            ) {
+                if previews::has_close_task(cx) {
+                    cx.defer(previews::cancel_close);
+                }
+            } else {
+                let key = item.key.clone();
+                let window_ids: Vec<u64> = item.windows.iter().map(|w| w.id).collect();
+                let anchor = preview_anchor(r, cx);
                 let monitor = self.monitor.clone();
                 cx.defer(move |cx| {
                     previews::show(
@@ -2067,11 +2089,10 @@ impl Render for DockView {
                         cx,
                     );
                 });
-            } else if previews::has_close_task(cx) {
-                cx.defer(previews::cancel_close);
             }
         } else if preview_open && removing.is_none() && !previews::has_close_task(cx) {
-            cx.defer(previews::schedule_close);
+            let monitor = self.monitor.clone();
+            cx.defer(move |cx| previews::schedule_close_on(&monitor, cx));
         }
 
         let showing_preview_for = |h: &str| {
@@ -2770,6 +2791,7 @@ fn reconcile(cx: &mut App) {
                 true
             }
             Some(ExistingSurfaceAction::Close) => {
+                previews::close_on(name, cx);
                 let _ = h.update(cx, |_, window, _| window.remove_window());
                 false
             }
@@ -2781,6 +2803,7 @@ fn reconcile(cx: &mut App) {
     docks.retain(|(name, _, h)| {
         let close = to_close.contains(name);
         if close {
+            previews::close_on(name, cx);
             let _ = h.update(cx, |_, window, _| window.remove_window());
         }
         !close
