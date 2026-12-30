@@ -260,6 +260,7 @@ impl StudioView {
     /// The screen, with the picked bar on its edge and the others beside it.
     fn bar_stage(&mut self, cfg: &ShellConfig, view: &ShellConfig, picked: &str, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let bar = view.bar();
+        let layout = bar.effective_layout();
         let standing = bar.position.is_vertical();
         let (w, h) = (self.page.column_w - 2.0 * SPACE_14_PX, if standing { STAGE_STANDING_H_PX } else { STAGE_LYING_H_PX });
         let item = item_px([bar.left.len(), bar.center.len(), bar.right.len()], if standing { h } else { w });
@@ -273,7 +274,7 @@ impl StudioView {
             .bg(mandara_core::oklab_gradient(STAGE_SKY_DEG, p.surface_dim, p.surface_dim.mix(p.primary, ALPHA_14)))
             .children(thumb.map(|wall| img(wall).absolute().top_0().left_0().size_full().rounded(px(RADIUS_14_PX)).object_fit(gpui::ObjectFit::Cover)));
         // Past the picked bar where they share its edge.
-        let depth = item + 2.0 * BAR_PAD_PX + if bar.layout.is_attached() && !bar.floating_frame { 0.0 } else { BAR_FLOAT_PX };
+        let depth = item + 2.0 * BAR_PAD_PX + if layout.is_attached() && !bar.floating_frame { 0.0 } else { BAR_FLOAT_PX };
         let mut taken = [0_u8; EDGES.len()];
         for (id, other) in cfg.bars.in_order().filter(|(id, _)| *id != picked) {
             let at = EDGES.iter().position(|e| *e == other.position).unwrap_or_default();
@@ -310,8 +311,9 @@ impl StudioView {
     /// The picked bar with its items, in the shape of its style.
     fn drawn_bar(&self, cfg: &ShellConfig, bar: &BarConfig, item: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let standing = bar.position.is_vertical();
-        let body = body_of(bar.layout);
-        let flush = bar.layout.is_attached() && !bar.floating_frame;
+        let layout = bar.effective_layout();
+        let body = body_of(layout);
+        let flush = layout.is_attached() && !bar.floating_frame;
         let fill = mandara_ui::shell::frame_color(p).with_alpha(bar.opacity.clamp(ALPHA_30, 1.0)).hsla();
         let thick = px(item + 2.0 * BAR_PAD_PX);
         let round = px(bar.corner_radius.min(item / 2.0 + BAR_PAD_PX));
@@ -348,7 +350,7 @@ impl StudioView {
             return frame.child(ends).into_any_element();
         }
         let strip = div().size_full().px(px(if standing { 0.0 } else { BAR_PAD_PX })).py(px(if standing { BAR_PAD_PX } else { 0.0 })).bg(fill).child(ends);
-        let strip = if bar.layout == BarLayout::Notch {
+        let strip = if layout == BarLayout::Notch {
             let inset = gpui::relative(NOTCH_INSET);
             let frame = if standing { frame.py(inset) } else { frame.px(inset) };
             let strip = match bar.position {

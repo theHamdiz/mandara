@@ -8526,7 +8526,7 @@
 "Mandara uses native Plasma protocols; KWin’s configuration stays unchanged" = "Mandara 使用 Plasma 原生协议；KWin 配置保持不变"
 "KWin: startup entry {path}" = "KWin：启动条目 {path}"
 "The lock screen did not confirm that the session is locked" = "锁屏未确认会话已锁定"
-"Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies." = "请在 Plasma 系统设置中更改分辨率、缩放和显示器排列。下方的外壳放置设置仍然有效。"
+"Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell." = "请在 Plasma 系统设置中更改分辨率、缩放和显示器排列。外壳的显示位置仍在“{tab}”标签页中设置。"
 "KWin has no standalone configuration checker. Its settings are managed in Plasma System Settings." = "KWin 没有独立的配置检查器。其设置由 Plasma 系统设置管理。"
 "River's init controls startup; add or remove Mandara there" = "River 的 init 控制自动启动；请在其中添加或移除 Mandara"
 "No supported compositor is installed ({compositors})." = "未安装支持的合成器（{compositors}）。"

@@ -207,9 +207,17 @@ impl StudioView {
                     bar.enabled = !bar.enabled;
                 }
             }),
-            ManagerAct::Reorder { id, to } => update_config(cx, |c| {
-                c.bars.reorder(&id, to);
-            }),
+            ManagerAct::Reorder { id, to } => {
+                // With none picked the page shows the main bar, and the new
+                // order may make that another one: stay on the one shown.
+                let bars = &mandara_ui::state::config(cx).read(cx).get().bars;
+                if self.selected_bar.as_deref().is_none_or(|picked| bars.get(picked).is_none()) {
+                    self.selected_bar = bars.primary_id().map(str::to_string);
+                }
+                update_config(cx, |c| {
+                    c.bars.reorder(&id, to);
+                });
+            }
             ManagerAct::Remove(id) => {
                 update_config(cx, |c| {
                     c.bars.remove(&id);

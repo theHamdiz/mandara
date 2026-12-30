@@ -162,7 +162,8 @@ fn sample_levels(n: usize) -> Vec<f32> {
 
 /// The tab with the volume sliders, and the tabs that show the mixer.
 const VOLUME_TAB: &str = "volume";
-const MIXER_TABS: [&str; 2] = [VOLUME_TAB, "devices"];
+const DEVICES_TAB: &str = "devices";
+const MIXER_TABS: [&str; 2] = [VOLUME_TAB, DEVICES_TAB];
 
 impl StudioView {
     /// Starts the event watcher and the refresh loop (once per visit).
@@ -227,6 +228,7 @@ impl StudioView {
             state(cx).mixer.clone()
         });
         let mut body: Vec<AnyElement> = Vec::with_capacity(4);
+        let mut outputs_known = Vec::new();
         match mixer {
             Some(None) => body.push(card(p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Reading audio devices…"))).into_any_element()),
             Some(Some(Err(e))) => body.push(super::grouped::notice("volume-off", p.warning_amber, t("The audio server isn't reachable"), tf("PipeWire (pipewire-pulse) or PulseAudio must be running: {error}", &[("error", &e)]), p)),
@@ -247,12 +249,14 @@ impl StudioView {
                 );
                 let routes = self.routes(cfg, &m.outputs, p, cx);
                 body.push(titled(tk("Per-app output"), routes.into_any_element()));
-                body.push(self.equalizer_card(cfg, &m.outputs, p, cx));
+                outputs_known = m.outputs;
             }
             None => {}
         }
         match tab.slug {
             VOLUME_TAB => body.push(self.tab_rows(tab, cfg, p, cx)),
+            // Its presets and its switch work without an audio server too.
+            DEVICES_TAB => body.push(self.equalizer_card(cfg, &outputs_known, p, cx)),
             "media" => {
                 let preview = self.visualizer_preview(cfg, p, cx);
                 body.push(titled(tk("Visualizer preview"), preview.into_any_element()));

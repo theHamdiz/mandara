@@ -593,7 +593,9 @@ impl StudioView {
                         p,
                     )))
                     .child(button(SharedString::from(format!("displays-link-{}", kind.id())), "monitor", t("Choose displays"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.show(Section::Displays, cx);
+                        if let Some(tab) = crate::registry::section_tabs::of(Section::Displays).iter().find(|tab| tab.slug == SHELL) {
+                            this.show_section_tab(tab, cx);
+                        }
                         // The Displays page's Bar row edits this bar.
                         this.displays_bar = bar.clone();
                         cx.notify();
@@ -1056,7 +1058,7 @@ impl StudioView {
             }
             Some(Err(e)) => {
                 let detail = if running_target() == Some(Target::KWin) {
-                    t("Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies.").to_string()
+                    tf("Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell.", &[("tab", &t("Shell"))])
                 } else {
                     e
                 };

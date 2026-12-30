@@ -8287,7 +8287,7 @@
 "Mandara uses native Plasma protocols; KWin’s configuration stays unchanged" = "Mandara memakai protokol asli Plasma; konfigurasi KWin tidak berubah"
 "KWin: startup entry {path}" = "KWin: entri mulai otomatis {path}"
 "The lock screen did not confirm that the session is locked" = "Layar kunci tidak mengonfirmasi bahwa sesi terkunci"
-"Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies." = "Ubah resolusi, skala dan susunan layar di Pengaturan Sistem Plasma. Penempatan shell di bawah tetap berlaku."
+"Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell." = "Ubah resolusi, skala dan susunan layar di Pengaturan Sistem Plasma. Tab {tab} tetap mengatur tempat shell muncul."
 "KWin has no standalone configuration checker. Its settings are managed in Plasma System Settings." = "KWin tidak memiliki pemeriksa konfigurasi mandiri. Pengaturannya dikelola di Pengaturan Sistem Plasma."
 "River's init controls startup; add or remove Mandara there" = "Init River mengatur mulai otomatis; tambahkan atau hapus Mandara di sana"
 "No supported compositor is installed ({compositors})." = "Tidak ada kompositor yang didukung terpasang ({compositors})."

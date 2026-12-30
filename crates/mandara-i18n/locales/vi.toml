@@ -8355,7 +8355,7 @@
 "Both buttons together click the middle one (MangoWM, Niri, Sway, River, scroll)" = "Nhấn đồng thời hai nút sẽ nhấn nút giữa (MangoWM, Niri, Sway, River, scroll)"
 "Bounce only while music plays" = "Chỉ nảy khi đang phát nhạc"
 "Cancelled — nothing was changed." = "Đã hủy — không có gì thay đổi."
-"Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies." = "Đổi độ phân giải, tỷ lệ và cách sắp xếp màn hình trong Cài đặt hệ thống Plasma. Vị trí shell bên dưới vẫn có hiệu lực."
+"Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell." = "Đổi độ phân giải, tỷ lệ và cách sắp xếp màn hình trong Cài đặt hệ thống Plasma. Thẻ {tab} vẫn quyết định shell xuất hiện ở đâu."
 "Changes the bar's style, position and height. Your items stay unless you choose to replace them." = "Đổi kiểu, vị trí và chiều cao thanh. Các mục được giữ lại trừ khi bạn chọn thay thế."
 "Check KDE Connect while the phone panel is open" = "Kiểm tra KDE Connect khi bảng điện thoại đang mở"
 "Checking the release signature…" = "Đang kiểm tra chữ ký bản phát hành…"

@@ -8548,7 +8548,7 @@
 "Mandara uses native Plasma protocols; KWin’s configuration stays unchanged" = "Mandara использует родные протоколы Plasma; конфигурация KWin не меняется"
 "KWin: startup entry {path}" = "KWin: запись автозапуска {path}"
 "The lock screen did not confirm that the session is locked" = "Экран блокировки не подтвердил блокировку сеанса"
-"Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies." = "Разрешение, масштаб и расположение экранов меняются в параметрах системы Plasma. Размещение оболочки ниже по-прежнему применяется."
+"Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell." = "Разрешение, масштаб и расположение экранов меняются в параметрах системы Plasma. Где показывать оболочку, по-прежнему задаётся на вкладке «{tab}»."
 "KWin has no standalone configuration checker. Its settings are managed in Plasma System Settings." = "У KWin нет отдельной проверки конфигурации. Его настройки находятся в параметрах системы Plasma."
 "River's init controls startup; add or remove Mandara there" = "Запуском управляет init River; добавьте или удалите Mandara в нём"
 "No supported compositor is installed ({compositors})." = "Поддерживаемый композитор не установлен ({compositors})."

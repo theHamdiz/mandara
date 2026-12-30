@@ -42,7 +42,10 @@ fn count(tab: &SectionTab, cfg: &ShellConfig) -> Option<TabCount> {
 impl StudioView {
     /// Opens the page of `tab` on it, from the top.
     pub fn show_section_tab(&mut self, tab: &'static SectionTab, cx: &mut Context<Self>) {
+        // Another tab of the page keeps the bar its display choices are for.
+        let bar = self.displays_bar.take().filter(|_| self.section == tab.section);
         self.show(tab.section, cx);
+        self.displays_bar = bar;
         if self.section_tab != Some(tab) {
             self.section_tab = Some(tab);
             self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));

@@ -8287,7 +8287,7 @@
 "Mandara uses native Plasma protocols; KWin’s configuration stays unchanged" = "Mandara مقامی Plasma پروٹوکول استعمال کرتا ہے؛ KWin کی ترتیب تبدیل نہیں ہوتی"
 "KWin: startup entry {path}" = "KWin: آغاز کا اندراج {path}"
 "The lock screen did not confirm that the session is locked" = "لاک اسکرین نے سیشن کے مقفل ہونے کی تصدیق نہیں کی"
-"Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies." = "ریزولیوشن، اسکیل اور ڈسپلے کی ترتیب Plasma کی سسٹم ترتیبات میں بدلیں۔ نیچے شیل کی جگہ کی ترتیبات بدستور لاگو ہوتی ہیں۔"
+"Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell." = "ریزولیوشن، اسکیل اور ڈسپلے کی ترتیب Plasma کی سسٹم ترتیبات میں بدلیں۔ شیل کہاں دکھے، یہ اب بھی {tab} ٹیب میں طے ہوتا ہے۔"
 "KWin has no standalone configuration checker. Its settings are managed in Plasma System Settings." = "KWin کا الگ ترتیب جانچنے والا آلہ نہیں ہے۔ اس کی ترتیبات Plasma کی سسٹم ترتیبات میں منظم ہوتی ہیں۔"
 "River's init controls startup; add or remove Mandara there" = "River کی init فائل آغاز کو کنٹرول کرتی ہے؛ وہیں Mandara شامل کریں یا ہٹائیں"
 "No supported compositor is installed ({compositors})." = "کوئی معاون کمپوزیٹر نصب نہیں ہے ({compositors})۔"

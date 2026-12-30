@@ -8355,7 +8355,7 @@
 "Both buttons together click the middle one (MangoWM, Niri, Sway, River, scroll)" = "Os dois botões juntos acionam o botão do meio (MangoWM, Niri, Sway, River, scroll)"
 "Bounce only while music plays" = "Pular apenas enquanto houver música tocando"
 "Cancelled — nothing was changed." = "Cancelado — nada foi alterado."
-"Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies." = "Altere a resolução, a escala e a disposição das telas nas Configurações do Sistema do Plasma. O posicionamento do shell abaixo continua valendo."
+"Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell." = "Altere a resolução, a escala e a disposição das telas nas Configurações do Sistema do Plasma. A aba {tab} continua definindo onde o shell aparece."
 "Changes the bar's style, position and height. Your items stay unless you choose to replace them." = "Altera o estilo, a posição e a altura da barra. Seus itens permanecem, a menos que você escolha substituí-los."
 "Check KDE Connect while the phone panel is open" = "Verificar o KDE Connect enquanto o painel do telefone estiver aberto"
 "Checking the release signature…" = "Verificando a assinatura da versão…"

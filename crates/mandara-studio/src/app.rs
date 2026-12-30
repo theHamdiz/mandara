@@ -631,6 +631,10 @@ impl StudioView {
                 mandara_services::memory::request_trim();
             });
         }
+        if self.section == Section::Power {
+            // The restart targets are read again on the next visit.
+            power_page::forget_boot(cx);
+        }
         self.set_section(section);
         self.query.clear();
         self.search.update(cx, |f, _| f.value.clear());

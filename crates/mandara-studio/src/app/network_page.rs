@@ -100,6 +100,8 @@ struct NetStudio {
     saved: Loaded<Vec<SavedWifi>>,
     devices: Loaded<Vec<DeviceDetails>>,
     hotspot: Option<HotspotInfo>,
+    /// Why the hotspot couldn't be read; what was known stays.
+    hotspot_error: Option<String>,
     /// The hotspot's name / password revealed for sharing.
     share: Option<(String, Option<String>)>,
     bt: Loaded<BtStatus>,
@@ -123,7 +125,7 @@ const BLUETOOTH_TAB: &str = "bluetooth";
 enum Read {
     Connections(Result<Vec<DeviceDetails>, String>, Result<Vec<SavedWifi>, String>),
     Vpns(Result<Vec<VpnInfo>, String>),
-    Hotspot(Option<HotspotInfo>),
+    Hotspot(Result<Option<HotspotInfo>, String>),
 }
 
 fn st(cx: &mut gpui::App) -> &mut NetStudio {
@@ -180,7 +182,7 @@ impl StudioView {
                     let text = |e| format!("{e:#}");
                     Ok(match tab {
                         VPN_TAB => Read::Vpns(nm_admin::vpns(nm).map_err(text)),
-                        HOTSPOT_TAB => Read::Hotspot(nm_admin::hotspot_status(nm, false).ok().flatten()),
+                        HOTSPOT_TAB => Read::Hotspot(nm_admin::hotspot_status(nm, false).map_err(text)),
                         _ => Read::Connections(nm.devices().map_err(text), nm_admin::saved_wifi(nm).map_err(text)),
                     })
                 }),
@@ -194,15 +196,16 @@ impl StudioView {
                             s.saved = Some(saved);
                         }
                         Ok(Read::Vpns(vpns)) => s.vpns = Some(vpns),
-                        Ok(Read::Hotspot(hotspot)) => {
+                        Ok(Read::Hotspot(Err(e))) => s.hotspot_error = Some(e),
+                        Ok(Read::Hotspot(Ok(hotspot))) => {
+                            s.hotspot_error = None;
                             if !hotspot.as_ref().is_some_and(|h| h.active) {
                                 s.share = None;
                             }
                             s.hotspot = hotspot;
                         }
                         Err(e) if tab == VPN_TAB => s.vpns = Some(Err(e)),
-                        // The hotspot's card stays as it was: off.
-                        Err(_) if tab == HOTSPOT_TAB => {}
+                        Err(e) if tab == HOTSPOT_TAB => s.hotspot_error = Some(e),
                         Err(e) => {
                             s.saved = Some(Err(e.clone()));
                             s.devices = Some(Err(e));
@@ -275,7 +278,10 @@ impl StudioView {
         // What there is comes first, its settings after it.
         match tab.slug {
             VPN_TAB => body.push(self.net_vpn(p, cx)),
-            HOTSPOT_TAB => body.push(self.net_hotspot(cfg, p, cx)),
+            HOTSPOT_TAB => {
+                body.extend(st(cx).hotspot_error.clone().map(|e| super::grouped::notice("wifi-off", p.warning_amber, t("NetworkManager isn't reachable"), e, p)));
+                body.push(self.net_hotspot(cfg, p, cx));
+            }
             BLUETOOTH_TAB => body.push(self.net_bluetooth(cfg, p, cx)),
             _ => {
                 let details = self.net_details(p, cx);

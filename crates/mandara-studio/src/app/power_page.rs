@@ -180,6 +180,22 @@ fn st(cx: &mut gpui::App) -> &mut PowerStudio {
     cx.default_global::<PowerStudio>()
 }
 
+/// Lets the next visit of the Session menu tab read the restart targets
+/// again; the ones known stay until then.
+pub(super) fn forget_boot(cx: &mut gpui::App) {
+    st(cx).boot_asked = false;
+}
+
+/// How a button's command went: (text, worked).
+fn outcome((text, ok): (String, bool), p: &MandaraPalette) -> gpui::Div {
+    div()
+        .row()
+        .items_center()
+        .text_size(px(TEXT_12_PX))
+        .text_color(if ok { p.on_surface_variant.hsla() } else { p.urgent_coral.hsla() })
+        .child(text)
+}
+
 /// `90` → "1 min 30 s", `600` → "10 min", `0` → "Never".
 pub(crate) fn duration_label(s: u32) -> String {
     match s {
@@ -391,6 +407,7 @@ impl StudioView {
                 Self::power_loop(cx);
                 body.push(self.tab_rows(tab, cfg, p, cx));
                 body.push(self.hooks_editor(cfg, p, cx));
+                body.extend(st(cx).message.clone().map(|message| outcome(message, p).into_any_element()));
             }
             _ => {
                 Self::power_loop(cx);
@@ -605,20 +622,7 @@ impl StudioView {
                     )
                 }))
             })
-            .when_some(message, |el, (text, ok)| {
-                el.child(
-                    div()
-                        .row()
-                        .items_center()
-                        .text_size(px(TEXT_12_PX))
-                        .text_color(if ok {
-                            p.on_surface_variant.hsla()
-                        } else {
-                            p.urgent_coral.hsla()
-                        })
-                        .child(text),
-                )
-            });
+            .children(message.map(|message| outcome(message, p)));
 
         let timeline = if enabled {
             self.timeline(&get("stages"), idle_for, p)
