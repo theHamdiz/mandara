@@ -3579,7 +3579,18 @@ impl Interactivity {
                     let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);
 
-                    // Mandara patch: an inner area already moved by these.
+                    if restrict_scroll_to_axis
+                        && event.delta.precise()
+                        && let Some(ongoing_scroll) = &ongoing_scroll
+                    {
+                        ongoing_scroll
+                            .borrow_mut()
+                            .filter(&mut delta, event.touch_phase);
+                    }
+
+                    // Mandara patch: an inner area already moved by these. The
+                    // filter above still saw the whole movement: what is left
+                    // of it could point the other way.
                     let taken = window.scroll_taken;
                     if taken.x {
                         delta.x = Pixels::ZERO;
@@ -3589,15 +3600,6 @@ impl Interactivity {
                     }
                     // What is left must not turn into the direction taken.
                     let keep_directions = restrict_scroll_to_axis || taken.x || taken.y;
-
-                    if restrict_scroll_to_axis
-                        && event.delta.precise()
-                        && let Some(ongoing_scroll) = &ongoing_scroll
-                    {
-                        ongoing_scroll
-                            .borrow_mut()
-                            .filter(&mut delta, event.touch_phase);
-                    }
 
                     let mut delta_x = match overflow.x {
                         Overflow::Scroll if !delta.x.is_zero() => delta.x,
@@ -6681,5 +6683,60 @@ mod tests {
         // The box moves by the larger part of each; the page by the rest.
         assert_eq!(inner.offset(), point(px(-4.), px(-20.)));
         assert_eq!(page.offset(), point(px(-10.), px(-3.)));
+    }
+
+    /// A page kept to one direction, with a box 6 px too tall inside.
+    struct RestrictedPage {
+        page: ScrollHandle,
+        inner: ScrollHandle,
+    }
+
+    impl Render for RestrictedPage {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inner = div()
+                .id("inner")
+                .flex_none()
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.inner)
+                .child(div().h(px(106.)));
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.page)
+                .child(div().h(px(3000.)).child(inner))
+        }
+    }
+
+    #[gpui::test]
+    fn a_slanted_gesture_goes_on_past_the_inner_areas_end(cx: &mut TestAppContext) {
+        let page = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (page, inner) = (page.clone(), inner.clone());
+                move |_, _| RestrictedPage { page, inner }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            // One gesture: the box takes the first two, the page the rest.
+            for _ in 0..4 {
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(50.), px(50.)),
+                        delta: ScrollDelta::Pixels(point(px(-1.), px(-3.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            }
+        })
+        .unwrap();
+        assert_eq!(inner.offset().y, px(-6.));
+        assert_eq!(page.offset().y, px(-6.));
     }
 }
