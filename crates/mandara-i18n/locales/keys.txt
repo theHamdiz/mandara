@@ -155,6 +155,11 @@ A backup source must be a folder outside the backup repository.
 A badge on apps with two or more windows (when no notifications are unread)
 A bar chip (the Privacy plugin) and a pill while apps use your microphone, camera or screen
 A bar item and panel with today's time per app and the last seven days. Recorded only on this computer.
+A bar on a side edge always stays on screen
+A bar on a side edge is always an edge frame
+A bar on a side edge shares no edge with the launcher: it opens from the bare screen edge, beside the bar.
+A bar on a side edge uses Width on a side edge
+A bar on a side edge, edge frame and hairline only
 A bar pill that scripts, builds and AI agents report progress to
 A big clock, your picture over a glass field, everything floating on the backdrop
 A blocky game-style title screen for your boot menu
@@ -326,6 +331,8 @@ A random effect plays each time
 A random style
 A reader for RSS, Atom and JSON feeds
 A reader for RSS, Atom and JSON feeds: one timeline, folders, saved articles, search and a clean reader view
+A regular sidebar holds this edge now; choose Widget sidebar for an edge under Bars → Sidebars to use it
+A regular sidebar runs along this edge
 A ring of icons around the pointer, or the classic list
 A round knob on the end of the fill that stretches into a pill while you hold it
 A rounded field with an accent edge while you type
@@ -344,13 +351,6 @@ A shortcut has too many arguments or an oversized value.
 A shortcut sequence can contain at most four keys.
 A shortcut value cannot contain a null character.
 A shutter when a capture is taken
-A side bar always stays on screen
-A side bar holds this edge now; choose Sidebar for an edge under Bars → Sidebars to use the sidebar
-A side bar is a slim bar of items, like the top bar standing on its side. The sidebar is the panel that slides out with tabs and cards. Each edge holds one of them, or nothing.
-A side bar is always an edge frame
-A side bar runs along this edge
-A side bar shares no edge with the launcher: it opens from the bare screen edge, beside the bar.
-A side bar uses Side bar width
 A signature couldn't be verified
 A single TOML file you can keep, share or import on another machine. Existing files are never overwritten.
 A single column sits in the middle instead of at the left edge
@@ -361,7 +361,7 @@ A slim rail under a large raised knob that takes the accent when on
 A small pill, or the dock's own glass and grain
 A smoothed spectrum along the screen edge, with a soft glow; only while music plays
 A soft halo under the lines
-A soft shadow under separate side bars
+A soft shadow under separate regular sidebars
 A soft shadow under the bar
 A soft tick as the brightness moves
 A soft tick as the volume moves
@@ -371,7 +371,7 @@ A tab needs a name
 A talent is formed in stillness, a character in the world's torrent.
 A tall pill with the track down its side
 A task needs text after its list name.
-A thin border round the whole display, joined to a side bar or a flush edge frame or hairline; it reserves no space of its own
+A thin border round the whole display, joined to a bar on a side edge or a flush edge frame or hairline; it reserves no space of its own
 A thin line along a popup's edge shows the time left
 A thin specular highlight around the glass
 A thin strip dense with live stats
@@ -784,7 +784,7 @@ Antoine de Saint-Exupéry
 Anton Chekhov
 Any grade
 Any picture, cut out with a white border
-Any screen edge; panels open toward the middle (sideways from a side bar)
+Any screen edge; panels open toward the middle (sideways from a bar on a side edge)
 Anyone can hold the helm when the sea is calm.
 AnythingLLM manages the token limit in its workspace settings
 App
@@ -3478,7 +3478,7 @@ Give at least one time, like 08:00
 Give generously
 Give one bar a style preset's look (its items stay), or none for plain
 Give one display its own wallpaper (clear = follow the main one)
-Give one side bar a bar style's item look (shapes, colour and inset), or none for the shared side bar look
+Give one regular sidebar a bar style's item look (shapes, colour and inset), or none for the shared regular sidebar look
 Give the bar a style preset's look (your items stay), or none for the plain bar
 Give the edge to the new setting
 Give the event a title
@@ -3773,7 +3773,7 @@ How an icon calls you when its app has an urgent window or a critical notificati
 How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
-How blurred your wallpaper is behind the glass menu and glass side bars
+How blurred your wallpaper is behind the glass menu and regular glass sidebars
 How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel borders
 How chips and choices between options look
@@ -3792,7 +3792,7 @@ How long a key is held before it repeats
 How long a panel's result message (stopped, copied, failed…) stays up
 How long a slideshow change takes
 How long a wallpaper change takes
-How long an unpinned side bar waits after the pointer leaves before it slides away
+How long an unpinned regular sidebar waits after the pointer leaves before it slides away
 How long each typed letter stays a shape before morphing into a dot
 How long hover-opened panels, the launcher and the session menu wait after the pointer leaves
 How long popups stay
@@ -3802,7 +3802,7 @@ How long the panel's sleep timer runs before the radio fades out
 How long the pointer must rest in the corner
 How long the pointer must rest on an edge first
 How long the pointer rests on an icon before its name shows; then it follows the pointer at once
-How long the pointer rests on the edge before an unpinned side bar slides out
+How long the pointer rests on the edge before an unpinned regular sidebar slides out
 How long to hold
 How long to look at something 6 metres away
 How long you spend in each app, per day, with limits
@@ -3866,9 +3866,9 @@ How thick the outline's strokes are
 How to publish a plugin
 How visible the grain is; it always stays subtle
 How well said the aged farmer to his son, O light of my eyes, thou wilt not reap save that which thou hast sown.
-How wide each item is across the side bar
+How wide each item is across the regular sidebar
 How wide each picture is
-How wide each side bar is
+How wide each regular sidebar is
 How windows open, close, move and switch workspaces; written only to Mandara's drop-in, never to your own config
 How {compositor} reads Mandara's settings
 However hard it is, do not be the one who breaks the bond.
@@ -4230,7 +4230,6 @@ Item spacing
 Item style
 Items
 Its fonts are checked against the index, but nobody at Mandara has looked at them. Add only addresses you trust.
-Its items, shape and look. Drag plugins into its groups below.
 Its name (optional)
 Its output didn't appear in time
 Its own speed
@@ -4274,12 +4273,12 @@ Join a hidden network
 Join a saved network automatically, or not
 Join the bar
 Join the docker group (sudo usermod -aG docker $USER), then log out and back in
-Join the top bar and the side bars into one frame, or let them float apart
+Join the top bar and the regular sidebars into one frame, or let them float apart
 Join with the bar
-Joined side bars and the slab only
-Joined side bars draw the bar as the edge frame; your style comes back when they're separate
-Joined side bars hang from the bar as one frame
-Joined side bars share the bar's material, so the frame reads as one piece
+Joined regular sidebars and the slab only
+Joined regular sidebars draw the bar as the edge frame; your style comes back when they're separate
+Joined regular sidebars hang from the bar as one frame
+Joined regular sidebars share the bar's material, so the frame reads as one piece
 Joined to the bar, as one piece with it
 Joining {name}…
 Joins automatically
@@ -4510,7 +4509,7 @@ Left item shape
 Left item style
 Left or right bar only
 Left out {file}: {reason}
-Left side bar
+Left regular sidebar
 Left-handed
 Legacy display access can expose other applications
 Length
@@ -5184,7 +5183,7 @@ Mix matching emoji into every search
 Mix matching files into every search
 Mix matching wallpapers into every search
 Mix matching windows into every search
-Mixes each side bar's accent into its background
+Mixes each regular sidebar's accent into its background
 Mixes the theme accent into the bar's background
 Mixes the theme accent into the glass
 Miyamoto Musashi
@@ -5631,8 +5630,8 @@ No downloads yet
 No drive matching "{query}"
 No earlier system generation is available to roll back to.
 No earlier wallpaper
-No edge holds a side bar. Choose Side bar for an edge above to set one up.
-No edge holds the sidebar. The settings below also shape the power dock and the cards in panels.
+No edge holds a regular sidebar. Choose Regular sidebar for an edge above to set one up.
+No edge holds the widget sidebar. The settings below also shape the power dock and the cards in panels.
 No entities to show
 No environment variables or arguments
 No equalizer preset named "{name}"; see `mandara msg equalizer presets`
@@ -5974,7 +5973,7 @@ Notification server
 Notifications
 Notifications from your apps land here
 Notifications in their own tab after yours, instead of a card
-Notifications is a built-in tab after yours (switch it under Behaviour)
+Notifications is a built-in tab after yours. Turn it on or off in Settings.
 Notifications kept
 Notifications pop up as comic speech bubbles, their tail toward the notification corner
 Notifications tab
@@ -6149,7 +6148,7 @@ Only HOTP accounts have a counter
 Only Mandara's own plugins are removed this way; uninstall third-party plugins from their page in Studio → Plugins
 Only Reddit's own images are loaded
 Only a preview: your desktop stays as it is.
-Only a top or bottom bar joins the side bars
+Only a top or bottom bar joins the regular sidebars
 Only a wide rail of flower buttons in a coral screen frame, giant numerals and a calendar.
 Only at certain times
 Only build it, to see that it works
@@ -6223,6 +6222,7 @@ Open network
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
 Open on hover
+Open on right-click
 Open or close the main menu
 Open or close the shortcuts cheatsheet (bind this to a key yourself)
 Open sea: a full-width glowing wave, a katakana accent and one tiny pill.
@@ -6288,6 +6288,7 @@ Opens drives and folders from Mandara; empty uses your default
 Opens files and links
 Opens links from Mandara; empty uses your default
 Opens on Alt+Tab with live previews of your windows, most recent first
+Opens on right-click
 Opens on the first entry
 Opens on “{entry}”
 Opens the launcher
@@ -6575,12 +6576,12 @@ Pill labels
 Pill rows
 Pills
 Pin a plugin's panel open in the bar: outside clicks, focus changes and the launcher leave it open (its chip, Esc or panel close still close it). A floating panel docks back pinned
-Pin a side bar (it stays and windows tile beside it) or let it slide away until the pointer touches its edge
+Pin a regular sidebar (it stays and windows tile beside it) or let it slide away until the pointer touches its edge
 Pin an app to the top of the launcher
 Pin an entry (survives clears)
 Pin in Launcher
-Pin the left side bar
-Pin the right side bar
+Pin the left regular sidebar
+Pin the right regular sidebar
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
 Ping
 Pink noise
@@ -7164,6 +7165,11 @@ Regenerating the drop-in
 Region
 Region, window and screen capture, and screen recording
 Regular
+Regular sidebar
+Regular sidebar items
+Regular sidebar material
+Regular sidebar shape
+Regular sidebars
 Reinstall
 Reject
 Release notes
@@ -7409,7 +7415,7 @@ Right icon shape
 Right item inset
 Right item shape
 Right item style
-Right side bar
+Right regular sidebar
 Right tile
 Right-click empty bar space
 Right-click empty desktop to open it; changes apply the next time it opens.
@@ -7674,7 +7680,7 @@ Screen center
 Screen corners
 Screen edge
 Screen edge the capture toolbar sits on
-Screen edge the dock sits on (a side bar's edge is taken: the dock moves to the bottom there)
+Screen edge the dock sits on (a regular sidebar's edge is taken: the dock moves to the bottom there)
 Screen frame
 Screen power ✓
 Screen recorder
@@ -7874,7 +7880,7 @@ Sentences, 358
 Sentences, 439
 Separate bars, or one smooth wave
 Separate buttons close together; the chosen one fills and rounds fully
-Separate side bars: a glass pill per group, one island, or a slab along the whole edge
+Separate regular sidebars: a glass pill per group, one island, or a slab along the whole edge
 Separate up to 24 entity ids with spaces; empty shows the first available entities
 Separator style
 Separators
@@ -8077,7 +8083,7 @@ Show one topic (or all) in the card and panel
 Show one window or all of them
 Show only this tag / focus this workspace
 Show or hide every desktop widget at once (none is switched off)
-Show or hide one side bar
+Show or hide one regular sidebar
 Show or regenerate the depth mask of the current wallpaper (the depth plugin's `depth status` / `depth regenerate`)
 Show or switch what a plugin's bar item shows: its icon or a live chip
 Show over fullscreen apps
@@ -8148,15 +8154,6 @@ Shutter sound
 Siamese
 Side
 Side bar
-Side bar items
-Side bar material
-Side bar on the left
-Side bar on the right
-Side bar shape
-Side bar width
-Side bar, edge frame and hairline only
-Side bars
-Side bars on the left and right
 Side by side
 Side inset
 Side pill
@@ -8165,8 +8162,6 @@ Sidebar card community
 Sidebar inset
 Sidebar on hover
 Sidebar opacity
-Sidebar panel
-Sidebar tabs
 Sidebar width
 Sidebars
 Sidebars & hover
@@ -8245,8 +8240,6 @@ Slider visualizer style
 Slider with min and max, otherwise a number field
 Sliders
 Sliders as visualizers
-Slides out from the left edge: its tabs and cards, how it behaves and how it looks.
-Slides out from the right edge: its tabs and cards, how it behaves and how it looks.
 Slides out with tabs and cards
 Slideshow
 Slideshow transition
@@ -8330,7 +8323,7 @@ Space
 Space above and below each item's content
 Space between a floating bar and its panels
 Space between a panel's edge and its content (unset: none for the edge frame, a little for floating styles)
-Space between a separate side bar and the screen edge, and around the groups at its ends
+Space between a separate regular sidebar and the screen edge, and around the groups at its ends
 Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)
 Space between the items and the bar's long edges; larger turns items into tiles on the bar
 Space between the left bar's items and its long edges (unset: Item size)
@@ -8696,6 +8689,7 @@ Tabbed
 Tablet
 Tabs
 Tabs and buttons above the cards, or pinned at the bottom
+Tabs and widgets
 Tag & layout studio
 Tag the repository
 Tag {id}
@@ -8973,7 +8967,7 @@ The bar item shows the clock while you play
 The bar item shows your score while you play
 The bar item, or none for no bar item.
 The bar item, panel and sidebar card re-render: no restart
-The bar itself stands on this edge, so a side bar can't. The sidebar slides out beside it.
+The bar itself stands on this edge, so a regular sidebar can't. The widget sidebar slides out beside it.
 The bar runs along this edge
 The bar's battery chip breathes coral while the charge is critical
 The bar's battery chip breathes gently while it charges (never with Reduce motion)
@@ -9057,7 +9051,7 @@ The current recipe (style, seed, palette and every parameter)
 The current time, in milliseconds since the Unix epoch.
 The cursor disappears on a key press and returns when the pointer moves
 The cursor theme catalog (variants, licence, installed, active) and other installed themes
-The curves where a side bar meets the bar and the screen edge, and where its panels pour out
+The curves where a regular sidebar meets the bar and the screen edge, and where its panels pour out
 The date next to the time
 The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu
 The date under the clock
@@ -9301,6 +9295,7 @@ The recording did not start in time
 The recording ended before this ayah
 The recording ended by itself
 The recording thread crashed
+The regular sidebars' switches, pins and plugins
 The release does not contain exactly one executable installer.
 The release has no download for this system
 The release has no plugin archive
@@ -9378,7 +9373,6 @@ The shortcut is no longer available.
 The shortcut is no longer registered with KWin. Refresh the list and try again.
 The shortcut service changed other settings while saving. The backup was kept.
 The shortcut service did not finish saving in time.
-The side bars' switches, pins and plugins
 The sidebar card lists the newest unread articles of this folder; empty lists every feed
 The sidebar keeps at least one tab
 The sidebar opens on hover here
@@ -9434,7 +9428,7 @@ The time in other cities on the desktop, with how far ahead or behind they are
 The time range of top-rated posts and searches
 The title is too long
 The top GitHub results are already installed. Narrow the search to see others.
-The top bar and the side bars become one frame with curved corners. The bar is drawn as the edge frame while they're joined; its own style comes back when they're separate
+The top bar and the regular sidebars become one frame with curved corners. The bar is drawn as the edge frame while they're joined; its own style comes back when they're separate
 The track that is playing
 The track's title beside the music icon; off shows the icon alone
 The translations available in your language (for Studio's translation setting)
@@ -9458,6 +9452,7 @@ The volume, brightness and mixer sliders in the main menu, panels and the sideba
 The wallpaper Mandara is drawing
 The wallpaper's own colour
 The weather on the desktop: the temperature, the sky, the place and the days ahead
+The widget sidebar is the panel that slides out with tabs and widgets. A regular sidebar is a slim bar of items, like the top bar standing on its side. Each edge holds one of them, or nothing.
 The widths Mod+R cycles through (switch-preset-column-width)
 The window is no longer available
 The window list is not available
@@ -9651,6 +9646,7 @@ This post's text is covered
 This preset is version {version}; update Mandara to read it
 This recorder can't write that format here
 This recording has no microphone
+This regular sidebar is the rail of the {preset} preset. It changes with the preset.
 This request is too large
 This request is too large for {binary}
 This restarts the computer; repeat as `session reboot-to {target} confirm`
@@ -9662,7 +9658,6 @@ This shortcut is computed by the compositor configuration. Edit its source expre
 This shortcut is locked by the compositor configuration.
 This shortcut uses an unsupported configuration escape.
 This shortcut value must be one word.
-This side bar is the rail of the {preset} preset. It changes with the preset.
 This site offers several feeds:
 This snapshot is active, protected or changed. Refresh before removing it.
 This station uses a format Mandara can't play
@@ -9926,18 +9921,18 @@ Turn on Magnification first
 Turn on Only at certain times first
 Turn on Profiles & backups to undo edits and switch between saved setups.
 Turn on Refresh in the background first
+Turn on Regular sidebars first
 Turn on Rim light first
 Turn on Screen frame first
 Turn on Separators first
 Turn on Shadow first
 Turn on Show names on hover first
-Turn on Side bars first
 Turn on Sliders as visualizers first
 Turn on group or item capsules first
 Turn on names first
 Turn on the depth effect first
 Turn on the launcher first
-Turn on this side bar first
+Turn on this regular sidebar first
 Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running
 Turn on window previews first
 Turn on {name}
@@ -9956,7 +9951,7 @@ Turn the battery charge limit on or off (UPower 1.90+, polkit may ask)
 Turn the dial
 Turn the dock on or off, or reveal a hidden one for a few seconds
 Turn the equalizer on or off, flip it, or show its state (JSON)
-Turn the left and right side bars of plugin chips on or off (they replace the widget sidebar on their edges)
+Turn the left and right regular sidebars of plugin chips on or off (they replace the widget sidebar on their edges)
 Turn the opt-in schedule on or off, or show it; flags: --every 6h, --mode random|variation|reseed, --keep N, --video|--still, --apply|--no-apply
 Turn the screens off
 Turn the screens off after this much idle time on the lock screen, even while a video keeps the session awake (0 = never)
@@ -10133,7 +10128,7 @@ Unmute mic
 Unpack {file} ({size}) into {dir}
 Unpacking the installer…
 Unpin a plugin's panel: it stays open until the next outside click
-Unpin a side bar first
+Unpin a regular sidebar first
 Unpin an app
 Unpin an entry
 Unpin from Launcher
@@ -10247,7 +10242,6 @@ Use the icons as they are on disk now (Studio does this after installing them)
 Use the library's fonts as they are on disk now (Studio does this after installing or removing one)
 Use the named key Comma in an Aqueous shortcut list.
 Use the preset's items
-Use the shortcuts menu on right-click
 Use the time an app asks for instead of the values above
 Use this location publicly
 Use this variation
@@ -10498,7 +10492,6 @@ Western (123)
 What Mandara writes for {compositor} from these settings, in {file}
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
-What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program.
 What changed between two NixOS generations (packages and closure size)
 What clicking an entry does
 What do we live for, if it is not to make life less difficult to each other?
@@ -10533,6 +10526,7 @@ What the bar shows for this layout, e.g. EN or ع
 What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
 What the launcher shows for a query (apps, settings, commands, slash commands, skills)
+What the menu offers, top to bottom. Add your own programs at the end.
 What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet
 What the record shortcut and `record start` capture
@@ -10624,6 +10618,7 @@ Wi-Fi, Bluetooth, do not disturb and more; shapes that change when on
 Wi-Fi, VPN, hotspot and Bluetooth devices
 Widest name
 Widget kinds come from plugins: switch them on or off in Studio → Plugins (Desktop widgets).
+Widget sidebar
 Widgets
 Widgets on the desktop (a widget's own font wins)
 Widgets on “{tab}”
@@ -10638,6 +10633,7 @@ Width of the Beacon search bar (its mode buttons sit beside it)
 Width of the administrator-password and keyring-unlock dialogs
 Width of the password input field
 Width of the screen frame's border
+Width on a side edge
 Width when attached
 Wiggle
 Wild brown
@@ -10910,7 +10906,7 @@ Your to-dos, a sticky note, the focus timer, a quote and notebook tabs on the de
 Your translation appears here
 Your version of scroll can't blur behind windows. A newer one can.
 Your wallpaper, an image of your choice or a solid color
-Your wallpaper, frosted, behind the side bars; lower the opacity to see it
+Your wallpaper, frosted, behind the regular sidebars; lower the opacity to see it
 Your web browser
 Your words in the field (optional)
 Yours
@@ -11575,7 +11571,7 @@ which kind of file or link
 which option
 which prompt
 which recognizer(s)
-which side bar
+which regular sidebar
 which sound
 widget id (config get /desktop/widgets/items)
 widgets

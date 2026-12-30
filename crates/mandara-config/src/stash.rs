@@ -529,7 +529,7 @@ pub fn edge_users(cfg: &ShellConfig, edge: ScreenEdge, cx: EdgeContext) -> Vec<E
             };
             push(
                 EdgeFeature::SideBar,
-                tk("A side bar runs along this edge"),
+                tk("A regular sidebar runs along this edge"),
                 path,
                 &[fix(tk("Turn that off"), path, FixValue::Bool(false))],
             );

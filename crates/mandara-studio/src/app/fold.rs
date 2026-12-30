@@ -62,11 +62,7 @@ impl StudioView {
     /// start open. Sidebars holds two long lists and keeps the table of
     /// contents.
     fn opens_every_group(&self) -> bool {
-        if self.section == crate::registry::Section::Bars {
-            self.bars_tab != crate::registry::bars::BarsTab::Sidebars
-        } else {
-            !crate::registry::section_tabs::of(self.section).is_empty()
-        }
+        self.section == crate::registry::Section::Bars || !crate::registry::section_tabs::of(self.section).is_empty()
     }
 
     /// Whether the fold `key` on this page is open: your choice, else its

@@ -5,7 +5,8 @@
 - **Your own sidebar tabs:** create tabs, name them, pick an icon and put any
   widget (Mandara's or a third-party plugin's) on any of them, the same
   widget on several if you like. Edit them in Studio → Bars → Sidebars →
-  **Tabs**, right-click a tab in the shell, or use
+  **Widget sidebar** → *Tabs and widgets* (there once an edge holds the widget
+  sidebar), right-click a tab in the shell, or use
   `mandara msg sidebar tab …`. The sidebar reopens on the tab you used last,
   and Ctrl+Tab / Ctrl+1–9 switch tabs. The **+** button stays pinned while
   the tabs scroll sideways (wheel, touchpad or drag) under edge fades, and
@@ -17,10 +18,10 @@
   posts), and live boards of the games (Sudoku, 2048, Picture puzzle,
   Number slide, Minesweeper), plus any third-party plugin's
   card. Pick them under *Add a widget* in Studio → Bars → Sidebars →
-  **Tabs**, with *Add to sidebar* on a plugin's page, from an empty tab's
+  **Widget sidebar** → *Tabs and widgets*, with *Add to sidebar* on a plugin's page, from an empty tab's
   **Add widgets** button, or with
   `mandara msg sidebar tab widget add Overview feeds`. Placing a card
-  switches its plugin on. In **Tabs**, a card whose plugin has settings
+  switches its plugin on. In *Tabs and widgets*, a card whose plugin has settings
   carries a button that opens them. A plugin you switch off takes its card out of
   sight (it stays on the tab and returns when the plugin is back on). While
   the sidebar is hidden the Feeds and Reddit cards let go of their rows and
@@ -65,8 +66,8 @@
   - **Notch:** out of the notch, even for cards at a corner (it spans most
     of the edge, so they hang from its end).
   - **On the edge without the bar** (cards at the bottom under a top bar,
-    or beside a side bar): out of the bare screen edge, or out of the screen
-    frame's strip around a side bar.
+    or beside a regular sidebar): out of the bare screen edge, or out of the screen
+    frame's strip around a regular sidebar.
   - **Glass pills, island and micro pill** on the cards' edge have no edge
     to hang from, and a bottom dock holds the bottom edge of the displays
     it shows on: cards there stay floating cards, and Studio shows why

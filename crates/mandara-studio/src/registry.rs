@@ -1613,7 +1613,7 @@ fn build() -> Vec<Setting> {
             tk("Layout"),
             "/bar/position",
             tk("Position"),
-            tk("Any screen edge; panels open toward the middle (sideways from a side bar)"),
+            tk("Any screen edge; panels open toward the middle (sideways from a bar on a side edge)"),
             Choice(
                 const {
                     &[
@@ -1738,7 +1738,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Bars,
-            tk("Tabs"),
+            tk("Behaviour"),
             "/sidebar/always_first_tab",
             tk("Always open on the first tab"),
             tk("Every opening shows the first tab instead of the one you used last"),
@@ -1746,7 +1746,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Bars,
-            tk("Tabs"),
+            tk("Behaviour"),
             "/sidebar/add_tab_button",
             tk("New-tab button"),
             tk("A + at the end of the tab strip makes a tab in place"),
@@ -1756,7 +1756,7 @@ fn build() -> Vec<Setting> {
             Bars,
             tk("Open on hover"),
             "/sidebar/hover_reveal",
-            tk("Sidebar"),
+            tk("Widget sidebar"),
             tk("Open when the pointer touches the sidebar's edge"),
             Toggle,
         ),

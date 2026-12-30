@@ -157,7 +157,8 @@ widgets themselves are in [Your desktop](desktop.md#desktop-widgets).
 Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the Qur'an,
 Hadith, Radio, Feeds, Reddit, Sudoku, 2048, Picture puzzle, Number slide and
 Minesweeper (and any third-party plugin).
-Every one of them is in Studio → Bars → Sidebars → **Tabs** → *Add a widget*,
+Every one of them is in Studio → Bars → Sidebars → **Widget sidebar** →
+*Tabs and widgets* → *Add a widget* (choose *Widget sidebar* for an edge first),
 under *Add to sidebar* on its page in Studio → Plugins, and in
 `mandara msg sidebar tab widget add <tab> <id>`. Placing a card switches its
 plugin on; switching a plugin off hides its card, which stays on its tab
@@ -209,8 +210,8 @@ Chips are content only: the bar's own capsules, tiles and shapes go under
 them, so they fit every bar style, in light and dark. Figures use tabular
 numerals in fixed-width slots, so nothing shifts as values change; graphs
 and figures read left to right in right-to-left languages too, while the
-chip's parts follow the reading direction like the bar itself. A side bar
-has no room for text, so it keeps each plugin's classic look there.
+chip's parts follow the reading direction like the bar itself. A bar on a
+side edge has no room for text, so it keeps each plugin's classic look there.
 
 They cost nothing while hidden. The Notifications, Network and Bluetooth
 chips redraw only when their service reports a change. The Resources
@@ -311,7 +312,7 @@ so:
   drop lands in it (if the drag goes elsewhere, the empty shelf goes
   away). A strip also takes clicks, so it is only allowed on an edge that
   nothing else uses: Studio names what does (the bar, the sidebar's
-  open-on-hover edge, the launcher or power-menu edge, a side bar, the
+  open-on-hover edge, the launcher or power-menu edge, a regular sidebar, the
   dock) and offers to switch it off or move it first, and later turning on
   something that wants an edge with a catcher asks which one keeps it.
   Catchers leave a gap at hot corners and between displays, and step aside
@@ -709,7 +710,7 @@ what plays.
 - **The sidebar card** is a compact player: the station's art, what plays
   with a live dot, a favourite heart, previous / play / next through your
   favourites and the volume in your slider design. Put it on any sidebar tab
-  in Studio → Bars → Sidebars → **Tabs** (or
+  in Studio → Bars → Sidebars → **Widget sidebar** → *Tabs and widgets* (or
   `mandara msg sidebar tab …`).
 - **The directory** (off until you switch it on) searches
   [radio-browser.info](https://www.radio-browser.info) from the *Stations*

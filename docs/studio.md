@@ -95,8 +95,7 @@ Open any page directly: `mandara studio displays`,
 
 Every page of the **Desktop** group, and the ones of **System** with settings of
 their own, are split into tabs, as are Applications and Plugins: a few short groups at
-a time, open from the start (Bars → Sidebars is the longer one: its first
-group opens, the rest wait). A tab has a link of its own:
+a time, open from the start. A tab has a link of its own:
 `mandara studio dock/appearance`, `launcher/search`,
 `notifications/do-not-disturb`, `window-switcher/screen-time`,
 `on-screen-displays/indicators`, `bars/presets`, `displays/night-light`,
@@ -114,14 +113,16 @@ a drag reorders them, *Add bar* starts a new one; the first is the primary
 bar), the picked bar drawn on a small screen with its items, then its name,
 its edge, the arrows, *Duplicate*, *Remove* and its switch, its zones as
 lists, and links to its other tabs that say what each is set to. With two or
-more bars, the other four tabs start with a line to switch between them. A *side bar* is a
-slim bar of items down a screen edge, like the top bar standing on its
-side; the *sidebar* is the panel that slides out with tabs and cards.
-**Sidebars** sets up both: pick what each edge holds (nothing, a side bar
-or the sidebar), and the settings below show only what you picked. Open
-it directly with `mandara studio bars --tab sidebars` or
+more bars, the other four tabs start with a line to switch between them. The
+*widget sidebar* is the panel that slides out with tabs and widgets; a
+*regular sidebar* is a slim bar of items down a screen edge, like the top bar
+standing on its side.
+**Sidebars** sets up both: pick what each edge holds (nothing, a regular
+sidebar or the widget sidebar), then switch between *Widget sidebar* and
+*Regular sidebar* below, and between what it holds (*Tabs and widgets*, or
+*Items*) and its *Settings*. Open it directly with `mandara studio bars --tab sidebars` or
 `mandara msg studio bars/sidebars`; `bars/sidebars/side-bar` and
-`bars/sidebars/sidebar` scroll to the side bar or the sidebar panel. The
+`bars/sidebars/sidebar` show the regular or the widget sidebar. The
 older `bars/side-bars` and `bars/sidebar` links and the `mandara studio
 sidebar` shortcut still lead there; `bars/bar` and `mandara studio bar` open
 **Items**.
@@ -157,7 +158,7 @@ popup's look and what it shows). A closed section shows a one-line preview
 of what's inside and how many settings it holds, or how many you've
 changed, and its **Reset** works without opening it. The first settings
 section on a page starts open, and every section of a page split into short
-tabs (the Desktop and System groups, except Bars → Sidebars); the long extras (designed themes, the tag
+tabs (the Desktop and System groups); the long extras (designed themes, the tag
 studio, each display's shell surfaces, sound previews) start closed.
 **Expand all** / **Collapse all** sit next to the title of pages with
 several sections, search results open everything, and Studio remembers
@@ -259,7 +260,7 @@ do not leave an extra translucent rectangle around the window.
 
 | Page | What it covers |
 |---|---|
-| **Bars** | Eight tabs keep related controls together: **Items** (the bar builder: your bars, the picked one drawn on your screen with its items, and every plugin that can join it; seconds in the clock), **Presets**, **Layout** (position, height, spacing, the screen frame and which displays show the bar), **Appearance** (material, border and shadow, text and icons, capsules), **Behaviour** (auto-hide, what clicks and scrolling do, the shortcuts menu a right-click can open), **Sidebars** (what each side edge holds — nothing, a side bar or the sidebar — picked from small previews, a preset's rail shown with a link to its preset; then *Side bar on the left/right*: plugin groups, pinning, shape and material; and *Sidebar panel*: widget tabs and cards, layout, appearance and motion), **Drop-down panels** (main menu, panel geometry, material and animation), and **Edges & corners** (hover triggers, hover menus or the sidebar on an edge, hot corners and rounded screen corners). |
+| **Bars** | Eight tabs keep related controls together: **Items** (the bar builder: your bars, the picked one drawn on your screen with its items, and every plugin that can join it; seconds in the clock), **Presets**, **Layout** (position, height, spacing, the screen frame and which displays show the bar), **Appearance** (material, border and shadow, text and icons, capsules), **Behaviour** (auto-hide, what clicks and scrolling do, the shortcuts menu a right-click can open), **Sidebars** (what each side edge holds — nothing, a regular sidebar or the widget sidebar — picked from small previews, a preset's rail shown with a link to its preset; then *Widget sidebar*: its tabs and widgets, or its layout, appearance and motion; and *Regular sidebar*: its plugin groups, or its pinning, shape and material), **Drop-down panels** (main menu, panel geometry, material and animation), and **Edges & corners** (hover triggers, hover menus or the sidebar on an edge, hot corners and rounded screen corners). |
 | **Dock** | A macOS-style dock. Five tabs, with a live preview above the settings that change how it looks. **Apps** (on / off, a hint and *Show it now* when auto-hide keeps it out of sight, the apps kept in the dock with icons: drag to reorder, × to remove, **Add app…** opens a searchable picker of installed apps with pinned ones checked; running apps, open-app indicators, recent apps and how many, notification badges, progress bars, window count, most apps, only this display's windows, the **launcher button** — listed and dragged with the apps, **Add the launcher** brings it back —, the **now-playing chip** — album art, title and play / pause at the dock's end while music plays), **Layout** (*Placement*: position, alignment, sharing the bar's edge; *Size & spacing*: size, padding, icon spacing, distance from the edge; *Magnification*: its size and spread, spring feel, hover lift), **Behaviour** (*Auto-hide*: off / on / when a window overlaps, reveal and hide delays, slide speed, keep windows clear, above fullscreen; *Launching*: what a click and a middle click do, minimize windows into application icon, animate opening applications, bounce for attention; *Names on hover*: the name label — pill or the dock's material — and its delay; *Window previews*: thumbnails of a running app's windows above its icon, off by default, with their width and how many sit side by side), **Folders** (each stack with View as Automatic / Fan / Grid / List, Sort by date added / modified / name / kind, Display as Stack / Folder, add a folder; *Stacks & Trash*: Trash, files per stack, files in a fan — Automatic always fans the newest that many files, however big the folder — and show file names; *Applications folder*: on / off — a folder on the right of the dock that opens a Launchpad-style grid of your apps, with search, category chips and a right-click menu, and installs apps dropped on it — view as Grid / List, order A–Z / Most used / Categories, icon size) and **Appearance** (*Dock material*: Classic glass or Liquid glass, with gloss and refraction, glass opacity and accent tint; *Border & shadow*: corner radius, border, shadow, specular rim; *Grain*: None / Fine / Film / Paper fibre / Speckle with its strength, size, contrast and colour; *Icons*: separators and their style, not-running opacity, squircle icons; settings that don't apply right now are locked with the reason). Which displays show it is set under Displays. On the dock itself: right-click an icon for its windows, New Window and the app's actions, **Options ▸ Keep in Dock ✓ / Open at Login ✓ / Show in Files** (and Uninstall… for apps Mandara installed), Show All Windows, Hide and Quit (Force Quit once a quit didn't take, or with Alt held); right-click empty dock space for Add app…, Keep the launcher in the Dock, auto-hide and magnification; drag icons to reorder, a running app into the pinned ones to keep it, or away from the dock to remove it; drop files on an app to open them with it, on the Trash to trash them, and installable apps on the dock or the Applications folder to install them. Click a stack for its fan (the newest files on an arc that pops up out of the icon as one piece, names in pills, *Open Downloads · N more* (the folder in your file manager) at the top) or its grid (arrow keys, Enter, type to filter, right-click for Open / Show in Files / Move to Trash); the dock stays out while a stack, the Applications grid or a menu is open. |
 | **Launcher** | Six tabs. **Looks**: Classic, Grid and Beacon as three cards of exactly the same size (a miniature, the name, a two-to-three-line description and tags for the layout and placement), a click applies one; **Preview** opens the launcher; the launcher button's icon picker is under them. **Placement**: a small screen diagram with the bar along its edge and seven clickable spots — top left / middle / right, the center of the screen, bottom left / middle / right (the screen's own sides, also in right-to-left languages) — the chosen one highlighted, a line on how it looks with your bar (grows out of the bar like its panels, a floating card under floating pills, or "the bar is on the other edge" when it opens from the bare screen edge; a note when the dock makes it float above the dock, click only), and **Preview** to open it, with **Size & placement** under it (align to the launcher button, search field, width / height when attached and in the center). **Search**: a row per kind of result (emoji, open windows, clipboard, files…) with its prefix, whether plain searches include it and its switch; the skwird file index, ranking, and what the ranking has learnt. **Results**: style, layout, visible results, app icons, the grid and the Beacon bar. **Apps**: pinned and hidden apps, your own names and icons, slash commands and skills. **Behaviour**: on / off, dim, keyboard only, remembering the last search, launch prefix and systemd scopes. |
 | **Window Switcher** | Three tabs: **Window switcher** (the shortcut, switch on release, which windows it lists), **Appearance** (style, previews, titles, size) and **Screen time** (its switch, what it records, daily limits per app). *Group by workspace* (next to *This workspace only*, off by default) lists windows in one labelled section per workspace, in order, the one you're on marked and each monitor named when there are several. The Alt+Tab part belongs to the Window switcher plugin (on by default): switched off, its two tabs offer it and Alt+Tab stays bound but opens nothing until it is back on (the offer says so). A shell started before Window switcher was a plugin still opens it on Alt+Tab: then the page says so, with **Restart shell**. Switching it off and straight back on restarts it in the shell, closing an open switcher and letting its previews go. Screen time, its own plugin, keeps its tab. |
@@ -372,7 +373,7 @@ and verifies models, and provides a dry-run test bench. See
   filters as you type (names and ids that hold what you typed first,
   name starts ahead of the rest; a fuzzy match for typos when nothing
   does; then the category and description). Plugins on the bar show their zone, plugins that are off
-  say so. Click one for *Add to Left / Center / Right* (and the side bars
+  say so. Click one for *Add to Left / Center / Right* (and the regular sidebars
   while they're on) or *Details*, or drag it onto a zone; placing a plugin
   turns it on, and dropping a bar item on the list takes it off the bar.
   The chosen bar preset stays highlighted when you keep your own items.
@@ -392,7 +393,7 @@ and verifies models, and provides a dry-run test bench. See
   island; on the edge frame it rounds the hover chips (and the frame's ends
   when *Float the edge frame* is on). *Flare radius* is the concave curve
   where the edge frame meets the screen sides, panels and the sidebar.
-  *Panel radius* rounds drop-down panels; *Corner radius* (Bars → Sidebars → Sidebar panel) rounds
+  *Panel radius* rounds drop-down panels; *Corner radius* (Bars → Sidebars → Widget sidebar → Settings) rounds
   floating or non-edge-frame side panels and the power dock. Themes →
   *Corner roundness* multiplies every one of them and every card, chip,
   button and row radius in the shell (0 = square, 2 = extra round); nested

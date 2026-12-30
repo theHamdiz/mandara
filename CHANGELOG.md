@@ -62,6 +62,11 @@ your desktop, and the visualizer follows your sound to another output.
 
 ### Improved
 
+- **Bars → Behaviour and Sidebars are tidied up.** Behaviour keeps what the mouse
+  does together, and the shortcuts menu is one list of rows you can move, switch
+  off or add to. Sidebars asks what each edge holds, then shows one thing at a
+  time. The two kinds have names you can tell apart: the *Widget sidebar* slides
+  out with tabs and widgets, the *Regular sidebar* is a slim bar of items.
 - **The Compositor page has tabs.** Overview, Look, Window rules (with a count),
   Layouts and the generated file each get their own, and you only see the ones
   your compositor can use. A window rule's options are one even list.

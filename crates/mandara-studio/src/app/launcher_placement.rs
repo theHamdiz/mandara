@@ -216,7 +216,7 @@ impl StudioView {
         let description = match current.edge() {
             None => t("Floats in the middle of the screen and scales in."),
             Some(_) if cfg.bar().position.is_vertical() => t(
-                "A side bar shares no edge with the launcher: it opens from the bare screen edge, beside the bar.",
+                "A bar on a side edge shares no edge with the launcher: it opens from the bare screen edge, beside the bar.",
             ),
             Some(_) if !at_bar => t(
                 "The bar is on the other edge: the launcher opens from the bare screen edge instead of growing out of the bar.",
