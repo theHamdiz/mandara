@@ -2379,8 +2379,7 @@ impl<'a> Installer<'a> {
     /// was: says so, and how to make that path lead to the new one.
     fn other_copy(&mut self, other: &Path, bin: &Path) {
         self.say(Level::Warn, format!("your desktop still runs another copy, {}, which this install doesn't update", other.display()));
-        let word = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"));
-        self.say(Level::Info, format!("  make it use the new one: sudo ln -sf {} {} (then log in again)", word(bin), word(other)));
+        self.say(Level::Info, format!("  make it use the new one: sudo ln -sf {} {} (then log in again)", registry::shell_word(bin), registry::shell_word(other)));
     }
 
     /// Restarts the running shell (one of [`Self::running_shells`] that runs

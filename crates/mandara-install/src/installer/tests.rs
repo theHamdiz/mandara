@@ -774,7 +774,7 @@ fn a_shell_running_from_usr_local_is_pointed_out() {
     let bin = f.home().join(".local/bin/mandara");
     let text = host.text();
     assert!(text.contains("your desktop still runs another copy, /usr/local/bin/mandara"), "{text}");
-    assert!(text.contains(&format!("sudo ln -sf '{}' '/usr/local/bin/mandara'", bin.display())), "{text}");
+    assert!(text.contains(&format!("sudo ln -sf {} /usr/local/bin/mandara", registry::shell_word(&bin))), "{text}");
     assert!(!restarted(&host, &bin), "restarting that shell would only start the old copy again");
 
     // Studio open from this installation doesn't hide the old desktop.
