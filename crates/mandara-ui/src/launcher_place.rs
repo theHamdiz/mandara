@@ -112,7 +112,8 @@ pub struct Inputs {
     pub bar_here: bool,
     /// Actual bar extent; compact bars are narrower than the screen.
     pub bar_span: Option<(f32, f32)>,
-    /// Room a bottom dock keeps free (band + gap), when it's on.
+    /// Room a bottom dock keeps free beyond the bars ([`dock_beyond_bars`]),
+    /// when it's on.
     pub dock_clearance: Option<f32>,
     /// The bar's launcher button on this output `(x, width)`, when the
     /// launcher should align to it.
@@ -385,6 +386,7 @@ pub fn for_config_with_bar(
     let (w, max_h) = look.size();
     let scale = crate::style::radius_scale();
     let bar = live.main_metrics(cfg, scale);
+    let edge_depths = edge_depths_for(cfg, output, scale, live);
     place(&Inputs {
         position: look.position,
         screen,
@@ -393,10 +395,10 @@ pub fn for_config_with_bar(
         bar,
         bar_here,
         bar_span,
-        dock_clearance: cfg.dock_bottom_clearance(),
+        dock_clearance: dock_beyond_bars(cfg, live, edge_depths.1),
         button: button.filter(|_| look.align_to_button),
         animation: cfg.panels.animation,
-        edge_depths: edge_depths_for(cfg, output, scale, live),
+        edge_depths,
         side_depths: side_depths_for(cfg, output, scale, live),
     })
 }
@@ -421,6 +423,14 @@ pub fn stack_clearance_for_output(
         BarPosition::Left | BarPosition::Right => 0.0,
     };
     (stack - exclusive_zone(&bar)).max(0.0)
+}
+
+/// Room a bottom dock keeps free beyond the `bars` on its edge: all of its
+/// own, or what it stands out by while it sits between their pills (never
+/// less than its gap).
+pub fn dock_beyond_bars(cfg: &mandara_config::ShellConfig, live: &Live, bars: f32) -> Option<f32> {
+    let dock = cfg.dock_bottom_clearance()?;
+    Some(if live.dock == crate::plugins::dock::DockRoom::BetweenPills { (dock - bars).max(cfg.dock.margin) } else { dock })
 }
 
 /// Reserved depth `(top, bottom)` of every reserving bar on this output.
@@ -531,7 +541,7 @@ pub fn beacon(
     beacon_with(
         &m,
         bar_here,
-        cfg.dock_bottom_clearance(),
+        dock_beyond_bars(cfg, live, bottom_d),
         screen,
         width,
         top,

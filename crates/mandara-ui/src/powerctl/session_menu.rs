@@ -325,7 +325,7 @@ enum DockPlace {
 /// Where the dock `size` big opens on a `screen`-sized output for
 /// `position`, with the bar `bar` (shown on this output when `bar_here`),
 /// the sidebar on the right when `sidebar_right` and a bottom dock keeping
-/// `dock_clearance` free.
+/// `dock_clearance` free beyond the bars.
 fn dock_place(
     position: SessionMenuPosition,
     sidebar_right: bool,
@@ -985,15 +985,16 @@ impl Render for SessionView {
         let dock_w = BTN_PX + DOCK_PAD_PX * 2.0;
         let dock_h = n as f32 * (BTN_PX + DOCK_GAP_PX) - DOCK_GAP_PX + DOCK_PAD_PX * 2.0;
         let scale = crate::style::radius_scale();
+        let edge_depths = launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale, &live);
         let place = dock_place(
             menu.position,
             cfg.sidebar_on_right(),
             live.main_metrics(&cfg, scale),
             self.bar_here,
-            cfg.dock_bottom_clearance(),
+            launcher_place::dock_beyond_bars(&cfg, &live, edge_depths.1),
             (sw, sh),
             (dock_w, dock_h),
-            launcher_place::edge_depths_for(&cfg, self.output.as_deref(), scale, &live),
+            edge_depths,
             launcher_place::side_depths_for(&cfg, self.output.as_deref(), scale, &live),
         );
         // Hanging from the bar, the scrim leaves the bar bright (it

@@ -6952,6 +6952,22 @@ mod tests {
             !cfg.launcher_hover_enabled(),
             "click-only while the dock is on"
         );
+        // Between a bottom bar's pills, bar and dock share the edge: above
+        // the taller of the two, not above both.
+        cfg.launcher.look.position = LauncherPosition::BottomCenter;
+        cfg.bar_mut().position = mandara_config::BarPosition::Bottom;
+        let lift = |live: &crate::bar::gaps::Live| {
+            let on = crate::launcher_place::for_config_with_bar(&cfg, SCREEN, 400.0, true, None, None, None, live);
+            SCREEN.1 - on.rect.bottom()
+        };
+        let mut live = crate::bar::gaps::Live::default();
+        let bar = crate::launcher_place::edge_depths_for(&cfg, None, crate::style::radius_scale(), &live).1;
+        let above = lift(&live);
+        live.dock = crate::plugins::dock::DockRoom::BetweenPills;
+        let shared = lift(&live);
+        assert!(bar > 0.0 && dock > bar);
+        assert!(shared >= dock - 1.0 && shared < above, "{shared} of {dock}, {above} above both");
+        cfg.bar_mut().position = mandara_config::BarPosition::Top;
         // Top launchers never meet a bottom dock.
         cfg.launcher.look.position = LauncherPosition::TopCenter;
         assert_eq!(
