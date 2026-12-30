@@ -48,9 +48,9 @@ pub const SEARCH_MAX_PAGES: u32 = 3;
 /// switches, reopening Studio) before GitHub is asked again.
 pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// The whole list (no query) is kept on disk this long: opening the store
-/// again doesn't ask GitHub. Blocked plugins are still hidden at once (the
+/// again doesn't ask GitHub, and its number of plugins is never much older. Blocked plugins are still hidden at once (the
 /// policy has its own, shorter cache).
-const LIST_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const LIST_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 /// The saved list, in the cache folder.
 const LIST_CACHE_FILE: &str = "marketplace-list.json";
 /// Largest saved list read (300 repositories take about 200 KB).

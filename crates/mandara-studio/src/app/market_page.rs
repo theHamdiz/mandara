@@ -116,6 +116,11 @@ impl Market {
         self.search_task = None;
     }
 
+    /// The size of the whole marketplace, whatever is searched for now.
+    fn total(&self) -> Option<usize> {
+        self.cached.get("").and_then(|all| usize::try_from(all.total).ok())
+    }
+
     fn reopen(&mut self) {
         self.primed = false;
         self.cancel();
@@ -422,6 +427,12 @@ impl StudioView {
             Some(Ok(found)) if self.market.searched.is_empty() => Some(found),
             _ => None,
         }
+    }
+
+    /// How many community plugins there are on GitHub, once known: the last
+    /// count stays while a newer one is on its way, and while a search shows.
+    pub(super) fn community_total(&self) -> Option<usize> {
+        self.market.total()
     }
 
     /// Up to `n` community plugins, most recently updated first.
@@ -905,6 +916,21 @@ mod tests {
         assert!(!market.primed);
         assert!(Arc::ptr_eq(market.results.as_ref().unwrap().as_ref().unwrap(), &catalog));
         assert!(!market.requests.finish(old));
+    }
+
+    #[test]
+    fn the_total_is_the_whole_marketplace_and_outlasts_a_search_and_a_refresh() {
+        let of = |total| Arc::new(Catalog::default().merge(marketplace::Results { items: Vec::new(), total }));
+        let mut market = Market::default();
+        assert_eq!(market.total(), None);
+        market.cached.insert(String::new(), of(42));
+        market.cached.insert("weather".into(), of(3));
+        market.searched = "weather".into();
+        assert_eq!(market.total(), Some(42));
+        market.reopen();
+        assert_eq!(market.total(), Some(42));
+        market.cached.insert(String::new(), of(43));
+        assert_eq!(market.total(), Some(43));
     }
 
     #[test]

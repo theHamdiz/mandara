@@ -68,21 +68,33 @@ pub use tidy::tidy_in;
 /// Since format 3 they are laid out as read from left to right and turned
 /// where the language reads the other way ([`looks::mirror`]); older ones
 /// hold the places they had on screen.
-pub const FORMAT: u32 = 3;
+///
+/// Format 4 is a Look that brings a whole desktop ([`UserLook::whole_desktop`])
+/// or holds an ornament ([`crate::desktop_widgets::DecorShape::ornament`]).
+pub const FORMAT: u32 = 4;
+/// The format of every other Look with widgets, which older versions read.
+const WIDGETS_FORMAT: u32 = 3;
 /// The first format whose widgets leave digits and dates to the language.
 const LANGUAGE_FORMAT: u32 = 2;
 /// The format of a Look that holds no widgets, which older versions read.
 const PLAIN_FORMAT: u32 = 1;
 
-fn format_of(widgets: Option<&Vec<DesktopWidget>>) -> u32 {
-    if widgets.is_some() { FORMAT } else { PLAIN_FORMAT }
+fn format_of(delta: &Delta) -> u32 {
+    let ornament = |w: &DesktopWidget| matches!(&w.kind, WidgetKind::Decoration(d) if d.shape.ornament() || d.across);
+    if delta.whole_desktop || delta.widgets.iter().flatten().any(ornament) {
+        FORMAT
+    } else if delta.widgets.is_some() {
+        WIDGETS_FORMAT
+    } else {
+        PLAIN_FORMAT
+    }
 }
 
-/// Brings an older Look's widgets to [`FORMAT`]: their digits and dates are
+/// Brings an older Look's widgets to [`WIDGETS_FORMAT`]: their digits and dates are
 /// left to the language, and places arranged for right to left (`rtl`) are
 /// turned to the ones a file holds.
 fn upgrade(look: &mut UserLook, rtl: impl FnOnce() -> bool) {
-    if look.format >= FORMAT {
+    if look.format >= WIDGETS_FORMAT {
         return;
     }
     let Some(widgets) = &mut look.widgets else { return };
@@ -93,10 +105,10 @@ fn upgrade(look: &mut UserLook, rtl: impl FnOnce() -> bool) {
     if rtl() {
         widgets.iter_mut().for_each(looks::mirror);
     }
-    look.format = FORMAT;
+    look.format = WIDGETS_FORMAT;
 }
 
-/// In the folder of your Looks: which way the ones from before [`FORMAT`]
+/// In the folder of your Looks: which way the ones from before [`WIDGETS_FORMAT`]
 /// were arranged. Kept beside them, and not in them, so an older version
 /// you go back to still reads them.
 const DIRECTION_FILE: &str = ".direction";
@@ -133,7 +145,8 @@ const MAX_LIST: usize = 64;
 /// The name an exported file ends in.
 pub const EXPORT_SUFFIX: &str = ".mandara-look.toml";
 
-/// Everything a Look owns, as config paths ([`projection`]).
+/// Everything a Look owns, as config paths ([`projection`]); one that brings
+/// a whole desktop also owns [`looks::WHOLE_PATHS`].
 const OWNED: &[&str] = &[
     "theme.source",
     "theme.mode",
@@ -180,7 +193,7 @@ const BOOKKEEPING: &[&str] = &[
     "style.slider_visualizer_smoothing",
 ];
 /// Item lists: your own items are taken out of them.
-const ZONES: &[&str] = &[
+pub(crate) const ZONES: &[&str] = &[
     "bar.left",
     "bar.center",
     "bar.right",
@@ -206,6 +219,13 @@ pub struct Delta {
     /// The desktop's widgets, when they differ from the parent's, placed as
     /// in a language read from left to right.
     pub widgets: Option<Vec<DesktopWidget>>,
+    /// See [`UserLook::whole_desktop`].
+    pub whole_desktop: bool,
+}
+
+/// What a Look owns, `whole` when it brings a whole desktop.
+fn owned_paths(whole: bool) -> impl Iterator<Item = &'static str> {
+    OWNED.iter().chain(whole.then_some(looks::WHOLE_PATHS).into_iter().flatten()).copied()
 }
 
 impl Delta {
@@ -258,7 +278,7 @@ pub fn projection(cfg: &ShellConfig) -> Table {
         return Table::new();
     };
     let mut out = Table::new();
-    for p in OWNED {
+    for p in owned_paths(cfg.looks.whole_desktop) {
         // Stored under the portable `bar...` name (see `profiles::bar_path`),
         // read from whichever bar is primary right now.
         let target = crate::profiles::bar_path(cfg, p);
@@ -402,6 +422,7 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         settings,
         unset,
         widgets,
+        whole_desktop: cfg.looks.whole_desktop,
     }
 }
 
@@ -422,6 +443,12 @@ pub struct UserLook {
     /// Its palette comes from the wallpaper (the parent's scheme variant).
     #[serde(default)]
     pub wallpaper_colors: bool,
+    /// It is composed as one picture, as the made ones are
+    /// ([`crate::look_maker`]): while it is on, your own desktop widgets are
+    /// set aside ([`looks::aside`]), and it says how every surface looks
+    /// ([`looks::WHOLE_PATHS`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_desktop: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unset: Vec<String>,
     #[serde(default)]
@@ -454,6 +481,7 @@ impl UserLook {
             settings: self.settings.clone(),
             unset: self.unset.clone(),
             widgets: self.widgets.clone(),
+            whole_desktop: self.whole_desktop,
         }
     }
 
@@ -486,13 +514,14 @@ impl UserLook {
             n += 1;
         }
         let mut look = UserLook {
-            format: format_of(delta.widgets.as_ref()),
+            format: format_of(&delta),
             id: String::new(),
             name,
             author: String::new(),
             parent: parent.id.into(),
             created: created.into(),
             wallpaper_colors: false,
+            whole_desktop: delta.whole_desktop,
             unset: delta.unset,
             settings: delta.settings,
             widgets: delta.widgets,
@@ -502,9 +531,10 @@ impl UserLook {
     }
 
     pub fn set_delta(&mut self, delta: Delta) {
+        self.format = format_of(&delta);
         self.settings = delta.settings;
         self.unset = delta.unset;
-        self.format = format_of(delta.widgets.as_ref());
+        self.whole_desktop = delta.whole_desktop;
         self.widgets = delta.widgets;
     }
 
@@ -639,12 +669,13 @@ pub fn sanitize(look: &mut UserLook) {
     looks::leaves(&look.settings, "", &mut leaves);
     for (path, value) in leaves {
         // (Reading the file refuses a corner that runs a command.)
-        if !owned(&path) || runs_command(&path, &value) {
+        if !owned(&path, look.whole_desktop) || runs_command(&path, &value) {
             crate::profiles::set_path(&mut look.settings, &path, None);
         }
     }
     prune(&mut look.settings);
-    look.unset.retain(|p| owned(p));
+    let whole = look.whole_desktop;
+    look.unset.retain(|p| owned(p, whole));
     if let Some(w) = &mut look.widgets {
         w.retain(|w| portable_kind(&w.kind));
         for x in w.iter_mut() {
@@ -675,9 +706,9 @@ fn runs_command(path: &str, v: &Value) -> bool {
 }
 
 /// Whether `path` lies inside what a Look owns (and isn't bookkeeping).
-fn owned(path: &str) -> bool {
+fn owned(path: &str, whole: bool) -> bool {
     let inside = |root: &str| path == root || path.starts_with(&format!("{root}."));
-    OWNED.iter().any(|o| inside(o))
+    owned_paths(whole).any(inside)
         && !BOOKKEEPING.iter().any(|b| inside(b))
         && !path.split('.').any(|k| FORBIDDEN_KEYS.contains(&k))
 }
@@ -766,7 +797,7 @@ fn parse_arranged(text: &str, rtl: impl FnOnce() -> bool) -> Result<UserLook> {
         bail!("the look changes too many settings");
     }
     for (path, v) in &leaves {
-        if !owned(path) {
+        if !owned(path, look.whole_desktop) {
             bail!("{path}: a look can't change this setting");
         }
         check_value(path, v)?;
@@ -803,7 +834,7 @@ fn parse_arranged(text: &str, rtl: impl FnOnce() -> bool) -> Result<UserLook> {
         bail!("the look unsets too many settings");
     }
     for path in &look.unset {
-        if !owned(path) || path_like(path) {
+        if !owned(path, look.whole_desktop) || path_like(path) {
             bail!("{path}: a look can't change this setting");
         }
     }
@@ -881,12 +912,15 @@ pub fn whole_setup(parent: &'static LookDef, cfg: &ShellConfig, taken: &[String]
 }
 
 /// What `cfg` changes on `parent`, with what only `active` holds (the parent
-/// leaves it as it finds it) as it is now. A made Look being tried on has no
-/// file to say so: the motion you see is part of it.
+/// leaves it as it finds it) as it is now. A Look that brings a whole desktop
+/// holds what of that you see; where notifications pop up, what the corners do
+/// and which edge the dock is on stay yours.
 pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Option<&UserLook>) -> Delta {
     let mut delta = delta_over(parent, cfg);
+    let whole = cfg.looks.whole_desktop;
+    // One tried on in an older version didn't say so yet.
     let trial = crate::look_maker::trying(cfg).is_some();
-    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| active.is_some_and(|l| l.sets(s)) || (trial && *s == "motion")).collect();
+    let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| whole && ["motion", "launcher.look", "dock.magnification"].contains(s) || trial && *s == "motion" || active.is_some_and(|l| l.sets(s))).collect();
     hold(&mut delta, cfg, &held);
     delta
 }
@@ -982,6 +1016,7 @@ pub fn builtin_file(look: &LookDef, created: &str) -> UserLook {
         parent: look.id.into(),
         created: created.into(),
         wallpaper_colors: false,
+        whole_desktop: false,
         unset: Vec::new(),
         settings: Table::new(),
         widgets: None,
@@ -1269,7 +1304,7 @@ fn same_delta(a: &Delta, b: &Delta) -> bool {
         w.as_ref()
             .map(|w| w.iter().map(looks::widget_print).collect::<Vec<_>>())
     };
-    a.settings == b.settings && a.unset == b.unset && prints(&a.widgets) == prints(&b.widgets)
+    a.settings == b.settings && a.unset == b.unset && a.whole_desktop == b.whole_desktop && prints(&a.widgets) == prints(&b.widgets)
 }
 
 #[cfg(test)]

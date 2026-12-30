@@ -50,7 +50,7 @@ use mandara_ui::widgets::gpu_feed::GpuCaps;
 
 use super::StudioView;
 use super::choice::{ChoiceItem, WIDGET_CHOICE, placed};
-use super::compositor_page::{button, card, tip};
+use super::compositor_page::{button, card, chip, tip};
 use super::font_picker::FontSelect;
 use super::launcher_page::page_section;
 use super::themes_page::section_head;
@@ -204,6 +204,22 @@ fn shape_label(s: DecorShape) -> &'static str {
         DecorShape::Rule => tk("Rule"),
         DecorShape::Frame => tk("Frame"),
         DecorShape::Tape => tk("Washi tape"),
+        DecorShape::Rays => tk("Sunburst"),
+        DecorShape::Rings => tk("Rings"),
+        DecorShape::Orbits => tk("Orbits"),
+        DecorShape::Star => tk("Woven star"),
+        DecorShape::Rosette => tk("Rosette"),
+        DecorShape::Arches => tk("Arches"),
+        DecorShape::Brush => tk("Brush stroke"),
+        DecorShape::Seeds => tk("Sunflower"),
+        DecorShape::Dots => tk("Dot screen"),
+        DecorShape::Grid => tk("Drafting grid"),
+        DecorShape::Tiles => tk("Geometric tiles"),
+        DecorShape::Hills => tk("Hills"),
+        DecorShape::Skyline => tk("Skyline"),
+        DecorShape::Sprig => tk("Sprig"),
+        DecorShape::Constellation => tk("Constellation"),
+        DecorShape::Confetti => tk("Cut paper"),
     }
 }
 
@@ -1481,7 +1497,7 @@ impl StudioView {
                 rows.push(row(p, t("Title"), div().w(px(TRACK_W_PX)).child(title).into_any_element()));
             }
             WidgetKind::Decoration(d) => {
-                let shapes: Vec<(DecorShape, &'static str)> = [DecorShape::Text, DecorShape::Disc, DecorShape::Circle, DecorShape::Stripes, DecorShape::Waves, DecorShape::Rule, DecorShape::Frame, DecorShape::Tape].iter().map(|s| (*s, shape_label(*s))).collect();
+                let shapes = DecorShape::ALL.map(|s| (s, shape_label(s)));
                 rows.push(choice_row(t("Shape"), &id, "shape", d.shape, &shapes, Rc::new(|w, v| {
                         if let WidgetKind::Decoration(d) = &mut w.kind { d.shape = v }
                     }), p, cx));
@@ -1509,15 +1525,29 @@ impl StudioView {
                     rows.push(row(p, t("Weight"), slider(&id, "weight", d.weight as f32, (ranges::WEIGHT.0 as f32, ranges::WEIGHT.1 as f32), 100.0, "", set(|d, v| d.weight = v as u16), p)));
                     rows.push(row(p, t("Letter spacing"), slider(&id, "tracking", d.tracking, ranges::TRACKING_EM, 0.01, " em", set(|d, v| d.tracking = v), p)));
                 } else {
-                    rows.push(row(p, t("Width"), slider(&id, "w", d.width, ranges::SHAPE_SIZE_PX, 2.0, " px", set(|d, v| d.width = v), p)));
-                    if matches!(d.shape, DecorShape::Stripes | DecorShape::Waves | DecorShape::Frame | DecorShape::Tape) {
+                    if d.shape.has_height() {
+                        rows.push(toggle_row(p, t("As wide as the display"), &id, "across", d.across, Rc::new(|w, v| {
+                                if let WidgetKind::Decoration(d) = &mut w.kind { d.across = v }
+                            }), cx));
+                    }
+                    if !(d.across && d.shape.has_height()) {
+                        rows.push(row(p, t("Width"), slider(&id, "w", d.width, ranges::SHAPE_SIZE_PX, 2.0, " px", set(|d, v| d.width = v), p)));
+                    }
+                    if d.shape.has_height() {
                         rows.push(row(p, t("Height"), slider(&id, "h", d.height, ranges::SHAPE_SIZE_PX, 2.0, " px", set(|d, v| d.height = v), p)));
                     }
-                    if matches!(d.shape, DecorShape::Stripes | DecorShape::Waves | DecorShape::Tape) {
-                        rows.push(row(p, t("Lines"), slider(&id, "count", d.count as f32, (ranges::REPEAT.0 as f32, ranges::REPEAT.1 as f32), 1.0, "", set(|d, v| d.count = v as u32), p)));
+                    if d.shape.has_count() {
+                        rows.push(row(p, if d.shape.ornament() { t("Number of parts") } else { t("Lines") }, slider(&id, "count", d.count as f32, (ranges::REPEAT.0 as f32, ranges::REPEAT.1 as f32), 1.0, "", set(|d, v| d.count = v as u32), p)));
                     }
-                    if matches!(d.shape, DecorShape::Circle | DecorShape::Waves | DecorShape::Rule | DecorShape::Frame | DecorShape::Tape) {
+                    if d.shape.has_stroke() {
                         rows.push(row(p, t("Line width"), slider(&id, "stroke", d.stroke, ranges::STROKE_PX, 0.5, " px", set(|d, v| d.stroke = v), p)));
+                    }
+                    if d.shape.varies() {
+                        let wid = id.clone();
+                        let next = super::keyboard::key_target(chip(SharedString::from(format!("dw-vary-{id}")), t("Another variation"), false, p), p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            edit(cx, &wid, |w| if let WidgetKind::Decoration(d) = &mut w.kind { d.seed = d.seed.wrapping_add(1) });
+                        }));
+                        rows.push(row(p, t("Drawing"), next.into_any_element()));
                     }
                 }
                 rows.push(row(p, t("Rotation"), slider(&id, "rot", d.rotation, ranges::ANGLE_DEG, 1.0, "°", set(|d, v| d.rotation = v), p)));

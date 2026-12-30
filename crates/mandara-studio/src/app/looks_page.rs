@@ -511,7 +511,7 @@ pub(super) fn keeps(look: &LookDef) -> Insets {
 fn mock_item(id: &str, side: bool, lp: &MandaraPalette, k: f32) -> AnyElement {
     let s = |v: f32| px(v * k);
     let (quiet, accent) = (lp.on_surface_variant, lp.primary);
-    let run = || div().flex_none().map(|el| if side { el.row().flex_col() } else { el.ltr_row() }).items_center().gap(s(THUMB_ITEM_GAP_PX / 2.0));
+    let run = || div().flex_none().map(|el| if side { el.row().flex_col() } else { el.row() }).items_center().gap(s(THUMB_ITEM_GAP_PX / 2.0));
     let glyph = |name: &'static str, tone: Color| icon(name, THUMB_ITEM_PX * k, tone).into_any_element();
     let line = || div().w(s(THUMB_ITEM_LINE_PX)).h(s(THUMB_FRAME_PX)).rounded_full().bg(quiet.hsla());
     let name = match id {
@@ -564,13 +564,13 @@ fn mock_column(strip: gpui::Div, zones: [&[&'static str]; 3], lp: &MandaraPalett
 }
 
 /// The bar's items on [`mock`]: in the bar it drew, or in the pills they make
-/// up themselves.
+/// up themselves. Mirrored right to left, as the bar is.
 fn mock_items(look: &LookDef, items: &Zones, lp: &MandaraPalette, k: f32) -> gpui::Div {
     let s = |v: f32| px(v * k);
     let side = look.position().is_vertical();
     let item_k = if look.layout() == BarLayout::Hairline { k * THUMB_HAIRLINE_ITEM } else { k };
     let zone = |ids: &[&'static str]| {
-        let el = div().flex_none().ltr_row().items_center().gap(s(THUMB_ITEM_GAP_PX));
+        let el = div().flex_none().row().items_center().gap(s(THUMB_ITEM_GAP_PX));
         el.children(ids.iter().map(|id| mock_item(id, false, lp, item_k)))
     };
     let [start, middle, end] = items;
@@ -581,17 +581,17 @@ fn mock_items(look: &LookDef, items: &Zones, lp: &MandaraPalette, k: f32) -> gpu
     let pill = |el: gpui::Div| el.h(s(THUMB_BAR_PX)).px(s(THUMB_ITEM_GAP_PX * 1.5)).rounded_full().bg(lp.surface_container_high.hsla());
     let layout = look.layout();
     let row = |off: f32, inset: f32, h: f32| {
-        let el = div().absolute().left(s(inset)).right(s(inset)).h(s(h)).ltr_row().items_center();
+        let el = div().absolute().left(s(inset)).right(s(inset)).h(s(h)).row().items_center();
         if look.position() == BarPosition::Bottom { el.bottom(s(off)) } else { el.top(s(off)) }
     };
     let off = if matches!(layout, BarLayout::FloatingPills | BarLayout::Micro | BarLayout::ContiguousIsland) || look.floating_bar() { THUMB_FRAME_PX * 2.0 } else { 0.0 };
     let thirds = |el: gpui::Div, dress: &dyn Fn(gpui::Div) -> gpui::Div| {
-        let part = |ids: &Vec<&'static str>| div().ltr_row().items_center().children((!ids.is_empty()).then(|| dress(zone(ids))));
+        let part = |ids: &Vec<&'static str>| div().row().items_center().children((!ids.is_empty()).then(|| dress(zone(ids))));
         el.child(part(start).flex_1().justify_start()).child(part(middle).flex_none()).child(part(end).flex_1().justify_end())
     };
     match layout {
         BarLayout::Micro => row(off, 0.0, THUMB_BAR_PX).justify_center().child(pill(zone(middle))),
-        BarLayout::ContiguousIsland => row(off, 0.0, THUMB_BAR_PX).justify_center().child(pill(div().flex_none().ltr_row().items_center().gap(s(THUMB_ITEM_GAP_PX * 3.0)).children(items.iter().filter(|z| !z.is_empty()).map(|z| zone(z))))),
+        BarLayout::ContiguousIsland => row(off, 0.0, THUMB_BAR_PX).justify_center().child(pill(div().flex_none().row().items_center().gap(s(THUMB_ITEM_GAP_PX * 3.0)).children(items.iter().filter(|z| !z.is_empty()).map(|z| zone(z))))),
         BarLayout::FloatingPills => thirds(row(off, THUMB_INSET_PX, THUMB_BAR_PX), &pill),
         BarLayout::Notch => thirds(row(off, THUMB_INSET_PX * 3.0, THUMB_BAR_PX), &|el| el),
         BarLayout::Hairline => thirds(row(off, THUMB_CORNER_PX, THUMB_HAIRLINE_PX), &|el| el),

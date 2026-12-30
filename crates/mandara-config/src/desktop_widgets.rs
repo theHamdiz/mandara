@@ -189,6 +189,9 @@ pub struct DesktopWidgetsConfig {
     pub animate_while_covered: bool,
     /// Widgets in paint order (later ones on top).
     pub items: Vec<DesktopWidget>,
+    /// Your own widgets while a Look with a desktop of its own is on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aside: Vec<crate::looks::aside::Aside>,
 }
 
 impl Default for DesktopWidgetsConfig {
@@ -199,6 +202,7 @@ impl Default for DesktopWidgetsConfig {
             hidden: false,
             animate_while_covered: false,
             items: Vec::new(),
+            aside: Vec::new(),
         }
     }
 }
@@ -2021,6 +2025,98 @@ pub enum DecorShape {
     Frame,
     /// A strip of washi tape (`count` stripes, torn ends).
     Tape,
+    /// A sunburst of `count` rays round an open middle.
+    Rays,
+    /// `count` circles in each other.
+    Rings,
+    /// `count` orbits, a body on each.
+    Orbits,
+    /// A woven star of `count` points, as on a mashrabiya.
+    Star,
+    /// `count` circles overlapping into petals.
+    Rosette,
+    /// `count` nested arches.
+    Arches,
+    /// One brush stroke round an open middle.
+    Brush,
+    /// Seeds in a sunflower's spiral, `count` to a turn.
+    Seeds,
+    /// A dot screen, `count` dots across, fading upwards.
+    Dots,
+    /// Drafting paper, `count` squares across.
+    Grid,
+    /// Geometric tiles, `count` across.
+    Tiles,
+    /// `count` ranges of hills, a sun behind them.
+    Hills,
+    /// `count` houses against the sky, some windows lit.
+    Skyline,
+    /// A stem with `count` pairs of leaves.
+    Sprig,
+    /// `count` stars, joined into a figure.
+    Constellation,
+    /// `count` cut paper shapes.
+    Confetti,
+}
+
+impl DecorShape {
+    pub const ALL: [DecorShape; 24] = [
+        Self::Text,
+        Self::Disc,
+        Self::Circle,
+        Self::Stripes,
+        Self::Waves,
+        Self::Rule,
+        Self::Frame,
+        Self::Tape,
+        Self::Rays,
+        Self::Rings,
+        Self::Orbits,
+        Self::Star,
+        Self::Rosette,
+        Self::Arches,
+        Self::Brush,
+        Self::Seeds,
+        Self::Dots,
+        Self::Grid,
+        Self::Tiles,
+        Self::Hills,
+        Self::Skyline,
+        Self::Sprig,
+        Self::Constellation,
+        Self::Confetti,
+    ];
+
+    /// One of the ornaments, drawn from a few numbers (the shapes from
+    /// before them are the first eight).
+    pub fn ornament(self) -> bool {
+        !matches!(self, Self::Text | Self::Disc | Self::Circle | Self::Stripes | Self::Waves | Self::Rule | Self::Frame | Self::Tape)
+    }
+
+    /// As tall as it is wide, whatever its height says.
+    pub fn round(self) -> bool {
+        matches!(self, Self::Disc | Self::Circle | Self::Rays | Self::Rings | Self::Orbits | Self::Star | Self::Rosette | Self::Brush | Self::Seeds)
+    }
+
+    pub fn has_height(self) -> bool {
+        !self.round() && !matches!(self, Self::Text | Self::Rule)
+    }
+
+    pub fn has_count(self) -> bool {
+        matches!(self, Self::Stripes | Self::Waves | Self::Tape) || (self.ornament() && self != Self::Brush)
+    }
+
+    pub fn has_stroke(self) -> bool {
+        matches!(
+            self,
+            Self::Circle | Self::Waves | Self::Rule | Self::Frame | Self::Tape | Self::Rings | Self::Orbits | Self::Star | Self::Rosette | Self::Arches | Self::Brush | Self::Grid | Self::Sprig | Self::Constellation | Self::Confetti
+        )
+    }
+
+    /// Each [`Decoration::seed`] draws another one.
+    pub fn varies(self) -> bool {
+        matches!(self, Self::Orbits | Self::Brush | Self::Tiles | Self::Hills | Self::Skyline | Self::Sprig | Self::Constellation | Self::Confetti)
+    }
 }
 
 /// A static decoration (drawn once).
@@ -2049,8 +2145,15 @@ pub struct Decoration {
     pub height: f32,
     /// Line width of outlines, rules, stripes and waves, reference px.
     pub stroke: f32,
-    /// Stripes / waves in the block.
+    /// Stripes / waves in the block, or whatever the shape counts.
     pub count: u32,
+    /// Which one of the shapes that vary ([`DecorShape::varies`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub seed: u32,
+    /// As wide as the display, whatever its width says
+    /// ([`DecorShape::has_height`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub across: bool,
     /// Rotation, degrees clockwise.
     pub rotation: f32,
     pub look: Look,
@@ -2071,10 +2174,16 @@ impl Default for Decoration {
             height: ranges::SHAPE_SIZE_DEFAULT_PX,
             stroke: ranges::STROKE_DEFAULT_PX,
             count: ranges::REPEAT_DEFAULT,
+            seed: 0,
+            across: false,
             rotation: 0.0,
             look: Look::default(),
         }
     }
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// How vertical text turns the runs that don't stand upright.
@@ -2185,11 +2294,12 @@ impl PlaneVisualizer {
 
 impl DesktopWidgetsConfig {
     /// A new id for a widget of `kind` (`clock-3`): one more than the
-    /// largest number in use.
+    /// largest number in use, also by one that is set aside.
     pub fn next_id(&self, kind: &str) -> String {
         let n = self
             .items
             .iter()
+            .chain(self.aside.iter().flat_map(|a| &a.widgets))
             .filter_map(|w| {
                 w.id.strip_prefix(kind)?
                     .strip_prefix('-')?

@@ -36,6 +36,7 @@ pub mod layout;
 pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
+mod ornaments;
 pub mod passive;
 pub mod productive;
 pub mod progress;
@@ -1712,7 +1713,7 @@ fn lay_out_fit(
                 align
             };
             (
-                layout::decoration(d, k, d.sideways.clockwise(&w.place), align, &mut m),
+                layout::decoration(d, k, Some(o.physical.0 as f32), d.sideways.clockwise(&w.place), align, &mut m),
                 d.rotation.clamp(ranges::ANGLE_DEG.0, ranges::ANGLE_DEG.1),
             )
         }

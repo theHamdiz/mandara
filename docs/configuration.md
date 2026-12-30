@@ -764,7 +764,13 @@ Kinds:
 - **`decoration`** — `shape`: `text` (`text`, `vertical` top-to-bottom
   columns right to left, `size`, `weight`, `tracking`), `disc`, `circle`,
   `stripes`, `waves`, `rule`, `frame` (`width`, `height`, `stroke`,
-  `count`); `rotation` in degrees. Drawn once.
+  `count`), and the ornaments, drawn from numbers with `count` parts each:
+  `rays` (a sunburst), `rings`, `orbits`, `star` (woven, as on a
+  mashrabiya), `rosette`, `arches`, `brush` (one stroke round), `seeds` (a
+  sunflower's spiral), `dots` (a dot screen), `grid` (drafting paper),
+  `tiles`, `hills`, `skyline`, `sprig`, `constellation` and `confetti` (cut
+  paper). `seed` picks another drawing of those that vary, `across = true`
+  makes one as wide as the display; `rotation` in degrees. Drawn once.
 - **`visualizer`** — `shape`: `bars`, `mirrored`, `wave`, `radial`;
   `bars`, `length` (radial: diameter), `height`, `angle`, `gap`, `fps`
   (15 … 60, default 30), `silence_s` (freeze and stop listening after this
@@ -1593,6 +1599,18 @@ what the desktop shows) or set the style yourself, and *New look* draws the
 rest. *Try it on* puts one on your desktop without saving it (`looks.trial` in
 `config.toml`; no file in `looks/`), *Put back* returns to what you had, and
 only *Save* makes it a look of your own.
+
+A made Look is a whole desktop in one of 24 art styles (liquid glass, art
+deco, comic book, zen, blueprint, mashrabiya, synthwave and more), so it
+**starts from a clear desktop** and sets more than the others: the grain,
+the dock's design, the panels, the sidebar, the window switcher, the
+notifications, the volume pill, the lock screen, the power menu, the
+wallpaper picker and the desktop menu. Your own widgets that no look
+replaces (notes, weather, photos and the rest) are set aside, never deleted
+(`desktop.widgets.aside`), and are back with *Put back*, *Restore my look*
+or any other look; what the look set returns to what you had. Which corners
+do what, where notifications pop up and which edge the dock is on stay
+yours.
 
 **Export and import** (`mandara msg look export <id> [file]`, by default
 `~/Downloads/<id>.mandara-look.toml`; `look import <file>`; Studio's

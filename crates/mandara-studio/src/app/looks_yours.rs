@@ -547,7 +547,7 @@ impl StudioView {
         form::job(cx, { let id = id.clone(); move || ul::delete(&id).map_err(|e| format!("{e:#}")) }, move |_, result, cx| match result {
             Ok(()) => {
                 forget(&id, cx);
-                update_config(cx, move |c| c.looks.forget(&id));
+                update_config(cx, move |c| mandara_config::looks::aside::forget(c, &id));
             }
             Err(e) => st(cx).note = Some((e, true)),
         });

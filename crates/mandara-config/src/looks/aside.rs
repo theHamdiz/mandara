@@ -1,0 +1,109 @@
+//! Your own desktop widgets while a Look that brings a whole desktop is on.
+//!
+//! An ordinary Look replaces the kinds of widgets it can carry
+//! ([`crate::user_looks::portable_kind`]) and leaves your notes, weather or
+//! photos where they are. A made Look is composed as one picture
+//! ([`crate::user_looks::UserLook::whole_desktop`]): what the last theme
+//! left on the desktop would lie across it. So your widgets are set aside,
+//! never deleted, and are back as soon as another Look, or your own setup,
+//! is on.
+//!
+//! Each whole Look has a set of its own, for the widgets you add while it is
+//! on; all ordinary Looks and your own setup share one ([`SHARED`]).
+
+use serde::{Deserialize, Serialize};
+
+use super::LooksState;
+use crate::ShellConfig;
+use crate::desktop_widgets::{DesktopWidget, DesktopWidgetsConfig, ranges::MAX_WIDGETS};
+use crate::look_maker::TRIAL_ID;
+use crate::user_looks::portable_kind;
+
+/// The widgets set aside for one Look.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Aside {
+    /// The Look they belong to ([`SHARED`]: the ordinary ones).
+    pub look: String,
+    pub widgets: Vec<DesktopWidget>,
+}
+
+/// Whose set the ordinary Looks and your own setup share.
+pub const SHARED: &str = "";
+
+/// Whose widgets are on the desktop.
+pub(super) fn owner(looks: &LooksState) -> &str {
+    if looks.whole_desktop { &looks.active } else { SHARED }
+}
+
+/// Sets the widgets of `from` aside and brings those of `to` back.
+///
+/// What you added while trying a Look on belongs to no Look yet, so it stays
+/// in sight when you go on.
+pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str) {
+    if from != to && from != TRIAL_ID {
+        let (yours, looks): (Vec<_>, Vec<_>) = std::mem::take(&mut list.items).into_iter().partition(|w| !portable_kind(&w.kind));
+        list.items = looks;
+        put(list, from, yours);
+    }
+    let mut back = take(list, to);
+    let room = MAX_WIDGETS.saturating_sub(list.items.iter().filter(|w| !portable_kind(&w.kind)).count());
+    let rest = back.split_off(room.min(back.len()));
+    put(list, to, rest);
+    for mut w in back {
+        if list.items.iter().any(|x| x.id == w.id) {
+            w.id = list.next_id(w.kind.id());
+        }
+        list.items.push(w);
+    }
+}
+
+fn take(list: &mut DesktopWidgetsConfig, look: &str) -> Vec<DesktopWidget> {
+    let (theirs, others): (Vec<_>, Vec<_>) = std::mem::take(&mut list.aside).into_iter().partition(|a| a.look == look);
+    list.aside = others;
+    theirs.into_iter().flat_map(|a| a.widgets).collect()
+}
+
+fn put(list: &mut DesktopWidgetsConfig, look: &str, widgets: Vec<DesktopWidget>) {
+    if widgets.is_empty() {
+        return;
+    }
+    match list.aside.iter_mut().find(|a| a.look == look) {
+        Some(aside) => aside.widgets.extend(widgets),
+        None => list.aside.push(Aside { look: look.into(), widgets }),
+    }
+}
+
+/// Your Look `id` is deleted: your setup stays as it is, and a new Look with
+/// the same id starts in the gallery. What was set aside for it goes to your
+/// ordinary desktop, and what it had set aside is back.
+pub fn forget(c: &mut ShellConfig, id: &str) {
+    let list = &mut c.desktop.widgets;
+    let theirs = take(list, id);
+    put(list, SHARED, theirs);
+    if c.looks.active == id {
+        // As the desktop is now, it is yours: nothing on it leaves.
+        let mine = take(list, SHARED);
+        let room = MAX_WIDGETS.saturating_sub(list.items.len());
+        let (mut back, mut rest) = (mine, Vec::new());
+        if back.len() > room {
+            rest = back.split_off(room);
+        }
+        put(list, SHARED, rest);
+        for mut w in back {
+            if list.items.iter().any(|x| x.id == w.id) {
+                w.id = list.next_id(w.kind.id());
+            }
+            list.items.push(w);
+        }
+        c.looks.active.clear();
+        c.looks.whole_desktop = false;
+    }
+    LooksState::set_hidden(&mut c.looks.hidden, id, false);
+}
+
+/// Whether anything of `c` names your Look `id`: it is on, put away, or has
+/// widgets set aside.
+pub fn names(c: &ShellConfig, id: &str) -> bool {
+    c.looks.active == id || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
+}

@@ -768,6 +768,7 @@ Another notification daemon (e.g. mako) is running. Mandara takes over app notif
 Another photo
 Another program is using the package manager. Wait for it to finish (or close it), then try again.
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
+Another variation
 Another wallpaper was chosen first
 Answer a few questions or set the style yourself; the rest is a surprise. There is always another one, and nothing is saved until you press Save.
 Answer a notification that offers an inline reply
@@ -899,6 +900,7 @@ Arch and today's step
 Arch news
 Arch news request failed: {error}
 Arch only
+Arches
 Architecture
 Archive checksum verified.
 Archive: a portable app unpacked into your home folder. No password needed.
@@ -920,6 +922,8 @@ Arrange your screens, save them as profiles and set monitor brightness
 Arrangement
 Arrow of God
 Art and live dot
+Art deco
+Art style
 Art, live dot and title
 Articles per feed
 Articles you already have show at once; new ones follow.
@@ -927,6 +931,7 @@ As
 As a solid rock is not shaken by the wind, wise people falter not amidst blame and praise.
 As many as you like, to the minute; hold an arrow to go faster
 As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it
+As wide as the display
 Ask a window to close
 Ask for KeePassXC at login
 Ask for a new one at next login
@@ -1104,6 +1109,7 @@ Battery health, cycles, rate and time estimates (JSON)
 Battery level
 Battery low
 Battery warning at
+Bauhaus
 Be easy in your dealings
 Be just with those in your care
 Be merciful to every creature
@@ -1158,6 +1164,7 @@ Blue
 Blue Dark
 Blue Light
 Blue Light, dark panel
+Blueprint
 Bluetooth
 Bluetooth adapters and which one Mandara uses
 Bluetooth devices
@@ -1199,6 +1206,7 @@ Border color
 Border grab area
 Border opacity
 Border width
+Botanical
 Both
 Both Shift keys
 Both buttons together click the middle one (MangoWM, Niri, Sway, River, scroll)
@@ -1256,6 +1264,7 @@ Browse settings
 Browse the marketplace
 Browser
 Browser CSS exceeds the nesting limit
+Brush stroke
 Brutalist soft
 Btrfs filesystem
 Btrfs scrub validates data and metadata
@@ -1772,6 +1781,7 @@ Columns & outputs
 Columns of a custom field
 Come, seek, for search is the foundation of fortune: every success depends upon focusing the heart.
 Comic
+Comic book
 Comic burst
 Coming up
 Comma-separated GitHub repositories as owner/name
@@ -1872,6 +1882,7 @@ Connection, rate limit and what the reader holds
 Connections
 Connectivity, Wi-Fi radio and signal
 Connector name, e.g. DP-1 (see compositor monitors)
+Constellation
 Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. It asks only for the subject you chose; like any website, Wikimedia also sees your network address, and the name and version of Mandara. The photo is kept as a private copy, like a picture of yours
 Containers
 Containers of the configured engine (JSON), optionally filtered
@@ -2144,6 +2155,7 @@ Customized: your own mix of the settings below. Pick a look to start over from i
 Custom…
 Cut
 Cut corners, steps and outlines with a gentle touch
+Cut paper
 Cycle through the wallpaper folder, another folder or the playlist
 Cycle to the next preset
 Cycles
@@ -2466,6 +2478,7 @@ Done. Your keyrings unlock the next time you log in with your password.
 Dot
 Dot matrix
 Dot pitch
+Dot screen
 Dots
 Dots grow in when an app opens a window and shrink away when it closes one
 Dotted ring
@@ -2538,6 +2551,7 @@ Downloads the icon themes you pick from their projects' GitHub releases, or a li
 Downloads the list and the pictures on screen only while you browse, and keeps a small cache
 Downloads {size} from speed.cloudflare.com
 Dracula
+Drafting grid
 Drag a history card left or right to remove it
 Drag a shelf's corner to resize it
 Drag around the QR code · Enter scans the whole screen · Esc cancels
@@ -2552,6 +2566,7 @@ Drag to select · A arrow · B box · C circle · Ctrl+C copy · Ctrl+S save · 
 Draw no drop shadow
 Draw the wallpaper
 Draw the wallpaper's foreground subject over the clock (with the Fill mode)
+Drawing
 Drawing order
 Drawing vs filling
 Draws the cursor in software: fixes an invisible or flickering cursor on some GPUs (Hyprland, Umbriel)
@@ -3408,6 +3423,7 @@ Gentle
 Gentle 20-20-20 reminders to rest your eyes
 Gently
 Geometric set
+Geometric tiles
 George Eliot
 Georgian
 Get
@@ -3640,6 +3656,7 @@ Hijri
 Hijri date adjustment
 Hijri date in Arabic
 Hijri dates in the clock panel
+Hills
 Hillshade
 Hint
 Hint ({count})
@@ -4800,6 +4817,7 @@ Madani
 Made by Mandara
 Made by Mandara and built into the shell, so they update with it. Turn on what you want; turn off or remove what you don't (core plugins stay on).
 Made into a splash with a proper password prompt, a GRUB theme and a Limine wallpaper, drawn sharp at your screen's size. SVGs that load files or run scripts are refused.
+Magazine
 Maghrib
 Magnetic
 Magnification
@@ -4990,6 +5008,7 @@ Marketplace plugins update with a small binary patch when there is one; their se
 Marking a flagged cell again puts a question mark on it
 Mary Shelley
 Mary Wollstonecraft
+Mashrabiya
 Masnavi I
 Masnavi III
 Mass
@@ -5165,6 +5184,7 @@ Monochrome
 Monochrome ink: a hairline bar dense with stats, a greeting and a calendar.
 Monochrome symbolic icons tint with the theme
 Monocle
+Monolith
 Monospace
 Monospace font
 Monospace labels, crisp frames and phosphor-green accents.
@@ -5354,6 +5374,7 @@ Needs {count} packages
 Neither /etc/pam.d/mandara-lock nor a login PAM file was found.
 Neither GNOME Keyring's nor KWallet's PAM module is installed.
 Nelson Mandela
+Neon
 Network
 Network & Bluetooth
 Network & Bluetooth settings float
@@ -5927,6 +5948,7 @@ Num Lock
 Num Lock on at login
 Number
 Number of bars
+Number of parts
 Number slide
 Number, or a short name
 Number-key hints
@@ -5941,6 +5963,7 @@ OP
 OS
 OSD
 OUTPUT
+Observatory
 Obsidian
 Ocean
 Odia
@@ -6027,6 +6050,7 @@ On this tab
 On wake
 On your desktop
 On your desktop now, not saved. Changes here follow on the desktop.
+On your desktop now, not saved. Your own desktop widgets are set aside and come back with your setup.
 On your lap — performance is limited
 On · nothing connected
 On, and in sync with internet time servers
@@ -6234,10 +6258,12 @@ Or right-click the desktop and choose Edit desktop
 Or type a site's address in the launcher and choose Subscribe in Feeds.
 Orange
 Orbit
+Orbits
 Order
 Order inside each list (open tasks stay above done ones)
 Order of results without a search
 Organic warp
+Ornaments
 Other
 Other Wi-Fi networks listed in the panel
 Other items
@@ -6627,6 +6653,7 @@ Popups at once
 Popups hang from the bar in its colour, as one piece with it; on an edge without the bar, from the screen edge
 Popups show the app and title only; open the notification center to read
 Popups, rules, do not disturb and history
+Porcelain
 Port or process…
 Port {port} belongs to another user's process; end it with your system tools
 Portable
@@ -7282,6 +7309,7 @@ Retired {n} lines — backup in {dir} (undo: mandara setup --restore latest)
 Retrieved in {time} ms
 Retro
 Retro groove, dark and light.
+Retro windows
 Retry
 Return to your setup from before the first look
 Reveal delay
@@ -7339,6 +7367,7 @@ Ring size
 Ring starts at
 Ring width
 Ring, ping or change pairing for a device
+Rings
 Rings and numbers
 Rings, one icon, labelled numbers or a small live graph beside each number; a click opens the panel either way
 Ripple
@@ -7365,6 +7394,7 @@ Room for the title in the bar
 Rose
 Rose Gold
 Rose evening glass: headline clock, system monitor, media card and glass pills.
+Rosette
 Rosé Pine
 Rotates every hue of the palette
 Rotation
@@ -7572,6 +7602,7 @@ Score
 Score in the bar
 Score {score}
 Scores and comment counts need your own Reddit app (Studio → Plugins → Reddit)
+Scrapbook
 Screen
 Screen backlight
 Screen capture
@@ -7704,6 +7735,7 @@ Searching for devices…
 Searching the directory…
 Searching — new devices appear below; Pair shows a code to compare.
 Searching…
+Seaside
 Second line
 Second shape
 Secondary
@@ -8118,6 +8150,7 @@ Skip to the next slideshow wallpaper
 Skipped
 Skipped: {path} has the same id and comes first
 Skipped: {problems}
+Skyline
 Slant
 Slanted
 Slanted HUD
@@ -8265,6 +8298,7 @@ Spoiler
 Spoilers
 Spread salam
 Spread through the day
+Sprig
 Spring feel
 Springs
 Springs, speed and reduced motion
@@ -8461,8 +8495,10 @@ Sun size
 Sunan Abu Dawud
 Sunan Ibn Majah
 Sunan an-Nasa'i
+Sunburst
 Sundanese
 Sunday
+Sunflower
 Sunk into the panel, with a soft shade along the top
 Sunrise
 Sunrise in {time}
@@ -8499,6 +8535,7 @@ Swell: rise from below
 Swipe distance
 Swipe to dismiss
 Swirl
+Swiss poster
 Switch
 Switch Mandara's own copy of Playhead, its Music app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)
 Switch Mandara's own copy of skwir, its Files app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)
@@ -8549,6 +8586,7 @@ Synced lyrics, the current line lit
 Syncs your fonts to GTK, Qt and fontconfig when System font sync is on
 Syntax error
 Synthesized live — no audio files · listed as Mandara Soundscapes
+Synthwave
 Syriac
 System
 System & shortcuts
@@ -10470,6 +10508,7 @@ Whether presentation mode is on, for how long, and what it will restore (JSON)
 Whether the hotspot runs, and its network name
 Which AUR helper updates AUR packages, as you; its sudo asks through Mandara's password dialog. Automatic prefers paru, then yay
 Which app has focus, per day; needs the Screen time plugin. Stays on this computer
+Which art style do you like?
 Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept
 Which colors do you like?
 Which container engine the panel talks to
@@ -10600,6 +10639,7 @@ World news
 Worship
 Worship Him alone
 Would remove {path}
+Woven star
 Write Mandara's GRUB settings file
 Write a look (built-in or yours) to a small portable file
 Write a message…
@@ -10783,6 +10823,7 @@ Your wallpaper, frosted, behind the side bars; lower the opacity to see it
 Your web browser
 Your words in the field (optional)
 Yours
+Zen
 Zhuangzi
 Zhuangzi 17
 Zoom

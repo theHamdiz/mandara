@@ -10,8 +10,8 @@
 //! "Put back" returns to what you had, and choosing any other Look ends it.
 //!
 //! All that stays while another tab or page is open is the seed, the ones
-//! before it and your answers; the drawn Looks, their palettes, the clock's
-//! picture and its painter go ([`Maker::release`]).
+//! before it and your answers; the drawn Looks, their palettes, the desktops'
+//! pictures and their painter go ([`Maker::release`]).
 
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -24,9 +24,10 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use mandara_config::components::ComponentPreset;
+use mandara_config::desktop_cards;
 use mandara_config::desktop_widgets::WidgetKind;
-use mandara_config::look_maker::{self as lm, Amount, Bar, Colors, Corners, Feel, Fill, Made, Mood, Place, Wishes};
-use mandara_config::looks::LookVisualizer;
+use mandara_config::look_maker::{self as lm, Amount, Art, Bar, Colors, Corners, Feel, Fill, Made, Mood, Place, Wishes};
+use mandara_config::looks::{LookDef, LookVisualizer, aside};
 use mandara_config::{BarPosition, ShellConfig};
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tk, tr};
@@ -59,8 +60,8 @@ const PREVIEW_SHARE: f32 = 0.56;
 const PREVIEW_ASPECT: f32 = 0.6;
 /// The height the mock's sizes are for.
 const MOCK_H_PX: f32 = 150.0;
-/// Pixels a logical one gets in the clock's picture.
-const CLOCK_DENSITY: f32 = 2.0;
+/// Pixels a logical one gets in a desktop's picture.
+const PICTURE_DENSITY: f32 = 2.0;
 /// The edge round it all while you try a Look on; it takes no room.
 const TRYING_EDGE_PX: f32 = 2.0;
 /// The ideas in one row: beside the settings, and on a narrow page.
@@ -97,22 +98,43 @@ const SHOWN_C: f32 = 0.14;
 const NAME_FIELD: &str = "look-maker-name";
 
 type PaletteKey = ([u8; 4], SchemeVariant, bool);
-/// What the clock's picture depends on: the Look, the preview's size, the
+/// What a desktop's picture depends on: the Look, the preview's size, the
 /// fonts and the language.
-type ClockKey = (Box<Made>, (u32, u32), FontNames, &'static str);
+#[derive(Clone)]
+struct PictureKey {
+    made: Arc<Made>,
+    size: (u32, u32),
+    fonts: FontNames,
+    language: &'static str,
+}
 
-/// The clock as the desktop paints it, and where it sits (logical px).
-struct ClockPicture {
+impl PartialEq for PictureKey {
+    fn eq(&self, other: &Self) -> bool {
+        // A Look is drawn once until something changes ([`Maker::drawn`]).
+        Arc::ptr_eq(&self.made, &other.made) && self.size == other.size && self.language == other.language && self.fonts == other.fonts
+    }
+}
+
+/// A Look's widgets as the desktop paints them, and where they sit (logical
+/// px).
+struct Picture {
     image: Arc<RenderImage>,
     at: (f32, f32, f32, f32),
+}
+
+/// One of the previews: the large one, or an idea.
+#[derive(Default)]
+struct Slot {
+    jobs: Latest<PictureKey>,
+    picture: Option<Picture>,
 }
 
 /// The Look on show and the ideas beside it.
 struct Drawn {
     seed: u64,
     wishes: Wishes,
-    made: Made,
-    ideas: Vec<(u64, Made)>,
+    made: Arc<Made>,
+    ideas: Vec<(u64, Arc<Made>)>,
 }
 
 #[derive(Default)]
@@ -145,8 +167,12 @@ pub(super) struct Maker {
     triggers: Vec<(&'static str, TriggerBounds)>,
     drawn: Option<Rc<Drawn>>,
     palettes: Vec<(PaletteKey, MandaraPalette)>,
-    clock: Option<ClockPicture>,
-    clock_jobs: Latest<ClockKey>,
+    /// The large preview's desktop, then the ideas'.
+    slots: [Slot; 1 + IDEAS_MAX],
+    /// One picture is painted at a time, the large one first: whose turn it
+    /// is counts up when all are let go of.
+    painting: Option<u64>,
+    turn: u64,
     painter: Option<TextPainter>,
     /// The change on its way to the desktop (replaced, so cancelled, by the next).
     follow: Option<Task<()>>,
@@ -175,9 +201,13 @@ impl Maker {
         self.menu = None;
         self.triggers = Vec::new();
         self.named = None;
-        self.clock_jobs.abort();
-        if let Some(old) = self.clock.take() {
-            cx.drop_image(old.image, None);
+        self.painting = None;
+        self.turn += 1;
+        for slot in &mut self.slots {
+            slot.jobs.abort();
+            if let Some(old) = slot.picture.take() {
+                cx.drop_image(old.image, None);
+            }
         }
         if !self.suggested.is_empty() {
             self.suggested.clear();
@@ -240,8 +270,8 @@ impl Maker {
         match &self.drawn {
             Some(d) if d.seed == self.seed && d.wishes == self.wishes => d.clone(),
             _ => {
-                let ideas = (0..IDEAS_MAX as u64).map(|n| lm::variation(self.seed, n)).map(|seed| (seed, lm::make(seed, &self.wishes))).collect();
-                let d = Rc::new(Drawn { seed: self.seed, wishes: self.wishes, made: lm::make(self.seed, &self.wishes), ideas });
+                let ideas = (0..IDEAS_MAX as u64).map(|n| lm::variation(self.seed, n)).map(|seed| (seed, Arc::new(lm::make(seed, &self.wishes)))).collect();
+                let d = Rc::new(Drawn { seed: self.seed, wishes: self.wishes, made: Arc::new(lm::make(self.seed, &self.wishes)), ideas });
                 self.drawn = Some(d.clone());
                 d
             }
@@ -285,6 +315,36 @@ pub(super) fn bar_name(bar: Bar) -> String {
     }
 }
 
+/// What an art direction is called.
+fn art_name(art: Art) -> &'static str {
+    match art {
+        Art::LiquidGlass => tk("Liquid glass"),
+        Art::Aurora => tk("Aurora"),
+        Art::Comic => tk("Comic book"),
+        Art::Editorial => tk("Magazine"),
+        Art::Bauhaus => tk("Bauhaus"),
+        Art::Swiss => tk("Swiss poster"),
+        Art::Deco => tk("Art deco"),
+        Art::Botanical => tk("Botanical"),
+        Art::Zen => tk("Zen"),
+        Art::Terminal => tk("Terminal"),
+        Art::Scrapbook => tk("Scrapbook"),
+        Art::Windows => tk("Retro windows"),
+        Art::Synthwave => tk("Synthwave"),
+        Art::Observatory => tk("Observatory"),
+        Art::Blueprint => tk("Blueprint"),
+        Art::Seaside => tk("Seaside"),
+        Art::Neon => tk("Neon"),
+        Art::Paper => tk("Paper"),
+        Art::Monolith => tk("Monolith"),
+        Art::Mashrabiya => tk("Mashrabiya"),
+        Art::Skyline => tk("Skyline"),
+        Art::CutPaper => tk("Cut paper"),
+        Art::Porcelain => tk("Porcelain"),
+        Art::Desert => tk("Desert"),
+    }
+}
+
 fn visualizer_name(v: LookVisualizer) -> &'static str {
     match v {
         LookVisualizer::None => tk("None"),
@@ -294,17 +354,30 @@ fn visualizer_name(v: LookVisualizer) -> &'static str {
     }
 }
 
-/// Paints the clock of `key` where it sits on the preview.
-fn paint_clock((made, size, fonts, _): &ClockKey, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
-    let mut clock = made.def.widgets().into_iter().find(|w| matches!(w.kind, WidgetKind::Clock(_)))?;
+/// Paints the desktop of `key`, all but its cards.
+fn paint_desktop(key: &PictureKey, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    let mut widgets = key.made.widgets.clone();
     if mandara_i18n::language().is_rtl() {
-        clock.place.anchor = clock.place.anchor.mirrored();
-        clock.place.x = -clock.place.x;
+        for w in &mut widgets {
+            w.place.anchor = w.place.anchor.mirrored();
+            w.place.x = -w.place.x;
+        }
     }
-    text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
-    let picture = mandara_ui::backdrop::widgets::gallery::placed(&clock, *size, keeps(&made.def).scaled(size.1 as f32 / MOCK_H_PX), fonts, palette, text);
+    text.set_fallbacks(&key.fonts.arabic, &key.fonts.fallbacks);
+    let safe = keeps(&key.made.def).scaled(key.size.1 as f32 / MOCK_H_PX);
+    let picture = mandara_ui::backdrop::widgets::gallery::desktop(&widgets, key.size, safe, &key.fonts, palette, text);
     text.release_glyphs();
     picture
+}
+
+/// `made` for the mock, without what its picture shows already.
+fn cards_only(made: &Made) -> LookDef {
+    let mut def = made.def;
+    (def.monitor, def.decoration) = (None, None);
+    if !made.widgets.iter().any(|w| matches!(&w.kind, WidgetKind::Card(c) if c.card == desktop_cards::CALENDAR)) {
+        def.calendar = None;
+    }
+    def
 }
 
 impl StudioView {
@@ -461,57 +534,55 @@ impl StudioView {
         self.look_maker.named = Some(now);
     }
 
-    /// The clock's picture for the preview `size` (logical px), painted in
-    /// the background; the last one stays until the new one is in.
-    fn look_clock(&mut self, made: &Made, palette: &MandaraPalette, size: (f32, f32), cfg: &ShellConfig, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The picture of `made`'s desktop for the preview `slot` of `size`
+    /// (logical px), painted in the background; the last one stays until the
+    /// new one is in.
+    fn look_desktop(&mut self, slot: usize, made: &Arc<Made>, palette: &MandaraPalette, size: (f32, f32), cfg: &ShellConfig, cx: &mut Context<Self>) -> AnyElement {
         let t = &cfg.typography;
         let mut fonts = FontNames::new(made.def.ui_font, made.def.display_font, &t.arabic_font, &t.mono_font);
         fonts.fallbacks = t.fallback_fonts.clone();
-        let pixels = ((size.0 * CLOCK_DENSITY) as u32, (size.1 * CLOCK_DENSITY) as u32);
-        let key = made.def.clock.map(|_| (Box::new(made.clone()), pixels, fonts, mandara_i18n::language().code()));
-        let none = key.is_none();
-        self.look_maker.clock_jobs.set(key);
-        if none {
-            if let Some(old) = self.look_maker.clock.take() {
-                cx.drop_image(old.image, None);
-            }
-            return None;
-        }
-        if let Some(request) = self.look_maker.clock_jobs.begin() {
+        let pixels = ((size.0 * PICTURE_DENSITY) as u32, (size.1 * PICTURE_DENSITY) as u32);
+        let maker = &mut self.look_maker;
+        maker.slots[slot].jobs.set(Some(PictureKey { made: made.clone(), size: pixels, fonts, language: mandara_i18n::language().code() }));
+        let request = if maker.painting.is_none() { maker.slots[slot].jobs.begin() } else { None };
+        if let Some(request) = request {
+            let turn = maker.turn;
+            maker.painting = Some(turn);
             let (key, palette) = (request.key.clone(), palette.clone());
-            let mut painter = self.look_maker.painter.take().unwrap_or_default();
+            let mut painter = maker.painter.take().unwrap_or_default();
             let job = cx.background_executor().spawn(async move {
-                let picture = paint_clock(&key, &palette, &mut painter);
+                let picture = paint_desktop(&key, &palette, &mut painter);
                 (picture, painter)
             });
             cx.spawn(async move |this, cx| {
                 let (picture, painter) = job.await;
                 let _ = this.update(cx, |this, cx| {
+                    let maker = &mut this.look_maker;
                     // Released meanwhile: the painter goes too.
-                    if !this.look_maker.clock_jobs.finish(request) {
-                        if this.look_maker.clock_jobs.desired().is_some() {
-                            this.look_maker.painter = Some(painter);
-                            cx.notify();
-                        }
+                    if maker.painting != Some(turn) {
                         return;
                     }
-                    this.look_maker.painter = Some(painter);
-                    let new = picture.map(|(picture, (x, y))| {
-                        let (w, h) = picture.dimensions();
-                        let at = (x as f32, y as f32, w as f32, h as f32);
-                        ClockPicture { at: (at.0 / CLOCK_DENSITY, at.1 / CLOCK_DENSITY, at.2 / CLOCK_DENSITY, at.3 / CLOCK_DENSITY), image: mandara_ui::backdrop::widgets::render_image(picture) }
-                    });
-                    if let Some(old) = std::mem::replace(&mut this.look_maker.clock, new) {
-                        cx.drop_image(old.image, None);
+                    maker.painting = None;
+                    maker.painter = Some(painter);
+                    if maker.slots[slot].jobs.finish(request) {
+                        let new = picture.map(|(picture, (x, y))| {
+                            let (w, h) = picture.dimensions();
+                            let at = (x as f32, y as f32, w as f32, h as f32);
+                            Picture { at: (at.0 / PICTURE_DENSITY, at.1 / PICTURE_DENSITY, at.2 / PICTURE_DENSITY, at.3 / PICTURE_DENSITY), image: mandara_ui::backdrop::widgets::render_image(picture) }
+                        });
+                        if let Some(old) = std::mem::replace(&mut maker.slots[slot].picture, new) {
+                            cx.drop_image(old.image, None);
+                        }
                     }
+                    // And the next one's turn.
                     cx.notify();
                 });
             })
             .detach();
         }
-        let clock = self.look_maker.clock.as_ref()?;
-        let (x, y, w, h) = clock.at;
-        Some(img(clock.image.clone()).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).into_any_element())
+        let Some(picture) = &self.look_maker.slots[slot].picture else { return div().into_any_element() };
+        let (x, y, w, h) = picture.at;
+        img(picture.image.clone()).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).into_any_element()
     }
 
     fn look_maker_section(&mut self, cfg: &ShellConfig, p: &MandaraPalette, display: SharedString, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -573,8 +644,8 @@ impl StudioView {
         let made = &drawn.made;
         let h = (w * PREVIEW_ASPECT).floor();
         let palette = self.look_maker.palette(made);
-        let clock = self.look_clock(made, &palette, (w, h), cfg, cx);
-        let preview = div().w_full().h(px(h)).flex_none().child(mock(&made.def, &palette, cfg, h / MOCK_H_PX, clock, Some(&made.items)));
+        let desktop = self.look_desktop(0, made, &palette, (w, h), cfg, cx);
+        let preview = div().w_full().h(px(h)).flex_none().child(mock(&cards_only(made), &palette, cfg, h / MOCK_H_PX, Some(desktop), Some(&made.items)));
         let field = form::input(NAME_FIELD, tk("Name"), false, cx);
         self.look_suggest(made, cx);
         let typed = form::value(NAME_FIELD, cx);
@@ -610,6 +681,9 @@ impl StudioView {
         };
         let note = match told {
             Some((text, _)) => text,
+            None if trying && cfg.desktop.widgets.aside.iter().any(|a| a.look == aside::SHARED && !a.widgets.is_empty()) => {
+                t("On your desktop now, not saved. Your own desktop widgets are set aside and come back with your setup.").to_string()
+            }
             None if trying => t("On your desktop now, not saved. Changes here follow on the desktop.").to_string(),
             None => t("Only a preview: your desktop stays as it is.").to_string(),
         };
@@ -622,19 +696,20 @@ impl StudioView {
             .child(
                 line()
                     .child(grouped::status(mark, tone, p))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_size(px(TEXT_12_PX))
-                            .line_height(px(LEADING_17_PX))
-                            .text_color(if failed { p.urgent_coral } else { p.on_surface_variant }.hsla())
-                            .child(mandara_ui::bidi::paragraph(note)),
-                    )
+                    .child(div().flex_1())
                     .child(div().w(px(DIM_120_PX)).flex_none().child(palette_strip(&strip_colors(&palette), DIM_10_PX, DIM_5_PX))),
             )
             .child(line().child(new).children(back).child(div().flex_1()).child(wear))
             .child(line().child(div().flex_1().min_w(px(0.0)).child(field)).child(another).child(save))
+            // Last, so a longer note never moves the buttons.
+            .child(
+                div()
+                    .w_full()
+                    .text_size(px(TEXT_12_PX))
+                    .line_height(px(LEADING_17_PX))
+                    .text_color(if failed { p.urgent_coral } else { p.on_surface_variant }.hsla())
+                    .child(mandara_ui::bidi::paragraph(note)),
+            )
             .into_any_element()
     }
 
@@ -647,6 +722,8 @@ impl StudioView {
         for (i, (seed, made)) in drawn.ideas.iter().take(count).enumerate() {
             let palette = self.look_maker.palette(made);
             let seed = *seed;
+            let k = (each / MOCK_W_PX).min(1.0);
+            let desktop = self.look_desktop(1 + i, made, &palette, (each, MOCK_H_PX * k), cfg, cx);
             cards.push(
                 key_target(div().id(("look-idea", i)), p)
                     .role(gpui::Role::Button)
@@ -659,7 +736,7 @@ impl StudioView {
                     .gap(px(SPACE_6_PX))
                     .cursor_pointer()
                     .hover(|s| s.opacity(ALPHA_88))
-                    .child(mock(&made.def, &palette, cfg, (each / MOCK_W_PX).min(1.0), None, None))
+                    .child(mock(&cards_only(made), &palette, cfg, k, Some(desktop), None))
                     .child(div().w_full().px(px(SPACE_4_PX)).truncate().text_start().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(made.name.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.look_go(seed, cx))),
             );
@@ -964,13 +1041,15 @@ impl StudioView {
         let corner_art = [0.0, SPACE_6_PX, ICON_15_PX].map(|r| corner_art(r, p)).into();
         let feels = [(Feel::Gentle, tk("Gently")), (Feel::Quick, tk("Quickly")), (Feel::Bouncy, tk("With a bounce"))];
         let chosen = |choices: &[Choice]| choices.iter().find(|(_, on, _)| *on).map(|(name, ..)| name.clone()).unwrap_or_default();
-        let mood = answers(w.mood, &moods, |w, v| w.mood = v);
+        let mood = answers(w.mood, &moods, Wishes::answer_mood);
+        let arts = answers(w.own.art, &Art::ALL.map(|a| (a, art_name(a))), |w, v| w.own.art = v);
         let feel = answers(w.feel, &feels, Wishes::answer_feel);
-        let (mood_now, feel_now) = (chosen(&mood), chosen(&feel));
+        let (mood_now, art_now, feel_now) = (chosen(&mood), chosen(&arts), chosen(&feel));
         let light_art = vec![icon("sun", ICON_15_PX, p.on_surface_variant).into_any_element(), icon("moon", ICON_15_PX, p.on_surface_variant).into_any_element()];
         vec![
             vec![
                 self.look_menu("look-mood", tk("How should your desktop feel?"), mood, mood_now, w.mood.is_some(), p, cx),
+                self.look_menu("look-art-question", tk("Which art style do you like?"), arts, art_now, w.own.art.is_some(), p, cx),
                 self.look_menu("look-feel", tk("How should things move?"), feel, feel_now, w.feel.is_some(), p, cx),
             ],
             vec![
@@ -1002,7 +1081,9 @@ impl StudioView {
         let rainbow = (0..=RAINBOW).map(|n| Color::oklch(SHOWN_L, SHOWN_C, lm::HUE_MAX * n as f32 / RAINBOW as f32)).collect();
         let strength = vec![Color::oklch(SHOWN_L, 0.0, hue), Color::oklch(SHOWN_L, lm::CHROMA_MAX, hue)];
         let schemes = values(own.variant, SchemeVariant::ALL.map(|v| (v, tr(v.display_name()))), |w, v| w.own.variant = v);
+        let arts = values(own.art, Art::ALL.map(|a| (a, tr(art_name(a)))), |w, v| w.own.art = v);
         let colors = vec![
+            self.look_menu("look-art", tk("Art style"), arts, tr(art_name(made.art)).into(), own.art.is_some(), p, cx),
             self.look_slider("look-hue", tk("Hue"), own.hue.is_some(), hue, (0.0, lm::HUE_MAX, 1.0), |v| format!("{v:.0}°"), |w, v| w.own.hue = v, rainbow, color, p, cx),
             self.look_slider("look-chroma", tk("Color strength"), own.chroma.is_some(), chroma, (0.0, lm::CHROMA_MAX, 0.002), percent, |w, v| w.own.chroma = v, strength, color, p, cx),
             self.look_menu("look-scheme", tk("Color scheme"), schemes, tr(def.variant.display_name()).into(), own.variant.is_some(), p, cx),
@@ -1046,10 +1127,12 @@ impl StudioView {
         vec![colors, shapes, bar, desk]
     }
 
-    /// The cards the Look brings, each with its switch.
-    fn look_cards(&self, made: &Made, p: &MandaraPalette, cx: &Context<Self>) -> [AnyElement; 3] {
+    /// Its ornaments and the cards it brings, each with its switch.
+    fn look_cards(&self, made: &Made, p: &MandaraPalette, cx: &Context<Self>) -> [AnyElement; 4] {
         type Set = fn(&mut Wishes, bool);
-        let cards: [(&'static str, &'static str, bool, Set); 3] = [
+        let drawn = self.look_maker.wishes.own.ornament != Some(false);
+        let cards: [(&'static str, &'static str, bool, Set); 4] = [
+            ("look-ornament", tk("Ornaments"), drawn, |w, on| w.own.ornament = if on { None } else { Some(false) }),
             ("look-music", tk("Now playing"), made.def.now_playing.is_some(), |w, on| w.own.music = Some(on)),
             ("look-calendar", tk("Calendar"), made.def.calendar.is_some(), |w, on| w.own.calendar = Some(on)),
             ("look-monitor", tk("System monitor"), made.def.monitor.is_some(), |w, on| w.own.monitor = Some(on)),
