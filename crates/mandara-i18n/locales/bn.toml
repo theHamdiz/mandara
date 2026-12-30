@@ -12645,3 +12645,5 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} সাড়া দেয়নি। আবার চেষ্টা করতে এই শিটটি বন্ধ করে ফের খুলুন।"
 "No description in your config" = "আপনার কনফিগে কোনো বিবরণ নেই"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} এটি করতে পারে না। রঙিন অক্ষরগুলো সেই কম্পোজিটর, যেগুলো পারে।"
+"On a running app: open another window, or close the one in front" = "চলমান অ্যাপে: আরেকটি উইন্ডো খুলুন, অথবা সামনেরটি বন্ধ করুন"
+"New window" = "নতুন উইন্ডো"

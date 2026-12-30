@@ -27,9 +27,18 @@ windows, and the visualizer follows your sound to another output.
   click to switch and a close button on each card. Turn it on in Studio → Dock →
   Behaviour → *Window previews*, and adjust the card width and how many sit side
   by side. Thanks to @Mesyme.
+- **Pick what a middle click does in the dock.** Open another window of the app,
+  as before, or close the one in front: Studio → Dock → Behaviour → *Middle
+  click*. Thanks to @kamikaze211 for the idea.
 
 ### Fixed
 
+- **A hidden dock stays out while your pointer rests on the screen edge.** It
+  used to open and close over and over there, most of all on Niri. Thanks to
+  @TheDifferentOne.
+- **Videos without a title show up in Media.** Celluloid and other players send
+  only the file's address when a video has no title of its own; Mandara now shows
+  the file's name, with the usual controls. Thanks to @TheDifferentOne.
 - **An app's name shows again when you come back to it in the dock.** Leaving
   the dock from an icon and returning to the same one showed no name.
 - **The launcher's list stays where you scrolled it.** Moving the mouse to an app

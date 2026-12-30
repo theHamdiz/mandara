@@ -12644,3 +12644,5 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} پاسخی نداد. این برگه را ببندید و دوباره باز کنید تا یک بار دیگر امتحان شود."
 "No description in your config" = "بدون توضیح در پیکربندی شما"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} این کار را نمی‌تواند. حرف‌های رنگی کامپوزیتورهایی هستند که می‌توانند."
+"On a running app: open another window, or close the one in front" = "روی برنامهٔ در حال اجرا: پنجرهٔ دیگری باز کنید یا پنجرهٔ جلویی را ببندید"
+"New window" = "پنجرهٔ جدید"

@@ -12643,3 +12643,5 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor}에서 응답이 없습니다. 이 시트를 닫았다가 다시 열어 한 번 더 시도하세요."
 "No description in your config" = "설정에 설명이 없습니다"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor}에서는 할 수 없습니다. 색이 있는 글자는 할 수 있는 컴포지터입니다."
+"On a running app: open another window, or close the one in front" = "실행 중인 앱에서: 창을 하나 더 열거나 맨 앞의 창을 닫습니다"
+"New window" = "새 창"
