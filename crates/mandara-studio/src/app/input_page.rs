@@ -202,6 +202,7 @@ impl StudioView {
                 }),
                 cx,
             );
+            label.update(cx, |f, _| f.set_min_width(LABEL_FIELD_W_PX));
             let mover = |id: String, glyph: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
                 div()
                     .id(SharedString::from(id))

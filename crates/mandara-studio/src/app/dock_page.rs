@@ -1,9 +1,8 @@
-//! Studio → Dock: turn the dock on, a live preview, then the settings in
-//! five groups — Layout, Behaviour, Apps (the apps kept in the dock with
+//! Studio → Dock, in tabs: Apps (the switch, the apps kept in the dock with
 //! the searchable "Add app…" picker and the launcher button, drag to
-//! reorder, remove), Stacks &
-//! Trash (the folders on the right side) and Appearance — each with its
-//! own reset.
+//! reorder, remove), Layout, Behaviour, Folders (the Applications folder,
+//! the stacks and the Trash) and Appearance. A live preview heads the tabs
+//! that change how the dock looks.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -23,8 +22,8 @@ use mandara_ui::plugins::dock::picker::{rank_apps, selection_changes};
 use mandara_ui::state::update_config;
 
 use super::StudioView;
-use super::compositor_page::{button, card, chip, group_title, heading};
-use crate::registry::workflow_settings::{DOCK_APPLICATIONS, DOCK_APPS, DOCK_BEHAVIOUR, DOCK_LAYOUT, DOCK_LOOK, DOCK_STACKS, STACK_DISPLAYS, STACK_SORTS, STACK_VIEWS};
+use super::compositor_page::{button, card, chip, heading};
+use crate::registry::workflow_settings::{DOCK_APPLICATIONS, DOCK_APPS, DOCK_STACKS, STACK_DISPLAYS, STACK_SORTS, STACK_VIEWS};
 use crate::registry::{self, Section};
 use crate::text_field::TextField;
 use crate::tokens::*;
@@ -306,7 +305,7 @@ fn ipc(cx: &App, args: &[&str]) {
 }
 
 impl StudioView {
-    pub(super) fn dock_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn dock_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let toggle = plugin_switch(DOCK, t("Show the dock"), t("Pinned, running and recent apps, stacks and the Trash on a glass strip at the screen edge. Right-click an icon for its windows and Options; drag icons to reorder, or away from the dock to remove them."), cfg, p, cx);
         let enabled = cfg.dock_enabled();
         let hidden_note = (enabled && cfg.dock.auto_hide != DockAutoHide::Never).then(|| {
@@ -318,35 +317,38 @@ impl StudioView {
                 .render(self.stack_rows, mandara_ui::fonts::fonts(cx).mono.clone(), p);
             super::grouped::group(vec![row], true, p).into_any_element()
         });
+        let tab = self.section_tab_of(Section::Dock);
+        // The switch lives on the first tab; a dock that is off says so on
+        // every one.
+        let mut body: Vec<AnyElement> = Vec::new();
+        if tab.slug == "apps" || !enabled {
+            body.push(toggle);
+        }
+        if matches!(tab.slug, "apps" | "behaviour") {
+            body.extend(hidden_note);
+        }
+        if matches!(tab.slug, "apps" | "layout" | "appearance") {
+            let drawing = div().p(px(SPACE_16_PX)).child(preview(&cfg.dock, &cfg.appearance.launcher_icon, p, window, cx)).into_any_element();
+            body.push(super::grouped::group(vec![drawing], false, p).into_any_element());
+        }
         let group = |name: &'static str| registry::in_section(Section::Dock).filter(move |s| s.group == name);
-        let layout = self.rows(group(DOCK_LAYOUT), cfg, p, cx);
-        let behaviour = self.rows(group(DOCK_BEHAVIOUR), cfg, p, cx);
-        let apps_rows = self.rows(group(DOCK_APPS), cfg, p, cx);
-        let stack_rows = self.rows(group(DOCK_STACKS), cfg, p, cx);
-        let applications = self.rows(group(DOCK_APPLICATIONS), cfg, p, cx);
-        let look = self.rows(group(DOCK_LOOK), cfg, p, cx);
-        let displays = self.displays_link(mandara_config::outputs::SurfaceKind::Dock, None, cfg, p, cx);
-        let pinned = self.pinned_card(cfg, p, cx);
-        let stacks = self.stacks_card(cfg, p, cx);
-        div()
-            .row()
-            .flex_col()
-            .gap(px(GROUP_SECTION_GAP_PX))
-            .child(div().row().flex_col().gap(px(BENTO_GAP_PX)).child(toggle).children(hidden_note))
-            .child(super::grouped::section(
-                super::grouped::header(t("Preview"), None, Vec::new(), p),
-                super::grouped::group(vec![div().p(px(SPACE_16_PX)).child(preview(&cfg.dock, &cfg.appearance.launcher_icon, p, window, cx)).into_any_element()], false, p),
-            ))
-            .child(displays)
-            .child(layout)
-            .child(behaviour)
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(tr(DOCK_APPS), p)).child(pinned))
-            .child(apps_rows)
-            .child(applications)
-            .child(stacks)
-            .child(stack_rows)
-            .child(look)
-            .into_any_element()
+        match tab.slug {
+            "apps" => {
+                let pinned = self.pinned_card(cfg, p, cx);
+                body.push(pinned);
+                body.push(self.rows(group(DOCK_APPS), cfg, p, cx));
+            }
+            "folders" => {
+                let stacks = self.stacks_card(cfg, p, cx);
+                body.push(stacks);
+                body.push(self.rows(group(DOCK_STACKS).chain(group(DOCK_APPLICATIONS)), cfg, p, cx));
+            }
+            _ => body.push(self.tab_rows(tab, cfg, p, cx)),
+        }
+        if tab.slug == "layout" {
+            body.push(self.displays_link(mandara_config::outputs::SurfaceKind::Dock, None, cfg, p, cx));
+        }
+        self.section_page("dock-tabs", tab, body, p, window, cx)
     }
 
     /// Apps kept in the dock: icon, name, drag handle, remove; "Add app…".
@@ -477,7 +479,7 @@ impl StudioView {
             let view = choices("view", STACK_VIEWS, enum_str(serde_json::to_value(st.view).unwrap_or_default()), cx);
             let sort = choices("sort", STACK_SORTS, enum_str(serde_json::to_value(st.sort).unwrap_or_default()), cx);
             let display = choices("display", STACK_DISPLAYS, enum_str(serde_json::to_value(st.display).unwrap_or_default()), cx);
-            let label = |s: &'static str| div().w(px(DIM_90_PX)).flex_none().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(s)));
+            let label = |s: &'static str| div().w(px(DIM_120_PX)).flex_none().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(s)));
             list = list.child(
                 div()
                     .p(px(SPACE_12_PX))
@@ -520,7 +522,6 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(SPACE_10_PX))
-            .child(group_title(tr(DOCK_STACKS), p))
             .child(card(p).child(heading(t("Stacks"), t("Folders on the right side of the dock. Click one for its newest files; drag it along the dock to reorder or away to remove it."), p)).child(list).child(div().child(add)))
             .into_any_element()
     }

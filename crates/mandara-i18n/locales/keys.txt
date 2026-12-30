@@ -532,7 +532,7 @@ Add the command {name} to {dir}
 Add the launcher
 Add the subscriptions of an OPML file (from another feed reader)
 Add the sunnah prayers
-Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.
+Add the “{name}” plugin to the bar (Studio → Bars → Items) to see the indicator there; on-screen displays work either way.
 Add time
 Add to PATH as {name}
 Add to PATH by default
@@ -552,7 +552,7 @@ Add your translation API key in Studio
 Add yourself to the {group} group (`sudo usermod -aG {group} $USER`), then log out and back in.
 Add {app} to your apps (~/.local/share/applications)
 Add {count} packages with {tool}? They arrive with the next boot: {packages}
-Add, select, reorder or switch a bar off. The settings below apply to the selected bar.
+Add, select, reorder or switch a bar off. The settings apply to the selected bar.
 Added
 Added by the {plugin} plugin
 Added here
@@ -1202,6 +1202,7 @@ Boot menu
 Booted
 Booted: {n}
 Border
+Border & shadow
 Border color
 Border grab area
 Border opacity
@@ -1621,7 +1622,6 @@ Choose the apps that follow your palette. Managed files are backed up and restor
 Choose the key file
 Choose up to 24 Home Assistant entities
 Choose what the power menu offers and in which order. Built-in entries can be hidden or renamed; your own commands and boot entries can be removed.
-Choose where the launcher opens. Attached positions follow the bar on that edge.
 Choose where to restore a copy
 Choose which app opens what, and what starts when you log in
 Choose…
@@ -2151,7 +2151,7 @@ Custom tape
 Custom width
 Custom: {time}
 Customized
-Customized: your own mix of the settings below. Pick a look to start over from it.
+Customized: your own mix of settings. Pick a look to start over from it.
 Custom…
 Cut
 Cut corners, steps and outlines with a gentle touch
@@ -2626,7 +2626,7 @@ Each note is a Markdown file, each topic a folder in here — point it at a sync
 Each one is its own small surface, created only while it shows; visualizers listen only while music plays and stop after a moment of silence.
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
-Each sets the launcher's style, layout and placement together; change any setting below afterwards.
+Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
 Each shelf's view button switches between them
 Each station remembers its own volume
 Each surface
@@ -3961,6 +3961,7 @@ In a terminal
 In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
+In plain searches
 In the background
 In the bar
 In the middle
@@ -4436,7 +4437,6 @@ Latte Light
 Launch prefix
 Launcher
 Launcher & pop-ups
-Launcher button
 Launcher colors
 Launcher grain
 Launcher looks
@@ -5340,6 +5340,7 @@ Names and codes
 Names beside fan items and under grid icons
 Names beside the icons
 Names in Arabic
+Names on hover
 Narrated by {narrator}
 Narrow the search to see more community plugins.
 Nasa'i
@@ -5715,7 +5716,7 @@ No repositories yet
 No repository named {repo} in your project folders
 No result #{index} for {query} ({count} results)
 No results
-No rules yet: every app follows the settings above.
+No rules yet: every app follows your notification settings.
 No saved connection "{name}"
 No saved networks
 No screen took the warmer colours. Run `mandara msg nightlight status` to see what Mandara found.
@@ -6528,7 +6529,6 @@ Pin an app to the top of the launcher
 Pin an entry (survives clears)
 Pin the left side bar
 Pin the right side bar
-Pin, hide, rename or re-icon apps in the launcher
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
 Ping
 Pink noise
@@ -6724,7 +6724,7 @@ Press Enter to close
 Press keys…
 Press play for your usual station
 Press play to listen
-Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.
+Press the eye on “{name}” in Studio → Bars → Items to show it again; on-screen displays work either way.
 Press, drag and release
 Preview
 Preview after download
@@ -7667,7 +7667,6 @@ Sea blues
 Sea glass
 Seamless AV1 loop at {size}
 Search
-Search & results
 Search Arabic or meaning…
 Search Arabic, meaning or reference…
 Search GPUI Universe projects and return each match with the link that opens it
@@ -8134,6 +8133,7 @@ Sits between the glass pills of the bar at the bottom. The icons shrink to fit; 
 Six
 Size
 Size & placement
+Size & spacing
 Size badge
 Size of each item's button
 Size of each speck
@@ -8734,6 +8734,7 @@ Testing the new generation until you restart
 Testing…
 Testing… {percent}%
 Text
+Text & icons
 Text and shapes
 Text and shapes on the desktop: lines of type, vertical poems, discs, stripes, waves and frames
 Text colour
@@ -9094,7 +9095,6 @@ The hint strip under the toolbar
 The hotspot's name, password and Wi-Fi QR payload
 The hour
 The i2c-dev kernel module isn't loaded
-The icon on the bar's launcher button
 The icon shows no readings
 The icon theme catalog (variants, licence, installed, active), your imports and other installed icon themes
 The icon under the pointer rises a little or gets a soft plate behind it, on a spring
@@ -9912,6 +9912,7 @@ Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.
 Type a database password in Mandara's dialog
+Type a kind's prefix first to search only that kind.
 Type a natural language shell command…
 Type a word in Arabic or in your language
 Type in the overview
@@ -10455,7 +10456,6 @@ What the bar item shows while a station plays
 What the bar shows for this layout, e.g. EN or ع
 What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
-What the launcher searches, how results look and how they are ranked
 What the launcher shows for a query (apps, settings, commands, slash commands, skills)
 What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet

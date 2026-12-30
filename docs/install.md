@@ -189,10 +189,13 @@ matching `mandara-agent` is the only way on.
 If you updated in a terminal and Studio → About keeps showing the older
 version, your desktop starts another copy of Mandara, usually one put in
 `/usr/local/bin`. Only root can change that one, so it can't update itself.
-Make its path lead to the copy in your home, then log in again:
+Make its path lead to the copy you installed, then log in again. `mandara
+install` prints this command with the right path when it finds another copy;
+if you installed with `--prefix`, yours is `<prefix>/bin/mandara`:
 
 ```sh
-sudo ln -sf "$HOME/.local/bin/mandara" /usr/local/bin/mandara
+target="$HOME/.local/bin/mandara"
+test -x "$target" && sudo ln -sf "$target" /usr/local/bin/mandara
 ```
 
 Do this only on a computer nobody else uses: from then on, `sudo mandara`
@@ -1127,8 +1130,8 @@ with the full path that `command -v mandara` prints in a terminal, for example
 ([Commands](commands.md)).
 
 **Two volume pills on Plasma.** Plasma shows its own volume and brightness
-pills next to Mandara's. Turn on **Studio → On-Screen Displays → Hide Plasma's
-own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
+pills next to Mandara's. Turn on **Studio → On-Screen Displays →
+Appearance → Hide Plasma's own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
 under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
 turn it off, turn Mandara's pills off or uninstall Mandara.
 
