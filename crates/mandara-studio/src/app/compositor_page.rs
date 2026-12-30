@@ -516,6 +516,10 @@ const GLYPH_TILE_ALPHA: f32 = 0.32;
 const GLYPH_DECK_ALPHA: f32 = 0.55;
 /// App icons in a rule card and in the window picker.
 const RULE_APP_ICON_PX: f32 = 30.0;
+/// The column that fits a rule option's compositors beside its name, and what
+/// its value (an opacity slider at most) takes at the end of the line.
+const RULE_DOTS_MIN_W_PX: f32 = 760.0;
+const RULE_VALUE_W_PX: f32 = 240.0;
 const PICKER_APP_ICON_PX: f32 = 28.0;
 /// Outputs for the monitor pickers are re-read this often while shown.
 const MONITORS_REFRESH: Duration = Duration::from_secs(10);
@@ -1439,8 +1443,12 @@ impl StudioView {
                         });
                     })),
             );
-        let mut options = div().row().flex_wrap().gap(px(SPACE_8_PX));
-        for (name, support) in RULE_OPTIONS {
+        // One line per option: its name, the compositors that have it, its
+        // value.
+        let roomy = self.page.column_w >= RULE_DOTS_MIN_W_PX;
+        let line = super::grouped::hairline(p);
+        let mut options = div().row().flex_col();
+        for (n, (name, support)) in RULE_OPTIONS.iter().enumerate() {
             let name: &'static str = name;
             let supported_here = rule_option_supported(tab, name);
             let (label, help) = option_label(name);
@@ -1454,86 +1462,25 @@ impl StudioView {
             });
             let dots = div()
                 .row()
+                .flex_none()
                 .gap(px(SPACE_3_PX))
                 .children(Target::ALL.map(|target| {
                     support_dot(target, support[target_index(target)], target == tab, p)
                 }));
             let mut r = rule.clone();
-            let el = if let Some(flag) = rule_flag(&mut r, name).map(|f| *f) {
+            let flag = rule_flag(&mut r, name).map(|f| *f);
+            let value = match flag {
                 // Tri-state: unset → on → off → unset.
-                let (state, color) = match flag {
-                    None => (t("Unset"), p.on_surface_variant),
-                    Some(true) => (t("On"), p.success_emerald),
-                    Some(false) => (t("Off"), p.urgent_coral),
-                };
-                div()
-                    .id(SharedString::from(format!("rule-{i}-{name}")))
-                    .h(px(DIM_50_PX))
-                    .min_w(px(DIM_138_PX))
-                    .px(px(SPACE_12_PX))
-                    .rounded(px(RADIUS_12_PX))
-                    .row()
-                    .flex_col()
-                    .justify_center()
-                    .gap(px(SPACE_4_PX))
-                    .bg(if flag.is_some() {
-                        color.with_alpha(ALPHA_12).hsla()
-                    } else {
-                        p.surface_container_high.hsla()
-                    })
-                    .border_1()
-                    .border_color(if flag.is_some() {
-                        color.with_alpha(ALPHA_45).hsla()
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(!supported_here, |el| el.opacity(ALPHA_45))
-                    .child(
-                        div()
-                            .row()
-                            .items_center()
-                            .gap(px(SPACE_8_PX))
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_12_5_PX))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(mandara_ui::bidi::paragraph(tr(label))),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_11_PX))
-                                    .text_color(color.hsla())
-                                    .child(state),
-                            ),
-                    )
-                    .child(dots)
-                    .tooltip(tip(lacking.unwrap_or_else(|| tr(help)), p))
-                    .when(supported_here, |el| {
-                        el.cursor_pointer()
-                            .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                update_config(cx, |c| {
-                                    if let Some(slot) = c
-                                        .compositor
-                                        .window_rules
-                                        .get_mut(i)
-                                        .and_then(|r| rule_flag(r, name))
-                                    {
-                                        *slot = match *slot {
-                                            None => Some(true),
-                                            Some(true) => Some(false),
-                                            Some(false) => None,
-                                        };
-                                    }
-                                });
-                            }))
-                    })
-                    .into_any_element()
-            } else {
-                let value = rule_opacity(&mut r, name).and_then(|v| *v);
-                let slider = opt_slider(
+                Some(None) => div()
+                    .text_size(px(TEXT_12_PX))
+                    .text_color(p.on_surface_variant.hsla())
+                    .child(t("Unset"))
+                    .into_any_element(),
+                Some(Some(true)) => badge(t("On"), p.success_emerald).into_any_element(),
+                Some(Some(false)) => badge(t("Off"), p.urgent_coral).into_any_element(),
+                None => opt_slider(
                     SharedString::from(format!("rule-{i}-{name}")),
-                    value,
+                    rule_opacity(&mut r, name).and_then(|v| *v),
                     (0.3, 1.0, 0.01),
                     0.9,
                     percent,
@@ -1549,43 +1496,68 @@ impl StudioView {
                         }
                     }),
                     p,
-                );
-                div()
-                    .px(px(SPACE_12_PX))
-                    .py(px(SPACE_6_PX))
-                    .rounded(px(RADIUS_12_PX))
-                    .bg(p.surface_container_high.hsla())
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_4_PX))
-                    .when(!supported_here, |el| el.opacity(ALPHA_45))
-                    .child(
-                        div()
-                            .row()
-                            .items_center()
-                            .gap(px(SPACE_8_PX))
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_12_5_PX))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(mandara_ui::bidi::paragraph(tr(label))),
-                            )
-                            .child(dots),
-                    )
-                    .child(slider)
-                    .when_some(lacking, |el, why| {
-                        el.relative().child(
-                            div()
-                                .id(SharedString::from(format!("rule-{i}-{name}-lacking")))
-                                .absolute()
-                                .inset_0()
-                                .occlude()
-                                .tooltip(tip(why, p)),
-                        )
-                    })
-                    .into_any_element()
+                ),
             };
-            options = options.child(el);
+            let title = div()
+                .text_size(px(TEXT_13_PX))
+                .child(mandara_ui::bidi::paragraph(tr(label)));
+            let row = div()
+                .id(SharedString::from(format!("rule-row-{i}-{name}")))
+                .min_h(px(DIM_40_PX))
+                .px(px(SPACE_10_PX))
+                .py(px(SPACE_6_PX))
+                .row()
+                .items_center()
+                .gap(px(SPACE_16_PX))
+                .when(n > 0, |el| el.border_t_1().border_color(line))
+                .when(!supported_here, |el| el.opacity(ALPHA_45))
+                .map(|el| {
+                    if roomy {
+                        el.child(div().flex_1().min_w(px(0.0)).child(title)).child(dots)
+                    } else {
+                        el.child(div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_4_PX)).child(title).child(dots.flex_wrap()))
+                    }
+                })
+                .child(
+                    div()
+                        .flex_none()
+                        .when(roomy, |el| el.w(px(RULE_VALUE_W_PX)))
+                        .row()
+                        .justify_end()
+                        .child(value),
+                )
+                .when(flag.is_some() && supported_here, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_5).hsla()))
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            update_config(cx, |c| {
+                                if let Some(slot) = c
+                                    .compositor
+                                    .window_rules
+                                    .get_mut(i)
+                                    .and_then(|r| rule_flag(r, name))
+                                {
+                                    *slot = match *slot {
+                                        None => Some(true),
+                                        Some(true) => Some(false),
+                                        Some(false) => None,
+                                    };
+                                }
+                            });
+                        }))
+                });
+            let blocked = flag.is_none().then(|| lacking.clone()).flatten();
+            options = options.child(row.tooltip(tip(lacking.unwrap_or_else(|| tr(help)), p)).when_some(blocked, |el, why| {
+                // The slider under it can't be dragged either.
+                el.relative().child(
+                    div()
+                        .id(SharedString::from(format!("rule-{i}-{name}-lacking")))
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .tooltip(tip(why, p)),
+                )
+            }));
         }
         div()
             .p(px(SPACE_12_PX))

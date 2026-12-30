@@ -404,9 +404,9 @@ pub(crate) fn third_party_art(dir: &std::path::Path, file: &str) -> Option<PathB
 /// Choose a bundled fallback symbol when a store tile has no dedicated artwork.
 pub(crate) fn plugin_icon(id: &str) -> &'static str {
     match id {
-        "workspaces" => "grid",
+        "workspaces" => "layers",
         "active-window" => "window",
-        "clock" => "calendar",
+        "clock" => "clock",
         "keyboard-layout" => "keyboard",
         "language" => "globe",
         "main-menu" => "sidebar",
@@ -415,7 +415,7 @@ pub(crate) fn plugin_icon(id: &str) -> &'static str {
         "network" => "wifi-4",
         "bluetooth" => "bluetooth",
         "audio" => "volume-high",
-        "tray" => "grid",
+        "tray" => "tiles",
         "resources" => "cpu",
         "processes" => "crosshair",
         "drives" => "disk",

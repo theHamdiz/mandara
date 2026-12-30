@@ -69,7 +69,7 @@ pub static SECTION_TABS: [SectionTab; 47] = [
     tab(Section::Network, "vpn", tk("VPN"), "shield", &[system::VPN], &["wireguard", "openvpn"]),
     tab(Section::Network, "hotspot", tk("Hotspot"), "radio", &[system::HOTSPOT], &["share"]),
     tab(Section::Network, "bluetooth", tk("Bluetooth"), "bluetooth", &[system::BLUETOOTH], &["bt"]),
-    tab(Section::Power, "idle", tk("Idle"), "moon", &[tk("When idle"), tk("Locking")], &["status", "timeouts", "commands", "locking"]),
+    tab(Section::Power, "idle", tk("When idle"), "moon", &[tk("When idle"), tk("Locking")], &["status", "timeouts", "commands", "locking"]),
     tab(Section::Power, "battery", tk("Battery"), "battery", &[tk("Battery alerts"), tk("Power profiles")], &["profiles", "alerts"]),
     tab(Section::Power, "session-menu", tk("Session menu"), "power", &[tk("Session menu")], &["menu", "session"]),
     tab(Section::Power, "hooks", tk("Hooks"), "terminal", &[tk("Hooks")], &["automation"]),
