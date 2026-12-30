@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.77.0 — 2026-12-30
+
 Studio's desktop pages are tidied into tabs, so every setting is a glance away.
 Lists inside a page scroll on their own, the Main Menu's corners match the bar,
 and Maintenance reports only what matters to you.
