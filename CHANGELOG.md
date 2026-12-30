@@ -33,6 +33,9 @@ windows, and the visualizer follows your sound to another output.
 
 ### Fixed
 
+- **A hidden dock stays out while your pointer rests on the screen edge.** It
+  used to open and close over and over there, most of all on Niri. Thanks to
+  @TheDifferentOne.
 - **Videos without a title show up in Media.** Celluloid and other players send
   only the file's address when a video has no title of its own; Mandara now shows
   the file's name, with the usual controls. Thanks to @TheDifferentOne.

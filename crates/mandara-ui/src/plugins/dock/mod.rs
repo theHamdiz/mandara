@@ -2206,7 +2206,7 @@ impl Render for DockView {
             // Tooltip / label headroom only while something is hovered or a tip is up,
             // so transparent magnification room never blocks clicks when idle.
             let tip_room = if self.hovered.is_some() { TOOLTIP_SPACE } else { 0.0 };
-            model::place(cfg.position, surface, cfg.margin, start, 0.0, len, max_cross.max(thickness) + tip_room)
+            model::shown_region(cfg.position, surface, cfg.margin, (start, len), max_cross.max(thickness) + tip_room, cfg.auto_hide != DockAutoHide::Never)
         } else {
             model::reveal_strip(cfg.position, surface, rest_start, rest_len, REVEAL_STRIP_PX)
         };
