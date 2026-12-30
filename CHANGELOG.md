@@ -8,6 +8,14 @@ About → What's new shows it too.
 
 Fixes translucent corner flare and hover tab leaks on the wallpaper-frosted Main Menu.
 
+### New
+
+- **Window previews on the dock.** Hovering over a running app in the dock can
+  show live thumbnails of its open windows above the maximum zoom height, with a
+  click to switch and a close button on each card. Turn it on in Studio → Dock →
+  Behaviour → *Window previews*, and adjust the card width and how many sit side
+  by side.
+
 ### Fixed
 
 - **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
