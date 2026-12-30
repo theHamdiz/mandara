@@ -746,7 +746,8 @@ Kinds:
   `labels`, `columns`; a click copies the colour.
 - **`pet`**, **`bubbles`**, **`photo`**, **`sticker`** (`desktop-fun`) —
   a desk pet (`animal`: `cat`, `dog`, `rabbit`, `fox`; `coat`, counted from
-  1: four coats, three for the fox; `size`, `name`; 12 fps while seen, 4 fps
+  1: four coats, three for the fox; `size`, 40 to 400, 84 to start with;
+  `name`; 12 fps while seen, 4 fps
   asleep between midnight and six, a click pats it), bubbles (`count`, `min_size`, `max_size`, `speed`,
   `width`, `height`; 24 fps while seen), a photo frame (`folder`,
   `minutes`, `crop`, `width`, `height`; a click shows the next) and a

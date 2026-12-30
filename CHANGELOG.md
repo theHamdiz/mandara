@@ -7,8 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 Mandara runs on Zoolander, the sixteenth compositor it supports natively,
-window rules can decide how a window opens, and the visualizer follows your sound
-to another output.
+window rules can decide how a window opens, four lifelike pets can sit on your
+desktop, and the visualizer follows your sound to another output.
 
 ### New
 
@@ -22,6 +22,11 @@ to another output.
 - **Window rules say how a window opens.** Open an app in fullscreen, maximized
   or without taking the focus: three new options under Studio → Compositor →
   Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+- **Real-looking desktop pets.** The old drawing makes way for a cat, a dog, a
+  rabbit and a fox with fur, whiskers and bright eyes. They breathe, blink, look
+  around, swing their tail, sway to your music, sleep after midnight and enjoy a
+  click. Pick a coat and a name, and set their size from 40 to 400 px with the
+  slider in Studio → Desktop → Widgets; a new pet starts small.
 
 ### Fixed
 
