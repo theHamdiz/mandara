@@ -469,14 +469,16 @@ and verifies models, and provides a dry-run test bench. See
   to the bar) and timeouts per urgency, a rules editor with one-click rules
   for recent apps, quiet modes, history limits; every OSD kind; indicator
   ignore lists.
-- **Audio & Media**: per-app mixer (the row of the player the media panel
+- **Audio & Media**, in four tabs (*Volume*, *Devices*, *Media*, *Sounds*):
+  per-app mixer (the row of the player the media panel
   follows sets that player's own volume when it allows it, as in the shell),
   default devices you can rename and hide, per-app outputs (calls to the
   headset, music to speakers), volume step and 100 % / 150 % ceiling,
   ignored media players, shell sounds with previews, and the equalizer
   when its plugin is on (presets, a preset per output, your presets with
   import and export).
-- **Displays**: drag monitors on an arrangement canvas (edges snap), pick
+- **Displays**, in four tabs (*Arrangement*, *Shell*, *Brightness*, *Night
+  light*): drag monitors on an arrangement canvas (edges snap), pick
   resolution, refresh rate, scale, rotation, adaptive sync and on / off over
   `wlr-output-management` (MangoWM, Niri, Hyprland). Every change applies
   with a 15-second "Keep or revert" countdown, which ends early when the
@@ -499,7 +501,7 @@ and verifies models, and provides a dry-run test bench. See
   displays whose edge opens the sidebar when the pointer rests on it; its
   button and shortcut open it on every display. External monitor brightness
   works over DDC/CI (pure Rust, `/dev/i2c-*`, needs the `i2c` group).
-- **Night light**: warm screens from sunset to sunrise (your location),
+- **Night light** (Displays → Night light): warm screens from sunset to sunrise (your location),
   fixed times or always, with eased transitions, gamma and night dimming,
   and pauses for fullscreen windows or chosen apps. Pure-Rust
   `wlr-gamma-control` (MangoWM, Hyprland, Sway, scroll, dwl, and Niri on a real tty
@@ -582,7 +584,8 @@ and verifies models, and provides a dry-run test bench. See
   yourself or the last administrator, and polkit asks for a password when
   it's needed. Try it safely with fictional accounts:
   `mandara studio users --demo`.
-- **Network & Bluetooth**: connection details (addresses, gateway, DNS,
+- **Network & Bluetooth**, in four tabs (*Connections*, *VPN*, *Hotspot*,
+  *Bluetooth*): connection details (addresses, gateway, DNS,
   MAC, speed); VPNs with a connect switch, plus importing WireGuard `.conf`
   / OpenVPN `.ovpn` files into NetworkManager (`.ovpn` needs
   NetworkManager's OpenVPN plugin, which the installer offers); a Wi-Fi
@@ -708,7 +711,7 @@ and verifies models, and provides a dry-run test bench. See
 
 ### Input and applications
 
-- **Input**: keyboard layouts (search, variants, order, switch shortcut,
+- **Input**, in three tabs (*Keyboard*, *Mouse*, *Touchpad*): keyboard layouts (search, variants, order, switch shortcut,
   short bar labels like EN / ع), repeat delay / rate, Num Lock, mouse and
   touchpad (acceleration, speed, natural scrolling, tap-to-click, drag
   lock, disable while typing, scroll and click method, left-handed),

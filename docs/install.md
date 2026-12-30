@@ -1067,7 +1067,7 @@ Accepting loads `i2c-dev` when needed, records it for future boots, and
 adds your user to the device group if necessary. Log in again after a group
 change, and enable DDC/CI in your monitor's own menu. Existing access in the
 current boot does not skip the startup-module check. Studio → Displays →
-External brightness shows module and permission diagnostics.
+Brightness shows module and permission diagnostics.
 
 NVIDIA's driver doesn't say which of the card's buses belongs to which
 monitor. Mandara then reads each monitor's identity (its EDID) on those buses
