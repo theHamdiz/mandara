@@ -416,6 +416,10 @@ fn draw(pm: &mut PixmapMut<'_>, text: &mut TextPainter, m: &Mark, (dx, dy): (f32
             }
         }
         MarkKind::Image { x, y, w, h, pic, shape, turn } => draw_image(pm, &pic.pixmap, (x + dx, y + dy, *w, *h), *shape, *turn, alpha),
+        MarkKind::Sprite { pic, to: [a, b, c, d, e, f] } => {
+            let paint = PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, opacity: alpha, ..PixmapPaint::default() };
+            pm.draw_pixmap(0, 0, pic.pixmap.as_ref().as_ref(), &paint, Transform::from_row(*a, *b, *c, *d, e + dx, f + dy), None);
+        }
         MarkKind::Mask { x, y, w, h, mask } => {
             let src = &mask.pixmap;
             let Some(mut tinted) = Pixmap::new(src.width(), src.height()) else { return;

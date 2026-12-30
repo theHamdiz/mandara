@@ -100,6 +100,9 @@ pub enum MarkKind {
     /// Text leaning by `slant` (run per rise, positive leans right): the
     /// measured box at `(x, y)`; the lean reaches `h × slant` beyond it.
     SlantText { text: String, style: TextStyle, x: f32, y: f32, w: f32, h: f32, slant: f32 },
+    /// A picture as it is, placed by `to`: x' = a·x + c·y + e and
+    /// y' = b·x + d·y + f from its pixels (a pet's parts).
+    Sprite { pic: Picture, to: [f32; 6] },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +162,11 @@ impl Mark {
             MarkKind::Icon { x, y, size, .. } => (*x, *y, x + size, y + size),
             MarkKind::Graph { x, y, w, h, width, .. } => (*x, y - width, x + w, y + h + width),
             MarkKind::Plate { x, y, w, h, .. } | MarkKind::Image { x, y, w, h, .. } | MarkKind::Mask { x, y, w, h, .. } => (*x, *y, x + w, y + h),
+            MarkKind::Sprite { pic, to: [a, b, c, d, e, f] } => {
+                let (w, h) = (pic.pixmap.width() as f32, pic.pixmap.height() as f32);
+                let (x, y) = ((a * w).min(0.0) + (c * h).min(0.0) + e, (b * w).min(0.0) + (d * h).min(0.0) + f);
+                (x, y, x + (a * w).abs() + (c * h).abs(), y + (b * w).abs() + (d * h).abs())
+            }
             MarkKind::Shaped { x, y, w, h, width, .. } => (x - width / 2.0, y - width / 2.0, x + w + width / 2.0, y + h + width / 2.0),
             MarkKind::Polyline { pts, width } => {
                 let b = pts.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |b, p| {
@@ -195,6 +203,10 @@ impl Mark {
                 mv(b);
             }
             MarkKind::Arc { c, .. } | MarkKind::Disc { c, .. } => mv(c),
+            MarkKind::Sprite { to, .. } => {
+                to[4] += dx;
+                to[5] += dy;
+            }
         }
     }
 }

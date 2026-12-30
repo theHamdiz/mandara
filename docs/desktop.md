@@ -248,7 +248,7 @@ existing widgets. Eligible kinds can also be added to
 <table>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-desk-light.webp"/><img src="screenshots/widgets-desk.webp" alt="A cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/></picture><br/><sub><b>Productivity</b>: a to-do list you tick, a sticky note, the focus timer, calendars</sub></td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-music-light.webp"/><img src="screenshots/widgets-music.webp" alt="A turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/></picture><br/><sub><b>Now playing</b>, an LED meter and the desk cat</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-music-light.webp"/><img src="screenshots/widgets-music.webp" alt="A turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and a ginger cat sitting by them" width="100%"/></picture><br/><sub><b>Now playing</b>, an LED meter and a desk pet</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-sky-light.webp"/><img src="screenshots/widgets-sky.webp" alt="The sun's arc over the sea at golden hour, a clock, a weather disc, an hourly temperature curve, the moon and a day-and-night globe" width="100%"/></picture><br/><sub><b>Sky and weather</b>: the sun's arc, the moon, a globe, a disc and an hourly curve</sub></td>
@@ -286,7 +286,8 @@ existing widgets. Eligible kinds can also be added to
   arc, the moon's phase, a day-and-night globe, the weather as a sentence,
   a disc or an hourly chart, a profile card, app and folder shortcuts,
   quick toggles whose tiles change shape when switched, volume and
-  brightness sliders, the theme's palette, a desk cat, bubbles, a photo
+  brightness sliders, the theme's palette, a [desk pet](#a-pet-on-your-desk),
+  bubbles, a photo
   frame, stickers, what plays on a turning record, a pocket player, a
   shaped or halftone cover, a side pill or as lyrics, an LED meter,
   system meters, bars and thermals, a machine card, screen time, prayer
@@ -295,7 +296,7 @@ existing widgets. Eligible kinds can also be added to
   Clicks work on the desktop itself (tick, toggle, start, open, copy,
   play), and `mandara msg desktop widgets press <id> <action>` does the
   same from a script. Clocks and calendars redraw once a minute; only the
-  cat, the bubbles, a playing record and a seconds hand animate, and only
+  pets, the bubbles, a playing record and a seconds hand animate, and only
   while the desktop is in sight — Desktop → Widgets → *Animate while
   covered* keeps them moving behind windows instead. GitHub and exchange
   rates go online only
@@ -370,7 +371,7 @@ existing widgets. Eligible kinds can also be added to
   (a few widgets from every desktop widget plugin that's on: clocks, day
   progress, the system monitor or gauges, a decoration, a visualizer, the
   record player, a machine card, a search field, an "at a glance" line, the
-  sun's arc, a profile card, shortcuts, quick toggles, the desk cat, a
+  sun's arc, a profile card, shortcuts, quick toggles, a desk pet, a
   photo frame, weather, a world clock, a to-do list, a sticky note, the
   focus timer, a quote, a countdown, the now-playing and calendar cards and
   any third-party plugin's widgets; Studio has the rest), show / hide widgets, change or skip the wallpaper, Themes & looks,
@@ -415,6 +416,29 @@ existing widgets. Eligible kinds can also be added to
   are in Studio → Desktop → Widgets, with a live preview; tiles already on the
   desktop are ticked, and *Remove duplicates* clears exact copies.
 - A now-playing chip can also ride at the end of the dock.
+
+### A pet on your desk
+
+Right-click the desktop and choose *Add widget*, or open Studio → Desktop →
+Widgets, and pick a **cat**, a **dog**, a **rabbit** or a **fox**.
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/desk-pets-light.webp"/><img src="screenshots/desk-pets.webp" alt="Four desk pets side by side on the desktop: a ginger tabby cat, a red dog with a curled tail, a brown rabbit and a red fox, each drawn hair by hair" width="100%"/></picture>
+  <br/>
+  <sub>The cat, the dog, the rabbit and the fox, each in its first coat.</sub>
+</p>
+
+- **They live there.** They breathe, blink, look around and swing their tails.
+  They sway while music plays, and from midnight to six they sleep curled up.
+- **Click one** and it closes its eyes, leans in and shows you some hearts. The
+  dog wags.
+- **Make it yours.** Studio has its animal, its coat (four each, three for the
+  fox), its size from 40 to 400 pixels, and a name it shows when you click it.
+  Add as many as you like, on any monitor.
+- **It stays light.** A pet is drawn hair by hair once, in the background, at
+  the size you chose. After that Mandara only places those pictures, 12 times a
+  second while you can see the desktop, 4 while the pet sleeps, and not at all
+  while windows cover it.
 
 ## Every value is a setting
 

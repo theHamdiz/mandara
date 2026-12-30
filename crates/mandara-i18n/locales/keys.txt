@@ -169,6 +169,7 @@ A broader grant overlaps this access. Review that grant and the native details f
 A bundled Mandara icon by name, such as sun or timer
 A capsule under just these bar items, without turning capsules on for the whole group.
 A card for the sidebar, or none.
+A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop
 A cel-shaded comic desktop: thick ink outlines, hard shadows, halftone shading, bold colour and bouncy motion.
 A centred glass search bar in the style of macOS Spotlight; grouped results open under it as you type
 A charger's saddle is an exalted throne, the best companions are books alone.
@@ -261,7 +262,6 @@ A line under the greeting (optional)
 A list needs a name
 A list's name (empty: every list)
 A list, up and down
-A little cat, soap bubbles, a photo frame and stickers on the desktop
 A little closer to home
 A little player with an LCD and buttons
 A little room to think
@@ -746,6 +746,7 @@ Analog
 Analog clock
 Anchor
 Angle
+Animal
 Animals
 Animate opening applications
 Animate while covered
@@ -906,6 +907,7 @@ Archive: a portable app unpacked into your home folder. No password needed.
 Archived
 Archives
 Archive…
+Arctic
 Argument
 Argument #{position} is not a boolean: {value}
 Argument #{position} is not a number
@@ -1148,9 +1150,11 @@ Birds
 Bitrate
 Bits · Mb/s
 Black
+Black and tan
 Black overlay on the selected workspace preview (MangoWM 0.19+)
 Black overlay on unselected workspace previews (MangoWM 0.19+)
 Black rounded corners drawn over the desktop
+Black socks and a big brush of a tail
 Blade
 Blaise Pascal
 Blank other displays
@@ -1164,6 +1168,7 @@ Blue
 Blue Dark
 Blue Light
 Blue Light, dark panel
+Blue-grey
 Blueprint
 Bluetooth
 Bluetooth adapters and which one Mandara uses
@@ -1232,7 +1237,7 @@ Box shape
 Break every
 Break's over
 Breath period
-Breathes, blinks, sleeps at night, bobs to music, purrs when clicked
+Breathes, looks around, sleeps at night, sways to music and purrs when you click it
 BreezeX cursors recolored in the Rosé Pine palette
 Brevity is the sister of talent.
 Bright and polished, with long login and logout cues
@@ -1420,6 +1425,7 @@ Cargo updates run in Mandara from Update or Update all
 Carousel
 Carousel: how much bigger the middle wallpaper is
 Cascade
+Cat
 Catalog sources
 Catching drags
 Categories
@@ -1741,6 +1747,7 @@ Clouds
 Cloudy
 Clover
 Coastal glass, soft cards and a spacious sidebar.
+Coat
 Code
 Code and numbers
 Code copied
@@ -2083,6 +2090,7 @@ Covered spoilers stay blurred, and spoiler text stays masked, until you reveal t
 Crash reports
 Crashes aren't being collected
 Crashes of the last 7 days from systemd-coredump, newest first, with which are unseen
+Cream
 Create
 Create a collection
 Create a note (Markdown); a leading #Topic files it there (made if missing)
@@ -2323,6 +2331,9 @@ Designed theme
 Designed themes
 Designer
 Desk cat
+Desk dog
+Desk fox
+Desk rabbit
 Desktop
 Desktop cards & visualizers
 Desktop clocks
@@ -2463,6 +2474,7 @@ Doctor Brodie's Report
 Documents (PDF)
 Doesn't match
 Doesn't parse: {error}
+Dog
 Dokkodo
 Don Quixote I.46
 Don Quixote II.10
@@ -2610,6 +2622,7 @@ Dunes
 Duplicate
 Duplicate keybind
 Duration of the OKLCH palette transition
+Dutch
 Dwell time
 Dwindle
 Dynamic island
@@ -3143,6 +3156,7 @@ Floats beside a floating bar; flush joins the edge frame
 Floats in the middle of the screen and scales in.
 Flower
 Flowers
+Fluffy, curly-tailed, and wags when you click it
 Fluid
 Flush side panels join the edge frame with flares
 Flush with the edge
@@ -3282,6 +3296,7 @@ Forty Hadith Qudsi
 Found
 Found by: {evidence}
 Four
+Fox
 Frame
 Frame rate
 Frame rate limit
@@ -3434,6 +3449,7 @@ Get · {size}
 Getting it ready…
 Getting the Qur'an ready…
 Ghostline
+Ginger tabby
 Git isn't installed
 Git repositories
 GitHub
@@ -3513,8 +3529,10 @@ Greeting
 Gregorian
 Grey
 Grey Dark
+Grey and white
 Grey folders
 Grey skies today. Keep something warm close.
+Grey tabby
 Grid
 Grid columns
 Grid icon size
@@ -4728,6 +4746,7 @@ Long Walk to Freedom
 Long break
 Long break every
 Long break length
+Long-eared and quiet, curled up at night
 Longer copies aren't recorded
 Longer names end in an ellipsis
 Longer titles are cut short with an ellipsis
@@ -6901,6 +6920,7 @@ RECONNECTING · {n}
 RPM
 RSS, Atom or JSON feed address
 RTL
+Rabbit
 Rabi al-Awwal
 Rabi al-Thani
 Rabindranath Tagore
@@ -8104,6 +8124,7 @@ Shuffle
 Shuffle shows every wallpaper once before any repeats
 Shut down
 Shutter sound
+Siamese
 Side
 Side bar
 Side by side
@@ -8131,6 +8152,7 @@ Silhouette of your profile picture and its accent rim
 Silk flow
 Silk sheen
 Silk threads drifting along a flow field
+Silver
 Simone Weil
 Simplified Han
 Simplify, simplify.
@@ -9906,6 +9928,7 @@ Turning on and off
 Turning on and off, including automatically
 Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back
 Turns while playing
+Tuxedo
 Twelve
 Twenty past {hour}
 Twenty to {hour}
@@ -10575,6 +10598,7 @@ Width of the screen frame's border
 Width on a side edge
 Width when attached
 Wiggle
+Wild brown
 William Shakespeare
 Wind
 Wind down
