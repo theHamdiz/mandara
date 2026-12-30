@@ -278,7 +278,7 @@ pub fn entries() -> Vec<Setting> {
             LAYOUT,
             "/bar/pill_rows",
             tk("Pill rows"),
-            tk("Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight"),
+            tk("How many rows the items of a glass pill take. Automatic adds the second one where they don't fit"),
             Choice(PILL_ROWS),
         ),
         s(
@@ -696,7 +696,7 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
             Some(ISLAND_TOGETHER)
         }
         "/bar/pill_rows" if vertical || cfg.bar().layout != BarLayout::FloatingPills => {
-            Some(tk("For a horizontal Floating pills bar"))
+            Some(tk("For glass pills at the top or bottom"))
         }
         "/panels/gap" if attached => Some(HANGS_FROM_BAR),
         "/sidebar/look/attach" if bar_floats => Some(tk(

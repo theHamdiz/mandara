@@ -97,7 +97,7 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         "/dock/magnify" | "/dock/magnify_spread" if !d.magnification => Some(tk("Turn on Magnification first")),
         "/dock/share_bar_edge" => match cfg.dock_inline_blocker(None) {
             Some(mandara_config::DockInlineBlocker::DockNotBottom) => Some(tk("Place the dock on the bottom edge first")),
-            Some(mandara_config::DockInlineBlocker::NoBottomFloatingPillsBar) => Some(tk("Needs a Floating pills bar on the bottom edge")),
+            Some(mandara_config::DockInlineBlocker::NoBottomFloatingPillsBar) => Some(tk("Needs a bar with glass pills at the bottom")),
             Some(mandara_config::DockInlineBlocker::BarAutoHides) => Some(tk("Turn off auto-hide on the bottom bar first")),
             Some(mandara_config::DockInlineBlocker::CenterNotEmpty) => Some(tk("Clear the bottom bar's center zone first")),
             None => None,
@@ -214,7 +214,7 @@ pub fn entries() -> Vec<Setting> {
         s(Dock, DOCK_LAYOUT, "/dock/position", tk("Position on screen"), tk("Screen edge the dock sits on (a side bar's edge is taken: the dock moves to the bottom there)"), Choice(DOCK_POSITIONS)),
         s(Dock, DOCK_LAYOUT, "/dock/media_chip", tk("Now-playing chip"), tk("Album art, title and play / pause at the dock's end while music plays"), Toggle),
         s(Dock, DOCK_LAYOUT, "/dock/alignment", tk("Alignment"), tk("Where along the edge"), Choice(ALIGNMENTS)),
-        s(Dock, DOCK_LAYOUT, "/dock/share_bar_edge", tk("Share the edge with the bar"), tk("Sit centered between the pills of a bottom Floating pills bar whose center zone is empty (shrinks icons to fit, falls back above the bar if still too narrow)"), Toggle),
+        s(Dock, DOCK_LAYOUT, "/dock/share_bar_edge", tk("Share the edge with the bar"), tk("Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar"), Toggle),
         s(Dock, DOCK_LAYOUT, "/dock/icon_size", tk("Size"), tk("Resting icon size (56 px by default)"), span(dock_ranges::ICON_SIZE, " px")),
         s(Dock, DOCK_LAYOUT, "/dock/magnification", tk("Magnification"), tk("Icons swell as the pointer passes (spring-animated)"), Toggle),
         s(Dock, DOCK_LAYOUT, "/dock/magnify", tk("Magnified size"), tk("Peak size of the icon under the pointer"), span(dock_ranges::MAGNIFY, "×")),

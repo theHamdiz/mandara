@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **The dock between the bar's pills.** With glass pills at the bottom and
+  nothing in their middle, the dock can sit right between them: Studio → Dock →
+  *Share the edge with the bar*. Its icons shrink to fit, and where there isn't
+  enough room it goes back above the bar. Thanks to @Mesyme.
+- **Glass pills with two rows.** Studio → Bars → *Pill rows* stacks a pill's
+  items on two rows, always or only when they no longer fit, so a full bar keeps
+  everything in sight on a narrow display. Works on second bars too. Thanks to
+  @Mesyme.
+
+## 0.75.0 — 2026-12-29
+
 Unlock with a fingerprint, your face or a security key, see birthdays in your
 calendar, pick a keyboard layout from a list, and scroll over the bar to change
 workspaces or windows. Plasma gets one volume pill and shortcuts that work.

@@ -3213,7 +3213,7 @@ Fonts in use
 Fonts left to do: {count}
 Food
 For Liquid glass
-For a horizontal Floating pills bar
+For glass pills at the top or bottom
 For developers
 For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
@@ -4262,7 +4262,7 @@ KeePassXC hasn't opened a database yet. Open one in KeePassXC once; after that M
 KeePassXC isn't running. Start it, then unlock your database here.
 KeePassXC unlock dialog
 Keep
-Keep Floating pills on one row, wrap onto two balanced rows, or wrap automatically when space runs tight
+How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 Keep a history
 Keep a message under 8 KiB
 Keep a translation under 5,000 characters
@@ -5334,7 +5334,7 @@ Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
 Needs Super, Ctrl or Alt
-Needs a Floating pills bar on the bottom edge
+Needs a bar with glass pills at the bottom
 Needs a terminal (Studio → Applications)
 Needs a tray material
 Needs attention
@@ -8091,7 +8091,7 @@ Simplify, simplify.
 Simulate
 Since the link came up
 Sinhala
-Sit centered between the pills of a bottom Floating pills bar whose center zone is empty (shrinks icons to fit, falls back above the bar if still too narrow)
+Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar
 Six
 Size
 Size & placement
