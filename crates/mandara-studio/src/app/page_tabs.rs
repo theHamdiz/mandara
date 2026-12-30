@@ -125,6 +125,8 @@ struct TabState {
     focus: Vec<FocusHandle>,
     last_focus: Option<usize>,
     last_selection: Option<&'static str>,
+    /// The plugin's tab open in place of the page's own, `(plugin, tab)`.
+    last_plugin: Option<(String, String)>,
     /// The window's width and the strip's scroll range when the selection was
     /// last brought into view.
     last_room: (Pixels, Pixels),
@@ -135,11 +137,16 @@ impl TabState {
     /// changes (a window often opens at another size than it ends up with).
     /// Repeated renders leave manual scrolling alone, even if selection is
     /// outside the viewport.
-    fn selected_target<T: PageTab>(&mut self, tabs: &[T], current: T, room: (Pixels, Pixels)) -> Option<usize> {
-        if self.last_selection == Some(current.slug()) && self.last_room == room { return None; }
+    ///
+    /// `plugin` is the plugin's tab open instead of `current`, with its place
+    /// in the strip.
+    fn selected_target<T: PageTab>(&mut self, tabs: &[T], current: T, plugin: Option<(usize, &(String, String))>, room: (Pixels, Pixels)) -> Option<usize> {
+        let chosen = plugin.map(|(_, choice)| choice);
+        if self.last_selection == Some(current.slug()) && self.last_plugin.as_ref() == chosen && self.last_room == room { return None; }
         self.last_selection = Some(current.slug());
+        self.last_plugin = chosen.cloned();
         self.last_room = room;
-        tabs.iter().position(|tab| *tab == current)
+        plugin.map(|(at, _)| at).or_else(|| tabs.iter().position(|tab| *tab == current))
     }
 }
 
@@ -163,10 +170,15 @@ pub(super) fn bar<V: 'static, T: PageTab>(
     let page = plugin_page(id);
     let plugin_tabs = page.map(|page| mandara_ui::plugins::external::studio_tabs(page, cx)).unwrap_or_default();
     let total = tabs.len() + plugin_tabs.len();
-    let state = window.use_keyed_state(SharedString::from(format!("{id}-state")), cx, |_, _| TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_room: Default::default() });
+    let plugin_chosen = page.and_then(|page| chosen_plugin_tab(page, cx));
+    let plugin_place = plugin_chosen.as_ref().and_then(|choice| {
+        let at = plugin_tabs.iter().position(|(plugin, _, tab)| *plugin == choice.0 && tab.id == choice.1)?;
+        Some((tabs.len() + at, choice))
+    });
+    let state = window.use_keyed_state(SharedString::from(format!("{id}-state")), cx, |_, _| TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_plugin: None, last_room: Default::default() });
     let (strip, focus, reveal, focused) = state.update(cx, |state, cx| {
         state.focus.resize_with(total, || cx.focus_handle().tab_index(0).tab_stop(true));
-        let mut reveal = state.selected_target(tabs, current, (window.viewport_size().width, state.strip.scroll.max_offset().x));
+        let mut reveal = state.selected_target(tabs, current, plugin_place, (window.viewport_size().width, state.strip.scroll.max_offset().x));
         let focused = state.focus.iter().position(|handle| handle.is_focused(window));
         if focused != state.last_focus {
             if focused.is_some() { reveal = focused; }
@@ -178,13 +190,14 @@ pub(super) fn bar<V: 'static, T: PageTab>(
     if let Some(index) = reveal {
         let state = state.downgrade();
         let view = cx.entity().downgrade();
+        let plugin = plugin_chosen.clone();
         // The first prepaint initializes the scroll viewport. Retry once after
         // that layout, provided navigation has not moved to another tab.
         window.on_next_frame(move |_, cx| {
             let Some(state) = state.upgrade() else { return; };
             {
                 let state = state.read(cx);
-                if state.last_selection != Some(current.slug()) || state.last_focus != focused { return; }
+                if state.last_selection != Some(current.slug()) || state.last_plugin != plugin || state.last_focus != focused { return; }
                 state.strip.reveal(index);
             }
             let _ = view.update(cx, |_, cx| cx.notify());
@@ -193,7 +206,6 @@ pub(super) fn bar<V: 'static, T: PageTab>(
     let mut row = strip.row(id).border_b_1().border_color(p.outline.with_alpha(ALPHA_35).hsla());
     let choices: Rc<[T]> = Rc::from(tabs);
     let plugin_choices: Rc<[(String, String)]> = plugin_tabs.iter().map(|(plugin, _, tab)| (plugin.clone(), tab.id.clone())).collect();
-    let plugin_chosen = page.and_then(|page| chosen_plugin_tab(page, cx));
     // Selects tab `at` of all of them: the page's own first, then plugins'.
     let pick = {
         let (choices, plugin_choices) = (choices.clone(), plugin_choices.clone());
@@ -290,13 +302,19 @@ mod tests {
     fn initial_and_changed_selection_are_revealed_without_resetting_manual_scroll() {
         use crate::registry::bars::BarsTab;
         let tabs = BarsTab::ALL;
-        let mut state = TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_room: Default::default() };
-        assert_eq!(state.selected_target(&tabs, BarsTab::Edges, (px(800.0), px(90.0))), Some(7));
-        assert_eq!(state.selected_target(&tabs, BarsTab::Edges, (px(800.0), px(90.0))), None);
-        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(800.0), px(90.0))), Some(0));
-        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(800.0), px(90.0))), None);
-        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(480.0), px(90.0))), Some(0), "a window that changed its width shows the tab again");
-        assert_eq!(state.selected_target(&tabs, BarsTab::Items, (px(480.0), px(410.0))), Some(0), "and once more when the tabs were laid out for it");
+        let mut state = TabState { strip: HStrip::new(), focus: Vec::new(), last_focus: None, last_selection: None, last_plugin: None, last_room: Default::default() };
+        assert_eq!(state.selected_target(&tabs, BarsTab::Edges, None, (px(800.0), px(90.0))), Some(7));
+        assert_eq!(state.selected_target(&tabs, BarsTab::Edges, None, (px(800.0), px(90.0))), None);
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, None, (px(800.0), px(90.0))), Some(0));
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, None, (px(800.0), px(90.0))), None);
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, None, (px(480.0), px(90.0))), Some(0), "a window that changed its width shows the tab again");
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, None, (px(480.0), px(410.0))), Some(0), "and once more when the tabs were laid out for it");
+        let weather = ("weather".to_owned(), "maps".to_owned());
+        let plugin = Some((9, &weather));
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, plugin, (px(480.0), px(410.0))), Some(9), "a plugin's tab opened");
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, plugin, (px(480.0), px(410.0))), None);
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, plugin, (px(700.0), px(190.0))), Some(9), "it stays in view when the window changes, not the tab behind it");
+        assert_eq!(state.selected_target(&tabs, BarsTab::Items, None, (px(700.0), px(190.0))), Some(0), "back to the page's own tab");
     }
 
     #[test]

@@ -12861,3 +12861,4 @@
 "Names on hover" = "Üzerine gelince adlar"
 "In plain searches" = "Düz aramalarda"
 "Type a kind's prefix first to search only that kind." = "Yalnızca bir türde aramak için önce onun önekini yazın."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Yalnızca başka kimsenin kullanmadığı bir bilgisayarda: bundan sonra `sudo mandara` ev klasörünüzdeki dosyayı çalıştırır."

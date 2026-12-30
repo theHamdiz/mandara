@@ -111,8 +111,9 @@ or the sidebar), and the settings below show only what you picked. Open
 it directly with `mandara studio bars --tab sidebars` or
 `mandara msg studio bars/sidebars`; `bars/sidebars/side-bar` and
 `bars/sidebars/sidebar` scroll to the side bar or the sidebar panel. The
-older `bars/bar`, `bars/side-bars` and `bars/sidebar` links, and the `mandara studio
-bar` and `mandara studio sidebar` shortcuts, still lead there.
+older `bars/side-bars` and `bars/sidebar` links and the `mandara studio
+sidebar` shortcut still lead there; `bars/bar` and `mandara studio bar` open
+**Items**.
 The configuration keys and saved bar profiles keep their existing format.
 
 Studio uses the window it gets. On wide windows pages grow (up to about

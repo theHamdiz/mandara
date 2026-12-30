@@ -12622,3 +12622,4 @@
 "Names on hover" = "پوائنٹر رکھنے پر نام"
 "In plain searches" = "عام تلاش میں"
 "Type a kind's prefix first to search only that kind." = "صرف ایک قسم میں تلاش کے لیے پہلے اس کا سابقہ لکھیں۔"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "صرف ایسے کمپیوٹر پر جسے کوئی اور استعمال نہیں کرتا: اس کے بعد `sudo mandara` آپ کے ہوم کی فائل چلاتا ہے۔"

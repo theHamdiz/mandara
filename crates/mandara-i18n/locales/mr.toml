@@ -12521,3 +12521,4 @@
 "Names on hover" = "पॉइंटर ठेवल्यावर नावे"
 "In plain searches" = "साध्या शोधात"
 "Type a kind's prefix first to search only that kind." = "फक्त एका प्रकारात शोधण्यासाठी आधी त्याचा उपसर्ग टाइप करा."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "फक्त इतर कोणी न वापरणाऱ्या संगणकावर: त्यानंतर `sudo mandara` आपल्या होममधील फाइल चालवते."

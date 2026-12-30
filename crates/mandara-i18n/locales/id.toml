@@ -12622,3 +12622,4 @@
 "Names on hover" = "Nama saat ditunjuk"
 "In plain searches" = "Dalam pencarian biasa"
 "Type a kind's prefix first to search only that kind." = "Ketik dulu prefiks suatu jenis untuk hanya mencari jenis itu."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Hanya di komputer yang tidak dipakai orang lain: setelah itu `sudo mandara` menjalankan berkas di folder home Anda."

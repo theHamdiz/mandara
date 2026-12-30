@@ -12857,3 +12857,4 @@
 "Names on hover" = "悬停时的名称"
 "In plain searches" = "在普通搜索中显示"
 "Type a kind's prefix first to search only that kind." = "先输入某一类的前缀，即可只搜索该类。"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "仅在没有其他人使用的电脑上这样做：之后 `sudo mandara` 会运行您主目录中的文件。"

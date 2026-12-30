@@ -273,6 +273,7 @@ impl StudioView {
                 },
                 text,
                 t("Bar presets").into(),
+                BarsTab::Presets,
                 p,
                 cx,
             ));
@@ -288,6 +289,7 @@ impl StudioView {
                 },
                 text.into(),
                 t("Bar position").into(),
+                BarsTab::Layout,
                 p,
                 cx,
             ));
@@ -321,12 +323,13 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// A note with a button that opens the Bar tab (presets and position).
+    /// A note with a button that opens the tab of Bars that has the control.
     fn note_with_link(
         &mut self,
         id: &'static str,
         text: String,
         action: SharedString,
+        tab: BarsTab,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -342,7 +345,7 @@ impl StudioView {
                     .child(note("sidebar", text, p)),
             )
             .child(button(id, "window", action, false, p).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.show_bars_tab(BarsTab::Items, cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.show_bars_tab(tab, cx)),
             ))
             .into_any_element()
     }
