@@ -2788,6 +2788,9 @@ pub struct LauncherView {
     /// The launcher's rectangle last frame `(x, y, w, h)`, for pointer tests.
     rect: (f32, f32, f32, f32),
     selected: usize,
+    /// The plain list's first row on screen: the wheel moves it, and it
+    /// follows the selection only when that leaves the rows on screen.
+    top: usize,
     /// Touchpad travel not yet turned into a row step (logical px).
     wheel: f32,
     /// A wheel step moved the selection: rows sliding under a still pointer
@@ -2906,6 +2909,13 @@ fn follow_prefix_settings(
         hint.invalidate();
     }
     providers_changed
+}
+
+/// The first row on screen of a list of `count` rows showing `rows`: `top`
+/// as it was, moved only as far as `selected` needs to be on screen.
+fn list_top(top: usize, selected: usize, rows: usize, count: usize) -> usize {
+    let first = (selected + 1).saturating_sub(rows);
+    top.min(count.saturating_sub(rows)).clamp(first, selected.max(first))
 }
 
 impl LauncherView {
@@ -3158,6 +3168,7 @@ impl LauncherView {
             results: Vec::new(),
             rect: (0.0, 0.0, 0.0, 0.0),
             selected: 0,
+            top: 0,
             wheel: 0.0,
             wheel_hold: false,
             rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
@@ -3635,6 +3646,8 @@ impl LauncherView {
         }
         let next = self.selected as isize + rows as isize * step as isize;
         self.selected = next.clamp(0, count as isize - 1) as usize;
+        // The next frame keeps it inside the list.
+        self.top = self.top.saturating_add_signed(rows as isize * step as isize);
         self.wheel_hold = true;
         cx.stop_propagation();
         cx.notify();
@@ -5046,13 +5059,14 @@ impl Render for LauncherView {
             )
         } else {
             let rows = n.min(max_rows);
+            self.top = list_top(self.top, self.selected, max_rows, n);
             (
                 if rows == 0 {
                     row_h
                 } else {
                     rows as f32 * row_h
                 },
-                self.selected.saturating_sub(max_rows - 1),
+                self.top,
                 max_rows,
                 row_h,
             )
@@ -5151,9 +5165,8 @@ impl Render for LauncherView {
             SearchPosition::Auto => place.edge != Some(LauncherEdge::Bottom),
         };
 
-        // The wheel (or a touchpad) steps the selection a row at a time, and
-        // the window follows it like the arrow keys (the grid scrolls
-        // smoothly on its own).
+        // The wheel (or a touchpad) moves the list and the selection a row at
+        // a time (the grid scrolls smoothly on its own).
         let wheel_row = cell_h;
         let more_than_one = self.count() > 1;
         let list = div()
@@ -7067,6 +7080,23 @@ mod tests {
     }
 
     #[test]
+    fn pointing_at_a_visible_row_never_moves_the_list() {
+        // Scrolled to row 20 of 60, 8 rows on screen: any of them can be
+        // pointed at.
+        for row in 20..28 {
+            assert_eq!(list_top(20, row, 8, 60), 20);
+        }
+        // The arrow keys take it along by one row at either end.
+        assert_eq!(list_top(20, 28, 8, 60), 21);
+        assert_eq!(list_top(20, 19, 8, 60), 19);
+        // It stops at the last page, and starts over with new results.
+        assert_eq!(list_top(80, 59, 8, 60), 52);
+        assert_eq!(list_top(20, 0, 8, 60), 0);
+        assert_eq!(list_top(20, 2, 8, 3), 0);
+        assert_eq!(list_top(5, 0, 8, 0), 0);
+    }
+
+    #[test]
     fn spilled_clipboard_completion_clears_inflight_when_closing_and_guards_stale_seq() {
         let mut inflight = Some("key-2".to_string());
         let mut task = Some(());
@@ -7189,6 +7219,7 @@ mod tests {
                 file_engine_enabled: false,
                 rect: (0.0, 0.0, 0.0, 0.0),
                 selected: 0,
+                top: 0,
                 wheel: 0.0,
                 wheel_hold: false,
                 rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
