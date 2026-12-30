@@ -261,7 +261,7 @@ impl StudioView {
     /// The app's row on the updates card, once its status is known.
     pub(super) fn bundled_banner(&mut self, which: Bundled, enabled: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = self.bundled_row(which, enabled, Place::About, p, cx)?;
-        Some(row.p(px(SPACE_16_PX)).rounded(px(RADIUS_18_PX)).bg(p.surface_container_high.with_alpha(ALPHA_60).hsla()).into_any_element())
+        Some(row.pt(px(SPACE_14_PX)).border_t_1().border_color(super::grouped::hairline(p)).into_any_element())
     }
 
     fn bundled_row(&mut self, which: Bundled, enabled: bool, place: Place, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<Div> {

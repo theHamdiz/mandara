@@ -109,7 +109,7 @@ const LOCATION_MODE: &[(&str, &str)] = &[("manual", tk("Manual")), ("geoclue", t
 const WIND: &[(&str, &str)] = &[("auto", tk("Follow units")), ("meters-per-second", tk("m/s")), ("knots", tk("Knots"))];
 /// The digits and dates of the clocks on the desktop, next to the clock
 /// panel's own.
-const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
+pub(crate) const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
 const DESKTOP_NUMERALS: &[(&str, &str)] = &[("auto", tk("From the language")), ("western", tk("Western (123)")), ("eastern-arabic", tk("Eastern Arabic (١٢٣)"))];
 const DESKTOP_CALENDAR: &[(&str, &str)] = &[("auto", tk("From the language")), ("gregorian", tk("Gregorian")), ("hijri", tk("Hijri")), ("both", tk("Both"))];
 const LOCK_CLOCK: &[(&str, &str)] = &[("classic", tk("Classic")), ("stacked", tk("Stacked")), ("compact", tk("Compact"))];

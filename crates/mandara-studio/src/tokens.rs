@@ -360,10 +360,10 @@ pub const NAV_ICON_PX: f32 = 15.0;
 pub const NAV_CHEVRON_PX: f32 = 10.0;
 /// Sections without search matches fade to this opacity while searching.
 pub const NAV_NO_MATCH_ALPHA: f32 = 0.42;
-/// Home → a group's icon chip.
-pub const HOME_CHIP_PX: f32 = 40.0;
-/// Home → a section link row inside a group card.
-pub const HOME_LINK_H_PX: f32 = 30.0;
+/// Home → a page of a group, and how far its hover ground reaches past
+/// the text.
+pub const HOME_LINK_H_PX: f32 = 32.0;
+pub const HOME_LINK_BLEED_PX: f32 = SPACE_8_PX;
 /// Home / Themes → the space between a page's sections.
 pub const PAGE_SECTION_GAP_PX: f32 = 34.0;
 /// Home → the gap between bento widget cards.
@@ -437,7 +437,7 @@ pub const STAT_TILE_GRID: CardGrid = CardGrid { min_w: 220.0, max_w: 1000.0, gap
 /// Plugins → Local → reference cards (view kinds, hot reload / settings).
 pub const LOCAL_CARD_GRID: CardGrid = CardGrid { min_w: 280.0, max_w: 1000.0, gap: SPACE_8_PX };
 /// Home → one card per sidebar group.
-pub const HOME_GROUP_GRID: CardGrid = CardGrid { min_w: 250.0, max_w: 1000.0, gap: SPACE_14_PX };
+pub const HOME_GROUP_GRID: CardGrid = CardGrid { min_w: 210.0, max_w: 1000.0, gap: SPACE_28_PX };
 /// Maintenance / Audio → side-by-side cards.
 pub const PANEL_GRID: CardGrid = CardGrid { min_w: 340.0, max_w: 1000.0, gap: SPACE_14_PX };
 /// Tag board shape.
@@ -478,8 +478,9 @@ pub const GROUP_ROW_PAD_Y_PX: f32 = 11.0;
 /// …and the gap between its icon tile and text.
 pub const GROUP_ROW_GAP_PX: f32 = 12.0;
 /// A grouped row's icon tile and its corner radius.
-pub const GROUP_TILE_PX: f32 = 30.0;
-pub const GROUP_TILE_RADIUS_PX: f32 = 8.0;
+pub const GROUP_MARK_PX: f32 = 22.0;
+/// A figure in a strip of them.
+pub const GROUP_FIGURE_PX: f32 = 22.0;
 /// The widest trailing value (a path, a build) before it ends in an ellipsis.
 pub const GROUP_VALUE_MAX_W_PX: f32 = 420.0;
 /// The gap between a group's header and its surface.

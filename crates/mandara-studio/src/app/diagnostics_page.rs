@@ -24,6 +24,8 @@ use crate::registry::Section;
 use crate::tokens::*;
 
 /// Frames drawn in the graph.
+/// The frame figures: as many across as fit.
+const FIGURE_GRID: CardGrid = CardGrid { min_w: 170.0, max_w: 1000.0, gap: 0.0 };
 const BARS: usize = 120;
 /// Graph ceiling in ms (two 60 Hz frames).
 const CEILING: f32 = 33.3;
@@ -265,29 +267,17 @@ impl StudioView {
                     .children(shown.iter().map(|(b, i)| bar(*b, *i)))
                     .child(line(MS_PER_S / HZ_144, "144 Hz"))
                     .child(line(MS_PER_S / HZ_60, "60 Hz"));
-                let stat = |label: String, value: String, detail: String| {
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .p(px(SPACE_12_PX))
-                        .rounded(px(RADIUS_14_PX))
-                        .bg(p.surface_container_high.hsla())
-                        .row()
-                        .flex_col()
-                        .gap(px(SPACE_3_PX))
-                        .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(label))
-                        .child(div().text_size(px(TEXT_20_PX)).font_weight(FontWeight::MEDIUM).font_family(mono.clone()).child(value))
-                        .child(div().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(detail))
-                };
+                let stat = |label: String, value: String, detail: String| super::grouped::Figure { label: label.into(), value: value.into(), caption: Some(detail.into()) };
                 let ms = |path: &str| f(v, path).map(|x| format!("{x:.2} ms")).unwrap_or_else(|| "—".into());
                 // 4 across, 2 × 2 when narrower, one column on the narrowest windows.
-                let stats = [
+                let stats = vec![
                     stat(t("Redraw interval p50").into(), ms("/interval_ms/p50"), tf("p95 interval {ms}", &[("ms", &ms("/interval_ms/p95"))])),
                     stat(t("Build time p50").into(), ms("/build_ms/p50"), tf("p95 {p95} · p99 {p99}", &[("p95", &ms("/build_ms/p95")), ("p99", &ms("/build_ms/p99"))])),
                     stat(t("Slowest build").into(), ms("/build_ms/max"), tf("of the last {count} frames", &[("count", &list.len())])),
                     stat(t("Late frames").into(), v["janky"].as_u64().unwrap_or(0).to_string(), tf("{total} frames drawn since start", &[("total", &v["total_frames"].as_u64().unwrap_or(0))])),
                 ];
-                let stats = super::grid::fit(self.page.column_w - 2.0 * SECTION_CARD_PAD_PX, STAT_TILE_GRID).balanced(stats.len()).render(stats);
+                let fit = super::grid::fit(self.page.column_w - 2.0 * SECTION_CARD_PAD_PX, FIGURE_GRID).balanced(stats.len());
+                let stats = super::grouped::figures(stats, fit, true, mono.clone(), p);
                 card(p)
                     .child(
                         div()

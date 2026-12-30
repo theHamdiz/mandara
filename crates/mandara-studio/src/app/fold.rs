@@ -20,6 +20,9 @@ use crate::tokens::*;
 
 /// Pages with at least this many folds get "Expand all / Collapse all".
 pub(super) const TOOLBAR_MIN_FOLDS: usize = 3;
+/// Round an open fold's rows; its title starts where their text does.
+const FOLD_BODY_PAD_PX: f32 = SPACE_6_PX;
+const FOLD_PAD_X_PX: f32 = FOLD_BODY_PAD_PX + GROUP_ROW_PAD_X_PX;
 /// Labels shown in a closed fold's preview line.
 pub(super) const PREVIEW_LABELS: usize = 4;
 
@@ -28,7 +31,7 @@ pub(super) struct FoldHead {
     pub title: SharedString,
     /// One line under the title while closed (what's inside).
     pub preview: String,
-    /// A small count chip ("6").
+    /// How many settings it holds ("6").
     pub badge: Option<String>,
     /// Right-aligned extras (the group's Reset).
     pub trailing: Option<AnyElement>,
@@ -73,6 +76,18 @@ impl StudioView {
         !self.query.is_empty() || self.ui.fold_state(key).unwrap_or(default)
     }
 
+    /// Whether the next fold is open, asked before it is drawn; `closed` as in
+    /// its [`FoldHead`].
+    pub(super) fn fold_opens(&self, key: &str, closed: bool) -> bool {
+        !self.query.is_empty() || self.ui.fold_state(key).unwrap_or_else(|| self.opens_unasked(closed))
+    }
+
+    /// Whether the next fold starts open: every group of a tab, else the
+    /// page's first settings group.
+    fn opens_unasked(&self, closed: bool) -> bool {
+        !closed && (self.opens_every_group() || !self.fold_keys.iter().any(|(_, open)| *open))
+    }
+
     /// A collapsible section; `body` is only built while it's open.
     pub(super) fn fold(&mut self, name: &str, head: FoldHead, p: &MandaraPalette, cx: &mut Context<Self>, body: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement) -> AnyElement {
         let key = self.fold_key(name);
@@ -91,7 +106,7 @@ impl StudioView {
     /// [`Self::fold_at`] without a card of its own: one row of a card that
     /// holds several.
     pub(super) fn fold_row(&mut self, key: String, head: FoldHead, p: &MandaraPalette, cx: &mut Context<Self>, body: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement) -> gpui::Div {
-        let first_group = !head.closed && (self.opens_every_group() || !self.fold_keys.iter().any(|(_, open)| *open));
+        let first_group = self.opens_unasked(head.closed);
         self.fold_keys.push((key.clone(), first_group));
         let open = self.fold_open(&key);
         let toggle_key = key.clone();
@@ -101,7 +116,7 @@ impl StudioView {
             .role(gpui::Role::Button)
             .aria_expanded(open)
             .min_h(px(DIM_52_PX))
-            .px(px(SPACE_18_PX))
+            .px(px(FOLD_PAD_X_PX))
             .py(px(SPACE_12_PX))
             .row()
             .items_center()
@@ -109,11 +124,6 @@ impl StudioView {
             .cursor_pointer()
             .surface_corners(RADIUS_20_PX)
             .hover(|el| el.bg(p.on_surface.with_alpha(ALPHA_3_5).hsla()))
-            .child(div().flex_none().size(px(DIM_28_PX)).rounded_full().bg(p.on_surface.with_alpha(ALPHA_6).hsla()).row().items_center().justify_center().child(icon(
-                if open { "arrow-down" } else { mandara_ui::bidi::dir_icon("chevron-right") },
-                ICON_14_PX,
-                p.on_surface_variant,
-            )))
             .child(
                 div()
                     .flex_1()
@@ -128,20 +138,12 @@ impl StudioView {
             .children(head.badge.map(|b| {
                 div()
                     .flex_none()
-                    .min_w(px(DIM_24_PX))
-                    .h(px(DIM_22_PX))
-                    .px(px(SPACE_8_PX))
-                    .rounded_full()
-                    .bg(p.surface_container_high.hsla())
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(TEXT_11_5_PX))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(TEXT_12_PX))
                     .font_features(mandara_ui::fonts::tabular_nums())
                     .text_color(p.on_surface_variant.hsla())
                     .child(b)
             }))
+            .child(icon(if open { "chevron-up" } else { "chevron-down" }, ICON_14_PX, p.on_surface_variant))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let now = !this.fold_open(&toggle_key);
                 this.ui.sections.insert(toggle_key.clone(), now);
@@ -154,7 +156,7 @@ impl StudioView {
             .row()
             .flex_col()
             .child(header)
-            .children(content.map(|c| div().border_t_1().border_color(super::grouped::hairline(p)).p(px(SPACE_6_PX)).child(c)))
+            .children(content.map(|c| div().border_t_1().border_color(super::grouped::hairline(p)).p(px(FOLD_BODY_PAD_PX)).child(c)))
     }
 
     /// "Expand all · Collapse all" for the page just built (`None` with few
@@ -165,7 +167,7 @@ impl StudioView {
         }
         let all_open = self.fold_keys.iter().all(|(k, _)| self.fold_open(k));
         let all_closed = self.fold_keys.iter().all(|(k, _)| !self.fold_open(k));
-        let link = |id: &'static str, label: SharedString, glyph: &'static str, enabled: bool| {
+        let link = |id: &'static str, label: SharedString, enabled: bool| {
             div()
                 .id(id)
                 .h(px(DIM_30_PX))
@@ -173,12 +175,10 @@ impl StudioView {
                 .rounded_full()
                 .row()
                 .items_center()
-                .gap(px(SPACE_6_PX))
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if enabled { p.on_surface.hsla() } else { p.on_surface_variant.with_alpha(ALPHA_50).hsla() })
                 .when(enabled, |el| super::keyboard::key_target(el, p).cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
-                .child(icon(glyph, ICON_14_PX, if enabled { p.on_surface_variant } else { p.on_surface_variant.with_alpha(ALPHA_50) }))
                 .child(label)
         };
         let set_all = |open: bool| {
@@ -195,8 +195,8 @@ impl StudioView {
                 .row()
                 .items_center()
                 .gap(px(SPACE_4_PX))
-                .child(link("folds-expand", t("Expand all").into(), "arrow-down", !all_open).when(!all_open, |el| el.on_click(cx.listener(set_all(true)))))
-                .child(link("folds-collapse", t("Collapse all").into(), "arrow-up", !all_closed).when(!all_closed, |el| el.on_click(cx.listener(set_all(false)))))
+                .child(link("folds-expand", t("Expand all").into(), !all_open).when(!all_open, |el| el.on_click(cx.listener(set_all(true)))))
+                .child(link("folds-collapse", t("Collapse all").into(), !all_closed).when(!all_closed, |el| el.on_click(cx.listener(set_all(false)))))
                 .into_any_element(),
         )
     }

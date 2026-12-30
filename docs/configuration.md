@@ -1187,7 +1187,7 @@ The first bar in `order` is the **primary** bar: global features (the
 launcher, notifications joined to the bar, the session menu) and the
 `/bar/...` config paths and `bar …` commands use it. Reordering the list
 changes the primary; removing it promotes the next bar; the last bar can't
-be removed. Studio → Bars → Items has the manager that adds, selects,
+be removed. Studio → Bars → Items has the builder that adds, selects,
 duplicates, reorders, renames and switches bars off without deleting them,
 and the Items, Presets, Layout, Appearance and Behaviour tabs apply to the
 selected bar (Studio moves it to the front internally, so saved values keep
@@ -1317,7 +1317,7 @@ it hidden, taking it off forgets it, and Looks never carry the list.
 **Your items stay.** Whatever a preset or a Look lays out on the bars is
 recorded (`bar.layout_items`, and `bar.style_items` for what a style adds
 while keeping your items), and the next one takes exactly that away. An
-item is yours when you placed or moved it in Studio's layout designer
+item is yours when you placed or moved it in Studio's bar builder
 (`bar.yours`) or when no preset put it there; a config from before this
 was recorded counts the shipped bar and side bars, the active Look's and
 the active style's own items as theirs and everything else as yours.

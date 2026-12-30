@@ -477,7 +477,8 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_16_PX))
-            .child(div().flex_none().size(px(DIM_48_PX)).rounded_full().bg(tone.with_alpha(ALPHA_15).hsla()).row().items_center().justify_center().child(fill::check_badge(&visual, p).unwrap_or_else(|| icon(glyph, ICON_22_PX, tone).into_any_element())))
+            // The tick takes the icon's place, not less of it.
+            .child(div().size(px(ICON_26_PX)).flex_none().row().items_center().justify_center().child(fill::check_badge(&visual, p).unwrap_or_else(|| super::grouped::mark_large(glyph, tone).into_any_element())))
             .child(
                 div()
                     .flex_1()
