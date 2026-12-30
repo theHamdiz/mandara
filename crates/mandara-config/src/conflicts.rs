@@ -384,6 +384,7 @@ fn autostart_command(target: Target, line: &str) -> Option<String> {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => None,
         // MangoWM's keyword is `exec_once`; `exec-once` is kept for older configs.
         Target::Mango => ["exec_once=", "exec-once=", "exec="]
@@ -1539,6 +1540,7 @@ pub fn validate_file(target: Target, config: &Path) -> Validation {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => return Validation::Unchecked,
     };
     // Every checker through the doctor's runner: its own private runtime dir,

@@ -122,7 +122,8 @@ pub fn native_locked(
         Target::Jay if path == "/compositor/autostart" => Some(JAY_AUTOSTART),
         Target::Pinnacle if path == "/compositor/autostart" => Some(PINNACLE_AUTOSTART),
         Target::Dwl if path == "/compositor/autostart" => Some(DWL_AUTOSTART),
-        target @ (Target::Labwc | Target::Cosmic | Target::Drift | Target::Jay | Target::Pinnacle | Target::Dwl) => {
+        Target::Zoolander if path == "/compositor/autostart" => Some(ZOOLANDER_AUTOSTART),
+        target @ (Target::Labwc | Target::Cosmic | Target::Drift | Target::Jay | Target::Pinnacle | Target::Dwl | Target::Zoolander) => {
             (path.starts_with("/compositor/") || path == "/integrations/compositor_borders")
                 .then(|| target.settings_elsewhere())
                 .flatten()
@@ -135,6 +136,7 @@ pub fn native_locked(
 /// from the person: setup prints it.
 pub const JAY_AUTOSTART: &str = tk("Run “mandara setup --compositor jay” for the lines that start Mandara with Jay");
 pub const PINNACLE_AUTOSTART: &str = tk("Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle");
+pub const ZOOLANDER_AUTOSTART: &str = tk("Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander");
 pub const DWL_AUTOSTART: &str = tk("Start dwl with “dwl -s mandara”, and Mandara starts with it");
 /// dwl reads no config while it runs.
 pub const DWL_RELOAD: &str = tk("dwl has no config to reload: a change needs a new build and a new start");
@@ -747,7 +749,7 @@ mod tests {
 
     #[test]
     fn compositors_with_their_own_settings_keep_them_but_shell_controls_stay_available() {
-        use mandara_config::compositor::{COSMIC_SETTINGS, DWL_SETTINGS, JAY_SETTINGS, LABWC_SETTINGS, PINNACLE_SETTINGS, Target};
+        use mandara_config::compositor::{COSMIC_SETTINGS, DWL_SETTINGS, JAY_SETTINGS, LABWC_SETTINGS, PINNACLE_SETTINGS, Target, ZOOLANDER_SETTINGS};
         assert_eq!(native_locked("/idle/locked_screen_off_s", Some(Target::Jay)), Some(JAY_SCREEN_OFF));
         assert_eq!(native_locked("/idle/locked_screen_off_s", Some(Target::Pinnacle)), None);
         for (target, note) in [
@@ -756,6 +758,7 @@ mod tests {
             (Target::Jay, JAY_SETTINGS),
             (Target::Pinnacle, PINNACLE_SETTINGS),
             (Target::Dwl, DWL_SETTINGS),
+            (Target::Zoolander, ZOOLANDER_SETTINGS),
         ] {
             for path in [
                 "/compositor/look/rounding",
@@ -768,6 +771,7 @@ mod tests {
                 Target::Jay => JAY_AUTOSTART,
                 Target::Pinnacle => PINNACLE_AUTOSTART,
                 Target::Dwl => DWL_AUTOSTART,
+                Target::Zoolander => ZOOLANDER_AUTOSTART,
                 _ => note,
             };
             assert_eq!(native_locked("/compositor/autostart", Some(target)), Some(start), "{target:?}");

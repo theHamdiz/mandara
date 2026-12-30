@@ -603,6 +603,7 @@ fn screens_via_compositor(on: bool, cx: &App) {
         | CompositorKind::DriftWM
         | CompositorKind::Jay
         | CompositorKind::Pinnacle
+        | CompositorKind::Zoolander
         | CompositorKind::Dwl => {
             tracing::warn!(
                 "idle: {:?} without wlr-output-power-management; screens stay on",

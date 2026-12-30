@@ -186,16 +186,6 @@ impl SwayNode {
 /// The scratchpad's hidden output.
 const SCRATCH_OUTPUT: &str = "__i3";
 
-/// The id a workspace without a number asks for: a hash of its name in
-/// the range from [`UNNUMBERED_ID_BASE`] (FNV-1a, so it's the same in
-/// every snapshot and every run).
-fn unnumbered_id(name: &str) -> u32 {
-    const FNV_OFFSET: u32 = 0x811c_9dc5;
-    const FNV_PRIME: u32 = 0x0100_0193;
-    let hash = name.bytes().fold(FNV_OFFSET, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME));
-    UNNUMBERED_ID_BASE | (hash & !UNNUMBERED_ID_BASE)
-}
-
 /// The bar's id for each workspace, in order: its number when it has one,
 /// otherwise an id from its name above every possible number
 /// ([`UNNUMBERED_ID_BASE`]). A named workspace keeps its id while other
@@ -210,7 +200,7 @@ pub fn workspace_ids(workspaces: &[SwayWorkspace]) -> Vec<u32> {
         .map(|w| match u32::try_from(w.num) {
             Ok(n) => n,
             Err(_) => {
-                let mut id = unnumbered_id(&w.name);
+                let mut id = crate::model::unnumbered_id(&w.name);
                 while !taken.insert(id) {
                     id = if id == u32::MAX { UNNUMBERED_ID_BASE } else { id + 1 };
                 }
@@ -733,7 +723,7 @@ mod tests {
     #[test]
     fn workspaces_are_per_output_with_tree_occupancy() {
         let (ws, tree) = (workspaces(), tree());
-        let web = unnumbered_id("web");
+        let web = crate::model::unnumbered_id("web");
         assert_eq!(workspace_ids(&ws), vec![1, 3, web, 5], "a named workspace's id is above every number");
         assert!(crate::model::is_unnumbered(web));
         let nav = navigation(&ws, &tree);
@@ -757,7 +747,7 @@ mod tests {
         assert!(xterm.floating && xterm.tags == vec![3] && !xterm.fullscreen);
         assert_eq!(xterm.geometry, Some((716, 382, 488, 318)));
         let web = all.iter().find(|c| c.app_id == "org.example.Web").unwrap();
-        assert_eq!(web.tags, vec![unnumbered_id("web")], "the named workspace's id");
+        assert_eq!(web.tags, vec![crate::model::unnumbered_id("web")], "the named workspace's id");
         assert!(all.iter().any(|c| c.monitor == "HEADLESS-2" && c.tags == vec![5]));
         assert!(all.iter().all(|c| c.id > 0 && !c.title.is_empty()));
     }
@@ -787,7 +777,7 @@ mod tests {
     fn commands_for_the_bar() {
         let ws = workspaces();
         assert_eq!(select_command(&ws, 3, "HEADLESS-1"), "workspace number 3");
-        let web = unnumbered_id("web");
+        let web = crate::model::unnumbered_id("web");
         assert_eq!(select_command(&ws, web, ""), "workspace \"web\"");
         // Numbered workspace 6 doesn't exist yet: still reachable with `web` there.
         assert_eq!(select_command(&ws, 6, ""), "workspace number 6");

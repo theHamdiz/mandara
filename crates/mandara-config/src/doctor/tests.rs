@@ -357,6 +357,7 @@ fn root_of(target: Target, case: &str) -> String {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => "conf",
     };
     format!(
@@ -380,6 +381,7 @@ fn table(target: Target) -> &'static [(&'static str, &'static [Expect])] {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Scroll
         | Target::Dwl => &[],
     }
@@ -1237,14 +1239,14 @@ fn problems_taken_back_are_announced_again() {
     assert_eq!(state::take_unannounced_in(&report, &state), fresh, "the notice wasn't shown: announced again later");
 }
 
-/// KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl keep their
-/// settings in files Mandara never writes: whatever a checker reports about
+/// KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, dwl and Zoolander keep
+/// their settings in files Mandara never writes: whatever a checker reports about
 /// them, no fix is offered and none is applied, even when the checker forgot
 /// to mark its finding read-only.
 #[test]
 fn no_fix_touches_a_compositor_that_keeps_its_own_settings() {
     let targets: Vec<Target> = Target::ALL.into_iter().filter(|target| target.self_configured()).collect();
-    assert_eq!(targets.len(), 8);
+    assert_eq!(targets.len(), 9);
     for target in targets {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config");
