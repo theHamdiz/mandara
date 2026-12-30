@@ -25,7 +25,6 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tr};
 use mandara_services::models;
 use mandara_theme::MandaraPalette;
-use mandara_ui::icons::icon;
 
 use super::{StudioView, grouped};
 use crate::maintenance::{self as m, CheckId, Health};
@@ -574,7 +573,7 @@ impl StudioView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(SPACE_16_PX))
-                .child(div().size(px(DIM_48_PX)).rounded(px(RADIUS_14_PX)).row().items_center().justify_center().flex_none().bg(tone.with_alpha(ALPHA_15).hsla()).child(icon(if all_good { "check" } else { "refresh" }, ICON_24_PX, tone)))
+                .child(crate::app::grouped::mark_large(if all_good { "check" } else { "refresh" }, tone))
                 .child(
                     div()
                         .flex_1()

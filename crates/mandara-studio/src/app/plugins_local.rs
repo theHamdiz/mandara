@@ -50,7 +50,6 @@ const INNER_RADIUS_PX: f32 = 16.0;
 const INNER_PAD_PX: f32 = 14.0;
 const TILE_PX: f32 = 38.0;
 const TILE_RADIUS_PX: f32 = 12.0;
-const TILE_ICON_PX: f32 = 18.0;
 const TITLE_TEXT_PX: f32 = 16.0;
 const BODY_TEXT_PX: f32 = 12.5;
 const SMALL_TEXT_PX: f32 = 11.5;
@@ -84,7 +83,6 @@ const HERO_TITLE_PX: f32 = 20.0;
 const NODE_MIN_W_PX: f32 = 96.0;
 /// Node width when the diagram stacks vertically (narrow windows).
 const NODE_STACKED_W_PX: f32 = 240.0;
-const NODE_ICON_PX: f32 = 30.0;
 /// Room kept above a section scrolled into view.
 const SCROLL_MARGIN_PX: f32 = 12.0;
 /// Precedence number badges, and the compact row of a missing system folder.
@@ -112,6 +110,18 @@ pub enum PluginsTab {
     Marketplace,
     /// The plugin author's handbook.
     Local,
+}
+
+impl super::page_tabs::PageTab for PluginsTab {
+    fn slug(self) -> &'static str {
+        PluginsTab::slug(self)
+    }
+    fn label(self) -> &'static str {
+        PluginsTab::label(self)
+    }
+    fn icon(self) -> &'static str {
+        PluginsTab::icon(self)
+    }
 }
 
 impl PluginsTab {
@@ -829,7 +839,7 @@ impl StudioView {
                 .gap(px(6.0))
                 .bg(color.with_alpha(SOFT_ALPHA + 0.02).hsla())
                 .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
-                .child(div().size(px(NODE_ICON_PX)).rounded(px(10.0)).row().items_center().justify_center().bg(color.with_alpha(TINT_ALPHA + 0.04).hsla()).child(icon(glyph, SMALL_ICON_PX + 1.0, color)))
+                .child(crate::app::grouped::mark(glyph, color))
                 .child(div().text_size(px(BODY_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).text_center().child(title))
                 .child(div().font_family(mono.clone()).text_size(px(LABEL_TEXT_PX)).text_center().text_color(p.on_surface_variant.hsla()).child(detail))
         };
@@ -1009,7 +1019,7 @@ impl StudioView {
             .cursor_pointer()
             .bg(p.surface_container_high.hsla())
             .hover(|s| s.opacity(HOVER_OPACITY))
-            .child(icon(if open { "arrow-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, SMALL_ICON_PX, p.on_surface_variant))
+            .child(icon(if open { "chevron-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, SMALL_ICON_PX, p.on_surface_variant))
             .child(div().text_size(px(BODY_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).child(t("Full WIT")))
             .child(div().font_family(mono.clone()).text_size(px(LABEL_TEXT_PX + 0.5)).text_color(p.on_surface_variant.hsla()).child(format!("{} · {}", c.package, authoring::WIT_REPO_PATH)))
             .child(div().flex_1())
@@ -1527,7 +1537,7 @@ fn inner(p: &MandaraPalette) -> Div {
 }
 
 fn tile(glyph: &'static str, color: Color, _p: &MandaraPalette) -> Div {
-    div().flex_none().size(px(TILE_PX)).rounded(px(TILE_RADIUS_PX)).row().items_center().justify_center().bg(color.with_alpha(TINT_ALPHA).hsla()).child(icon(glyph, TILE_ICON_PX, color))
+    crate::app::grouped::mark(glyph, color)
 }
 
 fn section_header(section: LocalSection, subtitle: &'static str, p: &MandaraPalette) -> Div {

@@ -225,7 +225,7 @@ impl GreeterPage {
             .row()
             .items_center()
             .gap(px(SPACE_12_PX))
-            .child(div().size(px(DIM_32_PX)).flex_none().rounded(px(RADIUS_10_PX)).bg(p.surface_container_high.hsla()).row().items_center().justify_center().child(icon(ic, ICON_15_PX, p.primary)))
+            .child(crate::app::grouped::mark(ic, p.on_surface_variant))
             .child(
                 div()
                     .flex_1()

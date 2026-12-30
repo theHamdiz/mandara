@@ -6,10 +6,11 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara runs on Zoolander, the sixteenth compositor it supports natively,
-window rules can decide how a window opens, the dock can preview an app's
-windows, four lifelike pets can sit on your desktop, and the visualizer follows
-your sound to another output.
+Studio's Bars page gets a bar builder, and the System pages, Applications,
+Plugins and Compositor are tidied into tabs. Mandara runs on Zoolander, the
+sixteenth compositor it supports natively, window rules can decide how a window
+opens, the dock can preview an app's windows, four lifelike pets can sit on your
+desktop, and the visualizer follows your sound to another output.
 
 ### New
 
@@ -36,6 +37,36 @@ your sound to another output.
   around, swing their tail, sway to your music, sleep after midnight and enjoy a
   click. Pick a coat and a name, and set their size from 40 to 400 px with the
   slider in Studio → Desktop → Widgets; a new pet starts small.
+- **A bar builder in Studio.** Studio → Bars → Items is now one place for your
+  bars: add one, pick it, and see it drawn on your screen with its items. Drag
+  items on the drawing or in the lists below it, move the bar to another edge
+  with a click, rename, copy or switch it off, and jump straight to its presets,
+  layout, look and behaviour.
+
+### Improved
+
+- **The Compositor page has tabs.** Overview, Look, Window rules (with a count),
+  Layouts and the generated file each get their own, and you only see the ones
+  your compositor can use. A window rule's options are one even list.
+- **The session menu's preview shows where it opens.** Standing menus sit at the
+  edge of the card or panel they come from, and rows run across the top.
+- **The System pages in Studio are easy to look through.** Displays, Audio &
+  Media, Network & Bluetooth, Power & Idle, Input and Date, Time & Location are
+  split into tabs with a few short groups each, like the Desktop pages. Every tab
+  has its own link, such as `mandara studio displays/night-light`.
+- **Applications and Plugins use the same tabs, with counters.** A small number
+  beside a tab says how much it holds: installed apps, plugins, rules, hooks. It
+  turns amber when something waits for you, such as plugin updates.
+- **A calmer Studio.** Home and every other page lose the coloured squares around
+  their icons: icons stand plainly beside their text, cards are one clean surface
+  with thin lines between their rows, and figures stand in line. Quick settings
+  are simple rows with a switch, and every page of Studio is listed on Home, one
+  click away.
+- **Studio is lighter to use.** Only the tab you look at is built. Scrolling
+  Displays or Audio & Media now takes about 40% less processor work per frame,
+  Network & Bluetooth 30% and Power & Idle 20%, with far fewer short-lived memory
+  allocations (45% fewer on Displays, about 70% fewer on Audio & Media and
+  Network). While one of those pages is open, Studio holds 5 to 7% less memory.
 
 ### Fixed
 

@@ -2,7 +2,6 @@
 //! wash, the update card, an info strip (plugins, commands, languages,
 //! compositor), What's new, and grouped details, links and support.
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -33,8 +32,6 @@ const INFO_GRID: CardGrid = CardGrid {
     max_w: 1000.0,
     gap: 0.0,
 };
-/// An info cell's value.
-const INFO_VALUE_PX: f32 = 22.0;
 
 impl StudioView {
     /// Show the installed build, update state and project links in one page.
@@ -100,59 +97,16 @@ impl StudioView {
 
         // The info strip: one surface, cells divided by hairlines (four
         // across, two by two, or a column on a narrow page).
-        let cells = [
+        let cells: Vec<grouped::Figure> = [
             (t("Plugins"), first_party.to_string(), t("built in")),
             (t("Commands"), commands.to_string(), t("documented")),
-            (
-                t("Languages"),
-                mandara_i18n::Lang::ALL.len().to_string(),
-                t("translated"),
-            ),
+            (t("Languages"), mandara_i18n::Lang::ALL.len().to_string(), t("translated")),
             (t("Compositor"), compositor, t("running")),
-        ];
+        ]
+        .into_iter()
+        .map(|(label, value, caption)| grouped::Figure { label: label.into(), value: value.into(), caption: Some(caption.into()) })
+        .collect();
         let fit = grid::fit(column, INFO_GRID).balanced(cells.len());
-        let line = grouped::hairline(p);
-        let rtl = mandara_i18n::language().is_rtl();
-        let cells = cells
-            .into_iter()
-            .enumerate()
-            .map(|(i, (label, value, caption))| {
-                let (col, row) = (i % fit.cols, i / fit.cols);
-                div()
-                    .min_w(px(0.0))
-                    .px(px(SPACE_16_PX))
-                    .py(px(SPACE_16_PX))
-                    .row()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(SPACE_4_PX))
-                    .when(col > 0 && !rtl, |el| el.border_l_1().border_color(line))
-                    .when(col > 0 && rtl, |el| el.border_r_1().border_color(line))
-                    .when(row > 0, |el| el.border_t_1().border_color(line))
-                    .child(
-                        div()
-                            .text_size(px(TEXT_11_5_PX))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .max_w_full()
-                            .truncate()
-                            .font_family(fonts.display.clone())
-                            .text_size(px(INFO_VALUE_PX))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .font_features(mandara_ui::fonts::tabular_nums())
-                            .child(value),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TEXT_11_5_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(caption),
-                    )
-            });
         let info = div()
             .clipped_card_surface(
                 grouped::radius(),
@@ -160,7 +114,7 @@ impl StudioView {
                 Vec::new(),
                 p,
             )
-            .child(fit.render(cells));
+            .child(grouped::figures(cells, fit, false, fonts.display.clone(), p));
 
         let whats_new = self.whats_new_card(p, cx);
 

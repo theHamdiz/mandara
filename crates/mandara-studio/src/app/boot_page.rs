@@ -971,7 +971,7 @@ impl StudioView {
                 .row()
                 .items_center()
                 .gap(px(SPACE_10_PX))
-                .child(div().size(px(DIM_30_PX)).flex_none().rounded_full().bg(tone.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon(glyph, ICON_14_PX, tone)))
+                .child(crate::app::grouped::mark(glyph, tone))
                 .child(div().row().flex_col().min_w(px(0.0)).child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(label)).child(div().text_size(px(TEXT_13_5_PX)).font_weight(FontWeight::MEDIUM).truncate().child(value)))
         };
         let loader = match det.in_use {
@@ -1672,7 +1672,7 @@ impl StudioView {
                 .items_start()
                 .gap(px(SPACE_10_PX))
                 .py(px(SPACE_6_PX))
-                .child(div().size(px(DIM_28_PX)).flex_none().rounded_full().bg(tone.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon(glyph, ICON_13_PX, tone)))
+                .child(crate::app::grouped::mark(glyph, tone))
                 .child(div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).child(tr(s.label()))).child(div().text_size(px(TEXT_11_5_PX)).font_family(fonts.mono.clone()).text_color(p.on_surface_variant.hsla()).child(s.detail())))
                 .into_any_element()
         };

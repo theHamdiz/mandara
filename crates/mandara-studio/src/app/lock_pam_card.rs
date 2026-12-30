@@ -224,15 +224,7 @@ impl LockPamCard {
             .items_center()
             .gap(px(SPACE_12_PX))
             .child(
-                div()
-                    .size(px(DIM_32_PX))
-                    .flex_none()
-                    .rounded(px(RADIUS_10_PX))
-                    .bg(p.surface_container_high.hsla())
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(row.icon, ICON_15_PX, row.tone.color(p))),
+                crate::app::grouped::mark(row.icon, row.tone.color(p)),
             )
             .child(
                 div()

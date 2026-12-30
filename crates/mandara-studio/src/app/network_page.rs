@@ -1,4 +1,6 @@
-//! Studio → Network & Bluetooth.
+//! Studio → Network & Bluetooth, in four tabs: Connections (with the saved
+//! networks), VPN, Hotspot and Bluetooth. Only what the open tab shows is
+//! asked for.
 //!
 //! * **Connections** — every wired / Wi-Fi device with its addresses,
 //!   gateway, DNS, MAC and link speed (read-only).
@@ -19,7 +21,7 @@
 use mandara_ui::bidi::Bidi as _;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::connectivity::wifi_qr_payload;
 use mandara_core::ToGpui;
@@ -33,7 +35,7 @@ use serde::Deserialize;
 use super::StudioView;
 use super::compositor_page::{badge, button, card, chip, group_title, heading, tip};
 use super::form::{self, job, note, qr, shell, switch};
-use crate::registry::{self, Section, Setting};
+use crate::registry::Section;
 use crate::tokens::*;
 
 /// Re-read NetworkManager / BlueZ this often while the page shows.
@@ -91,11 +93,15 @@ type Loaded<T> = Option<Result<T, String>>;
 #[derive(Default)]
 struct NetStudio {
     loaded_at: Option<Instant>,
+    /// The tab last read for.
+    loaded_tab: &'static str,
     loading: bool,
     vpns: Loaded<Vec<VpnInfo>>,
     saved: Loaded<Vec<SavedWifi>>,
     devices: Loaded<Vec<DeviceDetails>>,
     hotspot: Option<HotspotInfo>,
+    /// Why the hotspot couldn't be read; what was known stays.
+    hotspot_error: Option<String>,
     /// The hotspot's name / password revealed for sharing.
     share: Option<(String, Option<String>)>,
     bt: Loaded<BtStatus>,
@@ -109,6 +115,18 @@ struct NetStudio {
     note: Option<(String, bool)>,
 }
 impl Global for NetStudio {}
+
+/// The page's tabs, besides Connections ([`crate::registry::section_tabs`]).
+const VPN_TAB: &str = "vpn";
+const HOTSPOT_TAB: &str = "hotspot";
+const BLUETOOTH_TAB: &str = "bluetooth";
+
+/// What NetworkManager is asked for one tab.
+enum Read {
+    Connections(Result<Vec<DeviceDetails>, String>, Result<Vec<SavedWifi>, String>),
+    Vpns(Result<Vec<VpnInfo>, String>),
+    Hotspot(Result<Option<HotspotInfo>, String>),
+}
 
 fn st(cx: &mut gpui::App) -> &mut NetStudio {
     cx.default_global::<NetStudio>()
@@ -141,52 +159,66 @@ fn last_used(unix: u64) -> String {
 }
 
 impl StudioView {
-    /// Reloads everything (every `REFRESH` while shown, or after an action).
+    /// Reads what the open tab shows (when it opens, every `REFRESH` while
+    /// it does, or after an action). The other tabs' lists wait for them.
     fn net_refresh(&mut self, force: bool, cx: &mut Context<Self>) {
+        let tab = self.section_tab_of(Section::Network).slug;
         let s = st(cx);
-        if s.loading || (!force && s.loaded_at.is_some_and(|t| t.elapsed() < REFRESH)) {
+        let fresh = s.loaded_tab == tab && s.loaded_at.is_some_and(|t| t.elapsed() < REFRESH);
+        if s.loading || (!force && fresh) {
             return;
         }
-        s.loading = true;
-        job(
-            cx,
-            nm(|nm| {
-                let vpns = nm_admin::vpns(nm).map_err(|e| format!("{e:#}"));
-                let saved = nm_admin::saved_wifi(nm).map_err(|e| format!("{e:#}"));
-                let devices = nm.devices().map_err(|e| format!("{e:#}"));
-                let hotspot = nm_admin::hotspot_status(nm, false).ok().flatten();
-                Ok((vpns, saved, devices, hotspot))
-            }),
-            |_, r, cx| {
-                let s = st(cx);
-                s.loading = false;
-                s.loaded_at = Some(Instant::now());
-                match r {
-                    Ok((vpns, saved, devices, hotspot)) => {
-                        s.vpns = Some(vpns);
-                        s.saved = Some(saved);
-                        s.devices = Some(devices);
-                        if !hotspot.as_ref().is_some_and(|h| h.active) {
-                            s.share = None;
+        s.loaded_tab = tab;
+        s.loaded_at = Some(Instant::now());
+        if tab == BLUETOOTH_TAB {
+            shell(vec!["bluetooth".into(), "status".into()], cx, |_, r, cx| {
+                st(cx).bt = Some(r.and_then(|v| serde_json::from_value::<BtStatus>(v).map_err(|e| e.to_string())));
+            });
+        } else {
+            s.loading = true;
+            job(
+                cx,
+                nm(move |nm| {
+                    let text = |e| format!("{e:#}");
+                    Ok(match tab {
+                        VPN_TAB => Read::Vpns(nm_admin::vpns(nm).map_err(text)),
+                        HOTSPOT_TAB => Read::Hotspot(nm_admin::hotspot_status(nm, false).map_err(text)),
+                        _ => Read::Connections(nm.devices().map_err(text), nm_admin::saved_wifi(nm).map_err(text)),
+                    })
+                }),
+                move |_, r: Result<Read, String>, cx| {
+                    let s = st(cx);
+                    s.loading = false;
+                    s.loaded_at = Some(Instant::now());
+                    match r {
+                        Ok(Read::Connections(devices, saved)) => {
+                            s.devices = Some(devices);
+                            s.saved = Some(saved);
                         }
-                        s.hotspot = hotspot;
+                        Ok(Read::Vpns(vpns)) => s.vpns = Some(vpns),
+                        Ok(Read::Hotspot(Err(e))) => s.hotspot_error = Some(e),
+                        Ok(Read::Hotspot(Ok(hotspot))) => {
+                            s.hotspot_error = None;
+                            if !hotspot.as_ref().is_some_and(|h| h.active) {
+                                s.share = None;
+                            }
+                            s.hotspot = hotspot;
+                        }
+                        Err(e) if tab == VPN_TAB => s.vpns = Some(Err(e)),
+                        Err(e) if tab == HOTSPOT_TAB => s.hotspot_error = Some(e),
+                        Err(e) => {
+                            s.saved = Some(Err(e.clone()));
+                            s.devices = Some(Err(e));
+                        }
                     }
-                    Err(e) => {
-                        s.vpns = Some(Err(e.clone()));
-                        s.saved = Some(Err(e.clone()));
-                        s.devices = Some(Err(e));
-                    }
-                }
-            },
-        );
-        shell(vec!["bluetooth".into(), "status".into()], cx, |_, r, cx| {
-            st(cx).bt = Some(r.and_then(|v| serde_json::from_value::<BtStatus>(v).map_err(|e| e.to_string())));
-        });
-        // Keep refreshing while this page shows.
+                },
+            );
+        }
+        // Keep refreshing while this tab shows.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REFRESH).await;
             let _ = this.update(cx, |view, cx| {
-                if view.section == Section::Network && view.query.is_empty() {
+                if view.watching(Section::Network, &[tab]) {
                     view.net_refresh(false, cx);
                 }
             });
@@ -238,33 +270,28 @@ impl StudioView {
         st(cx).armed.as_ref().is_some_and(|(k, at)| k == key && at.elapsed() < ARM_WINDOW)
     }
 
-    pub(super) fn network_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn network_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         self.net_refresh(false, cx);
-        let group = |g: &str| -> Vec<&'static Setting> { registry::in_section(Section::Network).filter(|s| s.group == g).collect() };
-        let note_el = st(cx).note.clone().map(|(text, error)| note(&text, error, p));
-        let details = self.net_details(p, cx);
-        let vpn = self.net_vpn(p, cx);
-        let secret_rows = self.rows(group(registry::system_settings::NETWORK_PASSWORDS), cfg, p, cx);
-        let vpn_rows = self.rows(group(registry::system_settings::VPN), cfg, p, cx);
-        let hotspot = self.net_hotspot(cfg, p, cx);
-        let hotspot_rows = self.rows(group(registry::system_settings::HOTSPOT), cfg, p, cx);
-        let saved = self.net_saved(p, cx);
-        let bt = self.net_bluetooth(cfg, p, cx);
-        let bt_rows = self.rows(group(registry::system_settings::BLUETOOTH), cfg, p, cx);
-        let section = |title: String, body: Vec<AnyElement>| div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(title, p)).children(body);
-        div()
-            .row()
-            .flex_col()
-            .gap(px(GROUP_SECTION_GAP_PX))
-            .children(note_el)
-            .child(section(t("Connections").into(), vec![details]))
-            .child(secret_rows)
-            // Registry rows carry the group title; the bespoke card follows.
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(vpn_rows).child(vpn))
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(hotspot_rows).child(hotspot))
-            .child(section(t("Saved Wi-Fi networks").into(), vec![saved]))
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(bt_rows).child(bt))
-            .into_any_element()
+        let tab = self.section_tab_of(Section::Network);
+        let titled = |title: &'static str, body: AnyElement| div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(title, p)).child(body).into_any_element();
+        let mut body: Vec<AnyElement> = st(cx).note.as_ref().map(|(text, error)| note(text, *error, p)).into_iter().collect();
+        // What there is comes first, its settings after it.
+        match tab.slug {
+            VPN_TAB => body.push(self.net_vpn(p, cx)),
+            HOTSPOT_TAB => {
+                body.extend(st(cx).hotspot_error.clone().map(|e| super::grouped::notice("wifi-off", p.warning_amber, t("NetworkManager isn't reachable"), e, p)));
+                body.push(self.net_hotspot(cfg, p, cx));
+            }
+            BLUETOOTH_TAB => body.push(self.net_bluetooth(cfg, p, cx)),
+            _ => {
+                let details = self.net_details(p, cx);
+                body.push(titled(t("Connections"), details));
+                let saved = self.net_saved(p, cx);
+                body.push(titled(t("Saved Wi-Fi networks"), saved));
+            }
+        }
+        body.push(self.tab_rows(tab, cfg, p, cx));
+        self.section_page("network-tabs", tab, body, p, window, cx)
     }
 
     fn net_details(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -433,11 +460,11 @@ impl StudioView {
             .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.hsla()).child(t("Import a profile")))
             .child(super::grid::pair(self.page.column_w, DIM_220_PX, SPACE_8_PX, div().flex_1().child(file), div().flex_1().child(name)))
             .when(is_ovpn, |el| el.child(super::grid::pair(self.page.column_w, DIM_220_PX, SPACE_8_PX, div().flex_1().child(user), div().flex_1().child(pass))))
-            .child(div().row().items_center().gap(px(SPACE_10_PX)).child(import).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(if nm_admin::openvpn_plugin_installed() {
+            .child(div().row().items_center().gap(px(SPACE_10_PX)).child(import).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(if nm_admin::openvpn_plugin_installed() {
                 t("WireGuard works out of the box; OpenVPN uses NetworkManager's plugin.")
             } else {
                 t("WireGuard works out of the box; .ovpn files need networkmanager-openvpn.")
-            })));
+            }))));
         col.child(fields).into_any_element()
     }
 
@@ -542,6 +569,8 @@ impl StudioView {
         let mut col = card(p).gap(px(SPACE_4_PX)).p(px(SPACE_8_PX));
         match saved {
             None => col = col.child(div().p(px(SPACE_10_PX)).text_color(p.on_surface_variant.hsla()).child(t("Reading saved networks…"))),
+            // The connections above have said so.
+            Some(Err(_)) if matches!(st(cx).devices, Some(Err(_))) => {}
             Some(Err(e)) => col = col.child(super::grouped::notice_row("wifi-off", p.warning_amber, t("NetworkManager isn't reachable"), e, p)),
             Some(Ok(list)) if list.iter().all(|w| w.hotspot) => col = col.child(div().p(px(SPACE_10_PX)).child(heading(t("No saved networks"), t("Networks you join appear here."), p))),
             Some(Ok(list)) => {
@@ -881,15 +910,7 @@ impl StudioView {
 
 /// A tinted round glyph (filled when active).
 fn disc(glyph: &'static str, active: bool, p: &MandaraPalette) -> impl IntoElement {
-    div()
-        .size(px(ROW_DISC_PX))
-        .flex_none()
-        .rounded_full()
-        .row()
-        .items_center()
-        .justify_center()
-        .bg(if active { p.primary.with_alpha(ALPHA_16).hsla() } else { p.surface_container_high.hsla() })
-        .child(icon(glyph, ROW_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+    crate::app::grouped::mark(glyph, if active { p.primary } else { p.on_surface_variant })
 }
 
 /// `Result<(), String>` / `Result<T, String>` work → a message on success.

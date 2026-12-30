@@ -552,7 +552,6 @@ Add your translation API key in Studio
 Add yourself to the {group} group (`sudo usermod -aG {group} $USER`), then log out and back in.
 Add {app} to your apps (~/.local/share/applications)
 Add {count} packages with {tool}? They arrive with the next boot: {packages}
-Add, select, reorder or switch a bar off. The settings apply to the selected bar.
 Added
 Added by the {plugin} plugin
 Added here
@@ -999,6 +998,7 @@ Auto plays a codec this GPU can decode in hardware, and converts only when it mu
 Auto-continue
 Auto-copy
 Auto-hide
+Auto-hide: {when}
 Auto-join
 Auto-squircle uniformity
 Autoconnect priority (higher wins when several are in range)
@@ -1084,6 +1084,7 @@ Bar icons relative to their designed size
 Bar items
 Bar items light up softly under the pointer
 Bar label
+Bar name
 Bar position
 Bar presets
 Bar radius
@@ -1091,7 +1092,6 @@ Bar text relative to the interface text size
 Bar thickness
 Bar time format
 Bar visualizer
-Bar, dock, launcher and popups
 Bare icons
 Bare icons, every item on its own pill, or each group on one island
 Bars
@@ -1463,7 +1463,7 @@ Change one editable personal grant and retain Undo
 Change one setting live (value is JSON; bare words are strings)
 Change password
 Change profile photo
-Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies.
+Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell.
 Change the current recipe: key=value pairs (style, seed, palette, light or any parameter) or a whole TOML recipe
 Change the fonts in use when you switch it off
 Change the time or formats you see when you switch it off
@@ -1583,6 +1583,7 @@ Choose Qur'an, hadith or both in Studio
 Choose a .conf or .ovpn file first
 Choose a Studio Look in Themes → Studio first.
 Choose a boot entry for this item in Studio → Power & idle
+Choose a compositor
 Choose a current path from backups cleanup locations.
 Choose a display from the live wallpaper status.
 Choose a file to import
@@ -1774,7 +1775,6 @@ Colorful rounded-rectangle app icons
 Colors
 Colors & style
 Colors from your wallpaper
-Colors, wallpaper, type and motion
 Colour
 Colour must be a tone (primary, secondary, tertiary, success, warning, urgent) or hue:<0-359>
 Colour row
@@ -2570,7 +2570,6 @@ Drag a shelf's corner to resize it
 Drag around the QR code · Enter scans the whole screen · Esc cancels
 Drag displays to arrange them
 Drag inside the selection to annotate · Ctrl+Z undo · {enter}
-Drag items to reorder them or move them between zones; click one for more
 Drag lock
 Drag the photo to position it.
 Drag to choose the area to record · Enter to start · Esc to cancel
@@ -3427,6 +3426,7 @@ Generate loop
 Generate on a schedule
 Generate wallpaper
 Generated
+Generated file
 Generated from your wallpaper · {style}
 Generated wallpapers in the output folder, newest first
 Generated wallpapers in {folder}; the picker lists them too.
@@ -3647,7 +3647,6 @@ Hide empty ones
 Hide finished events
 Hide from lists and switching
 Hide from the launcher
-Hide generated file
 Hide log
 Hide message text in popups
 Hide on touch
@@ -4417,7 +4416,6 @@ Labels
 Landscape
 Landscapes
 Language
-Language, backups, health and version
 Language, keyrings and the basics
 Languages
 Lao
@@ -4465,8 +4463,8 @@ Launches count more when recent; the weight halves every few days (Ranking above
 Launching
 Layered glassy waves
 Layout
-Layout designer
 Layout, plugins and the look of every bar
+Layouts
 Lead color
 Leading zero
 Leaf
@@ -4956,6 +4954,7 @@ Mandara replaces this tool: retire the line in Maintenance to take the key over
 Mandara restores this arrangement when the shell starts.
 Mandara sends River its settings on every change, and your init starts Mandara.
 Mandara sends River its settings, but your init doesn't start Mandara yet. Add this line to it: {line}
+Mandara shows up to {count} bars
 Mandara shows what it is and what will happen before anything is installed.
 Mandara starts the enabled entries at your next login.
 Mandara starts these at login
@@ -5267,8 +5266,10 @@ Move a sidebar tab to a 1-based position
 Move a task to another list
 Move a topic to a 1-based position
 Move down
+Move earlier
 Move it to the Trash
 Move items out (don't keep them)
+Move later
 Move left
 Move notes to Notes
 Move right
@@ -6160,6 +6161,7 @@ Only with the commands permission: up to {n} Mandara commands per call
 Opacity
 Opacity while another window has focus
 Opacity while focused
+Opacity {percent}%
 Open
 Open About
 Open Config doctor
@@ -6463,7 +6465,6 @@ Pending updates by source (the last check; runs one if there is none)
 Pentagon
 People around you
 People who use this computer
-People, sign-in, lock and privacy
 Per output
 Per-app notification rules, in order
 Per-app output
@@ -6530,7 +6531,7 @@ Pick pill items first
 Pick pills or islands for the items first
 Pick running window
 Pick the displays each part of the shell appears on.
-Pick the displays each part of the shell appears on. Main display follows the one marked as main above.
+Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement.
 Pick the displays for the {surface} under Displays → Shell on each display
 Pick wallpapers
 Pick “installed app”, give it any name and use http://localhost as the redirect address.
@@ -6657,7 +6658,6 @@ Plugin settings: {name}
 Plugin widget
 Plugins
 Plugins (enabled / loaded)
-Plugins and your compositor
 Plugins are Rust compiled to WebAssembly. Drop one into a plugin folder and it shows up here within a second; publish it with one GitHub tag.
 Plugins from the marketplace, your plugin folders or your distribution.
 Plymouth isn't in your initramfs yet (add its hook), so the splash won't show until it is.
@@ -6759,7 +6759,6 @@ Press, drag and release
 Preview
 Preview after download
 Preview files…
-Preview generated file
 Preview lines
 Preview size
 Preview the eyedropper overlay for a few seconds without taking input
@@ -7668,7 +7667,6 @@ Screens off (locked)
 Screens off in {seconds} s — move the mouse to stay
 Screens off while locked
 Screens via compositor
-Screens, sound, network, power and input
 Screenshot
 Screenshot failed
 Screenshot of a region
@@ -8086,6 +8084,7 @@ Show the time played; it runs only while the game is open or its desktop widget 
 Show the upload rate next to download in the bar chip
 Show the value
 Show the volume display
+Show this bar
 Show video wallpapers as a still image: no decoding, no extra power
 Show window thumbnails above running apps on hover (anchored above the maximum zoom height)
 Show {name}
@@ -9488,6 +9487,7 @@ These displays do not support power control
 These files go back to how they were before (files you edited since keep your edits; only Mandara's lines are reverted), and the menu or initramfs is rebuilt.
 These files move to the Trash:
 These files unpack to more than Mandara accepts at once
+These settings are for {compositor}, which isn't running.
 These values would change the structure of the shortcut configuration.
 They can because they think they can.
 They can't be listed here. To open Mandara with a key, add one in dwl's config.h that runs a command such as “mandara msg launcher toggle”, then build dwl again.
@@ -10458,6 +10458,7 @@ Weight of body text across the shell
 Well done is better than well said.
 Were the diver to think on the jaws of the shark, he would never lay hands on the precious pearl.
 Western (123)
+What Mandara writes for {compositor} from these settings, in {file}
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
 What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program.
@@ -11155,7 +11156,6 @@ it is the {id} companion
 it is version {version} with protocol {protocol}, which this Mandara doesn't speak
 it is version {version}, not {shell}
 item id, title or key
-items
 its [[launcher]] id
 its answer has no id, version and protocol: {got}
 its answer is too long
@@ -11619,7 +11619,6 @@ your default
 {compositor} isn't installed here, so its config can't be checked.
 {compositor} keeps its own settings
 {compositor} knows “{key}”, but not the value it is given here.
-{compositor} only
 {compositor} reported a problem here.
 {compositor} reports a problem in your config
 {compositor} reports {count} problems in your config
@@ -11671,7 +11670,6 @@ your default
 {count} packages changed
 {count} packages changed · closure {size}
 {count} packages from {sources} sources
-{count} pages
 {count} people
 {count} plugin updates
 {count} plugins

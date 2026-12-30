@@ -7,19 +7,20 @@
 //! (`[[audio.routes]]`), media players ignored (`[media]`), and shell
 //! sounds (`[sounds]`) previewed.
 //!
-//! The mixer subscribes to stream / device events only while this page is
-//! open; the preview taps the shared spectrum capture only while sound is
-//! playing and the page is visible.
+//! Tabs: Volume, Devices, Media and Sounds. The mixer follows streams and
+//! devices only while Volume or Devices is open; the Media tab's preview taps
+//! the shared spectrum capture only while sound is playing and the tab is
+//! visible.
 
 use mandara_ui::bidi::Bidi as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui::{AnyElement, ClickEvent, StyledImage as _, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, StyledImage as _, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tk};
 use mandara_services::audio::{self, Device, Mixer, Stream};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
@@ -27,7 +28,7 @@ use mandara_ui::plugins::visualizer;
 
 use super::StudioView;
 use super::compositor_page::{badge, card, group_title, heading};
-use crate::registry::{self, Section};
+use crate::registry::Section;
 use crate::tokens::*;
 
 /// What Audio → Listen does.
@@ -40,6 +41,8 @@ struct AudioStudio {
     alive: Option<Arc<AtomicBool>>,
     tap: Option<mandara_services::spectrum::Spectrum>,
     smoothed: Vec<f32>,
+    /// [`StudioView::follow_spectrum`] is running.
+    following: bool,
     /// Volume being dragged per stream (shown until the server confirms).
     dragging: Option<(u32, f32)>,
     /// The media player the shell follows, when it lets you change its own
@@ -157,6 +160,11 @@ fn sample_levels(n: usize) -> Vec<f32> {
         .collect()
 }
 
+/// The tab with the volume sliders, and the tabs that show the mixer.
+const VOLUME_TAB: &str = "volume";
+const DEVICES_TAB: &str = "devices";
+const MIXER_TABS: [&str; 2] = [VOLUME_TAB, DEVICES_TAB];
+
 impl StudioView {
     /// Starts the event watcher and the refresh loop (once per visit).
     fn ensure_mixer(cx: &mut Context<Self>) {
@@ -177,17 +185,13 @@ impl StudioView {
         cx.spawn(async move |this, cx| {
             let mut tick = 0u32;
             loop {
-                let fast = this.update(cx, |_, cx| state(cx).tap.as_ref().is_some_and(|t| t.is_active())).unwrap_or(false);
-                cx.background_executor().timer(if fast { TAP_REFRESH } else { EVENT_POLL }).await;
+                cx.background_executor().timer(EVENT_POLL).await;
                 tick = tick.wrapping_add(1);
-                let on_page = this.update(cx, |view, _| view.section == Section::Audio && view.query.is_empty()).unwrap_or(false);
+                let on_page = this.update(cx, |view, _| view.watching(Section::Audio, &MIXER_TABS)).unwrap_or(false);
                 if !on_page {
                     alive.store(false, Ordering::Relaxed);
                     let _ = this.update(cx, |_, cx| {
-                        let st = state(cx);
-                        st.alive = None;
-                        st.tap = None;
-                        st.smoothed.clear();
+                        state(cx).alive = None;
                     });
                     return;
                 }
@@ -208,64 +212,65 @@ impl StudioView {
                         st.dragging = None;
                         cx.notify();
                     });
-                } else if fast {
-                    let _ = this.update(cx, |_, cx| cx.notify());
                 }
             }
         })
         .detach();
     }
 
-    pub(super) fn audio_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        Self::ensure_mixer(cx);
-        let mixer = state(cx).mixer.clone();
-        let outputs = mixer.as_ref().and_then(|m| m.as_ref().ok()).map(|m| m.outputs.clone()).unwrap_or_default();
-        let equalizer = self.equalizer_card(cfg, &outputs, p, cx);
-        let body: AnyElement = match mixer {
-            None => card(p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Reading audio devices…"))).into_any_element(),
-            Some(Err(e)) => super::grouped::notice("volume-off", p.warning_amber, t("The audio server isn't reachable"), tf("PipeWire (pipewire-pulse) or PulseAudio must be running: {error}", &[("error", &e)]), p),
-            Some(Ok(m)) => {
+    pub(super) fn audio_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let tab = self.section_tab_of(Section::Audio);
+        let mixed = MIXER_TABS.contains(&tab.slug);
+        let titled = |title: &'static str, body: AnyElement| div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t(title), p)).child(body).into_any_element();
+        // The audio server is only read for the tabs that show it.
+        let mixer = mixed.then(|| {
+            Self::ensure_mixer(cx);
+            state(cx).mixer.clone()
+        });
+        let mut body: Vec<AnyElement> = Vec::with_capacity(4);
+        let mut outputs_known = Vec::new();
+        match mixer {
+            Some(None) => body.push(card(p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Reading audio devices…"))).into_any_element()),
+            Some(Some(Err(e))) => body.push(super::grouped::notice("volume-off", p.warning_amber, t("The audio server isn't reachable"), tf("PipeWire (pipewire-pulse) or PulseAudio must be running: {error}", &[("error", &e)]), p)),
+            Some(Some(Ok(m))) if tab.slug == VOLUME_TAB => {
+                body.push(self.mute_all(m.all_muted, p, cx).into_any_element());
+                let apps = self.streams(&m.streams, p, cx);
+                body.push(titled(tk("Apps"), apps.into_any_element()));
+            }
+            Some(Some(Ok(m))) => {
                 let outputs = self.devices("out", &m.outputs, true, cfg, p, cx);
                 let inputs = self.devices("in", &m.inputs, false, cfg, p, cx);
+                // Output and input side by side when both fit.
+                body.push(
+                    super::grid::fit(self.page.column_w, PANEL_GRID)
+                        .at_most(2)
+                        .render([div().flex_1().child(titled(tk("Output device"), outputs.into_any_element())), div().flex_1().child(titled(tk("Input device"), inputs.into_any_element()))])
+                        .into_any_element(),
+                );
                 let routes = self.routes(cfg, &m.outputs, p, cx);
-                let apps = self.streams(&m.streams, p, cx);
-                let mute_all = self.mute_all(m.all_muted, p, cx);
-                div()
-                    .row()
-                    .flex_col()
-                    .gap(px(GROUP_SECTION_GAP_PX))
-                    .child(mute_all)
-                    .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Apps"), p)).child(apps))
-                    // Output and input side by side when both fit.
-                    .child(super::grid::fit(self.page.column_w, PANEL_GRID).at_most(2).render([
-                        div().flex_1().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Output device"), p)).child(outputs),
-                        div().flex_1().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Input device"), p)).child(inputs),
-                    ]))
-                    .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Per-app output"), p)).child(routes))
-                    .into_any_element()
+                body.push(titled(tk("Per-app output"), routes.into_any_element()));
+                outputs_known = m.outputs;
             }
-        };
-        use crate::registry::alert_settings::{PLAYERS, SOUND_EVENTS, SOUNDS, VOLUME};
-        let mine = [VOLUME, PLAYERS, SOUNDS, SOUND_EVENTS];
-        let preview = self.visualizer_preview(cfg, p, cx);
-        let rows = self.rows(registry::in_section(Section::Audio).filter(|s| !mine.contains(&s.group)), cfg, p, cx);
-        let volume = self.rows(registry::in_section(Section::Audio).filter(|s| s.group == VOLUME), cfg, p, cx);
-        let players = self.rows(registry::in_section(Section::Audio).filter(|s| s.group == PLAYERS), cfg, p, cx);
-        let ignore = self.ignore_list("players", mandara_i18n::tk("Never follow these players"), &cfg.media.ignore_players, |c| &mut c.media.ignore_players, p, cx);
-        let sounds = self.rows(registry::in_section(Section::Audio).filter(|s| s.group == SOUNDS || s.group == SOUND_EVENTS), cfg, p, cx);
-        let previews = self.fold("Listen", super::fold::FoldHead { title: t("Listen").into(), preview: t(LISTEN_HELP).to_string(), badge: None, trailing: None, closed: true }, p, cx, |this, cx| this.sound_previews(p, cx));
-        div()
-            .row()
-            .flex_col()
-            .gap(px(GROUP_SECTION_GAP_PX))
-            .child(body)
-            .child(equalizer)
-            .child(volume)
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Visualizer preview"), p)).child(preview))
-            .child(rows)
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(players).child(card(p).child(heading(t("Ignored players"), t("Identity or bus name, e.g. firefox or kdeconnect; the media panel and lock screen never follow them."), p)).child(ignore)))
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(sounds).child(previews))
-            .into_any_element()
+            None => {}
+        }
+        match tab.slug {
+            VOLUME_TAB => body.push(self.tab_rows(tab, cfg, p, cx)),
+            // Its presets and its switch work without an audio server too.
+            DEVICES_TAB => body.push(self.equalizer_card(cfg, &outputs_known, p, cx)),
+            "media" => {
+                let preview = self.visualizer_preview(cfg, p, cx);
+                body.push(titled(tk("Visualizer preview"), preview.into_any_element()));
+                body.push(self.tab_rows(tab, cfg, p, cx));
+                let ignore = self.ignore_list("players", tk("Never follow these players"), &cfg.media.ignore_players, |c| &mut c.media.ignore_players, p, cx);
+                body.push(card(p).child(heading(t("Ignored players"), t("Identity or bus name, e.g. firefox or kdeconnect; the media panel and lock screen never follow them."), p)).child(ignore).into_any_element());
+            }
+            "sounds" => {
+                body.push(self.tab_rows(tab, cfg, p, cx));
+                body.push(self.fold("Listen", super::fold::FoldHead { title: t("Listen").into(), preview: t(LISTEN_HELP).to_string(), badge: None, trailing: None, closed: true }, p, cx, |this, cx| this.sound_previews(p, cx)));
+            }
+            _ => {}
+        }
+        self.section_page("audio-tabs", tab, body, p, window, cx)
     }
 
     fn devices(&mut self, kind: &'static str, list: &[Device], output: bool, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -471,7 +476,7 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_14_PX))
                     .cursor_pointer()
-                    .child(div().size(px(DIM_40_PX)).flex_none().rounded(px(RADIUS_12_PX)).bg(tint.with_alpha(ALPHA_16).hsla()).row().items_center().justify_center().child(icon(if on { "volume-off" } else { "volume-high" }, ICON_16_PX, tint)))
+                    .child(crate::app::grouped::mark(if on { "volume-off" } else { "volume-high" }, tint))
                     .child(div().flex_1().min_w(px(0.0)).child(heading(
                         t("Mute all sound"),
                         t("Silences every output (speakers, HDMI and virtual devices such as EasyEffects) and every app at once. Switching it off restores your own mutes. Also: middle-click the bar's sound icon, or `mandara msg audio mute-all toggle`."),
@@ -614,12 +619,44 @@ impl StudioView {
         col.into_any_element()
     }
 
-    fn visualizer_preview(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let settings = visualizer::Settings::from_config(cfg);
+    /// Listens for the Media tab's preview, drawing it again only while
+    /// something plays; both end with the tab.
+    fn follow_spectrum(cx: &mut Context<Self>) {
         let st = state(cx);
         if st.tap.is_none() {
             st.tap = mandara_services::spectrum::subscribe();
         }
+        if std::mem::replace(&mut st.following, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                let live = this.update(cx, |_, cx| state(cx).tap.as_ref().is_some_and(|t| t.is_active())).unwrap_or(false);
+                cx.background_executor().timer(if live { TAP_REFRESH } else { EVENT_POLL }).await;
+                let shown = this.update(cx, |view, cx| {
+                    let shown = view.watching(Section::Audio, &["media"]);
+                    let st = state(cx);
+                    if !shown {
+                        st.tap = None;
+                        st.following = false;
+                        st.smoothed = Vec::new();
+                    } else if live || !st.smoothed.is_empty() || st.tap.as_ref().is_some_and(|t| t.is_active()) {
+                        cx.notify();
+                    }
+                    shown
+                });
+                if !shown.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn visualizer_preview(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let settings = visualizer::Settings::from_config(cfg);
+        Self::follow_spectrum(cx);
+        let st = state(cx);
         let live = st.tap.as_ref().filter(|t| t.is_active()).map(|t| t.bands());
         let levels = match live {
             Some(bands) => {

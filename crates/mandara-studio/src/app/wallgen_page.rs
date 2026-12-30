@@ -1725,7 +1725,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_12_PX))
             .cursor_pointer()
-            .child(div().size(px(DIM_40_PX)).flex_none().rounded(px(RADIUS_12_PX)).bg(if on { p.primary.with_alpha(ALPHA_16).hsla() } else { p.surface_container_high.hsla() }).row().items_center().justify_center().child(icon("clock", ICON_17_PX, if on { p.primary } else { p.on_surface_variant })))
+            .child(crate::app::grouped::mark("clock", if on { p.primary } else { p.on_surface_variant }))
             .child(
                 div()
                     .flex_1()
