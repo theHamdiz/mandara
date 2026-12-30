@@ -18,9 +18,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AsyncApp, BoxShadow, Div, ElementId, EntityId, FontWeight,
-    InteractiveElement as _, IntoElement as _, ParentElement, SharedString,
-    StatefulInteractiveElement as _, Styled, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, AsyncApp, Bounds, BoxShadow, Div, ElementId, EntityId, FontWeight,
+    InteractiveElement as _, IntoElement as _, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, canvas, div, fill, point,
+    prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui, glass_rim, oklab_gradient};
 use mandara_i18n::tf;
@@ -841,7 +842,7 @@ const SPARK_AGE_FADE: f32 = 0.6;
 /// A bar-column sparkline drawn with rounded SDF quads (no tessellated
 /// paths). Columns are right-aligned so the newest sample sits at the right
 /// edge; older columns fade out, and each column's colour blends from
-/// `from` to `to` with its value in OKLab.
+/// `from` to `to` with its value in OKLab. One element paints them all.
 pub fn sparkline(
     history: &History,
     height: f32,
@@ -849,45 +850,40 @@ pub fn sparkline(
     to: Color,
     palette: &MandaraPalette,
 ) -> Div {
-    let cap = history.capacity();
-    let len = history.len();
-    let inner = height - SPARK_PAD_PX * 2.0;
-    let columns = (0..cap).map(move |slot| {
-        // Slots before the first sample stay empty.
-        let sample = slot.checked_sub(cap - len).map(|i| history.values[i]);
-        let age = 1.0 - slot as f32 / cap.max(1) as f32; // 1 = oldest
-        let col = div()
-            .flex_1()
-            .min_w(px(1.0))
-            .h_full()
-            .flex()
-            .flex_col()
-            .justify_end();
-        match sample {
-            Some(v) => {
-                let h = (v * inner).max(SPARK_COL_MIN_PX);
-                let c = from.mix(to, v).with_alpha(1.0 - age * SPARK_AGE_FADE);
-                col.child(
-                    div()
-                        .w_full()
-                        .h(px(h))
-                        .rounded(px(crate::style::radius(SPARK_COL_RADIUS_PX)))
-                        .bg(c.hsla()),
-                )
-            }
-            None => col,
-        }
-    });
+    let cap = history.capacity().max(1);
+    let samples: Box<[f32]> = history.iter().collect();
+    let radius = px(crate::style::radius(SPARK_COL_RADIUS_PX));
+    let columns = canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, _, window, _| {
+            let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let col = spark_column(w, cap);
+            // Slots before the first sample stay empty.
+            let first = cap - samples.len();
+            window.paint_layer(bounds, |window| {
+                for (i, &v) in samples.iter().enumerate() {
+                    let slot = (first + i) as f32;
+                    let tall = (v * h).max(SPARK_COL_MIN_PX);
+                    let age = 1.0 - slot / cap as f32; // 1 = oldest
+                    let ink = from.mix(to, v).with_alpha(1.0 - age * SPARK_AGE_FADE);
+                    let at = bounds.origin + point(px(slot * (col + SPARK_GAP_PX)), px(h - tall));
+                    window.paint_quad(fill(Bounds::new(at, size(px(col), px(tall))), ink.hsla()).corner_radii(radius));
+                }
+            });
+        },
+    );
     div()
         .h(px(height))
         .w_full()
         .p(px(SPARK_PAD_PX))
         .rounded(px(crate::style::radius(SPARK_RADIUS_PX)))
         .bg(wash(WASH_FAINT, palette).hsla())
-        .flex()
-        .items_end()
-        .gap(px(SPARK_GAP_PX))
-        .children(columns)
+        .child(columns.size_full())
+}
+
+/// How wide each of `cap` columns is in a graph `w` px wide.
+fn spark_column(w: f32, cap: usize) -> f32 {
+    ((w - SPARK_GAP_PX * (cap - 1) as f32) / cap as f32).max(1.0)
 }
 
 /// A horizontal meter: rounded track plus an OKLab gradient fill, in the

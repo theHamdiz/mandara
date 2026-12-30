@@ -808,8 +808,18 @@ impl ShellView {
         // surface took focus) is never stored, so focus returning to the
         // same window after a click on Mandara is not a change.
         let mut last_window = hub.read(cx).focused.as_ref().map(|c| c.id);
+        // Every chip, panel and card follows the hub's services it shows, so
+        // the others (a window title, a clipboard entry) leave the bar alone.
+        // The bar itself shows the count of unread notifications.
+        window.observes_itself(hub.entity_id());
+        let mut unread = hub.read(cx).notifications.unread();
         // (Notification popups live on their own surface: `crate::toasts`.)
         cx.observe(&hub, move |this: &mut Self, hub, cx| {
+            let now_unread = hub.read(cx).notifications.unread();
+            if now_unread != unread {
+                unread = now_unread;
+                cx.notify();
+            }
             let Some(focus) = hub.read(cx).focused.as_ref().map(|c| c.id) else { return };
             tracing::debug!(target: "mandara::dismiss", "focused client {focus} (last window {last_window:?})");
             if Some(focus) == last_window {
