@@ -129,7 +129,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-playhead` | Don't install [Playhead](#music-app-playhead), Mandara's Music app |
 | `--con` | Also install [con](#terminal-app-con), a terminal |
 | `--no-icons` | Don't install [Colloid](#icons-colloid), Mandara's icon set |
-| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
+| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl\|zoolander` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
@@ -183,6 +183,27 @@ shell alone. That removal works only when `<prefix>/bin/mandara` is a
 plain file: a link finds its companions beside its target, so there (and
 when you asked for the agent with `--companion agent`) building the
 matching `mandara-agent` is the only way on.
+
+### Studio still shows the old version
+
+If you updated in a terminal and Studio → About keeps showing the older
+version, your desktop starts another copy of Mandara, usually one put in
+`/usr/local/bin`. Only root can change that one, so it can't update itself.
+Make its path lead to the copy you installed, then log in again. `mandara
+install` prints this command with the right path when it finds another copy;
+if you installed with `--prefix`, yours is `<prefix>/bin/mandara`:
+
+```sh
+target="$HOME/.local/bin/mandara"
+test -x "$target" && sudo ln -sf "$target" /usr/local/bin/mandara
+```
+
+Do this only on a computer nobody else uses: from then on, `sudo mandara`
+runs the file in your home. On a shared computer, remove the old copy instead
+(`sudo rm /usr/local/bin/mandara`) and have your desktop start
+`~/.local/bin/mandara run`.
+
+`type -a mandara` lists every copy you have.
 
 ### Updating from 0.55 or earlier
 
@@ -370,14 +391,14 @@ The setup screen's *Compositor* row covers this in a terminal: leave it on
 back to this numbered list. It still needs an interactive terminal for your
 answer, but it does not need arrow keys or the setup screen.
 
-When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl is
+When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl or Zoolander is
 installed, the installer
 lists the ones your distribution's own repositories carry and asks which
 to install, with the first one as the recommended default:
 
 ```text
 ==> Installing a compositor
-    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl).
+    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl, Zoolander).
       1) MangoWM (recommended) · mangowm
       2) Niri · niri
       3) Hyprland · hyprland
@@ -910,7 +931,7 @@ nothing in the read-only config; it prints the line to add instead.
 
 ## Compositors
 
-Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll and dwl** (River 0.3, `river-classic`; see below).
+Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl and Zoolander** (River 0.3, `river-classic`; see below).
 `mandara setup` (run by the installer) hooks Mandara into your compositor
 with **one include line** in your own config, writes everything else to
 `~/.config/mandara/generated/`, starts Mandara at login with an absolute
@@ -918,7 +939,7 @@ path, and checks the result with the compositor's own validator
 (`mango -p`, `niri validate`, `Hyprland --verify-config`,
 `umbriel config validate`, `sway --validate`, `scroll --validate`), rolling
 back if it objects
-(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl do not use include lines.** River’s
+(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, dwl and Zoolander do not use include lines.** River’s
 `init` is a program, not a config file, so there is no include line and
 no checker. Mandara never edits `init`; it sends River's settings over
 `river-control` while it runs, and you add the one autostart line
@@ -931,7 +952,9 @@ COSMIC Settings ([labwc](#labwc), [COSMIC](#cosmic)). Jay is followed over
 Wayland protocols and Pinnacle over its own socket; their settings stay in
 Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
 [Pinnacle](#pinnacle)). dwl's settings are in the `config.h` it is built from,
-and it tells Mandara about its tags when it starts it ([dwl](#dwl)).
+and it tells Mandara about its tags when it starts it ([dwl](#dwl)). Zoolander
+is followed over its control socket; its settings are a Lua program of your own
+([Zoolander](#zoolander)).
 
 | | Include line in your config | Autostart |
 |---|---|---|
@@ -951,6 +974,7 @@ and it tells Mandara about its tags when it starts it ([dwl](#dwl)).
 | **Jay** | none: its settings stay in `~/.config/jay/config.toml`; an opt-in template can set its colours | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
 | **Pinnacle** | none: its settings are your own program in `~/.config/pinnacle` | one line you add to that program ([see below](#pinnacle)) |
 | **dwl** | none: its settings are in the `config.h` it is built from | start dwl with `dwl -s mandara` ([see below](#dwl)) |
+| **Zoolander** | none: its settings are your own Lua program in `~/.config/zoolander` | one line you add to `init.lua` ([see below](#zoolander)) |
 
 The setup picker offers KWin only when `kwin_wayland` is installed, and
 the installer warns when Plasma’s login session is missing
@@ -1109,8 +1133,8 @@ with the full path that `command -v mandara` prints in a terminal, for example
 ([Commands](commands.md)).
 
 **Two volume pills on Plasma.** Plasma shows its own volume and brightness
-pills next to Mandara's. Turn on **Studio → On-Screen Displays → Hide Plasma's
-own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
+pills next to Mandara's. Turn on **Studio → On-Screen Displays →
+Appearance → Hide Plasma's own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
 under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
 turn it off, turn Mandara's pills off or uninstall Mandara.
 
@@ -1495,6 +1519,44 @@ To open Mandara with a key, add one to `config.h` that runs a command such as
 `mandara msg launcher toggle`, then build dwl again. The Overview action,
 switching the keyboard layout and reloading the config aren't available on dwl.
 
+### Zoolander
+
+[Zoolander](https://docs.otter-shell.org/zoolander/) is recognised by the
+program that owns your display, by `XDG_CURRENT_DESKTOP=Zoolander` and by its
+control socket. Mandara's driver follows Zoolander's published protocol and was
+tested against a stand-in for that socket, not yet with a running Zoolander;
+please [report](https://github.com/theHamdiz/mandara/issues) what you see on
+yours. Its login session appears in Mandara Login like any other.
+
+Zoolander's config is a Lua program of your own, so Mandara writes nothing
+there. To start Mandara with Zoolander, add one line to
+`~/.config/zoolander/init.lua`:
+
+```lua
+zl.on("startup", function() zl.exec_command("mandara") end)
+```
+
+It starts Mandara once, and not again when you reload your config.
+`mandara setup --compositor zoolander` prints the line with Mandara's full
+path.
+
+Mandara follows Zoolander's outputs, workspaces and windows over its control
+socket on one background connection:
+
+- **Click** a workspace to show it on the monitor whose bar you clicked. Two
+  monitors may each have a workspace of the same name.
+- The **layout pill** names the workspace's layout, and a click takes the next
+  one in your config's cycle.
+- Windows can be moved between workspaces, and **Reload compositor** works.
+- Windows on a scratchpad are marked as such, and scratchpads stay out of the
+  bar's workspaces.
+- The shortcut sheet lists the shortcuts of the running config, with the
+  descriptions you gave them.
+
+The bar shows the active keyboard layout, but Zoolander has no request for
+switching it: use the shortcut in your keyboard options. The Config doctor
+never runs your config; Zoolander checks it each time it loads it.
+
 ## Coming from another setup
 
 Mandara never rewrites your compositor config; it only adds one include
@@ -1648,7 +1710,7 @@ From a clone, `cargo xtask build && target/release/mandara install`
 installs that checkout (or `mandara install --from-source` builds it).
 
 **Requirements:** Linux or [FreeBSD](#freebsd) with a Wayland compositor (MangoWM, Niri,
-Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl; the installer can install one), a Vulkan-capable
+Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl or Zoolander; the installer can install one), a Vulkan-capable
 GPU, and PipeWire or PulseAudio for sound features.
 
 ## Versioning

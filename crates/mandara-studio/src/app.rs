@@ -114,6 +114,7 @@ pub(crate) mod power_page;
 mod profiles_page;
 #[cfg(test)]
 mod settings_audit;
+mod section_pages;
 mod sheet_header;
 mod shell_declined;
 mod sounds_page;
@@ -175,6 +176,8 @@ pub struct StudioView {
     /// `(plugin id, page id)` (`[[studio-pages]]`, listed in Extend).
     plugin_page: Option<(String, String)>,
     bars_tab: registry::bars::BarsTab,
+    /// The tab shown on a page whose tabs are data (Dock, Launcher…).
+    section_tab: Option<&'static registry::section_tabs::SectionTab>,
     /// The bar the Bars page edits (`None`: the primary).
     selected_bar: Option<String>,
     /// The bar the Displays page's Bar row edits (`None`: the primary),
@@ -211,7 +214,7 @@ pub struct StudioView {
     launcher_data: launcher_data::LauncherData,
     /// Studio → Bars → Sidebar editor state.
     sidebar_tabs: sidebar_tabs_page::TabsEditor,
-    /// Studio → Bars → Bar: the plugin pool's search and menu.
+    /// Studio → Bars → Items: the plugin pool's search and menu.
     designer: plugin_pool::Designer,
     /// Responsive breakpoints, recomputed from the window width each frame.
     rail: bool,
@@ -413,6 +416,7 @@ impl StudioView {
             section: Section::Home,
             plugin_page: None,
             bars_tab: Default::default(),
+            section_tab: None,
             selected_bar: None,
             displays_bar: None,
             recorder_row: recorder_row::RecorderRow::default(),
@@ -513,6 +517,9 @@ impl StudioView {
         self.auth_tab = tab;
         if section == Section::Bars {
             self.bars_tab = Default::default();
+        }
+        if section != self.section {
+            self.section_tab = registry::section_tabs::of(section).first();
         }
         if section == Section::Themes && self.section != Section::Themes {
             self.themes_tab = Default::default();
@@ -1459,15 +1466,11 @@ impl StudioView {
             };
             let heading = if self.query.is_empty() {
                 tr(title)
-            } else if let Some(tab) = tab {
-                format!(
-                    "{} · {} · {}",
-                    first.section.label(),
-                    tr(tab.title()),
-                    tr(title)
-                )
             } else {
-                format!("{} · {}", first.section.label(), tr(title))
+                // Where it is: page, tab (unless the group has its name), group.
+                let tab = registry::section_tabs::title_for(first).filter(|tab| *tab != title);
+                let place = [Some(first.section.label()), tab.map(tr), Some(tr(title))];
+                place.into_iter().flatten().collect::<Vec<_>>().join(" · ")
             };
             let head = fold::FoldHead {
                 title: heading.into(),
@@ -3066,7 +3069,7 @@ impl Render for StudioView {
                 }
                 Section::Compositor => self.compositor_page(&cfg, &p, window, cx),
                 Section::Audio => self.audio_page(&cfg, &p, cx),
-                Section::Notifications => self.notifications_page(&cfg, &p, cx),
+                Section::Notifications => self.notifications_page(&cfg, &p, window, cx),
                 Section::Privacy => self.privacy_page(&cfg, &p, window, cx),
                 Section::Network => self.network_page(&cfg, &p, cx),
                 Section::Input => self.input_page(&cfg, &p, window, cx),
@@ -3076,6 +3079,7 @@ impl Render for StudioView {
                 Section::Displays => self.displays_page(&cfg, &p, window, cx),
                 // Off, no pill shows and nothing listens for one: the offer.
                 Section::Osd if !is_on(mandara_ui::osd::ID, cx) => self.plugin_gate(mandara_ui::osd::ID, &OSD_GATE, &p, window, cx),
+                Section::Osd => self.osd_page(&cfg, &p, window, cx),
                 Section::Maintenance => self.maintenance(&p, window, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
                 // Off, the accounts read before were let go of (`plugin_release`).
@@ -3107,9 +3111,8 @@ impl Render for StudioView {
                         .into_any_element()
                 }
                 Section::Shortcuts => self.shortcuts_page(&cfg, &p, window, cx),
-                // The ready-made looks first, then the sections in setup
-                // order (launcher_page.rs).
-                Section::Launcher => self.launcher_page(&cfg, &p, cx),
+                // Looks first, then its other tabs (launcher_page.rs).
+                Section::Launcher => self.launcher_page(&cfg, &p, window, cx),
                 Section::Dock => self.dock_page(&cfg, &p, window, cx),
                 Section::DateTime => {
                     // The system clock first: time zone, network time and
@@ -3140,7 +3143,6 @@ impl Render for StudioView {
                 // (wallpaper_page.rs).
                 Section::Wallpaper => self.wallpaper_page(&cfg, &p, window, cx),
                 Section::Typography => self.typography_page(&cfg, &p, window, cx),
-                section => self.rows(registry::in_section(section), &cfg, &p, cx),
             };
             (self.section.label(), body)
         };
@@ -3448,15 +3450,18 @@ fn group_order(section: Section) -> Option<&'static [&'static str]> {
     use registry::side_bar_settings::{
         SIDE_BAR_ITEMS, SIDE_BAR_MATERIAL, SIDE_BAR_SHAPE, SIDE_BARS,
     };
-    use registry::surface_settings::{APPEARANCE, PANEL_MOTION, PANELS};
+    use registry::surface_settings::{APPEARANCE, BAR_EDGE, BAR_TEXT, PANEL_MOTION, PANELS};
     Some(match section {
         Section::Bars => &[
             "Layout",
             "Spacing",
-            "Shape",
-            APPEARANCE,
             "Screen frame",
-            "Behaviour",
+            APPEARANCE,
+            BAR_EDGE,
+            BAR_TEXT,
+            "Capsules",
+            "Auto-hide",
+            "Mouse",
             "Clock",
             SIDE_BARS,
             SIDE_BAR_SHAPE,
@@ -3695,7 +3700,7 @@ mod group_order_tests {
             .iter()
             .filter(|(title, _)| *title == "Layout")
             .collect();
-        assert_eq!(layouts.len(), 2);
+        assert_eq!(layouts.len(), 2, "the bar's and the sidebar's");
         for (_, settings) in groups {
             let tab = registry::bars::BarsTab::for_path(settings[0].path);
             assert!(

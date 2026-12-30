@@ -2,6 +2,7 @@
 //! and the long bespoke cards, sit in one. The first fold on a page starts
 //! open so a page never looks empty; the rest start closed with a one-line
 //! preview of what's inside, so a page reads as a short table of contents.
+//! On pages split into short tabs every group starts open.
 //! Search results open everything. Your choices are remembered per page
 //! ([`crate::ui_state::UiState::sections`]); "Expand all / Collapse all"
 //! sits next to the title of pages with several folds.
@@ -54,6 +55,17 @@ impl StudioView {
         else { format!("{:?}/{name}", self.section) }
     }
 
+    /// Pages split into tabs show a few short groups at a time: they all
+    /// start open. Sidebars holds two long lists and keeps the table of
+    /// contents.
+    fn opens_every_group(&self) -> bool {
+        if self.section == crate::registry::Section::Bars {
+            self.bars_tab != crate::registry::bars::BarsTab::Sidebars
+        } else {
+            !crate::registry::section_tabs::of(self.section).is_empty()
+        }
+    }
+
     /// Whether the fold `key` on this page is open: your choice, else its
     /// default (the page's first settings group opens).
     pub(super) fn fold_open(&self, key: &str) -> bool {
@@ -79,7 +91,7 @@ impl StudioView {
     /// [`Self::fold_at`] without a card of its own: one row of a card that
     /// holds several.
     pub(super) fn fold_row(&mut self, key: String, head: FoldHead, p: &MandaraPalette, cx: &mut Context<Self>, body: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement) -> gpui::Div {
-        let first_group = !head.closed && !self.fold_keys.iter().any(|(_, open)| *open);
+        let first_group = !head.closed && (self.opens_every_group() || !self.fold_keys.iter().any(|(_, open)| *open));
         self.fold_keys.push((key.clone(), first_group));
         let open = self.fold_open(&key);
         let toggle_key = key.clone();

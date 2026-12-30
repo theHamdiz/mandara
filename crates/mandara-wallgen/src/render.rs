@@ -83,14 +83,14 @@ impl Ctx<'_> {
         self.recipe.param(key).max(0.0) as usize
     }
 
-    /// A layout random stream, distinct per `salt`.
-    pub fn rng(&self, salt: u64) -> Rng {
-        Rng::new(self.recipe.seed ^ self.recipe.style.salt() ^ salt.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    /// One of the layout's random streams, picked by number.
+    pub fn rng(&self, stream: u64) -> Rng {
+        Rng::new(self.recipe.seed ^ self.recipe.style.salt() ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15))
     }
 
-    /// A noise-field seed, distinct per `salt`.
-    pub fn seed32(&self, salt: u64) -> u32 {
-        self.rng(salt).seed32()
+    /// A noise-field seed from random stream number `stream`.
+    pub fn seed32(&self, stream: u64) -> u32 {
+        self.rng(stream).seed32()
     }
 
     /// Half-width of an antialiased edge: one pixel plus `soft` × the

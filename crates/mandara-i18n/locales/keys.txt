@@ -532,7 +532,7 @@ Add the command {name} to {dir}
 Add the launcher
 Add the subscriptions of an OPML file (from another feed reader)
 Add the sunnah prayers
-Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.
+Add the “{name}” plugin to the bar (Studio → Bars → Items) to see the indicator there; on-screen displays work either way.
 Add time
 Add to PATH as {name}
 Add to PATH by default
@@ -552,7 +552,7 @@ Add your translation API key in Studio
 Add yourself to the {group} group (`sudo usermod -aG {group} $USER`), then log out and back in.
 Add {app} to your apps (~/.local/share/applications)
 Add {count} packages with {tool}? They arrive with the next boot: {packages}
-Add, select, reorder or switch a bar off. The settings below apply to the selected bar.
+Add, select, reorder or switch a bar off. The settings apply to the selected bar.
 Added
 Added by the {plugin} plugin
 Added here
@@ -1202,6 +1202,7 @@ Boot menu
 Booted
 Booted: {n}
 Border
+Border & shadow
 Border color
 Border grab area
 Border opacity
@@ -1612,7 +1613,7 @@ Choose at most 32 source folders, using absolute paths.
 Choose between 1 and {max} reminders a day
 Choose displays
 Choose it again to make it your wallpaper.
-Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
+Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
 Choose shared, sockets, devices or filesystems.
@@ -1621,7 +1622,6 @@ Choose the apps that follow your palette. Managed files are backed up and restor
 Choose the key file
 Choose up to 24 Home Assistant entities
 Choose what the power menu offers and in which order. Built-in entries can be hidden or renamed; your own commands and boot entries can be removed.
-Choose where the launcher opens. Attached positions follow the bar on that edge.
 Choose where to restore a copy
 Choose which app opens what, and what starts when you log in
 Choose…
@@ -2057,6 +2057,7 @@ Couldn't read the clock: {error}
 Couldn't read the crash log
 Couldn't read the keyring
 Couldn't read which codecs your graphics card encodes, so all of them are offered
+Couldn't read your shortcuts
 Couldn't remove Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't remove {path}: {error}
 Couldn't save: {error}
@@ -2151,7 +2152,7 @@ Custom tape
 Custom width
 Custom: {time}
 Customized
-Customized: your own mix of the settings below. Pick a look to start over from it.
+Customized: your own mix of settings. Pick a look to start over from it.
 Custom…
 Cut
 Cut corners, steps and outlines with a gentle touch
@@ -2626,7 +2627,7 @@ Each note is a Markdown file, each topic a folder in here — point it at a sync
 Each one is its own small surface, created only while it shows; visualizers listen only while music plays and stop after a moment of silence.
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
-Each sets the launcher's style, layout and placement together; change any setting below afterwards.
+Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
 Each shelf's view button switches between them
 Each station remembers its own volume
 Each surface
@@ -3229,10 +3230,10 @@ Fonts in use
 Fonts left to do: {count}
 Food
 For Liquid glass
-For glass pills at the top or bottom
 For developers
 For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
+For glass pills at the top or bottom
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
 For sessions that don't start them (MangoWM, Niri, Hyprland without uwsm). Skipped when systemd's xdg-autostart does; leave off if your compositor config starts the same apps
@@ -3348,6 +3349,7 @@ Full name, e.g. Salma Adel
 Full snapshot id from backups list
 Full speed, more heat
 Full update: {size} (no patch from your version)
+Fullscreen
 Fullscreen only
 Fully charged
 Fully rounded pills and round icon buttons
@@ -3783,6 +3785,7 @@ How many of the latest Arch news posts the panel lists
 How many of the newest files a stack shows
 How many recent apps
 How many recent log lines the logs view loads
+How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 How many windows are listed
 How many, evenly apart from the first to the last
 How meters and progress bars are drawn
@@ -3960,6 +3963,7 @@ In a terminal
 In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
+In plain searches
 In the background
 In the bar
 In the middle
@@ -4281,7 +4285,6 @@ KeePassXC hasn't opened a database yet. Open one in KeePassXC once; after that M
 KeePassXC isn't running. Start it, then unlock your database here.
 KeePassXC unlock dialog
 Keep
-How many rows the items of a glass pill take. Automatic adds the second one where they don't fit
 Keep a history
 Keep a message under 8 KiB
 Keep a translation under 5,000 characters
@@ -4436,7 +4439,6 @@ Latte Light
 Launch prefix
 Launcher
 Launcher & pop-ups
-Launcher button
 Launcher colors
 Launcher grain
 Launcher looks
@@ -5041,6 +5043,7 @@ Mathematical Notation
 Matsuo Bashō
 Maximize
 Maximize or restore a window
+Maximized
 Maxims and Reflections
 Maximum generated tokens; the server owns its model and hardware limits
 Maximum height
@@ -5341,6 +5344,7 @@ Names and codes
 Names beside fan items and under grid icons
 Names beside the icons
 Names in Arabic
+Names on hover
 Narrated by {narrator}
 Narrow the search to see more community plugins.
 Nasa'i
@@ -5578,6 +5582,7 @@ No crashes this week
 No cursor theme found there (a folder with a cursors/ folder and an index.theme)
 No cursor theme matches.
 No date
+No description in your config
 No desktop widget {id}
 No device matching "{query}"
 No devices yet
@@ -5603,6 +5608,7 @@ No file manager found — choose one in Studio → Applications
 No files match “{query}”
 No files qualify for removal. Recent files, links and protected locations stay untouched.
 No filesystem access
+No focus
 No folder to write into
 No fonts here yet
 No fonts match
@@ -5716,7 +5722,7 @@ No repositories yet
 No repository named {repo} in your project folders
 No result #{index} for {query} ({count} results)
 No results
-No rules yet: every app follows the settings above.
+No rules yet: every app follows your notification settings.
 No saved connection "{name}"
 No saved networks
 No screen took the warmer colours. Run `mandara msg nightlight status` to see what Mandara found.
@@ -6115,6 +6121,7 @@ Only https:// links can be installed
 Only in {desktops}
 Only my wallpaper
 Only next, prev, open and demo take --grouped
+Only on a computer nobody else uses: `sudo mandara` then runs the file in your home.
 Only on this display
 Only sounds you cause (volume, screenshots) and battery alerts play
 Only split bars have gaps: glass pills, island, micro pill and notch
@@ -6163,10 +6170,12 @@ Open in Jannah
 Open in Mandara Studio
 Open in Studio
 Open in editor
+Open in fullscreen
 Open in terminal
 Open in the reader
 Open its page
 Open link
+Open maximized
 Open network
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
@@ -6207,6 +6216,7 @@ Open when the pointer touches the sidebar's edge
 Open windows
 Open windows, most recently used first
 Open with
+Open without taking the focus
 Open {community} in Reddit
 Open {folder}
 Open {folder} · {n} more
@@ -6528,7 +6538,6 @@ Pin an app to the top of the launcher
 Pin an entry (survives clears)
 Pin the left side bar
 Pin the right side bar
-Pin, hide, rename or re-icon apps in the launcher
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
 Ping
 Pink noise
@@ -6724,7 +6733,7 @@ Press Enter to close
 Press keys…
 Press play for your usual station
 Press play to listen
-Press the eye on “{name}” in Studio → Bars → Bar to show it again; on-screen displays work either way.
+Press the eye on “{name}” in Studio → Bars → Items to show it again; on-screen displays work either way.
 Press, drag and release
 Preview
 Preview after download
@@ -7468,6 +7477,7 @@ Run {command}
 Run {program}
 Run “mandara setup --compositor jay” for the lines that start Mandara with Jay
 Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle
+Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander
 Running
 Running apps
 Running apps count only windows on the dock's own display
@@ -7668,7 +7678,6 @@ Sea blues
 Sea glass
 Seamless AV1 loop at {size}
 Search
-Search & results
 Search Arabic or meaning…
 Search Arabic, meaning or reference…
 Search GPUI Universe projects and return each match with the link that opens it
@@ -8136,6 +8145,7 @@ Sits between the glass pills of the bar at the bottom. The icons shrink to fit; 
 Six
 Size
 Size & placement
+Size & spacing
 Size badge
 Size of each item's button
 Size of each speck
@@ -8736,6 +8746,7 @@ Testing the new generation until you restart
 Testing…
 Testing… {percent}%
 Text
+Text & icons
 Text and shapes
 Text and shapes on the desktop: lines of type, vertical poems, discs, stripes, waves and frames
 Text colour
@@ -9096,7 +9107,6 @@ The hint strip under the toolbar
 The hotspot's name, password and Wi-Fi QR payload
 The hour
 The i2c-dev kernel module isn't loaded
-The icon on the bar's launcher button
 The icon shows no readings
 The icon theme catalog (variants, licence, installed, active), your imports and other installed icon themes
 The icon under the pointer rises a little or gets a soft plate behind it, on a spring
@@ -9695,6 +9705,7 @@ To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.co
 To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:
 To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
+To start Mandara with Zoolander, add this line to {path}:
 To start Mandara with dwl, start dwl like this, without an & after it: that is also how dwl tells Mandara about its tags.
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To switch tags and layouts from Mandara, build dwl with its ipc patch.
@@ -9896,7 +9907,6 @@ Turn to Him morning and evening with a sincere plea for forgiveness.
 Turned pieces
 Turning on and off
 Turning on and off, including automatically
-Turning the launcher on, dimming the screen, the keyboard and how apps start
 Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back
 Turns while playing
 Twelve
@@ -9914,6 +9924,7 @@ Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.
 Type a database password in Mandara's dialog
+Type a kind's prefix first to search only that kind.
 Type a natural language shell command…
 Type a word in Arabic or in your language
 Type in the overview
@@ -10457,7 +10468,6 @@ What the bar item shows while a station plays
 What the bar shows for this layout, e.g. EN or ع
 What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
-What the launcher searches, how results look and how they are ranked
 What the launcher shows for a query (apps, settings, commands, slash commands, skills)
 What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet
@@ -10838,6 +10848,11 @@ Yours
 Zen
 Zhuangzi
 Zhuangzi 17
+Zoolander settings stay in your own Lua config in ~/.config/zoolander
+Zoolander switches keyboard layouts with its own shortcut
+Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara.
+Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there.
+Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs.
 Zoom
 [recipe|random|variation|reseed|<style>] [--size ID|WxH] [--format lossless|webp|png|jpeg] [--palette ID|theme|#hex,…] [--seed N] [--light|--dark] [--apply|--no-apply] [--video [--seconds N] [--fps N]] [--detach]
 `all` also forgets pinned and collected entries
@@ -11570,8 +11585,10 @@ your default
 {command} failed ({status})
 {compositor} (installed)
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
+{compositor} can't do this. The coloured letters are the compositors that can.
 {compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
 {compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
+{compositor} gave no answer. Close this sheet and open it again to try once more.
 {compositor} has no config file here yet.
 {compositor} isn't installed here, so its config can't be checked.
 {compositor} keeps its own settings
@@ -11901,6 +11918,7 @@ your default
 {path} isn't a regular file
 {path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again
 {path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)
+{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again.
 {path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
 {path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again

@@ -5,9 +5,10 @@
 //!   drop-in and whether the user's config includes it (read off the UI
 //!   thread), with Sync, Add include line and Reload. Below it, which
 //!   compositor the page edits: the seven Mandara writes a drop-in for
-//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River, scroll) and the eight
+//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River, scroll) and the nine
 //!   that keep their own settings (KWin, Aqueous, labwc, COSMIC, DriftWM,
-//!   Jay, Pinnacle, dwl), which get a note on where those live instead of settings that would do nothing.
+//!   Jay, Pinnacle, dwl, Zoolander), which get a note on where those live
+//!   instead of settings that would do nothing.
 //! * **Config doctor**: the compositor's own verdict on its config.
 //! * **Window rules**: one-click common rules and a visual builder over
 //!   `compositor.window_rules` with tri-state option chips, per-compositor
@@ -568,6 +569,9 @@ fn option_label(name: &str) -> (&'static str, &'static str) {
             tk("Force tiled state"),
             tk("Tell the app it is tiled, even when floating"),
         ),
+        "fullscreen" => (tk("Fullscreen"), tk("Open in fullscreen")),
+        "maximized" => (tk("Maximized"), tk("Open maximized")),
+        "no_focus" => (tk("No focus"), tk("Open without taking the focus")),
         _ => ("", ""),
     }
 }
@@ -581,6 +585,9 @@ fn rule_flag<'a>(r: &'a mut WindowRule, name: &str) -> Option<&'a mut Option<boo
         "no_shadow" => &mut r.no_shadow,
         "confine_pointer" => &mut r.confine_pointer,
         "force_tiled_state" => &mut r.force_tiled_state,
+        "fullscreen" => &mut r.fullscreen,
+        "maximized" => &mut r.maximized,
+        "no_focus" => &mut r.no_focus,
         _ => return None,
     })
 }
@@ -1455,6 +1462,14 @@ impl StudioView {
             let name: &'static str = name;
             let supported_here = rule_option_supported(tab, name);
             let (label, help) = option_label(name);
+            // An option this compositor lacks says so, and is changed on
+            // the tab of one that has it.
+            let lacking = (!supported_here).then(|| {
+                tf(
+                    "{compositor} can't do this. The coloured letters are the compositors that can.",
+                    &[("compositor", &tab.name())],
+                )
+            });
             let dots = div()
                 .row()
                 .gap(px(SPACE_3_PX))
@@ -1479,7 +1494,6 @@ impl StudioView {
                     .flex_col()
                     .justify_center()
                     .gap(px(SPACE_4_PX))
-                    .cursor_pointer()
                     .bg(if flag.is_some() {
                         color.with_alpha(ALPHA_12).hsla()
                     } else {
@@ -1492,7 +1506,6 @@ impl StudioView {
                         gpui::transparent_black()
                     })
                     .when(!supported_here, |el| el.opacity(ALPHA_45))
-                    .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
                     .child(
                         div()
                             .row()
@@ -1512,23 +1525,27 @@ impl StudioView {
                             ),
                     )
                     .child(dots)
-                    .tooltip(tip(tr(help), p))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        update_config(cx, |c| {
-                            if let Some(slot) = c
-                                .compositor
-                                .window_rules
-                                .get_mut(i)
-                                .and_then(|r| rule_flag(r, name))
-                            {
-                                *slot = match *slot {
-                                    None => Some(true),
-                                    Some(true) => Some(false),
-                                    Some(false) => None,
-                                };
-                            }
-                        });
-                    }))
+                    .tooltip(tip(lacking.unwrap_or_else(|| tr(help)), p))
+                    .when(supported_here, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                update_config(cx, |c| {
+                                    if let Some(slot) = c
+                                        .compositor
+                                        .window_rules
+                                        .get_mut(i)
+                                        .and_then(|r| rule_flag(r, name))
+                                    {
+                                        *slot = match *slot {
+                                            None => Some(true),
+                                            Some(true) => Some(false),
+                                            Some(false) => None,
+                                        };
+                                    }
+                                });
+                            }))
+                    })
                     .into_any_element()
             } else {
                 let value = rule_opacity(&mut r, name).and_then(|v| *v);
@@ -1574,6 +1591,16 @@ impl StudioView {
                             .child(dots),
                     )
                     .child(slider)
+                    .when_some(lacking, |el, why| {
+                        el.relative().child(
+                            div()
+                                .id(SharedString::from(format!("rule-{i}-{name}-lacking")))
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .tooltip(tip(why, p)),
+                        )
+                    })
                     .into_any_element()
             };
             options = options.child(el);
@@ -2544,6 +2571,7 @@ fn elsewhere_note(tab: Target) -> String {
         Target::Drift => t("DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.").into(),
         Target::Jay => t("Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols. It changes nothing there but Jay's colours, and only after you turn on Jay in App themes. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.").into(),
         Target::Pinnacle => t("Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara.").into(),
+        Target::Zoolander => t("Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara.").into(),
         Target::Dwl => t("dwl has no config file: its settings and shortcuts are in the config.h it is built from. Start it with “dwl -s mandara”, and Mandara shows its tags, layout and focused window. To switch tags and layouts from Mandara, build dwl with its ipc patch.").into(),
         Target::Cosmic => t("Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications.").into(),
         _ => tab.settings_elsewhere().map(|note| tr(note).to_string()).unwrap_or_default(),

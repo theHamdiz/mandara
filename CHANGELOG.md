@@ -6,21 +6,76 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Fixes translucent corner flare and hover tab leaks on the wallpaper-frosted Main Menu.
+Mandara runs on Zoolander, the sixteenth compositor it supports natively,
+window rules can decide how a window opens, the dock can preview an app's
+windows, and the visualizer follows your sound to another output.
 
 ### New
 
+- **Mandara runs on Zoolander.** PikaOS's compositor gets its own driver: each
+  monitor's workspaces on its bar, the layout pill (a click takes the next one),
+  windows you can move between workspaces, and a shortcut sheet read from the
+  running config. Your config stays yours; `mandara setup --compositor zoolander`
+  shows the one line that starts Mandara. It follows Zoolander's published
+  protocol and hasn't met a running Zoolander yet, so tell us how it does on
+  yours.
+- **Window rules say how a window opens.** Open an app in fullscreen, maximized
+  or without taking the focus: three new options under Studio → Compositor →
+  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
 - **Window previews on the dock.** Hovering over a running app in the dock can
   show live thumbnails of its open windows above the maximum zoom height, with a
   click to switch and a close button on each card. Turn it on in Studio → Dock →
   Behaviour → *Window previews*, and adjust the card width and how many sit side
-  by side.
+  by side. Thanks to @Mesyme.
 
 ### Fixed
 
-- **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
-  two curved corner flares to the host bar and keep the hover tab opaque so
-  unblurred windows behind the menu no longer show through the corners or tab.
+- **The visualizer keeps up when you switch outputs.** Move what plays to a
+  headset or another speaker and the bars follow it, with no more repeated
+  “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
+
+## 0.77.0 — 2026-12-30
+
+Studio's desktop pages are tidied into tabs, so every setting is a glance away.
+Lists inside a page scroll on their own, the Main Menu's corners match the bar,
+and Maintenance reports only what matters to you.
+
+### Improved
+
+- **The Desktop pages in Studio are easy to look through.** Dock, Launcher,
+  Window Switcher, Notifications and On-Screen Displays are split into tabs like
+  Themes, each with a few short groups that are already open. Search results say
+  which tab a setting is on, and every tab has its own link, such as
+  `mandara studio dock/appearance`.
+- **Bars has a tab for each job.** Items, Presets, Layout, Appearance and
+  Behaviour each hold one part of a bar, and one line switches between your bars.
+- **The dock's preview sits with the settings it shows.** Change the size,
+  magnification or material and see it right above.
+- **The launcher's search sources fit in one short list.** Each has its prefix, its
+  switch and whether plain searches include it on a single row.
+
+### Fixed
+
+- **Every tab is in reach in a narrow Studio window.** Tabs that don't fit scroll
+  with the wheel or a drag, small arrows show where there are more, and the tab
+  you open is always in view, in Arabic, Persian and Urdu too.
+- **Short text fields keep to their place.** Keyboard labels and colour stops in
+  Studio no longer reach over what is next to them.
+- **Scrolling a list no longer moves the page behind it.** In Studio and
+  everywhere else, a list inside a page scrolls alone until it reaches its end,
+  and only then the page goes on. Thanks to @Asanilo.
+- **Bright windows no longer show through the Main Menu's corners.** The two
+  curved corners now take the bar's colour, and the tab that slides out under
+  the pointer stays solid. Thanks to @Nasrullaunais.
+- **An old copy no longer hides your update.** If your desktop starts a Mandara
+  in `/usr/local/bin`, Studio and the installer now show the one command that
+  makes it use the new version. Thanks to @cikurman.
+- **Commented-out Hyprland shortcuts are left alone.** Maintenance no longer
+  counts shortcuts and startup programs inside a Lua `--[[ … ]]` comment as
+  conflicts. Thanks to @haooodev.
+- **Maintenance follows your text recognition setting.** It counts and repairs
+  only the models for the script you chose under Screenshot, and none while the
+  Screenshot plugin is off. Thanks to @BerniceHole.
 
 ## 0.76.0 — 2026-12-30
 

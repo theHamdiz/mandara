@@ -280,6 +280,35 @@ as entered, so update old `hyprctl dispatch
 movefocus l` commands to Hyprland's current syntax. See the official
 [Hyprland dispatcher reference](https://wiki.hypr.land/configuring/core/dispatchers/).
 
+### Window rules
+
+A rule picks windows by app id, title or both (regular expressions) and says
+how they open and look. Studio → Compositor → Window rules writes them; in
+`config.toml` each rule is one `[[compositor.window_rules]]`:
+
+```toml
+[[compositor.window_rules]]
+app_id = "^mpv$"
+fullscreen = true
+no_focus = true
+```
+
+Every option may be left out: Mandara then writes nothing for it, and the
+compositor decides. The options that say how a window opens:
+
+| Key | `true` | `false` |
+|---|---|---|
+| `floating` | opens floating | opens tiled, where the compositor can be told so |
+| `fullscreen` | opens in fullscreen | keeps the app from opening in fullscreen (Niri, MangoWM; nothing on Hyprland) |
+| `maximized` | opens maximized, on Niri in a maximized column | keeps it from opening maximized (Niri, MangoWM; nothing on Hyprland) |
+| `no_focus` | opens without taking the focus | always takes the focus (Niri, MangoWM; nothing on Hyprland) |
+
+`fullscreen`, `maximized` and `no_focus` work on Niri, MangoWM and Hyprland. The
+other options are `global`, `overlay`, `focused_opacity` and
+`unfocused_opacity` (`0.3` to `1.0`), `no_blur`, `no_shadow`, `confine_pointer`
+and `force_tiled_state`. An option your compositor can't do is left out of what
+Mandara writes; Studio greys it out there and shows which compositors can.
+
 ### Studio appearance
 
 **Themes → Studio** stores its own appearance in `[studio]`: the selected
@@ -555,6 +584,14 @@ those settings are locked. Mandara reads dwl's tags from what dwl tells the
 program it starts, or controls them when your dwl has the `ipc` patch. See
 [scroll](install.md#scroll) and [dwl](install.md#dwl) for setup and what the
 bar can control.
+
+## Zoolander integration
+
+Zoolander is followed over its control socket
+(`$XDG_RUNTIME_DIR/zoolander-<display>.sock`). Its settings are a Lua program of
+your own in `~/.config/zoolander`, so Mandara writes nothing there and Studio
+explains why the settings it can't apply are locked. See
+[Zoolander](install.md#zoolander) for setup and what the bar can control.
 
 ## Desktop widgets
 
@@ -1150,10 +1187,11 @@ The first bar in `order` is the **primary** bar: global features (the
 launcher, notifications joined to the bar, the session menu) and the
 `/bar/...` config paths and `bar …` commands use it. Reordering the list
 changes the primary; removing it promotes the next bar; the last bar can't
-be removed. Studio → Bars → Bar has the manager that adds, selects,
+be removed. Studio → Bars → Items has the manager that adds, selects,
 duplicates, reorders, renames and switches bars off without deleting them,
-and every setting below it applies to the selected bar (Studio moves it to
-the front internally, so saved values keep their place).
+and the Items, Presets, Layout, Appearance and Behaviour tabs apply to the
+selected bar (Studio moves it to the front internally, so saved values keep
+their place).
 
 - **Same edge:** two bars on one edge stack in list order, the first nearest
   the screen edge; each reserves its own strip, so windows tile below all of
@@ -1163,7 +1201,7 @@ the front internally, so saved values keep their place).
   `bar hide` hides them all).
 - **Displays:** each bar has its own `displays` (`all`, `primary` or a list of
   outputs), replacing the old single `[displays.surfaces.bar]` (moved into
-  the primary on load). Studio → Bars → Bar's *Choose displays* opens
+  the primary on load). Studio → Bars → Layout's *Choose displays* opens
   Displays → Shell for the selected bar, not the primary.
 - **Widgets and styles:** every bar has its own `left` / `center` / `right`
   plugins, `style` and bookkeeping, so a style or an item on one bar never
@@ -1420,7 +1458,7 @@ left|right [on|off|toggle]`, `side-bars status`.
 
 Right-clicking empty bar space opens the main menu (`bar.right_click`).
 `desktop-menu` opens the desktop's menu; `menu` opens the shortcuts menu
-(`[bar_menu]`), which Studio → Bars can reorder, switch off, add a saved
+(`[bar_menu]`), which Studio → Bars → Behaviour can reorder, switch off, add a saved
 profile to, or extend with a program. `[bar] item_capsule` lists plugin
 ids that wear a capsule of their own. `[[edges.menus]]` adds a hover
 menu or the sidebar on a screen edge (`open = "menu"` or `"sidebar"`).
@@ -1442,7 +1480,7 @@ takes along its edge (between its pieces, past its ends, and in the margin
 between a floating bar and the screen edge) opens the main menu. The
 desktop's menu is still a right-click anywhere else on the desktop, and
 the main menu's **Apps & tools** page gains a **Desktop menu** tile that
-opens it where you clicked. Studio shows the setting (Bars → Bar →
+opens it where you clicked. Studio shows the setting (Bars →
 Behaviour → *Main menu in the bar's gaps*) locked for a full-width bar or
 a side bar (no gaps), while clicks pass through empty bar space, and while
 empty bar space opens the desktop's menu or the shortcuts menu.
@@ -1795,7 +1833,7 @@ dim = 0.0                    # 0–0.7; a bar the launcher hangs from stays brig
 ## Launcher looks
 
 Three ready-made looks set the launcher's style, layout and placement in
-one click (Studio → Launcher → Launcher looks, or `mandara msg launcher
+one click (Studio → Launcher → Looks, or `mandara msg launcher
 look <id>`). Every value stays editable afterwards; the look then shows as
 customized. `mandara msg launcher looks` lists them as JSON with the
 applied one marked (`"active": "custom"` after your own changes).
@@ -1863,7 +1901,7 @@ even where skwir's own entry isn't translated, and an open launcher
 picks up your language's words once its translations finish downloading.
 Nothing is added for apps that aren't installed.
 
-With `app_synonyms = false` (Studio → Launcher → Search & results → *Find
+With `app_synonyms = false` (Studio → Launcher → Search → *Find
 apps by everyday words*, or `mandara msg launcher synonyms off`), apps match
 only their own names, keywords and desktop ids; skwir still answers to
 `skwir`, to the keywords its desktop entry lists and to `org.skwir.skwir`. The launcher's app list refreshes as
@@ -1901,7 +1939,7 @@ answers from what it has indexed already: a search never makes it read
 your files.
 
 Mandara only asks a skwird engine that already runs, the system service's
-or yours. With `start = true` (Studio → Launcher → *Start skwird when the
+or yours. With `start = true` (Studio → Launcher → Search → *Start skwird when the
 launcher opens*), opening the launcher starts `skwird` from your `PATH`
 when none answers, and it stops on its own a minute after its last
 client. Where skwird's systemd socket is enabled, the first search starts
@@ -1986,7 +2024,7 @@ field and must not be placed in TOML.
 
 ### Launcher button artwork
 
-Studio → Launcher → Button icon offers the phoenix, thirteen bundled colour
+Studio → Launcher → Looks → Button icon offers the phoenix, thirteen bundled colour
 SVG alternatives, system icons and your own image. The phoenix and bundled
 artwork use a larger canvas that fits the current bar height; Bar icon scale
 still controls their size. Only drawn icons are decoded, at the display scale.

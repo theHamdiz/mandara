@@ -1226,6 +1226,7 @@ pub fn emit_outputs(target: Target, outputs: &[OutputConfig], hyprland_lua: bool
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => ("#", String::new()),
     };
     if body.trim().is_empty() {
@@ -1319,6 +1320,7 @@ pub fn parse_output_rules(target: Target, text: &str) -> Vec<String> {
             | Target::Drift
             | Target::Jay
             | Target::Pinnacle
+            | Target::Zoolander
             | Target::Dwl => None,
             // `output NAME …` / `output "NAME" …` (`*` means every output).
             Target::Sway | Target::Scroll => line

@@ -910,6 +910,23 @@ for the latest press. A tray app gets it before `Activate`, so the window it
 opens may take the focus. Other platforms return `None`. See patch 15 in
 `gpui_linux`.
 
+## 39. An inner area keeps the scroll (`window.rs`, `elements/div.rs`, `elements/list.rs`)
+
+Upstream moves every scrolling area under the pointer at once, so a list in a
+page dragged the page along. `Window::scroll_taken` notes, for each scroll
+event, the directions an inner area moved by; the areas around it leave those
+alone. An area at its end takes nothing, so the next one out goes on. A wheel
+turned sideways by a horizontal strip still scrolls the page too, as before.
+`on_scroll` listeners hear every event as they did. An area kept to one
+direction (`restrict_scroll_to_axis`) judges the gesture by its whole movement,
+before what was taken is left out.
+
+* Tests: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`,
+  `elements::div::tests::a_direction_left_over_never_locks_the_area_around`,
+  `elements::div::tests::a_slanted_gesture_goes_on_past_the_inner_areas_end`,
+  `elements::list::test::a_list_at_its_end_leaves_the_scroll_to_the_page` and
+  `elements::list::test::a_provisional_list_that_moves_keeps_the_scroll`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
