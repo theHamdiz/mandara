@@ -12514,3 +12514,4 @@
 "Names on hover" = "పాయింటర్ ఉంచినప్పుడు పేర్లు"
 "In plain searches" = "సాదా శోధనల్లో"
 "Type a kind's prefix first to search only that kind." = "ఒక రకంలో మాత్రమే వెతకడానికి ముందు దాని ఉపసర్గ టైప్ చేయండి."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "మరెవరూ వాడని కంప్యూటర్‌లో మాత్రమే: ఆ తర్వాత `sudo mandara` మీ హోమ్‌లోని ఫైల్‌ను నడుపుతుంది."

@@ -12514,3 +12514,4 @@
 "Names on hover" = "Nomi al passaggio del puntatore"
 "In plain searches" = "Nelle ricerche semplici"
 "Type a kind's prefix first to search only that kind." = "Digita prima il prefisso di un tipo per cercare solo in quello."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Solo su un computer che nessun altro usa: da quel momento `sudo mandara` esegue il file nella tua cartella home."

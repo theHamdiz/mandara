@@ -12856,3 +12856,4 @@
 "Names on hover" = "ホバー時の名前"
 "In plain searches" = "通常の検索に含める"
 "Type a kind's prefix first to search only that kind." = "先頭に種類のプレフィックスを入力すると、その種類だけを検索します。"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "ほかに誰も使わないコンピューターでのみ行ってください。以後 `sudo mandara` はホームフォルダーのファイルを実行します。"

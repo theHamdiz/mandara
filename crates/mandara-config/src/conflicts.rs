@@ -19,6 +19,7 @@
 //! backup if the compositor rejects the result.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -173,14 +174,33 @@ impl Conflict {
 /// block comments is blanked (every line keeps its number).
 fn read_config(target: Target, file: &Path) -> std::io::Result<String> {
     let text = std::fs::read_to_string(file)?;
-    Ok(if text.contains("--[") && lua_root(target, file, &text) { without_lua_block_comments(&text) } else { text })
+    Ok(blanked(&text, &block_comments(target, file, &text)))
 }
 
-/// `text` with every `--[[ … ]]` and `--[=[ … ]=]` comment replaced by
-/// spaces, line breaks kept. One written inside a string or after `--` on
-/// the same line isn't a comment block.
-fn without_lua_block_comments(text: &str) -> String {
+/// Where the block comments of `file` are: only Hyprland's Lua config has
+/// any.
+fn block_comments(target: Target, file: &Path, text: &str) -> Vec<Range<usize>> {
+    if text.contains("--[") && lua_root(target, file, text) { lua_block_comments(text) } else { Vec::new() }
+}
+
+/// `text` with `comments` replaced by spaces, line breaks kept.
+fn blanked(text: &str, comments: &[Range<usize>]) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for comment in comments {
+        out.push_str(&text[at..comment.start]);
+        out.extend(text[comment.clone()].chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+        at = comment.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Every `--[[ … ]]` and `--[=[ … ]=]` comment of `text`, in order. One
+/// written inside a string or after `--` on the same line isn't a comment
+/// block.
+fn lua_block_comments(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
         let comment = rest.strip_prefix("--").map(long_bracket);
@@ -190,13 +210,11 @@ fn without_lua_block_comments(text: &str) -> String {
             (None, '"' | '\'') => quoted_len(rest, c),
             (None, _) => long_bracket(rest).unwrap_or(c.len_utf8()),
         };
-        let (token, after) = rest.split_at(len);
+        let at = text.len() - rest.len();
         if matches!(comment, Some(Some(_))) {
-            out.extend(token.chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
-        } else {
-            out.push_str(token);
+            out.push(at..at + len);
         }
-        rest = after;
+        rest = &rest[len..];
     }
     out
 }
@@ -212,15 +230,23 @@ fn long_bracket(s: &str) -> Option<usize> {
 }
 
 /// The length of the `quote`d Lua string `s` starts with; it ends at the
-/// line's end when it is never closed.
+/// line's end when it is never closed. A `\` before a line break and `\z`
+/// (which skips all the space after it) carry it on to the next line.
 fn quoted_len(s: &str, quote: char) -> usize {
-    let mut escaped = false;
-    for (at, c) in s.char_indices().skip(1) {
+    let mut at = quote.len_utf8();
+    while let Some(c) = s[at..].chars().next() {
+        at += c.len_utf8();
         match c {
-            _ if escaped => escaped = false,
-            '\\' => escaped = true,
-            '\n' => return at,
-            _ if c == quote => return at + c.len_utf8(),
+            '\\' => {
+                let after = &s[at..];
+                at = s.len()
+                    - match after.strip_prefix('z') {
+                        Some(skipped) => skipped.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}').len(),
+                        None => after.strip_prefix("\r\n").map_or_else(|| after.len() - after.chars().next().map_or(0, char::len_utf8), str::len),
+                    };
+            }
+            '\n' => return at - c.len_utf8(),
+            _ if c == quote => return at,
             _ => {}
         }
     }
@@ -1299,11 +1325,15 @@ fn retired_text(
 ) -> Result<String> {
     let segments: Vec<&str> = text.split_inclusive('\n').collect();
     let body = |segment: &str| segment.trim_end_matches(['\r', '\n']).len();
+    // What the scan saw of each line: the text without block comments.
+    let comments = block_comments(target, file, text);
+    let scanned = blanked(text, &comments);
+    let scanned: Vec<&str> = scanned.split_inclusive('\n').collect();
     for c in conflicts {
         let seen = c
             .lines
             .first()
-            .and_then(|i| segments.get(*i))
+            .and_then(|i| scanned.get(*i))
             .map(|segment| segment[..body(segment)].trim());
         if seen != Some(c.text.as_str()) {
             anyhow::bail!(
@@ -1335,8 +1365,31 @@ fn retired_text(
         Vec::new()
     };
     let mut new = String::with_capacity(text.len() + 32 * retire_lines.len());
+    let mut next = 0;
     for (i, segment) in segments.iter().enumerate() {
+        let start = next;
+        next += segment.len();
         let (line, ending) = segment.split_at(body(segment));
+        // A block comment running on from the line before, or on to the
+        // next one, keeps its half of the line on a line of its own: a `--`
+        // before it would leave the comment open, or close it early.
+        let (line, open) = if retire_lines.contains(&i) {
+            let end = start + line.len();
+            let code = comments.iter().find(|c| c.start < start && c.end > start).map_or(start, |c| c.end.min(end));
+            let open = comments.iter().find(|c| (code..end).contains(&c.start) && c.end > end).map_or(end, |c| c.start);
+            if text[code..open].trim().is_empty() {
+                new.push_str(segment);
+                continue;
+            }
+            let split = if ending.is_empty() { "\n" } else { ending };
+            if code > start {
+                new.push_str(&text[start..code]);
+                new.push_str(split);
+            }
+            (&text[code..open], (open < end).then(|| (split, &text[open..end])))
+        } else {
+            (line, None)
+        };
         let programs: Vec<&str> = umbriel_programs
             .iter()
             .filter(|(l, _)| *l == i)
@@ -1360,6 +1413,10 @@ fn retired_text(
             }
         } else {
             new.push_str(line);
+        }
+        if let Some((split, comment)) = open {
+            new.push_str(split);
+            new.push_str(comment);
         }
         new.push_str(ending);
     }
@@ -2154,6 +2211,32 @@ fcitx5 -d
         std::fs::remove_dir_all(d).ok();
     }
 
+    /// A line that shares block comments with others is retired without
+    /// opening or closing any of them.
+    #[test]
+    fn retiring_a_lua_line_keeps_the_block_comments_around_it() {
+        let d = tmp("hypr-lua-retire-comments");
+        let file = d.join("hyprland.lua");
+        let live = "hl.exec_cmd(\"waybar\")";
+        for (text, retired) in [
+            (format!("{live} --[[ old bar ]]\n"), format!("-- mandara-retired: {live} --[[ old bar ]]\n")),
+            (format!("{live} --[[ old\nbar ]]\nlocal a = 1\n"), format!("-- mandara-retired: {live} \n--[[ old\nbar ]]\nlocal a = 1\n")),
+            (format!("--[[ old\r\nbar ]] {live}\r\n"), format!("--[[ old\r\nbar ]]\r\n -- mandara-retired: {live}\r\n")),
+            (format!("--[[ a\n]] {live} --[[ b\n]]"), format!("--[[ a\n]]\n -- mandara-retired: {live} \n--[[ b\n]]")),
+        ] {
+            std::fs::write(&file, &text).unwrap();
+            let conflicts = scan_files(Target::Hyprland, &cfg(), std::slice::from_ref(&file));
+            assert_eq!(conflicts.len(), 1, "{text}");
+            let backup = retire_into(Target::Hyprland, &conflicts, &d.join("backup")).unwrap();
+            let now = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(now, retired);
+            assert!(scan_files(Target::Hyprland, &cfg(), std::slice::from_ref(&file)).is_empty());
+            restore(&backup).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        std::fs::remove_dir_all(d).ok();
+    }
+
     /// Lua's block comments hide what they hold, over any number of lines;
     /// a `--[[` in a string or behind `--` hides nothing, and later lines
     /// keep their numbers.
@@ -2176,6 +2259,10 @@ fcitx5 -d
         assert_eq!(found(&format!("-- --[[\n{bind}\n")), [1], "behind a line comment");
         assert_eq!(found(&format!("--[ not a block\n{bind}\n")), [1]);
         assert!(found(&format!("--[[ never closed\n{bind}\n")).is_empty());
+        assert_eq!(found(&format!("local a = \"b\\z\n  --[[ no\"\n{bind}\n")), [2], "in a string `\\z` carries on");
+        assert_eq!(found(&format!("local a = \"b\\\r\n--[[ no\"\r\n{bind}\r\n")), [2], "in a string carried over CRLF");
+        assert_eq!(found(&format!("local a = \"b\\\n--[[ no\"\n{bind}\n")), [2], "in a string carried over LF");
+        assert_eq!(found(&format!("local a = 'never closed\n{bind}\n")), [1], "a string ends with its line");
         std::fs::remove_dir_all(d).ok();
     }
 

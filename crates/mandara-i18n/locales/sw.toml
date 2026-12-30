@@ -12513,3 +12513,4 @@
 "Names on hover" = "Majina ukielekeza kiashiria"
 "In plain searches" = "Katika utafutaji wa kawaida"
 "Type a kind's prefix first to search only that kind." = "Andika kwanza kiambishi cha aina ili kutafuta aina hiyo tu."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Kwenye kompyuta ambayo hakuna mwingine anayeitumia tu: baada ya hapo `sudo mandara` huendesha faili iliyo kwenye folda yako ya nyumbani."

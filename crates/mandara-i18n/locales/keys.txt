@@ -6112,6 +6112,7 @@ Only https:// links can be installed
 Only in {desktops}
 Only my wallpaper
 Only next, prev, open and demo take --grouped
+Only on a computer nobody else uses: `sudo mandara` then runs the file in your home.
 Only on this display
 Only sounds you cause (volume, screenshots) and battery alerts play
 Only split bars have gaps: glass pills, island, micro pill and notch
@@ -9887,6 +9888,7 @@ Turn to Him morning and evening with a sincere plea for forgiveness.
 Turned pieces
 Turning on and off
 Turning on and off, including automatically
+Turning the launcher on, dimming the screen, the keyboard and how apps start
 Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back
 Turns while playing
 Twelve

@@ -218,7 +218,10 @@ impl StudioView {
     /// Studio → Launcher → Search: a row per kind of result with its
     /// prefix, whether plain searches include it, and its switch.
     fn launcher_providers(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let settings: Vec<&'static registry::Setting> = registry::in_section(Section::Launcher).filter(|s| s.group == PROVIDERS).collect();
+        // A kind that comes from a plugin shows only while the plugin is on.
+        let plugins = cx.try_global::<mandara_plugins::PluginRegistry>();
+        let settings: Vec<&'static registry::Setting> =
+            registry::in_section(Section::Launcher).filter(|s| s.group == PROVIDERS && super::shown(s, cfg, plugins)).collect();
         let reset = (registry::changed(cfg, &settings) > 0).then(|| self.group_reset(PROVIDERS, &settings, p, cx));
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         let mut rows = Vec::new();

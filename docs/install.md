@@ -189,11 +189,19 @@ matching `mandara-agent` is the only way on.
 If you updated in a terminal and Studio → About keeps showing the older
 version, your desktop starts another copy of Mandara, usually one put in
 `/usr/local/bin`. Only root can change that one, so it can't update itself.
-Make its path lead to the copy in your home, then log in again:
+Make its path lead to the copy you installed, then log in again. `mandara
+install` prints this command with the right path when it finds another copy;
+if you installed with `--prefix`, yours is `<prefix>/bin/mandara`:
 
 ```sh
-sudo ln -sf "$HOME/.local/bin/mandara" /usr/local/bin/mandara
+target="$HOME/.local/bin/mandara"
+test -x "$target" && sudo ln -sf "$target" /usr/local/bin/mandara
 ```
+
+Do this only on a computer nobody else uses: from then on, `sudo mandara`
+runs the file in your home. On a shared computer, remove the old copy instead
+(`sudo rm /usr/local/bin/mandara`) and have your desktop start
+`~/.local/bin/mandara run`.
 
 `type -a mandara` lists every copy you have.
 

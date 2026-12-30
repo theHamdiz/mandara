@@ -128,7 +128,7 @@ mashrabiya lattice rising from its foot and fading out on its way up.
 On a split bar (glass pills, island, micro pill, notch, *Segmented*, *Tile
 dock*) the gaps between the pieces are the desktop, so right-clicking them
 opens the desktop's menu. Turn on **Main menu in the bar's gaps** (Studio →
-Bars → Bar → Behaviour) and a right-click anywhere in the bar's strip opens
+Bars → Behaviour) and a right-click anywhere in the bar's strip opens
 the main menu instead. Studio locks that switch until a right-click on
 empty bar space opens the main menu: first set **Right-click on empty bar
 space** to *The bar's main menu* and turn **Click through empty space**

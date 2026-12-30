@@ -87,7 +87,8 @@ pub fn read_only_note(exe: &Path, install: &str) -> String {
         return tf("{path} isn't writable; re-run `mandara install` to update it", &[("path", &exe.display())]);
     }
     let command = format!("sudo ln -sf ~/.local/bin/mandara {}", mandara_config::compositor::shell_quote(&exe.to_string_lossy()));
-    tf("{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again.", &[("path", &exe.display()), ("install", &install), ("command", &command)])
+    let steps = tf("{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again.", &[("path", &exe.display()), ("install", &install), ("command", &command)]);
+    format!("{steps} {}", t("Only on a computer nobody else uses: `sudo mandara` then runs the file in your home."))
 }
 
 /// "Installed with pacman — update through your package manager".
@@ -554,6 +555,7 @@ mod tests {
         assert_eq!(classify(&exe, &|_| None), Install::SelfManaged(exe.clone()));
         let note = Install::ReadOnly("/usr/local/bin/mandara".into()).updatable(false).unwrap_err();
         assert!(note.contains("sudo ln -sf ~/.local/bin/mandara /usr/local/bin/mandara"), "installing again alone leaves this copy running: {note}");
+        assert!(note.contains("a computer nobody else uses"), "root would run a file from a home folder: {note}");
         assert!(matches!(classify(Path::new("/usr/local/bin/definitely-not-here"), &|_| None), Install::ReadOnly(_) | Install::SelfManaged(_)));
     }
 

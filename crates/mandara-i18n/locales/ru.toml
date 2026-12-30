@@ -12889,3 +12889,4 @@
 "Names on hover" = "Имена при наведении"
 "In plain searches" = "В обычном поиске"
 "Type a kind's prefix first to search only that kind." = "Введите сначала префикс вида, чтобы искать только в нём."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Только на компьютере, которым больше никто не пользуется: после этого `sudo mandara` запускает файл из вашей домашней папки."

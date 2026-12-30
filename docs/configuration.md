@@ -1443,7 +1443,7 @@ takes along its edge (between its pieces, past its ends, and in the margin
 between a floating bar and the screen edge) opens the main menu. The
 desktop's menu is still a right-click anywhere else on the desktop, and
 the main menu's **Apps & tools** page gains a **Desktop menu** tile that
-opens it where you clicked. Studio shows the setting (Bars → Bar →
+opens it where you clicked. Studio shows the setting (Bars →
 Behaviour → *Main menu in the bar's gaps*) locked for a full-width bar or
 a side bar (no gaps), while clicks pass through empty bar space, and while
 empty bar space opens the desktop's menu or the shortcuts menu.

@@ -12614,3 +12614,4 @@
 "Names on hover" = "가리킬 때 이름 표시"
 "In plain searches" = "일반 검색에 포함"
 "Type a kind's prefix first to search only that kind." = "종류의 접두사를 먼저 입력하면 그 종류만 검색합니다."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "다른 사람이 쓰지 않는 컴퓨터에서만 하세요. 이후 `sudo mandara`는 홈 폴더의 파일을 실행합니다."

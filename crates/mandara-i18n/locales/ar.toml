@@ -12941,3 +12941,4 @@
 "Names on hover" = "الأسماء عند الإشارة"
 "In plain searches" = "في عمليات البحث العادية"
 "Type a kind's prefix first to search only that kind." = "اكتب بادئة النوع أولًا للبحث فيه وحده."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "افعل ذلك فقط على حاسوب لا يستخدمه غيرك: بعدها يشغّل `sudo mandara` الملف الموجود في مجلدك الشخصي."

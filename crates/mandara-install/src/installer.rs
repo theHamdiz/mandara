@@ -606,10 +606,15 @@ impl<'a> Installer<'a> {
         let shells = self.running_shells();
         let own = canonical(&bin).into_owned();
         let running = shells.contains(&own);
+        self.install_files(&stage, installed.as_deref())?;
+        // A link at `bin` that led to an administrator's copy is a file of
+        // its own now, and the desktop may well start that copy itself.
+        let admin = self.facts.sys(ADMIN_PREFIX);
+        let left = own.starts_with(&admin) && *canonical(&bin) != *own;
+        let running = running && !left;
         // Said even when this installation runs too: Studio can be open
         // from it while the desktop is still the other copy.
-        let other = shells.into_iter().find(|exe| *exe != own && exe.starts_with(ADMIN_PREFIX));
-        self.install_files(&stage, installed.as_deref())?;
+        let other = shells.into_iter().find(|exe| (left || *exe != own) && exe.starts_with(&admin));
         self.compositor();
         self.admin_helper(&bin);
         self.greeter(&bin);
@@ -2379,8 +2384,8 @@ impl<'a> Installer<'a> {
     /// was: says so, and how to make that path lead to the new one.
     fn other_copy(&mut self, other: &Path, bin: &Path) {
         self.say(Level::Warn, format!("your desktop still runs another copy, {}, which this install doesn't update", other.display()));
-        let word = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"));
-        self.say(Level::Info, format!("  make it use the new one: sudo ln -sf {} {} (then log in again)", word(bin), word(other)));
+        self.say(Level::Info, format!("  make it use the new one: sudo ln -sf {} {} (then log in again)", registry::shell_word(bin), registry::shell_word(other)));
+        self.say(Level::Info, "  only on a computer nobody else uses: `sudo mandara` then runs the file in your home. On a shared one, remove the other copy and start yours from your own desktop's settings");
     }
 
     /// Restarts the running shell (one of [`Self::running_shells`] that runs
@@ -2403,7 +2408,7 @@ impl<'a> Installer<'a> {
             .map(|e| e.path())
             .filter(|dir| std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == files::BINARY))
             .filter_map(|dir| std::fs::read_link(dir.join("exe")).ok())
-            .map(|target| canonical(Path::new(target.to_string_lossy().trim_end_matches(DELETED_SUFFIX))).into_owned())
+            .map(|target| canonical(&undeleted(target)).into_owned())
             .collect()
     }
 
@@ -2620,6 +2625,18 @@ fn entries_starting(folder: &Path, dir: &Path) -> Vec<PathBuf> {
 /// `path` with its symlinks resolved, or as it is when it doesn't exist.
 fn canonical(path: &Path) -> Cow<'_, Path> {
     std::fs::canonicalize(path).map_or(Cow::Borrowed(path), Cow::Owned)
+}
+
+/// The path the kernel names a running program by, without the mark it adds
+/// once the file is gone or replaced.
+#[cfg(not(target_os = "freebsd"))]
+fn undeleted(target: PathBuf) -> PathBuf {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let mut path = target.as_os_str().as_bytes();
+    while let Some(rest) = path.strip_suffix(DELETED_SUFFIX.as_bytes()) {
+        path = rest;
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(path.to_vec()))
 }
 
 /// The binary process `pid` runs (`kern.proc.pathname`).

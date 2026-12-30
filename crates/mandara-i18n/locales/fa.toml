@@ -12615,3 +12615,4 @@
 "Names on hover" = "نام‌ها هنگام اشاره"
 "In plain searches" = "در جستجوهای ساده"
 "Type a kind's prefix first to search only that kind." = "برای جستجو فقط در یک نوع، اول پیشوند آن را تایپ کنید."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "فقط روی رایانه‌ای که کس دیگری از آن استفاده نمی‌کند: پس از آن `sudo mandara` فایل درون پوشهٔ خانهٔ شما را اجرا می‌کند."

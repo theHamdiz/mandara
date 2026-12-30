@@ -12616,3 +12616,4 @@
 "Names on hover" = "পয়েন্টার রাখলে নাম"
 "In plain searches" = "সাধারণ অনুসন্ধানে"
 "Type a kind's prefix first to search only that kind." = "শুধু একটি ধরনে খুঁজতে আগে তার প্রিফিক্স লিখুন।"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "শুধু এমন কম্পিউটারে করুন যা আর কেউ ব্যবহার করে না: এরপর `sudo mandara` আপনার হোমের ফাইলটি চালায়।"

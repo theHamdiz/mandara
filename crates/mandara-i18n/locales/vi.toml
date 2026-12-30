@@ -12513,3 +12513,4 @@
 "Names on hover" = "Tên khi trỏ chuột"
 "In plain searches" = "Khi tìm thường"
 "Type a kind's prefix first to search only that kind." = "Gõ tiền tố của một loại trước để chỉ tìm loại đó."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Chỉ làm trên máy tính không ai khác dùng: sau đó `sudo mandara` sẽ chạy tệp trong thư mục nhà của bạn."

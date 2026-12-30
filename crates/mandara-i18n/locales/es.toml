@@ -12849,3 +12849,4 @@
 "Names on hover" = "Nombres al pasar el puntero"
 "In plain searches" = "En búsquedas simples"
 "Type a kind's prefix first to search only that kind." = "Escribe primero el prefijo de un tipo para buscar solo en él."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Solo en un equipo que nadie más use: después, `sudo mandara` ejecuta el archivo de tu carpeta personal."

@@ -12855,3 +12855,4 @@
 "Names on hover" = "Noms au survol"
 "In plain searches" = "Dans les recherches simples"
 "Type a kind's prefix first to search only that kind." = "Saisissez d'abord le préfixe d'un type pour ne chercher que dans celui-ci."
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Uniquement sur un ordinateur que personne d'autre n'utilise : `sudo mandara` exécute ensuite le fichier de votre dossier personnel."

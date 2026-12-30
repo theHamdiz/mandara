@@ -923,8 +923,9 @@ before what was taken is left out.
 
 * Tests: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`,
   `elements::div::tests::a_direction_left_over_never_locks_the_area_around`,
-  `elements::div::tests::a_slanted_gesture_goes_on_past_the_inner_areas_end` and
-  `elements::list::test::a_list_at_its_end_leaves_the_scroll_to_the_page`.
+  `elements::div::tests::a_slanted_gesture_goes_on_past_the_inner_areas_end`,
+  `elements::list::test::a_list_at_its_end_leaves_the_scroll_to_the_page` and
+  `elements::list::test::a_provisional_list_that_moves_keeps_the_scroll`.
 
 ## Packaging changes
 
