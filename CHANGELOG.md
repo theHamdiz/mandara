@@ -23,7 +23,11 @@ counters, and Home is drawn anew. Studio opens only the tab you look at.
   with thin lines between their rows, and figures stand in line. Quick settings
   are simple rows with a switch, and every page of Studio is listed on Home, one
   click away.
-@@GAINS@@
+- **Studio is lighter to use.** Only the tab you look at is built. Scrolling
+  Displays or Audio & Media now takes about 40% less processor work per frame,
+  Network & Bluetooth 30% and Power & Idle 20%, with far fewer short-lived memory
+  allocations (45% fewer on Displays, about 70% fewer on Audio & Media and
+  Network). While one of those pages is open, Studio holds 5 to 7% less memory.
 
 ## 0.77.0 — 2026-12-30
 
