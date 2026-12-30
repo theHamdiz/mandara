@@ -14,10 +14,10 @@ use mandara_services::{BluetoothCommand, NetworkCommand};
 use mandara_theme::MandaraPalette;
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use crate::bidi::Bidi as _;
 use crate::display_brightness::Own;
-use crate::hub::hub;
+use crate::hub::{Domains, hub};
 use crate::fonts::tabular_nums;
 use crate::kit::{text, toggle_tile, tokens};
 use crate::state::{config, update_config};
@@ -96,6 +96,43 @@ fn decorated_toggle(
     on_click: impl Fn(&mut gpui::Window, &mut App) + 'static,
 ) -> gpui::Stateful<gpui::Div> {
     decorate(toggle_tile(id, icon, label, detail, active, palette, on_click), id, active)
+}
+
+/// What the tiles show besides the settings. Not all of it tells its own
+/// changes, so views compare it when the hub reports something.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Shown {
+    services: u64,
+    awake: bool,
+    night: bool,
+    presenting: bool,
+    /// KeePassXC is offered, and unlocked.
+    keepass: (bool, bool),
+}
+
+impl Shown {
+    fn of(cx: &App) -> Self {
+        Self {
+            services: hub(cx).read(cx).revision(Domains::NETWORK.union(Domains::BLUETOOTH).union(Domains::AUDIO)),
+            awake: keep_awake_active(cx),
+            night: crate::night_light::active(cx),
+            presenting: super::presentation::active(cx),
+            keepass: (crate::keepassxc_prompt::available(cx), crate::keepassxc_prompt::unlocked(cx)),
+        }
+    }
+}
+
+/// Redraws `view`, which holds the [`tiles`], when one of them changed.
+pub(super) fn follow_tiles(view: &gpui::AnyView, cx: &mut App) {
+    let hub = hub(cx);
+    let mut seen = Shown::of(cx);
+    super::follow_with(view, &hub, move |_, cx| {
+        let now = Shown::of(cx);
+        std::mem::replace(&mut seen, now) != now
+    }, cx);
+    // It tells its changes itself, also when nothing else happens.
+    let presentation = super::presentation::model(cx);
+    super::follow(view, &presentation, cx);
 }
 
 /// The toggle tiles (Wi-Fi, Bluetooth, appearance, keep awake, night
@@ -379,12 +416,13 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Quick settings"), mandara_i18n::tk("Toggles for the sidebar"),None), |window, cx, panel_cx| {
         // The bar view reads only statics and the config snapshot; `set_level`
         // refreshes windows, so no timer is needed to keep it current.
-        let bar = fn_view(None, |palette, _, cx| brightness_chip(palette, cx), window, cx);
+        let bar = model_view(None, |palette, _, cx| brightness_chip(palette, cx), window, cx);
         // A card is built each time the sidebar opens on its display.
         if panel_cx.is_card() {
             crate::display_brightness::look(panel_cx.monitor(), cx);
         }
-        let sidebar = fn_view(None, move |palette, _, cx| tiles(palette, panel_cx.monitor(), cx), window, cx);
+        let sidebar = model_view(None, move |palette, _, cx| tiles(palette, panel_cx.monitor(), cx), window, cx);
+        follow_tiles(&sidebar, cx);
         PluginInstance {
             bar: Some(bar),
             sidebar: Some(sidebar),

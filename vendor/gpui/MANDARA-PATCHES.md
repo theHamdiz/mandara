@@ -607,8 +607,8 @@ here.
 A meter that follows the sound needs a frame for every refresh of the screen.
 Upstream the only way there is to notify its view, which lays out and paints
 every view above it again: 2 to 4 ms for a dozen rounded bars.
-`Window::paint_live(bounds, every, paint)` paints quads, drop shadows and
-pictures in a layer of their own and keeps the closure. On the next frames,
+`Window::paint_live(bounds, every, paint)` paints quads, drop shadows, tinted
+icons and pictures in a layer of their own and keeps the closure. On the next frames,
 while the window isn't dirty, only that closure runs, and its shapes replace the
 last ones in the finished scene:
 in the sorted list the renderer draws, and in the paint operations a cached
@@ -621,8 +621,8 @@ view is replayed from. The scene is then presented like any other.
 * A picture must stay in the atlas between two draws: its image is held by the
   view, and the scene keeps the textures it used.
 * `reuse_paint` copies them with the view they belong to (`replay_live`).
-* Content mask and opacity are the ones of the last draw. The closure may
-  paint these three kinds only, and no more of each than then; fewer leave empty
+* Content mask, opacity and text guard are the ones of the last draw. The closure may
+  paint these four kinds only, and no more of each than then; fewer leave empty
   ones behind.
 * They are painted on every refresh, or every second, third and so on,
   whichever comes closest to `every` at the screen's measured rate. So the

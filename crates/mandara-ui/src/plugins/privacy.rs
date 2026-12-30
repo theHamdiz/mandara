@@ -15,7 +15,7 @@ use mandara_services::privacy::{AppUse, PrivacyState};
 use mandara_theme::MandaraPalette;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glass_card, glow, header, partner, readable, section};
-use super::{fn_view, json};
+use super::{domain_view, json};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -84,7 +84,8 @@ fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyEl
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Privacy"), tk("Shows when apps use your microphone, camera or screen"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(
+        let bar = domain_view(
+            crate::hub::Domains::PRIVACY,
             None,
             |palette, _, cx| {
                 let st = crate::alerts::privacy_state(cx);
@@ -107,7 +108,8 @@ pub fn register(r: &mut PluginRegistry) {
         let p: PanelCx = panel_cx.clone();
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + tokens::MD + EMPTY_H))));
         let sc = size_cell.clone();
-        let panel = fn_view(
+        let panel = domain_view(
+            crate::hub::Domains::PRIVACY,
             None,
             move |palette, _, cx| {
                 let st = crate::alerts::privacy_state(cx);

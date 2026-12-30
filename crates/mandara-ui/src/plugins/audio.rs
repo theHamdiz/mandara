@@ -555,6 +555,7 @@ fn opening_fixed(cx: &App) -> f32 {
 fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTap>>, picker: Rc<RefCell<device_picker::State>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     let tap = Rc::new(RefCell::new(SpectrumTap::default()));
     let presence = RefCell::new(Presence::default());
+    let showing = super::panel_fx::visibility::Showing::Panel(p.downgrade());
     move |palette, window, cx| {
         let visible = p.progress() > 0.0;
         if !visible { picker.borrow_mut().close(); }
@@ -566,7 +567,10 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
         let bands = SpectrumTap::bands(&tap, external.is_some() && visible && !muted, cx);
         let sound = output_sound(Kind::Volume, visible, true, window, cx);
         if visible {
-            redraw_in(if bands.is_some() { SPECTRUM_FRAME } else { SILENCE_POLL }, window, cx);
+            // Listening for the spectrum; the plain slider follows the server.
+            if external.is_some() {
+                redraw_in(if bands.is_some() { SPECTRUM_FRAME } else { SILENCE_POLL }, window, cx);
+            }
         }
         let r = PanelShape::of(cx).inner(PAD);
         let accent = readable(palette.primary, palette);
@@ -579,7 +583,7 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
             (device_name(&s.output, t("Speakers"), cx), device_name(&s.input, t("Microphone"), cx))
         };
         // Apps follow the server only while the panel is on screen.
-        let snapshot = if visible { AppsTap::snapshot(&apps_tap, window, cx) } else { Rc::default() };
+        let snapshot = if visible { AppsTap::snapshot(&apps_tap, &showing, window, cx) } else { Rc::default() };
         let out_devices = device_picker::controls("audio-out-device", device_picker::Kind::Output, out_name.clone(), &snapshot, &picker, palette, cx);
         let in_devices = device_picker::controls("audio-in-device", device_picker::Kind::Input, in_name.clone(), &snapshot, &picker, palette, cx);
         let picker_h = out_devices.height + in_devices.height;
@@ -644,7 +648,7 @@ fn sidebar_apps(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>) -> AnyElemen
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Audio"), tk("Volume and microphone"), Some(Zone::Right)), |window, cx, panel_cx| {
-        let bar = domain_view(Domains::AUDIO.union(Domains::MEDIA),
+        let bar = domain_view(Domains::AUDIO,
             None,
             |palette, _, cx| {
                 let s = &hub(cx).read(cx).audio;
@@ -701,6 +705,7 @@ pub fn register(r: &mut PluginRegistry) {
         let side_picker = Rc::new(RefCell::new(device_picker::State::default()));
         let close_side_picker = side_picker.clone();
         let monitor = panel_cx.monitor().to_string();
+        let showing = super::panel_fx::visibility::Showing::Card(panel_cx.monitor().into());
         let sidebar = domain_view_observing(Domains::AUDIO.union(Domains::MEDIA),
             None,
             move |cx| {
@@ -711,8 +716,7 @@ pub fn register(r: &mut PluginRegistry) {
                 }))
             },
             move |palette, window, cx| {
-                let snapshot = AppsTap::snapshot(&apps_tap, window, cx);
-                super::panel_fx::redraw_in(apps::KEEPALIVE, window, cx);
+                let snapshot = AppsTap::snapshot(&apps_tap, &showing, window, cx);
                 let playing: smallvec::SmallVec<[&apps::AppGroup; SIDEBAR_MAX_APPS]> = snapshot.groups.iter().filter(|g| !g.corked).take(SIDEBAR_MAX_APPS).collect();
                 let sound = output_sound(Kind::Volume, true, true, window, cx);
                 let app_rows = side_presence.borrow_mut().frame(&playing, window);

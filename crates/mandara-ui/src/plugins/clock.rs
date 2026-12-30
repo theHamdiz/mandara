@@ -26,7 +26,7 @@ use mandara_plugins::{
 use mandara_services::calendar::{Occurrence, day_start};
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{EXPIRY_MARGIN, redraw_in};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -94,7 +94,7 @@ pub fn month_grid(year: i32, month: u32, first_weekday: u32) -> Vec<[Option<u32>
 }
 
 /// Delay until just past the next whole second (or minute) of `now`.
-fn until_next_tick(now: &DateTime<Local>, seconds: bool) -> Duration {
+pub(super) fn until_next_tick(now: &DateTime<Local>, seconds: bool) -> Duration {
     let into_second = u64::from(now.timestamp_subsec_millis()).min(MS_PER_S - 1);
     let (period, into) = if seconds {
         (MS_PER_S, into_second)
@@ -171,7 +171,8 @@ pub fn register(r: &mut PluginRegistry) {
         ),
         |window, cx, panel_cx| {
             let bar_text = RefCell::new(BarText::default());
-            let bar = fn_view(
+            // The time only: a clock or zone change redraws every window.
+            let bar = model_view(
                 None,
                 move |palette, window, cx| {
                     let now = Local::now();
@@ -278,7 +279,7 @@ pub fn register(r: &mut PluginRegistry) {
                 px(panel::PANEL_W_PX),
                 px(panel::PANEL_MIN_H_PX),
             )));
-            let panel = fn_view(
+            let panel = model_view(
                 None,
                 panel::view(panel_cx.clone(), panel_size.clone(), cx.focus_handle()),
                 window,

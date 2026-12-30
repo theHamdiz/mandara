@@ -718,6 +718,9 @@ pub(crate) fn step_spring<T: mandara_core::spring::Springable>(
     }
 }
 
+/// Where a zone's chips are, asked for several times a frame.
+type SlotRects = layout::PerItem<Option<Bounds<Pixels>>>;
+
 impl ShellView {
     /// The output this surface's bars are on.
     pub(crate) fn monitor(&self) -> &str {
@@ -1335,17 +1338,17 @@ impl ShellView {
 
     /// Chip rects of every visible slot in a zone, from the zone's animated
     /// bounds.
-    fn slot_rects(&self, zone: usize) -> Vec<Option<Bounds<Pixels>>> {
+    fn slot_rects(&self, zone: usize) -> SlotRects {
         match zone_kind(zone, self.extras.len()) {
             Some(Zone::Side(..)) => self.side_slot_rects(zone),
             Some(Zone::Extra(e, g)) => self.extra_slot_rects(e, g),
             Some(Zone::Main(g)) => self.main_slot_rects(g),
-            None => Vec::new(),
+            None => SlotRects::new(),
         }
     }
 
     /// Chip rects of main bar group `zone`.
-    fn main_slot_rects(&self, zone: usize) -> Vec<Option<Bounds<Pixels>>> {
+    fn main_slot_rects(&self, zone: usize) -> SlotRects {
         let m = &self.metrics;
         let g = self.groups[zone].value();
         if m.vertical {
@@ -1388,7 +1391,7 @@ impl ShellView {
             let extents: layout::PerItem<f32> = self.zones[zone].iter().map(|s| self.slot_extent(s)).collect();
             let capsules: layout::PerItem<bool> = self.zones[zone].iter().map(|s| self.slot_capsule(s)).collect();
             let g = Bounds { origin: point(g.origin.x, g.origin.y + px(self.bar_shift)), ..g };
-            return layout::two_row_slots(m, zone, &g, &extents, &capsules, false).into_vec();
+            return layout::two_row_slots(m, zone, &g, &extents, &capsules, false);
         }
         let (y, h) = if floating {
             (

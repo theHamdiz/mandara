@@ -720,6 +720,15 @@ to round to another device pixel: at scale 1 an Arabic date stood one pixel
 higher than the clock beside it. `line_extent` takes both from the fonts the
 text runs ask for, so every line in one style shares a baseline.
 
+## 33. One bind group for a frame's instances (`wgpu_renderer.rs`)
+
+Every frame wrote its quads, shadows, underlines and sprites into one buffer
+and made a new bind group, at its own offset, for each of the six. Those bind
+groups were a seventh of all allocations of a frame. Now one bind group covers
+the whole buffer, lives until the buffer grows, and each allocation starts on
+a multiple of its instance size; the draws pass the first instance, as the
+WebGL texture path always did.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

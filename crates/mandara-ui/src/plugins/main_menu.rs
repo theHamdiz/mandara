@@ -42,7 +42,8 @@ use mandara_services::MediaCommand;
 use mandara_theme::{MandaraPalette, ThemeSource, catalog};
 use serde_json::json;
 
-use super::fn_view_observing;
+use super::domain_view_observing;
+use crate::hub::Domains;
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -1110,6 +1111,8 @@ impl Glow {
 /// What a page of tiles draws with.
 #[derive(Copy, Clone)]
 struct TileCx<'a> {
+    /// The view holding the tiles, redrawn when one is pointed at.
+    view: gpui::EntityId,
     glow: &'a Rc<RefCell<Glow>>,
     /// The media card's cover, decoded at the size drawn.
     cover: &'a Rc<RefCell<super::media::CoverSlot>>,
@@ -1338,6 +1341,7 @@ fn look(
             palette,
             p,
             &TileCx {
+                view: window.current_view(),
                 compact: true,
                 ..*tc
             },
@@ -1478,13 +1482,14 @@ fn render(
         ));
     }
     // The menu's own pages.
+    let view = window.current_view();
     for (i, pg) in Page::ALL.into_iter().enumerate() {
         let page = page.clone();
         rail = rail.child(slot(
             rail_button(("menu-page", i), pg.icon(), pg.title(), pg == now).on_click(
-                move |_, window, _| {
+                move |_, _, cx| {
                     page.set(pg);
-                    window.refresh();
+                    cx.notify(view);
                 },
             ),
         ));
@@ -1560,6 +1565,7 @@ fn render(
         ));
     let panels = &config(cx).read(cx).get().panels;
     let tc = TileCx {
+        view: window.current_view(),
         glow,
         cover,
         patterns,
@@ -1756,7 +1762,9 @@ pub fn register(r: &mut PluginRegistry) {
             let release = cover.clone();
             let output = p.clone();
             let mut open = false;
-            let panel = fn_view_observing(
+            let panel = domain_view_observing(
+                // What plays and the weather; the tiles follow their own.
+                Domains::MEDIA.union(Domains::WEATHER),
                 None,
                 move |cx| {
                     Some(cx.observe(&shell(cx), move |_, state, cx| {
@@ -1772,11 +1780,15 @@ pub fn register(r: &mut PluginRegistry) {
                     }))
                 },
                 move |palette, window, cx| {
+                    // Its clock and uptime show minutes.
+                    let minute = super::clock::until_next_tick(&chrono::Local::now(), false);
+                    super::panel_fx::redraw_in(minute, window, cx);
                     render(&page, &glow, &cover, &themes, &measured, palette, &p, window, cx)
                 },
                 window,
                 cx,
             );
+            super::quick_settings::follow_tiles(&panel, cx);
             PluginInstance {
                 panel: Some(PanelSpec {
                     view: panel,

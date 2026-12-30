@@ -10,7 +10,7 @@ use mandara_plugins::{
 use mandara_services::SessionAction;
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use crate::icons::icon;
 use crate::state::shell;
 
@@ -32,7 +32,7 @@ pub fn register(r: &mut PluginRegistry) {
             Some(Zone::Right),
         ),
         |window, cx, _| {
-            let bar = fn_view(
+            let bar = model_view(
                 None,
                 |palette, _, _| {
                     div()
@@ -70,7 +70,7 @@ pub fn register(r: &mut PluginRegistry) {
             Some(Zone::Left),
         ),
         |window, cx, _| {
-            let bar = fn_view(
+            let bar = model_view(
                 None,
                 |palette, _, cx| {
                     let store = crate::state::config(cx).read(cx);

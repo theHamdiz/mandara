@@ -4,6 +4,8 @@
 //! at any scale and follow the theme. Also provides a few procedural icons
 //! (ring meters, battery) that encode live values.
 
+use std::rc::Rc;
+use std::time::Duration;
 use std::borrow::Cow;
 use std::f32::consts::TAU;
 
@@ -410,9 +412,14 @@ fn stroke_wave(window: &mut Window, bounds: Bounds<Pixels>, band: f32, width: f3
 /// Points per turn of a wavy ring.
 const WAVE_POINTS_PER_TURN: f32 = 240.0;
 
-/// Horizontal battery with a fill proportional to `value`.
-pub fn battery(value: f32, charging: bool, color: Color, outline: Color) -> impl IntoElement {
+/// Horizontal battery filled with `ink` in proportion to `value`.
+pub fn battery(value: f32, ink: impl Fn() -> Color + 'static, outline: Color, breath: Option<Duration>) -> impl IntoElement {
     let value = value.clamp(0.0, 1.0);
+    let fill = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let radius = px(crate::style::radius(1.8)).min(bounds.size.height / 2.0).min(bounds.size.width / 2.0);
+        window.paint_quad(gpui::fill(bounds, ink().hsla()).corner_radii(radius));
+        true
+    };
     div()
         .flex()
         .items_center()
@@ -424,15 +431,29 @@ pub fn battery(value: f32, charging: bool, color: Color, outline: Color) -> impl
                 .rounded(px(crate::style::radius(3.0)))
                 .bg(outline.with_alpha(outline.alpha() * 0.35).hsla())
                 .p(px(1.5))
-                .child(
-                    div()
-                        .h_full()
-                        .w(px(16.0 * value.max(0.1)))
-                        .rounded(px(crate::style::radius(1.8)))
-                        .bg(if charging { color.lighten(0.06).hsla() } else { color.hsla() }),
-                ),
+                .child(breathing(fill, breath).h_full().w(px(16.0 * value.max(0.1)))),
         )
         .child(div().ml(px(1.0)).w(px(1.5)).h(px(4.0)).rounded_r(px(crate::style::radius(1.0))).bg(outline.hsla()))
+}
+
+/// The bundled icon `name` in an `ink` that may change on its own.
+pub fn breathing_icon(name: &'static str, size: f32, ink: impl Fn() -> Color + 'static, breath: Option<Duration>) -> impl IntoElement {
+    let path = gpui::SharedString::from(format!("icons/{name}.svg"));
+    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App| {
+        let _ = window.paint_svg(bounds, path.clone(), None, gpui::TransformationMatrix::unit(), ink().hsla(), cx);
+        true
+    };
+    breathing(paint, breath).size(px(size)).flex_none()
+}
+
+/// Paints once, or again `every` so often without drawing anything around it.
+fn breathing(paint: impl Fn(Bounds<Pixels>, &mut Window, &mut gpui::App) -> bool + 'static, every: Option<Duration>) -> gpui::Canvas<()> {
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| match every {
+        Some(every) => window.paint_live(bounds, every, Rc::new(paint), cx),
+        None => {
+            paint(bounds, window, cx);
+        }
+    })
 }
 
 /// A tiny filled dot.

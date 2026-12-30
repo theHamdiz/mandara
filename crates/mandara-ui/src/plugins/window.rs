@@ -86,7 +86,7 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Active window"), mandara_i18n::tk("Focused window title"),Some(Zone::Left)), |window, cx, panel_cx| {
         let monitor: SharedString = panel_cx.monitor().to_string().into();
         let labels = RefCell::new(Labels::default());
-        let bar = domain_view(Domains::FOCUS,
+        let bar = domain_view(Domains::FOCUS.union(Domains::TITLES),
             None,
             move |palette, _, cx| {
                 let Some(client) = hub(cx).read(cx).focused.as_ref() else { return div().into_any_element() };

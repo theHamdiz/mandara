@@ -133,12 +133,13 @@ fn decorated(
         (rest.hsla().into(), high.hsla().into())
     };
     let glow = tc.glow.clone();
+    let view = tc.view;
     let tile = tile
         .bg(rest)
         .when(hover == Hover::Decorate, |el| el.hover(move |s| s.bg(high)))
-        .on_hover(move |on: &bool, window, _| {
+        .on_hover(move |on: &bool, _, cx| {
             glow.borrow_mut().aim(key, *on);
-            window.refresh();
+            cx.notify(view);
         })
         .when(tc.surface != MenuTileSurface::Flat, |el| el.child(lip))
         .child(body);
@@ -161,6 +162,7 @@ mod tests {
                         let glow = Rc::new(RefCell::new(super::super::Glow::default()));
                         let cover = Rc::default();
                         let tc = TileCx {
+                            view: gpui::EntityId::from(1),
                             glow: &glow,
                             cover: &cover,
                             patterns,
@@ -228,6 +230,7 @@ mod tests {
                 let glow = Rc::new(RefCell::new(super::super::Glow::default()));
                 let cover = Rc::default();
                 let tc = TileCx {
+                    view: gpui::EntityId::from(1),
                     glow: &glow,
                     cover: &cover,
                     patterns,

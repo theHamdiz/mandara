@@ -43,7 +43,7 @@ use mandara_config::power::PowerPanelStyle;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, EXPIRY_MARGIN, HEADER_H, PARTNER_HUE_DEG, PERCENT_STEP, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_FAINT,
     WASH_SOFT, alpha, empty_state, glass_card, glow, header, icon_chip, meter, partner, percent_text, readable, redraw_in, rim, section,
@@ -240,6 +240,8 @@ const TOAST_SIDE_PADS: f32 = 4.0;
 // Bar chip.
 const CHIP_GAP_PX: f32 = 5.0;
 const CHIP_BOLT_PX: f32 = 11.0;
+/// The fill of a charging battery is this much lighter than its bolt.
+const CHARGE_FILL_LIGHTER: f32 = 0.06;
 const CHIP_GLYPH_PX: f32 = 15.0;
 const CHIP_OUTLINE_ALPHA: f32 = 0.7;
 /// Profile glyph alpha before / after the daemon answered.
@@ -1333,37 +1335,49 @@ fn wall_secs() -> f32 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| (d.as_secs_f64() % f64::from(u16::MAX)) as f32).unwrap_or(0.0)
 }
 
-/// The chip's alpha while the charge is critical (`power.critical_pulse`).
-fn critical_pulse(window: &mut Window, cx: &mut App) -> Option<f32> {
-    if !crate::powerctl::battery::critical(cx) {
-        return None;
-    }
-    redraw_in(PULSE_FRAME, window, cx);
-    Some(breath(wall_secs(), PULSE_PERIOD_S, PULSE_MIN_ALPHA))
-}
-
-/// The charge fill's alpha while the battery charges (`power.charging_pulse`):
-/// off with reduced motion, while the bar is put away, and once the battery
+/// Whether the battery charges and says so by breathing
+/// (`power.charging_pulse`): off with reduced motion and once the battery
 /// stops taking charge (full, held at its limit).
-fn charging_pulse(m: &Shared, window: &mut Window, cx: &mut App) -> Option<f32> {
+fn charging(m: &Shared, cx: &App) -> bool {
     let cfg = crate::state::config(cx).read(cx).get();
-    if !cfg.power.charging_pulse || cfg.motion.reduced(mandara_core::spring::system_reduced_motion()) || crate::bar::autohide::hidden_by_command() {
-        return None;
-    }
-    if !m.borrow().state.batteries().next().is_some_and(|b| b.state == ChargeState::Charging) {
-        return None;
-    }
-    redraw_in(CHARGE_PULSE_FRAME, window, cx);
-    Some(breath(wall_secs(), CHARGE_PULSE_PERIOD_S, CHARGE_PULSE_MIN_ALPHA))
+    cfg.power.charging_pulse
+        && !cfg.motion.reduced(mandara_core::spring::system_reduced_motion())
+        && m.borrow().state.batteries().next().is_some_and(|b| b.state == ChargeState::Charging)
 }
 
-/// How the chip breathes this frame.
+/// How the chip breathes. Its fill and bolt alone are painted again, not
+/// the bar around them (nothing is while the bar is slid away).
 #[derive(Copy, Clone, Debug, PartialEq)]
 enum Pulse {
-    /// Coral, while critical (the alpha of this frame).
-    Critical(f32),
+    /// Coral, while critical (`power.critical_pulse`).
+    Critical,
     /// The charge colour, while charging.
-    Charging(f32),
+    Charging,
+}
+
+impl Pulse {
+    fn of(m: &Shared, cx: &App) -> Option<Self> {
+        if crate::powerctl::battery::critical(cx) {
+            Some(Self::Critical)
+        } else {
+            charging(m, cx).then_some(Self::Charging)
+        }
+    }
+
+    fn every(self) -> Duration {
+        match self {
+            Self::Critical => PULSE_FRAME,
+            Self::Charging => CHARGE_PULSE_FRAME,
+        }
+    }
+
+    /// The ink's alpha at this moment.
+    fn alpha(self) -> f32 {
+        match self {
+            Self::Critical => breath(wall_secs(), PULSE_PERIOD_S, PULSE_MIN_ALPHA),
+            Self::Charging => breath(wall_secs(), CHARGE_PULSE_PERIOD_S, CHARGE_PULSE_MIN_ALPHA),
+        }
+    }
 }
 
 fn chip_view(m: &Shared, palette: &MandaraPalette, window: &Window, pulse: Option<Pulse>, low_percent: f64, show_percent: bool) -> AnyElement {
@@ -1372,19 +1386,18 @@ fn chip_view(m: &Shared, palette: &MandaraPalette, window: &Window, pulse: Optio
     if let Some(b) = mb.state.batteries().next() {
         let (from, _) = level_colors(b, low_percent, palette);
         let low = b.percentage <= low_percent && !b.state.is_charging();
-        let from = match pulse {
-            Some(Pulse::Critical(alpha)) => palette.urgent_coral.with_alpha(alpha),
-            Some(Pulse::Charging(alpha)) => from.with_alpha(alpha),
-            None => from,
-        };
+        let from = if pulse == Some(Pulse::Critical) { palette.urgent_coral } else { from };
         let fill = if low || b.state.is_charging() || pulse.is_some() { from } else { palette.on_surface };
+        let fill = if b.state.is_charging() { fill.lighten(CHARGE_FILL_LIGHTER) } else { fill };
         let frac = level_fraction(b.percentage);
+        let ink = |color: Color| move || pulse.map_or(color, |pulse| color.with_alpha(pulse.alpha()));
+        let every = pulse.map(Pulse::every);
         return div()
             .flex()
             .items_center()
             .gap(px(CHIP_GAP_PX))
-            .child(crate::icons::battery(frac, b.state.is_charging(), fill, palette.on_surface.with_alpha(CHIP_OUTLINE_ALPHA)))
-            .when(b.state.is_charging(), |el| el.child(icon("zap", CHIP_BOLT_PX, from)))
+            .child(crate::icons::battery(frac, ink(fill), palette.on_surface.with_alpha(CHIP_OUTLINE_ALPHA), every))
+            .when(b.state.is_charging(), |el| el.child(crate::icons::breathing_icon("zap", CHIP_BOLT_PX, ink(from), every)))
             .when(show_percent, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(percent_text(frac))))
             .into_any_element();
     }
@@ -1670,10 +1683,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Power"), tk("Power profiles, battery health and charge history"), None), |window, cx, panel_cx| {
         let m = shared(cx);
         let bar_m = m.clone();
-        let bar = fn_view(
+        let bar = model_view(
             None,
             move |palette, window, cx| {
-                let pulse = critical_pulse(window, cx).map(Pulse::Critical).or_else(|| charging_pulse(&bar_m, window, cx).map(Pulse::Charging));
+                let pulse = Pulse::of(&bar_m, cx);
                 // `[plugins.settings.power] bar_percent`: the charge beside the battery.
                 let show_percent = crate::state::config(cx).read(cx).get().plugins.setting(ID, "bar_percent", true);
                 chip_view(&bar_m, palette, window, pulse, low_percent(cx), show_percent)
@@ -1681,10 +1694,18 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
+        // The low-battery pulse starts and ends with the power policy.
+        if let Some(policy) = crate::powerctl::battery::policy(cx) {
+            let mut was = crate::powerctl::battery::critical(cx);
+            super::follow_with(&bar, &policy, move |_, cx| {
+                let now = crate::powerctl::battery::critical(cx);
+                std::mem::replace(&mut was, now) != now
+            }, cx);
+        }
         let first_w = if crate::state::config(cx).read(cx).get().power.panel_style == PowerPanelStyle::Classic { CLASSIC_W } else { MODERN_W };
         let size_cell = Rc::new(Cell::new(size(px(first_w), px(PAD * 2.0 + HEADER_H + GAP + LOADING_H))));
         let view = View { p: panel_cx.clone(), m: m.clone(), size_cell: size_cell.clone(), scroll: (gpui::ScrollHandle::new(), crate::scrollbar::ScrollbarState::new()) };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         let cycle_m = m.clone();
         PluginInstance {
             bar: Some(bar),

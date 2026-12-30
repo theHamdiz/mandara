@@ -4,6 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, size};
 use mandara_config::Locale;
@@ -13,7 +14,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelSpec, PluginInstance, 
 use mandara_theme::MandaraPalette;
 use serde_json::json;
 
-use super::domain_view;
+use super::{domain_view, model_view};
 use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use crate::progress_fill as fill;
@@ -169,7 +170,7 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(
         PluginManifest::builtin(ID, mandara_i18n::tk("Language"), mandara_i18n::tk("Switch the interface language instantly"), Some(Zone::Right)),
         |window, cx, panel_cx| {
-            let bar = domain_view(Domains::KEYBOARD,
+            let bar = model_view(
                 None,
                 |palette, _, cx| {
                     let lang = config(cx).read(cx).get().general.locale.lang();
@@ -248,14 +249,10 @@ pub fn register(r: &mut PluginRegistry) {
                     // Every language, two columns; System first. Each option
                     // shows its pack's download.
                     let reduce = config(cx).read(cx).get().motion.reduced(mandara_core::spring::system_reduced_motion());
-                    let mut wakes = Vec::new();
-                    let status = fills.borrow_mut().frame(reduce, window, |after| wakes.push(after));
-                    for after in wakes {
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(after).await;
-                            cx.update(|cx| cx.refresh_windows());
-                        })
-                        .detach();
+                    let mut wake: Option<Duration> = None;
+                    let status = fills.borrow_mut().frame(reduce, window, |after| wake = Some(wake.map_or(after, |w| w.min(after))));
+                    if let Some(after) = wake {
+                        super::panel_fx::redraw_in(after, window, cx);
                     }
                     let status_of = |lang: Lang| status.get(&lang).cloned().unwrap_or((fill::IDLE, None));
                     let mut options = vec![option(

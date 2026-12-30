@@ -644,6 +644,9 @@ impl SidebarTabs {
             Sel::Tab(id) => id.as_str(),
             Sel::Notifications => NOTIFICATIONS_TAB,
         };
+        if let Some(handle) = self.scroll.get(key) {
+            return handle.clone();
+        }
         self.scroll.entry(key.to_string()).or_default().clone()
     }
 

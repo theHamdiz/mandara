@@ -863,8 +863,13 @@ fn drag_listeners(view: gpui::Entity<SnipView>) -> impl IntoElement {
                         this.drag_to(p, cx);
                     } else {
                         // Hover: the cursor follows the handle under it.
+                        // The rest of the overlay stands still.
+                        let shows = |this: &SnipView| (this.cursor(), this.window_at(this.pointer));
+                        let before = shows(this);
                         this.pointer = p;
-                        cx.notify();
+                        if shows(this) != before {
+                            cx.notify();
+                        }
                     }
                 });
             });

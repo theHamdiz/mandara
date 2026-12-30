@@ -18,7 +18,7 @@ use mandara_services::net_speed::{self as ns, LinkKind, Sample, Unit};
 use mandara_core::ToGpui;
 use mandara_theme::MandaraPalette;
 
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::redraw_in;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -69,7 +69,7 @@ struct Raw {
 }
 
 fn read_raw() -> Raw {
-    let temps = crate::widgets::sensors::read_temperatures(std::path::Path::new("/sys/class/hwmon"));
+    let temps = crate::widgets::sensors::read_temperatures(std::path::Path::new("/"));
     Raw {
         cpu: read_cpu_times(),
         mem: read_mem_usage(),
@@ -160,7 +160,7 @@ pub fn register(r: &mut PluginRegistry) {
         PluginManifest::builtin(ID, tk("Mini stats"), tk("CPU, memory, network, temperature and battery as compact numbers"), Some(Zone::Left)).opt_in(),
         |window, cx, _| {
             let live = Rc::new(RefCell::new(Live::default()));
-            let bar = fn_view(None, move |palette, window, cx| view(&live, palette, window, cx), window, cx);
+            let bar = model_view(None, move |palette, window, cx| view(&live, palette, window, cx), window, cx);
             PluginInstance { bar: Some(bar), ..PluginInstance::empty() }
         },
     );

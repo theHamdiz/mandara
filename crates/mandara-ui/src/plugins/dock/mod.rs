@@ -426,7 +426,14 @@ fn track_windows(cx: &mut App) {
     });
     update(cx);
     let on_windows = update.clone();
-    cx.observe(&windows, move |_, cx| on_windows(cx)).detach();
+    let mut seen = windows.read(cx).arrangement();
+    cx.observe(&windows, move |windows, cx| {
+        let now = windows.read(cx).arrangement();
+        if now != std::mem::replace(&mut seen, now) {
+            on_windows(cx);
+        }
+    })
+    .detach();
     let on_catalog = update.clone();
     cx.observe(&catalog, move |catalog, cx| {
         *apps.borrow_mut() = catalog.read(cx).apps.clone();
@@ -728,7 +735,7 @@ impl DockView {
             this.dirty = true;
             cx.notify();
         };
-        cx.observe(&windows, move |this, _, cx| mark(this, cx)).detach();
+        crate::windows::observe_arrangement(&windows, cx, mark).detach();
         cx.observe(&config(cx), |this: &mut Self, store, cx| {
             let (overrides, unknown) = {
                 let next = store.read(cx).get();

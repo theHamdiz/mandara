@@ -23,7 +23,7 @@ use mandara_i18n::{t, tk};
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_theme::MandaraPalette;
 
-use super::fn_view;
+use super::model_view;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -128,7 +128,7 @@ pub fn register(r: &mut PluginRegistry) {
             Some(Zone::Right),
         ),
         |window, cx, _| PluginInstance {
-            bar: Some(fn_view(None, view, window, cx)),
+            bar: Some(model_view(None, view, window, cx)),
             on_click: Some(Rc::new(|window, cx| {
                 crate::bar_menu::open_from_chip(menu_rows(profile_names()), window, cx);
             })),

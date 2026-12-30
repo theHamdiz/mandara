@@ -7,7 +7,7 @@ use mandara_plugins::{
 };
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use crate::icons::icon;
 use crate::state::{config, shell};
 use crate::wallpaper::{apply, directory, list};
@@ -28,7 +28,7 @@ pub fn register(r: &mut PluginRegistry) {
             Some(Zone::Right),
         ),
         |window, cx, _| {
-            let bar = fn_view(
+            let bar = model_view(
                 None,
                 |palette, _, _| {
                     div()

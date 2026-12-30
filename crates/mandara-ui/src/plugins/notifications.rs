@@ -938,9 +938,10 @@ fn send_reply(cx: &mut App) {
 }
 
 /// The inline-reply composer shown at the top of the notification center.
-fn reply_composer(state: &NotificationsState, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn reply_composer(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = REPLY.with(|r| r.borrow().as_ref().map(|r| r.id))?;
-    let Some(n) = state.items.iter().find(|n| n.id == id && n.can_reply()) else {
+    let answered = hub(cx).read(cx).notifications.items.iter().find(|n| n.id == id && n.can_reply()).cloned();
+    let Some(n) = answered else {
         end_reply();
         return None;
     };
@@ -1057,7 +1058,7 @@ pub fn register(r: &mut PluginRegistry) {
                     end_reply();
                     swipe.update(cx, |s, _| { s.clear(); });
                 }
-                let composer = reply_composer(&hub.read(cx).notifications.clone(), palette, window, cx);
+                let composer = reply_composer(palette, window, cx);
                 let alive = swipe.read(cx).id().is_none_or(|id| hub.read(cx).notifications.items.iter().any(|n| n.id == id));
                 let frame = swipe::Controller::frame(&swipe, alive, window, cx);
                 // Borrow this frame's history instead of cloning it.

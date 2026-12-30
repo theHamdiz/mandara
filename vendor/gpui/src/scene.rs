@@ -312,7 +312,7 @@ impl Scene {
         };
         let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
 
-        if clipped_bounds.is_empty() && !(self.keep_clipped && matches!(primitive, Primitive::Quad(_) | Primitive::Shadow(_) | Primitive::PolychromeSprite(_))) {
+        if clipped_bounds.is_empty() && !(self.keep_clipped && matches!(primitive, Primitive::Quad(_) | Primitive::Shadow(_) | Primitive::MonochromeSprite(_) | Primitive::PolychromeSprite(_))) {
             return false;
         }
 

@@ -644,11 +644,21 @@ impl Global for Menu {}
 
 /// Opens `item`'s menu (or the dock menu when `space`) over `anchor` in
 /// output coordinates.
-pub fn open(item: Item, space: bool, force: bool, monitor: String, anchor: (f32, f32, f32, f32), cx: &mut App) {
+pub fn open(mut item: Item, space: bool, force: bool, monitor: String, anchor: (f32, f32, f32, f32), cx: &mut App) {
     let cfg = config(cx).read(cx).get().dock.clone();
     if let Some(h) = cx.try_global::<Menu>().and_then(|m| m.0) {
         let _ = h.update(cx, |_, window, _| window.remove_window());
         super::popover_closed(h.into(), cx);
+    }
+    // The dock leaves its items as they are while windows only change
+    // their titles; the menu lists them by their latest.
+    if let Some(windows) = crate::windows::windows(cx) {
+        let list = windows.read(cx).list();
+        for w in &mut item.windows {
+            if let Some(now) = list.iter().find(|now| now.id == w.id) {
+                w.title.clone_from(&now.title);
+            }
+        }
     }
     let desktop_id = item.desktop.as_ref().map(|d| d.id.clone());
     let facts = Facts {
