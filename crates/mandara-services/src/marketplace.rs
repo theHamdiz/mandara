@@ -17,6 +17,7 @@
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mandara_i18n::{t, tf};
@@ -487,16 +488,19 @@ fn found_in(all: Result<Results, String>, query: &str) -> Option<Results> {
 /// young enough, or GitHub's. An older one serves while GitHub can't.
 fn list(keep_going: &mut impl FnMut() -> bool) -> Result<Results, String> {
     let (path, url) = (list_cache_path(), search_url("", 1));
-    if let Some(saved) = saved_list(&path, &url, Some(now_secs())) {
+    if let Some((at, saved)) = saved_list(&path, &url, Some(now_secs())) {
+        LIST_READ.store(at, Ordering::Relaxed);
         return Ok(saved);
     }
     match asked("", keep_going) {
         Ok(results) => {
-            save_list(&path, &url, &results, now_secs());
+            let at = now_secs();
+            save_list(&path, &url, &results, at);
+            LIST_READ.store(at, Ordering::Relaxed);
             Ok(results)
         }
         Err(error) if keep_going() => match saved_list(&path, &url, None) {
-            Some(old) => {
+            Some((_, old)) => {
                 tracing::info!("the plugin store shows its last list: {error}");
                 Ok(old)
             }
@@ -577,14 +581,25 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The saved list for `url`: at `now` only while it is young enough,
+/// When the list in use was read from GitHub, seconds since the epoch.
+static LIST_READ: AtomicU64 = AtomicU64::new(0);
+
+/// How long until the whole list is worth asking for again. While GitHub
+/// can't be asked, that is a few minutes.
+pub fn list_wait() -> Duration {
+    const RETRY: Duration = Duration::from_secs(10 * 60);
+    let age = now_secs().saturating_sub(LIST_READ.load(Ordering::Relaxed));
+    LIST_CACHE_TTL.checked_sub(Duration::from_secs(age)).filter(|left| !left.is_zero()).unwrap_or(RETRY)
+}
+
+/// The saved list for `url` and when it was read: at `now` only while it is young enough,
 /// without it at any age.
-fn saved_list(path: &Path, url: &str, now: Option<u64>) -> Option<Results> {
+fn saved_list(path: &Path, url: &str, now: Option<u64>) -> Option<(u64, Results)> {
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(MAX_LIST_CACHE_BYTES).read_to_end(&mut bytes).ok()?;
     let saved: SavedList = serde_json::from_slice(&bytes).ok()?;
     let fresh = now.is_none_or(|now| now.checked_sub(saved.saved_at).is_some_and(|age| age < LIST_CACHE_TTL.as_secs()));
-    (saved.url == url && fresh).then_some(Results { items: saved.items, total: saved.total })
+    (saved.url == url && fresh).then_some((saved.saved_at, Results { items: saved.items, total: saved.total }))
 }
 
 fn save_list(path: &Path, url: &str, results: &Results, now: u64) {
@@ -1225,7 +1240,7 @@ mod tests {
         assert_eq!(saved_list(&path, "api/list", Some(100)), None);
         save_list(&path, "api/list", &list, 100);
         let hours = LIST_CACHE_TTL.as_secs();
-        assert_eq!(saved_list(&path, "api/list", Some(100 + hours - 1)), Some(list), "reopening the store asks nothing");
+        assert_eq!(saved_list(&path, "api/list", Some(100 + hours - 1)), Some((100, list)), "reopening the store asks nothing");
         for (url, now) in [("api/list", 100 + hours), ("api/list", 99), ("other/list", 101)] {
             assert_eq!(saved_list(&path, url, Some(now)), None, "{url} {now}");
         }

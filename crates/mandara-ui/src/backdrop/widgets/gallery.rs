@@ -309,6 +309,15 @@ mod made_looks {
         (x as f32 * k, y as f32 * k, (x + p.width()) as f32 * k, (y + p.height()) as f32 * k)
     }
 
+    /// The box `w` is laid out in, whether the display cuts it or not: left,
+    /// top, right, bottom.
+    fn takes(now: &DateTime<Local>, w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> (f32, f32, f32, f32) {
+        let names: [&str; 0] = [];
+        let output = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary: palette.primary, fonts, depth: false, subject: None, safe: Insets::default() };
+        let laid = super::super::lay_out(w, &output, &sample_scene(w, palette, size.0), None, now, text).unwrap();
+        (laid.origin.0, laid.origin.1, laid.origin.0 + laid.comp.size.0, laid.origin.1 + laid.comp.size.1)
+    }
+
     /// Times a face reads long at: a word clock's lines, a greeting, wide digits.
     const MOMENTS: [(u32, u32); 6] = [(0, 0), (0, 25), (4, 20), (11, 35), (12, 22), (20, 19)];
 
@@ -367,12 +376,16 @@ mod made_looks {
                                 let (x, y) = (fx * (dw - cw) + w.place.x * dw, fy * (dh - ch) + w.place.y * dh);
                                 (x, y, x + cw, y + ch)
                             }
-                            _ => stands(&at(MOMENTS[n as usize]), w, size, &fonts, &palette, &mut text),
+                            _ => {
+                                let now = at(MOMENTS[n as usize]);
+                                let (l, t, r, b) = takes(&now, w, size, &fonts, &palette, &mut text);
+                                assert!(l >= -1.0 && t >= -1.0 && r <= size.0 as f32 + 1.0 && b <= size.1 as f32 + 1.0, "{art:?} {n} on {size:?}: {} at {l} {t} {r} {b}", w.kind.id());
+                                stands(&now, w, size, &fonts, &palette, &mut text)
+                            }
                         };
                         boxes.push((w.kind.id(), at));
                     }
                     for (i, (a, x)) in boxes.iter().enumerate() {
-                        assert!(x.0 >= -1.0 && x.1 >= -1.0 && x.2 <= size.0 as f32 + 1.0 && x.3 <= size.1 as f32 + 1.0, "{art:?} {n}: {a} at {x:?}");
                         for (b, y) in &boxes[..i] {
                             let over = (x.2.min(y.2) - x.0.max(y.0)).min(x.3.min(y.3) - x.1.max(y.1));
                             assert!(over <= 12.0, "{art:?} {n} on {size:?}: {a} {x:?} over {b} {y:?}\n{:?}", made.def);

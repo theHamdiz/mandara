@@ -260,6 +260,7 @@ fn grid(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize) {
     /// A stronger line at every so many squares.
     const MAJOR: usize = 4;
     let slot = w / count as f32;
+    let line = line.min(w).min(h);
     let half = line / 2.0;
     let tone = |i: usize| if i.is_multiple_of(MAJOR) { 0.7 } else { 0.28 };
     for i in 0..=count {
@@ -411,7 +412,9 @@ fn skyline(out: &mut Vec<Mark>, (w, h): Pt, count: usize, dice: &mut Dice) {
 /// a bud at the tip.
 fn sprig(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut Dice) {
     let bend = w.min(h) * dice.within(0.10, 0.18) * if dice.below(2) == 0 { 1.0 } else { -1.0 };
-    let bud = (w * 0.045).max(line);
+    let line = line.min(w).min(h * 0.5);
+    // (The bud and as much again below it, at most half the height.)
+    let bud = (w * 0.045).max(line).min(w * 0.25).min(h * 0.25);
     let stem = |t: f32| (w / 2.0 + bend * (t * PI * 1.1).sin(), h - (h - bud * 2.0) * t);
     out.push(Mark::new(MarkKind::Polyline { pts: (0..=CURVE).map(|i| stem(i as f32 / CURVE as f32)).collect(), width: line }, InkRole::Fg));
     let tip = stem(1.0);
@@ -528,6 +531,20 @@ mod tests {
                             let (x0, y0, x1, y1) = m.bounds();
                             let slack = w.max(h) * 0.02 + 6.0;
                             assert!([x0, y0, x1, y1].iter().all(|v| v.is_finite()) && x0 >= -slack && y0 >= -slack && x1 <= w + slack && y1 <= h + slack, "{shape:?} {count} {seed} in {w}×{h}: {m:?}");
+                        }
+                    }
+                }
+            }
+            // The smallest and flattest boxes, with the thickest line.
+            for (w, h) in [(2.0, 2.0), (2.0, 300.0), (300.0, 2.0), (400.0, 20.0)] {
+                let h = if shape.round() { w } else { h };
+                for (count, line) in [(1, 40.0), (40, 40.0), (6, 3.0)] {
+                    for m in marks(shape, (w, h), line, count, 5) {
+                        let (x0, y0, x1, y1) = m.bounds();
+                        assert!([x0, y0, x1, y1].iter().all(|v| v.is_finite()), "{shape:?} {count} in {w}×{h}: {m:?}");
+                        if matches!(shape, DecorShape::Grid | DecorShape::Sprig) {
+                            let slack = w.max(h) * 0.02 + 6.0;
+                            assert!(x0 >= -slack && y0 >= -slack && x1 <= w + slack && y1 <= h + slack, "{shape:?} {count} in {w}×{h}: {m:?}");
                         }
                     }
                 }

@@ -809,7 +809,8 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
         components,
         motion: Some(draw_motion(seed, wishes)),
         ink: art::ink(art, seed),
-        // Between the pills of a bottom bar there is room for a dock.
+        // Between the pills of a bottom bar there is room for a dock
+        // (its items leave the middle to it).
         dock: if shares_edge(seed, placed) { LookDock::On { magnification: false } } else { parent.dock },
         inked_widgets: false,
         launcher: Some(Dice::new(seed, "launcher").pick(&crate::workflow::LAUNCHER_LOOKS).id),
@@ -817,7 +818,7 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
     };
     let accent = accent_of(&def);
     let widgets = art::desktop(&def, art, scene, seed, wishes);
-    Made { name: two_words(seed, accent, dark), seed, art, widgets, def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill) }
+    Made { name: two_words(seed, accent, dark), seed, art, widgets, def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill, shares_edge(seed, placed)) }
 }
 
 /// Whether the dock sits between the pills of a bottom bar.
@@ -941,7 +942,7 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
         // Deleted meanwhile: the desktop stays, as when a Look that is on is
         // deleted.
         if looks::find(&trial.back).is_none() && user_looks::find(&trial.back).is_none() {
-            next.looks.active.clear();
+            looks::aside::no_look(&mut next);
         }
         return Ok(next);
     }

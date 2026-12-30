@@ -922,6 +922,9 @@ pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Opti
     let trial = crate::look_maker::trying(cfg).is_some();
     let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| whole && ["motion", "launcher.look", "dock.magnification"].contains(s) || trial && *s == "motion" || active.is_some_and(|l| l.sets(s))).collect();
     hold(&mut delta, cfg, &held);
+    if whole {
+        hold(&mut delta, cfg, looks::WHOLE_BAR_PATHS);
+    }
     delta
 }
 

@@ -82,24 +82,27 @@ pub fn forget(c: &mut ShellConfig, id: &str) {
     let theirs = take(list, id);
     put(list, SHARED, theirs);
     if c.looks.active == id {
-        // As the desktop is now, it is yours: nothing on it leaves.
-        let mine = take(list, SHARED);
-        let room = MAX_WIDGETS.saturating_sub(list.items.len());
-        let (mut back, mut rest) = (mine, Vec::new());
-        if back.len() > room {
-            rest = back.split_off(room);
-        }
-        put(list, SHARED, rest);
-        for mut w in back {
-            if list.items.iter().any(|x| x.id == w.id) {
-                w.id = list.next_id(w.kind.id());
-            }
-            list.items.push(w);
-        }
-        c.looks.active.clear();
-        c.looks.whole_desktop = false;
+        no_look(c);
     }
     LooksState::set_hidden(&mut c.looks.hidden, id, false);
+}
+
+/// No Look is on any more, and the desktop stays as it is: all of it is
+/// yours now, so nothing on it leaves, and what was set aside is back.
+pub(crate) fn no_look(c: &mut ShellConfig) {
+    let list = &mut c.desktop.widgets;
+    let mut back = take(list, SHARED);
+    let room = MAX_WIDGETS.saturating_sub(list.items.len());
+    let rest = back.split_off(room.min(back.len()));
+    put(list, SHARED, rest);
+    for mut w in back {
+        if list.items.iter().any(|x| x.id == w.id) {
+            w.id = list.next_id(w.kind.id());
+        }
+        list.items.push(w);
+    }
+    c.looks.active.clear();
+    c.looks.whole_desktop = false;
 }
 
 /// Whether anything of `c` names your Look `id`: it is on, put away, or has

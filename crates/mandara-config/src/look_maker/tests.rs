@@ -398,6 +398,58 @@ fn nothing_of_the_desktop_before_stays_on_it() {
     assert_eq!(yours(&next), 3, "{:?}", kinds(&next));
 }
 
+/// A look of yours is deleted while another is tried on: what you had put on
+/// its desktop is yours, and there when you go back.
+#[test]
+fn a_note_of_a_deleted_look_is_back_too() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind};
+    let mut mine = make(3, &Wishes::default()).look("Mine", false, "").apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+    mine.looks.active = "a-look-of-mine".into();
+    mine.desktop.widgets.add(DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() });
+    let notes = |c: &ShellConfig| c.desktop.widgets.items.iter().filter(|w| w.kind.id() == "note").count();
+    let mut on = try_on(&make(4, &Wishes::default()).look("Other", false, ""), &mine).unwrap();
+    assert_eq!(notes(&on), 0);
+    looks::aside::forget(&mut on, "a-look-of-mine");
+    let back = put_back(&on).unwrap();
+    assert_eq!((notes(&back), back.looks.active.as_str(), back.looks.whole_desktop), (1, "", false));
+}
+
+/// The bar's details and a dock between its pills arrive as they were drawn,
+/// whatever your own bar and dock are like.
+#[test]
+fn a_made_bar_arrives_as_it_was_drawn() {
+    use crate::schema::BarPillRows;
+    let mut odd = ShellConfig::default();
+    let bar = odd.bar_mut();
+    (bar.pill_rows, bar.shadow, bar.tint, bar.rim_width, bar.item_capsules, bar.floating_frame) = (BarPillRows::Double, !bar.shadow, 0.33, 3.0, !bar.item_capsules, !bar.floating_frame);
+    let mut dockless = ShellConfig::default();
+    dockless.plugins.enabled.push(crate::dock::DOCK_PLUGIN_ID.into());
+    let details = |c: &ShellConfig| {
+        let t = crate::profiles::to_table(c).unwrap();
+        looks::WHOLE_BAR_PATHS.iter().map(|p| crate::profiles::get_path(&t, &crate::profiles::bar_path(c, p)).cloned().unwrap()).collect::<Vec<_>>()
+    };
+    let (mut rows, mut docks) = (0, 0);
+    let pills = Wishes { own: Own { bar: Some(Bar::Plain(BarLayout::FloatingPills)), ..Own::default() }, ..Wishes::default() };
+    for wishes in [Wishes::default(), pills] {
+        for seed in seeds(120) {
+            let made = make(seed, &wishes);
+            let look = ul::parse(&look_text(&made.look("Drawn", false, ""))).unwrap();
+            let [fresh, over, with_dock] = [&ShellConfig::default(), &odd, &dockless].map(|c| look.apply(c, LookOptions::default()).unwrap());
+            assert_eq!(details(&fresh), details(&over), "{made:?}");
+            rows += usize::from(fresh.bar().pill_rows != BarPillRows::Single);
+            assert_eq!(fresh.dock.share_bar_edge, made.shares_edge() && fresh.dock_inline_blocker(None).is_none());
+            for c in [&fresh, &over, &with_dock] {
+                if c.dock.share_bar_edge {
+                    docks += 1;
+                    assert!(c.dock_enabled(), "{made:?}");
+                    assert_eq!(c.dock_inline_blocker(None), None, "{made:?}");
+                }
+            }
+        }
+    }
+    assert!(rows > 20 && docks > 20, "{rows} {docks}");
+}
+
 /// Every surface it dresses is as you had it once it is off, though you
 /// changed one meanwhile.
 #[test]
@@ -406,19 +458,20 @@ fn every_surface_comes_back() {
     (mine.dock.opacity, mine.panels.opacity, mine.sidebar.look.radius) = (0.45, 0.9, 7.0);
     mine.lock.clock_scale = 1.4;
     let before = looks::before_snapshot(&mine, "").unwrap();
+    let dressed = || looks::WHOLE_PATHS.iter().chain(looks::WHOLE_BAR_PATHS);
     let whole = |c: &ShellConfig| {
         let t = crate::profiles::to_table(c).unwrap();
-        looks::WHOLE_PATHS.iter().map(|p| crate::profiles::get_path(&t, p).cloned()).collect::<Vec<_>>()
+        dressed().map(|p| crate::profiles::get_path(&t, &crate::profiles::bar_path(c, p)).cloned()).collect::<Vec<_>>()
     };
     for seed in seeds(60) {
         let mut on = make(seed, &Wishes::default()).look("On", false, "").apply(&mine, LookOptions::default()).unwrap();
         assert_ne!(whole(&on), whole(&mine));
         on.panels.opacity = 0.77;
-        for ((path, back), was) in looks::WHOLE_PATHS.iter().zip(whole(&looks::restore(&on, &before).unwrap())).zip(whole(&mine)) {
+        for ((path, back), was) in dressed().zip(whole(&looks::restore(&on, &before).unwrap())).zip(whole(&mine)) {
             assert_eq!(back, was, "{path}");
         }
         let (after, straight) = (looks::LOOKS[0].apply(&on, LookOptions::default()), looks::LOOKS[0].apply(&mine, LookOptions::default()));
-        for ((path, after), straight) in looks::WHOLE_PATHS.iter().zip(whole(&after)).zip(whole(&straight)) {
+        for ((path, after), straight) in dressed().zip(whole(&after)).zip(whole(&straight)) {
             assert_eq!(after, straight, "{path}");
         }
     }

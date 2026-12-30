@@ -1608,7 +1608,7 @@ notifications, the volume pill, the lock screen, the power menu, the
 wallpaper picker and the desktop menu. Your own widgets that no look
 replaces (notes, weather, photos and the rest) are set aside, never deleted
 (`desktop.widgets.aside`), and are back with *Put back*, *Restore my look*
-or any other look; what the look set returns to what you had. Which corners
+or an ordinary look (each whole desktop keeps a set of its own); what the look set returns to what you had. Which corners
 do what, where notifications pop up and which edge the dock is on stay
 yours.
 

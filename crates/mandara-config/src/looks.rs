@@ -826,6 +826,25 @@ const EXTRA_PATHS: &[&str] = &[
     "style.ink",
 ];
 
+/// Details of the bar no built-in Look says anything about, so that nothing
+/// tells them apart from the parent's: a Look that brings a whole desktop
+/// holds them as they are.
+pub const WHOLE_BAR_PATHS: &[&str] = &[
+    "bar.separator",
+    "bar.item_shape",
+    "bar.icon_shape",
+    "bar.icon_fill",
+    "bar.capsule_fill",
+    "bar.item_capsules",
+    "bar.capsule_outline",
+    "bar.rim_width",
+    "bar.rim_intensity",
+    "bar.shadow",
+    "bar.tint",
+    "bar.floating_frame",
+    "bar.pill_rows",
+];
+
 /// What only a Look that brings a whole desktop sets: how every other
 /// surface looks. (Their behaviour, sizes and contents stay yours.)
 pub const WHOLE_PATHS: &[&str] = &[
@@ -1239,7 +1258,7 @@ impl LookDef {
         let widgets = merge_widgets(&mut c, target);
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
-        let wants = self.wants(&placed, &c);
+        let wants = self.wants(&placed, &c, whole);
         // What the previous look switched on and this one doesn't need goes
         // back off; what both need stays on (and stays the looks' doing).
         undo_plugins(&mut c, &prev, &wants);
@@ -1300,9 +1319,13 @@ impl LookDef {
 
     /// The plugins to switch on for the layout that was placed: the dock
     /// when the look shows it, and every shipped-off item it laid out.
-    fn wants(&self, placed: &[String], c: &ShellConfig) -> Vec<String> {
+    ///
+    /// `whole`: a Look over this one that brings a whole desktop. One drawn
+    /// with the dock between the bar's pills needs the dock, whatever this one
+    /// says about it.
+    fn wants(&self, placed: &[String], c: &ShellConfig, whole: bool) -> Vec<String> {
         let mut wants: Vec<String> = Vec::new();
-        if c.dock.media_chip || matches!(self.dock, LookDock::On { .. }) {
+        if c.dock.media_chip || matches!(self.dock, LookDock::On { .. }) || whole && c.dock.share_bar_edge {
             wants.push(DOCK_ID.to_string());
         }
         for id in OPT_IN_ITEMS {

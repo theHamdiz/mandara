@@ -88,6 +88,8 @@ pub struct Market {
     pub(super) message: Option<(bool, String)>,
     /// Debounced search after typing.
     search_task: Option<gpui::Task<()>>,
+    /// Asks again once the list has aged ([`StudioView::market_stay_fresh`]).
+    fresh_task: Option<gpui::Task<()>>,
 }
 
 impl Market {
@@ -237,6 +239,7 @@ impl StudioView {
                             && let Some(old) = this.market.cached.keys().find(|key| !key.is_empty() && **key != this.market.searched).cloned() { this.market.cached.remove(&old); }
                         this.market.cached.insert(this.market.searched.clone(), catalog.clone());
                     }));
+                    this.market_stay_fresh(cx);
                     cx.notify();
                 }).is_err() { break; }
             }
@@ -405,6 +408,22 @@ impl StudioView {
             self.market.primed = true;
             self.market_search(priming_query(self.plugins_tab, &self.store.query).to_owned(), cx);
         }
+    }
+
+    /// Asks for the list again once it is old, for as long as the Plugins
+    /// page stays open. Left meanwhile, the next visit asks.
+    fn market_stay_fresh(&mut self, cx: &mut Context<Self>) {
+        self.market.fresh_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(marketplace::list_wait()).await;
+            let _ = this.update(cx, |studio, cx| {
+                if studio.section == crate::registry::Section::Plugins && !studio.market.hidden {
+                    let query = studio.market.searched.clone();
+                    studio.market_search(query, cx);
+                } else {
+                    studio.market.primed = false;
+                }
+            });
+        }));
     }
 
     /// Searches the marketplace for the store query: after a typing pause

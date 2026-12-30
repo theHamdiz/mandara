@@ -265,7 +265,7 @@ impl ShellConfig {
     /// Why the dock cannot share the bottom bar's edge right now, if anything
     /// blocks it: on `monitor`, or with `None` on every display (nothing
     /// blocks it once one display's bottom bar has room for it).
-    pub fn dock_inline_blocker(&self, monitor: Option<&str>) -> Option<DockInlineBlocker> {
+    pub fn dock_inline_blocker<'a>(&'a self, monitor: Option<&'a str>) -> Option<DockInlineBlocker> {
         use crate::dock::DockPosition;
 
         if self.dock_position() != DockPosition::Bottom {
@@ -281,30 +281,19 @@ impl ShellConfig {
                 None => Some(DockInlineBlocker::NoBottomFloatingPillsBar),
             };
         }
-        // (The main bar on every display is at the edge wherever it is at the
-        // bottom: no other bar gets there.)
-        let at_every_bottom = |bar: &BarConfig| {
-            bar.enabled
-                && bar.position == BarPosition::Bottom
-                && bar.displays == crate::outputs::ScreenSet::default()
-                && self.displays.surfaces.bar == crate::outputs::ScreenSet::default()
-                && bar.monitors.trim().is_empty()
-        };
-        let everywhere = self.bars.primary().is_some_and(at_every_bottom);
-        let primary = self.bars.primary_id();
+        // Every display a setting names, and one that none does.
+        const UNNAMED: &str = "\0";
+        let named = |set: &'a crate::outputs::ScreenSet| set.outputs.iter().map(String::as_str);
+        let bars = self.bars.in_order().flat_map(|(_, bar)| named(&bar.displays).chain(bar.monitors.split(',')));
+        let outputs = bars.chain(named(&self.displays.surfaces.bar)).chain(self.displays.primary.as_deref());
         let mut first = None;
-        for (id, bar) in self.bars.in_order() {
-            if !bar.enabled
-                || bar.position != BarPosition::Bottom
-                || (everywhere && primary != Some(id))
-            {
-                continue;
+        for name in outputs.map(str::trim).filter(|name| !name.is_empty()).chain([UNNAMED]) {
+            // (`?`: this display's bar has room, so nothing blocks it.)
+            let blocker = self.dock_inline_blocker(Some(name))?;
+            // What a bar there says is more use than that there is none.
+            if first.is_none() || first == Some(DockInlineBlocker::NoBottomFloatingPillsBar) {
+                first = Some(blocker);
             }
-            // (`?`: this bar has room, so nothing blocks it.)
-            let joined = primary == Some(id) && self.side_bars_join();
-            let crowded = self.bars.in_order().any(|(other, bar)| other != id && at_every_bottom(bar));
-            let blocker = bar_inline_blocker(bar, joined, crowded)?;
-            first = first.or(Some(blocker));
         }
         Some(first.unwrap_or(DockInlineBlocker::NoBottomFloatingPillsBar))
     }
@@ -3175,6 +3164,24 @@ mod dock_inline_tests {
         let on = eligible_cfg();
         let saved: ShellConfig = toml::from_str(&toml::to_string(&on).unwrap()).unwrap();
         assert!(saved.dock.share_bar_edge);
+    }
+
+    #[test]
+    fn two_bars_on_the_same_display_leave_the_dock_no_room() {
+        use crate::outputs::{ScreenChoice, ScreenSet};
+        let only = |name: &str| ScreenSet { show_on: ScreenChoice::Selected, outputs: vec![name.into()] };
+        let mut cfg = eligible_cfg();
+        cfg.bar_mut().displays = only("DP-1");
+        let pills = cfg.bar().clone();
+        let second = cfg.bars.add(pills, None).unwrap();
+        cfg.bars.get_mut(&second).unwrap().displays = only("DP-1");
+        assert_eq!(cfg.dock_inline_blocker(None), Some(DockInlineBlocker::AnotherBottomBar));
+        // Each on a display of its own: there is room on both.
+        cfg.bars.get_mut(&second).unwrap().displays = only("DP-2");
+        for monitor in [None, Some("DP-1"), Some("DP-2")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), None, "{monitor:?}");
+        }
+        assert_eq!(cfg.dock_inline_blocker(Some("DP-3")), Some(DockInlineBlocker::NoBottomFloatingPillsBar));
     }
 
     #[test]

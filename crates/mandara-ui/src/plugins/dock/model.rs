@@ -1052,17 +1052,15 @@ pub fn fit_inline(
         };
     }
 
-    if icon_units > 0.0 {
-        // Solve `base * icon_units + fixed_px <= budget` and also check the
-        // floor `base + padding * 2.0 <= budget`.
-        let scaled = (budget - fixed_px) / icon_units;
-        if scaled >= min_icon && rest_len(scaled) <= budget + 0.5 {
-            return InlineFit {
-                icon_size: scaled.min(natural_icon),
-                max_magnify: 1.0,
-                fallback: false,
-            };
-        }
+    // Solve `base * icon_units + fixed_px <= budget` and also check the floor
+    // `base + padding * 2.0 <= budget` (all there is to an empty dock).
+    let scaled = if icon_units > 0.0 { (budget - fixed_px) / icon_units } else { budget - padding * 2.0 };
+    if scaled >= min_icon && rest_len(scaled) <= budget + 0.5 {
+        return InlineFit {
+            icon_size: scaled.min(natural_icon),
+            max_magnify: 1.0,
+            fallback: false,
+        };
     }
 
     InlineFit {
@@ -1700,6 +1698,12 @@ mod tests {
         assert!(sticky.fallback);
         let recovered = fit_inline(56.0, 24.0, 8.0, units, fixed, 310.0 + INLINE_HYSTERESIS_PX + 1.0, 1.55, 2.2, true);
         assert!(!recovered.fallback);
+
+        // A dock with nothing in it still is a pill: it shrinks as far.
+        let empty = |budget| fit_inline(56.0, 24.0, 8.0, 0.0, 16.0, budget, 1.55, 2.2, false);
+        assert!(!empty(80.0).fallback && empty(80.0).icon_size == 56.0);
+        assert!(!empty(50.0).fallback && empty(50.0).icon_size == 34.0);
+        assert!(empty(39.0).fallback);
 
         // Wide spread across 20 icons must never exceed the fitted budget.
         let units20 = 20.0;

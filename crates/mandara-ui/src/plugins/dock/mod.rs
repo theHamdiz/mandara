@@ -2615,7 +2615,8 @@ pub fn notify_inline_span(monitor: &str, cx: &mut App) {
     // The strip, cards and panels hear of it once the dock may move in, or
     // has to move out, not of every step of a pill.
     let clear = crate::bar::gaps::inline_span(monitor, cx).is_some_and(|s| s.center_empty);
-    if clear != cx.try_global::<InlineFallbacks>().is_some_and(|f| f.clear.contains(monitor)) {
+    let moves = clear != cx.try_global::<InlineFallbacks>().is_some_and(|f| f.clear.contains(monitor));
+    if moves {
         let set = &mut cx.default_global::<InlineFallbacks>().clear;
         if clear {
             set.insert(monitor.to_string());
@@ -2629,7 +2630,9 @@ pub fn notify_inline_span(monitor: &str, cx: &mut App) {
             let _ = h.update(cx, |_, _, cx| cx.notify());
         }
     }
-    reconcile(cx);
+    if moves {
+        reconcile(cx);
+    }
 }
 
 #[derive(Default)]
