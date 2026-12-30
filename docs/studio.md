@@ -91,7 +91,8 @@ Open any page directly: `mandara studio displays`,
 `mandara studio plugins --plugin weather --settings`.
 
 Every page of the **Desktop** group is split into tabs: a few short groups at
-a time, open from the start. A tab has a link of its own:
+a time, open from the start (Bars → Sidebars is the longer one: its first
+group opens, the rest wait). A tab has a link of its own:
 `mandara studio dock/appearance`, `launcher/search`,
 `notifications/do-not-disturb`, `window-switcher/screen-time`,
 `on-screen-displays/indicators`, `bars/presets`. Search results name the page,
@@ -146,7 +147,7 @@ popup's look and what it shows). A closed section shows a one-line preview
 of what's inside and how many settings it holds, or how many you've
 changed, and its **Reset** works without opening it. The first settings
 section on a page starts open, and every section of a page split into short
-tabs (the Desktop group); the long extras (designed themes, the tag
+tabs (the Desktop group, except Bars → Sidebars); the long extras (designed themes, the tag
 studio, each display's shell surfaces, sound previews) start closed.
 **Expand all** / **Collapse all** sit next to the title of pages with
 several sections, search results open everything, and Studio remembers
