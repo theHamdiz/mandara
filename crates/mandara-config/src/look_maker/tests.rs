@@ -467,6 +467,7 @@ fn every_surface_comes_back() {
         let mut on = make(seed, &Wishes::default()).look("On", false, "").apply(&mine, LookOptions::default()).unwrap();
         assert_ne!(whole(&on), whole(&mine));
         on.panels.opacity = 0.77;
+        (on.bar_mut().pill_rows, on.bar_mut().tint) = (crate::schema::BarPillRows::Auto, 0.41);
         for ((path, back), was) in dressed().zip(whole(&looks::restore(&on, &before).unwrap())).zip(whole(&mine)) {
             assert_eq!(back, was, "{path}");
         }
@@ -475,6 +476,50 @@ fn every_surface_comes_back() {
             assert_eq!(after, straight, "{path}");
         }
     }
+}
+
+/// What your corners do and where notifications pop up stay yours, also over
+/// a parent that sets them, and no made Look carries them.
+#[test]
+fn your_corners_and_notifications_stay() {
+    use crate::{alerts::ToastPosition, desktop::CornerAction};
+    let mut mine = ShellConfig::default();
+    mine.hot_corners.enabled = true;
+    mine.hot_corners.top_left.action = CornerAction::Overview;
+    mine.notifications.position = ToastPosition::BottomLeft;
+    let hidden = Wishes { place: Some(Place::Hidden), ..Wishes::default() };
+    let mut parents = std::collections::HashSet::new();
+    for wishes in [hidden, Wishes::default()] {
+        for seed in seeds(120) {
+            let look = make(seed, &wishes).look("Mine", false, "");
+            parents.insert(look.parent.clone());
+            assert!(!look.sets("hot_corners") && !look.sets("notifications.position"));
+            let on = look.apply(&mine, LookOptions::default()).unwrap();
+            assert_eq!((&on.hot_corners, on.notifications.position), (&mine.hot_corners, mine.notifications.position), "{}", look.parent);
+        }
+    }
+    assert!(parents.contains("zen") && parents.contains("antoniadis-garden"), "{parents:?}");
+}
+
+/// A Look has its own widgets however many of yours come back with it; what
+/// finds no room waits aside.
+#[test]
+fn a_full_desktop_leaves_room_for_the_next_looks_widgets() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind, ranges::MAX_WIDGETS};
+    let note = || DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() };
+    let with_clock = looks::find("night-frame").unwrap();
+    let mut mine = with_clock.apply(&ShellConfig::default(), LookOptions::default());
+    let placed = mine.desktop.widgets.items.len();
+    assert!(placed > 0);
+    while mine.desktop.widgets.items.len() < MAX_WIDGETS {
+        mine.desktop.widgets.add(note());
+    }
+    let mut on = try_on(&make(1, &Wishes::default()).look("First", false, ""), &mine).unwrap();
+    on.desktop.widgets.add(note());
+    let next = with_clock.apply(&on, LookOptions::default());
+    let (looks, notes): (Vec<_>, Vec<_>) = next.desktop.widgets.items.iter().partition(|w| ul::portable_kind(&w.kind));
+    assert_eq!((looks.len(), notes.len()), (placed, MAX_WIDGETS - placed));
+    assert_eq!(next.desktop.widgets.aside.iter().map(|a| a.widgets.len()).sum::<usize>(), 1);
 }
 
 /// Every direction is reached, stays itself and keeps to what it may hold.

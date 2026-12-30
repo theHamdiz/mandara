@@ -803,18 +803,13 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
 
 /// The outputs that keep something else free than their share of `bar` (the
 /// bar shows there, by the displays' own setting) and `bare`: its pills take
-/// two rows there, or the bar has displays of its own.
+/// two rows there, or the bars have displays of their own.
 fn safe_apart(cfg: &mandara_config::ShellConfig, bar: Insets, bare: Insets, cx: &App) -> Vec<(String, Insets)> {
     crate::outputs::with_geometries(cx, |all| {
-        let here = all.iter().map(|o| (&o.name, safe_on(cfg, &o.name, bare, &crate::bar::gaps::Live::on(cfg, &o.name, cx))));
+        let here = all.iter().map(|o| (&o.name, widgets::safe_insets_on(cfg, &o.name, &crate::bar::gaps::Live::on(cfg, &o.name, cx))));
         let usual = |name: &str| if assignment_any(&cfg.displays, SurfaceKind::Bar, &[name]) { bar } else { bare };
         here.filter(|(name, safe)| *safe != usual(name)).map(|(name, safe)| (name.clone(), safe)).collect()
     })
-}
-
-/// What `output` keeps free, with its bar (if it has one) as it stands.
-fn safe_on(cfg: &mandara_config::ShellConfig, output: &str, bare: Insets, live: &crate::bar::gaps::Live) -> Insets {
-    if cfg.bar_on_output(output) { widgets::safe_insets(cfg, true, live) } else { bare }
 }
 
 /// The widgets part of the scene. Visibility and playback are looked up
@@ -3434,9 +3429,17 @@ mod tests {
         let mut cfg = mandara_config::ShellConfig::default();
         cfg.displays.surfaces.bar = only("DP-1");
         cfg.bar_mut().displays = only("DP-2");
+        let on = |cfg: &mandara_config::ShellConfig, output: &str| widgets::safe_insets_on(cfg, output, &Default::default());
+        let [bar, none] = [true, false].map(|here| widgets::safe_insets(&cfg, here, &Default::default()));
+        assert_eq!((on(&cfg, "DP-1"), on(&cfg, "DP-2")), (none, bar));
+        assert!(bar.top > none.top);
+        // Another bar is kept clear of as well, behind the main one or alone.
+        let mut two = cfg.clone();
+        let second = mandara_config::BarConfig { displays: ScreenSet::default(), ..two.bar().clone() };
+        two.bars.bars.insert("second".into(), second);
+        assert_eq!(on(&two, "DP-1"), bar);
+        assert_eq!(on(&two, "DP-2").top, bar.top * 2.0 - none.top);
         let bare = inset(5.0);
-        assert_eq!(safe_on(&cfg, "DP-1", bare, &Default::default()), bare);
-        assert_eq!(safe_on(&cfg, "DP-2", bare, &Default::default()), widgets::safe_insets(&cfg, true, &Default::default()));
         let scene = Scene { displays: cfg.displays, safe_bare: bare, ..scene };
         assert_eq!(scene.safe_for(&["DP-2".into()]).top, 70.0, "read also where the older setting has no bar");
         assert_eq!(scene.safe_for(&["DP-3".into()]), bare);

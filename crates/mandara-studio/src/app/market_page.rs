@@ -74,6 +74,8 @@ pub struct Market {
     repo_by_id: Rc<HashMap<String, String>>,
     /// The query of the last search (empty = the whole marketplace).
     searched: String,
+    /// Every plugin there is, read with each search.
+    count: Option<u64>,
     /// Releases that failed the compliance check (repository → flag), read
     /// with `installed`.
     pub(super) flags: Rc<BTreeMap<String, Flag>>,
@@ -118,9 +120,18 @@ impl Market {
         self.search_task = None;
     }
 
+    /// Keeps what the last search found, and how many there are in all.
+    fn keep(&mut self, catalog: Arc<Catalog>, count: Option<u64>) {
+        const CACHED_QUERIES: usize = 4;
+        self.count = count.or(self.count);
+        if self.cached.len() >= CACHED_QUERIES && !self.cached.contains_key(&self.searched)
+            && let Some(old) = self.cached.keys().find(|key| !key.is_empty() && **key != self.searched).cloned() { self.cached.remove(&old); }
+        self.cached.insert(self.searched.clone(), catalog);
+    }
+
     /// The size of the whole marketplace, whatever is searched for now.
     fn total(&self) -> Option<usize> {
-        self.cached.get("").and_then(|all| usize::try_from(all.total).ok())
+        self.count.and_then(|count| usize::try_from(count).ok())
     }
 
     fn reopen(&mut self) {
@@ -221,7 +232,11 @@ impl StudioView {
                 let flags = marketplace::flags();
                 let mut local = Some((installed, flags));
                 match marketplace::search_while(&query, || !cancelled.load(Ordering::Relaxed)) {
-                    Ok(found) => { let _ = tx.send_blocking((Ok(Arc::new(previous.merge(found))), local.take())); }
+                    Ok(found) => {
+                        // A search reads the whole list, so this asks GitHub nothing.
+                        let count = if query.is_empty() { Some(found.total) } else { marketplace::search_while("", || !cancelled.load(Ordering::Relaxed)).ok().map(|all| all.total) };
+                        let _ = tx.send_blocking((Ok((Arc::new(previous.merge(found)), count)), local.take()));
+                    }
                     // Superseded: do not flash a cancel error on the Community tab.
                     Err(_) if cancelled.load(Ordering::Relaxed) => {}
                     Err(error) => { let _ = tx.send_blocking((Err(error), local.take())); }
@@ -233,11 +248,9 @@ impl StudioView {
                 if this.update(cx, |this, cx| {
                     if !this.market.requests.is_current(&request) { return; }
                     if let Some((installed, flags)) = local { this.market.apply_local(revision, installed, flags); }
-                    this.market.results = Some(result.inspect(|catalog| {
-                        const CACHED_QUERIES: usize = 4;
-                        if this.market.cached.len() >= CACHED_QUERIES && !this.market.cached.contains_key(&this.market.searched)
-                            && let Some(old) = this.market.cached.keys().find(|key| !key.is_empty() && **key != this.market.searched).cloned() { this.market.cached.remove(&old); }
-                        this.market.cached.insert(this.market.searched.clone(), catalog.clone());
+                    this.market.results = Some(result.map(|(catalog, count)| {
+                        this.market.keep(catalog.clone(), count);
+                        catalog
                     }));
                     this.market_stay_fresh(cx);
                     cx.notify();
@@ -942,14 +955,19 @@ mod tests {
         let of = |total| Arc::new(Catalog::default().merge(marketplace::Results { items: Vec::new(), total }));
         let mut market = Market::default();
         assert_eq!(market.total(), None);
-        market.cached.insert(String::new(), of(42));
-        market.cached.insert("weather".into(), of(3));
+        // The first search may be for something: it knows how many there are.
         market.searched = "weather".into();
+        market.keep(of(3), Some(42));
         assert_eq!(market.total(), Some(42));
         market.reopen();
         assert_eq!(market.total(), Some(42));
-        market.cached.insert(String::new(), of(43));
+        // Read again while you search, and once without an answer.
+        market.keep(of(3), Some(43));
+        market.keep(of(3), None);
         assert_eq!(market.total(), Some(43));
+        market.searched = String::new();
+        market.keep(of(44), Some(44));
+        assert_eq!(market.total(), Some(44));
     }
 
     #[test]

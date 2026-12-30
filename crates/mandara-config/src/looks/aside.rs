@@ -39,15 +39,16 @@ pub(super) fn owner(looks: &LooksState) -> &str {
 /// Sets the widgets of `from` aside and brings those of `to` back.
 ///
 /// What you added while trying a Look on belongs to no Look yet, so it stays
-/// in sight when you go on.
-pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str) {
+/// in sight when you go on. The next Look places `incoming` widgets of its
+/// own; what finds no room beside them stays aside.
+pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str, incoming: usize) {
     if from != to && from != TRIAL_ID {
         let (yours, looks): (Vec<_>, Vec<_>) = std::mem::take(&mut list.items).into_iter().partition(|w| !portable_kind(&w.kind));
         list.items = looks;
         put(list, from, yours);
     }
     let mut back = take(list, to);
-    let room = MAX_WIDGETS.saturating_sub(list.items.iter().filter(|w| !portable_kind(&w.kind)).count());
+    let room = MAX_WIDGETS.saturating_sub(list.items.iter().filter(|w| !portable_kind(&w.kind)).count() + incoming);
     let rest = back.split_off(room.min(back.len()));
     put(list, to, rest);
     for mut w in back {

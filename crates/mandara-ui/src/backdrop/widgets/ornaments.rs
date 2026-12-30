@@ -47,12 +47,38 @@ const OPEN: f32 = 0.56;
 const GOLDEN_ANGLE: f32 = 2.399_963_1;
 /// Points a curve is cut into.
 const CURVE: usize = 48;
+/// The widest line, as a fraction of the box's shorter side: thicker ones
+/// would leave no shape and reach out of the box.
+const WIDEST_LINE: f32 = 1.0 / 8.0;
+
+// How strong the parts are against each other. They are fixed: an ornament
+// is one drawing with one opacity to set, and stays behind what it frames.
+
+/// The circles that hold a figure together.
+const CIRCLE: f32 = 0.6;
+/// How much the outermost ring has faded.
+const RING_FADE: f32 = 0.75;
+/// The innermost orbit, how much the outermost has faded, and a planet's
+/// own ring.
+const ORBIT: f32 = 0.55;
+const ORBIT_FADE: f32 = 0.25;
+const PLANET_RING: f32 = 0.7;
+/// Petals and leaves, which lie over each other.
+const PETAL: f32 = 0.85;
+/// The dry bristles at a brush stroke's end.
+const BRISTLE: f32 = 0.55;
+/// A grid's strong lines and the ones between.
+const GRID_MAJOR: f32 = 0.7;
+const GRID_MINOR: f32 = 0.28;
+/// The lines between a constellation's stars.
+const STAR_LINE: f32 = 0.5;
 
 /// The marks of `shape` in a `w × h` box, `line` px wide where it has lines.
 pub fn marks(shape: DecorShape, (w, h): (f32, f32), line: f32, count: usize, seed: u32) -> Vec<Mark> {
     let mut dice = Dice(u64::from(seed).wrapping_mul(0xd6e8_feb8_6659_fd93));
     let c = (w / 2.0, h / 2.0);
     let r = w.min(h) / 2.0;
+    let line = line.min(w.min(h) * WIDEST_LINE);
     // What holds the box open where nothing is painted.
     let mut out = vec![Mark::new(MarkKind::Rect { x: 0.0, y: 0.0, w, h, radius: 0.0, width: 0.0 }, InkRole::Fg).dim(0.0).flat()];
     match shape {
@@ -121,23 +147,27 @@ fn rays(out: &mut Vec<Mark>, c: Pt, r: f32, count: usize) {
 fn rings(out: &mut Vec<Mark>, c: Pt, r: f32, line: f32, count: usize) {
     for i in 0..count {
         let far = if count > 1 { i as f32 / (count - 1) as f32 } else { 1.0 };
-        out.push(ring(c, r * (OPEN + (1.0 - OPEN) * far), line, every(i, 3)).dim(1.0 - far * 0.75));
+        out.push(ring(c, r * (OPEN + (1.0 - OPEN) * far), line, every(i, 3)).dim(1.0 - far * RING_FADE));
     }
 }
 
 fn orbits(out: &mut Vec<Mark>, c: Pt, r: f32, line: f32, count: usize, dice: &mut Dice) {
+    /// A planet's ring, in planets.
+    const RING_AT: f32 = 1.7;
     let largest = (r * 0.06).max(line * 2.0);
+    // A planet with its ring is wider than one without.
+    let edge = r - largest * RING_AT - line * 0.375;
     for i in 0..count {
         let far = if count > 1 { i as f32 / (count - 1) as f32 } else { 1.0 };
-        let at = (r - largest) * (OPEN + (1.0 - OPEN) * far);
-        out.push(ring(c, at, line, InkRole::Fg).dim(0.55 - far * 0.25));
+        let at = edge * (OPEN + (1.0 - OPEN) * far);
+        out.push(ring(c, at, line, InkRole::Fg).dim(ORBIT - far * ORBIT_FADE));
         // The golden angle keeps the bodies apart, the seed turns them.
         let angle = i as f32 * GOLDEN_ANGLE + dice.within(0.0, 1.2);
         let size = largest * dice.within(0.35, 1.0);
         let body = polar(c, at, angle);
         out.push(disc(body, size, every(i, 2)));
         if i % 3 == 1 {
-            out.push(ring(body, size * 1.7, (line * 0.75).max(0.5), every(i, 2)).dim(0.7));
+            out.push(ring(body, size * RING_AT, line * 0.75, every(i, 2)).dim(PLANET_RING));
         }
     }
 }
@@ -150,21 +180,21 @@ fn star(out: &mut Vec<Mark>, c: Pt, r: f32, line: f32, n: usize) {
         let at = |i: usize| polar(c, r, (i % n) as f32 / n as f32 * TAU - PI / 2.0 + turn);
         out.extend((0..n).map(|i| segment(at(i), at(i + skip), width, ink)));
     };
-    out.push(ring(c, r, line, InkRole::Fg).dim(0.6));
+    out.push(ring(c, r, line, InkRole::Fg).dim(CIRCLE));
     // Close to the rim, so the middle stays open.
     let outer = (n / 4).clamp(2, skip);
     chords(out, r, 0.0, outer, line, InkRole::Accent);
     chords(out, r, PI / n as f32, outer, line * 0.6, InkRole::Fg);
     let inner = r * (outer as f32 * PI / n as f32).cos();
-    out.push(ring(c, inner, line * 0.6, InkRole::Fg).dim(0.6));
+    out.push(ring(c, inner, line * 0.6, InkRole::Fg).dim(CIRCLE));
 }
 
 fn rosette(out: &mut Vec<Mark>, c: Pt, r: f32, line: f32, n: usize) {
     let petal = r / 2.0;
     for i in 0..n {
-        out.push(ring(polar(c, petal, i as f32 / n as f32 * TAU - PI / 2.0), petal, line, every(i, 2)).dim(0.85));
+        out.push(ring(polar(c, petal, i as f32 / n as f32 * TAU - PI / 2.0), petal, line, every(i, 2)).dim(PETAL));
     }
-    out.push(ring(c, r, line, InkRole::Fg).dim(0.6));
+    out.push(ring(c, r, line, InkRole::Fg).dim(CIRCLE));
 }
 
 /// Arches on straight legs, as tall as the box: an arcade of them in a wide
@@ -178,7 +208,7 @@ fn arches(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize) {
 }
 
 fn arch(out: &mut Vec<Mark>, left: f32, (w, h): Pt, line: f32, count: usize) {
-    let outer = (w / 2.0).min(h) - line / 2.0;
+    let outer = (w / 2.0).min(h - line / 2.0) - line / 2.0;
     let c = (left + w / 2.0, outer + line / 2.0);
     for i in 0..count {
         let r = outer * (1.0 - i as f32 / count as f32 * (1.0 - OPEN * 0.6));
@@ -199,7 +229,7 @@ fn brush(out: &mut Vec<Mark>, c: Pt, r: f32, line: f32, dice: &mut Dice) {
     let sweep = TAU * dice.within(0.86, 0.95);
     let (p1, p2) = (dice.within(0.0, TAU), dice.within(0.0, TAU));
     let full = (line * 3.0).min(r * 0.4);
-    let mid = r - full / 2.0 - r * 0.03;
+    let mid = r - full * 0.55 - r * 0.02;
     let steps = CURVE * 3;
     let (mut outer, mut inner) = (Vec::with_capacity(steps * 2 + 2), Vec::with_capacity(steps + 1));
     for i in 0..=steps {
@@ -216,7 +246,7 @@ fn brush(out: &mut Vec<Mark>, c: Pt, r: f32, line: f32, dice: &mut Dice) {
     for i in 0..5 {
         let from = start + sweep * dice.within(0.55, 0.8);
         let way = mid + full * (i as f32 / 4.0 - 0.5) * 0.8;
-        out.push(Mark::new(MarkKind::Arc { c, r: way, width: (full * 0.035).max(0.5), start: from, sweep: sweep * dice.within(0.08, 0.2) }, InkRole::Fg).dim(0.55));
+        out.push(Mark::new(MarkKind::Arc { c, r: way, width: full * 0.035, start: from, sweep: sweep * dice.within(0.08, 0.2) }, InkRole::Fg).dim(BRISTLE));
     }
 }
 
@@ -249,7 +279,7 @@ fn dots(out: &mut Vec<Mark>, (w, h): Pt, count: usize) {
             // Every other row steps in by half a dot.
             let shift = if y % 2 == 1 { slot / 2.0 } else { 0.0 };
             let at = (x as f32 * slot + slot / 2.0 + shift, h - (rows - y) as f32 * slot + slot / 2.0);
-            if at.0 + slot / 2.0 <= w + 0.5 {
+            if at.0 + slot / 2.0 <= w + slot * 0.1 {
                 out.push(disc(at, slot * 0.46 * near.powf(1.2), InkRole::Fg));
             }
         }
@@ -259,24 +289,27 @@ fn dots(out: &mut Vec<Mark>, (w, h): Pt, count: usize) {
 fn grid(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize) {
     /// A stronger line at every so many squares.
     const MAJOR: usize = 4;
+    /// The most rows, however tall and narrow the box is.
+    const ROWS: f32 = 240.0;
     let slot = w / count as f32;
-    let line = line.min(w).min(h);
+    let row = slot.max(h / ROWS);
+    let line = line.min(slot / 2.0);
     let half = line / 2.0;
-    let tone = |i: usize| if i.is_multiple_of(MAJOR) { 0.7 } else { 0.28 };
+    let tone = |i: usize| if i.is_multiple_of(MAJOR) { GRID_MAJOR } else { GRID_MINOR };
     for i in 0..=count {
         let x = (i as f32 * slot).clamp(half, w - half);
-        out.push(segment((x, 0.0), (x, h), line, InkRole::Fg).dim(tone(i)));
+        out.push(segment((x, half), (x, h - half), line, InkRole::Fg).dim(tone(i)));
     }
-    let rows = (h / slot) as usize;
+    let rows = (h / row) as usize;
     for i in 0..=rows {
-        let y = (i as f32 * slot).clamp(half, h - half);
-        out.push(segment((0.0, y), (w, y), line, InkRole::Fg).dim(tone(i)));
+        let y = (i as f32 * row).clamp(half, h - half);
+        out.push(segment((half, y), (w - half, y), line, InkRole::Fg).dim(tone(i)));
     }
     // Registration marks where the strong lines meet.
     let arm = slot * 0.32;
     for x in (0..=count).step_by(MAJOR * 2).filter(|x| *x > 0 && *x < count) {
         for y in (0..=rows).step_by(MAJOR).filter(|y| *y > 0 && *y < rows) {
-            let (x, y) = (x as f32 * slot, y as f32 * slot);
+            let (x, y) = (x as f32 * slot, y as f32 * row);
             out.push(segment((x - arm, y), (x + arm, y), line * 1.8, InkRole::Accent));
             out.push(segment((x, y - arm), (x, y + arm), line * 1.8, InkRole::Accent));
         }
@@ -412,10 +445,10 @@ fn skyline(out: &mut Vec<Mark>, (w, h): Pt, count: usize, dice: &mut Dice) {
 /// a bud at the tip.
 fn sprig(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut Dice) {
     let bend = w.min(h) * dice.within(0.10, 0.18) * if dice.below(2) == 0 { 1.0 } else { -1.0 };
-    let line = line.min(w).min(h * 0.5);
     // (The bud and as much again below it, at most half the height.)
     let bud = (w * 0.045).max(line).min(w * 0.25).min(h * 0.25);
-    let stem = |t: f32| (w / 2.0 + bend * (t * PI * 1.1).sin(), h - (h - bud * 2.0) * t);
+    let foot = h - line / 2.0;
+    let stem = |t: f32| (w / 2.0 + bend * (t * PI * 1.1).sin(), foot - (foot - bud * 2.0) * t);
     out.push(Mark::new(MarkKind::Polyline { pts: (0..=CURVE).map(|i| stem(i as f32 / CURVE as f32)).collect(), width: line }, InkRole::Fg));
     let tip = stem(1.0);
     for i in 0..count {
@@ -425,14 +458,15 @@ fn sprig(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut Di
         let len = ((w / 2.0 - bend.abs()) * 0.98).min(h * 0.4) * (1.0 - 0.55 * t);
         for side in [-1.0, 1.0] {
             let at = along + side * dice.within(0.75, 0.95);
-            out.push(leaf(from, at, len, if (i + usize::from(side > 0.0)).is_multiple_of(4) { InkRole::Accent } else { InkRole::Fg }));
+            out.push(leaf((w, h), from, at, len, if (i + usize::from(side > 0.0)).is_multiple_of(4) { InkRole::Accent } else { InkRole::Fg }));
         }
     }
     out.push(disc((tip.0, tip.1), bud, InkRole::Accent));
 }
 
-/// A pointed leaf from `at`, `len` long.
-fn leaf(at: Pt, angle: f32, len: f32, ink: InkRole) -> Mark {
+/// A pointed leaf from `at`, `len` long or as much of it as the box has room
+/// for.
+fn leaf((w, h): Pt, at: Pt, angle: f32, len: f32, ink: InkRole) -> Mark {
     let (cos, sin) = (angle.cos(), angle.sin());
     let side = |way: f32| {
         (0..=CURVE / 4).map(move |i| {
@@ -445,11 +479,19 @@ fn leaf(at: Pt, angle: f32, len: f32, ink: InkRole) -> Mark {
     let mut back: Vec<Pt> = side(-1.0).collect();
     back.reverse();
     pts.extend(back);
-    poly(pts, ink).dim(0.85)
+    let room = |at: f32, to: f32, end: f32| if to > end { (end - at) / (to - at) } else if to < 0.0 { at / (at - to) } else { 1.0 };
+    let fits = pts.iter().fold(1.0f32, |fits, p| fits.min(room(at.0, p.0, w)).min(room(at.1, p.1, h)));
+    for p in &mut pts {
+        *p = (at.0 + (p.0 - at.0) * fits, at.1 + (p.1 - at.1) * fits);
+    }
+    poly(pts, ink).dim(PETAL)
 }
 
 fn constellation(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut Dice) {
-    let edge = line * 5.2;
+    /// How far a star's points reach at most, in lines: 3.2 × 1.6.
+    const REACH: f32 = 5.12;
+    let line = line.min(w.min(h) * 0.25 / REACH);
+    let edge = line * REACH;
     let mut stars: Vec<Pt> = Vec::with_capacity(count);
     let room = (w * h / count as f32).sqrt() * 0.55;
     for _ in 0..count {
@@ -468,7 +510,7 @@ fn constellation(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice:
     for (i, at) in stars.iter().enumerate().skip(1) {
         let near = |s: &&Pt| (s.0 - at.0).hypot(s.1 - at.1);
         if let Some(to) = stars[..i].iter().min_by(|a, b| near(a).total_cmp(&near(b))) {
-            out.push(segment(*at, *to, (line * 0.4).max(0.5), InkRole::Fg).dim(0.5));
+            out.push(segment(*at, *to, line * 0.4, InkRole::Fg).dim(STAR_LINE));
         }
     }
     for (i, at) in stars.into_iter().enumerate() {
@@ -491,6 +533,7 @@ fn confetti(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut
     for i in 0..count {
         let rows = count.div_ceil(cols);
         let size = (slot * dice.within(0.22, 0.44)).min(w.min(h) * 0.45);
+        let line = line.min(size * 0.35);
         let (cw, ch) = (w / cols as f32, h / rows as f32);
         let within = |cell: f32, at: usize, way: f32, all: f32| (cell * (at as f32 + 0.5) + way).clamp(size, (all - size).max(size));
         let at = (within(cw, i % cols, cw * dice.within(-0.28, 0.28), w), within(ch, i / cols, ch * dice.within(-0.28, 0.28), h));
@@ -505,7 +548,8 @@ fn confetti(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut
             3 => poly((0..CURVE).map(|i| polar(at, size * (0.82 + 0.16 * (i as f32 / CURVE as f32 * TAU * 3.0 + turn).sin()), i as f32 / CURVE as f32 * TAU)).collect(), ink),
             // Half a circle.
             4 => poly((0..=CURVE / 2).map(|i| polar(at, size, turn + PI * i as f32 / (CURVE / 2) as f32)).collect(), ink),
-            _ => segment(polar(at, size, turn), polar(at, size, turn + PI), line * 2.5, ink),
+            // A strip.
+            _ => segment(polar(at, size - line * 1.25, turn), polar(at, size - line * 1.25, turn + PI), line * 2.5, ink),
         };
         out.push(mark.dim(shade));
     }
@@ -514,6 +558,9 @@ fn confetti(out: &mut Vec<Mark>, (w, h): Pt, line: f32, count: usize, dice: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rounding, px.
+    const SLACK: f32 = 0.05;
 
     /// Whatever the numbers, an ornament is the size it was given, lies in
     /// its box and is the same every time.
@@ -529,22 +576,22 @@ mod tests {
                         assert!(drawn.len() < 3000, "{shape:?} {count}: {}", drawn.len());
                         for m in &drawn {
                             let (x0, y0, x1, y1) = m.bounds();
-                            let slack = w.max(h) * 0.02 + 6.0;
-                            assert!([x0, y0, x1, y1].iter().all(|v| v.is_finite()) && x0 >= -slack && y0 >= -slack && x1 <= w + slack && y1 <= h + slack, "{shape:?} {count} {seed} in {w}×{h}: {m:?}");
+                            assert!(x0 >= -SLACK && y0 >= -SLACK && x1 <= w + SLACK && y1 <= h + SLACK, "{shape:?} {count} {seed} in {w}×{h}: {m:?}");
                         }
                     }
                 }
             }
             // The smallest and flattest boxes, with the thickest line.
-            for (w, h) in [(2.0, 2.0), (2.0, 300.0), (300.0, 2.0), (400.0, 20.0)] {
+            for (w, h) in [(2.0, 2.0), (2.0, 300.0), (300.0, 2.0), (400.0, 20.0), (2.0, 2400.0), (4800.0, 2.0)] {
                 let h = if shape.round() { w } else { h };
                 for (count, line) in [(1, 40.0), (40, 40.0), (6, 3.0)] {
-                    for m in marks(shape, (w, h), line, count, 5) {
+                    let drawn = marks(shape, (w, h), line, count, 5);
+                    assert!(drawn.len() < 3000, "{shape:?} {count} in {w}×{h}: {}", drawn.len());
+                    for m in &drawn {
                         let (x0, y0, x1, y1) = m.bounds();
-                        assert!([x0, y0, x1, y1].iter().all(|v| v.is_finite()), "{shape:?} {count} in {w}×{h}: {m:?}");
-                        if matches!(shape, DecorShape::Grid | DecorShape::Sprig) {
-                            let slack = w.max(h) * 0.02 + 6.0;
-                            assert!(x0 >= -slack && y0 >= -slack && x1 <= w + slack && y1 <= h + slack, "{shape:?} {count} in {w}×{h}: {m:?}");
+                        assert!(x0 >= -SLACK && y0 >= -SLACK && x1 <= w + SLACK && y1 <= h + SLACK, "{shape:?} {count} in {w}×{h}: {m:?}");
+                        if let MarkKind::Arc { r, .. } | MarkKind::Disc { r, .. } = m.kind {
+                            assert!(r >= 0.0, "{shape:?} {count} in {w}×{h}: {m:?}");
                         }
                     }
                 }

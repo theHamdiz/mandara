@@ -1103,29 +1103,40 @@ impl OutputCx<'_> {
 /// Gap kept between desktop widgets and the bar / screen edges, logical px.
 const SAFE_MARGIN_PX: f32 = 8.0;
 
-/// What the desktop clock and widgets keep clear of on an output, logical
-/// px: the bar's exclusive zone and the screen frame (where the bar shows),
-/// plus a small margin from every edge.
-/// `live`: the bars as they stand there.
+/// What the desktop clock and widgets keep clear of where the main bar shows
+/// (`bar_here`) or none does, logical px. [`safe_insets_on`] for an output.
 pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool, live: &crate::bar::gaps::Live) -> Insets {
+    clear_of(cfg, cfg.bars.primary_id().filter(|_| bar_here).map(|id| (id, cfg.bar())).into_iter(), live)
+}
+
+/// What they keep clear of on `output`: every bar there.
+/// `live`: the bars as they stand there.
+pub fn safe_insets_on(cfg: &mandara_config::ShellConfig, output: &str, live: &crate::bar::gaps::Live) -> Insets {
+    clear_of(cfg, cfg.bars_on_output(output), live)
+}
+
+/// The exclusive zones of `bars` and their screen frame, plus a small margin
+/// from every edge.
+fn clear_of<'a>(cfg: &'a mandara_config::ShellConfig, bars: impl Iterator<Item = (&'a str, &'a mandara_config::BarConfig)>, live: &crate::bar::gaps::Live) -> Insets {
     use mandara_config::BarPosition;
     let mut i = Insets::default();
-    if bar_here {
-        let m = live.main_metrics(cfg, 1.0);
-        let frame = m.screen_frame.max(0.0);
-        i = Insets {
-            top: frame,
-            right: frame,
-            bottom: frame,
-            left: frame,
-        };
-        let zone = crate::bar::layout::exclusive_zone(&m);
-        match cfg.bar().position {
-            BarPosition::Top => i.top = zone,
-            BarPosition::Bottom => i.bottom = zone,
-            BarPosition::Left => i.left = zone,
-            BarPosition::Right => i.right = zone,
-        }
+    let mut frame = 0.0f32;
+    let mut main_here = false;
+    for (id, bar) in bars {
+        let main = cfg.bars.primary_id() == Some(id);
+        main_here |= main;
+        let m = if main { live.main_metrics(cfg, 1.0) } else { live.metrics_of(cfg, id, bar, false, 1.0) };
+        frame = frame.max(m.screen_frame);
+        // Bars on the same edge stand one behind the other.
+        *match bar.position {
+            BarPosition::Top => &mut i.top,
+            BarPosition::Bottom => &mut i.bottom,
+            BarPosition::Left => &mut i.left,
+            BarPosition::Right => &mut i.right,
+        } += crate::bar::layout::exclusive_zone(&m);
+    }
+    i = Insets { top: i.top.max(frame), right: i.right.max(frame), bottom: i.bottom.max(frame), left: i.left.max(frame) };
+    if main_here {
         // Pinned side bars (`[side_bars]`) keep their edges too.
         for right in [false, true] {
             if cfg.side_bar_on(right) && cfg.side_bars.side(right).pinned {
