@@ -22,9 +22,9 @@
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
-use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError, channel};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use mandara_i18n::{t, tf};
 use zeroize::{Zeroize, Zeroizing};
@@ -90,6 +90,12 @@ pub enum Prompt<'a> {
 pub trait Conversation {
     #[allow(clippy::result_unit_err, reason = "PAM's conversation has one failure, PAM_CONV_ERR; there is nothing to carry")]
     fn answer(&mut self, prompt: Prompt<'_>) -> Result<Option<Secret>, ()>;
+
+    /// Whether this conversation starts with a pre-typed secret (password
+    /// submission) rather than a passwordless biometric attempt.
+    fn has_initial_secret(&self) -> bool {
+        true
+    }
 }
 
 /// Overwrites a secret's bytes before it is dropped.
@@ -119,17 +125,22 @@ pub enum AuthEvent {
 /// prompt (OTP, new password) is not supported and fails the attempt.
 pub struct PasswordConversation {
     password: Option<Secret>,
+    started_with_secret: bool,
     /// `(text, is_error)`.
     pub messages: Vec<(String, bool)>,
 }
 
 impl PasswordConversation {
     pub fn new(password: &str) -> Self {
-        Self { password: Some(Zeroizing::new(password.to_string())), messages: Vec::new() }
+        Self { password: Some(Zeroizing::new(password.to_string())), started_with_secret: true, messages: Vec::new() }
     }
 }
 
 impl Conversation for PasswordConversation {
+    fn has_initial_secret(&self) -> bool {
+        self.started_with_secret
+    }
+
     fn answer(&mut self, prompt: Prompt<'_>) -> Result<Option<Secret>, ()> {
         match prompt {
             Prompt::Secret(_) | Prompt::Visible(_) => self.password.take().map(Some).ok_or(()),
@@ -158,6 +169,7 @@ enum PromptReply {
 
 struct InteractiveConversation {
     attempt: u64,
+    started_with_secret: bool,
     initial_secret: Option<Secret>,
     events: Sender<(u64, AuthEvent)>,
     replies: Receiver<PromptReply>,
@@ -167,7 +179,15 @@ struct InteractiveConversation {
 
 impl InteractiveConversation {
     fn new(attempt: u64, initial_secret: Option<Secret>, events: Sender<(u64, AuthEvent)>, replies: Receiver<PromptReply>) -> Self {
-        Self { attempt, initial_secret, events, replies, messages: Vec::new(), seen_messages: 0 }
+        Self {
+            attempt,
+            started_with_secret: initial_secret.is_some(),
+            initial_secret,
+            events,
+            replies,
+            messages: Vec::new(),
+            seen_messages: 0,
+        }
     }
 
     fn take_messages(&mut self) -> Vec<(String, bool)> {
@@ -176,6 +196,10 @@ impl InteractiveConversation {
 }
 
 impl Conversation for InteractiveConversation {
+    fn has_initial_secret(&self) -> bool {
+        self.started_with_secret
+    }
+
     fn answer(&mut self, prompt: Prompt<'_>) -> Result<Option<Secret>, ()> {
         self.seen_messages += 1;
         if self.seen_messages > MAX_CONVERSATION_MESSAGES {
@@ -484,19 +508,147 @@ impl Authenticator for PamAuthenticator {
     }
 }
 
+/// Scripted biometric preview outcome for `mandara lock --demo --demo-scan`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DemoScanMode {
+    /// Stay in the scanning state until cancelled or timed out.
+    Scan,
+    /// Scan briefly, then succeed without a password.
+    Match,
+    /// Scan briefly, report a miss, then hand over to the demo password prompt.
+    Miss,
+}
+
+type CancelSignal = Arc<(Mutex<bool>, Condvar)>;
+
+/// Cancellation handle shared between [`super::LockScreen`] and
+/// [`DemoAuthenticator`] so simulated biometric waits wake and exit
+/// immediately on cancel or drop instead of sleeping out their full delay.
+#[derive(Clone)]
+pub(super) struct DemoCancel {
+    current: Arc<Mutex<CancelSignal>>,
+}
+
+impl Default for DemoCancel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DemoCancel {
+    pub(super) fn new() -> Self {
+        Self { current: Arc::new(Mutex::new(Arc::new((Mutex::new(false), Condvar::new())))) }
+    }
+
+    /// Atomically installs a fresh uncancelled signal for the next scan, then
+    /// marks the previous signal cancelled and wakes any sleeping worker
+    /// holding it. Pairs with [`AuthWorker::abandon`] so any subsequent worker
+    /// snapshots the fresh signal.
+    pub(super) fn cancel(&self) {
+        let old = {
+            let mut slot = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *slot, Arc::new((Mutex::new(false), Condvar::new())))
+        };
+        let mut cancelled = old.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *cancelled = true;
+        old.1.notify_all();
+    }
+
+    /// Captures the active generation's signal for one worker instance.
+    fn snapshot(&self) -> CancelSignal {
+        Arc::clone(&self.current.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+fn wait_signal(signal: &CancelSignal, duration: Duration) -> bool {
+    let mut cancelled = signal.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if *cancelled {
+        return true;
+    }
+    if duration.is_zero() {
+        return false;
+    }
+    let deadline = Instant::now() + duration;
+    while !*cancelled {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let (guard, timeout) = signal.1.wait_timeout(cancelled, remaining).unwrap_or_else(PoisonError::into_inner);
+        cancelled = guard;
+        if timeout.timed_out() {
+            break;
+        }
+    }
+    *cancelled
+}
+
 /// `mandara lock --demo`: accepts any non-empty password after a short,
-/// realistic delay. Never used for a real lock.
+/// realistic delay, and simulates a biometric scan when started without an
+/// initial password. Never used for a real lock.
 pub struct DemoAuthenticator {
-    pub delay: Duration,
+    delay: Duration,
+    scan_delay: Duration,
+    scan: Option<DemoScanMode>,
+    cancel: Option<CancelSignal>,
+}
+
+impl DemoAuthenticator {
+    pub fn new(delay: Duration) -> Self {
+        Self { delay, scan_delay: Duration::ZERO, scan: None, cancel: None }
+    }
+
+    /// Captures `cancel.snapshot()` synchronously at construction (on the UI
+    /// thread inside [`AuthWorker::spawn_link`]); [`DemoCancel::cancel`] pairs
+    /// with [`AuthWorker::abandon`] so any subsequent worker snapshots the
+    /// fresh uncancelled signal.
+    pub(super) fn with_scan(delay: Duration, scan_delay: Duration, scan: Option<DemoScanMode>, cancel: Option<&DemoCancel>) -> Self {
+        Self { delay, scan_delay, scan, cancel: cancel.map(DemoCancel::snapshot) }
+    }
 }
 
 impl Authenticator for DemoAuthenticator {
     fn authenticate(&mut self, _user: &str, conv: &mut dyn Conversation) -> AuthResult {
+        if !conv.has_initial_secret() {
+            let mode = self.scan.unwrap_or(DemoScanMode::Match);
+            let cancelled = match &self.cancel {
+                Some(signal) => wait_signal(signal, self.scan_delay),
+                None => {
+                    if !self.scan_delay.is_zero() {
+                        std::thread::sleep(self.scan_delay);
+                    }
+                    false
+                }
+            };
+            if cancelled {
+                return AuthResult { ok: false, error: Some(describe(PAM_CONV_ERR)), messages: Vec::new() };
+            }
+            match mode {
+                DemoScanMode::Scan => {
+                    return AuthResult {
+                        ok: false,
+                        error: Some(t("Couldn't verify. Enter your password.").into()),
+                        messages: Vec::new(),
+                    };
+                }
+                DemoScanMode::Match => {
+                    return AuthResult { ok: true, error: None, messages: Vec::new() };
+                }
+                DemoScanMode::Miss => {
+                    if conv.answer(Prompt::Error(t("Couldn't verify. Enter your password."))).is_err() {
+                        return AuthResult { ok: false, error: Some(describe(PAM_CONV_ERR)), messages: Vec::new() };
+                    }
+                }
+            }
+        }
+
         let answer = match conv.answer(Prompt::Secret("Password: ")) {
             Ok(answer) => answer,
             Err(()) => return AuthResult { ok: false, error: Some(describe(PAM_CONV_ERR)), messages: Vec::new() },
         };
-        std::thread::sleep(self.delay);
+        if !self.delay.is_zero() {
+            std::thread::sleep(self.delay);
+        }
         if answer.as_deref().is_some_and(|password| !password.is_empty()) {
             AuthResult { ok: true, error: None, messages: Vec::new() }
         } else {
@@ -850,9 +1002,103 @@ mod tests {
 
     #[test]
     fn demo_accepts_any_password() {
-        let mut worker = AuthWorker::new(|| Box::new(DemoAuthenticator { delay: Duration::ZERO }));
+        let mut worker = AuthWorker::new(|| Box::new(DemoAuthenticator::new(Duration::ZERO)));
         worker.submit("anyone", secret("x")).unwrap();
         assert!(wait_done(&mut worker).ok);
+    }
+
+    #[test]
+    fn demo_scan_match_unlocks_without_password_and_typed_passwords_bypass_scan() {
+        let mut worker = AuthWorker::new(|| {
+            Box::new(DemoAuthenticator::with_scan(Duration::ZERO, Duration::ZERO, Some(DemoScanMode::Match), None))
+        });
+        worker.start_passwordless("anyone").unwrap();
+        assert!(wait_done(&mut worker).ok);
+
+        // Password submissions carry an initial secret and run as normal password checks.
+        worker.submit("anyone", secret("")).unwrap();
+        assert!(!wait_done(&mut worker).ok);
+        worker.submit("anyone", secret("typed")).unwrap();
+        assert!(wait_done(&mut worker).ok);
+    }
+
+    #[test]
+    fn demo_scan_miss_emits_notice_hands_over_to_password_and_unlocks() {
+        let mut worker = AuthWorker::new(|| {
+            Box::new(DemoAuthenticator::with_scan(Duration::ZERO, Duration::ZERO, Some(DemoScanMode::Miss), None))
+        });
+        worker.start_passwordless("anyone").unwrap();
+        assert_eq!(
+            next_poll(&mut worker),
+            AuthPoll::Event(AuthEvent::Message {
+                text: t("Couldn't verify. Enter your password.").into(),
+                is_error: true,
+            })
+        );
+        assert_eq!(
+            next_poll(&mut worker),
+            AuthPoll::Event(AuthEvent::Prompt(PamPrompt { secret: true, message: "Password:".into() }))
+        );
+        worker.respond(secret("pw")).unwrap();
+        assert!(wait_done(&mut worker).ok);
+    }
+
+    #[test]
+    fn demo_cancel_wakes_sleeping_scan_worker_immediately() {
+        let cancel = DemoCancel::new();
+        let cancel_worker = cancel.clone();
+        let mut worker = AuthWorker::new(move || {
+            Box::new(DemoAuthenticator::with_scan(
+                Duration::ZERO,
+                Duration::from_secs(30),
+                Some(DemoScanMode::Scan),
+                Some(&cancel_worker),
+            ))
+        });
+        let started = Instant::now();
+        worker.start_passwordless("anyone").unwrap();
+        cancel.cancel();
+        let result = wait_done(&mut worker);
+        assert!(!result.ok);
+        assert!(started.elapsed() < Duration::from_secs(2), "cancelled demo scan must wake promptly");
+    }
+
+    #[test]
+    fn demo_cancel_swaps_atomically_so_old_snapshot_wakes_and_fresh_snapshot_stays_uncancelled() {
+        let cancel = DemoCancel::new();
+        let old = cancel.snapshot();
+        let sleeper = std::thread::spawn(move || wait_signal(&old, Duration::from_secs(30)));
+
+        let started = Instant::now();
+        cancel.cancel();
+        let fresh = cancel.snapshot();
+
+        assert!(sleeper.join().unwrap(), "old snapshot must wake as cancelled");
+        assert!(started.elapsed() < Duration::from_secs(2), "old snapshot must wake immediately");
+        assert!(!wait_signal(&fresh, Duration::ZERO), "fresh snapshot after cancel must start uncancelled");
+    }
+
+    #[test]
+    fn has_initial_secret_reflects_construction_state_after_first_prompt() {
+        let sample = format!("test-{}", std::process::id());
+        let mut pw = PasswordConversation::new(&sample);
+        assert!(pw.has_initial_secret());
+        assert_eq!(pw.answer(Prompt::Secret("Password: ")).unwrap().as_deref().map(String::as_str), Some(sample.as_str()));
+        assert!(pw.has_initial_secret(), "PasswordConversation keeps start state after consuming password");
+
+        let (tx, _rx) = channel();
+        let (_reply_tx, reply_rx) = channel();
+        let mut interactive_pw = InteractiveConversation::new(1, Some(secret(&sample)), tx.clone(), reply_rx);
+        assert!(interactive_pw.has_initial_secret());
+        assert_eq!(
+            interactive_pw.answer(Prompt::Secret("Password: ")).unwrap().as_deref().map(String::as_str),
+            Some(sample.as_str())
+        );
+        assert!(interactive_pw.has_initial_secret(), "InteractiveConversation keeps start state after consuming initial_secret");
+
+        let (_reply_tx2, reply_rx2) = channel();
+        let interactive_bio = InteractiveConversation::new(2, None, tx, reply_rx2);
+        assert!(!interactive_bio.has_initial_secret());
     }
 
     /// Answers `"boom"` with a panic, `"stuck"` by waiting for `release`,

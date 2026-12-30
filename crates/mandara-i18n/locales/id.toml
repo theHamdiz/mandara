@@ -12615,3 +12615,8 @@
 "Which art style do you like?" = "Gaya seni mana yang Anda suka?"
 "Woven star" = "Bintang jalinan"
 "Zen" = "Zen"
+"Couldn't verify. Enter your password." = "Tidak dapat memverifikasi. Masukkan kata sandi Anda."
+"Verifying…" = "Memverifikasi…"
+"Biometric unlock animation" = "Animasi buka kunci biometrik"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Tampilkan animasi wajah, sidik jari, atau kunci keamanan di layar kunci saat memverifikasi dan membuka kunci. Nonaktif secara bawaan untuk buka kunci instan."
+"Turn on Biometric & passwordless unlock first." = "Aktifkan “Buka kunci biometrik & tanpa kata sandi” terlebih dahulu."

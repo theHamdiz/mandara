@@ -12941,3 +12941,8 @@
 "Which art style do you like?" = "أي نمط فني يعجبك؟"
 "Woven star" = "نجمة متشابكة"
 "Zen" = "زِن"
+"Couldn't verify. Enter your password." = "تعذّر التحقّق. أدخل كلمة المرور."
+"Verifying…" = "جارٍ التحقّق…"
+"Biometric unlock animation" = "حركة فتح القفل الحيوي"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "اعرض حركة للوجه أو البصمة أو مفتاح الأمان على شاشة القفل أثناء التحقّق وفتح القفل. متوقّفة افتراضيًا لفتح فوري."
+"Turn on Biometric & passwordless unlock first." = "فعّل «فتح القفل الحيوي ودون كلمة مرور» أولًا."

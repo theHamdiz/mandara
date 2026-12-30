@@ -12856,3 +12856,8 @@
 "Which art style do you like?" = "どのアートスタイルが好きですか？"
 "Woven star" = "編み込みの星"
 "Zen" = "禅"
+"Couldn't verify. Enter your password." = "認証できませんでした。パスワードを入力してください。"
+"Verifying…" = "認証中…"
+"Biometric unlock animation" = "生体認証のロック解除アニメーション"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "認証およびロック解除中に、ロック画面に顔・指紋・セキュリティキーのアニメーションを表示します。即座にロック解除できるよう、既定ではオフになっています。"
+"Turn on Biometric & passwordless unlock first." = "先に「生体認証とパスワードレスロック解除」をオンにしてください。"

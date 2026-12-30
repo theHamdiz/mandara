@@ -12514,3 +12514,8 @@
 "Which art style do you like?" = "तुम्हाला कोणती कला शैली आवडते?"
 "Woven star" = "विणलेला तारा"
 "Zen" = "झेन"
+"Couldn't verify. Enter your password." = "पडताळणी करता आली नाही. तुमचा पासवर्ड टाका."
+"Verifying…" = "पडताळणी होत आहे…"
+"Biometric unlock animation" = "बायोमेट्रिक अनलॉक अ‍ॅनिमेशन"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "पडताळणी आणि अनलॉक करताना लॉक स्क्रीनवर चेहरा, बोटाचा ठसा किंवा सुरक्षा किल्लीचे अ‍ॅनिमेशन दाखवा. तात्काळ अनलॉकसाठी हे डीफॉल्टनुसार बंद असते."
+"Turn on Biometric & passwordless unlock first." = "आधी ‘बायोमेट्रिक आणि पासवर्डविरहित अनलॉक’ सुरू करा."

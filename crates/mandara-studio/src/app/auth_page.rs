@@ -196,4 +196,36 @@ mod tests {
             assert_eq!(registry::get(&updated, setting), serde_json::json!(raw));
         }
     }
+
+    #[test]
+    fn biometric_animation_setting_is_registered_round_trips_and_tracks_trigger() {
+        use mandara_config::compositor::Target;
+        use mandara_config::desktop::LockBiometricTrigger;
+        let setting = registry::by_path("/lock/biometric_animation")
+            .expect("/lock/biometric_animation should be registered");
+        assert_eq!(setting.section, Section::LockScreen);
+        assert_eq!(setting.control, registry::Control::Toggle);
+
+        let base = ShellConfig::default();
+        assert_eq!(registry::get(&base, setting), serde_json::json!(false));
+        for expected in [true, false] {
+            let updated = registry::set(&base, setting, serde_json::json!(expected))
+                .expect("setting /lock/biometric_animation should succeed");
+            assert_eq!(updated.lock.biometric_animation, expected);
+            assert_eq!(registry::get(&updated, setting), serde_json::json!(expected));
+        }
+
+        if registry::running_compositor() != Some(Target::KWin) {
+            let mut cfg = ShellConfig::default();
+            cfg.lock.biometric_trigger = LockBiometricTrigger::Off;
+            assert_eq!(
+                registry::locked(setting, &cfg),
+                Some("Turn on Biometric & passwordless unlock first.")
+            );
+            for trigger in [LockBiometricTrigger::OnEnter, LockBiometricTrigger::OnWake] {
+                cfg.lock.biometric_trigger = trigger;
+                assert_eq!(registry::locked(setting, &cfg), None);
+            }
+        }
+    }
 }

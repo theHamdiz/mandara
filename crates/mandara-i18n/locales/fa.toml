@@ -12615,3 +12615,8 @@
 "Which art style do you like?" = "کدام سبک هنری را دوست دارید؟"
 "Woven star" = "ستارهٔ درهم‌تنیده"
 "Zen" = "ذن"
+"Couldn't verify. Enter your password." = "تأیید انجام نشد. گذرواژه‌تان را وارد کنید."
+"Verifying…" = "در حال تأیید…"
+"Biometric unlock animation" = "پویانمایی باز کردن قفل بیومتریک"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "هنگام تأیید و باز کردن قفل، پویانمایی چهره، اثر انگشت یا کلید امنیتی را روی صفحه قفل نمایش می‌دهد. به‌طور پیش‌فرض برای باز شدن فوری خاموش است."
+"Turn on Biometric & passwordless unlock first." = "ابتدا «باز کردن قفل بیومتریک و بدون گذرواژه» را روشن کنید."

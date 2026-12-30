@@ -57,6 +57,56 @@ struct Cli {
     command: Option<Cmd>,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum DemoScanArg {
+    Scan,
+    Match,
+    Miss,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+enum DemoBiometricArg {
+    #[default]
+    Auto,
+    Face,
+    Fingerprint,
+    Key,
+    Generic,
+}
+
+impl From<DemoBiometricArg> for mandara_ui::lock::DemoBiometric {
+    fn from(arg: DemoBiometricArg) -> Self {
+        match arg {
+            DemoBiometricArg::Auto => Self::Auto,
+            DemoBiometricArg::Face => Self::Face,
+            DemoBiometricArg::Fingerprint => Self::Fingerprint,
+            DemoBiometricArg::Key => Self::Key,
+            DemoBiometricArg::Generic => Self::Generic,
+        }
+    }
+}
+
+fn lock_design_parser() -> impl clap::builder::TypedValueParser<Value = mandara_config::desktop::LockDesign> {
+    use clap::builder::TypedValueParser as _;
+    clap::builder::PossibleValuesParser::new(
+        mandara_config::desktop::LockDesign::ALL.iter().map(|design| design.id()),
+    )
+    .try_map(|raw| {
+        mandara_config::desktop::LockDesign::parse(&raw)
+            .ok_or_else(|| format!("unknown lock screen design `{raw}`"))
+    })
+}
+
+impl From<DemoScanArg> for mandara_ui::lock::DemoScanMode {
+    fn from(arg: DemoScanArg) -> Self {
+        match arg {
+            DemoScanArg::Scan => Self::Scan,
+            DemoScanArg::Match => Self::Match,
+            DemoScanArg::Miss => Self::Miss,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Private filesystem helper; accepts only fixed, revalidated storage actions.
@@ -181,6 +231,16 @@ enum Cmd {
         /// Demo only: close after this many seconds (default 60).
         #[arg(long, value_name = "SECONDS")]
         timeout: Option<u64>,
+        /// Demo only: preview a specific lock-screen design without editing config.
+        #[arg(long, requires = "demo", value_name = "DESIGN", value_parser = lock_design_parser())]
+        design: Option<mandara_config::desktop::LockDesign>,
+        /// Demo only: preview the biometric scan animation (scan, match, miss).
+        #[arg(long, requires = "demo", value_enum, value_name = "MODE")]
+        demo_scan: Option<DemoScanArg>,
+        /// Demo only: preview a specific biometric modality (auto, face, fingerprint, key, generic).
+        /// Defaults to the host PAM stack's primary biometric, or `face` when none is configured.
+        #[arg(long, requires = "demo", value_enum, value_name = "MODALITY")]
+        demo_biometric: Option<DemoBiometricArg>,
     },
     /// What changed in each release, in plain words: this version by
     /// default, `mandara changelog 0.1.1`, `--all`, or `--since 0.1.0` for
@@ -373,7 +433,15 @@ fn run() -> Result<()> {
             })
         }
         Some(Cmd::Greeter(args)) => mandara_greeter::cli::main(args),
-        Some(Cmd::Lock { demo, timeout }) => mandara_ui::lock::run(mandara_ui::lock::LockOptions { demo, timeout: timeout.map(Duration::from_secs) }),
+        Some(Cmd::Lock { demo, timeout, design, demo_scan, demo_biometric }) => {
+            mandara_ui::lock::run(mandara_ui::lock::LockOptions {
+                demo,
+                timeout: timeout.map(Duration::from_secs),
+                design,
+                demo_scan: demo_scan.map(Into::into),
+                demo_biometric: demo_biometric.map(Into::into),
+            })
+        }
         Some(Cmd::Update(args)) => update_cli::main(args),
         Some(Cmd::Changelog(args)) => changelog_cli::main(args),
         Some(Cmd::Icons(args)) => icons_cli::main(args),
@@ -1070,5 +1138,51 @@ mod tests {
     #[test]
     fn installer_and_updater_name_the_same_target() {
         assert_eq!(mandara_install::platform::compiled_target(), mandara_services::self_update::running_target());
+    }
+
+    #[test]
+    fn lock_cli_enforces_demo_flags_and_validates_design_values() {
+        use clap::CommandFactory as _;
+
+        // --demo-scan, --demo-biometric and --design require --demo.
+        assert!(Cli::try_parse_from(["mandara", "lock", "--demo-scan", "scan"]).is_err());
+        assert!(Cli::try_parse_from(["mandara", "lock", "--demo-biometric", "face"]).is_err());
+        assert!(Cli::try_parse_from(["mandara", "lock", "--design", "meridian"]).is_err());
+        // Unknown design or biometric names are rejected at parse time.
+        assert!(Cli::try_parse_from(["mandara", "lock", "--demo", "--design", "bogus"]).is_err());
+        assert!(Cli::try_parse_from(["mandara", "lock", "--demo", "--demo-biometric", "iris"]).is_err());
+
+        // Valid combination parses cleanly.
+        let cli = Cli::try_parse_from([
+            "mandara",
+            "lock",
+            "--demo",
+            "--design",
+            "meridian",
+            "--demo-scan",
+            "match",
+            "--demo-biometric",
+            "fingerprint",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Cmd::Lock {
+                demo: true,
+                design: Some(mandara_config::desktop::LockDesign::Meridian),
+                demo_scan: Some(super::DemoScanArg::Match),
+                demo_biometric: Some(super::DemoBiometricArg::Fingerprint),
+                ..
+            })
+        ));
+
+        // --help lists every LockDesign ID automatically.
+        let cmd = Cli::command();
+        let lock_cmd = cmd.find_subcommand("lock").unwrap();
+        let design_arg = lock_cmd.get_arguments().find(|arg| arg.get_id() == "design").unwrap();
+        let listed: Vec<_> = design_arg.get_possible_values().into_iter().map(|v| v.get_name().to_string()).collect();
+        for design in mandara_config::desktop::LockDesign::ALL {
+            assert!(listed.iter().any(|name| name == design.id()), "missing design {} in --help", design.id());
+        }
     }
 }

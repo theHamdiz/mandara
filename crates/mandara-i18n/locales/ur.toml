@@ -12615,3 +12615,8 @@
 "Which art style do you like?" = "آپ کو کون سا فنی انداز پسند ہے؟"
 "Woven star" = "بُنا ہوا ستارہ"
 "Zen" = "زین"
+"Couldn't verify. Enter your password." = "تصدیق نہیں ہو سکی۔ اپنا پاس ورڈ درج کریں۔"
+"Verifying…" = "تصدیق ہو رہی ہے…"
+"Biometric unlock animation" = "بائیومیٹرک ان لاک اینیمیشن"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "تصدیق اور ان لاک کے دوران لاک اسکرین پر چہرے، فنگر پرنٹ یا سیکیورٹی کلید کی اینیمیشن دکھائیں۔ فوری ان لاک کے لیے یہ پہلے سے بند رہتی ہے۔"
+"Turn on Biometric & passwordless unlock first." = "پہلے «بائیومیٹرک اور بغیر پاس ورڈ ان لاک» آن کریں۔"

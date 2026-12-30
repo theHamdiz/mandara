@@ -193,9 +193,9 @@ pub fn fade(pm: &mut PixmapMut<'_>, opacity: f32) {
     if opacity >= 0.999 {
         return;
     }
-    let k = (opacity.clamp(0.0, 1.0) * 256.0) as u32;
+    let k = (opacity.clamp(0.0, 1.0) * 256.0) as u16;
     for b in pm.data_mut() {
-        *b = ((*b as u32 * k) >> 8) as u8;
+        *b = ((u16::from(*b) * k) >> 8) as u8;
     }
 }
 
@@ -729,16 +729,25 @@ impl TextPainter {
         if self.measure(&text, font).0 <= room {
             return text;
         }
-        let key = (Self::shape_id(&text, font.family, Style::of(font)), room.to_bits());
+        self.shortened_cow(&text, font, room).into_owned()
+    }
+
+    /// `text`, or as much of it as `room` physical pixels hold and "…",
+    /// borrowing `text` directly with zero allocation when it already fits.
+    pub fn shortened_cow<'a>(&mut self, text: &'a str, font: &Font<'_>, room: f32) -> std::borrow::Cow<'a, str> {
+        if self.measure(text, font).0 <= room {
+            return std::borrow::Cow::Borrowed(text);
+        }
+        let key = (Self::shape_id(text, font.family, Style::of(font)), room.to_bits());
         if let Some((_, short)) = self.short.as_ref().filter(|(k, _)| *k == key) {
-            return short.clone();
+            return std::borrow::Cow::Owned(short.clone());
         }
         let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
         let cut = |end: usize| format!("{}…", text[..end].trim_end());
         let fits = ends.partition_point(|end| self.measure(&cut(*end), font).0 <= room);
         let short = cut(fits.checked_sub(1).map_or(0, |i| ends[i]));
         self.short = Some((key, short.clone()));
-        short
+        std::borrow::Cow::Owned(short)
     }
 
     /// Draws `text` with its top-left at `(x, y)`.

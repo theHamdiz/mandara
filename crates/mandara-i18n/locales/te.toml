@@ -12514,3 +12514,8 @@
 "Which art style do you like?" = "మీకు ఏ కళా శైలి ఇష్టం?"
 "Woven star" = "అల్లిన నక్షత్రం"
 "Zen" = "జెన్"
+"Couldn't verify. Enter your password." = "ధృవీకరించలేకపోయాము. మీ పాస్‌వర్డ్ ఇవ్వండి."
+"Verifying…" = "ధృవీకరిస్తోంది…"
+"Biometric unlock animation" = "బయోమెట్రిక్ అన్‌లాక్ యానిమేషన్"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "ధృవీకరణ మరియు అన్‌లాక్ సమయంలో లాక్ స్క్రీన్‌పై ముఖం, వేలిముద్ర లేదా సెక్యూరిటీ కీ యానిమేషన్‌ను చూపుతుంది. తక్షణ అన్‌లాక్ కోసం డిఫాల్ట్‌గా ఆఫ్‌లో ఉంటుంది."
+"Turn on Biometric & passwordless unlock first." = "ముందు ‘బయోమెట్రిక్ & పాస్‌వర్డ్ లేని అన్‌లాక్’ ఆన్ చేయండి."

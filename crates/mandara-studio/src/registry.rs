@@ -1181,6 +1181,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("This design uses its own avatar silhouette."))
         }
+        "/lock/biometric_animation"
+            if cfg.lock.biometric_trigger == mandara_config::desktop::LockBiometricTrigger::Off =>
+        {
+            Some(tk("Turn on Biometric & passwordless unlock first."))
+        }
         "/style/slider_visualizer_style" | "/style/slider_visualizer_rate" | "/style/slider_visualizer_sensitivity" | "/style/slider_visualizer_smoothing"
             if cfg.style.slider_visualizer == mandara_config::desktop::SliderVisualizer::Off =>
         {

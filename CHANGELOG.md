@@ -6,6 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The lock screen can now show a floating animation while checking your face,
+fingerprint or security key, and does less work per frame while open.
+
+### New
+
+- **Floating biometric unlock animation.** Turn on *Biometric unlock animation*
+  in Studio → Login & Lock Screens → Lock (off by default so unlock stays
+  instant) to see a small glass pill at the top of any lock screen while
+  verifying your face, fingerprint or security key. It morphs into a green
+  checkmark on a match, shakes on a miss, adapts to light and dark backgrounds,
+  and stays still with *Reduce motion* on. Thanks to @Nasrullaunais.
+
 ## 0.76.0 — 2026-12-30
 
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit

@@ -529,6 +529,10 @@ pub struct LockConfig {
     /// When the lock screen starts a passwordless PAM check (fingerprint,
     /// face, security key). Defaults to `off` so existing users see no change.
     pub biometric_trigger: LockBiometricTrigger,
+    /// Shows the hardware-aware biometric animation over the lock screen while
+    /// verifying and unlocking. Defaults to `false` so unlock stays instant
+    /// unless opted in.
+    pub biometric_animation: bool,
 }
 
 impl LockConfig {
@@ -588,6 +592,7 @@ impl Default for LockConfig {
             password_symbols: PasswordSymbols::ShapesToDots,
             password_shape_ms: defaults::LOCK_SHAPE_HOLD_MS,
             biometric_trigger: LockBiometricTrigger::Off,
+            biometric_animation: false,
         }
     }
 }
@@ -2002,6 +2007,24 @@ mod tests {
             assert!(serialized.contains(&format!("biometric_trigger = \"{raw}\"")), "{serialized}");
             let again: LockConfig = toml::from_str(&serialized).unwrap();
             assert_eq!(again.biometric_trigger, expected);
+        }
+    }
+
+    #[test]
+    fn lock_biometric_animation_defaults_to_off_and_round_trips() {
+        let def = LockConfig::default();
+        assert!(!def.biometric_animation);
+
+        let legacy: LockConfig = toml::from_str("blur = 8.0\n").unwrap();
+        assert!(!legacy.biometric_animation);
+
+        for expected in [true, false] {
+            let parsed: LockConfig = toml::from_str(&format!("biometric_animation = {expected}\n")).unwrap();
+            assert_eq!(parsed.biometric_animation, expected);
+            let serialized = toml::to_string(&parsed).unwrap();
+            assert!(serialized.contains(&format!("biometric_animation = {expected}")), "{serialized}");
+            let again: LockConfig = toml::from_str(&serialized).unwrap();
+            assert_eq!(again.biometric_animation, expected);
         }
     }
 }

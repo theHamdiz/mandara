@@ -12513,3 +12513,8 @@
 "Which art style do you like?" = "Bạn thích phong cách nghệ thuật nào?"
 "Woven star" = "Ngôi sao đan"
 "Zen" = "Thiền"
+"Couldn't verify. Enter your password." = "Không thể xác minh. Hãy nhập mật khẩu."
+"Verifying…" = "Đang xác minh…"
+"Biometric unlock animation" = "Hiệu ứng mở khóa sinh trắc học"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Hiển thị hiệu ứng khuôn mặt, vân tay hoặc khóa bảo mật trên màn hình khóa khi xác minh và mở khóa. Mặc định tắt để mở khóa tức thì."
+"Turn on Biometric & passwordless unlock first." = "Hãy bật “Mở khóa sinh trắc học & không mật khẩu” trước."

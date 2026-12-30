@@ -79,6 +79,7 @@ pub struct Canvas {
     weather: Option<(WeatherQuery, WeatherService)>,
     forecast: Option<Forecast>,
     visits: u64,
+    revision: u64,
     trash: Vec<Arc<gpui::RenderImage>>,
     jobs: Arc<AtomicUsize>,
 }
@@ -105,7 +106,16 @@ impl Canvas {
         self.caches.values().any(|c| c.pending.is_some() || c.wanted != c.completed)
     }
 
+    /// Monotonically incremented whenever any cached widget pixels change or
+    /// are cleared, allowing callers to detect widget updates in O(1).
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     fn clear_caches(&mut self) {
+        if !self.caches.is_empty() {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.trash.extend(self.caches.drain().filter_map(|(_, cache)| cache.image));
     }
 
@@ -136,6 +146,7 @@ impl Canvas {
                     cache.pixels = pixels;
                     if let Some(image) = cache.image.take() { self.trash.push(image); }
                     cache.completed = Some(spec);
+                    self.revision = self.revision.wrapping_add(1);
                     changed = true;
                 }
             }
@@ -165,7 +176,10 @@ impl Canvas {
         if !self.caches.contains_key(&size) && self.caches.len() >= MAX_CACHES {
             let oldest = self.caches.iter().filter(|(_, c)| c.pending.is_none()).min_by_key(|(_, c)| c.used).map(|(size, _)| *size);
             match oldest {
-                Some(oldest) => if let Some(image) = self.caches.remove(&oldest).and_then(|c| c.image) { self.trash.push(image); },
+                Some(oldest) => {
+                    self.revision = self.revision.wrapping_add(1);
+                    if let Some(image) = self.caches.remove(&oldest).and_then(|c| c.image) { self.trash.push(image); }
+                }
                 None => return,
             }
         }

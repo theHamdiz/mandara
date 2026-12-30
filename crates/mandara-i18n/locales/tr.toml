@@ -12854,3 +12854,8 @@
 "Which art style do you like?" = "Hangi sanat tarzını seversiniz?"
 "Woven star" = "Örgülü yıldız"
 "Zen" = "Zen"
+"Couldn't verify. Enter your password." = "Doğrulanamadı. Parolanızı girin."
+"Verifying…" = "Doğrulanıyor…"
+"Biometric unlock animation" = "Biyometrik kilit açma animasyonu"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Doğrulama ve kilit açma sırasında kilit ekranında yüz, parmak izi veya güvenlik anahtarı animasyonu gösterir. Anında kilit açma için varsayılan olarak kapalıdır."
+"Turn on Biometric & passwordless unlock first." = "Önce “Biyometrik ve parolasız kilit açma” ayarını açın."

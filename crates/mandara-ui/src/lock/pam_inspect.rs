@@ -65,8 +65,11 @@ impl BiometricKind {
 /// Known biometric and passwordless PAM modules (canonical stem without `.so`).
 const KNOWN_MODULES: &[(&str, BiometricKind)] = &[
     ("pam_fprintd", BiometricKind::Fingerprint),
+    ("pam_fprint", BiometricKind::Fingerprint),
     ("pam_howdy", BiometricKind::Face),
     ("pam_gaze", BiometricKind::Face),
+    ("pam_face", BiometricKind::Face),
+    ("pam_face_authentication", BiometricKind::Face),
     ("pam_u2f", BiometricKind::SecurityKey),
     ("pam_fido2", BiometricKind::SecurityKey),
     ("pam_yubico", BiometricKind::SecurityKey),
@@ -110,6 +113,16 @@ pub struct LockPamReport {
     pub using_fallback: bool,
     /// Outcome of scanning the `auth` stack.
     pub state: LockPamState,
+}
+
+impl LockPamReport {
+    /// Returns the first detected biometric kind in PAM `auth` execution order.
+    pub fn primary_biometric(&self) -> Option<BiometricKind> {
+        match &self.state {
+            LockPamState::BiometricReady { modules } => modules.first().map(|m| m.kind),
+            LockPamState::PasswordOnly | LockPamState::Unreadable { .. } | LockPamState::Missing => None,
+        }
+    }
 }
 
 /// Inspects the real host's PAM configuration (read-only).
@@ -655,6 +668,43 @@ mod tests {
         let report = inspect_in(dir.path());
         assert_eq!(report.service, LOCK_SERVICE);
         assert!(matches!(report.state, LockPamState::Unreadable { .. }));
+        assert_eq!(report.primary_biometric(), None);
+    }
+
+    #[test]
+    fn primary_biometric_follows_pam_execution_order_and_recognizes_extra_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(
+            dir.path(),
+            "/etc/pam.d/mandara-lock",
+            "auth sufficient pam_face_authentication.so\nauth sufficient pam_fprint.so\nauth sufficient pam_u2f.so\n",
+        );
+        let report = inspect_in(dir.path());
+        assert_eq!(report.primary_biometric(), Some(BiometricKind::Face));
+
+        let dir_fp = tempfile::tempdir().unwrap();
+        write_pam(
+            dir_fp.path(),
+            "/etc/pam.d/mandara-lock",
+            "auth sufficient pam_fprint.so\nauth sufficient pam_face.so\n",
+        );
+        let fp_report = inspect_in(dir_fp.path());
+        assert_eq!(fp_report.primary_biometric(), Some(BiometricKind::Fingerprint));
+
+        let dir_face = tempfile::tempdir().unwrap();
+        write_pam(
+            dir_face.path(),
+            "/etc/pam.d/mandara-lock",
+            "auth sufficient pam_face.so\nauth required pam_unix.so\n",
+        );
+        assert_eq!(inspect_in(dir_face.path()).primary_biometric(), Some(BiometricKind::Face));
+
+        let dir_empty = tempfile::tempdir().unwrap();
+        assert_eq!(inspect_in(dir_empty.path()).primary_biometric(), None);
+
+        let dir_pw = tempfile::tempdir().unwrap();
+        write_pam(dir_pw.path(), "/etc/pam.d/mandara-lock", "auth required pam_unix.so\n");
+        assert_eq!(inspect_in(dir_pw.path()).primary_biometric(), None);
     }
 
     #[test]

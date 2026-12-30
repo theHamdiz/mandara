@@ -12850,3 +12850,8 @@
 "Which art style do you like?" = "你喜欢哪种艺术风格？"
 "Woven star" = "编织星形"
 "Zen" = "禅意"
+"Couldn't verify. Enter your password." = "无法验证。请输入密码。"
+"Verifying…" = "正在验证…"
+"Biometric unlock animation" = "生物识别解锁动画"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "在验证和解锁时，于锁屏界面显示人脸、指纹或安全密钥动画。默认关闭以实现即时解锁。"
+"Turn on Biometric & passwordless unlock first." = "请先开启“生物识别与无密码解锁”。"

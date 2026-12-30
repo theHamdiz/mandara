@@ -12614,3 +12614,8 @@
 "Which art style do you like?" = "어떤 아트 스타일이 좋으세요?"
 "Woven star" = "엮은 별"
 "Zen" = "젠"
+"Couldn't verify. Enter your password." = "인증하지 못했습니다. 비밀번호를 입력하세요."
+"Verifying…" = "인증 중…"
+"Biometric unlock animation" = "생체 인식 잠금 해제 애니메이션"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "인증 및 잠금 해제 중에 잠금 화면에 얼굴, 지문 또는 보안 키 애니메이션을 표시합니다. 즉시 잠금 해제를 위해 기본적으로 꺼져 있습니다."
+"Turn on Biometric & passwordless unlock first." = "먼저 ‘생체 인식 및 비밀번호 없는 잠금 해제’를 켜세요."

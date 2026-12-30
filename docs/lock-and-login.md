@@ -143,6 +143,29 @@ changes; an empty collection starts no painter or weather service.
     read-only **Lock PAM stack** card showing which service file is active and
     whether a biometric or passwordless module was detected; Mandara never
     modifies `/etc/pam.d/`.
+  - **Biometric unlock animation** (`lock.biometric_animation`, default
+    `false`): off by default so unlock stays instant. Opt in under
+    *Studio → Login & Lock Screens → Lock → Unlock* (or set `biometric_animation = true`
+    under `[lock]` in `config.toml`) to show a unified floating biometric pill
+    at the top of the screen while a biometric check runs across all six
+    designs, leaving your avatar, clock and card untouched. Mandara Lock
+    matches the pill's animation to your PAM stack and live PAM messages:
+    **face recognition** shows an expressive looking-around face with eye-gaze
+    tracking and natural blinks while searching, morphing into a snappy smile
+    and liquid emerald checkmark on match or a warm coral head-shake on miss;
+    **fingerprint** sweeps a luminous wave across biometric ridges; **security
+    keys** pulse a capacitive touch pad; and other passwordless modules show a
+    clean optical aperture. While the pill is active, the password field's
+    trailing button shows a quiet synchronized indicator dot. With **Reduce
+    motion** on, the pill stays still with no pulse, pause or shake; the lock
+    screen also follows your global motion speed.
+  - Try any scan state or modality safely without locking (this previews the
+    animation even when `biometric_animation = false`):
+    `mandara lock --demo --demo-scan <scan|match|miss>`, and add
+    `--demo-biometric <auto|face|fingerprint|key|generic>` (default `auto`
+    inspects your PAM stack, or previews face recognition when no biometric
+    module is configured) and `--design <name>` to preview any of the six
+    designs.
 - **Password symbols**: on both screens each typed character defaults to
   popping in as one of ten small soft shapes after Material 3's expressive
   shape set (circle, rounded square, triangle, diamond, pentagon, arch,

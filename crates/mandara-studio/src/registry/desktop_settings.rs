@@ -325,6 +325,14 @@ pub(super) fn entries() -> Vec<Setting> {
             tk("Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake"),
             Choice(LOCK_BIOMETRIC_TRIGGER),
         ),
+        s(
+            LockScreen,
+            tk("Unlock"),
+            "/lock/biometric_animation",
+            tk("Biometric unlock animation"),
+            tk("Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock."),
+            Toggle,
+        ),
         // Hot corners & screen corners
         s(Bars, tk("Hot corners"), "/hot_corners/enabled", tk("Hot corners"), tk("Rest the pointer in a screen corner to run an action; replaces your compositor's own hot corner"), Toggle),
         s(Bars, tk("Hot corners"), "/hot_corners/top_left/action", tk("Top left"), "", Choice(CORNER)),

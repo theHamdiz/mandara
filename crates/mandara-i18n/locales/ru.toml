@@ -12889,3 +12889,8 @@
 "Which art style do you like?" = "Какой художественный стиль вам нравится?"
 "Woven star" = "Переплетённая звезда"
 "Zen" = "Дзен"
+"Couldn't verify. Enter your password." = "Не удалось подтвердить личность. Введите пароль."
+"Verifying…" = "Подтверждение…"
+"Biometric unlock animation" = "Анимация биометрической разблокировки"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Показывает анимацию лица, отпечатка пальца или ключа безопасности на экране блокировки во время проверки и разблокировки. По умолчанию выключено для мгновенной разблокировки."
+"Turn on Biometric & passwordless unlock first." = "Сначала включите «Биометрическая и беспарольная разблокировка»."

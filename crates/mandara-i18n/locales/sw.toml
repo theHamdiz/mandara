@@ -12513,3 +12513,8 @@
 "Which art style do you like?" = "Unapenda mtindo gani wa sanaa?"
 "Woven star" = "Nyota iliyosukwa"
 "Zen" = "Zen"
+"Couldn't verify. Enter your password." = "Imeshindwa kuthibitisha. Weka nenosiri lako."
+"Verifying…" = "Inathibitisha…"
+"Biometric unlock animation" = "Uhuishaji wa kufungua kwa biometriska"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Onyesha uhuishaji wa uso, alama ya kidole au ufunguo wa usalama kwenye skrini ya kufunga wakati wa kuthibitisha na kufungua. Imezimwa kwa chaguo-msingi kwa kufungua papo hapo."
+"Turn on Biometric & passwordless unlock first." = "Washa “Kufungua kwa biometriska na bila nenosiri” kwanza."

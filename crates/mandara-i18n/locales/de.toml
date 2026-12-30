@@ -12853,3 +12853,8 @@
 "Which art style do you like?" = "Welcher Kunststil gefällt dir?"
 "Woven star" = "Verflochtener Stern"
 "Zen" = "Zen"
+"Couldn't verify. Enter your password." = "Verifizierung fehlgeschlagen. Gib dein Passwort ein."
+"Verifying…" = "Wird verifiziert…"
+"Biometric unlock animation" = "Biometrische Entsperranimation"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Zeigt beim Verifizieren und Entsperren eine Gesichts-, Fingerabdruck- oder Sicherheitsschlüssel-Animation auf dem Sperrbildschirm. Standardmäßig aus für sofortiges Entsperren."
+"Turn on Biometric & passwordless unlock first." = "Schalte zuerst „Biometrisches & passwortloses Entsperren“ ein."

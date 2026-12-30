@@ -12855,3 +12855,8 @@
 "Which art style do you like?" = "Quel style artistique vous plaît ?"
 "Woven star" = "Étoile entrelacée"
 "Zen" = "Zen"
+"Couldn't verify. Enter your password." = "Vérification impossible. Saisissez votre mot de passe."
+"Verifying…" = "Vérification en cours…"
+"Biometric unlock animation" = "Animation de déverrouillage biométrique"
+"Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock." = "Affiche une animation de visage, d’empreinte digitale ou de clé de sécurité sur l’écran de verrouillage lors de la vérification et du déverrouillage. Désactivée par défaut pour un déverrouillage instantané."
+"Turn on Biometric & passwordless unlock first." = "Activez d’abord « Déverrouillage biométrique et sans mot de passe »."

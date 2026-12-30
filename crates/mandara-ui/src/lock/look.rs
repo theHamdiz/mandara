@@ -112,7 +112,7 @@ fn battery_in(root: &Path) -> Option<(u8, bool)> {
 }
 
 /// Everything the lock screen draws beyond its fixed parts.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LockLook {
     pub cfg: LockConfig,
     pub widget_fonts: crate::backdrop::paint::FontNames,

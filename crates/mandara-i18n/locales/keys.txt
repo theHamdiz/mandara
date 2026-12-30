@@ -1144,6 +1144,7 @@ Binary clock
 Bind Alt+Tab
 Biometric & passwordless unlock
 Biometric or passwordless PAM module detected
+Biometric unlock animation
 Birds
 Bitrate
 Bits · Mb/s
@@ -2065,6 +2066,7 @@ Couldn't uninstall {app}: {error}
 Couldn't uninstall: {error}
 Couldn't unmute the microphone: {error}
 Couldn't verify the community store policy. Try again later.
+Couldn't verify. Enter your password.
 Couldn't write Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't write {path}: {error}
 Count mistakes
@@ -7970,6 +7972,7 @@ Show All Windows
 Show a badge on the chip when units have failed
 Show a colour temperature for a few seconds (default 3, at most 10)
 Show a custom on-screen display (scripts, plugins)
+Show a face, fingerprint, or security-key animation on the lock screen while verifying and unlocking. Off by default for instant unlock.
 Show a filter in the clipboard panel (all, pinned, a kind or a collection), with an optional search
 Show a fresh reminder at random (every surface follows)
 Show a sample low or critical battery alert (nothing else happens)
@@ -9838,6 +9841,7 @@ Turn off auto-hide on the bottom bar first
 Turn off for now
 Turn on
 Turn on Apply Mandara fonts to the desktop first
+Turn on Biometric & passwordless unlock first.
 Turn on Custom spring first
 Turn on Feeds
 Turn on Files first
@@ -10223,6 +10227,7 @@ Variations
 Vehicles
 Verify / resume
 Verifying the download…
+Verifying…
 Verse 5
 Verse 81
 Verse under an arch

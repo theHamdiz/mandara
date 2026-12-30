@@ -107,6 +107,7 @@ pub fn native_locked(
                 "/general/lock_screen"
                     | "/idle/lock_grace_s"
                     | "/lock/biometric_trigger"
+                    | "/lock/biometric_animation"
                     | "/typography/lock_font"
                     | "/typography/lock_clock_font"
             );
@@ -692,6 +693,7 @@ mod tests {
             "/general/lock_screen",
             "/idle/lock_grace_s",
             "/lock/biometric_trigger",
+            "/lock/biometric_animation",
             "/typography/lock_font",
             "/typography/lock_clock_font",
         ] {
