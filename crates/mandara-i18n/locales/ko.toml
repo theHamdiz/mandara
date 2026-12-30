@@ -12638,3 +12638,4 @@
 "Couldn't read your shortcuts" = "단축키를 읽지 못했습니다"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor}에서 응답이 없습니다. 이 시트를 닫았다가 다시 열어 한 번 더 시도하세요."
 "No description in your config" = "설정에 설명이 없습니다"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor}에서는 할 수 없습니다. 색이 있는 글자는 할 수 있는 컴포지터입니다."

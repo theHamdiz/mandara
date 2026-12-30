@@ -12880,3 +12880,4 @@
 "Couldn't read your shortcuts" = "ショートカットを読み込めませんでした"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} から応答がありません。このシートを閉じて開き直すと、もう一度試せます。"
 "No description in your config" = "設定に説明がありません"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} ではできません。色付きの文字は対応しているコンポジターです。"

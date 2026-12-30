@@ -12639,3 +12639,4 @@
 "Couldn't read your shortcuts" = "Tidak dapat membaca pintasan Anda"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} tidak menjawab. Tutup lembar ini dan buka lagi untuk mencoba sekali lagi."
 "No description in your config" = "Tanpa deskripsi di konfigurasi Anda"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} tidak bisa melakukan ini. Huruf berwarna adalah compositor yang bisa."

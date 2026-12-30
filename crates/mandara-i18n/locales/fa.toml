@@ -12639,3 +12639,4 @@
 "Couldn't read your shortcuts" = "خواندن میان‌برهایتان ممکن نشد"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} پاسخی نداد. این برگه را ببندید و دوباره باز کنید تا یک بار دیگر امتحان شود."
 "No description in your config" = "بدون توضیح در پیکربندی شما"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} این کار را نمی‌تواند. حرف‌های رنگی کامپوزیتورهایی هستند که می‌توانند."

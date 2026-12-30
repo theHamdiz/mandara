@@ -12538,3 +12538,4 @@
 "Couldn't read your shortcuts" = "Impossibile leggere le tue scorciatoie"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} non ha risposto. Chiudi questo foglio e riaprilo per riprovare."
 "No description in your config" = "Nessuna descrizione nella tua configurazione"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} non può farlo. Le lettere colorate sono i compositor che possono."

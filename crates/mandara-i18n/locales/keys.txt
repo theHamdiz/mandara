@@ -11581,6 +11581,7 @@ your default
 {command} failed ({status})
 {compositor} (installed)
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
+{compositor} can't do this. The coloured letters are the compositors that can.
 {compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
 {compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
 {compositor} gave no answer. Close this sheet and open it again to try once more.

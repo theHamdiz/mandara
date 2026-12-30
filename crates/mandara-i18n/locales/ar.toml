@@ -12965,3 +12965,4 @@
 "Couldn't read your shortcuts" = "تعذرت قراءة اختصاراتك"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "لم يرد {compositor}. أغلق هذه الورقة وافتحها مجددًا للمحاولة مرة أخرى."
 "No description in your config" = "بلا وصف في إعداداتك"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "لا يستطيع {compositor} ذلك. الحروف الملونة هي مديرو النوافذ التي تستطيع."

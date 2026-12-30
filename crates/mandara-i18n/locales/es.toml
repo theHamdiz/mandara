@@ -12873,3 +12873,4 @@
 "Couldn't read your shortcuts" = "No se pudieron leer tus atajos"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} no respondió. Cierra esta hoja y vuelve a abrirla para intentarlo otra vez."
 "No description in your config" = "Sin descripción en tu configuración"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} no puede hacerlo. Las letras de color son los compositores que sí pueden."

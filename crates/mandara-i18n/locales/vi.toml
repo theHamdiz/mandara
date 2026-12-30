@@ -12537,3 +12537,4 @@
 "Couldn't read your shortcuts" = "Không đọc được phím tắt của bạn"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} không trả lời. Đóng bảng này rồi mở lại để thử lần nữa."
 "No description in your config" = "Không có mô tả trong cấu hình của bạn"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} không làm được việc này. Các chữ cái có màu là những compositor làm được."

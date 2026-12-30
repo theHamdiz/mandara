@@ -12878,3 +12878,4 @@
 "Couldn't read your shortcuts" = "Kısayolların okunamadı"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} yanıt vermedi. Yeniden denemek için bu sayfayı kapatıp tekrar aç."
 "No description in your config" = "Yapılandırmanda açıklama yok"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} bunu yapamıyor. Renkli harfler yapabilen compositor’lardır."

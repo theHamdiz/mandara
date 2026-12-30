@@ -12913,3 +12913,4 @@
 "Couldn't read your shortcuts" = "Не удалось прочитать сочетания клавиш"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} не ответил. Закройте эту шпаргалку и откройте снова, чтобы повторить попытку."
 "No description in your config" = "Без описания в вашей конфигурации"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} этого не умеет. Цветные буквы — композиторы, которые умеют."

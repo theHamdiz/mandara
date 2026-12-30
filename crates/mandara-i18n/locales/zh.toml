@@ -12874,3 +12874,4 @@
 "Couldn't read your shortcuts" = "无法读取你的快捷键"
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} 没有响应。关闭此表再打开即可重试。"
 "No description in your config" = "你的配置中没有说明"
+"{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} 做不到这一点。彩色字母是支持它的合成器。"
