@@ -1198,6 +1198,11 @@ circles. `side_bars.icon_shape` does the same for a side bar's pill items
 (`match` follows the bar). `bar.height` goes up to 60 for the taller
 styles.
 
+With glass pills at the top or bottom, `bar.pill_rows` stacks a pill's items
+on two rows: `single` (the default), `double`, or `auto`, which adds the
+second row only to a pill whose items no longer fit. Windows and panels keep
+clear of the taller pill.
+
 **Bar styles** set all of this at once: Studio → Bars → Presets
 (*Expressive*, *Tile dock*, *Rail*, *Segmented*, *System monitor*,
 *Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*, *Montaza Pier*) or
@@ -1316,7 +1321,6 @@ edge_gap = 6             # 0–32: gap to the screen edge (separate) and around 
 chip_size = 34           # 16–72: an item's extent across the bar (at most the width)
 chip_padding = 7         # 0–20: space above and below an item's content
 chip_spacing = 4         # 0–24: gap between items
-pill_rows = "single"     # glass pills at the top or bottom: single, double, or auto (a second row only when items don't fit)
 chips = "icons"          # icons | pills (a pill per item) | island (one per group)
 icon_shape = "match"     # pill items about as long as they're thick: match (the bar's icon_shape) | circle | cookie | clover | flower | burst | squircle
 chip_fill = 1.0          # 0–3: strength of the pill / island wash

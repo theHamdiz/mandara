@@ -275,7 +275,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Bars,
-            LAYOUT,
+            tk("Spacing"),
             "/bar/pill_rows",
             tk("Pill rows"),
             tk("How many rows the items of a glass pill take. Automatic adds the second one where they don't fit"),
