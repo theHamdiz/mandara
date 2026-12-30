@@ -10,43 +10,28 @@
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FontWeight, Global, ImageSource, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, ParentElement as _,
-    Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task,
-    Window, div, img, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, Global, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, px,
 };
 use mandara_config::dock::{DockConfig, DockPosition};
-use mandara_core::{SpringConfig, ToGpui as _};
+use mandara_core::SpringConfig;
 use mandara_services::toplevels::ToplevelCommand;
-use mandara_theme::MandaraPalette;
 
+use super::super::taskbar::previews::{
+    GAP_PX, PAD_PX, PreviewCard, PreviewIds, preview_card, preview_card_h, window_caption,
+};
 use super::sheet::{self, Sheet};
-use crate::bidi::Bidi as _;
-use crate::kit::{icon_button, text};
+use crate::hstrip::HStrip;
 use crate::windows::Windows;
 
 /// Popover spring (matches the dock's other lightweight popovers).
 const OPEN_SPRING: SpringConfig = SpringConfig::new(560.0, 38.0, 1.0);
-/// Outer padding, card spacing, and gap between the dock's max crest and the popover.
-const PAD_PX: f32 = 10.0;
-const GAP_PX: f32 = 8.0;
+/// Gap between the dock's max crest and the popover, and output edge margin.
 const ANCHOR_GAP_PX: f32 = 10.0;
 const EDGE_MARGIN_PX: f32 = 8.0;
-/// Card inner geometry and picture aspect ratio.
-const CARD_PAD_PX: f32 = 8.0;
-const TITLE_H_PX: f32 = 22.0;
-const TITLE_GAP_PX: f32 = 6.0;
-const ASPECT: f32 = 0.6;
-const CARD_RADIUS_PX: f32 = 12.0;
+/// Outer corner radius of the preview popover surface.
 const POPOVER_RADIUS_PX: f32 = 16.0;
-/// Fallback icon and close button sizes inside a preview card.
-const FALLBACK_ICON_PX: f32 = 40.0;
-const CLOSE_PX: f32 = 20.0;
-/// State layers for the picture well, hover, press, and focused window.
-const WELL_ALPHA: f32 = 0.06;
-const HOVER_ALPHA: f32 = 0.08;
-const PRESS_ALPHA: f32 = 0.14;
-const FOCUSED_ALPHA: f32 = 0.16;
 /// Interval for checking `window.is_window_hovered()` while the preview
 /// popover is open (works around GPUI on Wayland not always emitting
 /// `on_hover(false)` when the pointer exits a shrunk input region).
@@ -79,9 +64,6 @@ struct CardData {
 #[derive(Default)]
 struct State {
     handle: Option<gpui::WindowHandle<PreviewPopover>>,
-    /// Any additional handles still waiting for Wayland teardown (ensures an
-    /// orphaned preview window can never stay stuck on screen).
-    extras: Vec<gpui::WindowHandle<PreviewPopover>>,
     /// Key / monitor / window IDs targeted by the active or pending preview
     /// (prevents re-queuing `open_window` across consecutive render frames).
     active_key: Option<String>,
@@ -129,9 +111,7 @@ pub(crate) fn popover_origin(
 
 fn card_size(cfg: &DockConfig) -> (f32, f32) {
     let w = cfg.preview_width;
-    let pic_h = ((w - CARD_PAD_PX * 2.0) * ASPECT).round();
-    let h = CARD_PAD_PX * 2.0 + TITLE_H_PX + TITLE_GAP_PX + pic_h;
-    (w, h)
+    (w, preview_card_h(w))
 }
 
 /// Computes `(width, height)` for `count` preview cards, hard-capping width to
@@ -212,7 +192,7 @@ pub(super) fn schedule_close(cx: &mut App) {
     let st = cx.default_global::<State>();
     st.epoch = st.epoch.wrapping_add(1);
     let my_epoch = st.epoch;
-    if st.handle.is_none() && st.extras.is_empty() && st.active_key.is_none() {
+    if st.handle.is_none() && st.active_key.is_none() {
         return;
     }
     if st.pointer_inside {
@@ -251,11 +231,8 @@ pub(super) fn close(cx: &mut App) {
     st.active_key = None;
     st.active_monitor = None;
     st.active_ids.clear();
-    let mut to_close = std::mem::take(&mut st.extras);
-    if let Some(h) = st.handle.take() {
-        to_close.push(h);
-    }
-    for h in to_close {
+    let handle = st.handle.take();
+    if let Some(h) = handle {
         let _ = h.update(cx, |_, window, _| window.remove_window());
         super::popover_closed(h.into(), cx);
     }
@@ -273,15 +250,10 @@ fn close_here(window: &mut Window, cx: &mut App) {
     st.active_key = None;
     st.active_monitor = None;
     st.active_ids.clear();
-    let mut extras = std::mem::take(&mut st.extras);
-    if let Some(h) = st.handle.take()
-        && h.window_id() != my_id
-    {
-        extras.push(h);
-    }
+    let prev = st.handle.take().filter(|h| h.window_id() != my_id);
     super::popover_closed(window.window_handle(), cx);
     window.remove_window();
-    for h in extras {
+    if let Some(h) = prev {
         let _ = h.update(cx, |_, w, _| w.remove_window());
         super::popover_closed(h.into(), cx);
     }
@@ -293,12 +265,6 @@ pub(super) fn show(target: Target, cx: &mut App) {
     if target.window_ids.is_empty() {
         close(cx);
         return;
-    }
-    // Drain any leftover extra handles first.
-    let stale: Vec<_> = std::mem::take(&mut cx.default_global::<State>().extras);
-    for h in stale {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
-        super::popover_closed(h.into(), cx);
     }
     cancel_close(cx);
     let st = cx.default_global::<State>();
@@ -332,10 +298,10 @@ pub(super) fn show(target: Target, cx: &mut App) {
         let _ = old.update(cx, |_, window, _| window.remove_window());
         super::popover_closed(old.into(), cx);
     }
-    // Use `OnDemand` so Escape reaches this surface and closes the preview.
+    // Never take keyboard focus on a hover preview.
     let options = sheet::popover_options(
         &target.monitor,
-        gpui::layer_shell::KeyboardInteractivity::OnDemand,
+        gpui::layer_shell::KeyboardInteractivity::None,
         cx,
     );
     let windows = crate::windows::init(cx);
@@ -345,8 +311,6 @@ pub(super) fn show(target: Target, cx: &mut App) {
     cx.default_global::<State>().opening = true;
     let handle = cx.open_window(options, move |window, cx| {
         cx.new(|cx| {
-            let focus = cx.focus_handle();
-            focus.focus(window, cx);
             cx.observe(&windows, |this: &mut PreviewPopover, _, cx| {
                 this.prune_closed(cx);
                 this.rebuild_cards(cx);
@@ -381,8 +345,7 @@ pub(super) fn show(target: Target, cx: &mut App) {
                 windows,
                 cards: Vec::new(),
                 sheet: Sheet::new(OPEN_SPRING),
-                scroll: ScrollHandle::new(),
-                focus,
+                strip: HStrip::new(),
                 region: None,
                 _hover_poll: hover_poll,
             };
@@ -393,15 +356,17 @@ pub(super) fn show(target: Target, cx: &mut App) {
     cx.default_global::<State>().opening = false;
     match handle {
         Ok(h) => {
+            let prev = cx.default_global::<State>().handle.replace(h);
             let st = cx.default_global::<State>();
-            if let Some(prev) = st.handle.replace(h) {
-                st.extras.push(prev);
-            }
             st.active_key = Some(key);
             st.active_monitor = Some(monitor.clone());
             st.active_ids = ids;
             st.pointer_inside = false;
             super::popover_opened(&monitor, h.into(), cx);
+            if let Some(prev) = prev {
+                let _ = prev.update(cx, |_, window, _| window.remove_window());
+                super::popover_closed(prev.into(), cx);
+            }
         }
         Err(err) => {
             let st = cx.default_global::<State>();
@@ -428,8 +393,7 @@ struct PreviewPopover {
     windows: Entity<Windows>,
     cards: Vec<CardData>,
     sheet: Sheet,
-    scroll: ScrollHandle,
-    focus: gpui::FocusHandle,
+    strip: HStrip,
     region: Option<(i32, i32, i32, i32)>,
     _hover_poll: Task<()>,
 }
@@ -442,15 +406,10 @@ impl PreviewPopover {
             if !self.target.window_ids.contains(&w.id) {
                 continue;
             }
-            let caption = if w.title.trim().is_empty() {
-                super::super::window::app_name(&w.app_id)
-            } else {
-                w.title.clone()
-            };
             self.cards.push(CardData {
                 id: w.id,
                 app_id: w.app_id.clone(),
-                caption,
+                caption: window_caption(w),
                 activated: w.activated,
                 minimized: w.minimized,
             });
@@ -472,111 +431,6 @@ impl PreviewPopover {
         if self.target.window_ids.is_empty() {
             cx.defer(close);
         }
-    }
-
-    fn render_card(
-        card: &CardData,
-        card_w: f32,
-        mono: bool,
-        palette: &MandaraPalette,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> impl IntoElement + use<> {
-        let inner_w = card_w - CARD_PAD_PX * 2.0;
-        let pic_h = (inner_w * ASPECT).round();
-        let (seen, watch) =
-            crate::window_pictures::in_view(("dock-preview-well", card.id).into(), window, cx);
-        let shot = seen
-            .then(|| crate::window_pictures::picture("dock-preview", card.id, inner_w, window, cx))
-            .flatten();
-        let accent = super::super::panel_fx::readable(palette.primary, palette);
-        let (hover, press) = (
-            palette.on_surface.with_alpha(HOVER_ALPHA),
-            palette.on_surface.with_alpha(PRESS_ALPHA),
-        );
-        let win_id = card.id;
-        let minimized = card.minimized;
-        let r = crate::style::radius(CARD_RADIUS_PX);
-        let pic_r = crate::style::radius(CARD_RADIUS_PX - CARD_PAD_PX * 0.5);
-
-        let header = div()
-            .h(px(TITLE_H_PX))
-            .row()
-            .items_center()
-            .gap(px(TITLE_GAP_PX))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_start()
-                    .text_size(px(text::BODY_S))
-                    .when(card.activated, |el| el.font_weight(FontWeight::MEDIUM))
-                    .text_color(palette.on_surface.hsla())
-                    .child(crate::bidi::paragraph(card.caption.clone())),
-            )
-            .child(icon_button(
-                ("dock-preview-close", win_id),
-                "close",
-                CLOSE_PX,
-                palette.on_surface_variant,
-                None,
-                move |_, cx| {
-                    cx.stop_propagation();
-                    crate::windows::close(win_id, cx);
-                },
-            ));
-
-        let well = div()
-            .relative()
-            .child(watch)
-            .w(px(inner_w))
-            .h(px(pic_h))
-            .rounded(px(pic_r))
-            .overflow_hidden()
-            .bg(palette.on_surface.with_alpha(WELL_ALPHA).hsla())
-            .flex()
-            .items_center()
-            .justify_center();
-        let well = match shot {
-            Some(image) => well.child(
-                img(ImageSource::Render(image))
-                    .size_full()
-                    .rounded(px(pic_r))
-                    .object_fit(ObjectFit::Contain),
-            ),
-            None => well.child(super::super::workspaces::app_icon(
-                &card.app_id,
-                FALLBACK_ICON_PX,
-                palette.on_surface_variant,
-                mono,
-                palette,
-            )),
-        };
-
-        div()
-            .id(("dock-preview-card", win_id))
-            .flex_none()
-            .w(px(card_w))
-            .p(px(CARD_PAD_PX))
-            .rounded(px(r))
-            .cursor_pointer()
-            .flex()
-            .flex_col()
-            .gap(px(TITLE_GAP_PX))
-            .when(card.activated, |el| {
-                el.bg(accent.with_alpha(FOCUSED_ALPHA).hsla())
-            })
-            .when(!card.activated, |el| {
-                el.hover(move |s| s.bg(hover.hsla()))
-                    .active(move |s| s.bg(press.hsla()))
-            })
-            .on_click(move |_, window, cx| activate_window(win_id, minimized, window, cx))
-            .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
-                crate::windows::close(win_id, cx);
-            })
-            .child(header)
-            .child(well)
     }
 }
 
@@ -629,21 +483,40 @@ impl Render for PreviewPopover {
         let material = crate::components::materials::Material::dock(&dock_cfg);
         let radius = crate::style::radius(POPOVER_RADIUS_PX);
         let mono = cfg.appearance.bar_icons == mandara_config::IconStyle::Monochrome;
-        let (cw, _) = card_size(&dock_cfg);
+        let (cw, ch) = card_size(&dock_cfg);
         let opacity = self.sheet.step(false, window, cx).clamp(0.0, 1.0);
 
-        let row = div()
-            .id("dock-preview-row")
-            .size_full()
-            .overflow_x_scroll()
-            .track_scroll(&self.scroll)
-            .row()
+        let row = self
+            .strip
+            .row("dock-preview-row")
             .gap(px(GAP_PX))
-            .children(
-                self.cards
-                    .iter()
-                    .map(|c| Self::render_card(c, cw, mono, &palette, window, cx)),
-            );
+            .children(self.cards.iter().map(|c| {
+                let (win_id, minimized) = (c.id, c.minimized);
+                preview_card(
+                    PreviewIds {
+                        card: "dock-preview",
+                        well: "dock-preview-well",
+                        close: "dock-preview-close",
+                    },
+                    PreviewCard {
+                        id: win_id,
+                        app_id: &c.app_id,
+                        caption: &c.caption,
+                        activated: c.activated,
+                        width: cw,
+                        mono,
+                        focusable: false,
+                    },
+                    &self.strip,
+                    &palette,
+                    move |window, cx| activate_window(win_id, minimized, window, cx),
+                    window,
+                    cx,
+                )
+            }));
+        let body = self
+            .strip
+            .with_chevrons("dock-preview-more", row, ch, &palette);
 
         let panel = div()
             .id("dock-preview-popover")
@@ -667,7 +540,7 @@ impl Render for PreviewPopover {
                     schedule_close(cx);
                 }
             })
-            .child(row);
+            .child(body);
         let panel = crate::components::materials::dress(
             panel,
             &material,
@@ -681,19 +554,11 @@ impl Render for PreviewPopover {
 
         div()
             .id("dock-preview-backdrop")
-            .track_focus(&self.focus)
             .size_full()
             .on_hover(|inside: &bool, _, cx| {
                 if !*inside {
                     cx.default_global::<State>().pointer_inside = false;
                     schedule_close(cx);
-                }
-            })
-            .on_mouse_down(MouseButton::Left, |_, window, cx| close_here(window, cx))
-            .on_mouse_down(MouseButton::Right, |_, window, cx| close_here(window, cx))
-            .on_key_down(|e: &KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" {
-                    close_here(window, cx);
                 }
             })
             .child(panel)

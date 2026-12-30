@@ -20,7 +20,7 @@
 //! With `previews` on, resting on an app (or right-clicking it) shows
 //! pictures of its windows in the item's panel ([`previews`]).
 
-mod previews;
+pub(crate) mod previews;
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
