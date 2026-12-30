@@ -14,11 +14,13 @@ pub(crate) mod by_compositor;
 mod dock;
 mod flow;
 mod grab;
+mod ink;
 mod picks;
 mod session;
 
 pub(crate) use session::{Job, begin};
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -30,11 +32,12 @@ use gpui::{
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_services::screencopy::Capture;
 use mandara_config::workflow::{ScreenshotEscape, ScreenshotSettings, ToolbarPosition};
-use mandara_services::screenshot::{Annotation, AnnotationKind, annotate, arrow_barbs, deliver_with, describe};
+use mandara_services::screenshot::{Annotation, AnnotationKind, Hide, deliver_with, describe};
 
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tk, tr};
 
 use self::flow::Input;
+use self::ink::{Mark, Tool};
 use crate::bidi::Bidi as _;
 use crate::dismiss::KeepInside as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -71,17 +74,6 @@ impl Stacked {
     }
 }
 
-/// What a drag inside the selection does.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum Tool {
-    Select,
-    Draw(AnnotationKind),
-}
-
-/// Annotation colors: red, amber, accent-free blue, white.
-const INKS: [[u8; 4]; 4] = [[255, 69, 58, 255], [255, 204, 0, 255], [10, 132, 255, 255], [255, 255, 255, 255]];
-/// Stroke width in logical pixels.
-const INK_WIDTH: f32 = 3.5;
 /// Highest scrim over the frozen screen.
 const DIM_MAX: f32 = 0.8;
 /// Selection outline width bounds, logical px.
@@ -129,9 +121,14 @@ mod bar {
     /// Gap inside the annotation-tools and action groups.
     pub const TOOLS_GAP: f32 = metrics::NUDGE;
     pub const GROUP_GAP: f32 = 6.0;
-    /// Ink swatch diameter and the swatch row's side padding.
-    pub const INK: f32 = tokens::XL;
-    pub const INK_PAD: f32 = tokens::SM;
+    /// The strip with a tool's colours and sizes: its height and radius, the
+    /// size and radius of a choice, a swatch's and the size dots' diameters.
+    pub const STRIP_H: f32 = 42.0;
+    pub const STRIP_RADIUS: f32 = tokens::LG;
+    pub const CHOICE: f32 = 28.0;
+    pub const CHOICE_RADIUS: f32 = 9.0;
+    pub const INK: f32 = 18.0;
+    pub const DOTS: [f32; 3] = [5.0, 9.0, 14.0];
     /// Spacer before the record / close buttons.
     pub const TAIL: f32 = 6.0;
     /// Recording dot diameter.
@@ -243,11 +240,16 @@ pub struct SnipView {
     /// Window mode as a pick; a remembered or drawn region never does.
     preselected: Option<Rect>,
     pointer: (f32, f32),
-    tool: Tool,
-    ink: [u8; 4],
-    /// Annotations in overlay (logical) coordinates.
-    shapes: Vec<Annotation>,
-    draft: Option<Annotation>,
+    pens: ink::Pens,
+    /// What is drawn, in overlay (logical) coordinates; what was undone, the
+    /// last one first; and the mark being drawn.
+    marks: Vec<Rc<Mark>>,
+    undone: Vec<Rc<Mark>>,
+    draft: Option<Rc<Mark>>,
+    /// The averaged screen for hidden areas, one per size used, and the cell
+    /// of the one being made.
+    covers: Vec<ink::Cover>,
+    covering: Option<u32>,
     /// Record a video of the chosen area instead of taking a screenshot.
     record: bool,
     save: bool,
@@ -338,10 +340,12 @@ impl SnipView {
             preselected,
             picks: picks::Picks::default(),
             pointer: (0.0, 0.0),
-            tool: Tool::Select,
-            ink: INKS[0],
-            shapes: Vec::new(),
+            pens: ink::Pens::last(),
+            marks: Vec::new(),
+            undone: Vec::new(),
             draft: None,
+            covers: Vec::new(),
+            covering: None,
             record,
             save: shot.save,
             copy: shot.copy,
@@ -407,11 +411,10 @@ impl SnipView {
         self.touch = touch;
         match self.mode {
             // Drawing tool + a selection: start a shape inside it.
-            SnipMode::Region if matches!(self.tool, Tool::Draw(_)) && self.selection.is_some_and(grab::usable) => {
-                let Tool::Draw(kind) = self.tool else { return };
+            SnipMode::Region if self.pens.tool != Tool::Select && self.selection.is_some_and(grab::usable) => {
                 let r = self.selection.unwrap_or(Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
                 let p = (p.0.clamp(r.x, r.x + r.w), p.1.clamp(r.y, r.y + r.h));
-                self.draft = Some(Annotation { kind, from: p, to: p, color: self.ink, width: INK_WIDTH });
+                self.draft = self.pens.start(p, ink::next_step(&self.marks)).map(|shape| Rc::new(Mark::new(shape)));
             }
             SnipMode::Region => {
                 let reach = if touch { grab::GRIP_TOUCH_PX } else { grab::GRIP_MOUSE_PX };
@@ -442,7 +445,7 @@ impl SnipView {
         self.pointer = p;
         let full = self.full();
         if let (Some(draft), Some(r)) = (self.draft.as_mut(), self.selection) {
-            draft.to = (p.0.clamp(r.x, r.x + r.w), p.1.clamp(r.y, r.y + r.h));
+            Rc::make_mut(draft).drag((p.0.clamp(r.x, r.x + r.w), p.1.clamp(r.y, r.y + r.h)));
         } else if let Some(r) = self.drag.as_mut().and_then(|d| d.update(p, full)) {
             self.selection = Some(r);
         }
@@ -457,16 +460,17 @@ impl SnipView {
         let drag = self.drag.take();
         self.touch = false;
         if let Some(d) = self.draft.take() {
-            // Ignore accidental clicks.
-            if (d.to.0 - d.from.0).abs() + (d.to.1 - d.from.1).abs() > 6.0 {
-                self.shapes.push(d);
+            if d.meant() {
+                self.marks.push(d);
+                self.undone.clear();
             }
         } else if let Some(drag) = drag {
             let done = drag.release(self.selection);
             self.selection = done.selection;
             if done.fresh {
                 // A new region starts a clean canvas.
-                self.shapes.clear();
+                self.marks.clear();
+                self.undone.clear();
                 if self.mode == SnipMode::Region && self.shot.capture_on_release && self.candidate().is_some() {
                     self.confirm(cx);
                 }
@@ -488,7 +492,7 @@ impl SnipView {
 
     /// The pointer shape for where it rests (or what it drags).
     fn cursor(&self) -> CursorStyle {
-        if self.mode != SnipMode::Region || self.tool != Tool::Select {
+        if self.mode != SnipMode::Region || self.pens.tool != Tool::Select {
             return CursorStyle::Crosshair;
         }
         let grip = match &self.drag {
@@ -496,6 +500,76 @@ impl SnipView {
             None => self.candidate().and_then(|r| grab::hit(r, self.pointer, grab::GRIP_MOUSE_PX)),
         };
         cursor_for(grip, self.drag.is_some())
+    }
+
+    /// Whether this capture can be drawn on.
+    fn draws(&self) -> bool {
+        self.mode == SnipMode::Region && !self.record
+    }
+
+    fn pick_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
+        if self.draws() {
+            self.pens.pick(tool);
+            self.pens_changed(cx);
+        }
+    }
+
+    fn pick_size(&mut self, size: usize, cx: &mut Context<Self>) {
+        self.pens.size = size;
+        self.pens_changed(cx);
+    }
+
+    fn pens_changed(&mut self, cx: &mut Context<Self>) {
+        self.pens.keep();
+        self.cover_ahead(cx);
+        cx.notify();
+    }
+
+    fn undo(&mut self, cx: &mut Context<Self>) {
+        self.undone.extend(self.marks.pop());
+        cx.notify();
+    }
+
+    fn redo(&mut self, cx: &mut Context<Self>) {
+        self.marks.extend(self.undone.pop());
+        cx.notify();
+    }
+
+    /// Averages the screen for the hiding tool as soon as it is in hand, off
+    /// the UI thread, so its first drag already shows the result.
+    fn cover_ahead(&mut self, cx: &mut Context<Self>) {
+        let scale = self.capture.scale();
+        let hide = self.pens.start((0.0, 0.0), 1).filter(|a| matches!(a.kind, AnnotationKind::Hide(_)));
+        let Some(cell) = hide.map(|a| ink::cell(&a, scale)) else { return };
+        if self.covering.is_some() || self.covers.iter().any(|c| c.veil.cell() == cell) {
+            return;
+        }
+        self.covering = Some(cell);
+        let (frozen, width) = (self.frozen.clone(), self.capture.width);
+        let cover = cx.background_executor().spawn(async move { ink::Cover::new(frozen.as_bytes(0).unwrap_or_default(), width, cell) });
+        cx.spawn(async move |this, cx| {
+            let cover = cover.await;
+            let _ = this.update(cx, |this, cx| {
+                this.covering = None;
+                this.covers.push(cover);
+                // Another size may have been picked in the meantime.
+                this.cover_ahead(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The marks as they lie in the picture of `r`: only what hides something
+    /// when the text is read.
+    fn placed_marks(&self, r: Rect, hiding_only: bool) -> Vec<Annotation> {
+        if self.mode != SnipMode::Region {
+            return Vec::new();
+        }
+        let scale = self.capture.scale();
+        let (x, y, ..) = crate::capture_pixels::crop_bounds(&self.capture, (r.x, r.y, r.w, r.h));
+        let origin = (x as f32 / scale, y as f32 / scale);
+        self.marks.iter().filter(|m| !hiding_only || matches!(m.shape.kind, AnnotationKind::Hide(_))).map(|m| m.shape.placed(origin, scale)).collect()
     }
 
     fn capture_gaps(&self) -> Vec<Rect> {
@@ -551,33 +625,22 @@ impl SnipView {
         let frozen = self.frozen.clone();
         let shot = self.shot.clone();
         let pointer = self.pointer_patch().cloned();
-        // Annotations move into the cropped image's pixel space.
         let scale = capture.scale();
-        let shapes: Vec<Annotation> = if self.mode == SnipMode::Region {
-            self.shapes
-                .iter()
-                .map(|a| Annotation {
-                    from: ((a.from.0 - r.x) * scale, (a.from.1 - r.y) * scale),
-                    to: ((a.to.0 - r.x) * scale, (a.to.1 - r.y) * scale),
-                    width: a.width * scale,
-                    ..*a
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let marks = self.placed_marks(r, false);
+        let veils = self.covers.iter().map(|c| c.veil.clone()).collect();
         // Encode / save / copy off the UI thread; close the overlay at once.
         let shutter = crate::alerts::deferred_sound(mandara_services::sounds::SoundEvent::Screenshot, cx);
         let gaps = self.capture_gaps();
         let task = cx.background_executor().spawn(async move {
             mandara_plugins::guard("screenshot encode", || {
-                let mut image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                let bgra = frozen.as_bytes(0).unwrap_or_default();
+                let mut image = crate::capture_pixels::crop(&capture, bgra, (r.x, r.y, r.w, r.h));
+                let (x, y, ..) = crate::capture_pixels::crop_bounds(&capture, (r.x, r.y, r.w, r.h));
                 if let Some(pointer) = &pointer {
-                    let (x, y, ..) = crate::capture_pixels::crop_bounds(&capture, (r.x, r.y, r.w, r.h));
                     pointer.lay_over(&mut image, (x, y));
                 }
                 picks::mask(&mut image, r, scale, &gaps);
-                annotate(&mut image, &shapes);
+                ink::draw(&mut image, &marks, veils, (bgra, capture.width), (x, y));
                 let delivered = deliver_with(&image, &shot, save, copy).map(|res| describe(&res));
                 if delivered.is_ok() {
                     shutter();
@@ -615,10 +678,13 @@ impl SnipView {
         .detach();
     }
 
-    /// OCR of the selection (without annotations) into the clipboard.
+    /// OCR of the selection into the clipboard: what is drawn on it isn't
+    /// read, and neither is what is hidden.
     /// Missing models are downloaded first, with progress on the button.
     fn read_text(&mut self, r: Rect, cx: &mut Context<Self>) {
         let gaps = self.capture_gaps();
+        let hidden = self.placed_marks(r, true);
+        let veils = self.covers.iter().map(|c| c.veil.clone()).collect();
         let capture = self.capture.clone();
         let frozen = self.frozen.clone();
         let script = mandara_services::ocr::Script::parse(&crate::state::config(cx).read(cx).snapshot().plugins.setting(crate::plugins::screenshot::ID, "ocr_language", String::from("auto")));
@@ -633,12 +699,14 @@ impl SnipView {
                     model.download(&move |done, total| f.store((done * 1000 / total.max(1)) as u32, Ordering::Relaxed))?;
                 }
                 fetching.store(u32::MAX, Ordering::Relaxed);
-                let mut image = crate::capture_pixels::crop(&capture, frozen.as_bytes(0).unwrap_or_default(), (r.x, r.y, r.w, r.h));
+                let bgra = frozen.as_bytes(0).unwrap_or_default();
+                let mut image = crate::capture_pixels::crop(&capture, bgra, (r.x, r.y, r.w, r.h));
+                let (x, y, ..) = crate::capture_pixels::crop_bounds(&capture, (r.x, r.y, r.w, r.h));
                 if let Some(pointer) = &pointer {
-                    let (x, y, ..) = crate::capture_pixels::crop_bounds(&capture, (r.x, r.y, r.w, r.h));
                     pointer.lay_over(&mut image, (x, y));
                 }
                 picks::mask(&mut image, r, capture.scale(), &gaps);
+                ink::draw(&mut image, &hidden, veils, (bgra, capture.width), (x, y));
                 let text = mandara_services::ocr::recognize(&image, script)?;
                 mandara_services::clipboard::serve(text.clone().into_bytes(), None)?;
                 Ok(text)
@@ -902,18 +970,20 @@ impl Render for SnipView {
                 "t" => this.delay(cx),
                 "m" => this.flip_toolbar(cx),
                 "p" => this.flip_pointer(cx),
-                "z" if e.keystroke.modifiers.control => {
-                    this.shapes.pop();
-                    cx.notify();
-                }
+                "z" if e.keystroke.modifiers.control && e.keystroke.modifiers.shift => this.redo(cx),
+                "z" if e.keystroke.modifiers.control => this.undo(cx),
+                "y" if e.keystroke.modifiers.control => this.redo(cx),
                 "r" => this.set_mode(SnipMode::Region, cx),
                 "w" => this.set_mode(SnipMode::Window, cx),
                 "s" => this.set_mode(SnipMode::Screen, cx),
-                "v" => this.tool = Tool::Select,
-                "a" => this.tool = Tool::Draw(AnnotationKind::Arrow),
-                "b" => this.tool = Tool::Draw(AnnotationKind::Rect),
-                "c" | "o" => this.tool = Tool::Draw(AnnotationKind::Ellipse),
-                _ => {}
+                "1" => this.pick_size(0, cx),
+                "2" => this.pick_size(1, cx),
+                "3" => this.pick_size(2, cx),
+                key => {
+                    if let Some(tool) = Tool::by_key(key) {
+                        this.pick_tool(tool, cx);
+                    }
+                }
             }))
             // Moves, the release and touch drags: `drag_listeners`.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.press(pos(e.position), false, cx)))
@@ -949,7 +1019,7 @@ impl Render for SnipView {
             // Region-mode handles: corners, and the middle of edges long
             // enough. Hidden while a drawing tool is active, since presses
             // then draw instead of resizing.
-            if self.mode == SnipMode::Region && self.tool == Tool::Select {
+            if self.mode == SnipMode::Region && self.pens.tool == Tool::Select {
                 let (mx, my) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
                 let (wide, tall) = (r.w >= EDGE_HANDLE_MIN_PX, r.h >= EDGE_HANDLE_MIN_PX);
                 let handles = [
@@ -994,47 +1064,18 @@ impl Render for SnipView {
         // A new selection being drawn hides the old one's shapes (they go
         // when it is let go, and come back if it turns out a click).
         let new_drawn = self.drag.as_ref().is_some_and(grab::Drag::drawing_new);
-        let mut inked: Vec<Annotation> = if new_drawn { Vec::new() } else { self.shapes.clone() };
-        inked.extend(self.draft);
+        let mut inked: Vec<Rc<Mark>> = if new_drawn { Vec::new() } else { self.marks.clone() };
+        inked.extend(self.draft.clone());
         if !inked.is_empty() {
+            let (covers, scale) = (self.covers.clone(), self.capture.scale());
             root = root.child(
                 gpui::canvas(
                     |_, _, _| {},
                     move |_, _, window, _| {
-                        for a in &inked {
-                            let [r, g, b, al] = a.color;
-                            let color = gpui::Rgba { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: al as f32 / 255.0 };
-                            let mut pb = gpui::PathBuilder::stroke(px(a.width));
-                            let pt = |p: (f32, f32)| point(px(p.0), px(p.1));
-                            let (x0, y0, x1, y1) = (a.from.0.min(a.to.0), a.from.1.min(a.to.1), a.from.0.max(a.to.0), a.from.1.max(a.to.1));
-                            match a.kind {
-                                AnnotationKind::Arrow => {
-                                    pb.move_to(pt(a.from));
-                                    pb.line_to(pt(a.to));
-                                    let [l, rr] = arrow_barbs(a.from, a.to, a.width);
-                                    pb.move_to(pt(l));
-                                    pb.line_to(pt(a.to));
-                                    pb.line_to(pt(rr));
-                                }
-                                AnnotationKind::Rect => {
-                                    pb.move_to(pt((x0, y0)));
-                                    pb.line_to(pt((x1, y0)));
-                                    pb.line_to(pt((x1, y1)));
-                                    pb.line_to(pt((x0, y1)));
-                                    pb.close();
-                                }
-                                AnnotationKind::Ellipse => {
-                                    let (cx_, cy_, rx, ry) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0);
-                                    for i in 0..=64 {
-                                        let t = i as f32 / 64.0 * std::f32::consts::TAU;
-                                        let q = pt((cx_ + rx * t.cos(), cy_ + ry * t.sin()));
-                                        if i == 0 { pb.move_to(q) } else { pb.line_to(q) }
-                                    }
-                                }
-                            }
-                            if let Ok(path) = pb.build() {
-                                window.paint_path(path, color);
-                            }
+                        for mark in &inked {
+                            // Each in a layer of its own: a hidden area covers
+                            // what was drawn before it, as in the picture.
+                            window.paint_layer(gpui::Bounds { origin: point(px(0.0), px(0.0)), size: window.viewport_size() }, |window| ink::paint(mark, &covers, scale, window));
                         }
                     },
                 )
@@ -1097,72 +1138,134 @@ impl Render for SnipView {
             Some((_, Phase::Failed(e))) => Some(e.clone()),
             _ => None,
         };
-        // Annotation tools (region mode): select / arrow / box / circle,
-        // ink colors, undo.
-        let tool_btn = |id: &'static str, ic: &'static str, t: Tool, cx: &mut Context<Self>| {
-            let active = self.tool == t;
+        // Drawing tools (region mode), undo and redo. Colours and sizes wait
+        // in a strip of their own until a tool is in hand.
+        let tool_btn = |tool: Tool, cx: &mut Context<Self>| {
+            let active = self.pens.tool == tool;
+            let name = tr(tool.name());
             div()
-                .id(id)
+                .id(tool.id())
                 .size(z(bar::BUTTON))
                 .rounded(corner(bar::BUTTON_RADIUS))
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .role(gpui::Role::RadioButton)
+                .aria_selected(active)
+                .aria_label(name.clone())
+                .tooltip(dock::tip(format!("{name} · {}", tool.key()), &palette))
                 .when(active, |el| el.bg(palette.primary.with_alpha(0.18).hsla()))
                 .when(!active, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(0.08).hsla())))
-                .child(icon(ic, bar::ICON * ts, if active { palette.primary } else { palette.on_surface }))
+                .child(icon(tool.glyph(), bar::ICON * ts, if active { palette.primary } else { palette.on_surface }))
                 .keep_inside()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.tool = t;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_tool(tool, cx)))
         };
-        let annotate_tools = (self.mode == SnipMode::Region && !self.record).then(|| {
-            let inks = INKS.iter().enumerate().map(|(i, ink)| {
-                let ink = *ink;
-                let active = self.ink == ink;
-                div()
-                    .id(("ink", i))
-                    .size(z(bar::INK))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(gpui::Rgba { r: ink[0] as f32 / 255.0, g: ink[1] as f32 / 255.0, b: ink[2] as f32 / 255.0, a: 1.0 })
-                    .border_2()
-                    .border_color(if active { palette.on_surface.hsla() } else { palette.outline.with_alpha(0.35).hsla() })
-                    .keep_inside()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.ink = ink;
-                        cx.notify();
-                    }))
-            }).collect::<Vec<_>>();
+        let step_btn = |id: &'static str, glyph: &'static str, hint: String, any: bool, back: bool, cx: &mut Context<Self>| {
+            dock::icon_button(id, glyph, hint, &palette, ts)
+                .when(!any, |el| el.opacity(0.4))
+                .keep_inside()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| if back { this.undo(cx) } else { this.redo(cx) }))
+        };
+        let annotate_tools = self.draws().then(|| {
             div()
                 .row()
                 .items_center()
                 .gap(z(bar::TOOLS_GAP))
-                .child(div().w(px(1.0)).h(z(bar::SEPARATOR_H)).mx(z(bar::SEPARATOR_MX)).bg(palette.outline.with_alpha(0.4).hsla()))
-                .child(tool_btn("tool-select", "pointer", Tool::Select, cx))
-                .child(tool_btn("tool-arrow", "arrow", Tool::Draw(AnnotationKind::Arrow), cx))
-                .child(tool_btn("tool-rect", "maximize", Tool::Draw(AnnotationKind::Rect), cx))
-                .child(tool_btn("tool-ellipse", "circle", Tool::Draw(AnnotationKind::Ellipse), cx))
-                .child(div().row().items_center().gap(z(bar::GROUP_GAP)).px(z(bar::INK_PAD)).children(inks))
-                .child(
-                    div()
-                        .id("tool-undo")
-                        .size(z(bar::BUTTON))
-                        .rounded(corner(bar::BUTTON_RADIUS))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(palette.on_surface.with_alpha(0.08).hsla()))
-                        .child(icon("undo", bar::ICON * ts, if self.shapes.is_empty() { palette.on_surface_variant.with_alpha(0.5) } else { palette.on_surface }))
-                        .keep_inside()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.shapes.pop();
-                            cx.notify();
-                        })),
-                )
+                .child(dock::separator(&palette, ts))
+                .children(Tool::ALL.map(|tool| tool_btn(tool, cx)))
+                .child(step_btn("tool-undo", "undo", format!("{} · Ctrl+Z", t("Undo")), !self.marks.is_empty(), true, cx))
+                .child(step_btn("tool-redo", "redo", format!("{} · Ctrl+Shift+Z", t("Redo")), !self.undone.is_empty(), false, cx))
+        });
+        let strip = (self.draws() && self.pens.tool != Tool::Select).then(|| {
+            let picked = palette.primary.with_alpha(0.18).hsla();
+            let hovered = palette.on_surface.with_alpha(0.08).hsla();
+            let look: Vec<gpui::AnyElement> = if self.pens.tool == Tool::Hide {
+                [(Hide::Blur, "hide-blur", tk("Blur")), (Hide::Pixelate, "hide-pixelate", tk("Pixelate"))]
+                    .map(|(how, id, name)| {
+                        let active = self.pens.hide == how;
+                        div()
+                            .id(id)
+                            .h(z(bar::CHOICE))
+                            .px(z(bar::ACTION_PAD))
+                            .rounded(corner(bar::CHOICE_RADIUS))
+                            .row()
+                            .items_center()
+                            .cursor_pointer()
+                            .font_weight(FontWeight::MEDIUM)
+                            .role(gpui::Role::RadioButton)
+                            .aria_selected(active)
+                            .text_color(if active { palette.primary.hsla() } else { palette.on_surface.hsla() })
+                            .when(active, |el| el.bg(picked))
+                            .when(!active, |el| el.hover(|s| s.bg(hovered)))
+                            .child(tr(name))
+                            .keep_inside()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.pens.hide = how;
+                                this.pens_changed(cx);
+                            }))
+                            .into_any_element()
+                    })
+                    .into()
+            } else {
+                ink::INKS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ink)| {
+                        let active = self.pens.ink() == i;
+                        let [r, g, b, _] = ink.rgba.map(|c| f32::from(c) / 255.0);
+                        div()
+                            .id(("ink", i))
+                            .size(z(bar::CHOICE))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .role(gpui::Role::RadioButton)
+                            .aria_selected(active)
+                            .aria_label(tr(ink.name))
+                            .tooltip(dock::tip(tr(ink.name), &palette))
+                            .border_2()
+                            .border_color(if active { palette.primary.hsla() } else { gpui::transparent_black() })
+                            .when(!active, |el| el.hover(|s| s.border_color(palette.on_surface.with_alpha(0.2).hsla())))
+                            .child(div().size(z(bar::INK)).rounded_full().bg(gpui::Rgba { r, g, b, a: 1.0 }).border_1().border_color(palette.on_surface.with_alpha(0.18).hsla()))
+                            .keep_inside()
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.pens.set_ink(i);
+                                this.pens_changed(cx);
+                            }))
+                            .into_any_element()
+                    })
+                    .collect()
+            };
+            let sizes = ink::SIZES.into_iter().zip(bar::DOTS).enumerate().map(|(i, (name, dot))| {
+                let active = self.pens.size == i;
+                div()
+                    .id(("ink-size", i))
+                    .size(z(bar::CHOICE))
+                    .rounded(corner(bar::CHOICE_RADIUS))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .role(gpui::Role::RadioButton)
+                    .aria_selected(active)
+                    .aria_label(tr(name))
+                    .tooltip(dock::tip(format!("{} · {}", tr(name), i + 1), &palette))
+                    .when(active, |el| el.bg(picked))
+                    .when(!active, |el| el.hover(|s| s.bg(hovered)))
+                    .child(div().size(z(dot)).rounded_full().bg(if active { palette.primary.hsla() } else { palette.on_surface.hsla() }))
+                    .keep_inside()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_size(i, cx)))
+            });
+            dock::frame(&palette, ts, fade)
+                .h(z(bar::STRIP_H))
+                .rounded(corner(bar::STRIP_RADIUS))
+                .occlude()
+                .children(look)
+                .child(dock::separator(&palette, ts))
+                .children(sizes)
         });
         let (mode, room) = (self.mode, sw / ts - bar::PAD * 2.0);
         let stacked = self.stacked.at(mode, room);
@@ -1269,7 +1372,7 @@ impl Render for SnipView {
         let hint: gpui::SharedString = match (&error, self.mode) {
             (Some(e), _) => e.to_string().into(),
             (_, SnipMode::Region) if self.record => t("Drag to choose the area to record · Enter to start · Esc to cancel").into(),
-            (_, SnipMode::Region) if self.tool != Tool::Select && candidate.is_some() => tf("Drag inside the selection to annotate · Ctrl+Z undo · {enter}", &[("enter", &enter)]).into(),
+            (_, SnipMode::Region) if self.pens.tool != Tool::Select && candidate.is_some() => tf("Drag inside the selection to annotate · Ctrl+Z undo · {enter}", &[("enter", &enter)]).into(),
             (_, SnipMode::Region) => tf("Drag to select · A arrow · B box · C circle · Ctrl+C copy · Ctrl+S save · Ctrl+T text · {enter}", &[("enter", &enter)]).into(),
             (_, SnipMode::Window) if !self.record => tf("Click windows to select or deselect · {enter}", &[("enter", &enter)]).into(),
             (_, SnipMode::Window) => tf("Click a window to pick it, again to capture · {enter}", &[("enter", &enter)]).into(),
@@ -1279,11 +1382,16 @@ impl Render for SnipView {
         let bottom = self.shot.toolbar_position == ToolbarPosition::Bottom;
         // The hint strip sits on the screen side of the toolbar.
         let toolbar_h = if stacked { bar::STACKED_H } else { bar::H };
-        let hint_inset = z(bar::MARGIN + toolbar_h + bar::HINT_GAP);
+        let strip_inset = z(bar::MARGIN + toolbar_h + bar::HINT_GAP);
+        let hint_inset = z(bar::MARGIN + toolbar_h + bar::HINT_GAP + if strip.is_some() { bar::STRIP_H + bar::HINT_GAP } else { 0.0 });
         let hint_w = (bar::HINT_W * ts).min(sw);
         let toolbar_row = div().absolute().left_0().right_0().flex().justify_center().child(toolbar);
         let toolbar_row = if bottom { toolbar_row.bottom(z(bar::MARGIN)) } else { toolbar_row.top(z(bar::MARGIN)) };
-        root.child(toolbar_row).when(show_hint, |root| root.child(
+        let strip_row = strip.map(|strip| {
+            let row = div().absolute().left_0().right_0().flex().justify_center().child(strip);
+            if bottom { row.bottom(strip_inset) } else { row.top(strip_inset) }
+        });
+        root.child(toolbar_row).children(strip_row).when(show_hint, |root| root.child(
             div()
                 .absolute()
                 .when(bottom, |el| el.bottom(hint_inset))

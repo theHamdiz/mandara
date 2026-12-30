@@ -921,6 +921,7 @@ Arithmetic error
 Armenian
 Arrange your screens, save them as profiles and set monitor brightness
 Arrangement
+Arrow
 Arrow of God
 Art and live dot
 Art deco
@@ -1183,6 +1184,7 @@ Blur
 Blur behind the bar and its panels
 Blur behind the sidebar
 Blur behind the window
+Blur or pixelate
 Blur passes
 Blur radius
 Blur size
@@ -3673,6 +3675,7 @@ Highlight
 Highlight row, column and box
 Highlight the same digits
 Highlighted in each city's local time on the meeting planner
+Highlighter
 Hijri
 Hijri date adjustment
 Hijri date in Arabic
@@ -5983,6 +5986,7 @@ Number of parts
 Number slide
 Number, or a short name
 Number-key hints
+Numbered steps
 Numbers
 Numbers, dates and language
 Numerals
@@ -6583,6 +6587,7 @@ PipeWire (pipewire-pulse) or PulseAudio must be running: {error}
 Pixel
 Pixel icons in the style of Windows 98 Second Edition
 Pixel size next to the selection
+Pixelate
 Place
 Place clock
 Place in the bar
@@ -7819,6 +7824,7 @@ Select a region to capture
 Select a screen region with a QR code and add the account it holds
 Select a shortcut to edit its values.
 Select all
+Select an area
 Select area
 Selected
 Selected on open
@@ -9495,6 +9501,7 @@ They can't be listed here. To open Mandara with a key, add one in dwl's config.h
 They come from {theme} now. Choose others in Studio → Themes → Icons.
 They'll be asked to choose a password the first time they sign in.
 They'll choose a new password at their next login.
+Thick
 Thickness
 Thickness of the glass edge highlight
 Thickness of the hairline and the micro pill
