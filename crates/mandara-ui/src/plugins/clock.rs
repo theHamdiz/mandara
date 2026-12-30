@@ -1,12 +1,13 @@
 //! Clock plugin: time · date in the bar; a panel with a large clock, a
 //! month calendar you can page through and the selected day's agenda
-//! ([`panel`]).
+//! ([`panel`]), where you can add events of your own ([`event_form`]).
 //!
 //! Both views tick at the granularity they display: the bar on the next
 //! minute boundary (or second, with `bar.show_seconds`), the panel every
 //! second while it is open. Labels are formatted once per change.
 
 mod days;
+mod event_form;
 mod panel;
 
 use std::cell::{Cell, RefCell};
@@ -22,6 +23,7 @@ use mandara_core::ToGpui;
 use mandara_plugins::{
     ArgKind, ArgSpec, CommandSpec, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone,
 };
+use mandara_services::calendar::{Occurrence, day_start};
 use serde_json::json;
 
 use super::fn_view;
@@ -137,20 +139,12 @@ fn day_json(day: NaiveDate, cx: &gpui::App) -> serde_json::Value {
         .plugins
         .setting(super::prayer::ID, "hijri_offset", 0_i64);
     let (hy, hm, hd) = days::hijri_of(day, offset);
-    let midnight = |d: NaiveDate| {
-        d.and_hms_opt(0, 0, 0)
-            .and_then(|t| t.and_local_timezone(Local).earliest())
-    };
-    let events: Vec<serde_json::Value> = match (
-        crate::calendar::store(cx),
-        midnight(day),
-        midnight(day + TimeDelta::days(1)),
-    ) {
-        (Some(store), Some(from), Some(to)) if cfg.calendar.enabled => store
+    let events: Vec<serde_json::Value> = match crate::calendar::store(cx) {
+        Some(store) if cfg.calendar.enabled => store
             .read(cx)
-            .between(from, to)
+            .between(day_start(day), day_start(day + TimeDelta::days(1)))
             .iter()
-            .map(mandara_services::calendar::Occurrence::to_json)
+            .map(Occurrence::to_json)
             .collect(),
         _ => Vec::new(),
     };
@@ -340,7 +334,7 @@ pub fn register(r: &mut PluginRegistry) {
                 })?;
                 let shell = crate::state::shell(cx);
                 if shell.read(cx).panel.as_deref() == Some(ID) {
-                    panel::go_to(day, cx);
+                    panel::pick(day, cx);
                 } else {
                     panel::hold(day, cx);
                     shell.update(cx, |s, cx| s.set_panel(Some(ID.to_string()), cx));

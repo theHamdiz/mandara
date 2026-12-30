@@ -67,7 +67,7 @@ Desktop and system features:
 | App dock | **Plugin: magnification, smart auto-hide, per display** | Yes | Yes | n/s |
 | Alt-Tab window switcher | **Live previews, MRU, screen time** | Yes | Compositor overview | n/s |
 | Hot corners | **Yes, any action or command** | Yes | Yes | n/s |
-| Calendar events | **ICS / webcal feeds and folders, reminders (no CalDAV yet)** | CalDAV / ICS | Tasks only | n/s |
+| Calendar events | **Your own events, ICS / webcal feeds and folders, reminders (no CalDAV yet)** | CalDAV / ICS | Tasks only | n/s |
 | VPN & hotspot | **VPN switch, WireGuard / OpenVPN import, hotspot with QR** | VPN | VPN + hotspot | n/s |
 | Keyboard, mouse & touchpad | **Written to compositor drop-ins, layout labels** | Layout labels | Yes | n/s |
 | Settings profiles & backup | **Profiles, undo, export / import, support report** | Export, support report | Theme registry | n/s |

@@ -16,6 +16,8 @@ pub use crate::grain::{Grain, GrainStyle, GrainTint};
 pub mod defaults {
     /// Calendar subscriptions are re-fetched this often, minutes.
     pub const CALENDAR_REFRESH_MIN: u32 = 30;
+    /// Colour of the events you add yourself: the warm sand of the coast.
+    pub const MY_EVENTS_COLOR: &str = "#e0a458";
     /// Default reminder lead time before an event, minutes.
     pub const REMINDER_LEAD_MIN: u32 = 10;
     /// Weather refresh interval, minutes.
@@ -238,6 +240,9 @@ pub struct CalendarSource {
 pub struct CalendarConfig {
     pub enabled: bool,
     pub sources: Vec<CalendarSource>,
+    /// `#rrggbb` colour of the events you add yourself; empty uses the theme
+    /// accent.
+    pub my_events_color: String,
     /// Subscriptions are fetched again after this many minutes.
     pub refresh_minutes: u32,
     /// A notification before each event starts.
@@ -257,6 +262,7 @@ impl Default for CalendarConfig {
         Self {
             enabled: true,
             sources: Vec::new(),
+            my_events_color: defaults::MY_EVENTS_COLOR.into(),
             refresh_minutes: defaults::CALENDAR_REFRESH_MIN,
             reminders: true,
             reminder_minutes: defaults::REMINDER_LEAD_MIN,

@@ -1200,11 +1200,12 @@ fn calendar_events(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg
     let Some(store) = crate::calendar::store(cx) else { return Vec::new() };
     let now = chrono::Local::now();
     let first = first_shown_day(items, now.date_naive(), desktop::hijri_today(cfg, cx), desktop::hijri_offset(cfg));
-    let from = first.and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).unwrap_or(now);
-    let colors: Vec<Option<u32>> = cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| mandara_theme::Color::from_hex(s.color.trim()).ok().map(|c| {
+    let from = mandara_services::calendar::day_start(first);
+    let colors = crate::calendar::SourceColors::of(&cfg.calendar);
+    let rgb = |c: mandara_theme::Color| {
         let [r, g, b, _] = c.to_rgba8();
         (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
-    })).collect();
+    };
     let out: Vec<widgets::EventItem> = store
         .read(cx)
         .between(from, now + chrono::Duration::days(EVENT_DAYS))
@@ -1217,7 +1218,7 @@ fn calendar_events(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg
             end_ms: o.end.timestamp_millis(),
             all_day: o.all_day,
             title: o.summary.clone(),
-            color: colors.get(o.source).copied().flatten(),
+            color: colors.get(o.source).map(rgb),
         })
         .collect();
     capped(out, now.timestamp_millis())

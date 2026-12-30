@@ -8,10 +8,17 @@ About → What's new shows it too.
 
 Mandara runs on Zoolander, the sixteenth compositor it supports natively,
 window rules can decide how a window opens, the dock can preview an app's
-windows, and the visualizer follows your sound to another output.
+windows, the calendar takes events of your own, and the visualizer follows your
+sound to another output.
 
 ### New
 
+- **Add your own events to the calendar.** Open the clock, pick a day and press
+  **+** (or `N`): give the event a title, make it last all day or set its times,
+  and let it repeat if you like. Press one of your events to change or delete it.
+  They show up, get their dot and remind you like any other calendar, and stay in
+  a file on your computer. `mandara msg calendar event add "Dentist" 2027-01-05
+  09:30` does it from a terminal. Thanks to @amirhossein-fzl for the idea.
 - **Mandara runs on Zoolander.** PikaOS's compositor gets its own driver: each
   monitor's workspaces on its bar, the layout pill (a click takes the next one),
   windows you can move between workspaces, and a shortcut sheet read from the
@@ -33,6 +40,10 @@ windows, and the visualizer follows your sound to another output.
 
 ### Fixed
 
+- **Repeating events carry on past a clock change at midnight.** Where the clocks
+  jump at midnight, as in Cairo, a repeating event could stop on that day.
+- **Space and Enter press a control once.** On some panels one key press counted
+  twice, so a switch turned on and straight off again.
 - **A hidden dock stays out while your pointer rests on the screen edge.** It
   used to open and close over and over there, most of all on Niri. Thanks to
   @TheDifferentOne.
