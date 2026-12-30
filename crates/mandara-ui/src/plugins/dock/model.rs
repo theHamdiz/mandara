@@ -978,6 +978,100 @@ pub fn exec_with_uri(exec: &str, uri: &str) -> String {
     out.join(" ")
 }
 
+/// Extra free width required before leaving fallback mode and returning inline,
+/// logical px (prevents jumping when a clock or counter changes by a few px).
+pub const INLINE_HYSTERESIS_PX: f32 = 16.0;
+
+/// The share of the icons' swelling (0 none, 1 all) that keeps a dock of
+/// `swollen` length, `rest` without any, inside `budget`.
+pub fn swell_share(rest: f32, swollen: f32, budget: f32) -> f32 {
+    if swollen <= budget || swollen <= rest {
+        1.0
+    } else {
+        ((budget - rest) / (swollen - rest)).clamp(0.0, 1.0)
+    }
+}
+
+/// Result of fitting an inline dock symmetrically into the bottom bar's gap.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct InlineFit {
+    /// Resting icon size to draw (scaled down when space is tight).
+    pub icon_size: f32,
+    /// Peak magnification scale that still fits inside the free gap.
+    pub max_magnify: f32,
+    /// True when even `min_icon` does not fit: fall back above the bar.
+    pub fallback: bool,
+}
+
+/// Fits a dock whose resting length is `base * icon_units + fixed_px` (at least
+/// `base + padding * 2.0`) symmetrically into `max_len` logical px.
+///
+/// 1. At `natural_icon` when it fits, capping `max_magnify` so hovering never
+///    pushes the dock into the bar pills.
+/// 2. Proportionally shrinking `icon_size` down to `min_icon` (magnification
+///    off while shrunk) so every open app stays visible.
+/// 3. Falling back above the bar (`fallback: true`) only when even `min_icon`
+///    cannot fit.
+pub fn fit_inline(
+    natural_icon: f32,
+    min_icon: f32,
+    padding: f32,
+    icon_units: f32,
+    fixed_px: f32,
+    max_len: f32,
+    desired_magnify: f32,
+    magnify_spread: f32,
+    was_fallback: bool,
+) -> InlineFit {
+    let budget = if was_fallback {
+        (max_len - INLINE_HYSTERESIS_PX).max(0.0)
+    } else {
+        max_len.max(0.0)
+    };
+    let rest_len = |base: f32| (base * icon_units + fixed_px).max(base + padding * 2.0);
+    let natural_len = rest_len(natural_icon);
+    let desired_mag = desired_magnify.max(1.0);
+
+    if natural_len <= budget {
+        // Estimate the total normalized swell weight across all icons so even
+        // at wide spread settings the magnified dock stays inside `budget`.
+        let half = (icon_units.ceil() as i32).max(4);
+        let weight: f32 = (-half..=half)
+            .map(|k| crate::plugins::dock::magnification(k as f32, 2.0, magnify_spread) - 1.0)
+            .sum();
+        let spare = (budget - natural_len).max(0.0);
+        let max_magnify = if weight > 0.0 && natural_icon > 0.0 {
+            (1.0 + spare / (natural_icon * weight)).clamp(1.0, desired_mag)
+        } else {
+            desired_mag
+        };
+        return InlineFit {
+            icon_size: natural_icon,
+            max_magnify,
+            fallback: false,
+        };
+    }
+
+    if icon_units > 0.0 {
+        // Solve `base * icon_units + fixed_px <= budget` and also check the
+        // floor `base + padding * 2.0 <= budget`.
+        let scaled = (budget - fixed_px) / icon_units;
+        if scaled >= min_icon && rest_len(scaled) <= budget + 0.5 {
+            return InlineFit {
+                icon_size: scaled.min(natural_icon),
+                max_magnify: 1.0,
+                fallback: false,
+            };
+        }
+    }
+
+    InlineFit {
+        icon_size: natural_icon,
+        max_magnify: desired_mag,
+        fallback: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1562,5 +1656,61 @@ mod tests {
             back.push(previous);
         }
         assert_eq!(back, vec![20, 10, 30], "and the same way back");
+    }
+
+    #[test]
+    fn icons_swell_only_as_far_as_the_room_goes() {
+        assert_eq!(swell_share(600.0, 700.0, 800.0), 1.0);
+        assert_eq!(swell_share(600.0, 700.0, 650.0), 0.5);
+        assert_eq!(swell_share(600.0, 700.0, 500.0), 0.0);
+        assert_eq!(swell_share(600.0, 600.0, 500.0), 1.0);
+    }
+
+    #[test]
+    fn fit_inline_keeps_size_caps_magnify_shrinks_and_falls_back() {
+        // 10 icons of 56 px, spacing 6 px, padding 8 px => 10*56 + (9*6 + 16) = 630 px.
+        let units = 10.0;
+        let fixed = 9.0 * 6.0 + 16.0;
+
+        // Plenty of room: full size, desired magnification preserved.
+        let roomy = fit_inline(56.0, 24.0, 8.0, units, fixed, 1200.0, 1.55, 2.2, false);
+        assert!(!roomy.fallback);
+        assert_eq!(roomy.icon_size, 56.0);
+        assert_eq!(roomy.max_magnify, 1.55);
+
+        // Tight but fits at rest: full size, magnification capped below desired.
+        let snug = fit_inline(56.0, 24.0, 8.0, units, fixed, 660.0, 1.55, 2.2, false);
+        assert!(!snug.fallback);
+        assert_eq!(snug.icon_size, 56.0);
+        assert!(snug.max_magnify >= 1.0 && snug.max_magnify < 1.55);
+
+        // Narrower than natural resting length: scales icons down, disables magnification.
+        let shrunk = fit_inline(56.0, 24.0, 8.0, units, fixed, 470.0, 1.55, 2.2, false);
+        assert!(!shrunk.fallback);
+        assert!((shrunk.icon_size - 40.0).abs() < 0.01);
+        assert_eq!(shrunk.max_magnify, 1.0);
+
+        // Too narrow even at min icon (10*24 + 70 = 310 px): falls back above the bar.
+        let fallback = fit_inline(56.0, 24.0, 8.0, units, fixed, 290.0, 1.55, 2.2, false);
+        assert!(fallback.fallback);
+        assert_eq!(fallback.icon_size, 56.0);
+
+        // Hysteresis keeps fallback active until budget clears the threshold + hysteresis.
+        let sticky = fit_inline(56.0, 24.0, 8.0, units, fixed, 310.0 + INLINE_HYSTERESIS_PX - 1.0, 1.55, 2.2, true);
+        assert!(sticky.fallback);
+        let recovered = fit_inline(56.0, 24.0, 8.0, units, fixed, 310.0 + INLINE_HYSTERESIS_PX + 1.0, 1.55, 2.2, true);
+        assert!(!recovered.fallback);
+
+        // Wide spread across 20 icons must never exceed the fitted budget.
+        let units20 = 20.0;
+        let fixed20 = 19.0 * 6.0 + 16.0;
+        let fit20 = fit_inline(56.0, 24.0, 8.0, units20, fixed20, 1400.0, 1.55, 4.0, false);
+        assert!(!fit20.fallback);
+        let settled_len: f32 = (0..20)
+            .map(|i| 56.0 * crate::plugins::dock::magnification(i as f32 - 9.5, fit20.max_magnify, 4.0) + 6.0)
+            .sum::<f32>()
+            - 6.0
+            + 16.0;
+        assert!(settled_len <= 1400.5, "settled magnified width {settled_len} exceeded budget 1400");
     }
 }

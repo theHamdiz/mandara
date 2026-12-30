@@ -356,7 +356,7 @@ impl SurfaceKey {
                     BarPosition::Top
                 };
                 let monitor = output.map_or("", |o| o.name.as_str());
-                let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor);
+                let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor, &crate::bar::gaps::Live::on(shell, monitor, cx));
                 let m = crate::bar::layout::Metrics::of(shell, crate::style::radius_scale());
                 let reach = pull.max(m.bar_far_edge() + m.screen_frame);
                 let w = toast_drawer::surface_width(&d, card_w + DRAWER_PAD_PX * scale * 2.0);

@@ -261,7 +261,7 @@ fn items(output: &str, cfg: &ShellConfig, m: &Model, cx: &App) -> Vec<Item> {
         if !w.place.shows_on(&[output]) {
             continue;
         }
-        let a = crate::cards::usable_area(cfg, output, size);
+        let a = crate::cards::usable_area(cfg, output, size, &crate::bar::gaps::Live::on(cfg, output, cx));
         let (ax, ay, aw, ah) = (f32::from(a.origin.x), f32::from(a.origin.y), f32::from(a.size.width), f32::from(a.size.height));
         let card = crate::cards::card_size(&c.card, w, (aw, size.1));
         if card.0 < 1.0 || card.1 < 1.0 {
@@ -362,7 +362,7 @@ pub fn add_at(kind: NewWidget, output: &str, at: Option<(f32, f32)>, cx: &mut Ap
     let card = matches!(w.kind, WidgetKind::Card(_));
     let (anchor, x, y) = match at {
         Some(p) if card => {
-            let a = crate::cards::usable_area(&cfg, output, size);
+            let a = crate::cards::usable_area(&cfg, output, size, &crate::bar::gaps::Live::on(&cfg, output, cx));
             let (ax, ay) = (f32::from(a.origin.x), f32::from(a.origin.y));
             let (anchor, x, y) = geom::place_at((p.0 - ax, p.1 - ay), (f32::from(a.size.width), f32::from(a.size.height)));
             let stored = geom::card_stored_place(&Placement { anchor, x, y, ..w.place.clone() }, crate::bidi::rtl());

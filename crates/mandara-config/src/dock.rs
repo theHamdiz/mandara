@@ -32,6 +32,9 @@ pub mod defaults {
     pub const DOCK_RADIUS_PX: f32 = 22.0;
     /// Gap between the dock and the screen edge, logical px.
     pub const DOCK_MARGIN_PX: f32 = 8.0;
+    /// Horizontal breathing room kept between an inline dock and the bar pills
+    /// on either side, logical px.
+    pub const DOCK_INLINE_GAP_PX: f32 = 12.0;
     pub const DOCK_OPACITY: f32 = 1.0;
     /// Accent mixed into the glass (0 = the plain frame colour).
     pub const DOCK_TINT: f32 = 0.0;
@@ -609,6 +612,10 @@ pub struct DockConfig {
     // ── Layout ──
     pub position: DockPosition,
     pub alignment: DockAlignment,
+    /// Sit between the start and end pills of a bottom `FloatingPills` bar
+    /// when its center zone is empty, shrinking icons as needed and falling
+    /// back above the bar if there is not enough room.
+    pub share_bar_edge: bool,
     pub displays: DockDisplays,
     /// Output names for [`DockDisplays::Listed`].
     pub monitors: Vec<String>,
@@ -753,6 +760,7 @@ impl Default for DockConfig {
         Self {
             position: DockPosition::Bottom,
             alignment: DockAlignment::Center,
+            share_bar_edge: false,
             displays: DockDisplays::All,
             monitors: Vec::new(),
             isolate_displays: false,

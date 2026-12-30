@@ -186,6 +186,8 @@ impl FloatingView {
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
+        // The dock left the bar's pills: less room to stand in.
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
         Self {
             output,
             surface,
@@ -223,8 +225,8 @@ impl FloatingView {
     }
 
     /// Where cards may go: the output less the bar's band.
-    fn area(&self, cfg: &ShellConfig) -> crate::dismiss::Rect {
-        let zone = crate::shell::ExclusionView::zone_for(cfg.bar().position, cfg, &self.output);
+    fn area(&self, cfg: &ShellConfig, cx: &App) -> crate::dismiss::Rect {
+        let zone = crate::shell::ExclusionView::zone_for(cfg.bar().position, cfg, &self.output, &crate::bar::gaps::Live::on(cfg, &self.output, cx));
         geom::usable_area(self.surface, cfg.bar().position, zone)
     }
 
@@ -263,7 +265,7 @@ impl FloatingView {
             .panel
             .ok_or_else(|| tf("{plugin} has no panel", &[("plugin", &id)]))?;
         let cfg = config(cx).read(cx).snapshot();
-        let (area, chrome) = (self.area(&cfg), chrome(&cfg));
+        let (area, chrome) = (self.area(&cfg, cx), chrome(&cfg));
         let want = spec.size.get();
         let content = geom::content_size(
             (f32::from(want.width), f32::from(want.height)),
@@ -321,7 +323,7 @@ impl FloatingView {
         cx: &mut Context<Self>,
     ) -> Option<(f32, f32)> {
         let cfg = config(cx).read(cx).snapshot();
-        let area = self.area(&cfg);
+        let area = self.area(&cfg, cx);
         let card = self.card_mut(id)?;
         let size = (
             f32::from(card.bounds.target().size.width),
@@ -564,8 +566,8 @@ impl FloatingView {
 
     /// Moves the dragged card under the pointer's latest position (once
     /// per frame, however many moves arrived).
-    fn apply_drag(&mut self, cfg: &ShellConfig) {
-        let area = self.area(cfg);
+    fn apply_drag(&mut self, cfg: &ShellConfig, cx: &App) {
+        let area = self.area(cfg, cx);
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
@@ -598,7 +600,7 @@ impl FloatingView {
             return;
         }
         let cfg = config(cx).read(cx).snapshot();
-        self.apply_drag(&cfg);
+        self.apply_drag(&cfg, cx);
         let Some(drag) = self.drag.take() else { return };
         cx.notify();
         if !drag.moved {
@@ -614,7 +616,7 @@ impl FloatingView {
     /// Follows plugin sizes and settings, steps the springs, retires the
     /// cards that left. Returns whether another frame is needed.
     fn step(&mut self, cfg: &ShellConfig, dt: f32, cx: &mut Context<Self>) -> bool {
-        let (area, chrome) = (self.area(cfg), chrome(cfg));
+        let (area, chrome) = (self.area(cfg, cx), chrome(cfg));
         let (spring, custom) = crate::shell::panel_spring(cfg);
         let dragged = self.drag.as_ref().map(|d| d.id.clone());
         // A plugin switched off, removed or hot-reloaded takes its card.
@@ -928,7 +930,7 @@ impl Render for FloatingView {
             self.surface = (f32::from(viewport.width), f32::from(viewport.height));
         }
         let dt = self.clock.tick_vsync(now, window.refresh_interval(cx));
-        self.apply_drag(&cfg);
+        self.apply_drag(&cfg, cx);
         if self.step(&cfg, dt, cx) {
             window.request_animation_frame();
         } else {

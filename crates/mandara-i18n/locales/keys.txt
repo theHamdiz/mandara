@@ -1661,6 +1661,7 @@ Clear finished
 Clear notes automatically
 Clear rule
 Clear sky
+Clear the bottom bar's center zone first
 Clear the current chat and start a new server session
 Clear the field without setting off a mine, from beginner to expert or a size of your own
 Clear them
@@ -4282,6 +4283,7 @@ Keep it visible
 Keep low-urgency ones
 Keep my component designs when changing looks
 Keep old articles for
+Keep only one bar at the bottom first
 Keep passive (idle) tray icons in the bar; they're always listed in the tray panel
 Keep playing
 Keep split direction
@@ -5331,6 +5333,7 @@ Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
 Needs Super, Ctrl or Alt
+Needs a bar with glass pills at the bottom
 Needs a terminal (Studio → Applications)
 Needs a tray material
 Needs attention
@@ -6519,6 +6522,7 @@ Place clock
 Place in the bar
 Place name
 Place the clock
+Place the dock on the bottom edge first
 Placed by the interface language: left, or right for right-to-left languages.
 Placeholder
 Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {MM} {year} {greeting} {daypart} {hijri}
@@ -7875,6 +7879,7 @@ Share a piece of text as a page with a copy button
 Share any file from a terminal:
 Share of the transition spent drawing the lines; the rest fills the image in
 Share one file (never a folder)
+Share the edge with the bar
 Share the host's IPC namespace
 Share the newest screenshot
 Share this computer's connection over Wi-Fi
@@ -8083,6 +8088,7 @@ Simplify, simplify.
 Simulate
 Since the link came up
 Sinhala
+Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar
 Six
 Size
 Size & placement
@@ -9786,6 +9792,7 @@ Turn it on to fade, lock, turn the screens off and sleep after the times below. 
 Turn it on to see nearby networks
 Turn off
 Turn off Keep the wallpaper still first
+Turn off auto-hide on the bottom bar first
 Turn off for now
 Turn on
 Turn on Apply Mandara fonts to the desktop first
