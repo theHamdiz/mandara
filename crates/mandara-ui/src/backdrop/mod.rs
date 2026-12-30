@@ -512,6 +512,8 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
     cx.observe_global::<crate::fonts::Fonts>(refresh).detach();
     // A bar that grows by a row leaves the widgets less room.
     cx.observe_global::<crate::bar::gaps::BarRows>(refresh).detach();
+    // Displays may differ in what their bars keep.
+    cx.observe_global::<crate::overlays::Outputs>(refresh).detach();
     // Calendar events (the calendar widgets).
     if let Some(store) = crate::calendar::store(cx) {
         cx.observe(&store, |_, cx| refresh(cx)).detach();
@@ -760,9 +762,9 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     crate::slideshow::scene_transition(&mut wallpaper, cx);
     let live: HashMap<String, Option<PathBuf>> = if w.enabled { crate::plugins::external::live::shown().into_iter().filter(|(o, _)| outputs.contains(o)).collect() } else { HashMap::new() };
     let live_card_input = live.keys().map(|o| (o.clone(), crate::cards::input_exclusions(o, cx))).collect();
+    let safe_bar = widgets::safe_insets(&cfg, true, &Default::default());
     // A scene plays under the video wallpaper's pause rules; "still frame"
     // is a video setting, and a scene was asked for to move.
-    let safe_bar = widgets::safe_insets(&cfg, true, &Default::default());
     let mut rules = w.video.clone();
     rules.still_frame = false;
     let live_play = playing(&rules, live.keys().collect(), cx);
