@@ -2238,11 +2238,6 @@ impl StudioView {
             }
         };
         let rows = self.display_rows(BRIGHTNESS_GROUPS, cfg, p, cx);
-        let soft_note = card(p).child(
-            div()
-                .text_color(p.on_surface_variant.hsla())
-                .child(mandara_ui::bidi::paragraph(t("Below the hardware floor, dimming is software-based"))),
-        );
         page_section(
             section_head(
                 t("Monitor brightness"),
@@ -2251,7 +2246,7 @@ impl StudioView {
                 display.clone(),
                 p,
             ),
-            [body.into_any_element(), soft_note.into_any_element(), rows],
+            [body.into_any_element(), rows],
         )
     }
 

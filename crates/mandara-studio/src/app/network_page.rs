@@ -454,11 +454,11 @@ impl StudioView {
             .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.hsla()).child(t("Import a profile")))
             .child(super::grid::pair(self.page.column_w, DIM_220_PX, SPACE_8_PX, div().flex_1().child(file), div().flex_1().child(name)))
             .when(is_ovpn, |el| el.child(super::grid::pair(self.page.column_w, DIM_220_PX, SPACE_8_PX, div().flex_1().child(user), div().flex_1().child(pass))))
-            .child(div().row().items_center().gap(px(SPACE_10_PX)).child(import).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(if nm_admin::openvpn_plugin_installed() {
+            .child(div().row().items_center().gap(px(SPACE_10_PX)).child(import).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(if nm_admin::openvpn_plugin_installed() {
                 t("WireGuard works out of the box; OpenVPN uses NetworkManager's plugin.")
             } else {
                 t("WireGuard works out of the box; .ovpn files need networkmanager-openvpn.")
-            })));
+            }))));
         col.child(fields).into_any_element()
     }
 
@@ -563,6 +563,8 @@ impl StudioView {
         let mut col = card(p).gap(px(SPACE_4_PX)).p(px(SPACE_8_PX));
         match saved {
             None => col = col.child(div().p(px(SPACE_10_PX)).text_color(p.on_surface_variant.hsla()).child(t("Reading saved networks…"))),
+            // The connections above have said so.
+            Some(Err(_)) if matches!(st(cx).devices, Some(Err(_))) => {}
             Some(Err(e)) => col = col.child(super::grouped::notice_row("wifi-off", p.warning_amber, t("NetworkManager isn't reachable"), e, p)),
             Some(Ok(list)) if list.iter().all(|w| w.hotspot) => col = col.child(div().p(px(SPACE_10_PX)).child(heading(t("No saved networks"), t("Networks you join appear here."), p))),
             Some(Ok(list)) => {
