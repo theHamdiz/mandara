@@ -380,6 +380,11 @@ pub fn middle_click_closes(action: mandara_config::dock::DockMiddleClick, window
     }
 }
 
+/// The icon drawn under `at`, by its rectangle on the surface.
+pub fn icon_at(rects: &[(String, (f32, f32, f32, f32))], at: (f32, f32)) -> Option<&str> {
+    rects.iter().find(|(_, r)| at.0 >= r.0 && at.0 < r.0 + r.2 && at.1 >= r.1 && at.1 < r.1 + r.3).map(|(key, _)| key.as_str())
+}
+
 // ── Curves ───────────────────────────────────────────────────────────────
 
 /// Magnification of an icon whose centre is `dist` icon-sizes from the
@@ -1674,6 +1679,15 @@ mod tests {
         windows[1].activated = true;
         assert_eq!(middle_click_closes(CloseWindow, &windows), Some(10));
         assert_eq!(middle_click_closes(CloseWindow, &[]), None, "nothing to close: the app opens");
+    }
+
+    #[test]
+    fn the_icon_under_the_pointer_is_found_by_its_rectangle() {
+        let rects = vec![("files".to_string(), (10.0, 5.0, 40.0, 40.0)), ("web".to_string(), (54.0, 5.0, 40.0, 40.0))];
+        assert_eq!(icon_at(&rects, (10.0, 5.0)), Some("files"));
+        assert_eq!(icon_at(&rects, (70.0, 44.0)), Some("web"));
+        assert_eq!(icon_at(&rects, (52.0, 20.0)), None, "the gap between two");
+        assert_eq!(icon_at(&rects, (70.0, 45.0)), None, "below the row");
     }
 
     #[test]

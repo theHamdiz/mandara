@@ -33,6 +33,7 @@ pub mod install;
 pub mod menu;
 pub mod model;
 pub mod picker;
+pub mod previews;
 pub mod sheet;
 pub mod stacks;
 mod smart_watch;
@@ -708,6 +709,10 @@ pub struct DockView {
     /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
     /// deferring a closure on every frame when unchanged).
     last_natural_width: Option<f32>,
+    /// App key whose preview was dismissed by clicking its dock icon. Stays set
+    /// until the pointer moves to a different item or leaves the dock so the
+    /// preview does not immediately reopen under the cursor.
+    preview_dismissed: Option<String>,
 }
 
 impl DockView {
@@ -821,6 +826,7 @@ impl DockView {
             atlas_gen: atlas::generation(),
             inline_fallback: initial_fallback,
             last_natural_width: None,
+            preview_dismissed: None,
         }
     }
 
@@ -937,6 +943,8 @@ impl DockView {
             self.hovered = None;
             self.hover_since = None;
             self.tip_task = None;
+            self.preview_dismissed = None;
+            previews::schedule_close_on(&self.monitor, cx);
         }
         self.sync_timers(cx);
         cx.notify();
@@ -985,8 +993,15 @@ impl DockView {
                 self.reveal.unpin();
                 // A full hide delay from now, not from an older leave.
                 self.hide_task = None;
-                self.pointer = None;
-                self.hovered = None;
+                // Keep hover / zoom intact when the pointer is still on the dock
+                // (e.g. moved from a previewed icon to an adjacent closed app).
+                if !window.is_window_hovered() {
+                    self.pointer = None;
+                    self.hovered = None;
+                } else {
+                    self.reveal.pointer(true);
+                    self.hide_task = None;
+                }
             }
             self.sync_timers(cx);
         }
@@ -1063,7 +1078,10 @@ impl DockView {
                 shared(cx).generation += 1;
                 cx.notify();
             }
-            Kind::App => match item.windows.as_slice() {
+            Kind::App => {
+                previews::close(cx);
+                self.preview_dismissed = Some(key.to_string());
+                match item.windows.as_slice() {
                 [] => launch_item(&item, None, cx),
                 list => match self.cfg.click_behavior {
                     mandara_config::dock::DockClickBehavior::MinimizeRestore => {
@@ -1103,7 +1121,8 @@ impl DockView {
                         }
                     },
                 },
-            },
+            }
+            }
         }
     }
 
@@ -1153,6 +1172,16 @@ impl DockView {
     fn on_move(&mut self, at: (f32, f32), surface: (f32, f32), cx: &mut Context<Self>) {
         let pos = self.cfg.position;
         self.pointer = Some(model::along(pos, at));
+        // Back on the icon it left the dock from: GPUI still counts that one
+        // as hovered and tells nobody (see its `on_hover`).
+        if self.drag.is_none()
+            && self.hovered.is_none()
+            && let Some(key) = model::icon_at(&self.rects, at)
+            && self.item(key).is_some_and(|i| i.kind != Kind::Separator)
+        {
+            self.hovered = Some(key.to_string());
+            self.hover_since.get_or_insert_with(Instant::now);
+        }
         let band = self.cfg.margin + self.cfg.icon_size + self.cfg.padding * 2.0;
         if let Some(d) = self.drag.as_mut() {
             d.at = at;
@@ -2007,7 +2036,97 @@ impl Render for DockView {
             }));
         }
         let cfg = &self.cfg;
-        let tip_key = removing.clone().or_else(|| self.hovered.clone().filter(|_| dragging.is_none() && !self.reveal.pinned && shown > 0.5 && cfg.tooltips && tip_ready));
+        if self.hovered.as_deref() != self.preview_dismissed.as_deref() {
+            self.preview_dismissed = None;
+        }
+        // Anchor for hover window previews: extends to the icon's maximum
+        // magnified crest so zooming never covers or bounces the thumbnails.
+        let preview_anchor = |r: (f32, f32, f32, f32), cx: &App| -> (f32, f32, f32, f32) {
+            let (ow, oh) = output_size(&self.monitor, cx);
+            let max_grow = if cfg.magnification {
+                cfg.icon_size * (cfg.magnify.max(1.0) - 1.0)
+            } else {
+                0.0
+            };
+            let rest_band = cfg.margin + cfg.padding * 2.0 + cfg.icon_size + max_grow;
+            match cfg.position {
+                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - rest_band, r.2, rest_band),
+                DockPosition::Left => (0.0, r.1, rest_band, r.3),
+                DockPosition::Right => (ow - rest_band, r.1, rest_band, r.3),
+            }
+        };
+        let preview_open = previews::is_open_on(&self.monitor, cx);
+        let preview_item = self
+            .hovered
+            .as_deref()
+            .filter(|h| {
+                cfg.window_previews
+                    && removing.is_none()
+                    && dragging.is_none()
+                    && (!self.reveal.pinned || preview_open)
+                    && shown > 0.5
+                    && tip_ready
+                    && self.preview_dismissed.as_deref() != Some(*h)
+            })
+            .and_then(|h| {
+                let item = list.iter().find(|i| i.key == h)?;
+                if !item.is_app() || item.windows.is_empty() {
+                    return None;
+                }
+                let (_, r) = rects.iter().find(|(k, _)| k == h)?;
+                Some((item, *r))
+            });
+        if let Some((item, r)) = preview_item {
+            if previews::matches_target(
+                &self.monitor,
+                &item.key,
+                item.windows.iter().map(|w| w.id),
+                cx,
+            ) {
+                if previews::has_close_task(cx) {
+                    cx.defer(previews::cancel_close);
+                }
+            } else {
+                let key = item.key.clone();
+                let window_ids: Vec<u64> = item.windows.iter().map(|w| w.id).collect();
+                let anchor = preview_anchor(r, cx);
+                let monitor = self.monitor.clone();
+                cx.defer(move |cx| {
+                    previews::show(
+                        previews::Target {
+                            key,
+                            window_ids,
+                            anchor,
+                            monitor,
+                        },
+                        cx,
+                    );
+                });
+            }
+        } else if preview_open && removing.is_none() && !previews::has_close_task(cx) {
+            let monitor = self.monitor.clone();
+            cx.defer(move |cx| previews::schedule_close_on(&monitor, cx));
+        }
+
+        let showing_preview_for = |h: &str| {
+            cfg.window_previews
+                && list
+                    .iter()
+                    .find(|i| i.key == h)
+                    .is_some_and(|i| i.is_app() && !i.windows.is_empty())
+        };
+        let tip_key = removing.clone().or_else(|| {
+            self.hovered
+                .clone()
+                .filter(|h| {
+                    dragging.is_none()
+                        && !self.reveal.pinned
+                        && shown > 0.5
+                        && cfg.tooltips
+                        && tip_ready
+                        && !showing_preview_for(h)
+                })
+        });
         if let Some(h) = tip_key
             && let Some((_, r)) = rects.iter().find(|(k, _)| *k == h)
             && let Some(item) = list.iter().find(|i| i.key == h)
@@ -2685,6 +2804,7 @@ fn reconcile(cx: &mut App) {
                 true
             }
             Some(ExistingSurfaceAction::Close) => {
+                previews::close_on(name, cx);
                 let _ = h.update(cx, |_, window, _| window.remove_window());
                 false
             }
@@ -2696,6 +2816,7 @@ fn reconcile(cx: &mut App) {
     docks.retain(|(name, _, h)| {
         let close = to_close.contains(name);
         if close {
+            previews::close_on(name, cx);
             let _ = h.update(cx, |_, window, _| window.remove_window());
         }
         !close

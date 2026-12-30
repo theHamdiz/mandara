@@ -7,8 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 Mandara runs on Zoolander, the sixteenth compositor it supports natively,
-window rules can decide how a window opens, and the visualizer follows your sound
-to another output.
+window rules can decide how a window opens, the dock can preview an app's
+windows, and the visualizer follows your sound to another output.
 
 ### New
 
@@ -22,12 +22,22 @@ to another output.
 - **Window rules say how a window opens.** Open an app in fullscreen, maximized
   or without taking the focus: three new options under Studio → Compositor →
   Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+- **Window previews on the dock.** Hovering over a running app in the dock can
+  show live thumbnails of its open windows above the maximum zoom height, with a
+  click to switch and a close button on each card. Turn it on in Studio → Dock →
+  Behaviour → *Window previews*, and adjust the card width and how many sit side
+  by side. Thanks to @Mesyme.
 - **Pick what a middle click does in the dock.** Open another window of the app,
   as before, or close the one in front: Studio → Dock → Behaviour → *Middle
   click*. Thanks to @kamikaze211 for the idea.
 
 ### Fixed
 
+- **An app's name shows again when you come back to it in the dock.** Leaving
+  the dock from an icon and returning to the same one showed no name.
+- **The launcher's list stays where you scrolled it.** Moving the mouse to an app
+  after scrolling only highlights it; the list no longer jumps back. Thanks to
+  @oh-wind.
 - **The visualizer keeps up when you switch outputs.** Move what plays to a
   headset or another speaker and the bars follow it, with no more repeated
   “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
