@@ -9,7 +9,8 @@ About → What's new shows it too.
 Studio's Bars page gets a bar builder, and the System pages, Applications,
 Plugins and Compositor are tidied into tabs. Mandara runs on Zoolander, the
 sixteenth compositor it supports natively, window rules can decide how a window
-opens, and the visualizer follows your sound to another output.
+opens, the dock can preview an app's windows, and the visualizer follows your
+sound to another output.
 
 ### New
 
@@ -23,7 +24,11 @@ opens, and the visualizer follows your sound to another output.
 - **Window rules say how a window opens.** Open an app in fullscreen, maximized
   or without taking the focus: three new options under Studio → Compositor →
   Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
-
+- **Window previews on the dock.** Hovering over a running app in the dock can
+  show live thumbnails of its open windows above the maximum zoom height, with a
+  click to switch and a close button on each card. Turn it on in Studio → Dock →
+  Behaviour → *Window previews*, and adjust the card width and how many sit side
+  by side. Thanks to @Mesyme.
 - **A bar builder in Studio.** Studio → Bars → Items is now one place for your
   bars: add one, pick it, and see it drawn on your screen with its items. Drag
   items on the drawing or in the lists below it, move the bar to another edge
@@ -34,7 +39,7 @@ opens, and the visualizer follows your sound to another output.
 
 - **The Compositor page has tabs.** Overview, Look, Window rules (with a count),
   Layouts and the generated file each get their own, and you only see the ones
-  your compositor can use.
+  your compositor can use. A window rule's options are one even list.
 - **The session menu's preview shows where it opens.** Standing menus sit at the
   edge of the card or panel they come from, and rows run across the top.
 - **The System pages in Studio are easy to look through.** Displays, Audio &
@@ -57,6 +62,11 @@ opens, and the visualizer follows your sound to another output.
 
 ### Fixed
 
+- **An app's name shows again when you come back to it in the dock.** Leaving
+  the dock from an icon and returning to the same one showed no name.
+- **The launcher's list stays where you scrolled it.** Moving the mouse to an app
+  after scrolling only highlights it; the list no longer jumps back. Thanks to
+  @oh-wind.
 - **The visualizer keeps up when you switch outputs.** Move what plays to a
   headset or another speaker and the bars follow it, with no more repeated
   “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
