@@ -166,8 +166,14 @@ the plugin off stops its watcher even when nothing is being copied.
   pointer, then captures it and delivers it the same way.
   Drag a corner or edge handle of a
   region to resize it, or inside it to move it (mouse or finger); a press
-  outside starts a new one. Capture tools also offer arrows, boxes and
-  circles; copy, save or clipboard-only; **copy text (OCR)**, offline and pure
+  outside starts a new one. **Draw on the picture**
+  before you take it: a pen (D), a highlighter (H), arrows (A), boxes (B),
+  circles (C), numbered steps that count up as you click (N), and **blur or
+  pixelate** (X) over anything private, which is hidden in the saved picture
+  itself and in copied text. A strip beside the toolbar holds the colours and
+  three thicknesses (1, 2, 3); V goes back to selecting the area. Ctrl+Z
+  undoes a mark and Ctrl+Shift+Z brings it back. Also: copy, save or
+  clipboard-only; **copy text (OCR)**, offline and pure
   Rust (PP-OCRv5); and **screen recording** (below). During snipping,
   **Esc closes the tool** by default (or set `escape = "toolbar"` in
   Studio → Plugins → Screenshot to pause to the compact toolbar instead).
