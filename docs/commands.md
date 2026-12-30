@@ -583,6 +583,10 @@ mandara msg calendar add webcal://example.com/holidays.ics Holidays  # calendar 
 mandara msg calendar add ~/contacts.vcf Birthdays  # the birthdays in a contacts file (Google Contacts → Export → vCard), every year
 mandara msg calendar open            # open the shell calendar without a calendar source
 mandara msg calendar goto 2026-12     # open the clock panel's calendar there: today, next, prev, +N / -N days, YYYY-MM, YYYY-MM-DD
+mandara msg calendar event add "Dentist" 2027-01-05 09:30 --minutes 45  # an event of your own; no time = all day (--days N), --repeat daily|weekly|monthly|yearly
+mandara msg calendar event list       # your own events with their ids, as JSON
+mandara msg calendar event edit 3f2a91c0 --time 10:00  # --title, --date, --time (or all-day), --minutes, --days, --repeat; an id's first characters are enough, a series changes as a whole
+mandara msg calendar event remove 3f2a91c0  # delete one of your own events (a repeating one: the whole series)
 mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, day of the year and Hijri date
 mandara msg location locate          # geoclue|ip; location search <city>, geocode, set <lat> <lon> [name]
 mandara msg time                     # time zone, network time, and your location's time zone (suggested_timezone when they differ)

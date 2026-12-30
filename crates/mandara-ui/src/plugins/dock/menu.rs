@@ -223,9 +223,11 @@ pub fn rows(item: &Item, options: bool, facts: &Facts) -> Vec<Row> {
 }
 
 /// A desktop action that duplicates the built-in "New Window" row.
-fn is_new_window(a: &crate::apps::DesktopAction) -> bool {
+pub(crate) fn is_new_window(a: &crate::apps::DesktopAction) -> bool {
     let name = a.name.trim();
-    a.id.eq_ignore_ascii_case("new-window") || name.eq_ignore_ascii_case("New Window") || name == t("New Window")
+    // `new-window`, `NewWindow`, `new_window`: the name may be translated.
+    let id = a.id.bytes().filter(u8::is_ascii_alphanumeric).map(|b| b.to_ascii_lowercase());
+    id.eq(*b"newwindow") || name.eq_ignore_ascii_case("New Window") || name == t("New Window")
 }
 
 /// The menu of empty dock space.
@@ -679,6 +681,13 @@ pub fn open(item: Item, space: bool, force: bool, monitor: String, anchor: (f32,
 mod tests {
     use super::*;
     use mandara_services::toplevels::Toplevel;
+
+    #[test]
+    fn a_new_window_action_is_known_by_its_id_in_any_language() {
+        let is = |id: &str, name: &str| is_new_window(&crate::apps::DesktopAction { id: id.into(), name: name.into(), exec: String::new() });
+        assert!(is("new-window", "Neues Fenster") && is("NewWindow", "Neues Fenster") && is("open", "New Window"));
+        assert!(!is("new-private-window", "New Private Window") && !is("window", "Window"));
+    }
 
     fn item(pinned: bool, windows: usize) -> Item {
         let desktop = crate::apps::App { id: "org.demo.beta".into(), name: "Beta".into(), exec: "beta %U".into(), actions: vec![crate::apps::DesktopAction { id: "private".into(), name: "New Private Window".into(), exec: "beta --private".into() }], ..Default::default() };

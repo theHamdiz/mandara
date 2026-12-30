@@ -4,7 +4,14 @@
 //! UI thread by [`mandara_services::calendar`], refreshed every
 //! `refresh_minutes` and whenever the source list changes. A light ticker
 //! posts a notification when an event's reminder time passes.
+//!
+//! The person's own events ([`own`]) come from a file in Mandara's data
+//! folder. They need no source, and a change to them shows at once without
+//! loading the others again.
 
+mod own_commands;
+
+use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
@@ -12,7 +19,9 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use mandara_config::desktop::{CalendarConfig, CalendarSource};
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
-use mandara_services::calendar::{self, Event, Occurrence};
+use mandara_services::calendar::own::{self, Done, Draft, Entry, Problem};
+use mandara_services::calendar::{self, Event, OWN, Occurrence};
+use mandara_theme::Color;
 use serde_json::json;
 
 use crate::state::{config, update_config};
@@ -50,7 +59,17 @@ pub struct CalendarStore {
     pub generation: u64,
     /// The newest reload started; an older one finishing later is dropped.
     reload_seq: u64,
+    /// The newest reload that finished.
+    reloaded: u64,
     loaded: Option<Vec<CalendarSource>>,
+    /// Whether events were on for the last load: with no source to tell the
+    /// two apart, the person's own events still come and go with it.
+    loaded_on: bool,
+    /// The person's own events file, and whether it is there.
+    own_path: PathBuf,
+    own_there: bool,
+    /// The newest read or change of it that shows ([`Done::revision`]).
+    own_revision: u64,
     loading: bool,
     last_check: Option<DateTime<Local>>,
     /// The reminder settings the pending timer was planned with.
@@ -69,6 +88,45 @@ struct NextReminder {
     reminder: bool,
 }
 
+/// What one load read from the person's own file, and which changes it can
+/// know about.
+struct OwnFile {
+    revision: u64,
+    there: bool,
+    events: Vec<Event>,
+    error: Option<Problem>,
+}
+
+/// Reads the person's own events (nothing but a look when there is no file).
+fn read_own(path: &std::path::Path) -> OwnFile {
+    let (file, revision) = own::load_counted(path);
+    let (there, (events, error)) = match file {
+        Ok(None) => (false, (Vec::new(), None)),
+        Ok(Some(text)) => (true, own::parse(&text)),
+        Err(problem) => (true, (Vec::new(), Some(problem))),
+    };
+    OwnFile { revision, there, events, error }
+}
+
+/// The colours events show in, by their source.
+pub struct SourceColors {
+    /// The enabled calendars, in load order.
+    sources: Vec<Option<Color>>,
+    own: Option<Color>,
+}
+
+impl SourceColors {
+    pub fn of(cfg: &CalendarConfig) -> Self {
+        let color = |hex: &str| Color::from_hex(hex.trim()).ok();
+        Self { sources: cfg.sources.iter().filter(|s| s.enabled).map(|s| color(&s.color)).collect(), own: color(&cfg.my_events_color) }
+    }
+
+    /// The colour of an event of `source`; `None` is the theme's accent.
+    pub fn get(&self, source: usize) -> Option<Color> {
+        if source == OWN { self.own } else { self.sources.get(source).copied().flatten() }
+    }
+}
+
 struct GlobalCalendar(Entity<CalendarStore>);
 impl Global for GlobalCalendar {}
 
@@ -83,18 +141,50 @@ impl CalendarStore {
         calendar::occurrences(&self.events, from, to)
     }
 
+    /// Whether there is anything to show: a calendar, or an event of one's
+    /// own.
     pub fn has_sources(&self) -> bool {
-        self.loaded.as_ref().is_some_and(|s| !s.is_empty())
+        self.loaded.as_ref().is_some_and(|s| !s.is_empty()) || self.events.iter().any(|(source, _)| *source == OWN)
+    }
+
+    /// The person's own event `uid` as a draft (a series, not one repeat).
+    pub fn own_draft(&self, uid: &str) -> Option<Draft> {
+        self.events.iter().find(|(source, e)| *source == OWN && e.uid == uid && e.recurrence_id.is_none()).map(|(_, e)| Draft::of(e))
+    }
+
+    /// Puts `events` in place of the person's own ones.
+    fn set_own(&mut self, events: Vec<Event>, revision: u64) {
+        self.events.retain(|(source, _)| *source != OWN);
+        self.events.extend(events.into_iter().map(|e| (OWN, e)));
+        self.own_revision = revision;
+    }
+
+    /// Shows a change to the person's own events, unless a later one already
+    /// shows.
+    fn own_changed(&mut self, done: Done, cx: &mut Context<Self>) {
+        if done.revision < self.own_revision {
+            return;
+        }
+        let shown = config(cx).read(cx).get().calendar.enabled;
+        self.own_there = true;
+        self.errors.retain(|(source, _)| *source != OWN);
+        self.set_own(if shown { done.events } else { Vec::new() }, done.revision);
+        self.generation += 1;
+        self.plan_reminders(cx);
+        cx.notify();
     }
 
     /// Reloads every enabled source in the background.
     fn reload(&mut self, cfg: &CalendarConfig, cx: &mut Context<Self>) {
         let sources: Vec<CalendarSource> = if cfg.enabled { cfg.sources.iter().filter(|s| s.enabled).cloned().collect() } else { Vec::new() };
         self.loaded = Some(sources.clone());
+        self.loaded_on = cfg.enabled;
         self.loading = true;
         self.reload_seq += 1;
         let seq = self.reload_seq;
+        let own_path = cfg.enabled.then(|| self.own_path.clone());
         let task = cx.background_executor().spawn(async move {
+            let own = own_path.map(|path| read_own(&path));
             let mut events = Vec::new();
             let mut errors = Vec::new();
             for (i, s) in sources.iter().enumerate() {
@@ -111,10 +201,10 @@ impl CalendarStore {
                     Err(err) => errors.push((i, err)),
                 }
             }
-            (events, errors)
+            (events, errors, own)
         });
         cx.spawn(async move |this, cx| {
-            let (events, errors) = task.await;
+            let (mut events, mut errors, own) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.reload_seq != seq {
                     // A newer reload (a config edit during a slow fetch) owns the result.
@@ -123,10 +213,25 @@ impl CalendarStore {
                 for (i, err) in &errors {
                     tracing::warn!("calendar source {i}: {err}");
                 }
+                match own {
+                    Some(own) if own.revision > this.own_revision => {
+                        if let Some(problem) = &own.error {
+                            tracing::warn!("own events: {problem}");
+                            errors.push((OWN, problem.to_string()));
+                        }
+                        events.extend(own.events.into_iter().map(|e| (OWN, e)));
+                        this.own_there = own.there;
+                        this.own_revision = own.revision;
+                    }
+                    // Read before a change that shows already: that one stays.
+                    Some(_) => events.extend(this.events.drain(..).filter(|(source, _)| *source == OWN)),
+                    None => this.own_there = false,
+                }
                 this.events = events;
                 this.errors = errors;
                 this.loading = false;
                 this.generation += 1;
+                this.reloaded = seq;
                 this.plan_reminders(cx);
                 cx.notify();
             });
@@ -216,8 +321,13 @@ impl CalendarStore {
 /// Starts the calendar store: loads sources, follows config changes,
 /// refreshes periodically and posts reminders (shell process).
 pub fn init(cx: &mut App) {
+    init_at(own::path(), cx);
+}
+
+/// [`init`] with the person's own events at `own_path`.
+pub(crate) fn init_at(own_path: PathBuf, cx: &mut App) {
     let entity = cx.new(|cx: &mut Context<CalendarStore>| {
-        let mut store = CalendarStore::default();
+        let mut store = CalendarStore { own_path, ..Default::default() };
         let cfg = config(cx).read(cx).snapshot();
         store.reload(&cfg.calendar, cx);
         store.start_refresh(cfg.calendar.refresh_minutes, cx);
@@ -237,12 +347,25 @@ pub fn init(cx: &mut App) {
             entity.update(cx, |s, cx| s.plan_reminders(cx));
         }
         let wanted: Vec<CalendarSource> = if cfg.calendar.enabled { cfg.calendar.sources.iter().filter(|s| s.enabled).cloned().collect() } else { Vec::new() };
-        if entity.read(cx).loaded.as_ref() != Some(&wanted) {
+        if entity.read(cx).loaded.as_ref() != Some(&wanted) || entity.read(cx).loaded_on != cfg.calendar.enabled {
             entity.update(cx, |s, cx| s.reload(&cfg.calendar, cx));
         }
     })
     .detach();
     cx.set_global(GlobalCalendar(entity));
+}
+
+/// Makes a change to the person's own events off the UI thread and shows it.
+/// `change` gets the file's path. Dropping the task leaves the change made.
+pub fn change_own(change: impl FnOnce(PathBuf) -> Result<Done, Problem> + Send + 'static, cx: &mut App) -> Task<Result<Entry, Problem>> {
+    let Some(store) = store(cx) else { return Task::ready(Err(Problem::Io(t("The calendar isn't running").into()))) };
+    let path = store.read(cx).own_path.clone();
+    cx.spawn(async move |cx| {
+        let done = mandara_services::runtime::unblock(move || change(path)).await?;
+        let entry = done.entry.clone();
+        cx.update(|cx| store.update(cx, |s, cx| s.own_changed(done, cx)));
+        Ok(entry)
+    })
 }
 
 fn occurrence_list(days: i64, cx: &App) -> Result<serde_json::Value, String> {
@@ -263,6 +386,7 @@ pub fn source_label(s: &CalendarSource) -> String {
 
 pub fn register(r: &mut PluginRegistry) {
     let owner = crate::plugins::clock::ID;
+    own_commands::register(owner, r);
     r.command(
         owner,
         CommandSpec::new("calendar", tk("Upcoming calendar events as JSON"), |a, cx| {
@@ -279,7 +403,7 @@ pub fn register(r: &mut PluginRegistry) {
             let cfg = config(cx).read(cx).snapshot();
             let errors = store(cx).map(|s| s.read(cx).errors.clone()).unwrap_or_default();
             let enabled: Vec<&CalendarSource> = cfg.calendar.sources.iter().filter(|s| s.enabled).collect();
-            Ok(json!(cfg
+            let mut list = cfg
                 .calendar
                 .sources
                 .iter()
@@ -289,7 +413,13 @@ pub fn register(r: &mut PluginRegistry) {
                     let error = loaded_index.and_then(|li| errors.iter().find(|(e, _)| *e == li).map(|(_, m)| m.clone()));
                     json!({ "index": i, "name": source_label(s), "location": s.location, "enabled": s.enabled, "color": s.color, "error": error })
                 })
-                .collect::<Vec<_>>()))
+                .collect::<Vec<_>>();
+            // No index: it can't be removed like a calendar you added.
+            if let Some(s) = store(cx).map(|s| s.read(cx)).filter(|s| s.own_there) {
+                let error = errors.iter().find(|(source, _)| *source == OWN).map(|(_, m)| m);
+                list.push(json!({ "index": null, "name": t("My events"), "location": s.own_path, "enabled": true, "color": cfg.calendar.my_events_color, "error": error, "own": true }));
+            }
+            Ok(json!(list))
         })
         .example("calendar sources"),
     );
@@ -335,14 +465,16 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new_output("calendar refresh", tk("Fetch every calendar again now"), |_, cx| {
             let store = store(cx).ok_or("the calendar isn't running")?;
             let cfg = config(cx).read(cx).snapshot();
-            let before = store.read(cx).generation;
-            store.update(cx, |s, cx| s.reload(&cfg.calendar, cx));
+            let asked = store.update(cx, |s, cx| {
+                s.reload(&cfg.calendar, cx);
+                s.reload_seq
+            });
             let (tx, rx) = async_channel::bounded(REPLY_QUEUE);
             cx.spawn(async move |cx| {
-                // Reply once the reload lands.
+                // Reply once the reload lands, or the newer one that replaced it.
                 loop {
                     cx.background_executor().timer(RELOAD_POLL).await;
-                    let done = cx.update(|cx| store.read(cx).generation != before);
+                    let done = cx.update(|cx| store.read(cx).reloaded >= asked);
                     if done {
                         let n = cx.update(|cx| store.read(cx).events.len());
                         let _ = tx.send(Ok(json!({ "events": n }).to_string())).await;
@@ -356,3 +488,6 @@ pub fn register(r: &mut PluginRegistry) {
         .example("calendar refresh"),
     );
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

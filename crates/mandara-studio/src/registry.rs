@@ -5530,8 +5530,10 @@ pub fn set(cfg: &ShellConfig, setting: &Setting, value: Value) -> Result<ShellCo
     if setting.path == WALLPAPER_SCHEME_PATH && !value.is_null() {
         use_wallpaper_colors(&mut root)?;
     }
-    if (HEX_COLOR_PATHS.contains(&setting.path) || setting.path == "/studio/theme/color")
+    let or_empty = HEX_COLOR_OR_EMPTY_PATHS.contains(&setting.path);
+    if (or_empty || HEX_COLOR_PATHS.contains(&setting.path) || setting.path == "/studio/theme/color")
         && let Some(text) = value.as_str()
+        && !(or_empty && text.trim().is_empty())
         && mandara_theme::Color::from_hex(text.trim()).is_err()
     {
         return Err(tf(
@@ -5579,6 +5581,9 @@ pub fn set(cfg: &ShellConfig, setting: &Setting, value: Value) -> Result<ShellCo
         )
     })
 }
+
+/// Text settings that hold a `#rrggbb` color or nothing.
+const HEX_COLOR_OR_EMPTY_PATHS: &[&str] = &["/calendar/my_events_color"];
 
 /// Text settings holding a `#rrggbb` color (anything else would silently
 /// fall back to black).

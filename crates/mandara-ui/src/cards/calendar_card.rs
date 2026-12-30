@@ -97,11 +97,10 @@ fn next_event(cx: &App) -> Option<(SharedString, SharedString, Option<mandara_th
     let now = Local::now();
     let horizon = now + chrono::Duration::days(i64::from(cfg.calendar.agenda_days.max(1)));
     let o = store.read(cx).between(now, horizon).into_iter().find(|o| o.end > now)?;
-    let colors: Vec<Option<mandara_theme::Color>> = cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| mandara_theme::Color::from_hex(s.color.trim()).ok()).collect();
     let day = if o.start.date_naive() <= now.date_naive() { mandara_i18n::t("Today").to_string() } else { fmt::localized(&o.start, "%a %-d") };
     let pattern = cfg.datetime.automatic_time(cfg.general.clock_24h, false);
     let when = if o.all_day { day } else { format!("{day} {}", fmt::format_with(&o.start, &pattern, "%H:%M")) };
-    Some((when.into(), o.summary.clone().into(), colors.get(o.source).copied().flatten()))
+    Some((when.into(), o.summary.clone().into(), crate::calendar::SourceColors::of(&cfg.calendar).get(o.source)))
 }
 
 fn nav_button(id: &'static str, glyph: &'static str, k: f32, palette: &MandaraPalette, on: impl Fn(&mut CalendarView, &mut Context<CalendarView>) + 'static, cx: &mut Context<CalendarView>) -> impl IntoElement {

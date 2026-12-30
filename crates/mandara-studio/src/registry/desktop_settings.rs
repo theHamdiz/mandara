@@ -273,6 +273,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Show events"), tk("Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays"), Toggle),
         s(DateTime, tk("Calendar"), "/calendar/agenda_days", tk("Agenda length"), tk("Upcoming days listed under the month"), slider(1.0, 31.0, 1.0, " d")),
         s(DateTime, tk("Calendar"), "/calendar/hide_past", tk("Hide finished events"), tk("Today's events disappear once they end"), Toggle),
+        s(DateTime, tk("Calendar"), "/calendar/my_events_color", tk("My events"), tk("The color of the events you add yourself, like #1e1e2e; empty is the theme's accent"), Text { placeholder: "#e0a458" }),
         s(DateTime, tk("Calendar"), "/calendar/refresh_minutes", tk("Refresh every"), tk("How often subscriptions are downloaded again"), slider(5.0, 720.0, 5.0, " min")),
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Refresh calendars"), tk("Download every subscription again now"), Command { button: tk("Refresh"), args: &["calendar", "refresh"] }),
         s(DateTime, tk("Reminders"), "/calendar/reminders", tk("Event reminders"), tk("A notification before each event"), Toggle),

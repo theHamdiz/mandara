@@ -38,7 +38,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Workspaces** | Tags / workspaces with their apps |
 | **Taskbar** | Pinned and running apps in the bar, sharing pins with the dock; click to launch, focus or minimize, or middle-click for a new window. Its settings pick a tray of the dock's classic or liquid glass (with grain), the running mark, how the focused app stands out, app names, one button per app or per window, window counts and coral for apps asking for attention, and whether resting the pointer on an app or right-clicking it shows **previews of its windows**, to switch to one or close it *(opt-in)* |
 | **Active window** | Focused window title |
-| **Clock** | Time, date and calendar |
+| **Clock** | Time, date and calendar, with events of your own |
 | **Keyboard layout** | The active keyboard layout; click to switch, right-click to pick one |
 | **Language** | Switch the interface language instantly |
 | **Media** | MPRIS now playing and controls |
@@ -65,7 +65,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Audio** | Output/input selection, volume and microphone |
 | **Equalizer** | A ten-band equalizer for everything you hear, run by PipeWire: built-in and your own presets, a preset per output, a response curve and automatic clipping protection ([details](#equalizer)) *(opt-in)* |
 | **Quick settings** | Toggles for the sidebar, and an optional brightness chip for the bar |
-| **Screenshot** | Region, window and screen capture, and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
+| **Screenshot** | Region, window and screen capture with drawing tools (pen, highlighter, arrows, shapes, numbered steps, blur), and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
 | **Clipboard** | Clipboard history sorted by kind, with collections |
 | **Main menu** | Right-click empty bar space |
 | **Notifications** | Notification center with history and do-not-disturb |

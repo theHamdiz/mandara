@@ -150,11 +150,17 @@ pub fn apply_synonyms(apps: &mut [App], language: mandara_i18n::Lang) {
 }
 
 /// Parses the `[Desktop Action <id>]` groups named in `Actions=`, in that
-/// order (actions without a name or command are skipped).
-pub fn parse_desktop_actions(text: &str) -> Vec<DesktopAction> {
+/// order, named in the language `lang` where the entry translates them
+/// (actions without a name or command are skipped).
+pub fn parse_desktop_actions(text: &str, lang: &str) -> Vec<DesktopAction> {
     let Some(entry) = parse_desktop_entry(text) else { return Vec::new() };
     let ids: Vec<&str> = entry.get("Actions").map(|a| a.split(';').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-    let mut found: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let translated = format!("Name[{lang}]");
+    // Its name, its translated name and its command.
+    let mut found: HashMap<String, [Option<String>; 3]> = HashMap::new();
     let mut current: Option<String> = None;
     for line in text.lines() {
         let line = line.trim();
@@ -165,15 +171,16 @@ pub fn parse_desktop_actions(text: &str) -> Vec<DesktopAction> {
         let (Some(id), Some((k, v))) = (current.as_ref(), line.split_once('=')) else { continue };
         let slot = found.entry(id.clone()).or_default();
         match k.trim() {
-            "Name" if slot.0.is_none() => slot.0 = Some(v.trim().to_string()),
-            "Exec" if slot.1.is_none() => slot.1 = Some(mandara_config::apps::unescaped(v.trim())),
+            "Name" if slot[0].is_none() => slot[0] = Some(v.trim().to_string()),
+            k if k == translated && slot[1].is_none() => slot[1] = Some(v.trim().to_string()),
+            "Exec" if slot[2].is_none() => slot[2] = Some(mandara_config::apps::unescaped(v.trim())),
             _ => {}
         }
     }
     ids.into_iter()
-        .filter_map(|id| match found.get(id) {
-            Some((Some(name), Some(exec))) => Some(DesktopAction { id: id.to_string(), name: name.clone(), exec: exec.clone() }),
-            _ => None,
+        .filter_map(|id| {
+            let [name, translated, exec] = found.get(id)?;
+            Some(DesktopAction { id: id.to_string(), name: translated.as_ref().or(name.as_ref())?.clone(), exec: exec.clone()? })
         })
         .collect()
 }
@@ -303,7 +310,7 @@ pub(crate) fn discover_in_for(roots: &[PathBuf], language: mandara_i18n::Lang, t
                 keywords: keywords.replace(';', " "),
                 terminal: flag("Terminal"),
                 wm_class: map.get("StartupWMClass").filter(|c| !c.is_empty()).cloned(),
-                actions: parse_desktop_actions(&text),
+                actions: parse_desktop_actions(&text, lang),
                 categories: map.get("Categories").cloned().unwrap_or_default(),
                 synonyms: Box::default(),
             });
@@ -891,10 +898,18 @@ mod tests {
     #[test]
     fn desktop_actions_follow_the_actions_key() {
         let text = "[Desktop Entry]\nName=Fox\nExec=fox %u\nActions=new-window;private;broken;\n[Desktop Action private]\nName=New Private Window\nExec=fox --private\n[Desktop Action new-window]\nName=New Window\nExec=fox --new\n[Desktop Action broken]\nName=Nope\n";
-        let actions = parse_desktop_actions(text);
+        let actions = parse_desktop_actions(text, "en");
         assert_eq!(actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["New Window", "New Private Window"]);
         assert_eq!(actions[1].exec, "fox --private");
-        assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n").is_empty());
+        assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n", "en").is_empty());
+    }
+
+    #[test]
+    fn desktop_actions_are_named_in_mandaras_language() {
+        let text = "[Desktop Entry]\nName=Fox\nName[ar]=ثعلب\nExec=fox\nActions=private;profiles;\n[Desktop Action private]\nName=New Private Window\nName[ar]=نافذة خاصة جديدة\nExec=fox --private\n[Desktop Action profiles]\nName=Open Profile Manager\nExec=fox -P\n";
+        let names = |lang| parse_desktop_actions(text, lang).into_iter().map(|a| a.name).collect::<Vec<_>>();
+        assert_eq!(names("ar"), ["نافذة خاصة جديدة", "Open Profile Manager"], "an untranslated one keeps its own name");
+        assert_eq!(names("en"), ["New Private Window", "Open Profile Manager"]);
     }
 
     /// The pid of this process's child running `sleep <seconds>`, if it runs.

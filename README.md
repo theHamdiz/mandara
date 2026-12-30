@@ -113,7 +113,8 @@ and tick off tasks where they sit.
    own tags, workspaces, columns or bookmarks. Your config gets at most one
    include line, checked by the compositor's validator and rolled back on error.
 2. **Everyday tools, built in.** Clipboard history, screenshots across all
-   displays, screen recording, offline OCR, polkit prompts,
+   displays that you can draw on before you take them, screen recording,
+   offline OCR, a calendar with events of your own, polkit prompts,
    [panel images](docs/panel-images.md), encrypted [backups](docs/backups.md)
    with Btrfs snapshots, [app permissions](docs/app-permissions.md) and signed
    updates.

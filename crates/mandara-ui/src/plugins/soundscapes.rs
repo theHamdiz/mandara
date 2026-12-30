@@ -430,8 +430,7 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
                     window.refresh();
                 }),
             }
-        })
-        .collect();
+        });
     let info: AnyElement = match remaining {
         Some((left, total)) => {
             let accent = readable(palette.primary, palette);

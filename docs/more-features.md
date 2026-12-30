@@ -166,8 +166,14 @@ the plugin off stops its watcher even when nothing is being copied.
   pointer, then captures it and delivers it the same way.
   Drag a corner or edge handle of a
   region to resize it, or inside it to move it (mouse or finger); a press
-  outside starts a new one. Capture tools also offer arrows, boxes and
-  circles; copy, save or clipboard-only; **copy text (OCR)**, offline and pure
+  outside starts a new one. **Draw on the picture**
+  before you take it: a pen (D), a highlighter (H), arrows (A), boxes (B),
+  circles (C), numbered steps that count up as you click (N), and **blur or
+  pixelate** (X) over anything private, which is hidden in the saved picture
+  itself and in copied text. A strip beside the toolbar holds the colours and
+  three thicknesses (1, 2, 3); V goes back to selecting the area. Ctrl+Z
+  undoes a mark and Ctrl+Shift+Z brings it back. Also: copy, save or
+  clipboard-only; **copy text (OCR)**, offline and pure
   Rust (PP-OCRv5); and **screen recording** (below). During snipping,
   **Esc closes the tool** by default (or set `escape = "toolbar"` in
   Studio → Plugins → Screenshot to pause to the compact toolbar instead).
@@ -222,6 +228,18 @@ displays at negative layout coordinates.
   Hijri dates (with Prayer times' adjustment), Eastern Arabic numerals and
   your weekend days (Studio → Date, Time & Location → Calendar); the whole panel
   mirrors in Arabic. `calendar goto` and `calendar day` do the same from a
+  script.
+- **Your own events**: the **+** beside the month (or `N`) adds one on the
+  selected day: a title, all day or from one time to another, and whether it
+  repeats every day, week, month or year. One with a time
+  reminds you before it starts. Press an event of yours in the
+  day's list to change or delete it; one that repeats changes as a whole.
+  Tab walks the form, Enter saves and Esc leaves it. An event keeps its
+  time on the clock when the clocks change. They are kept in one standard
+  file, `~/.local/share/mandara/my-events.ics` (or
+  `$XDG_DATA_HOME/mandara/my-events.ics` when you set that), made with your
+  first event and never sent anywhere; what another app wrote in it stays, and a file
+  Mandara can't read is left alone. `calendar event` does the same from a
   script.
 - **Calendar events**: subscribe to ICS feeds (`https://` / `webcal://`) or
   local `.ics` files and folders; events show as dots in each calendar's

@@ -16,6 +16,7 @@
 //!   in RTL) over a scrim: big
 //!   rounded buttons whose corner radius morphs on focus / press.
 
+mod app_menu;
 mod beacon_keyboard;
 mod launcher_agent;
 mod launcher_data;
@@ -2734,6 +2735,11 @@ pub struct LauncherView {
     /// The AI Shell Agent is switched on (`!` goes to it), as of the last
     /// config change.
     agent_enabled: bool,
+    /// The open menu of an app ([`app_menu`]).
+    app_menu: Option<Box<app_menu::AppMenu>>,
+    /// That menu just closed: the results uncovered under a still pointer
+    /// don't take the selection until it moves.
+    app_menu_hold: bool,
     /// The search field's prefix help, shared by every look
     /// ([`launcher_hint`]).
     hint: launcher_hint::PrefixHelp,
@@ -2948,6 +2954,7 @@ impl LauncherView {
             this.closing = !shell.read(cx).launcher_open;
             if this.closing {
                 this.agent = None;
+                this.app_menu = None;
                 this.marked_range = None;
                 this.preedit_anchor = None;
                 // An answer during the close animation is not shown: give up
@@ -3063,6 +3070,7 @@ impl LauncherView {
             } else if file_engine_changed {
                 this.refilter_on_data("files", cx);
             }
+            this.refresh_app_menu(cx);
             cx.notify();
         })
         .detach();
@@ -3147,6 +3155,8 @@ impl LauncherView {
         let mut this = Self {
             agent: None,
             agent_enabled: config(cx).read(cx).get().launcher.agent.enabled,
+            app_menu: None,
+            app_menu_hold: false,
             hint: Default::default(),
             shell,
             focus,
@@ -3541,6 +3551,7 @@ impl LauncherView {
     fn refilter(&mut self, cx: &mut Context<Self>) {
         self.sync_universe_lease(cx);
         if self.agent_refilter(cx) {
+            self.app_menu = None;
             self.file_search = None;
             return;
         }
@@ -3575,6 +3586,7 @@ impl LauncherView {
             self.reflow_from.clear();
             self.reflow.snap_to(1.0);
         }
+        self.keep_app_menu();
     }
 
     /// The results for `query` as the list shows them, with their headings.
@@ -3724,6 +3736,7 @@ impl LauncherView {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.agent = None;
+        self.app_menu = None;
         self.marked_range = None;
         self.preedit_anchor = None;
         launcher_ext::remember_query(&self.query);
@@ -3756,16 +3769,21 @@ impl LauncherView {
                 self.set_query(query, cx);
                 cx.notify();
             }
-            effect => {
-                launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
-                self.close(cx);
-                // Enter or a click: the person's own gesture.
-                execute(effect, force_launch, true, cx);
-            }
+            effect => self.launch(&usage_key(item), effect, force_launch, cx),
         }
     }
 
+    /// Counts the use of `usage`, closes the launcher and carries out
+    /// `effect`.
+    fn launch(&mut self, usage: &str, effect: Effect, force_launch: bool, cx: &mut Context<Self>) {
+        launcher_ext::record_use(usage, &config(cx).read(cx).snapshot());
+        self.close(cx);
+        // Enter or a click: the person's own gesture.
+        execute(effect, force_launch, true, cx);
+    }
+
     fn set_query(&mut self, q: String, cx: &mut Context<Self>) {
+        self.app_menu = None;
         self.caret = q.chars().count();
         self.query = q;
         self.marked_range = None;
@@ -3812,12 +3830,20 @@ impl LauncherView {
             return;
         }
         let k = &e.keystroke;
+        if self.app_menu_key(k, cx) {
+            return;
+        }
         let count = self.count();
         self.blink_from = Instant::now();
         let beacon = self.look.style == mandara_config::workflow::LauncherStyle::Beacon;
         if beacon_keyboard::handle(self.look.style, &self.focus, k, window, cx) {
             self.clear_preedit();
             self.ime_bounds_dirty.set(true);
+            cx.stop_propagation();
+            return;
+        }
+        if app_menu::opens_menu(k) {
+            self.app_menu_for_selected(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -3869,18 +3895,8 @@ impl LauncherView {
             && let Some(Item::App(app)) = self.results.get(self.selected)
         {
             let id = app.id.clone();
-            crate::state::update_config(cx, move |c| {
-                if let Some(i) = c.launcher.pinned.iter().position(|p| *p == id) {
-                    c.launcher.pinned.remove(i);
-                } else {
-                    c.launcher.pinned.push(id);
-                }
-            });
-            self.ctx.pinned = config(cx).read(cx).get().launcher.pinned.clone();
-            let keep = self.selected;
-            self.refilter(cx);
-            self.selected = keep.min(self.results.len().saturating_sub(1));
-            cx.notify();
+            let pinned = config(cx).read(cx).get().launcher.pinned.iter().any(|p| p.eq_ignore_ascii_case(&id));
+            self.set_pinned(&id, !pinned, cx);
             return;
         }
         if k.modifiers.control {
@@ -4095,6 +4111,10 @@ impl gpui::EntityInputHandler for LauncherView {
         if self.closing {
             return;
         }
+        // Typed through an input method: on with the search.
+        if !text.is_empty() {
+            self.app_menu = None;
+        }
         let clean = crate::ime::sanitize_single_line(text);
         let mut caret_byte = self.caret_byte();
         let mut anchor = if self.select_all && !self.query.is_empty() {
@@ -4131,6 +4151,10 @@ impl gpui::EntityInputHandler for LauncherView {
     ) {
         if self.closing {
             return;
+        }
+        // Typed through an input method: on with the search.
+        if !new_text.is_empty() {
+            self.app_menu = None;
         }
         let clean = crate::ime::sanitize_single_line(new_text);
         let mut caret_byte = self.caret_byte();
@@ -4402,7 +4426,10 @@ impl LauncherView {
         let ignore_mouse = look.ignore_mouse;
         let badge = self.badge(i, item, look, cx);
         let hover = cx.listener(move |this, hovered: &bool, _, cx| {
-            if *hovered && !ignore_mouse && !this.wheel_hold {
+            if this.app_menu_hover(i, *hovered) {
+                return;
+            }
+            if *hovered && !ignore_mouse && !this.wheel_hold && !this.app_menu_hold {
                 this.selected = i;
                 cx.notify();
             }
@@ -4496,6 +4523,13 @@ impl LauncherView {
             })
             .on_hover(hover)
             .on_click(click)
+            .when(app_menu::app_of(item).is_some(), |el| {
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.app_menu_at(i, e.position, window, cx)),
+                )
+            })
+            .children(self.app_menu_probe(i))
             .into_any_element()
     }
 
@@ -5189,7 +5223,10 @@ impl Render for LauncherView {
                 }))
             })
             .on_mouse_move(
-                cx.listener(|this, _: &gpui::MouseMoveEvent, _, _| this.wheel_hold = false),
+                cx.listener(|this, _: &gpui::MouseMoveEvent, _, _| {
+                    this.wheel_hold = false;
+                    this.app_menu_hold = false;
+                }),
             );
         let list = if let Some(g) = g {
             let grid_el = self.grid_element(g, list_h, &palette, cx);
@@ -5459,7 +5496,7 @@ impl Render for LauncherView {
                 cx.listener(|this, e: &KeyDownEvent, window, cx| this.on_key(e, window, cx)),
             )
             .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
-                if inside(this, e.position, LEAVE_SLACK_PX) {
+                if inside(this, e.position, LEAVE_SLACK_PX) || this.on_app_menu(e.position, LEAVE_SLACK_PX) {
                     this.entered = true;
                     this.leave_task = None;
                 } else if this.entered && this.leave_task.is_none() && hover_close {
@@ -5485,11 +5522,11 @@ impl Render for LauncherView {
                     .children(dim_el)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx)),
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.press_outside(cx)),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx)),
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.press_outside(cx)),
                     ),
             )
             .child(surface)
@@ -5514,6 +5551,7 @@ impl Render for LauncherView {
                     .when(place.fades, |el| el.opacity(progress))
                     .child(body),
             )
+            .children(self.app_menu_element(&palette, window, cx))
             .into_any_element()
     }
 }
@@ -7179,12 +7217,11 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn launcher_ignores_key_and_ime_events_while_closing_and_tracks_preedit_selection(
+    /// An open launcher in a window, with no results and its own settings.
+    pub(super) fn launcher_in_a_window(
+        name: &str,
         cx: &mut gpui::TestAppContext,
-    ) {
-        use gpui::EntityInputHandler as _;
-
+    ) -> (gpui::AnyWindowHandle, Entity<LauncherView>) {
         struct EmptyView;
         impl Render for EmptyView {
             fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -7193,7 +7230,7 @@ mod tests {
         }
 
         let cfg_path = std::env::temp_dir().join(format!(
-            "mandara-test-launcher-ime-{}.toml",
+            "mandara-test-launcher-{name}-{}.toml",
             std::process::id()
         ));
         let store = mandara_config::ConfigStore::open(&cfg_path).unwrap();
@@ -7212,11 +7249,13 @@ mod tests {
             LauncherView {
                 agent: None,
                 agent_enabled: false,
+                app_menu: None,
+                app_menu_hold: false,
                 hint: Default::default(),
                 shell,
                 focus: cx.focus_handle(),
-                query: "hello".into(),
-                caret: 5,
+                query: String::new(),
+                caret: 0,
                 select_all: false,
                 marked_range: None,
                 preedit_anchor: None,
@@ -7270,7 +7309,7 @@ mod tests {
                 thumbs: Default::default(),
                 pictures_observed: false,
                 clock: FrameClock::new(),
-                closing: true,
+                closing: false,
                 index_stale: false,
                 entered: false,
                 leave_task: None,
@@ -7279,11 +7318,23 @@ mod tests {
                 created: Instant::now(),
             }
         });
-        let window = gpui::AnyWindowHandle::from(window);
+        (gpui::AnyWindowHandle::from(window), launcher)
+    }
+
+    #[gpui::test]
+    fn launcher_ignores_key_and_ime_events_while_closing_and_tracks_preedit_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        let (window, launcher) = launcher_in_a_window("ime", cx);
         cx.update_window(window, |_, window, cx| {
             launcher.update(cx, |v, cx| {
                 // While closing, keyboard input (including 1-byte ASCII IME commits)
                 // and IME callbacks must not mutate `query` or `marked_range`.
+                v.closing = true;
+                v.query = "hello".into();
+                v.caret = 5;
                 let char_key = KeyDownEvent {
                     keystroke: gpui::Keystroke {
                         modifiers: Default::default(),

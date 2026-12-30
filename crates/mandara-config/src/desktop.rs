@@ -16,6 +16,8 @@ pub use crate::grain::{Grain, GrainStyle, GrainTint};
 pub mod defaults {
     /// Calendar subscriptions are re-fetched this often, minutes.
     pub const CALENDAR_REFRESH_MIN: u32 = 30;
+    /// Colour of the events you add yourself: the warm sand of the coast.
+    pub const MY_EVENTS_COLOR: &str = "#e0a458";
     /// Default reminder lead time before an event, minutes.
     pub const REMINDER_LEAD_MIN: u32 = 10;
     /// Weather refresh interval, minutes.
@@ -171,6 +173,15 @@ impl DateTimeConfig {
         }
     }
 
+    /// [`Self::automatic_time`] without seconds, as the plain text it is.
+    pub fn automatic_minutes(&self, clock_24h: bool) -> &'static str {
+        match (clock_24h, self.leading_zero_12h) {
+            (true, _) => "%H:%M",
+            (false, true) => "%I:%M %p",
+            (false, false) => "%-I:%M %p",
+        }
+    }
+
     /// The pattern implied by the 24-hour / seconds / leading-zero switches.
     pub fn automatic_time(&self, clock_24h: bool, seconds: bool) -> String {
         let hour = if clock_24h { "%H" } else if self.leading_zero_12h { "%I" } else { "%-I" };
@@ -238,6 +249,9 @@ pub struct CalendarSource {
 pub struct CalendarConfig {
     pub enabled: bool,
     pub sources: Vec<CalendarSource>,
+    /// `#rrggbb` colour of the events you add yourself; empty uses the theme
+    /// accent.
+    pub my_events_color: String,
     /// Subscriptions are fetched again after this many minutes.
     pub refresh_minutes: u32,
     /// A notification before each event starts.
@@ -257,6 +271,7 @@ impl Default for CalendarConfig {
         Self {
             enabled: true,
             sources: Vec::new(),
+            my_events_color: defaults::MY_EVENTS_COLOR.into(),
             refresh_minutes: defaults::CALENDAR_REFRESH_MIN,
             reminders: true,
             reminder_minutes: defaults::REMINDER_LEAD_MIN,
@@ -1783,6 +1798,9 @@ mod tests {
         assert_eq!(d.bar_time_pattern(false, false), "%-I:%M %p");
         let zero = DateTimeConfig { leading_zero_12h: true, ..Default::default() };
         assert_eq!(zero.bar_time_pattern(false, true), "%I:%M:%S %p");
+        for (d, on) in [(&d, true), (&d, false), (&zero, true), (&zero, false)] {
+            assert_eq!(d.automatic_minutes(on), d.automatic_time(on, false));
+        }
         let custom = DateTimeConfig { bar_time_format: "%H.%M".into(), ..Default::default() };
         assert_eq!(custom.bar_time_pattern(false, true), "%H.%M");
         assert_eq!(d.lock_time_pattern(false), "%-I:%M");
