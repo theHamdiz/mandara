@@ -4464,7 +4464,7 @@
 "{path} in the archive doesn't match update.json" = "{path} в архиве не совпадает с update.json"
 "{path} in the archive isn't an executable" = "{path} в архиве — не исполняемый файл"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} — сборка для разработки; пересоберите из исходников (или укажите --force-dev)"
-"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} недоступен для записи, поэтому Mandara не может обновить себя там. Запустите `mandara install`, затем `{command}` и войдите в систему заново."
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} недоступен для записи, поэтому Mandara не может обновить себя там. Запустите `{install}`, затем `{command}` и войдите в систему заново."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} недоступен для записи; запустите `mandara install` снова, чтобы обновить"
 "{plugin} is up to date" = "{plugin} — актуальная версия"
 "{plugin} {version} is available" = "Доступен {plugin} {version}"

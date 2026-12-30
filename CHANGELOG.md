@@ -19,6 +19,9 @@ Lists inside a page scroll on their own, and the Main Menu's corners match the b
 - **An old copy no longer hides your update.** If your desktop starts a Mandara
   in `/usr/local/bin`, Studio and the installer now show the one command that
   makes it use the new version. Thanks to @cikurman.
+- **Commented-out Hyprland shortcuts are left alone.** Maintenance no longer
+  counts shortcuts and startup programs inside a Lua `--[[ … ]]` comment as
+  conflicts. Thanks to @haooodev.
 
 ## 0.76.0 — 2026-12-30
 

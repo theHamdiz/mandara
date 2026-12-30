@@ -604,8 +604,11 @@ impl<'a> Installer<'a> {
         // the new file, not the one the running shell was started from.
         let bin = self.paths.binary();
         let shells = self.running_shells();
-        let running = shells.contains(&canonical(&bin).into_owned());
-        let other = shells.into_iter().find(|exe| exe.starts_with(ADMIN_PREFIX));
+        let own = canonical(&bin).into_owned();
+        let running = shells.contains(&own);
+        // Said even when this installation runs too: Studio can be open
+        // from it while the desktop is still the other copy.
+        let other = shells.into_iter().find(|exe| *exe != own && exe.starts_with(ADMIN_PREFIX));
         self.install_files(&stage, installed.as_deref())?;
         self.compositor();
         self.admin_helper(&bin);
@@ -619,7 +622,8 @@ impl<'a> Installer<'a> {
         self.image_packages();
         if running {
             self.restart(&bin);
-        } else if let Some(other) = other {
+        }
+        if let Some(other) = other {
             self.other_copy(&other, &bin);
         }
         self.completion();

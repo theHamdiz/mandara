@@ -4453,7 +4453,7 @@
 "{path} in the archive doesn't match update.json" = "{path} im Archiv passt nicht zu update.json"
 "{path} in the archive isn't an executable" = "{path} im Archiv ist keine ausführbare Datei"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} ist ein Entwicklungs-Build; baue ihn aus den Quellen neu (oder nutze --force-dev)"
-"{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again." = "{path} ist nicht beschreibbar, daher kann sich Mandara dort nicht aktualisieren. Führe `mandara install` und dann `{command}` aus und melde dich neu an."
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} ist nicht beschreibbar, daher kann sich Mandara dort nicht aktualisieren. Führe `{install}` und dann `{command}` aus und melde dich neu an."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} ist nicht beschreibbar; führe `mandara install` erneut aus, um es zu aktualisieren"
 "{plugin} is up to date" = "{plugin} ist aktuell"
 "{plugin} {version} is available" = "{plugin} {version} ist verfügbar"

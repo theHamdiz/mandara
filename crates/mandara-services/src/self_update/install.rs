@@ -71,7 +71,7 @@ impl Install {
             Install::Dev(p) if force_dev => Ok(p),
             Install::Dev(p) => Err(tf("{path} is a development build; rebuild it from source (or pass --force-dev)", &[("path", &p.display())])),
             Install::Managed { manager, .. } => Err(managed_note(manager)),
-            Install::ReadOnly(p) => Err(read_only_note(p)),
+            Install::ReadOnly(p) => Err(read_only_note(p, "mandara install")),
         }
     }
 }
@@ -79,14 +79,15 @@ impl Install {
 /// Why the copy at `exe` can't update itself, and the way out
 /// (translated): an installer run as you writes your own copy in
 /// `~/.local/bin`, and the desktop goes on starting this one until its
-/// path leads there.
-pub fn read_only_note(exe: &Path) -> String {
+/// path leads there. `install` is the command that installs what was asked
+/// for.
+pub fn read_only_note(exe: &Path, install: &str) -> String {
     // Its own place is unknown (its file is gone): there is no path to link.
     if !exe.is_absolute() {
         return tf("{path} isn't writable; re-run `mandara install` to update it", &[("path", &exe.display())]);
     }
     let command = format!("sudo ln -sf ~/.local/bin/mandara {}", mandara_config::compositor::shell_quote(&exe.to_string_lossy()));
-    tf("{path} isn't writable, so Mandara can't update itself there. Run `mandara install`, then `{command}`, and log in again.", &[("path", &exe.display()), ("command", &command)])
+    tf("{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again.", &[("path", &exe.display()), ("install", &install), ("command", &command)])
 }
 
 /// "Installed with pacman — update through your package manager".

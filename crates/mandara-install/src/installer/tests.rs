@@ -694,7 +694,13 @@ fn conflicts_are_retired_when_accepted() {
 /// naming `target` as the kernel would (symlinks resolved).
 #[cfg(not(target_os = "freebsd"))]
 fn running_shell(f: &Fixture, target: &Path) {
-    let dir = f.root().join("proc/4242");
+    running_as(f, 4242, target);
+}
+
+/// The same, as process `pid`.
+#[cfg(not(target_os = "freebsd"))]
+fn running_as(f: &Fixture, pid: u32, target: &Path) {
+    let dir = f.root().join(format!("proc/{pid}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("comm"), "mandara\n").unwrap();
     std::os::unix::fs::symlink(target, dir.join("exe")).unwrap();
@@ -770,6 +776,14 @@ fn a_shell_running_from_usr_local_is_pointed_out() {
     assert!(text.contains("your desktop still runs another copy, /usr/local/bin/mandara"), "{text}");
     assert!(text.contains(&format!("sudo ln -sf '{}' '/usr/local/bin/mandara'", bin.display())), "{text}");
     assert!(!restarted(&host, &bin), "restarting that shell would only start the old copy again");
+
+    // Studio open from this installation doesn't hide the old desktop.
+    let f = Fixture::new();
+    running_as(&f, 4242, Path::new("/usr/local/bin/mandara"));
+    running_as(&f, 4243, &f.home().join(".local/bin/mandara"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(host.text().contains("your desktop still runs another copy, /usr/local/bin/mandara"), "{}", host.text());
 
     // This installation's own shell running: nothing to point out.
     let f = Fixture::new();

@@ -169,6 +169,64 @@ impl Conflict {
     }
 }
 
+/// `file` as the scanners read it: in Hyprland's Lua config, text inside
+/// block comments is blanked (every line keeps its number).
+fn read_config(target: Target, file: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(file)?;
+    Ok(if text.contains("--[") && lua_root(target, file, &text) { without_lua_block_comments(&text) } else { text })
+}
+
+/// `text` with every `--[[ … ]]` and `--[=[ … ]=]` comment replaced by
+/// spaces, line breaks kept. One written inside a string or after `--` on
+/// the same line isn't a comment block.
+fn without_lua_block_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let comment = rest.strip_prefix("--").map(long_bracket);
+        let len = match (comment, c) {
+            (Some(Some(block)), _) => "--".len() + block,
+            (Some(None), _) => rest.find('\n').unwrap_or(rest.len()),
+            (None, '"' | '\'') => quoted_len(rest, c),
+            (None, _) => long_bracket(rest).unwrap_or(c.len_utf8()),
+        };
+        let (token, after) = rest.split_at(len);
+        if matches!(comment, Some(Some(_))) {
+            out.extend(token.chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+        } else {
+            out.push_str(token);
+        }
+        rest = after;
+    }
+    out
+}
+
+/// The length of the Lua long bracket (`[[ … ]]`, `[==[ … ]==]`) `s` starts
+/// with, closing bracket included; one never closed runs to the end.
+fn long_bracket(s: &str) -> Option<usize> {
+    let inner = s.strip_prefix('[')?.trim_start_matches('=');
+    let level = s.len() - 1 - inner.len();
+    let body = inner.strip_prefix('[')?;
+    let close = format!("]{}]", "=".repeat(level));
+    Some(body.find(&close).map_or(s.len(), |at| s.len() - body.len() + at + close.len()))
+}
+
+/// The length of the `quote`d Lua string `s` starts with; it ends at the
+/// line's end when it is never closed.
+fn quoted_len(s: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (at, c) in s.char_indices().skip(1) {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '\n' => return at,
+            _ if c == quote => return at + c.len_utf8(),
+            _ => {}
+        }
+    }
+    s.len()
+}
+
 /// The user's config file and every file it sources / includes (except
 /// Mandara's own generated drop-in), in discovery order.
 pub fn config_files(target: Target) -> Vec<PathBuf> {
@@ -186,7 +244,7 @@ pub fn config_files_from(target: Target, root: &Path) -> Vec<PathBuf> {
         {
             continue;
         }
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let text = read_config(target, &file).unwrap_or_default();
         if file == root {
             lua = lua_root(target, root, &text);
         }
@@ -921,7 +979,7 @@ pub fn user_binds(
         );
     }
     for file in files.into_iter().filter(|_| !target.speaks_sway()) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Ok(text) = read_config(target, &file) else {
             continue;
         };
         for b in binds_in_after(target, &file, &text, &earlier) {
@@ -962,7 +1020,7 @@ pub fn scan_files(target: Target, cfg: &CompositorConfig, files: &[PathBuf]) -> 
     let mut out = Vec::new();
     let mut earlier = String::new();
     for file in files {
-        let Ok(text) = std::fs::read_to_string(file) else {
+        let Ok(text) = read_config(target, file) else {
             continue;
         };
         let lines: Vec<&str> = text.lines().collect();
@@ -2093,6 +2151,31 @@ fcitx5 -d
                 .contains("-- mandara-retired: hl.exec_cmd(\"waybar\")")
         );
         std::fs::remove_dir_all(&b).ok();
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// Lua's block comments hide what they hold, over any number of lines;
+    /// a `--[[` in a string or behind `--` hides nothing, and later lines
+    /// keep their numbers.
+    #[test]
+    fn lua_block_comments_are_no_conflicts() {
+        let d = tmp("hypr-lua-comments");
+        let file = d.join("hyprland.lua");
+        let found = |text: &str| -> Vec<usize> {
+            std::fs::write(&file, text).unwrap();
+            scan_files(Target::Hyprland, &cfg(), std::slice::from_ref(&file)).iter().flat_map(|c| c.lines.clone()).collect()
+        };
+        let bind = "hl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"fuzzel\"))";
+        assert_eq!(found(bind), [0], "a live bind is one");
+        assert!(found(&format!("-- {bind}\n--{bind}\n")).is_empty());
+        assert!(found(&format!("--[[ {bind} ]]\n--[[\n{bind}\nhl.exec_cmd(\"waybar\")\n]]\n--[==[ ]]\n{bind}\n]==]\n")).is_empty());
+        assert_eq!(found(&format!("--[[ قديم\n{bind}\n]]\n{bind}\n")), [3], "the bind after the comment is live");
+        assert_eq!(found(&format!("local a = \"--[[\"\n{bind}\n")), [1], "in a string");
+        assert_eq!(found(&format!("local a = 'it\\'s --[['\n{bind}\n")), [1], "behind an escaped quote");
+        assert_eq!(found(&format!("local a = [[ --[[ ]]\n{bind}\n")), [1], "in a long string");
+        assert_eq!(found(&format!("-- --[[\n{bind}\n")), [1], "behind a line comment");
+        assert_eq!(found(&format!("--[ not a block\n{bind}\n")), [1]);
+        assert!(found(&format!("--[[ never closed\n{bind}\n")).is_empty());
         std::fs::remove_dir_all(d).ok();
     }
 
