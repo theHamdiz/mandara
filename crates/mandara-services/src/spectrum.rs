@@ -318,16 +318,34 @@ impl RoutingProbe {
     }
 }
 
+/// Introduces a connection to the sound server: proves who it is, then says
+/// its name. PipeWire answers no question about devices or streams before
+/// it knows the name ("Permission denied"). Gives the protocol version both
+/// sides speak.
+fn greet(sock: &mut BufReader<UnixStream>) -> Result<u16, String> {
+    let auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
+    protocol::write_command_message(sock.get_mut(), TAG_AUTH, &Command::Auth(auth), crate::audio::PROTOCOL).map_err(err)?;
+    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(sock, crate::audio::PROTOCOL).map_err(|e| format!("auth: {e}"))?;
+    let version = crate::audio::PROTOCOL.min(reply.version);
+    let mut props = protocol::Props::new();
+    props.set(protocol::Prop::ApplicationName, CString::from(c"Mandara visualizer"));
+    protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
+    protocol::read_reply_message::<protocol::SetClientNameReply>(sock, version).map_err(|e| format!("client name: {e}"))?;
+    Ok(version)
+}
+
+/// The monitor to listen to now, asked on a connection of its own: the
+/// recording one is busy with samples.
 fn probe_monitor_source() -> Result<String, String> {
     let path = pulseaudio::socket_path_from_env().ok_or_else(|| "no sound server".to_string())?;
-    let stream = UnixStream::connect(path).map_err(err)?;
-    let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
-    let mut probe = BufReader::new(stream);
-    let probe_auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie: crate::audio::pulse_cookie() };
-    protocol::write_command_message(probe.get_mut(), TAG_AUTH, &Command::Auth(probe_auth), crate::audio::PROTOCOL).map_err(err)?;
-    let (_, pr) = protocol::read_reply_message::<protocol::AuthReply>(&mut probe, crate::audio::PROTOCOL).map_err(err)?;
-    let pv = crate::audio::PROTOCOL.min(pr.version);
-    resolve_monitor_source(&mut probe, pv)
+    ask_monitor_source(UnixStream::connect(path).map_err(err)?)
+}
+
+fn ask_monitor_source(stream: UnixStream) -> Result<String, String> {
+    stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(err)?;
+    let mut sock = BufReader::new(stream);
+    let version = greet(&mut sock)?;
+    resolve_monitor_source(&mut sock, version)
 }
 
 fn capture(s: &Shared) -> Result<(), String> {
@@ -406,15 +424,7 @@ fn capture_once(
     let stream = UnixStream::connect(path).map_err(err)?;
     stream.set_read_timeout(Some(READ_TIMEOUT)).map_err(err)?;
     let mut sock = BufReader::new(stream);
-    let cookie = crate::audio::pulse_cookie();
-    let auth = protocol::AuthParams { version: crate::audio::PROTOCOL, supports_shm: false, supports_memfd: false, cookie };
-    protocol::write_command_message(sock.get_mut(), TAG_AUTH, &Command::Auth(auth), crate::audio::PROTOCOL).map_err(err)?;
-    let (_, reply) = protocol::read_reply_message::<protocol::AuthReply>(&mut sock, crate::audio::PROTOCOL).map_err(|e| format!("auth: {e}"))?;
-    let version = crate::audio::PROTOCOL.min(reply.version);
-    let mut props = protocol::Props::new();
-    props.set(protocol::Prop::ApplicationName, CString::from(c"Mandara visualizer"));
-    protocol::write_command_message(sock.get_mut(), TAG_CLIENT_NAME, &Command::SetClientName(props), version).map_err(err)?;
-    protocol::read_reply_message::<protocol::SetClientNameReply>(&mut sock, version).map_err(|e| format!("client name: {e}"))?;
+    let version = greet(&mut sock)?;
 
     let mut routing = RoutingProbe::new(SINK_EPOCH.load(Ordering::Relaxed));
     let monitor_name = resolve_monitor_source(&mut sock, version)?;
@@ -444,7 +454,10 @@ fn capture_once(
                         return Ok(Reconnect::SwitchMonitor);
                     }
                 }
-                Err(_) => routing.mark_failed(now),
+                Err(e) => {
+                    tracing::debug!("spectrum output check: {e}");
+                    routing.mark_failed(now);
+                }
             }
         }
         let desc = match protocol::read_descriptor(&mut sock) {
@@ -580,6 +593,42 @@ mod tests {
         });
         assert_eq!(captures, 2, "captured again for it");
         assert!(!s.running.load(Ordering::SeqCst), "and ended with it");
+    }
+
+    /// PipeWire's rule: a client that hasn't said its name learns nothing
+    /// about outputs, and every retry is refused again.
+    #[test]
+    fn a_change_of_output_is_asked_after_a_full_introduction() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut sock = BufReader::new(theirs);
+            let version = crate::audio::PROTOCOL;
+            let mut named = false;
+            while let Ok((seq, command)) = protocol::read_command_message(&mut sock, version) {
+                let out = sock.get_mut();
+                match command {
+                    Command::Auth(_) => protocol::write_reply_message(out, seq, &protocol::AuthReply { version, ..Default::default() }, version),
+                    Command::SetClientName(_) => {
+                        named = true;
+                        protocol::write_reply_message(out, seq, &protocol::SetClientNameReply { client_id: 7 }, version)
+                    }
+                    Command::GetServerInfo => {
+                        let info = protocol::ServerInfo { default_sink_name: Some(CString::from(c"speakers")), ..Default::default() };
+                        protocol::write_reply_message(out, seq, &info, version)
+                    }
+                    _ if !named => protocol::write_command_message(out, seq, &Command::Error(protocol::PulseError::AccessDenied), version),
+                    Command::GetSinkInfoList => {
+                        let sink = |index, name: &std::ffi::CStr| protocol::SinkInfo { index, name: name.into(), ..Default::default() };
+                        protocol::write_reply_message(out, seq, &vec![sink(1, c"speakers"), sink(2, c"headset")], version)
+                    }
+                    Command::GetSinkInputInfoList => protocol::write_reply_message(out, seq, &vec![protocol::SinkInputInfo { sink_index: 2, name: c"song".into(), ..Default::default() }], version),
+                    other => panic!("asked {other:?}"),
+                }
+                .unwrap();
+            }
+        });
+        assert_eq!(ask_monitor_source(ours), Ok("headset.monitor".to_string()), "it follows the stream to the other output");
+        server.join().unwrap();
     }
 
     #[test]

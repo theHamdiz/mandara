@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The visualizer follows your sound to another output.
+
+### Fixed
+
+- **The visualizer keeps up when you switch outputs.** Move what plays to a
+  headset or another speaker and the bars follow it within moments, with no more
+  repeated “Permission denied” lines in PipeWire's log. Thanks to @Asanilo for the
+  precise report.
+
 ## 0.77.0 — 2026-12-30
 
 Studio's desktop pages are tidied into tabs, so every setting is a glance away.
