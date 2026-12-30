@@ -19,6 +19,13 @@ mod record;
 
 pub const ID: &str = "screenshot";
 
+/// Whether the plugin is on in `plugins`, readable where the registry
+/// isn't. It ships switched on, so only switching it off or removing it
+/// turns it off.
+pub fn on(plugins: &mandara_config::PluginsConfig) -> bool {
+    !plugins.disabled.iter().any(|d| d == ID) && !plugins.is_removed(ID)
+}
+
 /// Capture-timer choices the timer tile cycles through, in seconds.
 const DELAY_STEPS_S: [u64; 3] = [3, 5, 10];
 /// Longest `--delay` a command may ask for, in seconds.
@@ -474,5 +481,18 @@ mod tests {
         assert_eq!(parse_delay(&words("--delay 999"), 3), Ok(Some(MAX_DELAY_S)));
         assert!(parse_delay(&words("--delay=soon"), 3).is_err());
         assert!(parse_delay(&words("now"), 3).is_err());
+    }
+
+    #[test]
+    fn on_until_switched_off_or_removed() {
+        let mut r = PluginRegistry::default();
+        super::super::register_builtin(&mut r);
+        let mut plugins = mandara_config::PluginsConfig::default();
+        assert!(on(&plugins) && r.is_enabled(ID, &plugins));
+        plugins.disabled.push(ID.into());
+        assert!(!on(&plugins) && !r.is_enabled(ID, &plugins));
+        plugins.disabled.clear();
+        plugins.removed.push(ID.into());
+        assert!(!on(&plugins) && !r.is_enabled(ID, &plugins));
     }
 }

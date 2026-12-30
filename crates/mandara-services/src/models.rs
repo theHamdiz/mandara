@@ -46,7 +46,9 @@ pub struct Model {
     /// Icon name in Mandara's icon set.
     pub icon: &'static str,
     /// Downloaded only when its feature asks for it (the depth model):
-    /// left out of "download all" and of Maintenance's missing-model count.
+    /// left out of "download all" and of Maintenance's missing-model count
+    /// (Maintenance also scopes OCR models to Screenshot's enabled state
+    /// and text recognition script).
     pub on_demand: bool,
     pub files: &'static [ModelFile],
 }

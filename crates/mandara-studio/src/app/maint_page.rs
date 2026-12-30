@@ -414,7 +414,12 @@ impl StudioView {
             }
             self.maint_fix(id, cx);
         }
-        for model in models::MODELS.iter().filter(|m| !m.on_demand && !m.installed()) {
+        let missing_models: Vec<&'static models::Model> = {
+            let screenshot_enabled = screenshot_on(cx);
+            let cfg = mandara_ui::state::config(cx).read(cx).get();
+            required_models(cfg, screenshot_enabled).filter(|m| !m.installed()).collect()
+        };
+        for model in missing_models {
             self.maint_model(model.id, true, cx);
         }
     }
@@ -543,7 +548,11 @@ impl StudioView {
         }
 
         // ── Overview ──────────────────────────────────────────────────────
-        let missing_models = models::MODELS.iter().filter(|m| !m.on_demand && !m.installed()).count();
+        let missing_models = {
+            let screenshot_enabled = screenshot_on(cx);
+            let cfg = mandara_ui::state::config(cx).read(cx).get();
+            required_models(cfg, screenshot_enabled).filter(|m| !m.installed()).count()
+        };
         let issues = self.maint.results.values().filter(|h| !h.is_ok()).count() + missing_models;
         let can_repair = self.maint.can_repair(mandara_compositor::detected().is_some(), missing_models > 0);
         let all_good = !self.maint.results.is_empty() && issues == 0;
@@ -686,6 +695,37 @@ impl StudioView {
 fn maintenance_on(cx: &App) -> bool {
     let plugins = &mandara_ui::state::config(cx).read(cx).get().plugins;
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::maintenance::on(plugins), |r| r.is_enabled(mandara_ui::plugins::maintenance::ID, plugins))
+}
+
+/// Whether the Screenshot plugin is on (its registry's word).
+fn screenshot_on(cx: &App) -> bool {
+    let plugins = &mandara_ui::state::config(cx).read(cx).get().plugins;
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::screenshot::on(plugins), |r| r.is_enabled(mandara_ui::plugins::screenshot::ID, plugins))
+}
+
+/// Models Maintenance expects for `cfg` (counted in the overview and
+/// fetched by "Repair all"). OCR models follow the Screenshot plugin's
+/// `ocr_language` choice (and aren't required while Screenshot is off);
+/// any other non-on-demand model stays required.
+fn required_models(
+    cfg: &mandara_config::ShellConfig,
+    screenshot_enabled: bool,
+) -> impl Iterator<Item = &'static models::Model> {
+    use mandara_services::ocr;
+    let script = screenshot_enabled.then(|| {
+        let lang = cfg
+            .plugins
+            .setting_str(mandara_ui::plugins::screenshot::ID, "ocr_language")
+            .unwrap_or("auto");
+        ocr::Script::parse(lang)
+    });
+    models::MODELS.iter().filter(move |m| {
+        if ocr::is_model(m.id) {
+            script.is_some_and(|s| s.needs_model(m.id))
+        } else {
+            !m.on_demand
+        }
+    })
 }
 
 const MAINTENANCE_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
@@ -850,5 +890,47 @@ mod tests {
         state.results.insert(CheckId::CompositorConflicts, Health::Warn("unavailable".into()));
         assert!(!state.can_repair(false, false));
         assert!(state.can_repair(true, false));
+    }
+
+    #[test]
+    fn required_models_follow_screenshot_plugin_and_ocr_language() {
+        let ids = |cfg: &mandara_config::ShellConfig, screenshot_enabled: bool| -> Vec<&'static str> {
+            required_models(cfg, screenshot_enabled).map(|m| m.id).collect()
+        };
+        let with_table = |raw: &str| {
+            let mut cfg = mandara_config::ShellConfig::default();
+            cfg.plugins.settings.insert(
+                mandara_ui::plugins::screenshot::ID.into(),
+                toml::from_str::<toml::Table>(raw).unwrap(),
+            );
+            cfg
+        };
+        let with_lang = |lang: &str| with_table(&format!("ocr_language = {lang:?}"));
+        let non_ocr: Vec<&'static str> = models::MODELS
+            .iter()
+            .filter(|m| !m.on_demand && !mandara_services::ocr::is_model(m.id))
+            .map(|m| m.id)
+            .collect();
+
+        // Default (`auto`) requires detection + both Latin and Arabic recognizers.
+        let default_cfg = mandara_config::ShellConfig::default();
+        assert_eq!(ids(&default_cfg, true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin", "ocr-arabic"]].concat());
+
+        // Single-script settings drop only the unused recognizer symmetrically.
+        assert_eq!(ids(&with_lang("latin"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin"]].concat());
+        assert_eq!(ids(&with_lang("en"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin"]].concat());
+        assert_eq!(ids(&with_lang("arabic"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-arabic"]].concat());
+        assert_eq!(ids(&with_lang("ar"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-arabic"]].concat());
+
+        // Unknown or non-string values match `Script::parse` and fall back to `auto`.
+        assert_eq!(ids(&with_lang("unknown"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin", "ocr-arabic"]].concat());
+        assert_eq!(ids(&with_table("ocr_language = 123"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin", "ocr-arabic"]].concat());
+
+        // With the Screenshot plugin off, no OCR models are required.
+        for cfg in [&default_cfg, &with_lang("latin"), &with_lang("arabic")] {
+            let off = ids(cfg, false);
+            assert_eq!(off, non_ocr);
+            assert!(!off.iter().any(|id| mandara_services::ocr::is_model(id)));
+        }
     }
 }
