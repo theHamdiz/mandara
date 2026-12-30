@@ -17,15 +17,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, Corners, Entity,
-    EntityId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent,
+    EntityId, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent,
     ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement, Styled, Task,
     Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::surfaces::{BarSeparator, SidebarHeader, TabPosition, ranges};
 use mandara_config::{BarLayout, BarPosition, ConfigStore, ShellConfig};
 use mandara_core::{
-    BlurRegistry, DrawerEnd, Edge, FlareCenter, FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui,
-    concave_flare, edge_drawer_ends,
+    BlurRegistry, DrawerEnd, DrawerFill, Edge, FlareCenter, FrameClock, InputMaskRegistry,
+    SpringConfig, SpringValue, ToGpui, concave_flare, edge_drawer_ends,
 };
 use mandara_plugins::{ClickHandler, PanelCx, PanelSpec, PluginRegistry};
 use mandara_theme::{Color, MandaraPalette};
@@ -4106,21 +4106,27 @@ impl Render for ShellView {
                 size: size(px(w), px(h)),
             };
             let drawer = if p_attached {
-                // Grows out of its bar's edge, overlapping the bar by the seam.
-                let (edge, x, y, w, h) = if p_vertical && p_right {
-                    (Edge::Right, x, y, w + seam, h)
-                } else if p_vertical {
-                    (Edge::Left, x - seam, y, w + seam, h)
-                } else if p_bottom {
-                    (Edge::Bottom, x, y, w, h + seam)
+                let panel_seam = if panel_fill.a >= OPAQUE_ALPHA && panel_fade >= OPAQUE_ALPHA {
+                    seam
                 } else {
-                    (Edge::Top, x, y - seam, w, h + seam)
+                    0.0
+                };
+                let (edge, x, y, w, h) = if p_vertical && p_right {
+                    (Edge::Right, x, y, w + panel_seam, h)
+                } else if p_vertical {
+                    (Edge::Left, x - panel_seam, y, w + panel_seam, h)
+                } else if p_bottom {
+                    (Edge::Bottom, x, y, w, h + panel_seam)
+                } else {
+                    (Edge::Top, x, y - panel_seam, w, h + panel_seam)
                 };
                 let end = DrawerEnd::flared(panel_radius, pm.flare);
+                let drawer_fill =
+                    attached_panel_drawer_fill(panel_fill, panel_bar_fill.hsla(), menu_glass);
                 self.blur
                     .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
                     .drawer(edge, (x, y, w, h), end, end, scale);
-                edge_drawer_ends(edge, x, y, w, h, end, end, panel_fill, scale)
+                edge_drawer_ends(edge, x, y, w, h, end, end, drawer_fill, scale)
             } else {
                 let radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
                 self.blur
@@ -4922,7 +4928,12 @@ impl Render for ShellView {
         {
             let pinned = self.shell.read(cx).is_pinned(&id);
             let capture = self.capture_for(&id, cx);
-            let fill = panel_ground;
+            let tab_fill = panel_tab_fill(panel_ground, fill.alpha(), menu_glass);
+            let tab_seam = if tab_fill.alpha() >= OPAQUE_ALPHA && panel_fade >= OPAQUE_ALPHA {
+                seam
+            } else {
+                0.0
+            };
             let controls = if slot == MENU_SLOT { 1.0 } else { 3.0 };
             let len = controls * TAB_BUTTON_PX + (controls - 1.0) * TAB_GAP_PX + 2.0 * TAB_PAD_PX;
             let depth = TAB_BUTTON_PX + 2.0 * TAB_PAD_PX;
@@ -4936,18 +4947,17 @@ impl Render for ShellView {
             );
             self.panel_tab_rect = Some(t.rect);
             let d = depth * tab_p;
-            // The part slid out so far, overlapping the panel by the seam.
             let (dx, dy, dw, dh) = match t.edge {
-                Edge::Top => (t.rect.x, t.rect.y - seam, t.rect.w, d + seam),
-                Edge::Bottom => (t.rect.x, t.rect.y + depth - d, t.rect.w, d + seam),
-                Edge::Left => (t.rect.x - seam, t.rect.y, d + seam, t.rect.h),
-                Edge::Right => (t.rect.x + depth - d, t.rect.y, d + seam, t.rect.h),
+                Edge::Top => (t.rect.x, t.rect.y - tab_seam, t.rect.w, d + tab_seam),
+                Edge::Bottom => (t.rect.x, t.rect.y + depth - d, t.rect.w, d + tab_seam),
+                Edge::Left => (t.rect.x - tab_seam, t.rect.y, d + tab_seam, t.rect.h),
+                Edge::Right => (t.rect.x + depth - d, t.rect.y, d + tab_seam, t.rect.h),
             };
             let end = DrawerEnd::flared(depth / 2.0, TAB_FLARE_PX);
             self.blur
-                .layer(panel_blurred && fill.alpha() < OPAQUE_ALPHA)
+                .layer(panel_blurred && tab_fill.alpha() < OPAQUE_ALPHA)
                 .drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
-            let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, fill.hsla(), scale);
+            let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tab_fill.hsla(), scale);
             let (pin_id, float_id, monitor) = (id.clone(), id.clone(), self.monitor.clone());
             let ink = palette.on_surface_variant;
             root = root
@@ -4962,7 +4972,7 @@ impl Render for ShellView {
                     drawer
                 })
                 .child(
-                    mandara_core::legible(fill.hsla(), None, place(bounds_of(t.rect))
+                    mandara_core::legible(tab_fill.hsla(), None, place(bounds_of(t.rect))
                         .id("panel-tab")
                         .flex()
                         .when(t.vertical, |el| el.flex_col())
@@ -5758,6 +5768,22 @@ fn panel_opacity(base: f32, opacity: f32, over_sidebar: bool) -> f32 {
     if over_sidebar { 1.0 } else { base * opacity }
 }
 
+fn attached_panel_drawer_fill(panel_fill: Hsla, bar_fill: Hsla, menu_glass: bool) -> DrawerFill {
+    if menu_glass && panel_fill.a < OPAQUE_ALPHA {
+        DrawerFill::split(panel_fill, bar_fill)
+    } else {
+        DrawerFill::uniform(panel_fill)
+    }
+}
+
+fn panel_tab_fill(panel_ground: Color, frame_alpha: f32, menu_glass: bool) -> Color {
+    if menu_glass && panel_ground.alpha() < OPAQUE_ALPHA {
+        panel_ground.with_alpha(frame_alpha)
+    } else {
+        panel_ground
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5850,6 +5876,33 @@ mod tests {
     fn sidebar_overlap_overrides_both_bar_and_panel_opacity() {
         assert_eq!(panel_opacity(0.4, 0.5, true), 1.0);
         assert_eq!(panel_opacity(0.4, 0.5, false), 0.2);
+    }
+
+    #[test]
+    fn frosted_menu_splits_drawer_flares_to_match_host_bar() {
+        let body = gpui::hsla(0.55, 0.3, 0.12, 0.62);
+        let bar = gpui::hsla(0.55, 0.3, 0.12, 1.0);
+        assert_eq!(
+            attached_panel_drawer_fill(body, bar, true),
+            DrawerFill::split(body, bar)
+        );
+        assert_eq!(
+            attached_panel_drawer_fill(body, bar, false),
+            DrawerFill::uniform(body)
+        );
+        assert_eq!(
+            attached_panel_drawer_fill(bar, bar, true),
+            DrawerFill::uniform(bar)
+        );
+    }
+
+    #[test]
+    fn frosted_menu_keeps_hover_tab_opaque() {
+        let translucent = Color::oklcha(0.2, 0.05, 220.0, 0.62);
+        let opaque = Color::oklcha(0.2, 0.05, 220.0, 1.0);
+        assert_eq!(panel_tab_fill(translucent, 1.0, true).alpha(), 1.0);
+        assert_eq!(panel_tab_fill(translucent, 1.0, false).alpha(), 0.62);
+        assert_eq!(panel_tab_fill(opaque, 1.0, true).alpha(), 1.0);
     }
 
     #[test]

@@ -6,6 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
+  two curved corner flares to the host bar and keep the hover tab opaque so
+  unblurred windows behind the menu no longer show through the corners or tab.
+
 ## 0.76.0 — 2026-12-30
 
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit
