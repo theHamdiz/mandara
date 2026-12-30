@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.76.0 — 2026-12-30
+
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit
 right between the pills of a bottom bar, and glass pills can stack their items on
 two rows.
