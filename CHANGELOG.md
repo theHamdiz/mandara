@@ -6,18 +6,26 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Fixes translucent corner flare and hover tab leaks on the wallpaper-frosted Main Menu.
-Maintenance now matches your Screenshot text recognition setting when checking
-and repairing OCR models.
+Lists inside a page scroll on their own, the Main Menu's corners match the bar,
+and Maintenance reports only what matters to you.
 
 ### Fixed
 
-- **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
-  two curved corner flares to the host bar and keep the hover tab opaque so
-  unblurred windows behind the menu no longer show through the corners or tab.
-- **Maintenance follows your Screenshot text recognition setting.** The overview
-  count and Repair all only expect the OCR models for your chosen script
-  (Latin, Arabic, or Auto), and skip them while the Screenshot plugin is off.
+- **Scrolling a list no longer moves the page behind it.** In Studio and
+  everywhere else, a list inside a page scrolls alone until it reaches its end,
+  and only then the page goes on. Thanks to @Asanilo.
+- **Bright windows no longer show through the Main Menu's corners.** The two
+  curved corners now take the bar's colour, and the tab that slides out under
+  the pointer stays solid. Thanks to @Nasrullaunais.
+- **An old copy no longer hides your update.** If your desktop starts a Mandara
+  in `/usr/local/bin`, Studio and the installer now show the one command that
+  makes it use the new version. Thanks to @cikurman.
+- **Commented-out Hyprland shortcuts are left alone.** Maintenance no longer
+  counts shortcuts and startup programs inside a Lua `--[[ … ]]` comment as
+  conflicts. Thanks to @haooodev.
+- **Maintenance follows your text recognition setting.** It counts and repairs
+  only the models for the script you chose under Screenshot, and none while the
+  Screenshot plugin is off. Thanks to @BerniceHole.
 
 ## 0.76.0 — 2026-12-30
 

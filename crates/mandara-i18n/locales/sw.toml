@@ -4434,6 +4434,7 @@
 "{path} in the archive doesn't match update.json" = "{path} katika kumbukumbu hailingani na update.json"
 "{path} in the archive isn't an executable" = "{path} katika kumbukumbu si ya kutekeleza"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} ni toleo la uendelezaji; ijenge upya kutoka chanzo (au pitisha --force-dev)"
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} haiandikiki, kwa hiyo Mandara haiwezi kujisasisha hapo. Endesha `{install}`, kisha `{command}`, na uingie tena."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} haiandikiki; endesha tena `mandara install` kuisasisha"
 "{plugin} is up to date" = "{plugin} imesasishwa"
 "{plugin} {version} is available" = "{plugin} {version} inapatikana"
@@ -12513,3 +12514,4 @@
 "Which art style do you like?" = "Unapenda mtindo gani wa sanaa?"
 "Woven star" = "Nyota iliyosukwa"
 "Zen" = "Zen"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Kwenye kompyuta ambayo hakuna mwingine anayeitumia tu: baada ya hapo `sudo mandara` huendesha faili iliyo kwenye folda yako ya nyumbani."

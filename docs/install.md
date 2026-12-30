@@ -184,6 +184,24 @@ plain file: a link finds its companions beside its target, so there (and
 when you asked for the agent with `--companion agent`) building the
 matching `mandara-agent` is the only way on.
 
+### Studio still shows the old version
+
+If you updated in a terminal and Studio → About keeps showing the older
+version, your desktop starts another copy of Mandara, usually one put in
+`/usr/local/bin`. Only root can change that one, so it can't update itself.
+Make its path lead to the copy in your home, then log in again:
+
+```sh
+sudo ln -sf "$HOME/.local/bin/mandara" /usr/local/bin/mandara
+```
+
+Do this only on a computer nobody else uses: from then on, `sudo mandara`
+runs the file in your home. On a shared computer, remove the old copy instead
+(`sudo rm /usr/local/bin/mandara`) and have your desktop start
+`~/.local/bin/mandara run`.
+
+`type -a mandara` lists every copy you have.
+
 ### Updating from 0.55 or earlier
 
 Up to 0.55, the AI Shell Agent, the wallpaper generator and Boot look were

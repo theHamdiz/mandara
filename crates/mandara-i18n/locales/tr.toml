@@ -4454,6 +4454,7 @@
 "{path} in the archive doesn't match update.json" = "Arşivdeki {path}, update.json ile eşleşmiyor"
 "{path} in the archive isn't an executable" = "Arşivdeki {path} çalıştırılabilir değil"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} bir geliştirme derlemesi; kaynaktan yeniden derleyin (ya da --force-dev verin)"
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} yazılabilir değil, bu yüzden Mandara kendini orada güncelleyemiyor. `{install}`, ardından `{command}` komutunu çalıştırın ve yeniden oturum açın."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} yazılabilir değil; güncellemek için `mandara install` komutunu yeniden çalıştırın"
 "{plugin} is up to date" = "{plugin} güncel"
 "{plugin} {version} is available" = "{plugin} {version} kullanılabilir"
@@ -12854,3 +12855,4 @@
 "Which art style do you like?" = "Hangi sanat tarzını seversiniz?"
 "Woven star" = "Örgülü yıldız"
 "Zen" = "Zen"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Yalnızca başka kimsenin kullanmadığı bir bilgisayarda: bundan sonra `sudo mandara` ev klasörünüzdeki dosyayı çalıştırır."

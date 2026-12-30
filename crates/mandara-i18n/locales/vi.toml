@@ -4434,6 +4434,7 @@
 "{path} in the archive doesn't match update.json" = "{path} trong gói không khớp update.json"
 "{path} in the archive isn't an executable" = "{path} trong gói không phải tệp chạy được"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} là bản đang phát triển; hãy dựng lại từ mã nguồn (hoặc truyền --force-dev)"
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} không ghi được nên Mandara không thể tự cập nhật ở đó. Hãy chạy `{install}`, rồi `{command}`, và đăng nhập lại."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} không ghi được; hãy chạy lại `mandara install` để cập nhật"
 "{plugin} is up to date" = "{plugin} đã là bản mới"
 "{plugin} {version} is available" = "Đã có {plugin} {version}"
@@ -12513,3 +12514,4 @@
 "Which art style do you like?" = "Bạn thích phong cách nghệ thuật nào?"
 "Woven star" = "Ngôi sao đan"
 "Zen" = "Thiền"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Chỉ làm trên máy tính không ai khác dùng: sau đó `sudo mandara` sẽ chạy tệp trong thư mục nhà của bạn."

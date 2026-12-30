@@ -4434,6 +4434,7 @@
 "{path} in the archive doesn't match update.json" = "{path} nell'archivio non corrisponde a update.json"
 "{path} in the archive isn't an executable" = "{path} nell'archivio non è un eseguibile"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} è una build di sviluppo; ricompilala dai sorgenti (o usa --force-dev)"
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} non è scrivibile, quindi Mandara non può aggiornarsi lì. Esegui `{install}`, poi `{command}`, e accedi di nuovo."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} non è scrivibile; riesegui `mandara install` per aggiornarlo"
 "{plugin} is up to date" = "{plugin} è aggiornato"
 "{plugin} {version} is available" = "{plugin} {version} è disponibile"
@@ -12514,3 +12515,4 @@
 "Which art style do you like?" = "Quale stile artistico ti piace?"
 "Woven star" = "Stella intrecciata"
 "Zen" = "Zen"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "Solo su un computer che nessun altro usa: da quel momento `sudo mandara` esegue il file nella tua cartella home."

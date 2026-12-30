@@ -4434,6 +4434,7 @@
 "{path} in the archive doesn't match update.json" = "ఆర్కైవ్‌లో {path} update.jsonకు సరిపోలడం లేదు"
 "{path} in the archive isn't an executable" = "ఆర్కైవ్‌లో {path} ఎగ్జిక్యూటబుల్ కాదు"
 "{path} is a development build; rebuild it from source (or pass --force-dev)" = "{path} అభివృద్ధి బిల్డ్; సోర్స్ నుంచి మళ్ళీ బిల్డ్ చేయండి (లేదా --force-dev పంపండి)"
+"{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again." = "{path} రాయలేం, కాబట్టి Mandara అక్కడ తనను తాను నవీకరించుకోలేదు. `{install}` నడిపి, తర్వాత `{command}` నడిపి, మళ్ళీ లాగిన్ అవ్వండి."
 "{path} isn't writable; re-run `mandara install` to update it" = "{path} రాయలేం; నవీకరించడానికి `mandara install` మళ్ళీ నడపండి"
 "{plugin} is up to date" = "{plugin} తాజాగా ఉంది"
 "{plugin} {version} is available" = "{plugin} {version} అందుబాటులో ఉంది"
@@ -12514,3 +12515,4 @@
 "Which art style do you like?" = "మీకు ఏ కళా శైలి ఇష్టం?"
 "Woven star" = "అల్లిన నక్షత్రం"
 "Zen" = "జెన్"
+"Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "మరెవరూ వాడని కంప్యూటర్‌లో మాత్రమే: ఆ తర్వాత `sudo mandara` మీ హోమ్‌లోని ఫైల్‌ను నడుపుతుంది."
