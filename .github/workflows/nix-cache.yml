@@ -117,7 +117,7 @@ jobs:
 
       # Pull only: the push below uploads just Mandara's runtime closure, not
       # the toolchain and sources the build fetched.
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: mandara
           skipPush: true
