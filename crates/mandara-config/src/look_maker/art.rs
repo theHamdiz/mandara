@@ -599,28 +599,28 @@ impl Art {
 
 // ── The scene ───────────────────────────────────────────────────────────
 
-/// How large each clock face paints (reference px): what a scene leaves
-/// room for. `mandara-ui` measures the real ones against it.
+/// How large each clock face paints at most, whatever the time (reference
+/// px): what a scene leaves room for. `mandara-ui` measures the real ones against it.
 pub fn clock_size(face: ClockFace) -> (f32, f32) {
     match face {
-        F::Stacked | F::Classic | F::Arabic | F::Superscript => (295.0, 396.0),
-        F::Headline => (756.0, 100.0),
+        F::Stacked | F::Classic | F::Arabic | F::Superscript => (300.0, 405.0),
+        F::Headline => (810.0, 102.0),
         F::DayBlock => (835.0, 227.0),
         F::Ring | F::Orbit => (345.0, 348.0),
-        F::Greeting => (304.0, 254.0),
-        F::DayNumeral => (578.0, 353.0),
-        F::Minimal => (380.0, 163.0),
-        F::Analog => (324.0, 352.0),
-        F::Stack => (241.0, 412.0),
-        F::Shape => (300.0, 342.0),
+        F::Greeting => (378.0, 264.0),
+        F::DayNumeral => (636.0, 366.0),
+        F::Minimal => (402.0, 171.0),
+        F::Analog => (345.0, 354.0),
+        F::Stack => (243.0, 423.0),
+        F::Shape => (315.0, 345.0),
         F::DotMatrix | F::Pixel => (374.0, 143.0),
         F::Boxes => (420.0, 176.0),
-        F::Hud => (782.0, 123.0),
+        F::Hud => (804.0, 129.0),
         F::Template => (440.0, 300.0),
         F::Numerals => (530.0, 405.0),
-        F::Word => (418.0, 90.0),
-        F::SplitFlap | F::Nixie => (382.0, 155.0),
-        F::Binary => (318.0, 189.0),
+        F::Word => (534.0, 174.0),
+        F::SplitFlap | F::Nixie => (384.0, 165.0),
+        F::Binary => (318.0, 198.0),
     }
 }
 

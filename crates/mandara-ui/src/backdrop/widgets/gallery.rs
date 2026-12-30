@@ -1,7 +1,7 @@
 //! Fitted gallery pictures, rendered at their destination resolution.
 //! Sample data belongs to this preview path; live desktop scenes never use it.
 
-use chrono::Local;
+use chrono::{DateTime, Local};
 use mandara_config::desktop_widgets::{Anchor, Depth, DesktopWidget, Insets, WidgetKind};
 use mandara_theme::MandaraPalette;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
@@ -136,17 +136,21 @@ pub fn placed(widget: &DesktopWidget, size: (u32, u32), safe: Insets, fonts: &Fo
 /// the wallpaper's subject first. The cards among them are drawn live, never
 /// here.
 pub fn desktop(widgets: &[DesktopWidget], size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    desktop_at(&Local::now(), widgets, size, safe, fonts, palette, text)
+}
+
+/// [`desktop`] at `now`.
+fn desktop_at(now: &DateTime<Local>, widgets: &[DesktopWidget], size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
     let [r, g, b, _] = palette.surface_dim.to_rgba8();
     let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
     let names: [&str; 0] = [];
     let output = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: Some(&tone), primary: palette.primary, fonts, depth: false, subject: None, safe };
     let mut canvas = Pixmap::new(size.0, size.1)?;
     let bands = super::preview_bands();
-    let now = Local::now();
     for depth in [Depth::Behind, Depth::Front] {
         for widget in widgets.iter().filter(|w| w.place.depth == depth && !matches!(w.kind, WidgetKind::Card(_))) {
             let scene = sample_scene(widget, palette, size.0.max(size.1));
-            super::compose(&mut canvas.as_mut(), widget, &output, &scene, None, text, &now, &bands);
+            super::compose(&mut canvas.as_mut(), widget, &output, &scene, None, text, now, &bands);
         }
     }
     let picture = super::straight(canvas)?;
@@ -292,16 +296,25 @@ mod tests {
 mod made_looks {
     use super::*;
     use mandara_config::desktop_cards;
+    use chrono::TimeZone;
     use mandara_config::desktop_widgets::ClockWidget;
     use mandara_config::look_maker::{Art, Own, Wishes, clock_size, make};
 
     /// Where `w` paints on a display `size` reference px large: left, top,
     /// right, bottom. (Painted small: only the outline counts.)
-    fn stands(w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> (f32, f32, f32, f32) {
+    fn stands(now: &DateTime<Local>, w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> (f32, f32, f32, f32) {
         const SMALL: u32 = 3;
         let k = SMALL as f32;
-        let (p, (x, y)) = placed(w, (size.0 / SMALL, size.1 / SMALL), Insets::default(), fonts, palette, text).unwrap();
+        let (p, (x, y)) = desktop_at(now, std::slice::from_ref(w), (size.0 / SMALL, size.1 / SMALL), Insets::default(), fonts, palette, text).unwrap();
         (x as f32 * k, y as f32 * k, (x + p.width()) as f32 * k, (y + p.height()) as f32 * k)
+    }
+
+    /// Times a face reads long at: a word clock's lines, a greeting, wide digits.
+    const MOMENTS: [(u32, u32); 6] = [(0, 0), (0, 25), (4, 20), (11, 35), (12, 22), (20, 19)];
+
+    /// That time on a day with long names.
+    fn at((hour, minute): (u32, u32)) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 9, 23, hour, minute, 0).unwrap()
     }
 
     /// The generator leaves room by [`clock_size`]: it must be what the
@@ -314,11 +327,13 @@ mod made_looks {
         for display in mandara_config::look_maker::DISPLAY_FONTS {
             let fonts = FontNames::new("Inter", display, "Alexandria", "JetBrains Mono");
             for face in mandara_config::look_maker::clock_faces() {
-                let w = DesktopWidget { kind: WidgetKind::Clock(ClockWidget::with_face(face)), ..Default::default() };
-                let (l, t, r, b) = stands(&w, (1920, 1080), &fonts, &palette, &mut text);
+                let clock = DesktopWidget { kind: WidgetKind::Clock(ClockWidget::with_face(face)), ..Default::default() };
                 let (w, h) = clock_size(face);
-                if r - l > w * 1.15 || b - t > h * 1.15 {
-                    over.push(format!("{face:?} in {display}: {}×{} of {w}×{h}", r - l, b - t));
+                for now in MOMENTS.map(at) {
+                    let (l, t, r, b) = stands(&now, &clock, (1920, 1080), &fonts, &palette, &mut text);
+                    if r - l > w * 1.05 || b - t > h * 1.05 {
+                        over.push(format!("{face:?} in {display} at {}: {}×{} of {w}×{h}", now.format("%H:%M"), r - l, b - t));
+                    }
                 }
             }
         }
@@ -352,7 +367,7 @@ mod made_looks {
                                 let (x, y) = (fx * (dw - cw) + w.place.x * dw, fy * (dh - ch) + w.place.y * dh);
                                 (x, y, x + cw, y + ch)
                             }
-                            _ => stands(w, size, &fonts, &palette, &mut text),
+                            _ => stands(&at(MOMENTS[n as usize]), w, size, &fonts, &palette, &mut text),
                         };
                         boxes.push((w.kind.id(), at));
                     }
