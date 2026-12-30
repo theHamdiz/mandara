@@ -226,7 +226,7 @@ displays at negative layout coordinates.
   months' days set apart. Pick a day to see its events; today shows what's
   coming up, with the event in progress marked. Optional ISO week numbers,
   Hijri dates (with Prayer times' adjustment), Eastern Arabic numerals and
-  your weekend days (Studio → Date, time & location); the whole panel
+  your weekend days (Studio → Date, Time & Location → Calendar); the whole panel
   mirrors in Arabic. `calendar goto` and `calendar day` do the same from a
   script.
 - **Calendar events**: subscribe to ICS feeds (`https://` / `webcal://`) or
@@ -244,7 +244,7 @@ displays at negative layout coordinates.
   name, or found on request via GeoClue or one IP lookup (never on its own).
   They follow it unless you give one of them its own place. Weather refresh
   interval, wind unit and bar extras are configurable.
-- **Time zone and internet time**: Studio → Date, time & location sets the
+- **Time zone and internet time**: Studio → Date, Time & Location → Clock sets the
   system time zone and switches network time on or off (it asks for your
   password). If your clock's time zone doesn't match your location's, it
   tells you and fixes it in one click, since a wrong zone puts the bar, the
@@ -284,8 +284,8 @@ displays at negative layout coordinates.
   keep-or-revert countdown, save profiles that switch on hotplug, choose
   which displays show the bar, dock, OSDs, notifications and wallpaper, and
   warm the screens from sunset to sunrise (`mandara msg nightlight toggle`).
-- **Power**: two panel styles (Studio → Power & idle → *Power panel
-  style*). **Classic**, the default, shows the power-profiles-daemon
+- **Power**: two panel styles (Studio → Power & Idle → Battery →
+  *Power panel style*). **Classic**, the default, shows the power-profiles-daemon
   profiles as cards (Performance / Balanced / Power saver, each with a
   one-line description), the apps holding a profile and the "performance
   degraded" reason, then each battery as a card: a dotted charge ring,
@@ -308,14 +308,14 @@ displays at negative layout coordinates.
   scroll on short screens, and on desktops show *No battery* beside the
   profiles. Right-click the chip
   to cycle profiles. The chip breathes gently while the battery charges
-  (Studio → Power & idle → *Pulse the battery while charging*; never with
+  (Studio → Power & Idle → Battery → *Pulse the battery while charging*; never with
   Reduce motion). Low and critical battery alerts (notification and/or OSD,
   once per discharge), a critical action (sleep, hibernate or shut down
   after a warning; plugging in cancels), peripheral warnings with
   per-device thresholds, a profile per power source plus power-saver at low
   battery, "fully charged" notices and a coral pulse on the chip while
   critical.
-- **Idle & sleep** (Studio → Power & idle, opt-in): fade → lock → screens off
+- **Idle & sleep** (Studio → Power & Idle → Idle, opt-in): fade → lock → screens off
   → sleep with separate mains and battery timeouts, read from the
   compositor (`ext-idle-notify-v1`, so a fullscreen video's inhibitor
   counts) and switched with `wlr-output-power-management` (Niri / Hyprland / Umbriel / Sway / scroll

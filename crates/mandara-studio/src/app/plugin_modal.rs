@@ -25,7 +25,7 @@ use super::designer::{Lane, bar_capable, place};
 use super::market_page::reload_plugins;
 use super::store_page as store;
 use super::sheet_header::Strip;
-use super::{PLUGIN_CATEGORIES, StudioView, grid, plugin_icon, plugin_tile};
+use super::{PLUGIN_CATEGORIES, StudioView, grid, plugin_tile};
 use crate::registry::{self, Control, Section, Setting};
 use crate::tokens::*;
 use gpui::{
@@ -178,7 +178,7 @@ const HERO_WASH_TOP_ALPHA: f32 = 0.1;
 const INFO_GRID: CardGrid = CardGrid {
     min_w: 140.0,
     max_w: 1000.0,
-    gap: SPACE_8_PX,
+    gap: 0.0,
 };
 const PERMISSION_GRID: CardGrid = CardGrid {
     min_w: 300.0,
@@ -197,7 +197,6 @@ const SETTINGS_PREVIEW_MAX: usize = 4;
 const SETTINGS_TILE: f32 = 46.0;
 const CLOSE_SIZE: f32 = 34.0;
 const BODY_PAD: f32 = 26.0;
-const PERMISSION_TILE: f32 = 34.0;
 
 /// Shell settings each built-in plugin owns besides its own
 /// `/plugins/settings/<id>/` table: exact paths, or prefixes ending in `/`.
@@ -1790,70 +1789,14 @@ impl StudioView {
             (false, true) => t("Sidebar"),
             (false, false) => t("In the background"),
         };
-        let info = |label: &'static str, value: String, glyph: &'static str| {
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .px(px(SPACE_14_PX))
-                .py(px(SPACE_12_PX))
-                .rounded(px(RADIUS_16_PX))
-                .bg(p.surface_container.hsla())
-                .row()
-                .flex_col()
-                .gap(px(SPACE_4_PX))
-                .child(
-                    div()
-                        .text_size(px(TEXT_10_5_PX))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.on_surface_variant.hsla())
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .row()
-                        .items_center()
-                        .gap(px(SPACE_6_PX))
-                        .child(icon(glyph, ICON_14_PX, p.primary))
-                        .child(
-                            // "Bar and sidebar" takes two lines in many languages.
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .text_size(px(TEXT_13_5_PX))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .font_features(mandara_ui::fonts::tabular_nums())
-                                .text_start()
-                                .clamp_text(2)
-                                .child(mandara_ui::bidi::paragraph(value)),
-                        ),
-                )
-                .into_any_element()
-        };
-        let cells = vec![
-            info(t("Category"), tr(category(m)), plugin_icon(&m.id)),
-            info(
-                t("Version"),
-                if m.version.is_empty() {
-                    t("Built in").to_string()
-                } else {
-                    format!("v{}", m.version)
-                },
-                "package",
-            ),
-            info(
-                t("Access"),
-                if areas == 0 {
-                    t("Sandboxed").to_string()
-                } else {
-                    areas_label(areas)
-                },
-                if areas == 0 { "shield" } else { "key" },
-            ),
-            info(t("Fits in"), fits_value.to_string(), "sidebar"),
+        let facts = [
+            (t("Category"), SharedString::from(tr(category(m)))),
+            (t("Version"), if m.version.is_empty() { t("Built in").into() } else { format!("v{}", m.version).into() }),
+            (t("Access"), if areas == 0 { t("Sandboxed").into() } else { areas_label(areas).into() }),
+            (t("Fits in"), fits_value.into()),
         ];
-        let info_strip = grid::fit(inner_w, INFO_GRID)
-            .balanced(cells.len())
-            .render(cells);
+        let fit = grid::fit(inner_w, INFO_GRID).balanced(facts.len());
+        let info_strip = super::grouped::facts(facts, fit, p);
 
         // ── Art band: the cover, and more like this ─────────────────────
         let related: Vec<PluginManifest> = if builtin {
@@ -2008,15 +1951,7 @@ impl StudioView {
                     .items_start()
                     .gap(px(SPACE_12_PX))
                     .child(
-                        div()
-                            .size(px(PERMISSION_TILE))
-                            .flex_none()
-                            .rounded(px(RADIUS_11_PX))
-                            .row()
-                            .items_center()
-                            .justify_center()
-                            .bg(tone.with_alpha(ALPHA_14).hsla())
-                            .child(icon(kind.icon(), ICON_16_PX, tone)),
+                        crate::app::grouped::mark(kind.icon(), tone),
                     )
                     .child(
                         div()
@@ -2064,15 +1999,7 @@ impl StudioView {
                 .items_center()
                 .gap(px(SPACE_12_PX))
                 .child(
-                    div()
-                        .size(px(PERMISSION_TILE))
-                        .flex_none()
-                        .rounded(px(RADIUS_11_PX))
-                        .row()
-                        .items_center()
-                        .justify_center()
-                        .bg(p.primary.with_alpha(ALPHA_14).hsla())
-                        .child(icon("sliders", ICON_16_PX, p.primary)),
+                    crate::app::grouped::mark("sliders", p.on_surface_variant),
                 );
             if list.is_empty() {
                 card = card.child(

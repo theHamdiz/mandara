@@ -572,7 +572,7 @@ impl StudioView {
                 .row()
                 .items_start()
                 .gap(px(GROUP_ROW_GAP_PX))
-                .child(grouped::tile(glyph, false, p))
+                .child(grouped::mark(glyph, p.on_surface_variant))
                 .child(div().flex_1().min_w(px(0.0)).child(list))
                 .into_any_element()
         };

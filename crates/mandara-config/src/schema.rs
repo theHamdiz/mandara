@@ -1791,7 +1791,7 @@ pub struct BarConfig {
     /// the items you added stay ([`crate::bar_items`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_items: Option<Vec<crate::bar_styles::ItemPlace>>,
-    /// Items you placed or moved yourself (Studio's layout designer):
+    /// Items you placed or moved yourself (Studio's bar builder):
     /// they stay through every preset and Look.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub yours: Vec<String>,

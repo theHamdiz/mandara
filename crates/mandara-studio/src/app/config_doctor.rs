@@ -446,15 +446,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_14_PX))
             .child(
-                div()
-                    .size(px(DIM_44_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .bg(tone.with_alpha(ALPHA_15).hsla())
-                    .child(icon(glyph, ICON_22_PX, tone)),
+                crate::app::grouped::mark_large(glyph, tone),
             )
             .child(
                 div()

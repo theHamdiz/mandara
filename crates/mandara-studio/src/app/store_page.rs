@@ -45,6 +45,7 @@ use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::lifecycle::Action;
 
+use super::page_tabs::{self, TabCount};
 use super::plugin_modal::{self, ModalView};
 use super::plugins_local::{LocalSection, PluginsTab};
 use super::{StudioView, grid};
@@ -102,8 +103,6 @@ const FEATURED: &[&str] = &["media", "wallpaper", "weather", "clipboard", "scree
 
 /// The store's inset search field.
 const SEARCH_FIELD_H_PX: f32 = 40.0;
-/// From this page width the tabs fit in one row; narrower, they scroll.
-const STORE_TABS_FIT_FROM_PX: f32 = 900.0;
 /// Hero: height per unit of the column width, within these bounds.
 const HERO_ASPECT: f32 = 0.36;
 const HERO_MIN_H_PX: f32 = 300.0;
@@ -154,12 +153,6 @@ const BUTTON_SMALL_MIN_W_PX: f32 = 64.0;
 const BUTTON_LARGE_MIN_W_PX: f32 = 104.0;
 /// Hover lift of a filled button (OKLCH lightness).
 const BUTTON_HOVER_LIGHTEN: f32 = 0.04;
-/// Segmented navigation.
-const SEGMENT_H_PX: f32 = 36.0;
-const SEGMENT_PAD_PX: f32 = 4.0;
-/// Library summary tiles.
-const STAT_TILE_MIN_W_PX: f32 = 150.0;
-const STAT_VALUE_PX: f32 = 26.0;
 
 // ── Plugin tiles ─────────────────────────────────────────────────────────
 
@@ -411,9 +404,9 @@ pub(crate) fn third_party_art(dir: &std::path::Path, file: &str) -> Option<PathB
 /// Choose a bundled fallback symbol when a store tile has no dedicated artwork.
 pub(crate) fn plugin_icon(id: &str) -> &'static str {
     match id {
-        "workspaces" => "grid",
+        "workspaces" => "layers",
         "active-window" => "window",
-        "clock" => "calendar",
+        "clock" => "clock",
         "keyboard-layout" => "keyboard",
         "language" => "globe",
         "main-menu" => "sidebar",
@@ -422,7 +415,7 @@ pub(crate) fn plugin_icon(id: &str) -> &'static str {
         "network" => "wifi-4",
         "bluetooth" => "bluetooth",
         "audio" => "volume-high",
-        "tray" => "grid",
+        "tray" => "tiles",
         "resources" => "cpu",
         "processes" => "crosshair",
         "drives" => "disk",
@@ -722,7 +715,7 @@ fn section_head(glyph: &'static str, title: impl Into<SharedString>, count: usiz
         .row()
         .items_center()
         .gap(px(SPACE_12_PX))
-        .child(div().flex_none().size(px(DIM_34_PX)).rounded(px(RADIUS_12_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon(glyph, ICON_16_PX, p.primary)))
+        .child(crate::app::grouped::mark(glyph, p.on_surface_variant))
         .child(
             div()
                 .flex_1()
@@ -880,7 +873,7 @@ impl StudioView {
             (all, chips)
         });
         let (all, chips) = discover.map_or((None, None), |(all, chips)| (Some(all), Some(chips)));
-        let header = self.store_header(chips, p, cx);
+        let header = self.store_header(chips, p, window, cx);
         let body = match (self.plugins_tab, all) {
             (PluginsTab::Discover, Some(all)) => self.discover(all, cfg, p, window, cx),
             (PluginsTab::Discover, None) => div().into_any_element(),
@@ -945,7 +938,7 @@ impl StudioView {
 
     /// Navigation (Discover · Installed · Updates · Community · Develop)
     /// and, where it applies, the search field.
-    fn store_header(&mut self, chips: Option<AnyElement>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn store_header(&mut self, chips: Option<AnyElement>, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let local = self.local_follow(cx);
         // The number on Community shows wherever you are: the list is read
         // when the page opens (GitHub is asked at most once an hour).
@@ -954,87 +947,16 @@ impl StudioView {
         let installed = cx.global::<PluginRegistry>().manifests().count();
         let updates = self.available_plugin_updates().count();
         let current = self.plugins_tab;
-        let segments: Vec<AnyElement> = PluginsTab::ALL
-            .into_iter()
-            .map(|tab| {
-                let active = tab == current;
-                let (count, alert) = match tab {
-                    PluginsTab::Installed => (Some(installed), false),
-                    PluginsTab::Updates if updates > 0 => (Some(updates), true),
-                    PluginsTab::Marketplace => (community, false),
-                    PluginsTab::Local => (local, false),
-                    _ => (None, false),
-                };
-                // A raised segment marks the tab; the accent stays for actions.
-                let fg = if active { p.on_surface } else { p.on_surface_variant };
-                div()
-                    .id(SharedString::from(format!("plugins-tab-{}", tab.slug())))
-                    .h(px(SEGMENT_H_PX))
-                    .px(px(SPACE_12_PX))
-                    .rounded_full()
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_6_PX))
-                    .cursor_pointer()
-                    .text_size(px(TEXT_13_PX))
-                    .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                    .when(active, |el| el.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()).shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow)))
-                    .when(!active, |el| el.text_color(p.on_surface_variant.hsla()).hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
-                    .child(icon(tab.icon(), ICON_14_PX, if active { p.primary } else { fg }))
-                    .child(tab.label())
-                    .when_some(count, |el, n| {
-                        let tint = if alert && !active { p.warning_amber } else { fg };
-                        el.child(
-                            div()
-                                .min_w(px(DIM_20_PX))
-                                .h(px(DIM_18_PX))
-                                .px(px(SPACE_6_PX))
-                                .rounded_full()
-                                .row()
-                                .items_center()
-                                .justify_center()
-                                .bg(tint.with_alpha(ALPHA_18).hsla())
-                                .text_color(tint.hsla())
-                                .text_size(px(TEXT_11_PX))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .font_features(mandara_ui::fonts::tabular_nums())
-                                .child(n.to_string()),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        // The end of a drag along the narrow strip isn't a click.
-                        if !grid::strip("store-tabs").dragged() {
-                            this.store_tab(tab, cx)
-                        }
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        // The tabs scroll sideways on a narrow page instead of wrapping.
-        // One toolbar: the places, the search and (on Discover) the
-        // categories share a single surface, divided by hairlines.
-        // A segmented track: the tabs sit in one quiet groove and the open
-        // one is raised out of it.
-        let nav = div()
-            .p(px(SEGMENT_PAD_PX))
-            .rounded_full()
-            .bg(p.on_surface.with_alpha(ALPHA_5).hsla())
-            .row()
-            .flex_none()
-            .items_center()
-            .gap(px(SEGMENT_PAD_PX))
-            .children(segments);
-        let track_h = SEGMENT_H_PX + 2.0 * SEGMENT_PAD_PX;
-        let nav = if self.page.column_w >= STORE_TABS_FIT_FROM_PX {
-            nav.into_any_element()
-        } else {
-            let strip = grid::strip("store-tabs");
-            let row = strip.row("store-tabs").items_center().h(px(track_h)).child(nav);
-            strip.with_chevrons("store-tabs", row, track_h, p)
+        let count = |tab| match tab {
+            PluginsTab::Installed => Some(TabCount::of(installed)),
+            PluginsTab::Updates => TabCount::waiting(updates),
+            PluginsTab::Marketplace => community.map(TabCount::of),
+            PluginsTab::Local => local.map(TabCount::of),
+            PluginsTab::Discover => None,
         };
-        // The search: an inset field with a clear button and, while it
-        // filters, how many plugins match. The categories sit right under
-        // it, in the same filter well.
+        let nav = page_tabs::bar_with_counts("plugins-tabs", &PluginsTab::ALL, current, count, p, |view: &mut Self, tab, _, _, cx| view.store_tab(tab, cx), window, cx);
+        // The search field with a clear button; the categories sit right
+        // under it.
         let searchable = !matches!(current, PluginsTab::Local | PluginsTab::Updates);
         let query = self.store.query.trim().to_string();
         let search = searchable.then(|| {
@@ -1069,7 +991,7 @@ impl StudioView {
                 .h(px(SEARCH_FIELD_H_PX))
                 .px(px(SPACE_14_PX))
                 .rounded_full()
-                .bg(p.surface_base.with_alpha(ALPHA_70).hsla())
+                .bg(p.surface_container.hsla())
                 .border_1()
                 .border_color(super::grouped::hairline(p))
                 .row()
@@ -1079,12 +1001,16 @@ impl StudioView {
                 .child(div().flex_1().min_w(px(0.0)).child(field))
                 .children(clear)
         });
-        // A row, so the track hugs its tabs instead of spanning the toolbar.
-        let mut rows: Vec<AnyElement> = vec![div().w_full().px(px(SPACE_12_PX)).py(px(SPACE_12_PX)).row().items_center().child(div().min_w(px(0.0)).max_w_full().child(nav)).into_any_element()];
-        if search.is_some() || chips.is_some() {
-            rows.push(div().w_full().px(px(SPACE_12_PX)).pt(px(SPACE_12_PX)).pb(px(SPACE_14_PX)).row().flex_col().gap(px(SPACE_12_PX)).children(search).children(chips).into_any_element());
-        }
-        super::grouped::group(rows, false, p).into_any_element()
+        // The tabs line up with every other page's; what narrows the list
+        // sits under them, on the page itself.
+        div()
+            .row()
+            .flex_col()
+            .gap(px(SPACE_16_PX))
+            .child(nav)
+            .children(search)
+            .children(chips)
+            .into_any_element()
     }
 
     /// A row of filter chips; `chips` are (filter, label, count).
@@ -1604,7 +1530,7 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_18_PX))
-            .child(div().flex_none().size(px(DIM_56_PX)).rounded(px(RADIUS_18_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_20).hsla()).child(icon("terminal", ICON_24_PX, p.primary)))
+            .child(crate::app::grouped::mark_large("terminal", p.on_surface_variant))
             .child(
                 div()
                     .flex_1()
@@ -1639,38 +1565,6 @@ impl StudioView {
         let total = kept.len();
         let on = kept.iter().filter(|(e, _)| *e).count();
         let third_count = kept.iter().filter(|(_, m)| m.origin != PluginOrigin::Builtin).count();
-        let updates = self.available_plugin_updates().count();
-
-        // Summary: on / off / updates, as tiles.
-        let stat = |id: &'static str, value: usize, label: &'static str, tone: Color, filter: Option<Filter>| {
-            div()
-                .id(id)
-                .flex_1()
-                .min_w(px(STAT_TILE_MIN_W_PX))
-                .p(px(SPACE_16_PX))
-                .rounded(px(RADIUS_18_PX))
-                .bg(p.surface_container.hsla())
-                .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
-                .row()
-                .flex_col()
-                .gap(px(SPACE_4_PX))
-                .cursor_pointer()
-                .hover(|s| s.bg(p.surface_container_high.hsla()))
-                .child(div().text_size(px(STAT_VALUE_PX)).font_weight(FontWeight::SEMIBOLD).text_color(tone.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(value.to_string()))
-                .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(label))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| match filter {
-                    Some(f) => this.store_set_filter(f, cx),
-                    None => this.store_tab(PluginsTab::Updates, cx),
-                }))
-        };
-        let summary = div()
-            .row()
-            .flex_wrap()
-            .gap(px(SPACE_12_PX))
-            .child(stat("store-stat-on", on, t("On"), p.primary, Some(Filter::On)))
-            .child(stat("store-stat-off", total - on, t("Off"), p.on_surface, Some(Filter::Off)))
-            .child(stat("store-stat-third", third_count, t("Third-party"), p.secondary, Some(Filter::ThirdParty)))
-            .child(stat("store-stat-updates", updates, t("Updates"), if updates > 0 { p.warning_amber } else { p.on_surface }, None));
 
         let chips = self.chip_row(
             vec![
@@ -1712,7 +1606,7 @@ impl StudioView {
         let first_count: usize = first.iter().map(|(_, l)| l.len()).sum();
         let third: Vec<_> = third.into_iter().flat_map(|(_, l)| l).collect();
         let narrowed = filter != Filter::All || !terms.is_empty();
-        let mut page = div().row().flex_col().gap(px(SPACE_26_PX)).child(summary).children(self.plugin_updates_banner(p, cx)).child(chips);
+        let mut page = div().row().flex_col().gap(px(SPACE_26_PX)).children(self.plugin_updates_banner(p, cx)).child(chips);
 
         if first_count == 0 && third.is_empty() && narrowed {
             return page.child(empty_state("search", t("No plugins match"), t("Try another word or another filter."), p)).into_any_element();
@@ -1860,7 +1754,7 @@ impl StudioView {
             .px(px(SPACE_6_PX))
             .cursor_pointer()
             .hover(|s| s.opacity(ALPHA_85))
-            .child(icon(if open { "arrow-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, ICON_14_PX, p.on_surface_variant))
+            .child(icon(if open { "chevron-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, ICON_14_PX, p.on_surface_variant))
             .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.hsla()).child(tf("Removed Mandara plugins ({n})", &[("n", &removed.len())])))
             .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).truncate().child(t("Off and out of your bar and sidebar. Restore one to bring it back where it was.")))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1961,7 +1855,7 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_16_PX))
-            .child(div().flex_none().size(px(DIM_52_PX)).rounded(px(RADIUS_16_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_18).hsla()).child(icon(if !pending.is_empty() { "download" } else if checked_at.is_none() { "refresh" } else { "check" }, ICON_22_PX, p.primary)))
+            .child(crate::app::grouped::mark(if !pending.is_empty() { "download" } else if checked_at.is_none() { "refresh" } else { "check" }, p.on_surface_variant))
             .child(
                 div()
                     .flex_1()

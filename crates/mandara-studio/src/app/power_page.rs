@@ -1,6 +1,8 @@
 //! Studio → Power & idle: what happens when you step away, how the screen
 //! locks, battery alerts and power profiles, the power / session menu and
-//! event hooks.
+//! event hooks, in four tabs: Idle, Battery, Session menu and Hooks. The
+//! idle state is asked for only while Idle is open, the restart targets only
+//! while Session menu is.
 //!
 //! * **Status** — live from the shell (`mandara msg idle status`): idle
 //!   time, what keeps the computer awake, the power source and a timeline
@@ -13,7 +15,6 @@
 //!   scalar option is a registry row (`Section::Power`).
 
 use mandara_ui::bidi::Bidi as _;
-use mandara_ui::style::ClipRounded as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, FontWeight, Global, InteractiveElement, IntoElement,
     ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, canvas, div, point,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, Window,
 };
 use mandara_config::ShellConfig;
 use mandara_config::power::{
@@ -40,7 +41,7 @@ use mandara_ui::state::update_config;
 use serde_json::Value;
 
 use super::{StudioView, choice};
-use super::compositor_page::{badge, button, card, chip, group_title};
+use super::compositor_page::{badge, button, card, card_padding, chip, group_title};
 use crate::registry::{self, Section};
 use crate::tokens::*;
 
@@ -59,9 +60,6 @@ const TIMEOUT_CHOICES_S: &[u32] = &[0, 60, 120, 300, 600, 900, 1800, 3600];
 const KEEP_AWAKE_MIN: &str = "60";
 /// Two timeout cards side by side above this width each.
 const TIMEOUT_CARD_MIN_W_PX: f32 = 320.0;
-/// The status card's state disc and its glyph.
-const DISC_PX: f32 = 56.0;
-const DISC_ICON_PX: f32 = 26.0;
 /// Timeline track.
 const TRACK_H_PX: f32 = 6.0;
 const MARK_PX: f32 = 12.0;
@@ -73,7 +71,6 @@ const MINI_ICON_PX: f32 = 15.0;
 /// The preview's cards wrap after this many to a line.
 const MINI_CARDS_PER_LINE: usize = 5;
 /// List row app glyph.
-const ROW_ICON_PX: f32 = 16.0;
 /// Hook runs listed.
 const RECENT_RUNS: usize = 5;
 /// Seconds per minute / hour (duration labels).
@@ -135,11 +132,6 @@ const EVENT_GROUPS: &[(&str, &[HookEvent])] = &[
     ),
 ];
 
-/// Registry groups shown under each bespoke part of the page.
-const IDLE_GROUPS: &[&str] = &[tk("When idle"), tk("Locking")];
-const POWER_GROUPS: &[&str] = &[tk("Battery alerts"), tk("Power profiles")];
-const MENU_GROUPS: &[&str] = &[tk("Session menu")];
-const HOOK_GROUPS: &[&str] = &[tk("Hooks")];
 /// Keys of the hook command fields (`hook-<n>`, `tpl-<template>`).
 const HOOK_FIELD_KEYS: [&str; 2] = ["hook-", "tpl-"];
 
@@ -154,6 +146,8 @@ struct PowerStudio {
     /// for before then is dropped when it arrives.
     hooks_epoch: u64,
     boot: Option<mandara_services::sleep::RebootTargets>,
+    /// The restart targets were asked for.
+    boot_asked: bool,
     /// Hook rule whose event picker is open.
     picking_event: Option<usize>,
     /// Result of the last button (test run, preview…): (text, ok).
@@ -166,10 +160,15 @@ struct PowerStudio {
 }
 impl Global for PowerStudio {}
 
-/// Parts `mandara studio power/<part>` can scroll to.
-pub(crate) const PARTS: &[&str] = &[
-    "status", "timeouts", "idle", "commands", "battery", "menu", "hooks",
-];
+/// The page's tabs ([`crate::registry::section_tabs`]).
+const IDLE: &str = "idle";
+const BATTERY: &str = "battery";
+const SESSION_MENU: &str = "session-menu";
+const HOOKS: &str = "hooks";
+
+/// Parts of the Idle tab `mandara studio power/<part>` scrolls to; its other
+/// names are tabs.
+pub(crate) const PARTS: &[&str] = &["timeouts", "commands"];
 /// Frames to let pass before trusting recorded anchors, and the re-check
 /// delay meanwhile.
 const ANCHOR_FRAMES: u8 = 2;
@@ -179,6 +178,22 @@ const SCROLL_MARGIN_PX: f32 = 12.0;
 
 fn st(cx: &mut gpui::App) -> &mut PowerStudio {
     cx.default_global::<PowerStudio>()
+}
+
+/// Lets the next visit of the Session menu tab read the restart targets
+/// again; the ones known stay until then.
+pub(super) fn forget_boot(cx: &mut gpui::App) {
+    st(cx).boot_asked = false;
+}
+
+/// How a button's command went: (text, worked).
+fn outcome((text, ok): (String, bool), p: &MandaraPalette) -> gpui::Div {
+    div()
+        .row()
+        .items_center()
+        .text_size(px(TEXT_12_PX))
+        .text_color(if ok { p.on_surface_variant.hsla() } else { p.urgent_coral.hsla() })
+        .child(text)
 }
 
 /// `90` → "1 min 30 s", `600` → "10 min", `0` → "Never".
@@ -228,21 +243,26 @@ impl StudioView {
         cx.spawn(async move |this, cx| {
             loop {
                 let on_page = this
-                    .update(cx, |v, _| v.section == Section::Power && v.query.is_empty())
+                    .update(cx, |v, _| v.watching(Section::Power, &[IDLE, HOOKS]))
                     .unwrap_or(false);
                 if !on_page {
-                    let _ = this.update(cx, |_, cx| {
-                        // Keep a deep link that is about to open the page.
-                        let pending = st(cx).pending_scroll;
+                    let _ = this.update(cx, |v, cx| {
+                        let on_menu = v.watching(Section::Power, &[SESSION_MENU]);
+                        let s = std::mem::take(st(cx));
                         *st(cx) = PowerStudio {
-                            pending_scroll: pending,
+                            // Keep a deep link that is about to open the page.
+                            pending_scroll: s.pending_scroll,
+                            // The tab now open shows the restart targets.
+                            boot: s.boot.filter(|_| on_menu),
+                            boot_asked: s.boot_asked && on_menu,
                             ..Default::default()
                         };
                     });
                     return;
                 }
+                // Only what the open tab shows is asked for.
                 let status = this
-                    .update(cx, |_, cx| crate::perf::query(&["idle", "status"], cx))
+                    .update(cx, |v, cx| v.watching(Section::Power, &[IDLE]).then(|| crate::perf::query(&["idle", "status"], cx)).flatten())
                     .ok()
                     .flatten();
                 if let Some(task) = status {
@@ -256,8 +276,8 @@ impl StudioView {
                 }
                 // Off, `hooks status` isn't asked for at all.
                 let hooks_due = this
-                    .update(cx, |_, cx| {
-                        let on = is_on(hooks::ID, cx);
+                    .update(cx, |v, cx| {
+                        let on = v.watching(Section::Power, &[HOOKS]) && is_on(hooks::ID, cx);
                         let s = st(cx);
                         (on && s.hooks_at.is_none_or(|t| t.elapsed() >= HOOKS_REFRESH)).then_some(s.hooks_epoch)
                     })
@@ -295,18 +315,6 @@ impl StudioView {
             }
         })
         .detach();
-        // Restart targets come straight from logind (no shell needed).
-        cx.spawn(async move |this, cx| {
-            let targets = cx
-                .background_executor()
-                .spawn(async { mandara_services::sleep::reboot_targets() })
-                .await;
-            let _ = this.update(cx, |_, cx| {
-                st(cx).boot = Some(targets);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Automations was switched off or removed: let go of the recent runs,
@@ -338,10 +346,12 @@ impl StudioView {
         .detach();
     }
 
-    /// Opens the page scrolled to `part` (one of [`PARTS`]).
+    /// Opens the Idle tab scrolled to `part` (one of [`PARTS`]).
     pub fn show_power_part(&mut self, part: &str, cx: &mut Context<Self>) {
         if let Some(part) = PARTS.iter().copied().find(|p| *p == part) {
-            self.set_section(Section::Power);
+            if let Some(tab) = crate::registry::section_tabs::parse(Section::Power, IDLE) {
+                self.show_section_tab(tab, cx);
+            }
             st(cx).pending_scroll = Some((part, 0));
             cx.notify();
         }
@@ -379,14 +389,47 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        Self::power_loop(cx);
-        self.power_scroll(cx);
+        let tab = self.section_tab_of(Section::Power);
+        let mut body: Vec<AnyElement> = Vec::with_capacity(4);
+        match tab.slug {
+            BATTERY => body.push(self.tab_rows(tab, cfg, p, cx)),
+            SESSION_MENU => {
+                Self::load_boot(cx);
+                body.push(self.tab_rows(tab, cfg, p, cx));
+                body.push(self.session_menu_editor(cfg, p, cx));
+            }
+            // Off, the offer takes the section's place.
+            HOOKS if !is_on(hooks::ID, cx) => body.push(self.plugin_offer(hooks::ID, p, cx)),
+            HOOKS => {
+                Self::power_loop(cx);
+                body.push(self.tab_rows(tab, cfg, p, cx));
+                body.push(self.hooks_editor(cfg, p, cx));
+                body.extend(st(cx).message.clone().map(|message| outcome(message, p).into_any_element()));
+            }
+            _ => {
+                Self::power_loop(cx);
+                self.power_scroll(cx);
+                body.push(self.idle_status(cfg, p, cx));
+                let timeouts = self.idle_timeouts(cfg, p, cx);
+                body.push(Self::anchored("timeouts", timeouts, cx));
+                body.push(self.tab_rows(tab, cfg, p, cx));
+                let behaviors = self.idle_behaviors(cfg, p, cx);
+                body.push(Self::anchored("commands", behaviors, cx));
+            }
+        }
+        self.section_page("power-tabs", tab, body, p, window, cx)
+    }
+
+    /// `el`, noting where it is painted for a link to `part`.
+    fn anchored(part: &'static str, el: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let anchors = st(cx).anchors.clone();
-        let anchored = move |part: &'static str, el: AnyElement| {
-            let anchors = anchors.clone();
-            div().relative().child(el).child(
+        div()
+            .relative()
+            .child(el)
+            .child(
                 canvas(
                     move |bounds, _, _| {
                         anchors.borrow_mut().insert(part, bounds);
@@ -398,39 +441,26 @@ impl StudioView {
                 .left_0()
                 .size_full(),
             )
-        };
-        let in_groups = |groups: &'static [&'static str]| {
-            registry::in_section(Section::Power).filter(move |s| groups.contains(&s.group))
-        };
-        let status = self.idle_status(cfg, p, cx);
-        let timeouts = self.idle_timeouts(cfg, p, cx);
-        let idle_rows = self.rows(in_groups(IDLE_GROUPS), cfg, p, cx);
-        let behaviors = self.idle_behaviors(cfg, p, cx);
-        let power_rows = self.rows(in_groups(POWER_GROUPS), cfg, p, cx);
-        let menu = self.session_menu_editor(cfg, p, cx);
-        let menu_rows = self.rows(in_groups(MENU_GROUPS), cfg, p, cx);
-        let (hook_rows, hooks) = if is_on(hooks::ID, cx) {
-            let editor = self.hooks_editor(cfg, p, cx);
-            (self.rows(in_groups(HOOK_GROUPS), cfg, p, cx), Some(editor))
-        } else {
-            // Off, the offer takes the section's place.
-            let offer = self.plugin_offer(hooks::ID, p, cx);
-            (div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Your hooks").to_string(), p)).child(offer).into_any_element(), None)
-        };
-        div()
-            .row()
-            .flex_col()
-            .gap(px(GROUP_SECTION_GAP_PX))
-            .child(anchored("status", status))
-            .child(anchored("timeouts", timeouts))
-            .child(anchored("idle", idle_rows))
-            .child(anchored("commands", behaviors))
-            .child(anchored("battery", power_rows))
-            .child(anchored("menu", menu_rows))
-            .child(menu)
-            .child(anchored("hooks", hook_rows))
-            .children(hooks)
             .into_any_element()
+    }
+
+    /// Restart targets come straight from logind (no shell needed), once
+    /// per visit of the Session menu tab.
+    fn load_boot(cx: &mut Context<Self>) {
+        if std::mem::replace(&mut st(cx).boot_asked, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let targets = cx
+                .background_executor()
+                .spawn(async { mandara_services::sleep::reboot_targets() })
+                .await;
+            let _ = this.update(cx, |_, cx| {
+                st(cx).boot = Some(targets);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ── Status ──────────────────────────────────────────────────────────────
@@ -500,15 +530,7 @@ impl StudioView {
         let caps = get("capabilities");
         let cap = |k: &str| caps.get(k).and_then(Value::as_bool).unwrap_or(false);
 
-        let disc = div()
-            .size(px(DISC_PX))
-            .flex_none()
-            .rounded_full()
-            .bg(accent.with_alpha(ALPHA_16).hsla())
-            .row()
-            .items_center()
-            .justify_center()
-            .child(icon(glyph, DISC_ICON_PX, accent));
+        let disc = crate::app::grouped::mark_large(glyph, accent);
         let toggle = super::keyboard::switch("idle-enabled", t("Idle & sleep"), enabled, p)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 update_config(cx, move |c| c.idle.enabled = !enabled)
@@ -600,20 +622,7 @@ impl StudioView {
                     )
                 }))
             })
-            .when_some(message, |el, (text, ok)| {
-                el.child(
-                    div()
-                        .row()
-                        .items_center()
-                        .text_size(px(TEXT_12_PX))
-                        .text_color(if ok {
-                            p.on_surface_variant.hsla()
-                        } else {
-                            p.urgent_coral.hsla()
-                        })
-                        .child(text),
-                )
-            });
+            .children(message.map(|message| outcome(message, p)));
 
         let timeline = if enabled {
             self.timeline(&get("stages"), idle_for, p)
@@ -858,8 +867,8 @@ impl StudioView {
                         .gap(px(SPACE_10_PX))
                         .child(icon(
                             if battery { "battery" } else { "plug" },
-                            ICON_16_PX,
-                            p.primary,
+                            ICON_17_PX,
+                            p.on_surface_variant,
                         ))
                         .child(
                             div()
@@ -902,7 +911,7 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let stack = self.stack_rows;
-        let mut list = div().row().flex_col().gap(px(SPACE_8_PX));
+        let mut list = div().row().flex_col();
         for (i, b) in cfg.idle.behaviors.iter().enumerate() {
             let name = self.list_field(
                 format!("idle-b-{i}-name"),
@@ -973,7 +982,7 @@ impl StudioView {
             }
             let on = b.enabled;
             list = list.child(
-                row_card(p)
+                list_row(i, p)
                     .child(
                         div()
                             .row()
@@ -1028,7 +1037,7 @@ impl StudioView {
                     .child(resume),
             );
         }
-        list = list.child(div().row().child(
+        list = list.child(div().row().pt(px(SPACE_8_PX)).child(
             add_button("idle-b-add", t("Add an idle command"), p).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.list_fields.clear();
@@ -1065,7 +1074,7 @@ impl StudioView {
         let entries = cfg.session_menu.entries.clone();
         let n = entries.len();
         let boot = st(cx).boot.clone();
-        let mut list = div().row().flex_col().gap(px(SPACE_6_PX));
+        let mut list = div().row().flex_col();
         for (i, e) in entries.iter().enumerate() {
             let label = self.list_field(
                 format!("menu-{i}-label"),
@@ -1123,36 +1132,17 @@ impl StudioView {
                 e.kind,
                 SessionEntryKind::Custom | SessionEntryKind::BootEntry
             );
-            let mut row = row_card(p).child(
+            let mut row = list_row(i, p).child(
                 div()
                     .row()
                     .items_center()
                     .gap(px(SPACE_8_PX))
                     .child(up)
                     .child(down)
-                    .child(
-                        div()
-                            .size(px(DIM_30_PX))
-                            .flex_none()
-                            .rounded(px(RADIUS_10_PX))
-                            .bg(if e.kind.is_destructive() {
-                                p.urgent_coral.with_alpha(ALPHA_14).hsla()
-                            } else {
-                                p.primary.with_alpha(ALPHA_14).hsla()
-                            })
-                            .row()
-                            .items_center()
-                            .justify_center()
-                            .child(any_icon(
-                                &entry_icon(e),
-                                ROW_ICON_PX,
-                                if e.kind.is_destructive() {
-                                    p.urgent_coral
-                                } else {
-                                    p.primary
-                                },
-                            )),
-                    )
+                    .child(super::grouped::mark_any(
+                        &entry_icon(e),
+                        if e.kind.is_destructive() { p.urgent_coral } else { p.on_surface_variant },
+                    ))
                     .child(div().flex_1().min_w(px(DIM_120_PX)).child(label))
                     // Renamed entries keep showing what they do.
                     .when(!e.label.trim().is_empty(), |el| {
@@ -1293,7 +1283,46 @@ impl StudioView {
                         _ => t("This machine can't restart into the firmware setup").to_string(),
                     }),
             );
-        let preview = self.menu_preview(cfg, p);
+        let (caption, menu) = menu_preview(cfg, p);
+        // A standing menu is drawn on the edge of the card, on the side it
+        // opens on; one lying in the middle of the screen, across the top.
+        let list = div().flex_1().min_w(px(0.0)).child(list);
+        let body = match menu_side(cfg) {
+            Some(on_left) => {
+                let pad = card_padding();
+                let rail = div()
+                    .flex_none()
+                    .self_center()
+                    .py(px(SPACE_10_PX))
+                    .px(px(SPACE_8_PX))
+                    .bg(p.surface_dim.hsla())
+                    .map(|el| {
+                        if on_left {
+                            el.ml(px(-pad)).rounded_r(px(RADIUS_16_PX))
+                        } else {
+                            el.mr(px(-pad)).rounded_l(px(RADIUS_16_PX))
+                        }
+                    })
+                    .child(menu);
+                let row = div().ltr_row().gap(px(SPACE_16_PX));
+                if on_left { row.child(rail).child(list) } else { row.child(list).child(rail) }
+            }
+            None => div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_12_PX))
+                .child(
+                    div()
+                        .w_full()
+                        .py(px(SPACE_14_PX))
+                        .rounded(px(RADIUS_16_PX))
+                        .bg(p.surface_dim.hsla())
+                        .row()
+                        .justify_center()
+                        .child(menu),
+                )
+                .child(list),
+        };
         section(
             t("Menu entries"),
             t(
@@ -1303,151 +1332,11 @@ impl StudioView {
                 .row()
                 .flex_col()
                 .gap(px(SPACE_12_PX))
-                .child(preview)
-                .child(list)
+                .child(caption)
+                .child(body)
                 .child(adds),
             p,
         )
-    }
-
-    /// A miniature of the menu as it will open.
-    fn menu_preview(&self, cfg: &ShellConfig, p: &MandaraPalette) -> AnyElement {
-        let menu = &cfg.session_menu;
-        let visible: Vec<&SessionEntry> = menu.visible().collect();
-        let tiles = visible.iter().enumerate().map(|(i, e)| {
-            let selected = e.kind.id() == menu.default_action;
-            let (bg, fg) = if selected {
-                if e.kind.is_destructive() {
-                    (p.urgent_coral, p.on_primary)
-                } else {
-                    (p.primary, p.on_primary)
-                }
-            } else {
-                (p.surface_container_high, p.on_surface)
-            };
-            div()
-                .relative()
-                .size(px(MINI_TILE_PX))
-                .flex_none()
-                .rounded(px(RADIUS_10_PX))
-                .bg(bg.hsla())
-                .row()
-                .items_center()
-                .justify_center()
-                .child(any_icon(&entry_icon(e), MINI_ICON_PX, fg))
-                .when(menu.show_shortcuts && i < 9, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(1.0))
-                            .inset_end(px(SPACE_3_PX))
-                            .text_size(px(TEXT_9_5_PX))
-                            .text_color(fg.with_alpha(ALPHA_70).hsla())
-                            .child((i + 1).to_string()),
-                    )
-                })
-        });
-        let grid = menu.style == SessionMenuStyle::Grid;
-        let cards = menu.style == SessionMenuStyle::Cards;
-        let cols = usize::from(menu.grid_columns).clamp(1, visible.len().max(1));
-        // Cards: separate tiles with wider gaps, up to five to a line.
-        let per_line = visible.len().clamp(1, MINI_CARDS_PER_LINE);
-        let line_px = |count: usize| count as f32 * (MINI_TILE_PX + SPACE_10_PX) - SPACE_10_PX;
-        let body = match menu.style {
-            SessionMenuStyle::Grid => div()
-                .w(px(cols as f32 * (MINI_TILE_PX + SPACE_6_PX)))
-                .row()
-                .flex_wrap()
-                .gap(px(SPACE_6_PX))
-                .children(tiles),
-            SessionMenuStyle::Cards if menu.cards_layout == SessionCardsLayout::Row => div()
-                .w(px(line_px(per_line)))
-                .row()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(SPACE_10_PX))
-                .children(tiles),
-            SessionMenuStyle::Cards => div()
-                .h(px(line_px(per_line)))
-                .row()
-                .flex_col()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(SPACE_10_PX))
-                .children(tiles),
-            SessionMenuStyle::Dock => div().row().flex_col().gap(px(SPACE_6_PX)).children(tiles),
-        };
-        let hint = match visible.iter().find(|e| e.kind.id() == menu.default_action) {
-            Some(e) => tf("Opens on “{entry}”", &[("entry", &entry_label(e))]),
-            None => t("Opens on the first entry").to_string(),
-        };
-        let title = if grid {
-            t("Grid").to_string()
-        } else if cards {
-            let layout = registry::MENU_CARD_LAYOUTS
-                .iter()
-                .find(|(id, _)| *id == menu.cards_layout.id())
-                .map_or("", |(_, label)| t(label));
-            format!("{} · {layout}", t("Cards"))
-        } else {
-            let position = registry::MENU_POSITIONS
-                .iter()
-                .find(|(id, _)| *id == menu.position.id())
-                .map_or("", |(_, label)| t(label));
-            format!("{} · {position}", t("Edge dock"))
-        };
-        let place = (menu.style == SessionMenuStyle::Dock)
-            .then(|| position_note(cfg, menu.position))
-            .flatten();
-        div()
-            .row()
-            .items_center()
-            .gap(px(SPACE_18_PX))
-            .child(
-                div()
-                    .p(px(SPACE_10_PX))
-                    .rounded(px(RADIUS_16_PX))
-                    .bg(p.surface_dim.hsla())
-                    .child(body),
-            )
-            .child(
-                div()
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_4_PX))
-                    .child(
-                        div()
-                            .text_size(px(TEXT_13_PX))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TEXT_12_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(hint),
-                    )
-                    .when_some(place, |el, note| {
-                        el.child(
-                            div()
-                                .text_size(px(TEXT_12_PX))
-                                .text_color(p.on_surface_variant.hsla())
-                                .child(t(note)),
-                        )
-                    })
-                    .when(menu.hold_to_confirm, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(TEXT_12_PX))
-                                .text_color(p.on_surface_variant.hsla())
-                                .child(tf(
-                                    "Hold {ms} ms to log out, restart or shut down",
-                                    &[("ms", &menu.hold_ms)],
-                                )),
-                        )
-                    }),
-            )
-            .into_any_element()
     }
 
     // ── Hooks ──────────────────────────────────────────────────────────────
@@ -1460,7 +1349,7 @@ impl StudioView {
     ) -> AnyElement {
         let picking = st(cx).picking_event;
         let history = st(cx).hooks.clone();
-        let mut list = div().row().flex_col().gap(px(SPACE_8_PX));
+        let mut list = div().row().flex_col();
         for (i, rule) in cfg.hooks.rules.iter().enumerate() {
             let command = self.list_field(
                 format!("hook-{i}-cmd"),
@@ -1475,7 +1364,7 @@ impl StudioView {
             );
             let on = rule.enabled;
             let event = rule.event;
-            let mut row = row_card(p).child(
+            let mut row = list_row(i, p).child(
                 div()
                     .row()
                     .items_center()
@@ -1809,12 +1698,11 @@ impl StudioView {
 
 // ── Small building blocks ──────────────────────────────────────────────────
 
-fn row_card(p: &MandaraPalette) -> gpui::Div {
+/// Row `i` of an editable list, a hairline between it and the row before.
+fn list_row(i: usize, p: &MandaraPalette) -> gpui::Div {
     div()
-        .p(px(SPACE_10_PX))
-        .clip_rounded()
-        .rounded(px(RADIUS_14_PX))
-        .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+        .py(px(SPACE_10_PX))
+        .when(i > 0, |el| el.border_t_1().border_color(super::grouped::hairline(p)))
         .row()
         .flex_col()
         .gap(px(SPACE_8_PX))
@@ -1932,6 +1820,150 @@ mod tests {
     }
 }
 
+/// The menu as it will open, in miniature: what to say about it, and its
+/// drawing.
+fn menu_preview(cfg: &ShellConfig, p: &MandaraPalette) -> (AnyElement, AnyElement) {
+    let menu = &cfg.session_menu;
+    let visible: Vec<&SessionEntry> = menu.visible().collect();
+    let tiles = visible.iter().enumerate().map(|(i, e)| {
+        let selected = e.kind.id() == menu.default_action;
+        let (bg, fg) = if selected {
+            if e.kind.is_destructive() {
+                (p.urgent_coral, p.on_primary)
+            } else {
+                (p.primary, p.on_primary)
+            }
+        } else {
+            (p.surface_container_high, p.on_surface)
+        };
+        div()
+            .relative()
+            .size(px(MINI_TILE_PX))
+            .flex_none()
+            .rounded(px(RADIUS_10_PX))
+            .bg(bg.hsla())
+            .row()
+            .items_center()
+            .justify_center()
+            .child(any_icon(&entry_icon(e), MINI_ICON_PX, fg))
+            .when(menu.show_shortcuts && i < 9, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(1.0))
+                        .inset_end(px(SPACE_3_PX))
+                        .text_size(px(TEXT_9_5_PX))
+                        .text_color(fg.with_alpha(ALPHA_70).hsla())
+                        .child((i + 1).to_string()),
+                )
+            })
+    });
+    let grid = menu.style == SessionMenuStyle::Grid;
+    let cards = menu.style == SessionMenuStyle::Cards;
+    let cols = usize::from(menu.grid_columns).clamp(1, visible.len().max(1));
+    // Cards: separate tiles with wider gaps, up to five to a line.
+    let per_line = visible.len().clamp(1, MINI_CARDS_PER_LINE);
+    let line_px = |count: usize| count as f32 * (MINI_TILE_PX + SPACE_10_PX) - SPACE_10_PX;
+    let body = match menu.style {
+        SessionMenuStyle::Grid => div()
+            .w(px(cols as f32 * (MINI_TILE_PX + SPACE_6_PX)))
+            .row()
+            .flex_wrap()
+            .gap(px(SPACE_6_PX))
+            .children(tiles),
+        SessionMenuStyle::Cards if menu.cards_layout == SessionCardsLayout::Row => div()
+            .w(px(line_px(per_line)))
+            .row()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(SPACE_10_PX))
+            .children(tiles),
+        SessionMenuStyle::Cards => div()
+            .h(px(line_px(per_line)))
+            .row()
+            .flex_col()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(SPACE_10_PX))
+            .children(tiles),
+        SessionMenuStyle::Dock => div().row().flex_col().gap(px(SPACE_6_PX)).children(tiles),
+    };
+    let hint = match visible.iter().find(|e| e.kind.id() == menu.default_action) {
+        Some(e) => tf("Opens on “{entry}”", &[("entry", &entry_label(e))]),
+        None => t("Opens on the first entry").to_string(),
+    };
+    let title = if grid {
+        t("Grid").to_string()
+    } else if cards {
+        let layout = registry::MENU_CARD_LAYOUTS
+            .iter()
+            .find(|(id, _)| *id == menu.cards_layout.id())
+            .map_or("", |(_, label)| t(label));
+        format!("{} · {layout}", t("Cards"))
+    } else {
+        let position = registry::MENU_POSITIONS
+            .iter()
+            .find(|(id, _)| *id == menu.position.id())
+            .map_or("", |(_, label)| t(label));
+        format!("{} · {position}", t("Edge dock"))
+    };
+    let place = (menu.style == SessionMenuStyle::Dock)
+        .then(|| position_note(cfg, menu.position))
+        .flatten();
+    let caption = div()
+        .row()
+        .flex_col()
+        .gap(px(SPACE_4_PX))
+        .child(
+            div()
+                .text_size(px(TEXT_13_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(TEXT_12_PX))
+                .text_color(p.on_surface_variant.hsla())
+                .child(hint),
+        )
+        .when_some(place, |el, note| {
+            el.child(
+                div()
+                    .text_size(px(TEXT_12_PX))
+                    .text_color(p.on_surface_variant.hsla())
+                    .child(t(note)),
+            )
+        })
+        .when(menu.hold_to_confirm, |el| {
+            el.child(
+                div()
+                    .text_size(px(TEXT_12_PX))
+                    .text_color(p.on_surface_variant.hsla())
+                    .child(tf(
+                        "Hold {ms} ms to log out, restart or shut down",
+                        &[("ms", &menu.hold_ms)],
+                    )),
+            )
+        });
+    (caption.into_any_element(), body.into_any_element())
+}
+
+/// The side of the screen a standing menu opens on (`true`: left); `None`
+/// for a grid or a row of cards, which open in the middle. A menu hanging
+/// from the top or bottom centre stands too, and is drawn on the far edge.
+fn menu_side(cfg: &ShellConfig) -> Option<bool> {
+    let menu = &cfg.session_menu;
+    match menu.style {
+        SessionMenuStyle::Grid => None,
+        SessionMenuStyle::Cards => (menu.cards_layout != SessionCardsLayout::Row).then_some(false),
+        SessionMenuStyle::Dock => Some(match menu.position {
+            SessionMenuPosition::Left => true,
+            SessionMenuPosition::Side => cfg.sidebar_on_right(),
+            SessionMenuPosition::Right | SessionMenuPosition::Top | SessionMenuPosition::Bottom => false,
+        }),
+    }
+}
+
 /// How a top or bottom dock meets `cfg`'s bar (`tk` text for the preview),
 /// so the choice explains itself when the bar can't take it: joined, a card
 /// under a floating bar, or the bare screen edge when the bar is elsewhere.
@@ -1963,6 +1995,21 @@ fn position_note(cfg: &ShellConfig, position: SessionMenuPosition) -> Option<&'s
 mod position_tests {
     use super::*;
     use mandara_config::{BarLayout, BarPosition};
+
+    #[test]
+    fn a_standing_menu_is_drawn_on_the_side_it_opens_on() {
+        let mut cfg = ShellConfig::default();
+        cfg.session_menu.style = SessionMenuStyle::Dock;
+        for (position, left) in [(SessionMenuPosition::Left, true), (SessionMenuPosition::Right, false), (SessionMenuPosition::Side, cfg.sidebar_on_right())] {
+            cfg.session_menu.position = position;
+            assert_eq!(menu_side(&cfg), Some(left), "{position:?}");
+        }
+        cfg.session_menu.style = SessionMenuStyle::Grid;
+        assert_eq!(menu_side(&cfg), None, "a grid lies across the top");
+        cfg.session_menu.style = SessionMenuStyle::Cards;
+        cfg.session_menu.cards_layout = SessionCardsLayout::Row;
+        assert_eq!(menu_side(&cfg), None);
+    }
 
     #[test]
     fn the_preview_says_how_a_centred_dock_meets_the_bar() {

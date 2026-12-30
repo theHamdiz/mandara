@@ -90,8 +90,6 @@ const GROUPS: &[(&str, &[AppTile])] = &[
 
 /// Tiles: narrow enough for four across a normal page, one name per line.
 const TILE_GRID: CardGrid = CardGrid { min_w: 200.0, max_w: 320.0, gap: SPACE_8_PX };
-/// The glyph's rounded square.
-const GLYPH_BOX_PX: f32 = DIM_32_PX;
 
 thread_local! {
     /// Tiles whose details are disclosed (config paths), for this session.
@@ -197,15 +195,7 @@ impl StudioView {
                 toggle_open(path);
                 cx.notify();
             }));
-        let glyph = div()
-            .size(px(GLYPH_BOX_PX))
-            .flex_none()
-            .rounded(px(RADIUS_10_PX))
-            .row()
-            .items_center()
-            .justify_center()
-            .bg(if on { p.primary.with_alpha(ALPHA_16).hsla() } else { p.on_surface.with_alpha(ALPHA_6).hsla() })
-            .child(icon(tile.icon, ICON_16_PX, if on { p.primary } else { p.on_surface_variant }));
+        let glyph = crate::app::grouped::mark(tile.icon, if on { p.primary } else { p.on_surface_variant });
         let header = div()
             .row()
             .items_center()

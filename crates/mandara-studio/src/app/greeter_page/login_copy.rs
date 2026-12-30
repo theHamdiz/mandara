@@ -19,7 +19,6 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_greeter::refresh::{self, Outcome};
 use mandara_i18n::{t, tf};
 use mandara_theme::MandaraPalette;
-use mandara_ui::icons::icon;
 
 use super::GreeterPage;
 use crate::tokens::*;
@@ -117,7 +116,7 @@ impl GreeterPage {
                 .row()
                 .items_center()
                 .gap(px(SPACE_12_PX))
-                .child(div().size(px(DIM_32_PX)).flex_none().rounded(px(RADIUS_10_PX)).bg(p.warning_amber.with_alpha(ALPHA_16).hsla()).row().items_center().justify_center().child(icon("lock", ICON_15_PX, p.warning_amber)))
+                .child(crate::app::grouped::mark("lock", p.warning_amber))
                 .child(
                     div()
                         .flex_1()

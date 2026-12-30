@@ -20,7 +20,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
@@ -279,8 +279,8 @@ impl super::page_tabs::PageTab for TemplatesPanel {
     fn slug(self) -> &'static str {
         TemplatesPanel::slug(self)
     }
-    fn label(self) -> String {
-        tr(self.title())
+    fn label(self) -> &'static str {
+        t(self.title())
     }
     fn icon(self) -> &'static str {
         match self {

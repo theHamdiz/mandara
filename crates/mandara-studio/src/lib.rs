@@ -270,7 +270,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let shortcuts_tab = section.and_then(shortcuts_tab_target);
     let typography_tab = section.and_then(typography_tab_target);
     let auth_tab = section.and_then(auth_tab_target);
-    // `power/<part>` scrolls the Power & idle page to that part.
+    // `power/<part>` scrolls the Idle tab to that part.
     let power_part = section.and_then(|t| t.strip_prefix("power/")).map(str::to_string);
     let cursor = section.is_some_and(cursor_target);
     let icon_themes = section.is_some_and(icons_target);
@@ -405,6 +405,7 @@ pub(crate) fn client_controls(decorations: gpui::Decorations, compositor: Option
 /// Lets go of what only a window that is seen needs.
 pub(crate) fn follow_visibility(window: &mut gpui::Window, cx: &mut gpui::Context<StudioView>) {
     cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
+        view.on_screen(window.is_visible());
         view.market_visibility(window.is_visible());
         if !window.is_visible() {
             // Nothing draws a hidden window, so no page can do it.
@@ -806,7 +807,13 @@ mod tests {
     fn power_deep_links_open_the_power_page_only() {
         assert_eq!(resolve_section("power/hooks"), Some(Section::Power));
         assert!(plugin_target("power/hooks").is_none(), "power parts aren't plugin ids");
-        assert!(app::power_page::PARTS.contains(&"hooks"));
+        // The names from before the page had tabs: a tab, or a part of Idle.
+        for (name, tab) in [("status", "idle"), ("timeouts", "idle"), ("idle", "idle"), ("commands", "idle"), ("battery", "battery"), ("menu", "session-menu"), ("hooks", "hooks")] {
+            assert_eq!(section_tab_target(&format!("power/{name}")).map(|t| t.slug), Some(tab), "{name}");
+        }
+        for part in app::power_page::PARTS {
+            assert_eq!(section_tab_target(&format!("power/{part}")).map(|t| t.slug), Some("idle"), "{part}");
+        }
     }
 
     #[test]

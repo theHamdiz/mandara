@@ -25,12 +25,11 @@ impl PageTab for AuthTab {
             Self::Lock => "lock",
         }
     }
-    fn label(self) -> String {
+    fn label(self) -> &'static str {
         t(match self {
             Self::Login => "Login",
             Self::Lock => "Lock",
         })
-        .into()
     }
     fn icon(self) -> &'static str {
         match self {
