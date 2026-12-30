@@ -211,8 +211,14 @@ impl ShellConfig {
     /// The dock's settings as drawn: sanitized, and moved to the bottom
     /// edge while a side bar holds its edge (the two can't share one).
     pub fn dock_sanitized(&self) -> crate::dock::DockConfig {
-        use crate::dock::DockPosition;
         let mut d = self.dock.sanitized();
+        d.position = self.dock_position();
+        d
+    }
+
+    /// The edge the dock is drawn at ([`Self::dock_sanitized`]).
+    pub fn dock_position(&self) -> crate::dock::DockPosition {
+        use crate::dock::DockPosition;
         // Any bar or side bar holds a left / right edge (the two can't share
         // one).
         let bar_takes = |edge: BarPosition| {
@@ -220,15 +226,12 @@ impl ShellConfig {
                 .in_order()
                 .any(|(_, bar)| bar.enabled && bar.position == edge)
         };
-        let taken = match d.position {
+        let taken = match self.dock.position {
             DockPosition::Left => bar_takes(BarPosition::Left) || self.side_bar_on(false),
             DockPosition::Right => bar_takes(BarPosition::Right) || self.side_bar_on(true),
             _ => false,
         };
-        if taken {
-            d.position = DockPosition::Bottom;
-        }
-        d
+        if taken { DockPosition::Bottom } else { self.dock.position }
     }
 
     /// The bar that reaches the bottom edge on `output`, as the bars stack
@@ -255,10 +258,7 @@ impl ShellConfig {
     pub fn dock_inline_blocker(&self, monitor: Option<&str>) -> Option<DockInlineBlocker> {
         use crate::dock::DockPosition;
 
-        // (A bottom dock stays there; only the others may be moved.)
-        if self.dock.position != DockPosition::Bottom
-            && self.dock_sanitized().position != DockPosition::Bottom
-        {
+        if self.dock_position() != DockPosition::Bottom {
             return Some(DockInlineBlocker::DockNotBottom);
         }
         if let Some(name) = monitor {

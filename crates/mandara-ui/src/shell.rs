@@ -5665,7 +5665,7 @@ impl ExclusionView {
 
     /// The dock's part of the strip at `position`.
     pub(crate) fn dock_zone(position: BarPosition, cfg: &ShellConfig, live: &crate::bar::gaps::Live) -> f32 {
-        if live.dock == DockRoom::Own || crate::plugins::dock::bar_edge(cfg.dock.position) != position {
+        if live.dock == DockRoom::Own || position != BarPosition::Bottom {
             return 0.0;
         }
         cfg.dock_sanitized().reserved().unwrap_or_default()
