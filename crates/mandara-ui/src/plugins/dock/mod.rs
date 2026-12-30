@@ -2502,9 +2502,15 @@ fn classify_existing_surface(
     }
 }
 
-/// Outputs where an inline dock is currently in fallback mode above the bar.
+/// Where a dock that shares the bar's edge stands: those who keep its room
+/// follow this.
 #[derive(Default)]
-struct InlineFallbacks(std::collections::BTreeSet<String>);
+struct InlineFallbacks {
+    /// Outputs where it found too little room, and stands above the bar.
+    fell_back: std::collections::BTreeSet<String>,
+    /// Outputs whose bar has nothing between its pills any more.
+    clear: std::collections::BTreeSet<String>,
+}
 impl Global for InlineFallbacks {}
 
 /// Who keeps windows clear of the dock on one output.
@@ -2513,7 +2519,7 @@ pub enum DockRoom {
     /// The dock itself; also where there is none.
     #[default]
     Own,
-    /// The strip of the bar whose pills it sits between, or is about to.
+    /// The strip of the bar whose pills it sits between.
     BetweenPills,
     /// The strip of the bar on its edge: the dock comes after the bar.
     AfterBar,
@@ -2524,13 +2530,14 @@ pub(crate) fn room_on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App
     if !cfg.dock_enabled() || !crate::outputs::geometries(cx).iter().position(|o| o.name == monitor).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
         return DockRoom::Own;
     }
-    room_for(cfg, monitor, is_inline_fallback(monitor, cx))
+    room_for(cfg, monitor, inline_active_for(cfg, monitor, cx))
 }
 
-/// [`room_on`] an output the dock shows on; `fallback`: it found too little
-/// room between the pills there.
-fn room_for(cfg: &mandara_config::ShellConfig, monitor: &str, fallback: bool) -> DockRoom {
-    if !fallback && cfg.dock_can_share_bar_edge(Some(monitor)) {
+/// [`room_on`] an output the dock shows on; `between_pills`: it sits there,
+/// not just may ([`inline_active_for`]). Until then it stands above the bar,
+/// with its room.
+fn room_for(cfg: &mandara_config::ShellConfig, monitor: &str, between_pills: bool) -> DockRoom {
+    if between_pills {
         return DockRoom::BetweenPills;
     }
     let reserves = cfg.dock.reserve_space && cfg.dock.auto_hide == DockAutoHide::Never;
@@ -2550,14 +2557,14 @@ pub(crate) fn on_inline_fallback(cx: &mut App, f: impl FnMut(&mut App) + 'static
 }
 
 pub(crate) fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
-    cx.try_global::<InlineFallbacks>().is_some_and(|f| f.0.contains(monitor))
+    cx.try_global::<InlineFallbacks>().is_some_and(|f| f.fell_back.contains(monitor))
 }
 
 fn set_inline_fallback(monitor: &str, fallback: bool, cx: &mut App) {
     if is_inline_fallback(monitor, cx) == fallback {
         return;
     }
-    let set = &mut cx.default_global::<InlineFallbacks>().0;
+    let set = &mut cx.default_global::<InlineFallbacks>().fell_back;
     if fallback {
         set.insert(monitor.to_string());
     } else {
@@ -2574,6 +2581,17 @@ fn inline_active_for(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App)
 /// Called by the bar when an output's pill gap changes so the dock re-fits or
 /// reopens between the pills without waiting for another event.
 pub fn notify_inline_span(monitor: &str, cx: &mut App) {
+    // The strip, cards and panels hear of it once the dock may move in, or
+    // has to move out, not of every step of a pill.
+    let clear = crate::bar::gaps::inline_span(monitor, cx).is_some_and(|s| s.center_empty);
+    if clear != cx.try_global::<InlineFallbacks>().is_some_and(|f| f.clear.contains(monitor)) {
+        let set = &mut cx.default_global::<InlineFallbacks>().clear;
+        if clear {
+            set.insert(monitor.to_string());
+        } else {
+            set.remove(monitor);
+        }
+    }
     if let Some(docks) = cx.try_global::<Docks>() {
         let handles: smallvec::SmallVec<[_; 2]> = docks.0.iter().filter(|(n, ..)| n == monitor).map(|(_, _, h)| *h).collect();
         for h in handles {
@@ -3230,16 +3248,17 @@ mod tests {
         assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
         cfg.dock.position = DockPosition::Bottom;
 
-        // Between the pills, until there is too little room there.
+        // Between the pills once it sits there. While the last pill leaves, or
+        // with too little room, it stands above the bar with its own room.
         cfg.bar_mut().layout = BarLayout::FloatingPills;
         cfg.bar_mut().center.clear();
         cfg.dock.share_bar_edge = true;
-        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::BetweenPills);
-        assert_eq!(room_for(&cfg, "DP-1", true), DockRoom::AfterBar);
+        assert_eq!(room_for(&cfg, "DP-1", true), DockRoom::BetweenPills);
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
 
         // Windows go under it: it reserves nothing anywhere.
         cfg.dock.reserve_space = false;
-        assert_eq!(room_for(&cfg, "DP-1", true), DockRoom::Own);
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::Own);
     }
 
     #[test]

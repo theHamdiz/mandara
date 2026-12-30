@@ -729,6 +729,7 @@ type ConfigKey = (
     mandara_config::Locale,
     (Vec<String>, Vec<String>),
     mandara_config::dock::DockConfig,
+    mandara_config::side_bars::SideBarsConfig,
 );
 
 fn config_key(cfg: &ShellConfig) -> ConfigKey {
@@ -740,8 +741,10 @@ fn config_key(cfg: &ShellConfig) -> ConfigKey {
         cfg.displays.clone(),
         cfg.general.locale,
         (cfg.plugins.enabled.clone(), cfg.plugins.disabled.clone()),
-        // And the dock, whose room the bar's strip keeps.
+        // And the dock, whose room the bar's strip keeps, and the side bars,
+        // which keep it out of the bar while they are joined.
         cfg.dock.clone(),
+        cfg.side_bars.clone(),
     )
 }
 
@@ -833,6 +836,14 @@ mod tests {
             height: h,
             mode: None,
         }
+    }
+
+    #[test]
+    fn joining_the_side_bars_moves_the_cards() {
+        let mut cfg = ShellConfig::default();
+        let apart = config_key(&cfg);
+        cfg.side_bars.joined = !cfg.side_bars.joined;
+        assert!(config_key(&cfg) != apart);
     }
 
     #[test]
