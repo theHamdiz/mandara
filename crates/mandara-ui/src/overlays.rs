@@ -2791,6 +2791,8 @@ pub struct LauncherView {
     /// The plain list's first row on screen: the wheel moves it, and it
     /// follows the selection only when that leaves the rows on screen.
     top: usize,
+    /// Rows the plain list had room for last frame.
+    page: usize,
     /// Touchpad travel not yet turned into a row step (logical px).
     wheel: f32,
     /// A wheel step moved the selection: rows sliding under a still pointer
@@ -2916,6 +2918,12 @@ fn follow_prefix_settings(
 fn list_top(top: usize, selected: usize, rows: usize, count: usize) -> usize {
     let first = (selected + 1).saturating_sub(rows);
     top.min(count.saturating_sub(rows)).clamp(first, selected.max(first))
+}
+
+/// `top` after the wheel turned by `by` rows, inside a list of `count` rows
+/// showing `rows`.
+fn wheel_top(top: usize, by: isize, rows: usize, count: usize) -> usize {
+    top.saturating_add_signed(by).min(count.saturating_sub(rows))
 }
 
 impl LauncherView {
@@ -3169,6 +3177,7 @@ impl LauncherView {
             rect: (0.0, 0.0, 0.0, 0.0),
             selected: 0,
             top: 0,
+            page: 0,
             wheel: 0.0,
             wheel_hold: false,
             rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
@@ -3646,8 +3655,9 @@ impl LauncherView {
         }
         let next = self.selected as isize + rows as isize * step as isize;
         self.selected = next.clamp(0, count as isize - 1) as usize;
-        // The next frame keeps it inside the list.
-        self.top = self.top.saturating_add_signed(rows as isize * step as isize);
+        // Several wheel events can arrive before the next frame: none may
+        // leave the list, or turning back would first undo the excess.
+        self.top = wheel_top(self.top, rows as isize * step as isize, self.page, count);
         self.wheel_hold = true;
         cx.stop_propagation();
         cx.notify();
@@ -5060,6 +5070,7 @@ impl Render for LauncherView {
         } else {
             let rows = n.min(max_rows);
             self.top = list_top(self.top, self.selected, max_rows, n);
+            self.page = max_rows;
             (
                 if rows == 0 {
                     row_h
@@ -7097,6 +7108,17 @@ mod tests {
     }
 
     #[test]
+    fn turning_the_wheel_back_at_the_end_moves_the_list_at_once() {
+        // 48 rows, 8 on screen, on the last page: down, down, up without a
+        // frame in between.
+        let down = wheel_top(wheel_top(40, 1, 8, 48), 1, 8, 48);
+        assert_eq!(down, 40);
+        assert_eq!(wheel_top(down, -1, 8, 48), 39);
+        assert_eq!(wheel_top(0, -3, 8, 48), 0);
+        assert_eq!(wheel_top(0, 3, 8, 5), 0);
+    }
+
+    #[test]
     fn spilled_clipboard_completion_clears_inflight_when_closing_and_guards_stale_seq() {
         let mut inflight = Some("key-2".to_string());
         let mut task = Some(());
@@ -7220,6 +7242,7 @@ mod tests {
                 rect: (0.0, 0.0, 0.0, 0.0),
                 selected: 0,
                 top: 0,
+                page: 0,
                 wheel: 0.0,
                 wheel_hold: false,
                 rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
