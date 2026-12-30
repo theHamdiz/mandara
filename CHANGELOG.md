@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Window rules can decide how a window opens.
+
+### New
+
+- **Window rules say how a window opens.** Open an app in fullscreen, maximized
+  or without taking the focus: three new options under Studio → Compositor →
+  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+
 ## 0.77.0 — 2026-12-30
 
 Studio's desktop pages are tidied into tabs, so every setting is a glance away.
@@ -25,12 +33,6 @@ and Maintenance reports only what matters to you.
   magnification or material and see it right above.
 - **The launcher's search sources fit in one short list.** Each has its prefix, its
   switch and whether plain searches include it on a single row.
-
-### New
-
-- **Window rules say how a window opens.** Open an app in fullscreen, maximized
-  or without taking the focus: three new options under Studio → Compositor →
-  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
 
 ### Fixed
 
