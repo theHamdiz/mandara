@@ -41,7 +41,10 @@ two rows.
 
 - **A generated look starts from a clear desktop.** Widgets of the theme before it
   no longer lie across it. Yours are set aside, and come back with *Put back* or
-  any other look.
+  one of the ready-made looks.
+- **Clock dials are easier to read.** On an analog clock with the day in its dial,
+  the day takes the place of a number and no longer covers it, and on dials that
+  aren't round the hour marks stay inside.
 - **The dock always stands above a bar on its edge.** Moving the bar to the
   dock's edge, or switching the dock off and on, could leave it on top of the
   bar's items. Its menus open right at their icons there too.
