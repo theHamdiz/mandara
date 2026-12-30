@@ -12889,3 +12889,7 @@
 "Which art style do you like?" = "Какой художественный стиль вам нравится?"
 "Woven star" = "Переплетённая звезда"
 "Zen" = "Дзен"
+"Show window thumbnails above running apps on hover (anchored above the maximum zoom height)" = "Показывать миниатюры окон над запущенными приложениями при наведении (выше максимального увеличения)"
+"Preview width" = "Ширина предпросмотра"
+"Width of each window preview card" = "Ширина каждой карточки предпросмотра окна"
+"Most window preview cards shown before scrolling sideways" = "Максимум карточек предпросмотра до горизонтальной прокрутки"

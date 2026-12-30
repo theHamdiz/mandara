@@ -12513,3 +12513,7 @@
 "Which art style do you like?" = "Bạn thích phong cách nghệ thuật nào?"
 "Woven star" = "Ngôi sao đan"
 "Zen" = "Thiền"
+"Show window thumbnails above running apps on hover (anchored above the maximum zoom height)" = "Hiển thị hình thu nhỏ cửa sổ phía trên ứng dụng đang chạy khi di chuột (cố định trên mức phóng to tối đa)"
+"Preview width" = "Chiều rộng xem trước"
+"Width of each window preview card" = "Chiều rộng mỗi thẻ xem trước cửa sổ"
+"Most window preview cards shown before scrolling sideways" = "Số thẻ xem trước tối đa trước khi cuộn ngang"

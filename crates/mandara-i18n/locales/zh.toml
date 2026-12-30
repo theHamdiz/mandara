@@ -12850,3 +12850,7 @@
 "Which art style do you like?" = "你喜欢哪种艺术风格？"
 "Woven star" = "编织星形"
 "Zen" = "禅意"
+"Show window thumbnails above running apps on hover (anchored above the maximum zoom height)" = "悬停时在运行中的应用上方显示窗口缩略图（固定在最大放大高度之上）"
+"Preview width" = "预览宽度"
+"Width of each window preview card" = "每张窗口预览卡片的宽度"
+"Most window preview cards shown before scrolling sideways" = "横向滚动前显示的最大预览卡片数"

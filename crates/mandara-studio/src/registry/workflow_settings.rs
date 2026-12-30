@@ -94,6 +94,7 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         "/dock/separator_style" if !d.separator => Some(tk("Turn on Separators first")),
         "/dock/hover_lift" if d.motion.hover != mandara_config::dock::HoverMotion::Lift => Some(tk("For the Lift hover (Motion → Dock)")),
         "/dock/tooltip_style" | "/dock/tooltip_delay_ms" if !d.tooltips => Some(tk("Turn on Show names on hover first")),
+        "/dock/preview_width" | "/dock/preview_count" if !d.window_previews => Some(tk("Turn on window previews first")),
         "/dock/magnify" | "/dock/magnify_spread" if !d.magnification => Some(tk("Turn on Magnification first")),
         "/dock/share_bar_edge" => match cfg.dock_inline_blocker(None) {
             Some(mandara_config::DockInlineBlocker::DockNotBottom) => Some(tk("Place the dock on the bottom edge first")),
@@ -238,6 +239,9 @@ pub fn entries() -> Vec<Setting> {
         s(Dock, DOCK_BEHAVIOUR, "/dock/tooltips", tk("Show names on hover"), tk("A label above the icon under the pointer"), Toggle),
         s(Dock, DOCK_BEHAVIOUR, "/dock/tooltip_style", tk("Name label"), tk("A small pill, or the dock's own glass and grain"), Choice(TOOLTIP_STYLES)),
         s(Dock, DOCK_BEHAVIOUR, "/dock/tooltip_delay_ms", tk("Name delay"), tk("How long the pointer rests on an icon before its name shows; then it follows the pointer at once"), span(dock_ranges::TOOLTIP_DELAY_MS, " ms")),
+        s(Dock, DOCK_BEHAVIOUR, "/dock/window_previews", tk("Window previews"), tk("Show window thumbnails above running apps on hover (anchored above the maximum zoom height)"), Toggle),
+        s(Dock, DOCK_BEHAVIOUR, "/dock/preview_width", tk("Preview width"), tk("Width of each window preview card"), span(mandara_config::taskbar::ranges::PREVIEW_WIDTH, " px")),
+        s(Dock, DOCK_BEHAVIOUR, "/dock/preview_count", tk("Previews side by side"), tk("Most window preview cards shown before scrolling sideways"), span(mandara_config::taskbar::ranges::PREVIEW_COUNT, "")),
         s(Dock, DOCK_APPS, "/dock/show_running", tk("Show running apps"), tk("Also show apps that aren't kept in the dock while they run"), Toggle),
         s(Dock, DOCK_APPS, "/dock/indicator", tk("Show indicators for open applications"), tk("Under each running app"), Choice(INDICATORS)),
         s(Dock, DOCK_APPS, "/dock/show_recent", tk("Show suggested and recent apps in Dock"), tk("Apps you used lately, after the running ones"), Toggle),
