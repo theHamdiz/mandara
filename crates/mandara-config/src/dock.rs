@@ -435,6 +435,22 @@ impl DockClickBehavior {
     pub const ALL: [Self; 2] = [Self::FocusCycle, Self::MinimizeRestore];
 }
 
+/// What a middle-click on a running app does (`dock.middle_click`). An app
+/// without windows opens either way.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockMiddleClick {
+    /// Open another window.
+    #[default]
+    NewWindow,
+    /// Close the app's focused window, or its first one.
+    CloseWindow,
+}
+
+impl DockMiddleClick {
+    pub const ALL: [Self; 2] = [Self::NewWindow, Self::CloseWindow];
+}
+
 /// How the dock shows and hides, auto-hide included (`[dock.motion] reveal`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -707,6 +723,8 @@ pub struct DockConfig {
     pub spring_feel: DockSpringFeel,
     /// Left-click on a running app: focus/cycle or minimize/restore.
     pub click_behavior: DockClickBehavior,
+    /// Middle-click on a running app: another window, or close one.
+    pub middle_click: DockMiddleClick,
     /// Bake irregular theme icons into freestanding squircles (disk-cached).
     pub auto_squircle: bool,
 
@@ -809,6 +827,7 @@ impl Default for DockConfig {
             magnify_spread: defaults::DOCK_MAGNIFY_SPREAD,
             spring_feel: DockSpringFeel::default(),
             click_behavior: DockClickBehavior::default(),
+            middle_click: DockMiddleClick::default(),
             auto_squircle: true,
             stacks: vec![DockStack::default()],
             stack_items: defaults::DOCK_STACK_ITEMS,
@@ -1479,6 +1498,7 @@ mod tests {
             ids(&DockClickBehavior::ALL),
             ["focus-cycle", "minimize-restore"]
         );
+        assert_eq!(ids(&DockMiddleClick::ALL), ["new-window", "close-window"]);
     }
 
     #[test]
@@ -1486,6 +1506,7 @@ mod tests {
         let old: DockConfig = toml::from_str("icon_size = 48\nmagnification = true\n").unwrap();
         assert_eq!(old.spring_feel, DockSpringFeel::Crisp);
         assert_eq!(old.click_behavior, DockClickBehavior::FocusCycle);
+        assert_eq!(old.middle_click, DockMiddleClick::NewWindow);
         assert!(old.auto_squircle);
         assert_eq!(DockConfig::default().icon_size, defaults::DOCK_ICON_PX);
         assert_eq!(DockSpringFeel::Crisp.magnify(), (1900.0, 74.0));

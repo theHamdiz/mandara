@@ -22,6 +22,9 @@ to another output.
 - **Window rules say how a window opens.** Open an app in fullscreen, maximized
   or without taking the focus: three new options under Studio → Compositor →
   Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+- **Pick what a middle click does in the dock.** Open another window of the app,
+  as before, or close the one in front: Studio → Dock → Behaviour → *Middle
+  click*. Thanks to @kamikaze211 for the idea.
 
 ### Fixed
 

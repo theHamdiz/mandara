@@ -5447,6 +5447,7 @@ New sound from a matching app goes to the chosen device, e.g. calls to a headset
 New tab
 New variations
 New wallpaper at login
+New window
 New window side
 New windows become master
 New-tab button
@@ -6042,6 +6043,7 @@ On Oscar Wilde
 On Providence
 On Wikimedia Commons
 On a click
+On a running app: open another window, or close the one in front
 On battery
 On battery — the battery timeouts apply
 On for {time}

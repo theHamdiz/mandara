@@ -12878,3 +12878,4 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} hat nicht geantwortet. Schließe diese Übersicht und öffne sie erneut, um es noch einmal zu versuchen."
 "No description in your config" = "Keine Beschreibung in deiner Konfiguration"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} kann das nicht. Die farbigen Buchstaben stehen für die Compositors, die es können."
+"On a running app: open another window, or close the one in front" = "Auf einer laufenden App: ein weiteres Fenster öffnen oder das vorderste schließen"

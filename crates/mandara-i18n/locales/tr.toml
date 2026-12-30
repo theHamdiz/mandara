@@ -12879,3 +12879,4 @@
 "{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} yanıt vermedi. Yeniden denemek için bu sayfayı kapatıp tekrar aç."
 "No description in your config" = "Yapılandırmanda açıklama yok"
 "{compositor} can't do this. The coloured letters are the compositors that can." = "{compositor} bunu yapamıyor. Renkli harfler yapabilen compositor’lardır."
+"On a running app: open another window, or close the one in front" = "Çalışan bir uygulamada: başka bir pencere açar ya da öndekini kapatır"

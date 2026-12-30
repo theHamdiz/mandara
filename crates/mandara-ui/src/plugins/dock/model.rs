@@ -371,6 +371,15 @@ pub fn focus_cycle_target(windows: &[Toplevel], forward: bool) -> Option<&Toplev
     }
 }
 
+/// The window a middle click closes: the focused one, else the one used last
+/// (`windows` arrives in MRU order). `None` opens a window instead.
+pub fn middle_click_closes(action: mandara_config::dock::DockMiddleClick, windows: &[Toplevel]) -> Option<u64> {
+    match action {
+        mandara_config::dock::DockMiddleClick::NewWindow => None,
+        mandara_config::dock::DockMiddleClick::CloseWindow => windows.iter().find(|w| w.activated).or(windows.first()).map(|w| w.id),
+    }
+}
+
 // ── Curves ───────────────────────────────────────────────────────────────
 
 /// Magnification of an icon whose centre is `dist` icon-sizes from the
@@ -1654,6 +1663,17 @@ mod tests {
             back.push(previous);
         }
         assert_eq!(back, vec![20, 10, 30], "and the same way back");
+    }
+
+    #[test]
+    fn a_middle_click_opens_a_window_or_closes_the_one_in_front() {
+        use mandara_config::dock::DockMiddleClick::{CloseWindow, NewWindow};
+        let mut windows = vec![win(30, "foot"), win(10, "foot")];
+        assert_eq!(middle_click_closes(NewWindow, &windows), None);
+        assert_eq!(middle_click_closes(CloseWindow, &windows), Some(30), "none focused: the one used last");
+        windows[1].activated = true;
+        assert_eq!(middle_click_closes(CloseWindow, &windows), Some(10));
+        assert_eq!(middle_click_closes(CloseWindow, &[]), None, "nothing to close: the app opens");
     }
 
     #[test]
