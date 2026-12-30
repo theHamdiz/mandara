@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 
+use mandara_config::desktop_widgets::PetAnimal;
+
 use crate::backdrop::widgets::layout::Picture;
+use crate::backdrop::widgets::pets::{self, sprites::Pose};
 
 /// Pictures larger than this many px on their longest side are never
 /// decoded (a widget is never that big).
@@ -33,7 +36,14 @@ struct Pictures {
     apps_loading: bool,
     /// Keys asked for since the last [`retain_asked`]: the rest is dropped.
     asked: HashSet<(PathBuf, u32)>,
+    /// Pets drawn at the size they are shown, kept like the pictures.
+    pets: HashMap<PetKey, Option<pets::Drawn>>,
+    drawing: HashSet<PetKey>,
+    pets_asked: HashSet<PetKey>,
 }
+
+/// The animal, its coat, its size in px and what it is doing.
+type PetKey = (PetAnimal, u32, u32, Pose);
 
 impl Global for Pictures {}
 
@@ -72,7 +82,31 @@ pub fn picture(path: &Path, edge: u32, cx: &mut App) -> Option<Picture> {
     None
 }
 
-/// Forgets every picture not asked for since the last call (a widget was
+/// A pet drawn `px` large, once ready; the first call draws it in the
+/// background.
+pub fn pet(animal: PetAnimal, coat: u32, px: u32, pose: Pose, cx: &mut App) -> Option<pets::Drawn> {
+    let key = (animal, coat, px.min(pets::sprites::MAX_PX), pose);
+    let s = state(cx);
+    s.pets_asked.insert(key);
+    if let Some(p) = s.pets.get(&key) {
+        return p.clone();
+    }
+    if s.drawing.insert(key) {
+        cx.spawn(async move |cx| {
+            let drawn = cx.background_executor().spawn(async move { pets::Drawn::new(key.0, key.1, key.2, key.3) }).await;
+            cx.update(|cx| {
+                let s = state(cx);
+                s.drawing.remove(&key);
+                s.pets.insert(key, drawn);
+                crate::backdrop::refresh(cx);
+            });
+        })
+        .detach();
+    }
+    None
+}
+
+/// Forgets every picture and pet not asked for since the last call (a widget was
 /// removed or shows another one).
 pub fn retain_asked(cx: &mut App) {
     if !cx.has_global::<Pictures>() {
@@ -81,6 +115,8 @@ pub fn retain_asked(cx: &mut App) {
     let s = cx.global_mut::<Pictures>();
     let asked = std::mem::take(&mut s.asked);
     s.ready.retain(|k, _| asked.contains(k));
+    let asked = std::mem::take(&mut s.pets_asked);
+    s.pets.retain(|k, _| asked.contains(k));
 }
 
 /// Picture files in `folder`, sorted by name (listed again every few

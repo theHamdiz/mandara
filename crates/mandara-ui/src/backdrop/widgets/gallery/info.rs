@@ -63,6 +63,8 @@ const COVER_MIN_PX: u32 = 16;
 const COVER_MAX_PX: u32 = 256;
 /// A cover is this share of the picture's long side.
 const COVER_SHARE: u32 = 5;
+/// A pet is drawn at most this large for a preview.
+const PET_MAX_PX: u32 = 320;
 /// The glyph on a cover, as a share of its width.
 const COVER_GLYPH: f32 = 0.5;
 /// The search field's width in a gallery picture, reference px: the
@@ -111,6 +113,11 @@ pub fn populate(scene: &mut WidgetScene, widget: &DesktopWidget, palette: Option
         }
         WidgetKind::AiUsage(a) if a.read_logs => {
             d.ai_usage.insert(widget.id.clone(), ready(tokens()));
+        }
+        WidgetKind::Pet(x) => {
+            if let Some(drawn) = super::super::pets::Drawn::new(x.animal, x.coat, picture_px.min(PET_MAX_PX), super::super::pets::sprites::Pose::Still) {
+                d.pets.insert(widget.id.clone(), drawn);
+            }
         }
         WidgetKind::Games(g) => d.games = ready(games(count(g.count, ranges::GAMES) as usize, palette, picture_px)),
         _ => {}

@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use mandara_i18n::tk;
+
 use crate::desktop_widgets::{Calendar, Look, PlateShape, TextOptions};
 
 /// Bounds and defaults (reference px at a 1080 px tall display unless
@@ -516,11 +518,43 @@ impl Default for PaletteWidget {
 
 // ── Fun ──────────────────────────────────────────────────────────────────
 
-/// A little cat on the desktop that breathes, blinks, sleeps at night,
-/// bobs along to music and purrs when you click it.
+/// Which pet keeps you company.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PetAnimal {
+    #[default]
+    Cat,
+    Dog,
+    Rabbit,
+    Fox,
+}
+
+impl PetAnimal {
+    pub const ALL: [Self; 4] = [Self::Cat, Self::Dog, Self::Rabbit, Self::Fox];
+
+    /// Its coats (catalog keys); `coat` counts them from 1.
+    pub fn coats(self) -> &'static [&'static str] {
+        const CAT: [&str; 4] = [tk("Ginger tabby"), tk("Grey tabby"), tk("Tuxedo"), tk("Siamese")];
+        const DOG: [&str; 4] = [tk("Red"), tk("Black and tan"), tk("Cream"), tk("Grey and white")];
+        const RABBIT: [&str; 4] = [tk("Wild brown"), tk("White"), tk("Blue-grey"), tk("Dutch")];
+        const FOX: [&str; 3] = [tk("Red"), tk("Arctic"), tk("Silver")];
+        match self {
+            Self::Cat => &CAT,
+            Self::Dog => &DOG,
+            Self::Rabbit => &RABBIT,
+            Self::Fox => &FOX,
+        }
+    }
+}
+
+/// A pet on the desktop that breathes, blinks, looks around, sleeps at
+/// night, sways to music and enjoys a click.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PetWidget {
+    pub animal: PetAnimal,
+    /// Which of its coats, from 1 (past the last: the last).
+    pub coat: u32,
     pub size: f32,
     /// Its name, shown when you click it (empty = none).
     pub name: String,
@@ -530,7 +564,7 @@ pub struct PetWidget {
 
 impl Default for PetWidget {
     fn default() -> Self {
-        Self { size: ranges::PET_SIZE_DEFAULT_PX, name: String::new(), look: Look::default(), locale: TextOptions::default() }
+        Self { animal: PetAnimal::Cat, coat: 1, size: ranges::PET_SIZE_DEFAULT_PX, name: String::new(), look: Look::default(), locale: TextOptions::default() }
     }
 }
 

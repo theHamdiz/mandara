@@ -1116,6 +1116,12 @@ fn identity_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_w
                     }
                 }
             }
+            K::Pet(x) => {
+                let pose = if widgets::pets::asleep(&chrono::Local::now()) { widgets::pets::sprites::Pose::Asleep } else { widgets::pets::sprites::Pose::Awake };
+                if let Some(drawn) = crate::desktop_media::pet(x.animal, x.coat, edge(x.size, w.place.scale()), pose, cx) {
+                    d.pets.insert(w.id.clone(), drawn);
+                }
+            }
             K::Sticker(st) if !st.image.trim().is_empty() => {
                 let path = mandara_config::paths::expand_tilde(st.image.trim());
                 if let Some(pic) = crate::desktop_media::picture(&path, edge(st.size, w.place.scale()), cx) {

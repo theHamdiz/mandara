@@ -142,7 +142,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Desktop productivity** | Your to-dos, a sticky note, the focus timer, a quote and notebook tabs on the desktop; tick tasks and run the timer right there |
 | **Desktop sky** | The sun's arc from sunrise to sunset, tonight's moon and a globe lit where the sun is now |
 | **Desktop shortcuts and you** | A profile card, launch tiles for apps, folders and links, quick toggles, volume and brightness sliders and your theme's palette |
-| **Desktop fun** | A little cat, soap bubbles, a photo frame and stickers on the desktop |
+| **Desktop fun** | A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop |
 | **Desktop info** | A machine card, screen time, the next prayer, a search field, an "at a glance" line, your GitHub year, exchange rates, AI usage and your Steam games (the online ones fetch only once you switch that on) |
 
 See [Connected plugins](integrations.md) for setup, API keys and privacy.

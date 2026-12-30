@@ -249,6 +249,8 @@ const FONTS: [(FontRole, &str); 6] =
 const EFFECTS: [(Effect, &str); 3] = [(Effect::None, tk("None")), (Effect::Shadow, tk("Shadow")), (Effect::Glow, tk("Glow"))];
 const ALIGNS: [(Align, &str); 4] = [(Align::Auto, tk("With the anchor")), (Align::Start, tk("Start")), (Align::Center, tk("Centre")), (Align::End, tk("End"))];
 const PLATES: [(Plate, &str); 3] = [(Plate::None, tk("None")), (Plate::Glass, tk("Glass")), (Plate::Solid, tk("Solid"))];
+const PETS: [(dw::PetAnimal, &str); 4] = [(dw::PetAnimal::Cat, tk("Cat")), (dw::PetAnimal::Dog, tk("Dog")), (dw::PetAnimal::Rabbit, tk("Rabbit")), (dw::PetAnimal::Fox, tk("Fox"))];
+
 const SHAPES: [(PlateShape, &str); 9] = [
     (PlateShape::Rect, tk("Rectangle")),
     (PlateShape::Circle, tk("Circle")),
@@ -1441,6 +1443,15 @@ impl StudioView {
                 rows.push(toggle_row(p, t("Names and codes"), &id, "plabels", x.labels, palette_set(|x, v| x.labels = v), cx));
             }
             WidgetKind::Pet(x) => {
+                rows.push(choice_row(t("Animal"), &id, "petkind", x.animal, &PETS, pet_set(|x, v| {
+                    if x.animal != v {
+                        x.coat = 1;
+                    }
+                    x.animal = v;
+                }), p, cx));
+                let coats: Vec<(u32, &'static str)> = (1..).zip(x.animal.coats().iter().copied()).collect();
+                let coat = x.coat.clamp(1, coats.len() as u32);
+                rows.push(choice_row(t("Coat"), &id, "petcoat", coat, &coats, pet_set(|x, v| x.coat = v), p, cx));
                 let f = self.list_field(format!("dw-petname-{id}"), &x.name, tk("Its name (optional)"), Rc::new(edit_field(&id, |w, v| {
                         if let WidgetKind::Pet(x) = &mut w.kind { x.name = v }
                     })), cx);

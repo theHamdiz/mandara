@@ -27,6 +27,7 @@ pub mod feeds;
 pub mod flow;
 pub mod frame;
 pub mod fun;
+pub mod pets;
 pub mod gallery;
 pub mod hadith;
 pub mod identity;
@@ -183,6 +184,8 @@ pub struct WidgetData {
     pub palette: Vec<(String, u32)>,
     /// Each photo frame's and sticker's picture.
     pub pictures: std::collections::BTreeMap<String, layout::Picture>,
+    /// Each pet's drawings, once made.
+    pub pets: std::collections::BTreeMap<String, pets::Drawn>,
     /// When each widget was last clicked for its "next" (Unix ms): the
     /// desk pet reacts for a moment.
     pub poked: std::collections::BTreeMap<String, i64>,
@@ -706,10 +709,10 @@ impl WidgetScene {
 fn animation_fps(w: &DesktopWidget, scene: &WidgetScene, now: &DateTime<Local>) -> Option<u32> {
     match &w.kind {
         WidgetKind::Pet(_) => Some(
-            if fun::asleep(now) && !scene.data.poked.contains_key(&w.id) {
-                fun::PET_SLEEP_FPS
+            if pets::asleep(now) && pets::poked(scene, &w.id, now).is_none() {
+                pets::SLEEP_FPS
             } else {
-                fun::PET_FPS
+                pets::FPS
             },
         ),
         WidgetKind::Bubbles(_) => Some(fun::BUBBLES_FPS),
@@ -751,6 +754,7 @@ pub(crate) fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
         WidgetKind::Toggles(_) => cache_key::debug(&scene.data.toggles),
         WidgetKind::Sliders(_) => cache_key::debug(&scene.data.levels),
         WidgetKind::Palette(_) => cache_key::debug(&scene.data.palette),
+        WidgetKind::Pet(_) => cache_key::debug(&scene.data.pets.get(&w.id)),
         WidgetKind::Photo(_) | WidgetKind::Sticker(_) => {
             cache_key::debug(&scene.data.pictures.get(&w.id))
         }
@@ -1957,14 +1961,9 @@ fn lay_out_fit(
             0.0,
         ),
         WidgetKind::Pet(pw) => {
-            let poked = scene
-                .data
-                .poked
-                .get(&w.id)
-                .map(|at| now.timestamp_millis() - at)
-                .filter(|d| (0..fun::POKE_MS).contains(d));
+            let mood = pets::Mood { poked: pets::poked(scene, &w.id, now), music: scene.active_audio() };
             (
-                fun::pet(pw, now, poked, scene.active_audio(), k, &mut m),
+                pets::pet(pw, scene.data.pets.get(&w.id), now, mood, k, &mut m),
                 0.0,
             )
         }
