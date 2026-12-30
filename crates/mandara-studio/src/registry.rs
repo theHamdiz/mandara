@@ -1385,6 +1385,7 @@ pub fn choice_hidden(path: &str, raw: &str) -> bool {
                     | mandara_config::compositor::Target::Drift
                     | mandara_config::compositor::Target::Jay
                     | mandara_config::compositor::Target::Pinnacle
+                    | mandara_config::compositor::Target::Zoolander
                     | mandara_config::compositor::Target::Dwl
             )
         )

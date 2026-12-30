@@ -88,6 +88,7 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         Target::Drift => Some(tk("DriftWM settings stay in ~/.config/driftwm/config.toml")),
         Target::Jay => Some(mandara_config::compositor::JAY_SETTINGS),
         Target::Pinnacle => Some(tk("Pinnacle has no window animations")),
+        Target::Zoolander => Some(mandara_config::compositor::ZOOLANDER_SETTINGS),
         Target::Dwl => Some(tk("dwl has no window animations")),
     }
 }

@@ -201,6 +201,16 @@ pub const SUPPORTED: &[Compositor] = &[
         programs: &["dwl"],
         packages: &[(Family::FreeBSD, "dwl")],
     },
+    // Comes with PikaOS and as packages of its own project, in no
+    // distribution's official repositories: supported once installed. Its
+    // config is the user's own program, which Mandara never touches.
+    Compositor {
+        id: "zoolander",
+        aliases: &[],
+        label: "Zoolander",
+        programs: &["zoolander"],
+        packages: &[],
+    },
 ];
 
 impl Compositor {
@@ -336,7 +346,7 @@ mod tests {
         for c in SUPPORTED {
             assert!(names.split(", ").any(|name| name == c.label), "{}: {names}", c.label);
         }
-        assert!(names.ends_with("Jay, Pinnacle, scroll, dwl"), "{names}");
+        assert!(names.ends_with("Jay, Pinnacle, scroll, dwl, Zoolander"), "{names}");
     }
 
     #[test]

@@ -8560,7 +8560,7 @@
 "On NixOS, install Mandara through your flake." = "NixOS では flake を使って Mandara をインストールしてください。"
 
 "Compositor (default: detected)" = "コンポジター（既定：自動検出）"
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll または dwl を選択します（既定：自動検出）。未インストールのコンポジターは確認後にインストールできます。KWin には既存の Plasma 環境が必要です。"
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl または zoolander を選択します（既定：自動検出）。未インストールのコンポジターは確認後にインストールできます。KWin には既存の Plasma 環境が必要です。"
 
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "コンポジターのショートカットを確認・変更する前に libxkbcommon をインストールしてください。"
@@ -12857,3 +12857,13 @@
 "In plain searches" = "通常の検索に含める"
 "Type a kind's prefix first to search only that kind." = "先頭に種類のプレフィックスを入力すると、その種類だけを検索します。"
 "Only on a computer nobody else uses: `sudo mandara` then runs the file in your home." = "ほかに誰も使わないコンピューターでのみ行ってください。以後 `sudo mandara` はホームフォルダーのファイルを実行します。"
+"Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander" = "Zoolander と一緒に Mandara を起動する行は「mandara setup --compositor zoolander」で確認できます"
+"Zoolander settings stay in your own Lua config in ~/.config/zoolander" = "Zoolander の設定は ~/.config/zoolander にある自分の設定プログラムに残ります"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara." = "Zoolander の設定は ~/.config/zoolander にある自分の Lua プログラムです。Mandara はソケット経由でワークスペースとレイアウトを表示して切り替え、ショートカットを一覧にし、そこには何も書き込みません。Mandara を起動する行は「mandara setup --compositor zoolander」で確認できます。"
+"Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs." = "Zoolanderのショートカットは、あなた自身の設定プログラムの一部です。Zoolanderの実行中は、ショートカット一覧に表示されます。"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there." = "Zoolander の設定は ~/.config/zoolander にある自分の Lua プログラムです。Zoolander は読み込むときにそれを確認します。Mandara がそれを実行することはなく、そこには何も書き込みません。"
+"To start Mandara with Zoolander, add this line to {path}:" = "Zoolander と一緒に Mandara を起動するには、次の行を {path} に追加してください:"
+"Zoolander switches keyboard layouts with its own shortcut" = "Zoolander は自身のショートカットでキーボードレイアウトを切り替えます"
+"Couldn't read your shortcuts" = "ショートカットを読み込めませんでした"
+"{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} から応答がありません。このシートを閉じて開き直すと、もう一度試せます。"
+"No description in your config" = "設定に説明がありません"

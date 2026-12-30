@@ -634,6 +634,7 @@ fn running_target() -> Option<Target> {
         d if d.contains("cosmic") => Some(Target::Cosmic),
         d if d.contains("driftwm") => Some(Target::Drift),
         d if d.contains("pinnacle") => Some(Target::Pinnacle),
+        d if d.contains("zoolander") => Some(Target::Zoolander),
         d if d.split(':').any(|name| name == "jay") => Some(Target::Jay),
         d if d.contains("river") => Some(Target::River),
         d if d.contains("kde") || d.contains("plasma") || d.contains("kwin") => Some(Target::KWin),

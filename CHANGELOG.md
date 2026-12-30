@@ -6,8 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Studio's System pages, Applications and Plugins are tidied into tabs with
-counters, and Home is drawn anew. Studio opens only the tab you look at.
+Mandara runs on Zoolander, the sixteenth compositor it supports natively.
+Studio's System pages, Applications and Plugins are tidied into tabs with counters,
+Home is drawn anew, and the visualizer follows your sound to another output.
+
+### New
+
+- **Mandara runs on Zoolander.** PikaOS's compositor gets its own driver: each
+  monitor's workspaces on its bar, the layout pill (a click takes the next one),
+  windows you can move between workspaces, and a shortcut sheet read from the
+  running config. Your config stays yours; `mandara setup --compositor zoolander`
+  shows the one line that starts Mandara. It follows Zoolander's published
+  protocol and hasn't met a running Zoolander yet, so tell us how it does on
+  yours.
 
 ### Improved
 
@@ -28,6 +39,12 @@ counters, and Home is drawn anew. Studio opens only the tab you look at.
   Network & Bluetooth 30% and Power & Idle 20%, with far fewer short-lived memory
   allocations (45% fewer on Displays, about 70% fewer on Audio & Media and
   Network). While one of those pages is open, Studio holds 5 to 7% less memory.
+
+### Fixed
+
+- **The visualizer keeps up when you switch outputs.** Move what plays to a
+  headset or another speaker and the bars follow it, with no more repeated
+  “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
 
 ## 0.77.0 — 2026-12-30
 
