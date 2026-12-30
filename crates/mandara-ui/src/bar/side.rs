@@ -42,7 +42,7 @@ pub fn metrics_on(cfg: &ShellConfig, right: bool, output: &str, radius_scale: f3
     metrics_joined(cfg, right, cfg.side_bars_join_on(output), radius_scale)
 }
 
-fn metrics_joined(cfg: &ShellConfig, right: bool, joined: bool, radius_scale: f32) -> Metrics {
+pub fn metrics_joined(cfg: &ShellConfig, right: bool, joined: bool, radius_scale: f32) -> Metrics {
     let sb = &cfg.side_bars;
     let layout = sb.layout(joined);
     let base = Metrics::of_bar(cfg, cfg.bar(), joined, radius_scale);

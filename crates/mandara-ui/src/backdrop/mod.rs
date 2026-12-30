@@ -176,9 +176,9 @@ pub struct Scene {
     /// Edges the clock and widgets keep clear of (logical px) on outputs
     /// showing the bar, and on the others.
     pub safe_bar: Insets,
-    /// The same where the bar's pills take two rows, and the outputs
-    /// (connector names) where they do.
-    pub safe_tall: (Insets, Vec<String>),
+    /// The outputs (connector names) where the bar keeps something else: its
+    /// pills take two rows, or the side bars join it only there.
+    pub safe_apart: Vec<(String, Insets)>,
     pub safe_bare: Insets,
     /// Desktop edit mode is on: report where the widgets are painted.
     pub editing: bool,
@@ -257,7 +257,7 @@ impl Scene {
             depth_clock_displays: Vec::new(),
             widgets: widgets::WidgetScene::default(),
             safe_bar: Insets::default(),
-            safe_tall: Default::default(),
+            safe_apart: Vec::new(),
             safe_bare: Insets::default(),
             editing: false,
             video_play: Vec::new(),
@@ -272,7 +272,7 @@ impl Scene {
     fn safe_for(&self, names: &[String]) -> Insets {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         if assignment_any(&self.displays, SurfaceKind::Bar, &names) {
-            if self.safe_tall.1.iter().any(|tall| names.contains(&tall.as_str())) { self.safe_tall.0 } else { self.safe_bar }
+            self.safe_apart.iter().find(|(output, _)| names.contains(&output.as_str())).map_or(self.safe_bar, |(_, safe)| *safe)
         } else {
             self.safe_bare
         }
@@ -512,6 +512,8 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
     cx.observe_global::<crate::fonts::Fonts>(refresh).detach();
     // A bar that grows by a row leaves the widgets less room.
     cx.observe_global::<crate::bar::gaps::BarRows>(refresh).detach();
+    // Displays may differ in what their bars keep.
+    cx.observe_global::<crate::overlays::Outputs>(refresh).detach();
     // Calendar events (the calendar widgets).
     if let Some(store) = crate::calendar::store(cx) {
         cx.observe(&store, |_, cx| refresh(cx)).detach();
@@ -760,6 +762,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     crate::slideshow::scene_transition(&mut wallpaper, cx);
     let live: HashMap<String, Option<PathBuf>> = if w.enabled { crate::plugins::external::live::shown().into_iter().filter(|(o, _)| outputs.contains(o)).collect() } else { HashMap::new() };
     let live_card_input = live.keys().map(|o| (o.clone(), crate::cards::input_exclusions(o, cx))).collect();
+    let safe_bar = widgets::safe_insets(&cfg, true, &Default::default());
     // A scene plays under the video wallpaper's pause rules; "still frame"
     // is a video setting, and a scene was asked for to move.
     let mut rules = w.video.clone();
@@ -785,14 +788,22 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         reduce_motion: cfg.motion.reduced(mandara_core::spring::system_reduced_motion()),
         depth_clock_displays: cfg.desktop.widgets.depth_clock().map(|(w, _)| w.place.displays.clone()).unwrap_or_default(),
         widgets,
-        safe_bar: widgets::safe_insets(&cfg, true, 1),
-        safe_tall: (widgets::safe_insets(&cfg, true, 2), crate::bar::gaps::main_on_two_rows(&cfg, cx).map(str::to_string).collect()),
-        safe_bare: widgets::safe_insets(&cfg, false, 1),
+        safe_bar,
+        safe_apart: safe_apart(&cfg, safe_bar, cx),
+        safe_bare: widgets::safe_insets(&cfg, false, &Default::default()),
         editing,
         video_play,
         intensity: cfg.motion.intensity(),
         overlay: false,
     }
+}
+
+/// The outputs where the bar keeps something else than `usual`.
+fn safe_apart(cfg: &mandara_config::ShellConfig, usual: Insets, cx: &App) -> Vec<(String, Insets)> {
+    crate::outputs::with_geometries(cx, |all| {
+        let here = all.iter().map(|o| (&o.name, widgets::safe_insets(cfg, true, &crate::bar::gaps::Live::on(cfg, &o.name, cx))));
+        here.filter(|(_, safe)| *safe != usual).map(|(name, safe)| (name.clone(), safe)).collect()
+    })
 }
 
 /// The widgets part of the scene. Visibility and playback are looked up
@@ -3402,7 +3413,7 @@ mod tests {
     #[test]
     fn only_the_display_whose_bar_grew_keeps_a_second_row_free() {
         let inset = |top| Insets { top, ..Insets::default() };
-        let scene = Scene { safe_bar: inset(40.0), safe_tall: (inset(70.0), vec!["DP-2".into()]), ..widgets_alone(widgets::WidgetScene::default()) };
+        let scene = Scene { safe_bar: inset(40.0), safe_apart: vec![("DP-2".into(), inset(70.0))], ..widgets_alone(widgets::WidgetScene::default()) };
         assert_eq!(scene.safe_for(&["DP-1".into()]).top, 40.0);
         assert_eq!(scene.safe_for(&["DP-2".into(), "Wide".into()]).top, 70.0);
     }
@@ -3758,7 +3769,7 @@ mod tests {
             depth_clock_displays: Vec::new(),
             widgets,
             safe_bar: Insets::default(),
-            safe_tall: Default::default(),
+            safe_apart: Vec::new(),
             safe_bare: Insets::default(),
             editing: false,
             video_play: Vec::new(),

@@ -2572,9 +2572,14 @@ fn room_for(cfg: &mandara_config::ShellConfig, monitor: &str, between_pills: boo
     if reserves && cfg.dock_position() == DockPosition::Bottom && bar() { DockRoom::AfterBar } else { DockRoom::Own }
 }
 
-/// Calls `f` when a dock moves above the bar, or back between its pills.
-pub(crate) fn observe_inline_fallback<V: 'static>(cx: &mut Context<V>, mut f: impl FnMut(&mut V, &mut Context<V>) + 'static) -> gpui::Subscription {
-    cx.observe_global::<InlineFallbacks>(move |view, cx| f(view, cx))
+/// Calls `f` when a dock moves above the bar, back between its pills, or to
+/// another output because one came or went.
+pub(crate) fn observe_inline_fallback<V: 'static>(cx: &mut Context<V>, f: impl Fn(&mut V, &mut Context<V>) + Clone + 'static) -> gpui::Subscription {
+    let moved = f.clone();
+    gpui::Subscription::join(
+        cx.observe_global::<InlineFallbacks>(move |view, cx| moved(view, cx)),
+        cx.observe_global::<crate::overlays::Outputs>(move |view, cx| f(view, cx)),
+    )
 }
 
 /// [`observe_inline_fallback`] for the whole app.

@@ -891,6 +891,17 @@ impl DockConfig {
         (self.reserve_space && self.auto_hide == DockAutoHide::Never).then(|| self.band().round())
     }
 
+    /// [`Self::reserved`] of [`Self::sanitized`], without the copy: for what
+    /// runs every frame.
+    pub fn sanitized_reserved(&self) -> Option<f32> {
+        let (margin, icon, padding) = (
+            ranges::MARGIN.clamp(self.margin, defaults::DOCK_MARGIN_PX),
+            ranges::ICON_SIZE.clamp(self.icon_size, defaults::DOCK_ICON_PX),
+            ranges::PADDING.clamp(self.padding, defaults::DOCK_PADDING_PX),
+        );
+        (self.reserve_space && self.auto_hide == DockAutoHide::Never).then(|| (margin + icon + padding * 2.0).round())
+    }
+
     /// Launch feedback, or [`LaunchFeedback::None`] while `bounce_on_launch`
     /// is off.
     pub fn launch_feedback(&self) -> LaunchFeedback {
@@ -1131,6 +1142,17 @@ impl DockConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_kept_every_frame_is_the_sanitized_one() {
+        for (margin, icon_size, padding) in [(8.0, 48.0, 8.0), (-5.0, 900.0, 0.0), (f32::NAN, f32::INFINITY, f32::NAN)] {
+            let mut d = DockConfig { margin, icon_size, padding, ..DockConfig::default() };
+            assert!(d.sanitized_reserved().is_some());
+            assert_eq!(d.sanitized_reserved(), d.sanitized().reserved());
+            d.reserve_space = false;
+            assert_eq!(d.sanitized_reserved(), None);
+        }
+    }
 
     #[test]
     fn pin_unpin_toggle() {

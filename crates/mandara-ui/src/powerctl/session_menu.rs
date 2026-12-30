@@ -423,24 +423,30 @@ fn edge_attached(on_left: bool, x: f32, w: f32, screen_w: f32) -> (f32, f32) {
 }
 
 /// The room the cards centre in on a `screen`-sized output: all of it but
-/// the bar's band (when the bar shows here, `bar_here`) and a bottom dock.
-fn free_area(cfg: &ShellConfig, bar_here: bool, screen: (f32, f32), live: &Live) -> Rect {
+/// what its bars take (just the main one while the output isn't known) and a
+/// bottom dock.
+fn free_area(cfg: &ShellConfig, output: Option<&str>, screen: (f32, f32), live: &Live) -> Rect {
     use mandara_config::BarPosition;
-    let m = live.main_metrics(cfg, crate::style::radius_scale());
-    let band = if bar_here {
-        crate::bar::layout::exclusive_zone(&m)
-    } else {
-        0.0
+    let scale = crate::style::radius_scale();
+    let (mut top, mut bottom, mut left, mut right) = (0.0, 0.0, 0.0, 0.0);
+    let mut take = |m: &Metrics| {
+        *match m.position {
+            BarPosition::Top => &mut top,
+            BarPosition::Bottom => &mut bottom,
+            BarPosition::Left => &mut left,
+            BarPosition::Right => &mut right,
+        } += crate::bar::layout::exclusive_zone(m);
     };
-    let edge = |at: BarPosition| if m.position == at { band } else { 0.0 };
-    let (top, left, right) = (
-        edge(BarPosition::Top),
-        edge(BarPosition::Left),
-        edge(BarPosition::Right),
-    );
+    let main = live.main_metrics(cfg, scale);
+    match output {
+        Some(output) => cfg.bars_on_output(output).for_each(|(id, bar)| {
+            if cfg.bars.primary_id() == Some(id) { take(&main) } else { take(&live.metrics_of(cfg, id, bar, false, scale)) }
+        }),
+        None => take(&main),
+    }
     let dock = cfg.dock_bottom_clearance().unwrap_or(0.0);
-    // Above the bar, or on the same edge as its pills.
-    let bottom = if live.dock == crate::plugins::dock::DockRoom::AfterBar { edge(BarPosition::Bottom) + dock } else { edge(BarPosition::Bottom).max(dock) };
+    // Above the bars, or on the same edge as their pills.
+    let bottom = if live.dock == crate::plugins::dock::DockRoom::AfterBar { bottom + dock } else { bottom.max(dock) };
     Rect::new(
         left,
         top,
@@ -971,7 +977,7 @@ impl Render for SessionView {
             CardsGrid::within(
                 menu.cards_layout,
                 n,
-                free_area(&cfg, self.bar_here, (sw, sh), &live),
+                free_area(&cfg, self.output.as_deref(), (sw, sh), &live),
             )
         });
 
@@ -1933,30 +1939,44 @@ mod tests {
     #[test]
     fn the_cards_centre_in_the_room_the_bar_and_dock_leave() {
         use mandara_config::{BarPosition, ShellConfig};
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let on = |output: &str| ScreenSet { show_on: ScreenChoice::Selected, outputs: vec![output.into()] };
         let screen = (1920.0, 1080.0);
         let mut cfg = ShellConfig::default();
         cfg.bar_mut().position = BarPosition::Top;
         let band =
             crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
-        let area = free_area(&cfg, true, screen, &Live::default());
+        let area = free_area(&cfg, None, screen, &Live::default());
         assert_eq!((area.x, area.y, area.w), (0.0, band, screen.0));
         assert_eq!(
             area.bottom(),
             screen.1 - cfg.dock_bottom_clearance().unwrap_or(0.0)
         );
         // Above a bar on its own edge, a dock takes both depths.
+        cfg.plugins.enabled = vec!["dock".into()];
+        let dock = cfg.dock_bottom_clearance().unwrap();
+        assert!(dock > 0.0);
         cfg.bar_mut().position = BarPosition::Bottom;
         let mut above = Live::default();
         above.dock = crate::plugins::dock::DockRoom::AfterBar;
-        assert_eq!(free_area(&cfg, true, screen, &above).bottom(), screen.1 - band - cfg.dock_bottom_clearance().unwrap_or(0.0));
+        assert_eq!(free_area(&cfg, Some("DP-1"), screen, &above).bottom(), screen.1 - band - dock);
+        cfg.plugins.enabled.clear();
         cfg.bar_mut().position = BarPosition::Top;
+        // A second bar takes its own edge, where it shows.
+        let second = mandara_config::BarConfig { position: BarPosition::Bottom, displays: on("DP-1"), ..Default::default() };
+        let id = cfg.bars.add(second, None).unwrap();
+        assert!(free_area(&cfg, Some("DP-1"), screen, &Live::default()).bottom() < screen.1);
+        assert_eq!(free_area(&cfg, Some("DP-2"), screen, &Live::default()).bottom(), screen.1);
+        cfg.bars.remove(&id);
         // The bar on another display: the whole height.
-        assert_eq!(free_area(&cfg, false, screen, &Live::default()).y, 0.0);
+        cfg.bar_mut().displays = on("DP-2");
+        assert_eq!(free_area(&cfg, Some("DP-1"), screen, &Live::default()).y, 0.0);
+        cfg.bar_mut().displays = Default::default();
         // A side bar narrows it instead.
         cfg.bar_mut().position = BarPosition::Left;
         let band =
             crate::bar::layout::exclusive_zone(&Metrics::of(&cfg, crate::style::radius_scale()));
-        let side = free_area(&cfg, true, screen, &Live::default());
+        let side = free_area(&cfg, None, screen, &Live::default());
         assert_eq!((side.x, side.y), (band, 0.0));
         let g = CardsGrid::within(mandara_config::power::SessionCardsLayout::Row, 9, side);
         assert!(g.block.x >= band && g.block.right() <= screen.0);
