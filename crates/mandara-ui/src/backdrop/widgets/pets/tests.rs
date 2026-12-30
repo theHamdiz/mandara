@@ -92,3 +92,26 @@ fn each_pet_lives_a_little_ahead_of_the_clock() {
     }
     assert_eq!(ahead("pet-cat"), ahead("pet-cat"));
 }
+
+/// A ray moves on by the distance it is told, so one too long would jump
+/// past an ear's rim and leave a bite in it.
+#[test]
+fn no_ray_steps_over_an_ear() {
+    use super::fur::{Ear, V};
+    let ear = Ear { base: V(0.07, 0.15, -0.075), tip: V(0.15, 0.6, -0.15), width: 0.066, thick: 0.017, face: V(0.45, 0.0, 1.0), hollow: -0.04, round: 0.42 }.framed();
+    let steps = [-1.0, -0.5, 0.0, 0.5, 1.0];
+    for i in 0..24_000 {
+        let from = V(-0.15 + 0.02 * (i % 24) as f32, 0.1 + 0.03 * (i / 24 % 20) as f32, -0.45 + 0.014 * (i / 480) as f32);
+        let reach = ear.dist(from) * 0.9;
+        if reach <= 0.0 {
+            continue;
+        }
+        for n in 0..125 {
+            let (x, y, z) = (steps[n % 5], steps[n / 5 % 5], steps[n / 25]);
+            let dir = V(x, y, z);
+            if dir.length() > 0.0 {
+                assert!(ear.dist(from + dir.unit() * reach) > -0.001, "{x} {y} {z} from point {i}, {reach} away");
+            }
+        }
+    }
+}

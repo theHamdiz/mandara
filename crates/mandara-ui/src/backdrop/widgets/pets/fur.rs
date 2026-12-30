@@ -113,10 +113,12 @@ impl FramedEar {
         let (x, y) = (q.dot(self.s), q.dot(self.u));
         let t = clamp01(y / self.h);
         let half = e.width * (1.0 - t).powf(e.round) * (1.0 + 0.35 * t * (1.0 - t));
-        let curl = e.hollow * (x / e.width).powi(2) - e.hollow * 0.45 * (1.0 - t);
+        // Level beyond its edge, where a steeper curve would send a ray
+        // straight past the rim.
+        let curl = e.hollow * (x / e.width).clamp(-1.0, 1.0).powi(2) - e.hollow * 0.45 * (1.0 - t);
         (x, y, q.dot(self.f) - curl, half)
     }
-    fn dist(&self, p: V) -> f32 {
+    pub(super) fn dist(&self, p: V) -> f32 {
         let far = (p - self.ear.base).length() - self.h - self.ear.width;
         if far > 0.12 { return far; }
         let (x, y, z, half) = self.local(p);
@@ -320,7 +322,7 @@ pub fn draw(m: &Model, cv: &mut Canvas, seed: u32) -> Depth {
             let (x, y) = ((gx * STEP) as f32 + 1.0, (gy * STEP) as f32 + 1.0);
             let o = m.rot.back(V((x - org.0) / scale, (org.1 - y) / scale, 2.0) - m.at);
             let Some(p) = march(&s, o, dir) else { continue };
-            let n = s.normal(p);
+            let n = towards(s.normal(p), l.view);
             let q = m.rot.go(p) + m.at;
             let (light, mut ao) = shadows(&s, p, n, l.key);
             if m.ground { ao *= 0.80 + 0.20 * smooth(0.0, 0.16, q.1); }
@@ -408,6 +410,12 @@ fn march(s: &Shape, o: V, dir: V) -> Option<V> {
         if t > mid + half { return None; }
     }
     close
+}
+
+/// What you see never faces away: a ray that slipped through a thin ear's
+/// rim met its back, whose front points the other way.
+fn towards(n: V, view: V) -> V {
+    if n.dot(view) < -0.15 { -n } else { n }
 }
 
 /// How much of the light and of the open sky reaches `p`.
