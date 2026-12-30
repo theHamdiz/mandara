@@ -30,6 +30,9 @@ windows, and the visualizer follows your sound to another output.
 
 ### Fixed
 
+- **Videos without a title show up in Media.** Celluloid and other players send
+  only the file's address when a video has no title of its own; Mandara now shows
+  the file's name, with the usual controls. Thanks to @TheDifferentOne.
 - **An app's name shows again when you come back to it in the dock.** Leaving
   the dock from an icon and returning to the same one showed no name.
 - **The launcher's list stays where you scrolled it.** Moving the mouse to an app
