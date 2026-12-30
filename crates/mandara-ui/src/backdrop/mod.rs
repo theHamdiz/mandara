@@ -271,8 +271,10 @@ impl Scene {
     /// (logical px).
     fn safe_for(&self, names: &[String]) -> Insets {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        if assignment_any(&self.displays, SurfaceKind::Bar, &names) {
-            self.safe_apart.iter().find(|(output, _)| names.contains(&output.as_str())).map_or(self.safe_bar, |(_, safe)| *safe)
+        if let Some((_, safe)) = self.safe_apart.iter().find(|(output, _)| names.contains(&output.as_str())) {
+            *safe
+        } else if assignment_any(&self.displays, SurfaceKind::Bar, &names) {
+            self.safe_bar
         } else {
             self.safe_bare
         }
@@ -768,6 +770,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     let mut rules = w.video.clone();
     rules.still_frame = false;
     let live_play = playing(&rules, live.keys().collect(), cx);
+    let safe_bare = widgets::safe_insets(&cfg, false, &Default::default());
     Scene {
         depth,
         enabled: w.enabled,
@@ -789,8 +792,8 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         depth_clock_displays: cfg.desktop.widgets.depth_clock().map(|(w, _)| w.place.displays.clone()).unwrap_or_default(),
         widgets,
         safe_bar,
-        safe_apart: safe_apart(&cfg, safe_bar, cx),
-        safe_bare: widgets::safe_insets(&cfg, false, &Default::default()),
+        safe_apart: safe_apart(&cfg, safe_bar, safe_bare, cx),
+        safe_bare,
         editing,
         video_play,
         intensity: cfg.motion.intensity(),
@@ -798,11 +801,14 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     }
 }
 
-/// The outputs where the bar keeps something else than `usual`.
-fn safe_apart(cfg: &mandara_config::ShellConfig, usual: Insets, cx: &App) -> Vec<(String, Insets)> {
+/// The outputs that keep something else free than their share of `bar` (the
+/// bar shows there, by the displays' own setting) and `bare`: its pills take
+/// two rows there, or the bars have displays of their own.
+fn safe_apart(cfg: &mandara_config::ShellConfig, bar: Insets, bare: Insets, cx: &App) -> Vec<(String, Insets)> {
     crate::outputs::with_geometries(cx, |all| {
-        let here = all.iter().map(|o| (&o.name, widgets::safe_insets(cfg, true, &crate::bar::gaps::Live::on(cfg, &o.name, cx))));
-        here.filter(|(_, safe)| *safe != usual).map(|(name, safe)| (name.clone(), safe)).collect()
+        let here = all.iter().map(|o| (&o.name, widgets::safe_insets_on(cfg, &o.name, &crate::bar::gaps::Live::on(cfg, &o.name, cx))));
+        let usual = |name: &str| if assignment_any(&cfg.displays, SurfaceKind::Bar, &[name]) { bar } else { bare };
+        here.filter(|(name, safe)| *safe != usual(name)).map(|(name, safe)| (name.clone(), safe)).collect()
     })
 }
 
@@ -3416,6 +3422,30 @@ mod tests {
         let scene = Scene { safe_bar: inset(40.0), safe_apart: vec![("DP-2".into(), inset(70.0))], ..widgets_alone(widgets::WidgetScene::default()) };
         assert_eq!(scene.safe_for(&["DP-1".into()]).top, 40.0);
         assert_eq!(scene.safe_for(&["DP-2".into(), "Wide".into()]).top, 70.0);
+
+        // The bar has displays of its own, whatever the older setting says.
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let only = |name: &str| ScreenSet { show_on: ScreenChoice::Selected, outputs: vec![name.into()] };
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.displays.surfaces.bar = only("DP-1");
+        cfg.bar_mut().displays = only("DP-2");
+        let on = |cfg: &mandara_config::ShellConfig, output: &str| widgets::safe_insets_on(cfg, output, &Default::default());
+        let [bar, none] = [true, false].map(|here| widgets::safe_insets(&cfg, here, &Default::default()));
+        assert_eq!((on(&cfg, "DP-1"), on(&cfg, "DP-2")), (none, bar));
+        assert!(bar.top > none.top);
+        // Another bar is kept clear of as well, behind the main one or alone.
+        let mut two = cfg.clone();
+        let second = mandara_config::BarConfig { displays: ScreenSet::default(), ..two.bar().clone() };
+        two.bars.bars.insert("second".into(), second);
+        assert_eq!(on(&two, "DP-1"), bar);
+        assert_eq!(on(&two, "DP-2").top, bar.top * 2.0 - none.top);
+        // With the space the first keeps before the next.
+        two.bar_mut().window_gap = 32.0;
+        assert_eq!(on(&two, "DP-2").top, bar.top * 2.0 - none.top + 32.0);
+        let bare = inset(5.0);
+        let scene = Scene { displays: cfg.displays, safe_bare: bare, ..scene };
+        assert_eq!(scene.safe_for(&["DP-2".into()]).top, 70.0, "read also where the older setting has no bar");
+        assert_eq!(scene.safe_for(&["DP-3".into()]), bare);
     }
 
     #[test]

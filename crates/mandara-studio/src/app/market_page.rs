@@ -74,6 +74,8 @@ pub struct Market {
     repo_by_id: Rc<HashMap<String, String>>,
     /// The query of the last search (empty = the whole marketplace).
     searched: String,
+    /// Every plugin there is, read with each search.
+    count: Option<u64>,
     /// Releases that failed the compliance check (repository → flag), read
     /// with `installed`.
     pub(super) flags: Rc<BTreeMap<String, Flag>>,
@@ -88,6 +90,8 @@ pub struct Market {
     pub(super) message: Option<(bool, String)>,
     /// Debounced search after typing.
     search_task: Option<gpui::Task<()>>,
+    /// Asks again once the list has aged ([`StudioView::market_stay_fresh`]).
+    fresh_task: Option<gpui::Task<()>>,
 }
 
 impl Market {
@@ -114,6 +118,20 @@ impl Market {
         // next search waited on the cancelled worker before it could begin.
         self.requests.abort();
         self.search_task = None;
+    }
+
+    /// Keeps what the last search found, and how many there are in all.
+    fn keep(&mut self, catalog: Arc<Catalog>, count: Option<u64>) {
+        const CACHED_QUERIES: usize = 4;
+        self.count = count.or(self.count);
+        if self.cached.len() >= CACHED_QUERIES && !self.cached.contains_key(&self.searched)
+            && let Some(old) = self.cached.keys().find(|key| !key.is_empty() && **key != self.searched).cloned() { self.cached.remove(&old); }
+        self.cached.insert(self.searched.clone(), catalog);
+    }
+
+    /// The size of the whole marketplace, whatever is searched for now.
+    fn total(&self) -> Option<usize> {
+        self.count.and_then(|count| usize::try_from(count).ok())
     }
 
     fn reopen(&mut self) {
@@ -214,7 +232,7 @@ impl StudioView {
                 let flags = marketplace::flags();
                 let mut local = Some((installed, flags));
                 match marketplace::search_while(&query, || !cancelled.load(Ordering::Relaxed)) {
-                    Ok(found) => { let _ = tx.send_blocking((Ok(Arc::new(previous.merge(found))), local.take())); }
+                    Ok((found, count)) => { let _ = tx.send_blocking((Ok((Arc::new(previous.merge(found)), count)), local.take())); }
                     // Superseded: do not flash a cancel error on the Community tab.
                     Err(_) if cancelled.load(Ordering::Relaxed) => {}
                     Err(error) => { let _ = tx.send_blocking((Err(error), local.take())); }
@@ -226,12 +244,11 @@ impl StudioView {
                 if this.update(cx, |this, cx| {
                     if !this.market.requests.is_current(&request) { return; }
                     if let Some((installed, flags)) = local { this.market.apply_local(revision, installed, flags); }
-                    this.market.results = Some(result.inspect(|catalog| {
-                        const CACHED_QUERIES: usize = 4;
-                        if this.market.cached.len() >= CACHED_QUERIES && !this.market.cached.contains_key(&this.market.searched)
-                            && let Some(old) = this.market.cached.keys().find(|key| !key.is_empty() && **key != this.market.searched).cloned() { this.market.cached.remove(&old); }
-                        this.market.cached.insert(this.market.searched.clone(), catalog.clone());
+                    this.market.results = Some(result.map(|(catalog, count)| {
+                        this.market.keep(catalog.clone(), count);
+                        catalog
                     }));
+                    this.market_stay_fresh(cx);
                     cx.notify();
                 }).is_err() { break; }
             }
@@ -402,6 +419,22 @@ impl StudioView {
         }
     }
 
+    /// Asks for the list again once it is old, for as long as the Plugins
+    /// page stays open. Left meanwhile, the next visit asks.
+    fn market_stay_fresh(&mut self, cx: &mut Context<Self>) {
+        self.market.fresh_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(marketplace::list_wait()).await;
+            let _ = this.update(cx, |studio, cx| {
+                if studio.section == crate::registry::Section::Plugins && !studio.market.hidden {
+                    let query = studio.market.searched.clone();
+                    studio.market_search(query, cx);
+                } else {
+                    studio.market.primed = false;
+                }
+            });
+        }));
+    }
+
     /// Searches the marketplace for the store query: after a typing pause
     /// (`debounce`), or now when the shown results are for another query.
     pub(super) fn market_follow_query(&mut self, query: String, debounce: bool, cx: &mut Context<Self>) {
@@ -422,6 +455,12 @@ impl StudioView {
             Some(Ok(found)) if self.market.searched.is_empty() => Some(found),
             _ => None,
         }
+    }
+
+    /// How many community plugins there are on GitHub, once known: the last
+    /// count stays while a newer one is on its way, and while a search shows.
+    pub(super) fn community_total(&self) -> Option<usize> {
+        self.market.total()
     }
 
     /// Up to `n` community plugins, most recently updated first.
@@ -905,6 +944,26 @@ mod tests {
         assert!(!market.primed);
         assert!(Arc::ptr_eq(market.results.as_ref().unwrap().as_ref().unwrap(), &catalog));
         assert!(!market.requests.finish(old));
+    }
+
+    #[test]
+    fn the_total_is_the_whole_marketplace_and_outlasts_a_search_and_a_refresh() {
+        let of = |total| Arc::new(Catalog::default().merge(marketplace::Results { items: Vec::new(), total }));
+        let mut market = Market::default();
+        assert_eq!(market.total(), None);
+        // The first search may be for something: it knows how many there are.
+        market.searched = "weather".into();
+        market.keep(of(3), Some(42));
+        assert_eq!(market.total(), Some(42));
+        market.reopen();
+        assert_eq!(market.total(), Some(42));
+        // Read again while you search, and once without an answer.
+        market.keep(of(3), Some(43));
+        market.keep(of(3), None);
+        assert_eq!(market.total(), Some(43));
+        market.searched = String::new();
+        market.keep(of(44), Some(44));
+        assert_eq!(market.total(), Some(44));
     }
 
     #[test]

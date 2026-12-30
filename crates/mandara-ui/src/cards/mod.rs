@@ -222,7 +222,7 @@ pub fn usable_area(
     // A vertical bar's screen frame insets the edges it does not take —
     // including the opposite vertical edge, so a right-anchored card does
     // not sit under the frame strip.
-    let frame = Metrics::of(cfg, crate::style::radius_scale()).screen_frame;
+    let frame = if cfg.bar_on_output(monitor) { Metrics::of(cfg, crate::style::radius_scale()).screen_frame } else { 0.0 };
     if frame > 0.0 {
         y0 = y0.max(frame);
         y1 = y1.min(output.1 - frame);
@@ -1018,6 +1018,14 @@ mod tests {
         cfg.bar_mut().position = mandara_config::BarPosition::Left;
         let area = usable_area(&cfg, "DP-1", (2560.0, 1440.0), &Default::default());
         assert_eq!(f32::from(area.origin.x), cfg.bar().vertical_width());
+        // Its frame is round the displays it shows on, and no other.
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let mut one = cfg.clone();
+        one.bar_mut().screen_frame = true;
+        one.bar_mut().displays = ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["DP-1".into()] };
+        let on = |name| usable_area(&one, name, (2560.0, 1440.0), &Default::default());
+        assert!(f32::from(on("DP-1").origin.y) > 0.0);
+        assert_eq!(on("DP-2"), Bounds { origin: point(px(0.0), px(0.0)), size: size(px(2560.0), px(1440.0)) });
         let (want, _) = plan(
             &cfg,
             &[out("DP-1", 2560, 1440)],

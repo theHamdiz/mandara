@@ -64,6 +64,8 @@ use crate::motion::Preset as MotionPreset;
 use crate::{BarLayout, BarPosition, ShellConfig, ThemeMode};
 use mandara_theme::{Color, SchemeVariant, ThemeSource};
 
+pub mod aside;
+
 /// Name of the profile holding the setup from before the first look.
 pub const BEFORE_PROFILE: &str = "Before looks";
 
@@ -176,6 +178,10 @@ pub struct LooksState {
     /// A made Look you are trying on, saved nowhere ([`crate::look_maker`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trial: Option<crate::look_maker::Trial>,
+    /// The Look brings a whole desktop: your own widgets are set aside
+    /// while it is on ([`aside`]), and it sets [`WHOLE_PATHS`] too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_desktop: bool,
     /// The desktop widgets the look added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub widgets: Vec<OwnedWidget>,
@@ -206,20 +212,6 @@ impl LooksState {
             list.push(id.to_string());
         }
     }
-
-    /// Whether your Look `id` is on or put away.
-    pub fn names(&self, id: &str) -> bool {
-        self.active == id || self.hidden.iter().any(|x| x == id)
-    }
-
-    /// Your Look `id` is deleted: your setup stays as it is, and a new Look
-    /// with the same id starts in the gallery.
-    pub fn forget(&mut self, id: &str) {
-        if self.active == id {
-            self.active.clear();
-        }
-        Self::set_hidden(&mut self.hidden, id, false);
-    }
 }
 
 impl Default for LooksState {
@@ -235,6 +227,7 @@ impl Default for LooksState {
             hidden: Vec::new(),
             hidden_themes: Vec::new(),
             trial: None,
+            whole_desktop: false,
             widgets: Vec::new(),
             widgets_tracked: false,
             mirrored: None,
@@ -833,6 +826,98 @@ const EXTRA_PATHS: &[&str] = &[
     "style.ink",
 ];
 
+/// Details of the bar no built-in Look says anything about, so that nothing
+/// tells them apart from the parent's: a Look that brings a whole desktop
+/// holds them as they are.
+pub const WHOLE_BAR_PATHS: &[&str] = &[
+    "bar.separator",
+    "bar.item_shape",
+    "bar.icon_shape",
+    "bar.icon_fill",
+    "bar.capsule_fill",
+    "bar.item_capsules",
+    "bar.capsule_outline",
+    "bar.rim_width",
+    "bar.rim_intensity",
+    "bar.shadow",
+    "bar.tint",
+    "bar.floating_frame",
+    "bar.pill_rows",
+];
+
+/// What only a Look that brings a whole desktop sets: how every other
+/// surface looks. (Their behaviour, sizes and contents stay yours.)
+pub const WHOLE_PATHS: &[&str] = &[
+    "dock.share_bar_edge",
+    "dock.material",
+    "dock.gloss",
+    "dock.refraction",
+    "dock.indicator",
+    "dock.separator_style",
+    "dock.tooltip_style",
+    "dock.hover_lift",
+    "dock.spring_feel",
+    "dock.spacing",
+    "dock.padding",
+    "dock.radius",
+    "dock.margin",
+    "dock.opacity",
+    "dock.tint",
+    "dock.rim",
+    "dock.border_width",
+    "dock.border_color",
+    "dock.border_opacity",
+    "dock.shadow",
+    "dock.inactive_opacity",
+    "dock.motion",
+    "dock.grain",
+    "panels.gap",
+    "panels.anchor",
+    "panels.opacity",
+    "panels.shadow_strength",
+    "panels.animation",
+    "panels.surface_blur",
+    "panels.blur_intensity",
+    "panels.menu_translucent",
+    "panels.menu_opacity",
+    "panels.menu_rail",
+    "panels.menu_rail_height",
+    "panels.menu_patterns",
+    "panels.menu_tile_surface",
+    "panels.menu_tile_shadow",
+    "sidebar.look",
+    "grain.cards",
+    "grain.bars",
+    "grain.launcher",
+    "grain.panels",
+    "osd.opacity",
+    "switcher.style",
+    "session_menu.style",
+    "session_menu.position",
+    "session_menu.cards_layout",
+    "screen_corners.enabled",
+    "screen_corners.radius",
+    "notifications.opacity",
+    "notifications.compact",
+    "notifications.joined",
+    "notifications.progress_bar",
+    "appearance.bar_icons",
+    "appearance.app_icon_shape",
+    "lock.clock_style",
+    "lock.clock_scale",
+    "lock.clock_color",
+    "lock.blur",
+    "lock.dim",
+    "lock.vignette",
+    "lock.field_style",
+    "lock.avatar_shape",
+    "desktop.menu.style",
+    "desktop.menu.labels",
+    "desktop.menu.animation",
+    "wallpaper.transition",
+    "wallpaper.picker_style",
+];
+
 /// The toml leaves under `t` (arrays count as one leaf), as dotted paths.
 pub(crate) fn leaves(t: &Table, prefix: &str, out: &mut Vec<(String, Value)>) {
     for (k, v) in t {
@@ -863,14 +948,24 @@ fn edit_table(cfg: &mut ShellConfig, edit: impl FnOnce(&mut Table)) {
     }
 }
 
-/// Puts back what a previous look set on top, where it still holds.
-fn revert_settings(cfg: &mut ShellConfig, undo: &[SettingUndo]) {
+/// Whether only a Look that brings a whole desktop sets `path` (of `cfg`).
+fn of_whole(cfg: &ShellConfig, path: &str) -> bool {
+    let holds = |p: &str| path.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+    WHOLE_PATHS.iter().any(|p| holds(p)) || WHOLE_BAR_PATHS.iter().any(|p| holds(&crate::profiles::bar_path(cfg, p)))
+}
+
+/// Puts back what a previous look (`prev`) set on top, where it still holds.
+/// What a Look that brings a whole desktop set comes back in any case: a
+/// change you made there meanwhile is that Look's, and saved with it.
+fn revert_settings(cfg: &mut ShellConfig, prev: &LooksState) {
+    let undo = &prev.settings;
     if undo.is_empty() {
         return;
     }
+    let theirs: Vec<bool> = undo.iter().map(|u| prev.whole_desktop && of_whole(cfg, &u.path)).collect();
     edit_table(cfg, |t| {
-        for u in undo {
-            if crate::profiles::get_path(t, &u.path) == Some(&u.set) {
+        for (u, theirs) in undo.iter().zip(theirs) {
+            if theirs || crate::profiles::get_path(t, &u.path) == Some(&u.set) {
                 crate::profiles::set_path(t, &u.path, u.was.clone());
             }
         }
@@ -878,11 +973,12 @@ fn revert_settings(cfg: &mut ShellConfig, undo: &[SettingUndo]) {
 }
 
 /// What the settings on top ([`EXTRA_PATHS`]) were in `before`, for those a
-/// look changed in `c`.
-fn extras_undo(before: &Table, c: &ShellConfig) -> Vec<SettingUndo> {
+/// look changed in `c`. A Look that brings a whole desktop (`whole`) also has
+/// them for what it happens to set to what you had: you may change it there.
+fn extras_undo(before: &Table, c: &ShellConfig, whole: bool) -> Vec<SettingUndo> {
     let after = crate::profiles::to_table(c).unwrap_or_default();
     let mut undo = Vec::new();
-    for path in EXTRA_PATHS {
+    for path in EXTRA_PATHS.iter().chain(WHOLE_PATHS.iter().filter(|p| !p.starts_with("dock."))) {
         // `bar...` names the primary bar, wherever it sits in the order.
         let target = crate::profiles::bar_path(c, path);
         let mut now = Vec::new();
@@ -893,9 +989,37 @@ fn extras_undo(before: &Table, c: &ShellConfig) -> Vec<SettingUndo> {
         }
         for (p, set) in now {
             let was = crate::profiles::get_path(before, &p).cloned();
-            if was.as_ref() != Some(&set) {
+            if was.as_ref() != Some(&set) || whole && of_whole(c, &p) {
                 undo.push(SettingUndo { path: p, was, set });
             }
+        }
+    }
+    undo
+}
+
+/// The sections every Look sets a part of.
+const LAYERED: &[&str] = &["bar.", "side_bars.", "typography.", "style."];
+
+/// What `layer` changed there on its parent (`before`) as it was with no
+/// Look on (`start`): the next Look may leave it alone, and yours comes back
+/// then. As in [`extras_undo`], a Look that brings a whole desktop also has
+/// what it happens to set to what you had.
+fn layer_undo(start: &Table, before: &Table, c: &ShellConfig, layer: &crate::user_looks::Delta) -> Vec<SettingUndo> {
+    let after = crate::profiles::to_table(c).unwrap_or_default();
+    let mut set = Vec::new();
+    leaves(&layer.settings, "", &mut set);
+    let mut undo = Vec::new();
+    for (path, _) in set {
+        let extra = EXTRA_PATHS.iter().any(|e| path == *e || path.strip_prefix(e).is_some_and(|rest| rest.starts_with('.')));
+        if extra || crate::user_looks::ZONES.contains(&path.as_str()) || !LAYERED.iter().any(|l| path.starts_with(l)) {
+            continue;
+        }
+        let path = crate::profiles::bar_path(c, &path);
+        let [was, parent, now] = [start, before, &after].map(|t| crate::profiles::get_path(t, &path));
+        if let Some(now) = now
+            && (Some(now) != parent && Some(now) != was || layer.whole_desktop && of_whole(c, &path))
+        {
+            undo.push(SettingUndo { path, was: was.cloned(), set: now.clone() });
         }
     }
     undo
@@ -1043,7 +1167,9 @@ impl LookDef {
         // A bar style preset gives way to the look's own bar.
         crate::bar_styles::clear(&mut c);
         let prev = std::mem::take(&mut c.looks);
-        revert_settings(&mut c, &prev.settings);
+        revert_settings(&mut c, &prev);
+        let whole = layer.is_some_and(|l| l.whole_desktop);
+        let start = layer.map(|_| crate::profiles::to_table(&c).unwrap_or_default());
         c.theme.source = self.theme_source(cfg, opts);
         c.theme.mode = if self.dark {
             ThemeMode::Dark
@@ -1082,7 +1208,13 @@ impl LookDef {
         }
         c.dock.media_chip = self.dock_media_chip;
         let before = crate::profiles::to_table(&c).unwrap_or_default();
+        let behaviour = (c.hot_corners.clone(), c.notifications.position);
         self.set_extras(&mut c);
+        if whole {
+            // How it looks, not what your corners do and where
+            // notifications pop up.
+            (c.hot_corners, c.notifications.position) = behaviour;
+        }
         // The look's items (its zones, a style's rail), with your own
         // changes to them on top.
         let own = |z: &[&str]| z.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -1103,7 +1235,10 @@ impl LookDef {
         }
         // With what your own look sets of these: the next look, and going
         // back to your setup, give them all back.
-        let settings = extras_undo(&before, &c);
+        let mut settings = extras_undo(&before, &c, whole);
+        if let (Some(layer), Some(start)) = (layer, &start) {
+            settings.extend(layer_undo(start, &before, &c, layer));
+        }
         let rail = c.bar().style.and_then(BarStyle::rail).is_some().then(|| {
             let l = &c.side_bars.left;
             [l.top.clone(), l.middle.clone(), l.bottom.clone()]
@@ -1127,10 +1262,11 @@ impl LookDef {
         if c.general.locale.is_rtl() {
             target.iter_mut().for_each(mirror);
         }
+        aside::change(&mut c.desktop.widgets, aside::owner(&prev), if whole { active } else { aside::SHARED }, target.len());
         let widgets = merge_widgets(&mut c, target);
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
-        let wants = self.wants(&placed, &c);
+        let wants = self.wants(&placed, &c, whole);
         // What the previous look switched on and this one doesn't need goes
         // back off; what both need stays on (and stays the looks' doing).
         undo_plugins(&mut c, &prev, &wants);
@@ -1140,6 +1276,7 @@ impl LookDef {
             keep_components: prev.keep_components,
             hidden: prev.hidden,
             hidden_themes: prev.hidden_themes,
+            whole_desktop: whole,
             widgets,
             widgets_tracked: true,
             mirrored: Some(c.general.locale.is_rtl()),
@@ -1190,9 +1327,13 @@ impl LookDef {
 
     /// The plugins to switch on for the layout that was placed: the dock
     /// when the look shows it, and every shipped-off item it laid out.
-    fn wants(&self, placed: &[String], c: &ShellConfig) -> Vec<String> {
+    ///
+    /// `whole`: a Look over this one that brings a whole desktop. One drawn
+    /// with the dock between the bar's pills needs the dock, whatever this one
+    /// says about it.
+    fn wants(&self, placed: &[String], c: &ShellConfig, whole: bool) -> Vec<String> {
         let mut wants: Vec<String> = Vec::new();
-        if c.dock.media_chip || matches!(self.dock, LookDock::On { .. }) {
+        if c.dock.media_chip || matches!(self.dock, LookDock::On { .. }) || whole && c.dock.share_bar_edge {
             wants.push(DOCK_ID.to_string());
         }
         for id in OPT_IN_ITEMS {
@@ -1258,7 +1399,7 @@ pub fn widget_print(w: &DesktopWidget) -> String {
 /// its widgets over (or beside copies of) the ones already there. Kinds a
 /// look file can't hold (notes, to-dos, photos, weather, plugin cards…)
 /// stay where they are.
-fn merge_widgets(c: &mut ShellConfig, target: Vec<DesktopWidget>) -> Vec<OwnedWidget> {
+pub(crate) fn merge_widgets(c: &mut ShellConfig, target: Vec<DesktopWidget>) -> Vec<OwnedWidget> {
     let list = &mut c.desktop.widgets;
     list.items
         .retain(|w| !crate::user_looks::portable_kind(&w.kind));
@@ -1540,23 +1681,21 @@ pub fn restore(
 ) -> anyhow::Result<ShellConfig> {
     let (mut mine, shown_before) = (bar_items::yours(cfg), bar_items::showing(cfg));
     let mut look_off = cfg.clone();
-    revert_settings(&mut look_off, &cfg.looks.settings);
+    revert_settings(&mut look_off, &cfg.looks);
     // Applying a profile never touches which plugins are on (that is the
     // person's call), so `c` still has the look's switches: take back
     // exactly the ones the look made and keep every other one.
     let mut c = crate::profiles::apply(&look_off, before)?;
     undo_plugins(&mut c, &cfg.looks, &[]);
+    // What a Look set aside is yours, too, and what you added while a whole
+    // one was on stays with it.
+    let mut now = cfg.desktop.widgets.clone();
+    aside::change(&mut now, aside::owner(&cfg.looks), aside::SHARED, 0);
     // The desktop comes back from the snapshot: a look replaced the widgets
     // of the kinds it carries, and what you changed of those while one was
     // on is kept as a look of your own. Widgets of the other kinds you
     // added since (notes, photos…) a look never touched: they stay.
-    for w in &cfg.desktop.widgets.items {
-        if !crate::user_looks::portable_kind(&w.kind)
-            && !c.desktop.widgets.items.iter().any(|x| x.id == w.id)
-        {
-            c.desktop.widgets.items.push(w.clone());
-        }
-    }
+    aside::add_to_snapshot(&mut c.desktop.widgets, now);
     crate::desktop_widgets::sync_depth_clock(&mut c);
     // Snapshot positions win even for a hidden rail. Only items added
     // since the snapshot need their current placement merged back in.
