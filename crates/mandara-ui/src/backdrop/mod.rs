@@ -176,6 +176,9 @@ pub struct Scene {
     /// Edges the clock and widgets keep clear of (logical px) on outputs
     /// showing the bar, and on the others.
     pub safe_bar: Insets,
+    /// The same where the bar's pills take two rows, and the outputs
+    /// (connector names) where they do.
+    pub safe_tall: (Insets, Vec<String>),
     pub safe_bare: Insets,
     /// Desktop edit mode is on: report where the widgets are painted.
     pub editing: bool,
@@ -254,6 +257,7 @@ impl Scene {
             depth_clock_displays: Vec::new(),
             widgets: widgets::WidgetScene::default(),
             safe_bar: Insets::default(),
+            safe_tall: Default::default(),
             safe_bare: Insets::default(),
             editing: false,
             video_play: Vec::new(),
@@ -267,7 +271,11 @@ impl Scene {
     /// (logical px).
     fn safe_for(&self, names: &[String]) -> Insets {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        if assignment_any(&self.displays, SurfaceKind::Bar, &names) { self.safe_bar } else { self.safe_bare }
+        if assignment_any(&self.displays, SurfaceKind::Bar, &names) {
+            if self.safe_tall.1.iter().any(|tall| names.contains(&tall.as_str())) { self.safe_tall.0 } else { self.safe_bar }
+        } else {
+            self.safe_bare
+        }
     }
 }
 
@@ -777,7 +785,8 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         reduce_motion: cfg.motion.reduced(mandara_core::spring::system_reduced_motion()),
         depth_clock_displays: cfg.desktop.widgets.depth_clock().map(|(w, _)| w.place.displays.clone()).unwrap_or_default(),
         widgets,
-        safe_bar: widgets::safe_insets(&cfg, true, crate::bar::gaps::main_rows(&cfg, cx)),
+        safe_bar: widgets::safe_insets(&cfg, true, 1),
+        safe_tall: (widgets::safe_insets(&cfg, true, 2), crate::bar::gaps::main_on_two_rows(&cfg, cx).map(str::to_string).collect()),
         safe_bare: widgets::safe_insets(&cfg, false, 1),
         editing,
         video_play,
@@ -3391,6 +3400,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_display_whose_bar_grew_keeps_a_second_row_free() {
+        let inset = |top| Insets { top, ..Insets::default() };
+        let scene = Scene { safe_bar: inset(40.0), safe_tall: (inset(70.0), vec!["DP-2".into()]), ..widgets_alone(widgets::WidgetScene::default()) };
+        assert_eq!(scene.safe_for(&["DP-1".into()]).top, 40.0);
+        assert_eq!(scene.safe_for(&["DP-2".into(), "Wide".into()]).top, 70.0);
+    }
+
+    #[test]
     fn calendars_gather_events_from_the_first_day_they_show() {
         use mandara_config::desktop_widgets::{Calendar, DateWidget, DesktopWidget, WidgetKind};
         let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
@@ -3741,6 +3758,7 @@ mod tests {
             depth_clock_displays: Vec::new(),
             widgets,
             safe_bar: Insets::default(),
+            safe_tall: Default::default(),
             safe_bare: Insets::default(),
             editing: false,
             video_play: Vec::new(),

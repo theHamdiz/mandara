@@ -28,6 +28,15 @@ pub fn geometries(cx: &App) -> Vec<OutputGeometry> {
     }
 }
 
+/// Reads the measured outputs ([`geometries`]) without a copy: for what runs
+/// every frame.
+pub fn with_geometries<R>(cx: &App, read: impl FnOnce(&[OutputGeometry]) -> R) -> R {
+    match cx.try_global::<crate::overlays::Outputs>() {
+        Some(measured) => read(&measured.0),
+        None => read(&geometries(cx)),
+    }
+}
+
 fn keys(cx: &App) -> Vec<DisplayKey> {
     cx.displays().iter().map(|d| DisplayKey::of(d.as_ref())).collect()
 }

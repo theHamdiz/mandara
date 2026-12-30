@@ -92,6 +92,8 @@ pub struct Live {
     pub dock: DockRoom,
     /// The bars with pills on two rows.
     rows: Option<Rows>,
+    /// Whether the side bars join the main bar here (`None`: no output known).
+    joined: Option<bool>,
 }
 
 impl Live {
@@ -99,6 +101,7 @@ impl Live {
         Self {
             dock: crate::plugins::dock::room_on(cfg, monitor, cx),
             rows: rows_on(monitor, cx).cloned(),
+            joined: Some(cfg.side_bars_join_on(monitor)),
         }
     }
 
@@ -120,13 +123,11 @@ impl Live {
 
     /// The main bar's metrics as it stands.
     pub fn main_metrics(&self, cfg: &ShellConfig, radius_scale: f32) -> Metrics {
-        let mut m = Metrics::of(cfg, radius_scale);
-        if self.rows.is_some()
-            && let Some(id) = cfg.bars.primary_id()
-        {
-            m.zone_rows = self.metrics_of(cfg, id, cfg.bar(), false, radius_scale).zone_rows;
+        let joined = self.joined.unwrap_or_else(|| cfg.side_bars_join());
+        match cfg.bars.primary_id() {
+            Some(id) => self.metrics_of(cfg, id, cfg.bar(), joined, radius_scale),
+            None => Metrics::of_bar(cfg, cfg.bar(), joined, radius_scale),
         }
-        m
     }
 }
 
@@ -243,16 +244,11 @@ pub fn on_rows(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription 
     cx.observe_global::<BarRows>(f)
 }
 
-/// The most rows a pill of the main bar takes on any output.
-pub fn main_rows(cfg: &ShellConfig, cx: &App) -> u8 {
+/// The outputs where the main bar has pills on two rows.
+pub fn main_on_two_rows<'a>(cfg: &'a ShellConfig, cx: &'a App) -> impl Iterator<Item = &'a str> {
     let main = cfg.bars.primary_id();
-    cx.try_global::<BarRows>()
-        .into_iter()
-        .flat_map(|all| all.0.values().flat_map(|bars| bars.iter()))
-        .filter(|(id, _)| Some(id.as_str()) == main)
-        .flat_map(|(_, rows)| *rows)
-        .max()
-        .unwrap_or(1)
+    let of_main = move |rows: &Rows| rows.iter().any(|(id, _)| Some(id.as_str()) == main);
+    cx.try_global::<BarRows>().into_iter().flat_map(|all| all.0.iter()).filter(move |(_, rows)| of_main(rows)).map(|(output, _)| output.as_str())
 }
 
 /// Computes the inline gap for a horizontal bar from its oriented pill rects.
@@ -419,6 +415,27 @@ mod tests {
         // Only the glass pills have rows.
         cfg.bar_mut().layout = BarLayout::MinimalEdge;
         assert_eq!(live.main_metrics(&cfg, 1.0), Metrics::of(&cfg, 1.0));
+    }
+
+    #[test]
+    fn a_second_bar_elsewhere_leaves_side_bars_joined_here() {
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let mut cfg = ShellConfig::default();
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        cfg.bar_mut().pill_rows = mandara_config::BarPillRows::Double;
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.left.enabled = true;
+        cfg.side_bars.joined = true;
+        let displays = ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["HDMI-A-1".into()] };
+        cfg.bars.add(BarConfig { position: cfg.bar().position, displays, ..BarConfig::default() }, None);
+        assert!(cfg.side_bars_join_on("DP-1") && !cfg.side_bars_join_on("HDMI-A-1"));
+        let live = |joined| Live { joined: Some(joined), ..Live::default() };
+        for (output, joined) in [("DP-1", true), ("HDMI-A-1", false)] {
+            let drawn = Metrics::on_output(&cfg, output, 1.0);
+            assert_eq!(drawn.supports_two_row_pills(), !joined, "{output}: joined, it is the edge frame");
+            assert_eq!(live(joined).main_metrics(&cfg, 1.0).bar_far_edge(), drawn.bar_far_edge(), "{output}: what it keeps is what it draws");
+            assert_eq!(crate::bar::side::metrics_on(&cfg, false, output, 1.0).edge_gap == 0.0, joined, "{output}");
+        }
     }
 
     fn pill(x: f32, w: f32) -> Bounds<Pixels> {

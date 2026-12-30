@@ -226,10 +226,11 @@ impl FloatingView {
         crate::panel_capture::start(&state, card.bounds.value(), self.surface, cx)
     }
 
-    /// Where cards may go: the output less the bar's band.
+    /// Where cards may go: the output less what the bars and the dock keep on
+    /// each of its edges.
     fn area(&self, cfg: &ShellConfig, cx: &App) -> crate::dismiss::Rect {
-        let zone = crate::shell::ExclusionView::zone_for(cfg.bar().position, cfg, &self.output, &crate::bar::gaps::Live::on(cfg, &self.output, cx));
-        geom::usable_area(self.surface, cfg.bar().position, zone)
+        let room = crate::cards::usable_area(cfg, &self.output, self.surface, &crate::bar::gaps::Live::on(cfg, &self.output, cx));
+        crate::dismiss::Rect::new(room.origin.x.into(), room.origin.y.into(), room.size.width.into(), room.size.height.into())
     }
 
     fn card(&self, id: &str) -> Option<&Card> {

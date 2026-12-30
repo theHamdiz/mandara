@@ -438,7 +438,9 @@ fn free_area(cfg: &ShellConfig, bar_here: bool, screen: (f32, f32), live: &Live)
         edge(BarPosition::Left),
         edge(BarPosition::Right),
     );
-    let bottom = edge(BarPosition::Bottom).max(cfg.dock_bottom_clearance().unwrap_or(0.0));
+    let dock = cfg.dock_bottom_clearance().unwrap_or(0.0);
+    // Above the bar, or on the same edge as its pills.
+    let bottom = if live.dock == crate::plugins::dock::DockRoom::AfterBar { edge(BarPosition::Bottom) + dock } else { edge(BarPosition::Bottom).max(dock) };
     Rect::new(
         left,
         top,
@@ -587,6 +589,9 @@ impl SessionView {
             cx.notify();
         })
         .detach();
+        // The cards keep clear of the bar and the dock while it is open.
+        crate::bar::gaps::observe_rows(cx, |_, cx| cx.notify()).detach();
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if window.is_window_active() {
                 this.deactivate_task = None;
@@ -1939,6 +1944,12 @@ mod tests {
             area.bottom(),
             screen.1 - cfg.dock_bottom_clearance().unwrap_or(0.0)
         );
+        // Above a bar on its own edge, a dock takes both depths.
+        cfg.bar_mut().position = BarPosition::Bottom;
+        let mut above = Live::default();
+        above.dock = crate::plugins::dock::DockRoom::AfterBar;
+        assert_eq!(free_area(&cfg, true, screen, &above).bottom(), screen.1 - band - cfg.dock_bottom_clearance().unwrap_or(0.0));
+        cfg.bar_mut().position = BarPosition::Top;
         // The bar on another display: the whole height.
         assert_eq!(free_area(&cfg, false, screen, &Live::default()).y, 0.0);
         // A side bar narrows it instead.
