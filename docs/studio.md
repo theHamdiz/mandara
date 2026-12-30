@@ -31,16 +31,19 @@ The compositor still controls window placement and tiling.
 
 <table>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The sidebar with two groups folded, beside the Dock page" width="100%"/></picture><br/><sub><b>Navigation</b>: grouped, collapsible, searchable</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The grouped sidebar beside the Dock page and its tabs" width="100%"/></picture><br/><sub><b>Navigation</b>: grouped, collapsible, searchable</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-desktop-widgets-light.webp"/><img src="screenshots/studio-desktop-widgets.webp" alt="Desktop, Widgets tab: a live preview of the desktop beside the list of placed widgets, with the settings for all widgets below" width="100%"/></picture><br/><sub><b>Desktop</b>: the preview and your widgets</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-bar-light.webp"/><img src="screenshots/studio-bar.webp" alt="Bars, Items tab: the bar drawn with its items in their places, above the items you can add" width="100%"/></picture><br/><sub><b>Bars</b>: drag items to where they belong</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-bar-light.webp"/><img src="screenshots/studio-bar.webp" alt="Bars, Items tab: the bar builder with the bar drawn on the screen, its edge, and its items in three lists" width="100%"/></picture><br/><sub><b>Bars</b>: build each bar in one place</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-plugins-light.webp"/><img src="screenshots/studio-plugins.webp" alt="Plugins → Installed: the Mandara plugins with on / off counts, filter chips and switches" width="100%"/></picture><br/><sub><b>Plugins → Installed</b></sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-power-menu-light.webp"/><img src="screenshots/studio-power-menu.webp" alt="Power & Idle: session menu editor" width="100%"/></picture><br/><sub><b>Power &amp; Idle</b>: the session menu editor</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-power-menu-light.webp"/><img src="screenshots/studio-power-menu.webp" alt="Power &amp; Idle, Session menu tab: the entries, with the menu drawn at the edge it opens from" width="100%"/></picture><br/><sub><b>Power &amp; Idle</b>: the session menu editor</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-about-light.webp"/><img src="screenshots/studio-about.webp" alt="About: the version, how many plugins, commands and languages are built in, and updates" width="100%"/></picture><br/><sub><b>About</b>: version and binary-patch updates</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-compositor-light.webp"/><img src="screenshots/studio-compositor.webp" alt="Compositor, Window rules tab: common rules to add, and a rule with one line per option and the compositors that have it" width="100%"/></picture><br/><sub><b>Compositor</b>: window rules, one line per option</sub></td>
 </tr>
 <tr>
 <td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-home-ar-light.webp"/><img src="screenshots/studio-home-ar.webp" alt="العربية: right to left, «ستوديو المندرة»" width="100%"/></picture><br/><sub><b>العربية</b>: every page mirrored right to left, «ستوديو المندرة»</sub></td>
@@ -182,7 +185,7 @@ how many of its settings match, and pages without matches fade.
 | ← / → · ↑ / ↓ (a slider focused; ← / → mirrored in RTL) | Step the slider |
 | PgUp / PgDn · Home / End (a slider focused) | A tenth of its range · its ends |
 
-<picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The sidebar with two groups folded, beside the Dock page"/></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The grouped sidebar beside the Dock page and its tabs"/></picture>
 
 ## Pages
 
