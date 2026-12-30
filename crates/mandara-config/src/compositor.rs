@@ -741,21 +741,21 @@ pub const RULE_OPTIONS: &[(&str, [bool; Target::ALL.len()])] = &[
         "fullscreen",
         [
             true, true, true, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "maximized",
         [
             true, true, true, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "no_focus",
         [
             true, true, true, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
 ];
