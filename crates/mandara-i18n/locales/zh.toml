@@ -12893,6 +12893,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM 为开始时间；--minutes N（默认 60），没有时间则用 --days N；--repeat never、daily、weekly、monthly 或 yearly"
 "Monthly" = "每月"
 "My events" = "我的日程"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "你自己添加的日程的颜色，例如 #1e1e2e；留空则使用主题强调色"
 "New event" = "新建日程"
 "No event “{id}”" = "没有日程“{id}”"
 "Repeats" = "重复"

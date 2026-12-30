@@ -12658,6 +12658,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM은 시작 시간, --minutes N(없으면 60), 시간이 없으면 --days N, --repeat never, daily, weekly, monthly, yearly"
 "Monthly" = "매월"
 "My events" = "내 일정"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "직접 추가한 일정의 색상, 예: #1e1e2e. 비워 두면 테마의 강조 색상을 씁니다"
 "New event" = "새 일정"
 "No event “{id}”" = "“{id}” 일정이 없습니다"
 "Repeats" = "반복"

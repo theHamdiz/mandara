@@ -12659,6 +12659,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM شروع ہونے کا وقت؛ ‎--minutes N (اس کے بغیر 60) یا وقت کے بغیر ‎--days N؛ ‎--repeat میں never، daily، weekly، monthly یا yearly"
 "Monthly" = "ماہانہ"
 "My events" = "میرے ایونٹس"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "آپ کے خود شامل کیے گئے ایونٹس کا رنگ، جیسے ‎#1e1e2e؛ خالی ہو تو تھیم کا ایکسنٹ رنگ"
 "New event" = "نیا ایونٹ"
 "No event “{id}”" = "«{id}» نام کا کوئی ایونٹ نہیں"
 "Repeats" = "دہرائیں"

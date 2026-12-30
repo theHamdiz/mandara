@@ -12557,6 +12557,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "ప్రారంభానికి HH:MM; --minutes N (లేకపోతే 60) లేదా సమయం లేకుండా --days N; --repeat never, daily, weekly, monthly లేదా yearly"
 "Monthly" = "నెల"
 "My events" = "నా ఈవెంట్‌లు"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "మీరు స్వయంగా జోడించే ఈవెంట్‌ల రంగు, ఉదాహరణకు #1e1e2e; ఖాళీగా ఉంటే థీమ్ యాక్సెంట్ రంగు"
 "New event" = "కొత్త ఈవెంట్"
 "No event “{id}”" = "“{id}” ఈవెంట్ లేదు"
 "Repeats" = "పునరావృతం"

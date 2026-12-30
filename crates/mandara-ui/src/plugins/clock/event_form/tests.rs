@@ -79,6 +79,17 @@ fn only_what_the_person_changed_is_saved() {
 }
 
 #[test]
+fn whole_days_never_take_the_forms_times_for_a_change() {
+    let day = |d| Draft { title: "Trip".into(), all_day: true, start: at(d, 0, 0), end: at(d, 0, 0), repeat: Repeat::Never };
+    // The form keeps times beside its days, for when it is given some.
+    let typed = Draft { title: "Long trip".into(), start: at(5, 9, 0), end: at(5, 10, 0), ..day(5) };
+    let out = merged(&day(5), typed.clone(), day(6));
+    assert_eq!((out.title.as_str(), out.start.date(), out.end.date()), ("Long trip", super::tests::day(6), super::tests::day(6)), "moved elsewhere meanwhile");
+    let out = merged(&day(5), Draft { end: at(7, 10, 0), ..typed }, day(6));
+    assert_eq!((out.start.date(), out.end.date()), (super::tests::day(5), super::tests::day(7)), "a day the person changed");
+}
+
+#[test]
 fn steps_go_round_the_clock_and_land_on_fives() {
     assert_eq!(stepped(time(23, 30), Part::Hour, 1, false), time(0, 30));
     assert_eq!(stepped(time(9, 32), Part::Minute, 1, false), time(9, 35));
@@ -233,6 +244,29 @@ fn the_form_works_from_the_keyboard_alone(cx: &mut gpui::TestAppContext) {
     press(&["enter"], &panel, cx);
     saved(&panel, cx);
     assert!(!is_open() && events().is_empty());
+}
+
+#[gpui::test]
+fn what_is_changed_while_saving_stays_for_the_next_save(cx: &mut gpui::TestAppContext) {
+    let (_dir, path) = crate::calendar::tests::calendar(cx);
+    let (panel, cx) = cx.add_window_view(|_, cx| Panel(cx.focus_handle()));
+    let events = || own::load(&path).unwrap().map_or_else(Vec::new, |text| own::parse(&text).0);
+    cx.update(|_, cx| open_new(day(5), cx));
+    frame(&panel, cx);
+    cx.simulate_input("Dentist");
+    frame(&panel, cx);
+    cx.update(|_, cx| {
+        save(cx);
+        update(cx, |f| f.fields.repeat = Repeat::Weekly);
+    });
+    saved(&panel, cx);
+    assert_eq!(events().iter().map(|e| e.summary.as_str()).collect::<Vec<_>>(), ["Dentist"]);
+    assert!(with(|f| f.editing.is_some() && f.fields.repeat == Repeat::Weekly).unwrap(), "the form stays, on the event it saved");
+    cx.update(|_, cx| save(cx));
+    saved(&panel, cx);
+    assert!(!is_open());
+    let events = events();
+    assert!(events.len() == 1 && Draft::of(&events[0]).repeat == Repeat::Weekly, "changed, not added again");
 }
 
 #[gpui::test]

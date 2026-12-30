@@ -336,7 +336,7 @@ impl LauncherView {
     /// selected, and closes when that app is gone or not what it was.
     pub(super) fn keep_app_menu(&mut self) {
         let Some(menu) = &self.app_menu else { return };
-        let same = |app: &DesktopApp| app.id == menu.app.id && app.exec == menu.app.exec && app.actions == menu.app.actions;
+        let same = |app: &DesktopApp| app.id == menu.app.id && app.exec == menu.app.exec && app.terminal == menu.app.terminal && app.actions == menu.app.actions;
         match self.results.iter().take(self.count()).position(|item| app_of(item).is_some_and(same)) {
             Some(index) => self.selected = index,
             None => self.app_menu = None,
@@ -783,6 +783,13 @@ mod tests {
                 v.selected = 0;
                 v.keep_app_menu();
                 assert_eq!((menu_app(v), v.selected), (Some("fox"), 1));
+                // It opens in a terminal now, as the menu's Open would not.
+                v.results[1] = Item::App(DesktopApp { terminal: true, ..fox() });
+                v.keep_app_menu();
+                assert!(v.app_menu.is_none());
+                v.results[1] = Item::App(fox());
+                v.app_menu_at(1, at, window, cx);
+                assert_eq!(menu_app(v), Some("fox"));
                 // Its actions changed, then it went.
                 v.results[1] = Item::App(DesktopApp { actions: Vec::new(), ..fox() });
                 v.keep_app_menu();

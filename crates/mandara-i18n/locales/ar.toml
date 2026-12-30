@@ -12984,6 +12984,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM لوقت البداية، و‎--minutes N (وبدونه 60)، أو ‎--days N إن لم يكن له وقت، و‎--repeat بإحدى القيم never أو daily أو weekly أو monthly أو yearly"
 "Monthly" = "شهريًا"
 "My events" = "أحداثي"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "لون الأحداث التي تضيفها بنفسك، مثل ‎#1e1e2e؛ وإن تُرك فارغًا فهو لون السمة المميز"
 "New event" = "حدث جديد"
 "No event “{id}”" = "لا يوجد حدث «{id}»"
 "Repeats" = "التكرار"

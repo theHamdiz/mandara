@@ -12897,6 +12897,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "Başlangıç için HH:MM; --minutes N (yoksa 60) veya saat olmadan --days N; --repeat never, daily, weekly, monthly veya yearly"
 "Monthly" = "Aylık"
 "My events" = "Etkinliklerim"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "Kendi eklediğiniz etkinliklerin rengi, örneğin #1e1e2e; boşsa temanın vurgu rengi"
 "New event" = "Yeni etkinlik"
 "No event “{id}”" = "“{id}” etkinliği yok"
 "Repeats" = "Yineleme"

@@ -12659,6 +12659,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM برای شروع؛ ‎--minutes N (بدون آن 60) یا بدون ساعت ‎--days N؛ ‎--repeat با never، daily، weekly، monthly یا yearly"
 "Monthly" = "ماهانه"
 "My events" = "رویدادهای من"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "رنگ رویدادهایی که خودتان اضافه می‌کنید، مانند ‎#1e1e2e؛ اگر خالی باشد، رنگ تأکیدی پوسته"
 "New event" = "رویداد جدید"
 "No event “{id}”" = "رویداد «{id}» وجود ندارد"
 "Repeats" = "تکرار"

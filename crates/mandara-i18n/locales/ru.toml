@@ -12932,6 +12932,7 @@
 "HH:MM to start then; --minutes N (60 without it) or, without a time, --days N; --repeat never, daily, weekly, monthly or yearly" = "HH:MM, если есть время начала; --minutes N (иначе 60) или, без времени, --days N; --repeat never, daily, weekly, monthly или yearly"
 "Monthly" = "Месяц"
 "My events" = "Мои события"
+"The color of the events you add yourself, like #1e1e2e; empty is the theme's accent" = "Цвет событий, которые вы добавляете сами, например #1e1e2e; пусто — акцентный цвет темы"
 "New event" = "Новое событие"
 "No event “{id}”" = "Нет события «{id}»"
 "Repeats" = "Повтор"

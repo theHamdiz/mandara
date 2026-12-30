@@ -173,6 +173,15 @@ impl DateTimeConfig {
         }
     }
 
+    /// [`Self::automatic_time`] without seconds, as the plain text it is.
+    pub fn automatic_minutes(&self, clock_24h: bool) -> &'static str {
+        match (clock_24h, self.leading_zero_12h) {
+            (true, _) => "%H:%M",
+            (false, true) => "%I:%M %p",
+            (false, false) => "%-I:%M %p",
+        }
+    }
+
     /// The pattern implied by the 24-hour / seconds / leading-zero switches.
     pub fn automatic_time(&self, clock_24h: bool, seconds: bool) -> String {
         let hour = if clock_24h { "%H" } else if self.leading_zero_12h { "%I" } else { "%-I" };
@@ -1789,6 +1798,9 @@ mod tests {
         assert_eq!(d.bar_time_pattern(false, false), "%-I:%M %p");
         let zero = DateTimeConfig { leading_zero_12h: true, ..Default::default() };
         assert_eq!(zero.bar_time_pattern(false, true), "%I:%M:%S %p");
+        for (d, on) in [(&d, true), (&d, false), (&zero, true), (&zero, false)] {
+            assert_eq!(d.automatic_minutes(on), d.automatic_time(on, false));
+        }
         let custom = DateTimeConfig { bar_time_format: "%H.%M".into(), ..Default::default() };
         assert_eq!(custom.bar_time_pattern(false, true), "%H.%M");
         assert_eq!(d.lock_time_pattern(false), "%-I:%M");

@@ -18,8 +18,8 @@ your desktop, and the visualizer follows your sound to another output.
 - **Add your own events to the calendar.** Open the clock, pick a day and press
   **+** (or `N`): give the event a title, make it last all day or set its times,
   and let it repeat if you like. Press one of your events to change or delete it.
-  They show up, get their dot and remind you like any other calendar, and stay in
-  a file on your computer. `mandara msg calendar event add "Dentist" 2027-01-05
+  They show up and get their dot like any other calendar's, those with a time
+  remind you before they start, and they stay in a file on your computer. `mandara msg calendar event add "Dentist" 2027-01-05
   09:30` does it from a terminal. Thanks to @amirhossein-fzl for the idea.
 - **Mandara runs on Zoolander.** PikaOS's compositor gets its own driver: each
   monitor's workspaces on its bar, the layout pill (a click takes the next one),
