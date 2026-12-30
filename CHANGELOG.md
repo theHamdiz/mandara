@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Fixes translucent corner flare and hover tab leaks on the wallpaper-frosted Main Menu.
+
 ### Fixed
 
 - **Main Menu curved corners and hover tab in wallpaper-frost mode.** Match the
