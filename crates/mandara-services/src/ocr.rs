@@ -19,6 +19,8 @@ use crate::models::{self, Model};
 
 /// How often idle OCR engines are checked for release (memory housekeeping).
 const REAP_EVERY: Duration = Duration::from_secs(30);
+/// Shared text-detection model required by every OCR script.
+const DET_MODEL_ID: &str = "ocr-det";
 
 /// Which script(s) to read.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -30,6 +32,8 @@ pub enum Script {
 }
 
 impl Script {
+    const ALL: [Self; 3] = [Self::Auto, Self::Latin, Self::Arabic];
+
     pub fn parse(s: &str) -> Self {
         match s {
             "latin" | "en" | "es" | "fr" => Script::Latin,
@@ -45,11 +49,31 @@ impl Script {
             Script::Arabic => &["ocr-arabic"],
         }
     }
+
+    /// Whether `id` is required to read `self`.
+    pub fn needs_model(self, id: &str) -> bool {
+        id == DET_MODEL_ID || self.recognizers().contains(&id)
+    }
+
+    /// Models `self` needs, whether installed or not.
+    pub fn models(self) -> Vec<&'static Model> {
+        std::iter::once(DET_MODEL_ID)
+            .chain(self.recognizers().iter().copied())
+            .filter_map(models::find)
+            .collect()
+    }
+}
+
+/// Whether `id` is one of the screenshot OCR models.
+pub fn is_model(id: &str) -> bool {
+    id == DET_MODEL_ID || Script::ALL.iter().any(|s| s.recognizers().contains(&id))
 }
 
 /// Models `script` needs that aren't installed yet.
 pub fn missing_models(script: Script) -> Vec<&'static Model> {
-    std::iter::once("ocr-det").chain(script.recognizers().iter().copied()).filter_map(models::find).filter(|m| !m.installed()).collect()
+    let mut models = script.models();
+    models.retain(|m| !m.installed());
+    models
 }
 
 const IDLE: Duration = Duration::from_secs(120);
@@ -101,7 +125,7 @@ fn engine(rec: &'static str) -> Result<Arc<OcrEngine>, String> {
     }
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
     let built = OcrEngineBuilder::new()
-        .det_model_dir(models::dir("ocr-det"))
+        .det_model_dir(models::dir(DET_MODEL_ID))
         .rec_model_dir(models::dir(rec))
         // Screenshot text is small: detect near native resolution, capped.
         .det_limit_type(DetLimitType::Max)
@@ -280,5 +304,26 @@ mod tests {
         let out = merge(latin, arabic);
         assert_eq!(out[0].text, "مرحبا");
         assert_eq!(out[1].text, "Bonjour");
+    }
+
+    #[test]
+    fn script_models_match_selected_script_and_ocr_predicate() {
+        let ids = |script: Script| -> Vec<&'static str> {
+            script.models().into_iter().map(|m| m.id).collect()
+        };
+        assert_eq!(ids(Script::Auto), vec!["ocr-det", "ocr-latin", "ocr-arabic"]);
+        assert_eq!(ids(Script::Latin), vec!["ocr-det", "ocr-latin"]);
+        assert_eq!(ids(Script::Arabic), vec!["ocr-det", "ocr-arabic"]);
+        for script in Script::ALL {
+            let needed = script.models();
+            assert_eq!(needed.len(), 1 + script.recognizers().len(), "{script:?}");
+            assert!(needed.iter().all(|m| is_model(m.id) && script.needs_model(m.id)), "{script:?}");
+        }
+        assert!(!Script::Latin.needs_model("ocr-arabic"));
+        assert!(!Script::Arabic.needs_model("ocr-latin"));
+        for model in models::MODELS.iter().filter(|m| m.id.starts_with("ocr-")) {
+            assert!(is_model(model.id), "unclassified OCR model {}", model.id);
+        }
+        assert!(!is_model(crate::depth_model::MODEL_ID));
     }
 }

@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Lists inside a page scroll on their own, and the Main Menu's corners match the bar.
+Lists inside a page scroll on their own, the Main Menu's corners match the bar,
+and Maintenance reports only what matters to you.
 
 ### Fixed
 
@@ -22,6 +23,9 @@ Lists inside a page scroll on their own, and the Main Menu's corners match the b
 - **Commented-out Hyprland shortcuts are left alone.** Maintenance no longer
   counts shortcuts and startup programs inside a Lua `--[[ … ]]` comment as
   conflicts. Thanks to @haooodev.
+- **Maintenance follows your text recognition setting.** It counts and repairs
+  only the models for the script you chose under Screenshot, and none while the
+  Screenshot plugin is off. Thanks to @BerniceHole.
 
 ## 0.76.0 — 2026-12-30
 
