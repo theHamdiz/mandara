@@ -1169,6 +1169,16 @@ impl DockView {
     fn on_move(&mut self, at: (f32, f32), surface: (f32, f32), cx: &mut Context<Self>) {
         let pos = self.cfg.position;
         self.pointer = Some(model::along(pos, at));
+        // Back on the icon it left the dock from: GPUI still counts that one
+        // as hovered and tells nobody (see its `on_hover`).
+        if self.drag.is_none()
+            && self.hovered.is_none()
+            && let Some(key) = model::icon_at(&self.rects, at)
+            && self.item(key).is_some_and(|i| i.kind != Kind::Separator)
+        {
+            self.hovered = Some(key.to_string());
+            self.hover_since.get_or_insert_with(Instant::now);
+        }
         let band = self.cfg.margin + self.cfg.icon_size + self.cfg.padding * 2.0;
         if let Some(d) = self.drag.as_mut() {
             d.at = at;

@@ -30,6 +30,8 @@ windows, and the visualizer follows your sound to another output.
 
 ### Fixed
 
+- **An app's name shows again when you come back to it in the dock.** Leaving
+  the dock from an icon and returning to the same one showed no name.
 - **The visualizer keeps up when you switch outputs.** Move what plays to a
   headset or another speaker and the bars follow it, with no more repeated
   “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
