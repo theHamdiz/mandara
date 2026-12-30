@@ -123,8 +123,8 @@ impl StudioView {
             let rows = held || part == SidebarsPart::Panel;
             let rows = rows.then(|| self.rows(registry::in_section(Section::Bars).filter(|s| shows(s, part, cfg)), cfg, p, cx));
             let why = (!held).then(|| match part {
-                SidebarsPart::SideBar => t("No edge holds a side bar. Choose Side bar for an edge above to set one up."),
-                SidebarsPart::Panel => t("No edge holds the sidebar. The settings below also shape the power dock and the cards in panels."),
+                SidebarsPart::SideBar => t("No edge holds a regular sidebar. Choose Regular sidebar for an edge above to set one up."),
+                SidebarsPart::Panel => t("No edge holds the widget sidebar. The settings below also shape the power dock and the cards in panels."),
             });
             div().row().flex_col().gap(px(SPACE_14_PX)).children(why.map(|why| note("info", why, p))).children(rows).into_any_element()
         } else {
@@ -145,7 +145,7 @@ impl StudioView {
     /// Which of the two, and what it holds or its settings.
     fn sidebars_choices(&mut self, part: SidebarsPart, held: bool, settings: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let room = Room::beside(self.page.column_w);
-        let parts = [(SidebarsPart::Panel, t("Sidebar")), (SidebarsPart::SideBar, t("Side bar"))].map(|(to, label)| {
+        let parts = [(SidebarsPart::Panel, t("Widget sidebar")), (SidebarsPart::SideBar, t("Regular sidebar"))].map(|(to, label)| {
             ChoiceItem::new(("sidebars-part", to as usize), label, to == part, cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.sidebars.part = Some(to);
                 cx.notify();
@@ -197,7 +197,7 @@ impl StudioView {
             )
         });
         card(p)
-            .child(heading(t("What each edge holds"), t("A side bar is a slim bar of items, like the top bar standing on its side. The sidebar is the panel that slides out with tabs and cards. Each edge holds one of them, or nothing."), p))
+            .child(heading(t("What each edge holds"), t("The widget sidebar is the panel that slides out with tabs and widgets. A regular sidebar is a slim bar of items, like the top bar standing on its side. Each edge holds one of them, or nothing."), p))
             .child(edges)
             .children(dock)
             .into_any_element()
@@ -221,7 +221,7 @@ impl StudioView {
             let name = super::super::designer::preset_name(style)
                 .map_or_else(|| style.id().to_string(), tr);
             let text = tf(
-                "This side bar is the rail of the {preset} preset. It changes with the preset.",
+                "This regular sidebar is the rail of the {preset} preset. It changes with the preset.",
                 &[("preset", &name)],
             );
             notes.push(self.note_with_link(
@@ -238,7 +238,7 @@ impl StudioView {
             ));
         } else if cfg.edge_allows(right, EdgeUse::SideBar) == Err(EdgeBlock::BarHere) {
             let text = t(
-                "The bar itself stands on this edge, so a side bar can't. The sidebar slides out beside it.",
+                "The bar itself stands on this edge, so a regular sidebar can't. The widget sidebar slides out beside it.",
             );
             notes.push(self.note_with_link(
                 if right {
@@ -330,8 +330,8 @@ fn option(
     };
     let name = match choice {
         EdgeUse::Nothing => tk("Nothing"),
-        EdgeUse::SideBar => tk("Side bar"),
-        EdgeUse::Sidebar => tk("Sidebar"),
+        EdgeUse::SideBar => tk("Regular sidebar"),
+        EdgeUse::Sidebar => tk("Widget sidebar"),
     };
     div()
         .id((

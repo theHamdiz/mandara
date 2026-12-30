@@ -108,7 +108,7 @@ fn edit_selected_bar(
 fn open_name(open: EdgeOpen) -> &'static str {
     match open {
         EdgeOpen::Menu => tk("Shortcuts menu"),
-        EdgeOpen::Sidebar => tk("Sidebar"),
+        EdgeOpen::Sidebar => tk("Widget sidebar"),
     }
 }
 

@@ -209,8 +209,8 @@ Chips are content only: the bar's own capsules, tiles and shapes go under
 them, so they fit every bar style, in light and dark. Figures use tabular
 numerals in fixed-width slots, so nothing shifts as values change; graphs
 and figures read left to right in right-to-left languages too, while the
-chip's parts follow the reading direction like the bar itself. A side bar
-has no room for text, so it keeps each plugin's classic look there.
+chip's parts follow the reading direction like the bar itself. A bar on a
+side edge has no room for text, so it keeps each plugin's classic look there.
 
 They cost nothing while hidden. The Notifications, Network and Bluetooth
 chips redraw only when their service reports a change. The Resources
@@ -311,7 +311,7 @@ so:
   drop lands in it (if the drag goes elsewhere, the empty shelf goes
   away). A strip also takes clicks, so it is only allowed on an edge that
   nothing else uses: Studio names what does (the bar, the sidebar's
-  open-on-hover edge, the launcher or power-menu edge, a side bar, the
+  open-on-hover edge, the launcher or power-menu edge, a regular sidebar, the
   dock) and offers to switch it off or move it first, and later turning on
   something that wants an edge with a catcher asks which one keeps it.
   Catchers leave a gap at hot corners and between displays, and step aside

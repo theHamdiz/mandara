@@ -111,7 +111,7 @@ fn action_label(a: CornerAction) -> &'static str {
         CornerAction::None => tk("Nothing"),
         CornerAction::Launcher => tk("Launcher"),
         CornerAction::Overview => tk("Overview"),
-        CornerAction::Sidebar => tk("Sidebar"),
+        CornerAction::Sidebar => tk("Widget sidebar"),
         CornerAction::Session => tk("Power menu"),
         CornerAction::Notifications => tk("Notifications"),
         CornerAction::Wallpapers => tk("Wallpapers"),

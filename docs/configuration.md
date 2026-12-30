@@ -358,7 +358,7 @@ transparent space outside it. Dialog overlays are clipped to that frame too.
 ### Blur
 
 `bar.blur` blurs what shows through the bar and everything that opens from
-it: its panels, the sidebar, the side bars and popped-out panels. Extra bars
+it: its panels, the sidebar, the regular sidebars and popped-out panels. Extra bars
 have their own switch. `studio.frame.blur` and `studio.frame.sidebar_blur` do
 the same behind Studio's pages and behind its sidebar, each on its own. All
 are off by default, and a surface shows its blur only while its opacity is
@@ -392,7 +392,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Page | Settings |
 |---|---|
 | Bars | **Bar**: layout and appearance (`bar.*`); **Sidebars**: what each side edge holds, then the left/right plugin bars (`side_bars.*`) and the sidebar panel's widget tabs, cards and appearance (`sidebar.*`, `sidebar.look.*`); **Drop-down panels**: geometry, material, main menu and animation (`panels.*`, `bar.panel_radius`); **Edges & corners**: hover triggers (`edges.*`, `sidebar.hover_reveal`), hot corners (`hot_corners.*`) and rounded screen corners (`screen_corners.*`) |
-| Dock | layout (position, size — default 56 px, magnification, `dock.share_bar_edge` = `true` to sit between the glass pills of a bottom bar: with the dock at the bottom, the bar's layout *Floating pills*, its middle empty, always shown, not joined to side bars, and no other bar at the bottom, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, `dock.middle_click` = `new-window` / `close-window`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; a border: `dock.border_width`, 0–6 px and 0 by default, `dock.border_color` = `accent`, `neutral` or `custom` with `dock.border_custom` = `"#rrggbb"`, and `dock.border_opacity`; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), hover window previews (`dock.window_previews`, off by default; `dock.preview_width`, 160–320 px, default 216 px; `dock.preview_count`, 1–8 cards side by side, default 4 — both bounded by `mandara_config::taskbar::ranges`), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every other number clamped to `mandara_config::dock::ranges` (`dock.*`) |
+| Dock | layout (position, size — default 56 px, magnification, `dock.share_bar_edge` = `true` to sit between the glass pills of a bottom bar: with the dock at the bottom, the bar's layout *Floating pills*, its middle empty, always shown, not joined to regular sidebars, and no other bar at the bottom, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, `dock.middle_click` = `new-window` / `close-window`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; a border: `dock.border_width`, 0–6 px and 0 by default, `dock.border_color` = `accent`, `neutral` or `custom` with `dock.border_custom` = `"#rrggbb"`, and `dock.border_opacity`; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), hover window previews (`dock.window_previews`, off by default; `dock.preview_width`, 160–320 px, default 216 px; `dock.preview_count`, 1–8 cards side by side, default 4 — both bounded by `mandara_config::taskbar::ranges`), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every other number clamped to `mandara_config::dock::ranges` (`dock.*`) |
 | Launcher | ready-made looks ([Launcher looks](#launcher-looks)), style (classic / beacon), placement (`launcher.look.position`, see [Launcher placement](#launcher-placement)), align to the launcher button, width / height when attached and in the center, layout, grid columns and icon size, category chips, grouped results, keyboard hints, Beacon bar width and height, dim, results (`launcher.max_results`), providers and prefixes, ranking half-life and recent count, launching (`launcher.launch.*`, including `running_apps = "focus"` or `"launch"`) |
 | Window switcher | style, previews, scope, grouping by workspace (`switcher.group_by_workspace`, off by default), thumbnail width, columns (`switcher.*`); screen time retention, idle and limits (`screen_time.*`) |
 | Notifications | position, width, scale, opacity, joined to the bar (`notifications.joined`, off by default), timeouts per urgency, maximum visible, history size and age, do not disturb, quiet hours, rules (`notifications.*`) |
@@ -1110,7 +1110,7 @@ icon = "folder"
 command = ["nautilus", "--new-window"]
 ```
 
-## Side bar
+## A bar on a side edge
 
 `bar.position = "left"` or `"right"` puts a slim vertical bar
 (`bar.vertical_width`, 32–64, default 40) on that edge. It is always drawn
@@ -1120,7 +1120,7 @@ only on itself. Zones run top → middle → bottom: start group at the top,
 center group centred, end group at the bottom. Plugins draw a compact
 column form — stacked clock digits, number-only tags in a column, tray
 icons stacked, icon over value for sound and mini stats; an item whose
-content is still wider than the bar is left out of the side bar. Panels
+content is still wider than the bar is left out there. Panels
 and the main menu grow sideways out of the bar (the same morph, turned
 90°); the launcher keeps its own edge and opens beside the bar.
 
@@ -1129,10 +1129,10 @@ default 6) round the rest of the display, joined to the bar with concave
 corners. It reserves no space of its own (keep the compositor's outer
 gaps at least that wide) and never takes clicks. A flush top or bottom
 edge frame or hairline can have it too: strips on the three edges the bar
-doesn't cover, with the bar's corner curves moved in to them, and a side
-bar joined to the bar replaces the strip on its edge.
+doesn't cover, with the bar's corner curves moved in to them, and a regular
+sidebar joined to the bar replaces the strip on its edge.
 
-Interplay: auto-hide doesn't apply to a side bar; the dock can't share its
+Interplay: auto-hide doesn't apply to a bar on a side edge; the dock can't share its
 edge (it moves to the bottom there); the sidebar slides out beside the
 bar when they share an edge (its hover trigger is then off — open it from
 the bar or `mandara msg sidebar toggle`); the power dock's hover trigger
@@ -1153,7 +1153,7 @@ radius wherever its inner edge meets the bar or a screen edge.
   notch the two merge, the notch ending square at the sidebar with a
   fillet under it. A sidebar narrower than the gap beside the notch hangs
   from the edge on its own shoulder.
-- **Side bar:** beside a bar on its edge it continues the strip, carrying
+- **A bar on a side edge:** beside a bar on its edge it continues the strip, carrying
   the bar's top and bottom fillets (or the screen frame's corners) to its
   own edge; on the other edge it flares into the top and bottom edges.
 
@@ -1196,7 +1196,7 @@ their place).
 - **Same edge:** two bars on one edge stack in list order, the first nearest
   the screen edge; each reserves its own strip, so windows tile below all of
   them. Separate edges never overlap: a vertical bar spans between the top
-  and bottom stacks, and the side bars span between them too. Each bar
+  and bottom stacks, and the regular sidebars span between them too. Each bar
   auto-hides on its own `auto_hide` (its reveal strip slides only that bar;
   `bar hide` hides them all).
 - **Displays:** each bar has its own `displays` (`all`, `primary` or a list of
@@ -1208,7 +1208,7 @@ their place).
   touches another.
 - **Looks and presets** continue to change only the primary bar; your other
   bars and their items stay as you set them. `bars style <bar> …` applies a
-  preset to one bar explicitly (styles whose rail is a side bar stay on the
+  preset to one bar explicitly (styles whose rail is a regular sidebar stay on the
   primary).
 - **Panels** open from the item's own bar and clear every bar stacked on that
   edge.
@@ -1238,7 +1238,7 @@ An icon-sized item (about as long as it is thick) takes `icon_shape`; any
 shape but `match` also makes it square, so it reads as a round button. The
 round Material 3 Expressive shapes are painted from overlapping circles,
 so over a see-through bar (`bar.opacity` below 1) they draw as plain
-circles. `side_bars.icon_shape` does the same for a side bar's pill items
+circles. `side_bars.icon_shape` does the same for a regular sidebar's pill items
 (`match` follows the bar). `bar.height` goes up to 60 for the taller
 styles.
 
@@ -1311,7 +1311,7 @@ items*); `bar style` never does.
 **Hiding an item for now.** The eye beside an item in Studio's layout
 designer hides it without taking it off: the item keeps its place, and the
 bar's `hidden_items` lists it (`side_bars.left.hidden_items` and
-`side_bars.right.hidden_items` for the side bars). Moving a hidden item keeps
+`side_bars.right.hidden_items` for the regular sidebars). Moving a hidden item keeps
 it hidden, taking it off forgets it, and Looks never carry the list.
 
 **Your items stay.** Whatever a preset or a Look lays out on the bars is
@@ -1319,18 +1319,18 @@ recorded (`bar.layout_items`, and `bar.style_items` for what a style adds
 while keeping your items), and the next one takes exactly that away. An
 item is yours when you placed or moved it in Studio's bar builder
 (`bar.yours`) or when no preset put it there; a config from before this
-was recorded counts the shipped bar and side bars, the active Look's and
+was recorded counts the shipped bar and regular sidebars, the active Look's and
 the active style's own items as theirs and everything else as yours.
 Your items come back after every switch, never twice: in their zone (in
 the start and middle zones after the layout's own items, in the end zone
-before them, so the session button keeps the far end); an item on a side
-bar that stops showing moves to the bar's zone in the same place (top →
+before them, so the session button keeps the far end); an item on a regular
+sidebar that stops showing moves to the bar's zone in the same place (top →
 start, middle → middle, bottom → end). A plugin you removed never comes
 back, and the plugins your items and desktop widgets need stay on.
 Switching back and forth gives the same bar every time.
 
 While a bar draws its items on tiles of their own (every style, and a
-side bar with pill items), the workspace / tag buttons take its shapes
+regular sidebar with pill items), the workspace / tag buttons take its shapes
 too: each tag is a flower, cookie, burst, squircle, tile or a piece of a
 connected group, showing the icon of the app on it (or its number when
 it's empty, or when `[plugins.settings.workspaces] app_icons = false`).
@@ -1340,16 +1340,16 @@ it's empty, or when `[plugins.settings.workspaces] app_icons = false`).
 `mandara msg bar hide` puts the bar away and frees its space until
 `mandara msg bar show` (or `bar toggle`); touching its edge still peeks it
 out, as with auto-hide. It isn't saved: a restart brings the bar back. A
-side bar always stays.
+bar on a side edge always stays.
 
-## Side bars (`[side_bars]`)
+## Regular sidebars (`[side_bars]`)
 
-Besides the main bar, a slim **left and right side bar** can hold plugin
+Besides the main bar, a slim **left and right regular sidebar** can hold plugin
 chips: icons, pills and islands, never widget cards. Each side has three
 groups (top, middle, bottom), and a chip opens its plugin's panel sideways
 out of its bar, on that monitor only, like a chip in the main bar. Plugins
 draw their column form there (stacked clock digits, a vertical workspace
-strip, icon over value), whatever edge the main bar is on. Side bars
+strip, icon over value), whatever edge the main bar is on. Regular sidebars
 appear on an output unless a bar shown there takes that same edge (each
 bar's own `displays` decides where it shows), span between the top and
 bottom bar stacks, and never join the main bar's own edge. They are off by
@@ -1359,7 +1359,7 @@ default:
 [side_bars]
 enabled = false          # the master switch
 joined = true            # one frame with the top / bottom bar (see below)
-shape = "pills"          # separate side bars: pills | island | slab
+shape = "pills"          # separate regular sidebars: pills | island | slab
 width = 40               # 28–72 px
 edge_gap = 6             # 0–32: gap to the screen edge (separate) and around the end groups
 chip_size = 34           # 16–72: an item's extent across the bar (at most the width)
@@ -1371,7 +1371,7 @@ chip_fill = 1.0          # 0–3: strength of the pill / island wash
 align = "screen"         # middle group: screen (middle of the edge) | between | start | end
 corner_radius = 16       # 0–36: pills, island, slab and items (times Style → roundness)
 flare_radius = 18        # 0–40: the curves where it meets the bar, the screen edge and its panels
-opacity = 1.0            # separate side bars: background opacity (0–1)
+opacity = 1.0            # separate regular sidebars: background opacity (0–1)
 tint = 0.0               # separate: share of the side's accent in the fill (0–0.6)
 glass = false            # separate: your wallpaper, frosted, under the fill
 rim = true               # separate: the specular rim light…
@@ -1397,7 +1397,7 @@ middle = ["power"]
 bottom = ["notifications"]
 ```
 
-Each side bar can also have a look of its own, over the shared one. Any
+Each regular sidebar can also have a look of its own, over the shared one. Any
 key left out follows the shared `[side_bars]` setting (`chips`,
 `icon_shape`) or the bar's (`item_shape`, `icon_fill`):
 
@@ -1411,45 +1411,45 @@ item_inset = 3           # 0–20: space between the items and the bar's long ed
 style = "tile-dock"      # the bar style that set these (see below)
 ```
 
-A **bar style for one side bar** sets those keys at once:
+A **bar style for one regular sidebar** sets those keys at once:
 Studio → Bars → Sidebars (the *Style* chips above each bar's groups) or
 `mandara msg side-bar style left|right expressive|tile-dock|rail|segmented|none`
 (the four original styles; the newer ones shape the whole bar).
-It shapes that bar alone: the main bar, the other side bar and the shared
+It shapes that bar alone: the main bar, the other regular sidebar and the shared
 settings stay as they are. Another style, or `none` (*Shared*), clears
-exactly what the last one set; a side bar you shaped by hand is never
+exactly what the last one set; a regular sidebar you shaped by hand is never
 cleared.
 
-- **Joined (the default).** The top (or bottom) bar and the side bars
-  become one frame, like a puzzle piece: each side bar is a column of the
+- **Joined (the default).** The top (or bottom) bar and the regular sidebars
+  become one frame, like a puzzle piece: each regular sidebar is a column of the
   bar's own fill hanging from it, with concave curves where it meets the
   bar and the far screen edge. The bar is drawn as the **edge frame**
   while they're joined (not floating); `bar.layout` and
   `bar.floating_frame` are kept and come back when they're separate. The
   frame shares the bar's material (`bar.opacity`, `bar.tint`), so the
   separate-only material settings above don't apply. Only a top or bottom
-  bar joins; beside a left or right main bar the other side bar floats.
-- **Separate.** Each side bar floats `edge_gap` clear of its edge, below
+  bar joins; beside a left or right main bar the other regular sidebar floats.
+- **Separate.** Each regular sidebar floats `edge_gap` clear of its edge, below
   the bar's reserved band: a glass pill per group, one island packing the
   groups, or a slab along the whole edge (panels pour out of the slab; they
   float beside pills and islands). They have their own opacity, accent
   tint, frosted glass, rim light and shadow.
-- **Pinned or not.** A pinned side bar reserves its depth (plus
+- **Pinned or not.** A pinned regular sidebar reserves its depth (plus
   `bar.window_gap`) as an exclusive zone. Unpinned, it slides off its
   edge and reserves nothing; resting the pointer on that edge for
   `reveal_delay_ms` brings it back, and it stays out while the pointer is
   on it or one of its panels is open.
-- **The widget sidebar gives way.** While a side bar holds the sidebar's
-  edge, the sidebar (and its hover trigger, pin and reserved space) is not
-  used; `[sidebar]` is kept unchanged and comes back when side bars are
+- **The widget sidebar gives way.** While a regular sidebar holds its
+  edge, the widget sidebar (and its hover trigger, pin and reserved space) is not
+  used; `[sidebar]` is kept unchanged and comes back when regular sidebars are
   off or that side is switched off. The power dock's hover edge is off on
-  an edge with a side bar.
+  an edge with a regular sidebar.
 
 Arrange each group's plugins in Studio → Bars → Sidebars. Its picker
-gives each edge a side bar, the sidebar or nothing (an edge holds one of
-them; a preset's rail changes only with its preset); the side bar section
-below shows each side bar's top, middle and bottom groups and their
-behavior, shape, items and material.
+gives each edge a regular sidebar, the widget sidebar or nothing (an edge
+holds one of them; a preset's rail changes only with its preset). Below it,
+*Regular sidebar* shows each one's top, middle and bottom groups, and its
+*Settings* their behavior, shape, items and material.
 Commands: `mandara msg side-bars on|off|toggle`, `side-bars join
 on|off|toggle`, `side-bar pin left|right [on|off|toggle]`, `side-bar show
 left|right [on|off|toggle]`, `side-bars status`.
@@ -1482,10 +1482,10 @@ desktop's menu is still a right-click anywhere else on the desktop, and
 the main menu's **Apps & tools** page gains a **Desktop menu** tile that
 opens it where you clicked. Studio shows the setting (Bars →
 Behaviour → *Main menu in the bar's gaps*) locked for a full-width bar or
-a side bar (no gaps), while clicks pass through empty bar space, and while
+a bar on a side edge (no gaps), while clicks pass through empty bar space, and while
 empty bar space opens the desktop's menu or the shortcuts menu.
 
-The glass menu and glass side bars show your wallpaper, blurred. How much
+The glass menu and regular glass sidebars show your wallpaper, blurred. How much
 is yours to set (Bars → Drop-down panels → Main menu → *Glass blur* and
 *Blur strength*):
 

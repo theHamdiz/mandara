@@ -16,7 +16,7 @@ How Mandara looks and feels, and how much of it you can shape.
 - **Bar, your way:** edge frame (flush or floating), glass pills, island, a
   24 px **hairline** dense with live stats, a single **micro pill**, a
   **notch** that hangs from the top edge on curved shoulders, or a slim
-  **side bar** on the left or right edge with an optional screen frame
+  **bar on the left or right edge** with an optional screen frame
   (panels open sideways from it). Each style has its own radius, item padding
   and spacing, separators, group or item capsules (soft, card-toned or
   accent, with an optional outline), center-group alignment, accent tint,
@@ -60,7 +60,7 @@ How Mandara looks and feels, and how much of it you can shape.
   the accent or tertiary tone; the items' inset from the bar's edges; and
   a screen frame round a top or bottom bar too. Panels still pour out of
   the bar and morph back into the item they came from.
-  `mandara msg bar style expressive` scripts it. Each side bar can take a
+  `mandara msg bar style expressive` scripts it. Each regular sidebar can take a
   style of its own too (Studio → Bars → Sidebars, or
   `mandara msg side-bar style right tile-dock`), so a rail of squircle
   tiles can sit beside a bar of connected groups.
@@ -72,22 +72,22 @@ How Mandara looks and feels, and how much of it you can shape.
   groups never overlap: a group gets the room up to its neighbour, a long
   window title ends in an ellipsis there, and on a very narrow bar the
   items nearest the middle make way first.
-- **Side bars of icons and pills:** choose *Side bar* for the left or
+- **Regular sidebars of icons and pills:** choose *Regular sidebar* for the left or
   right edge (Studio → Bars → Sidebars) and fill its top, middle and
   bottom groups with any plugins; their panels pour out sideways. By
-  default the top bar and both side bars join into one frame with curved
+  default the top bar and both regular sidebars join into one frame with curved
   corners; or let them float apart as glass pills, an island or a slab with
   their own opacity, accent tint, frosted glass, rim light and shadow. Pin
   each side so windows tile beside it, or let it slide away until your
   pointer rests on its edge. Width, item size, padding, spacing and style,
   corners, curves, the middle group's place and an accent colour per side
-  are all yours. Each edge holds a side bar, the sidebar or nothing, and
-  the same tab sets up both.
-  [Details](configuration.md#side-bars-side_bars)
+  are all yours. Each edge holds a regular sidebar, the widget sidebar or
+  nothing, and the same tab sets up both.
+  [Details](configuration.md#regular-sidebars-side_bars)
 - **Sidebars fit like puzzle pieces:** a flush sidebar takes the bar's
   material and meets it with the same concave curves: it hangs from the
   edge frame, turns the hairline's accent line down its edge, merges into
-  the notch, and continues a side bar's strip. Beside floating styles it
+  the notch, and continues a regular sidebar's strip. Beside floating styles it
   floats too.
 - **Panels you can shape:** drop-down panels get width, maximum height,
   padding, gap to the bar, anchoring, opacity, shadow, an open animation

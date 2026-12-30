@@ -65,8 +65,8 @@
   - **Notch:** out of the notch, even for cards at a corner (it spans most
     of the edge, so they hang from its end).
   - **On the edge without the bar** (cards at the bottom under a top bar,
-    or beside a side bar): out of the bare screen edge, or out of the screen
-    frame's strip around a side bar.
+    or beside a regular sidebar): out of the bare screen edge, or out of the screen
+    frame's strip around a regular sidebar.
   - **Glass pills, island and micro pill** on the cards' edge have no edge
     to hang from, and a bottom dock holds the bottom edge of the displays
     it shows on: cards there stay floating cards, and Studio shows why

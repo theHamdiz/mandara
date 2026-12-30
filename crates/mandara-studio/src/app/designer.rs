@@ -1062,8 +1062,8 @@ impl StudioView {
                     p,
                 ))
         };
-        let left = show_left.then(|| side(false, tk("Left side bar")));
-        let right = show_right.then(|| side(true, tk("Right side bar")));
+        let left = show_left.then(|| side(false, tk("Left regular sidebar")));
+        let right = show_right.then(|| side(true, tk("Right regular sidebar")));
         let lanes = div()
             .ltr_row()
             .when(self.stack_rows, |el| el.flex_col())

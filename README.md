@@ -96,7 +96,7 @@ and tick off tasks where they sit.
 
 | | |
 |---|---|
-| **What** | Bar, dynamic island, dock, launcher, side bars, sidebar, notifications, on-screen displays, wallpapers, widgets, lock screen, login manager and settings app |
+| **What** | Bar, dynamic island, dock, launcher, widget and regular sidebars, notifications, on-screen displays, wallpapers, widgets, lock screen, login manager and settings app |
 | **Compositors** | Sixteen native drivers, including River Classic 0.3, DriftWM bookmarks, Pinnacle tags, scroll, dwl and Zoolander; your compositor's own tags, workspaces and windows |
 | **Built with** | 100 % Rust, one binary (`mandara`), GPU-rendered with GPUI and wgpu |
 | **Resources** | [Measurements and current limits](docs/performance.md); the 100 MiB startup and operation target remains open |

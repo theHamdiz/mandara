@@ -58,7 +58,7 @@ Arabic, Persian and Urdu are laid out right to left. Studio mirrors every
 page (sidebar, rows, sliders, switches, chevrons), and top and bottom bars
 start on the right: the bar's `left` zone, with the launcher and workspace 1,
 is on the right, its `right` zone on the left, and every item reads from the
-right. The side bars keep the side you gave them. Code, clock times, figures
+right. The regular sidebars keep the side you gave them. Code, clock times, figures
 and screen arrangements stay left to right. Right-to-left paragraphs wrap
 correctly everywhere (dialogs, notifications, notes, Studio help and plugin
 descriptions), each line ordered on its own. In Arabic the brand reads

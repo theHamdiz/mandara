@@ -171,7 +171,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Bars, tk("Mouse"), "/bar/click_through", tk("Click through empty space"), tk("Clicks between bar items reach the window below (no main menu on right-click there)"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_translucent", tk("Glass menu"), tk("The main menu is see-through glass with solid cards on it"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_opacity", tk("Glass opacity"), tk("How see-through the main menu's glass is"), Control::Slider { min: 0.2, max: 1.0, step: 0.01, unit: "" }),
-        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and glass side bars"), Choice(SURFACE_BLUR)),
+        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and regular glass sidebars"), Choice(SURFACE_BLUR)),
         s(Bars, tk("Main menu"), "/panels/blur_intensity", tk("Blur strength"), tk("Used with a custom blur; at 0 your wallpaper stays sharp"), Control::Slider { min: GLASS_BLUR.min as f64, max: GLASS_BLUR.max as f64, step: GLASS_BLUR.step as f64, unit: " px" }),
         s(Bars, tk("Main menu"), "/panels/menu_rail", tk("Rail"), tk("Every entry's name beside its icon, or a narrow icon-only column"), Choice(MENU_RAIL)),
         s(Bars, tk("Main menu"), "/panels/menu_rail_height", tk("Rail height"), tk("As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it"), Choice(MENU_RAIL_HEIGHT)),

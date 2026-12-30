@@ -1613,7 +1613,7 @@ fn build() -> Vec<Setting> {
             tk("Layout"),
             "/bar/position",
             tk("Position"),
-            tk("Any screen edge; panels open toward the middle (sideways from a side bar)"),
+            tk("Any screen edge; panels open toward the middle (sideways from a bar on a side edge)"),
             Choice(
                 const {
                     &[
@@ -1756,7 +1756,7 @@ fn build() -> Vec<Setting> {
             Bars,
             tk("Open on hover"),
             "/sidebar/hover_reveal",
-            tk("Sidebar"),
+            tk("Widget sidebar"),
             tk("Open when the pointer touches the sidebar's edge"),
             Toggle,
         ),

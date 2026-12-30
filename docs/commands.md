@@ -93,7 +93,7 @@ mandara msg look export phosphor            # to ~/Downloads/phosphor.mandara-lo
 mandara msg look import ~/Downloads/x.mandara-look.toml   # checked strictly; nothing in it runs
 mandara msg look rename corniche-dusk-custom Evening      # look duplicate <id>, look delete <id> (yours only)
 mandara msg motion preset tide              # motion presets lists them all with how each feels and the one in use (docs/motion.md)
-mandara msg bar position left               # top|bottom|left|right (left/right = the side bar)
+mandara msg bar position left               # top|bottom|left|right (left/right = a bar on that side edge)
 mandara msg bar layout hairline             # edge-frame|glass-pills|island|hairline|micro|notch|next
 mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
 mandara msg bar hide                        # put the bar away and free its space until bar show (bar toggle flips it; not saved)
@@ -109,11 +109,11 @@ mandara msg bars enable bar-2               # switch it on; bars disable keeps i
 mandara msg bars name bar-2 Status          # rename it in Studio
 mandara msg bars style bar-2 segmented      # a style preset for one bar (none = plain); rail styles stay on the primary
 mandara msg bars primary main               # make it the bar global features and /bar settings use
-mandara msg side-bars on                    # the left and right side bars of plugin chips: on|off|toggle; side-bars status
+mandara msg side-bars on                    # the left and right regular sidebars of plugin chips: on|off|toggle; side-bars status
 mandara msg side-bars join off              # one frame with the top bar, or floating apart: on|off|toggle
 mandara msg side-bar pin right off          # pinned (reserves space) or sliding away until the pointer touches the edge
 mandara msg side-bar show left off          # show or hide one side: on|off|toggle
-mandara msg side-bar style right tile-dock  # one side bar's own item look: expressive|tile-dock|rail|segmented|none
+mandara msg side-bar style right tile-dock  # one regular sidebar's own item look: expressive|tile-dock|rail|segmented|none
 mandara msg desktop edit                    # move, resize, add and remove desktop widgets on the desktop (off|toggle)
 mandara msg desktop widgets hide            # show|hide|toggle every desktop widget at once
 mandara msg desktop widgets press todo-1 todo:3   # what a click on a widget does: todo:<id>, toggle:<wifi|dnd|…>, pomodoro, media:<play-pause|next|previous>, level:volume:0.4, step:brightness:1, copy:<text>, open:<path|url>, launch:<app>, next, refresh, panel:<id>, search, studio:<page>, read:<jannah|quran|hadith>:<ref>
@@ -160,7 +160,7 @@ mandara msg config get /bar/height         # config set /bar/height 30, show, re
 mandara msg studio displays                 # open Studio on a page (docs/studio.md)
 mandara msg studio bars/sidebars            # Bars → Sidebars: what each edge holds, then its settings
 mandara msg studio bars/sidebars/sidebar    # … showing the sidebar's tabs and widgets
-mandara msg studio bars/sidebars/side-bar   # … showing the side bar's items and settings
+mandara msg studio bars/sidebars/side-bar   # … showing the regular sidebar's items and settings
 mandara msg studio desktop/context-menu     # Desktop → Context menu: the right-click ring or list
 mandara msg studio templates                # open Templates: browse, theme native apps and edit templates
 ```

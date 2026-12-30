@@ -111,7 +111,7 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
         "/dock/share_bar_edge" => match cfg.dock_inline_blocker(None) {
             Some(mandara_config::DockInlineBlocker::DockNotBottom) => Some(tk("Place the dock on the bottom edge first")),
             Some(mandara_config::DockInlineBlocker::NoBottomFloatingPillsBar) => Some(tk("Needs a bar with glass pills at the bottom")),
-            Some(mandara_config::DockInlineBlocker::BarJoined) => Some(tk("Joined side bars hang from the bar as one frame")),
+            Some(mandara_config::DockInlineBlocker::BarJoined) => Some(tk("Joined regular sidebars hang from the bar as one frame")),
             Some(mandara_config::DockInlineBlocker::AnotherBottomBar) => Some(tk("Keep only one bar at the bottom first")),
             Some(mandara_config::DockInlineBlocker::BarAutoHides) => Some(tk("Turn off auto-hide on the bottom bar first")),
             Some(mandara_config::DockInlineBlocker::CenterNotEmpty) => Some(tk("Clear the bottom bar's center zone first")),
@@ -226,7 +226,7 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, APPS, "/launcher/hidden", tk("Hidden apps"), tk("Desktop ids never listed"), List { placeholder: "org.gnome.Tour" }),
         // Dock (Studio → Dock lays these out by group, with the pinned
         // apps and stacks editors in between).
-        s(Dock, DOCK_PLACEMENT, "/dock/position", tk("Position on screen"), tk("Screen edge the dock sits on (a side bar's edge is taken: the dock moves to the bottom there)"), Choice(DOCK_POSITIONS)),
+        s(Dock, DOCK_PLACEMENT, "/dock/position", tk("Position on screen"), tk("Screen edge the dock sits on (a regular sidebar's edge is taken: the dock moves to the bottom there)"), Choice(DOCK_POSITIONS)),
         s(Dock, DOCK_PLACEMENT, "/dock/alignment", tk("Alignment"), tk("Where along the edge"), Choice(ALIGNMENTS)),
         s(Dock, DOCK_PLACEMENT, "/dock/share_bar_edge", tk("Share the edge with the bar"), tk("Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar"), Toggle),
         s(Dock, DOCK_SIZE, "/dock/icon_size", tk("Size"), tk("Resting icon size (56 px by default)"), span(dock_ranges::ICON_SIZE, " px")),
