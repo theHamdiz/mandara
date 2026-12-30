@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara runs on Zoolander, the sixteenth compositor it supports natively.
+Mandara runs on Zoolander, the sixteenth compositor it supports natively,
+and the visualizer follows your sound to another output.
 
 ### New
 
@@ -17,6 +18,12 @@ Mandara runs on Zoolander, the sixteenth compositor it supports natively.
   shows the one line that starts Mandara. It follows Zoolander's published
   protocol and hasn't met a running Zoolander yet, so tell us how it does on
   yours.
+
+### Fixed
+
+- **The visualizer keeps up when you switch outputs.** Move what plays to a
+  headset or another speaker and the bars follow it, with no more repeated
+  “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
 
 ## 0.77.0 — 2026-12-30
 
