@@ -1010,20 +1010,19 @@ impl DockView {
         let thick = surface_thickness(&self.cfg);
         match self.cfg.position {
             DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) + r.1, r.2, r.3),
-            DockPosition::Left => (r.0 + self.off_edge(cx), r.1, r.2, r.3),
-            DockPosition::Right => (ow - thick - self.off_edge(cx) + r.0, r.1, r.2, r.3),
+            DockPosition::Left => r,
+            DockPosition::Right => (ow - thick + r.0, r.1, r.2, r.3),
         }
     }
 
-    /// How far a bar on the same edge keeps the surface off it.
+    /// How far a bar at the bottom edge keeps the surface off it.
     fn off_edge(&self, cx: &App) -> f32 {
         let cfg = config(cx).read(cx).get();
         if inline_active_for(cfg, &self.monitor, cx) {
             return 0.0;
         }
         let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
-        let edge = bar_edge(self.cfg.position);
-        crate::shell::ExclusionView::zone_for(edge, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(edge, cfg, &live)
+        crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(BarPosition::Bottom, cfg, &live)
     }
 
     fn rect(&self, key: &str) -> Option<(f32, f32, f32, f32)> {
@@ -2436,7 +2435,7 @@ pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
 }
 
 /// How a dock surface stands at its edge: its exclusive zone, and its margin
-/// to that edge.
+/// to the bottom edge, the only one it can have in common with a bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Seat {
     zone: i32,
@@ -2459,15 +2458,6 @@ impl Seat {
         }
     }
 
-    /// The layer surface's margins: top, right, bottom, left.
-    fn margins(self, position: DockPosition) -> (gpui::Pixels, gpui::Pixels, gpui::Pixels, gpui::Pixels) {
-        let (none, margin) = (px(0.0), px(self.margin as f32));
-        match position {
-            DockPosition::Bottom => (none, none, margin, none),
-            DockPosition::Left => (none, none, none, margin),
-            DockPosition::Right => (none, margin, none, none),
-        }
-    }
 }
 
 /// What a dock surface was opened with (a change reopens it).
@@ -2569,20 +2559,10 @@ fn room_for(cfg: &mandara_config::ShellConfig, monitor: &str, fallback: bool) ->
     if !fallback && cfg.dock_can_share_bar_edge(Some(monitor)) {
         return DockRoom::BetweenPills;
     }
-    let edge = bar_edge(cfg.dock.position);
     let reserves = cfg.dock.reserve_space && cfg.dock.auto_hide == DockAutoHide::Never;
     // A hidden bar counts: hiding it then only moves the dock.
-    let bar = || cfg.bars_on_output(monitor).any(|(_, bar)| bar.position == edge) || edge.is_vertical() && crate::bar::side::reserved(cfg, edge == BarPosition::Right, monitor, crate::style::radius_scale()) > 0.0;
-    if reserves && bar() { DockRoom::AfterBar } else { DockRoom::Own }
-}
-
-/// The bar's name for the dock's edge.
-pub(crate) fn bar_edge(position: DockPosition) -> BarPosition {
-    match position {
-        DockPosition::Bottom => BarPosition::Bottom,
-        DockPosition::Left => BarPosition::Left,
-        DockPosition::Right => BarPosition::Right,
-    }
+    let bar = || cfg.bars_on_output(monitor).any(|(_, bar)| bar.position == BarPosition::Bottom);
+    if reserves && cfg.dock_position() == DockPosition::Bottom && bar() { DockRoom::AfterBar } else { DockRoom::Own }
 }
 
 /// Calls `f` when a dock moves above the bar, or back between its pills.
@@ -2696,7 +2676,7 @@ fn reconcile(cx: &mut App) {
         // a zone of 0 keeps clear of other surfaces' zones (a bottom bar).
         let mut options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(seat.zone as f32), KeyboardInteractivity::None, display);
         if let WindowKind::LayerShell(shell) = &mut options.kind {
-            shell.margin = Some(seat.margins(d.position));
+            shell.margin = Some((px(0.0), px(0.0), px(seat.margin as f32), px(0.0)));
         }
         let n = o.name.clone();
         let origin = (o.x as f32, o.y as f32);
@@ -3262,7 +3242,6 @@ mod tests {
         assert_eq!(seat(DockRoom::Own, false), Seat { zone: band as i32, margin: 0 });
         let after = seat(DockRoom::AfterBar, false);
         assert_eq!(after, Seat { zone: 0, margin: -(band as i32) });
-        assert_eq!(after.margins(DockPosition::Bottom), (px(0.0), px(0.0), px(-band), px(0.0)));
 
         let zone = |cfg: &ShellConfig, dock| {
             let mut live = crate::bar::gaps::Live::default();
@@ -3273,6 +3252,15 @@ mod tests {
         assert!(bar > 0.0);
         assert_eq!(zone(&cfg, DockRoom::AfterBar), bar + band);
         assert_eq!(zone(&cfg, DockRoom::BetweenPills), bar.max(band));
+
+        // A dock moved here because a bar took its own edge.
+        cfg.dock.position = DockPosition::Left;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::Own);
+        let mut side = cfg.bar().clone();
+        side.position = BarPosition::Left;
+        cfg.bars.add(side, None);
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
+        cfg.dock.position = DockPosition::Bottom;
 
         // Between the pills, until there is too little room there.
         cfg.bar_mut().layout = BarLayout::FloatingPills;
