@@ -6,18 +6,33 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Studio's Home and its cards are drawn anew, calmer and easier to read, and its
-desktop pages are tidied into tabs, so every setting is a glance away.
-Lists inside a page scroll on their own, the Main Menu's corners match the bar,
-and Maintenance reports only what matters to you.
+Studio's System pages, Applications and Plugins are tidied into tabs with
+counters, and Home is drawn anew. Studio opens only the tab you look at.
 
 ### Improved
 
+- **The System pages in Studio are easy to look through.** Displays, Audio &
+  Media, Network & Bluetooth, Power & Idle, Input and Date, Time & Location are
+  split into tabs with a few short groups each, like the Desktop pages. Every tab
+  has its own link, such as `mandara studio displays/night-light`.
+- **Applications and Plugins use the same tabs, with counters.** A small number
+  beside a tab says how much it holds: installed apps, plugins, rules, hooks. It
+  turns amber when something waits for you, such as plugin updates.
 - **A calmer Studio.** Home and every other page lose the coloured squares around
   their icons: icons stand plainly beside their text, cards are one clean surface
   with thin lines between their rows, and figures stand in line. Quick settings
   are simple rows with a switch, and every page of Studio is listed on Home, one
   click away.
+@@GAINS@@
+
+## 0.77.0 — 2026-12-30
+
+Studio's desktop pages are tidied into tabs, so every setting is a glance away.
+Lists inside a page scroll on their own, the Main Menu's corners match the bar,
+and Maintenance reports only what matters to you.
+
+### Improved
+
 - **The Desktop pages in Studio are easy to look through.** Dock, Launcher,
   Window Switcher, Notifications and On-Screen Displays are split into tabs like
   Themes, each with a few short groups that are already open. Search results say
