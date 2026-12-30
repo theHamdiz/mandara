@@ -887,6 +887,11 @@ impl StateInner {
         items.has_unknown_height || items.height + padding.top + padding.bottom > height
     }
 
+    /// Mandara patch: how far down the list is scrolled.
+    fn position(&self) -> Pixels {
+        self.scroll_top(&self.logical_scroll_top())
+    }
+
     fn scroll(
         &mut self,
         scroll_top: &ListOffset,
@@ -1731,7 +1736,13 @@ impl Element for List {
             }) {
                 return;
             }
-            if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+            // Mandara patch: an inner area that moved keeps the scroll, and so
+            // does this list from the areas around it.
+            if phase == DispatchPhase::Bubble
+                && !window.scroll_taken.y
+                && hitbox_id.should_handle_scroll(window)
+            {
+                let before = list_state.0.borrow().position();
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
@@ -1741,7 +1752,8 @@ impl Element for List {
                     current_view,
                     window,
                     cx,
-                )
+                );
+                window.scroll_taken.y = list_state.0.borrow().position() != before;
             }
         });
 

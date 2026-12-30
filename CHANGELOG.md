@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Lists inside a page scroll on their own.
+
+### Fixed
+
+- **Scrolling a list no longer moves the page behind it.** In Studio and
+  everywhere else, a list inside a page scrolls alone until it reaches its end,
+  and only then the page goes on. Thanks to @Asanilo.
+
 ## 0.76.0 — 2026-12-30
 
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit

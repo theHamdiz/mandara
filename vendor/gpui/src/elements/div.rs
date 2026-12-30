@@ -3579,6 +3579,17 @@ impl Interactivity {
                     let old_scroll_offset = *scroll_offset;
                     let mut delta = event.delta.pixel_delta(line_height);
 
+                    // Mandara patch: an inner area already moved by these.
+                    let taken = window.scroll_taken;
+                    if taken.x {
+                        delta.x = Pixels::ZERO;
+                    }
+                    if taken.y {
+                        delta.y = Pixels::ZERO;
+                    }
+                    // What is left must not turn into the direction taken.
+                    let restrict_scroll_to_axis = restrict_scroll_to_axis || taken.x || taken.y;
+
                     if restrict_scroll_to_axis
                         && event.delta.precise()
                         && let Some(ongoing_scroll) = &ongoing_scroll
@@ -3613,6 +3624,16 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
+                    // Mandara patch: moving along the event's own direction
+                    // takes it; at the end it goes on to the area around.
+                    let moves = |offset: Pixels, delta: Pixels, max: Pixels| {
+                        let within = |v: Pixels| v.clamp(-max, Pixels::ZERO);
+                        within(offset + delta) != within(offset)
+                    };
+                    window.scroll_taken.y |=
+                        !delta.y.is_zero() && moves(scroll_offset.y, delta_y, scroll_max.y);
+                    window.scroll_taken.x |=
+                        !delta.x.is_zero() && moves(scroll_offset.x, delta_x, scroll_max.x);
                     scroll_offset.y += delta_y;
                     scroll_offset.x += delta_x;
                     if *scroll_offset != old_scroll_offset {
@@ -6494,5 +6515,119 @@ mod tests {
         let (_, band3, _) = draw(cx);
         assert_eq!(renders.get(), 2, "changing edge fade must invalidate cached view");
         assert_eq!(band3, fade_b.scale(scale).to_raw());
+    }
+
+    /// Mandara patch: a page with a scrolling box, a list and a sideways
+    /// strip in it, each 100px tall.
+    struct NestedScrolling {
+        page: ScrollHandle,
+        inner: ScrollHandle,
+        strip: ScrollHandle,
+        list: crate::ListState,
+    }
+
+    impl Render for NestedScrolling {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let block = || div().flex_none().h(px(100.)).w_full();
+            div()
+                .id("page")
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.page)
+                .child(
+                    block()
+                        .id("inner")
+                        .overflow_y_scroll()
+                        .track_scroll(&self.inner)
+                        .child(div().h(px(150.))),
+                )
+                .child(
+                    block().child(
+                        crate::list(self.list.clone(), |_, _, _| div().h(px(30.)).into_any())
+                            .size_full(),
+                    ),
+                )
+                .child(
+                    block()
+                        .w(px(200.))
+                        .id("strip")
+                        .flex()
+                        .overflow_x_scroll()
+                        .track_scroll(&self.strip)
+                        .child(div().flex_none().w(px(900.)).h_full()),
+                )
+                .child(div().flex_none().h(px(2000.)))
+        }
+    }
+
+    #[gpui::test]
+    fn an_inner_area_keeps_the_scroll_until_it_reaches_its_end(cx: &mut TestAppContext) {
+        let page = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let strip = ScrollHandle::new();
+        let list = crate::ListState::new(5, crate::ListAlignment::Top, px(10.)).measure_all();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (page, inner, strip, list) =
+                    (page.clone(), inner.clone(), strip.clone(), list.clone());
+                move |_, _| NestedScrolling { page, inner, strip, list }
+            })
+            .into();
+        let mut scroll = |y: f32, dx: f32, dy: f32| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(50.), px(y)),
+                        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        };
+        let at = |handle: &ScrollHandle| (f32::from(handle.offset().x), f32::from(handle.offset().y));
+
+        // The box scrolls, also with a slight sideways slip; the page waits.
+        scroll(50., 0., -30.);
+        assert_eq!((at(&inner), at(&page)), ((0., -30.), (0., 0.)));
+        scroll(50., -3., -30.);
+        assert_eq!((at(&inner), at(&page)), ((0., -50.), (0., 0.)));
+        // At its end the page takes over, and the box is first again upwards.
+        scroll(50., 0., -20.);
+        assert_eq!((at(&inner), at(&page)), ((0., -50.), (0., -20.)));
+        scroll(50., 0., 20.);
+        assert_eq!((at(&inner), at(&page)), ((0., -30.), (0., -20.)));
+        scroll(50., 0., 200.);
+        scroll(50., 0., 200.);
+        assert_eq!((at(&inner), at(&page)), ((0., 0.), (0., 0.)));
+
+        // A list does the same (150px of rows).
+        let top = |list: &crate::ListState| {
+            let top = list.logical_scroll_top();
+            top.item_ix as f32 * 30. + f32::from(top.offset_in_item)
+        };
+        scroll(150., 0., -40.);
+        assert_eq!((top(&list), at(&page)), (40., (0., 0.)));
+        scroll(150., 0., -40.);
+        assert_eq!((top(&list), at(&page)), (50., (0., 0.)));
+        scroll(150., 0., -40.);
+        assert_eq!((top(&list), at(&page)), (50., (0., -40.)));
+        scroll(150., 0., 50.);
+        assert_eq!((top(&list), at(&page)), (0., (0., -40.)));
+        scroll(150., 0., 50.);
+        assert_eq!(at(&page), (0., 0.));
+
+        // A strip that only goes sideways never holds the page.
+        scroll(250., 0., -30.);
+        assert_eq!(at(&page), (0., -30.));
+        scroll(250., -40., 0.);
+        assert_eq!(at(&page), (0., -30.));
+        assert!(at(&strip).0 < 0.);
     }
 }
