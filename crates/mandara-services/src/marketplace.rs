@@ -17,6 +17,7 @@
 
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mandara_i18n::{t, tf};
@@ -48,9 +49,9 @@ pub const SEARCH_MAX_PAGES: u32 = 3;
 /// switches, reopening Studio) before GitHub is asked again.
 pub const SEARCH_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 /// The whole list (no query) is kept on disk this long: opening the store
-/// again doesn't ask GitHub. Blocked plugins are still hidden at once (the
+/// again doesn't ask GitHub, and its number of plugins is never much older. Blocked plugins are still hidden at once (the
 /// policy has its own, shorter cache).
-const LIST_CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const LIST_CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 /// The saved list, in the cache folder.
 const LIST_CACHE_FILE: &str = "marketplace-list.json";
 /// Largest saved list read (300 repositories take about 200 KB).
@@ -444,8 +445,9 @@ pub fn search(query: &str) -> Result<Results, String> {
 /// Like [`search`], stopping before the next GitHub page when `keep_going`
 /// returns false (a superseded Studio search). An HTTP request already in
 /// flight is allowed to finish.
-pub fn search_while(query: &str, keep_going: impl FnMut() -> bool) -> Result<Results, String> {
-    search_with_policy_while(query, &moderation::Remote, keep_going)
+/// Also says how many plugins there are in all, when it read the whole list.
+pub fn search_while(query: &str, keep_going: impl FnMut() -> bool) -> Result<(Results, Option<u64>), String> {
+    counted(query, &moderation::Remote, keep_going)
 }
 
 /// Searches with a supplied policy provider, including for local fixtures.
@@ -454,7 +456,11 @@ pub fn search_with_policy(query: &str, source: &dyn moderation::PolicySource) ->
 }
 
 /// [`search_with_policy`] that can stop between pages when `keep_going` is false.
-pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySource, mut keep_going: impl FnMut() -> bool) -> Result<Results, String> {
+pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySource, keep_going: impl FnMut() -> bool) -> Result<Results, String> {
+    counted(query, source, keep_going).map(|(results, _)| results)
+}
+
+fn counted(query: &str, source: &dyn moderation::PolicySource, mut keep_going: impl FnMut() -> bool) -> Result<(Results, Option<u64>), String> {
     crate::offline::check()?;
     if !keep_going() {
         return Err(t("Search cancelled.").into());
@@ -464,15 +470,19 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
     if !keep_going() {
         return Err(t("Search cancelled.").into());
     }
-    let results = if query.trim().is_empty() {
-        all?
-    } else if let Some(found) = found_in(all, query) {
+    if query.trim().is_empty() {
+        let all = moderated(all?, &policy)?;
+        let count = Some(all.total);
+        return Ok((all, count));
+    }
+    let count = all.as_ref().ok().and_then(|all| moderated(all.clone(), &policy).ok()).map(|all| all.total);
+    let results = if let Some(found) = found_in(all, query) {
         found
     } else {
         // Too long to have all of it, or GitHub didn't give it.
         asked(query, &mut keep_going)?
     };
-    moderated(results, &policy)
+    Ok((moderated(results, &policy)?, count))
 }
 
 /// What `query` finds in the whole list, asking nothing. `None` when the
@@ -487,16 +497,19 @@ fn found_in(all: Result<Results, String>, query: &str) -> Option<Results> {
 /// young enough, or GitHub's. An older one serves while GitHub can't.
 fn list(keep_going: &mut impl FnMut() -> bool) -> Result<Results, String> {
     let (path, url) = (list_cache_path(), search_url("", 1));
-    if let Some(saved) = saved_list(&path, &url, Some(now_secs())) {
+    if let Some((at, saved)) = saved_list(&path, &url, Some(now_secs())) {
+        LIST_READ.store(at, Ordering::Relaxed);
         return Ok(saved);
     }
     match asked("", keep_going) {
         Ok(results) => {
-            save_list(&path, &url, &results, now_secs());
+            let at = now_secs();
+            save_list(&path, &url, &results, at);
+            LIST_READ.store(at, Ordering::Relaxed);
             Ok(results)
         }
         Err(error) if keep_going() => match saved_list(&path, &url, None) {
-            Some(old) => {
+            Some((_, old)) => {
                 tracing::info!("the plugin store shows its last list: {error}");
                 Ok(old)
             }
@@ -577,14 +590,25 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The saved list for `url`: at `now` only while it is young enough,
+/// When the list in use was read from GitHub, seconds since the epoch.
+static LIST_READ: AtomicU64 = AtomicU64::new(0);
+
+/// How long until the whole list is worth asking for again. While GitHub
+/// can't be asked, that is a few minutes.
+pub fn list_wait() -> Duration {
+    const RETRY: Duration = Duration::from_secs(10 * 60);
+    let age = now_secs().saturating_sub(LIST_READ.load(Ordering::Relaxed));
+    LIST_CACHE_TTL.checked_sub(Duration::from_secs(age)).filter(|left| !left.is_zero()).unwrap_or(RETRY)
+}
+
+/// The saved list for `url` and when it was read: at `now` only while it is young enough,
 /// without it at any age.
-fn saved_list(path: &Path, url: &str, now: Option<u64>) -> Option<Results> {
+fn saved_list(path: &Path, url: &str, now: Option<u64>) -> Option<(u64, Results)> {
     let mut bytes = Vec::new();
     std::fs::File::open(path).ok()?.take(MAX_LIST_CACHE_BYTES).read_to_end(&mut bytes).ok()?;
     let saved: SavedList = serde_json::from_slice(&bytes).ok()?;
     let fresh = now.is_none_or(|now| now.checked_sub(saved.saved_at).is_some_and(|age| age < LIST_CACHE_TTL.as_secs()));
-    (saved.url == url && fresh).then_some(Results { items: saved.items, total: saved.total })
+    (saved.url == url && fresh).then_some((saved.saved_at, Results { items: saved.items, total: saved.total }))
 }
 
 fn save_list(path: &Path, url: &str, results: &Results, now: u64) {
@@ -1225,7 +1249,7 @@ mod tests {
         assert_eq!(saved_list(&path, "api/list", Some(100)), None);
         save_list(&path, "api/list", &list, 100);
         let hours = LIST_CACHE_TTL.as_secs();
-        assert_eq!(saved_list(&path, "api/list", Some(100 + hours - 1)), Some(list), "reopening the store asks nothing");
+        assert_eq!(saved_list(&path, "api/list", Some(100 + hours - 1)), Some((100, list)), "reopening the store asks nothing");
         for (url, now) in [("api/list", 100 + hours), ("api/list", 99), ("other/list", 101)] {
             assert_eq!(saved_list(&path, url, Some(now)), None, "{url} {now}");
         }

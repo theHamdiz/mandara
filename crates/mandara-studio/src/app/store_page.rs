@@ -947,6 +947,10 @@ impl StudioView {
     /// and, where it applies, the search field.
     fn store_header(&mut self, chips: Option<AnyElement>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let local = self.local_follow(cx);
+        // The number on Community shows wherever you are: the list is read
+        // when the page opens (GitHub is asked at most once an hour).
+        self.market_prime(cx);
+        let community = self.community_total();
         let installed = cx.global::<PluginRegistry>().manifests().count();
         let updates = self.available_plugin_updates().count();
         let current = self.plugins_tab;
@@ -957,6 +961,7 @@ impl StudioView {
                 let (count, alert) = match tab {
                     PluginsTab::Installed => (Some(installed), false),
                     PluginsTab::Updates if updates > 0 => (Some(updates), true),
+                    PluginsTab::Marketplace => (community, false),
                     PluginsTab::Local => (local, false),
                     _ => (None, false),
                 };

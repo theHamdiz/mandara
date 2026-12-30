@@ -363,7 +363,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Page | Settings |
 |---|---|
 | Bars | **Bar**: layout and appearance (`bar.*`); **Sidebars**: what each side edge holds, then the left/right plugin bars (`side_bars.*`) and the sidebar panel's widget tabs, cards and appearance (`sidebar.*`, `sidebar.look.*`); **Drop-down panels**: geometry, material, main menu and animation (`panels.*`, `bar.panel_radius`); **Edges & corners**: hover triggers (`edges.*`, `sidebar.hover_reveal`), hot corners (`hot_corners.*`) and rounded screen corners (`screen_corners.*`) |
-| Dock | layout (position, size — default 56 px, magnification, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; a border: `dock.border_width`, 0–6 px and 0 by default, `dock.border_color` = `accent`, `neutral` or `custom` with `dock.border_custom` = `"#rrggbb"`, and `dock.border_opacity`; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every number clamped to `mandara_config::dock::ranges` (`dock.*`) |
+| Dock | layout (position, size — default 56 px, magnification, `dock.share_bar_edge` = `true` to sit between the glass pills of a bottom bar: with the dock at the bottom, the bar's layout *Floating pills*, its middle empty, always shown, not joined to side bars, and no other bar at the bottom, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; a border: `dock.border_width`, 0–6 px and 0 by default, `dock.border_color` = `accent`, `neutral` or `custom` with `dock.border_custom` = `"#rrggbb"`, and `dock.border_opacity`; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every number clamped to `mandara_config::dock::ranges` (`dock.*`) |
 | Launcher | ready-made looks ([Launcher looks](#launcher-looks)), style (classic / beacon), placement (`launcher.look.position`, see [Launcher placement](#launcher-placement)), align to the launcher button, width / height when attached and in the center, layout, grid columns and icon size, category chips, grouped results, keyboard hints, Beacon bar width and height, dim, results (`launcher.max_results`), providers and prefixes, ranking half-life and recent count, launching (`launcher.launch.*`, including `running_apps = "focus"` or `"launch"`) |
 | Window switcher | style, previews, scope, grouping by workspace (`switcher.group_by_workspace`, off by default), thumbnail width, columns (`switcher.*`); screen time retention, idle and limits (`screen_time.*`) |
 | Notifications | position, width, scale, opacity, joined to the bar (`notifications.joined`, off by default), timeouts per urgency, maximum visible, history size and age, do not disturb, quiet hours, rules (`notifications.*`) |
@@ -764,7 +764,13 @@ Kinds:
 - **`decoration`** — `shape`: `text` (`text`, `vertical` top-to-bottom
   columns right to left, `size`, `weight`, `tracking`), `disc`, `circle`,
   `stripes`, `waves`, `rule`, `frame` (`width`, `height`, `stroke`,
-  `count`); `rotation` in degrees. Drawn once.
+  `count`), and the ornaments, drawn from numbers with `count` parts each:
+  `rays` (a sunburst), `rings`, `orbits`, `star` (woven, as on a
+  mashrabiya), `rosette`, `arches`, `brush` (one stroke round), `seeds` (a
+  sunflower's spiral), `dots` (a dot screen), `grid` (drafting paper),
+  `tiles`, `hills`, `skyline`, `sprig`, `constellation` and `confetti` (cut
+  paper). `seed` picks another drawing of those that vary, `across = true`
+  makes one as wide as the display; `rotation` in degrees. Drawn once.
 - **`visualizer`** — `shape`: `bars`, `mirrored`, `wave`, `radial`;
   `bars`, `length` (radial: diameter), `height`, `angle`, `gap`, `fps`
   (15 … 60, default 30), `silence_s` (freeze and stop listening after this
@@ -1198,6 +1204,11 @@ circles. `side_bars.icon_shape` does the same for a side bar's pill items
 (`match` follows the bar). `bar.height` goes up to 60 for the taller
 styles.
 
+With glass pills at the top or bottom, `bar.pill_rows` stacks a pill's items
+on two rows: `single` (the default), `double`, or `auto`, which adds the
+second row only to a pill whose items no longer fit. Windows and panels keep
+clear of the taller pill.
+
 **Bar styles** set all of this at once: Studio → Bars → Presets
 (*Expressive*, *Tile dock*, *Rail*, *Segmented*, *System monitor*,
 *Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*, *Montaza Pier*) or
@@ -1588,6 +1599,18 @@ what the desktop shows) or set the style yourself, and *New look* draws the
 rest. *Try it on* puts one on your desktop without saving it (`looks.trial` in
 `config.toml`; no file in `looks/`), *Put back* returns to what you had, and
 only *Save* makes it a look of your own.
+
+A made Look is a whole desktop in one of 24 art styles (liquid glass, art
+deco, comic book, zen, blueprint, mashrabiya, synthwave and more), so it
+**starts from a clear desktop** and sets more than the others: the grain,
+the dock's design, the panels, the sidebar, the window switcher, the
+notifications, the volume pill, the lock screen, the power menu, the
+wallpaper picker and the desktop menu. Your own widgets that no look
+replaces (notes, weather, photos and the rest) are set aside, never deleted
+(`desktop.widgets.aside`), and are back with *Put back*, *Restore my look*
+or an ordinary look (each whole desktop keeps a set of its own); what the look set returns to what you had. Which corners
+do what, where notifications pop up and which edge the dock is on stay
+yours.
 
 **Export and import** (`mandara msg look export <id> [file]`, by default
 `~/Downloads/<id>.mandara-look.toml`; `look import <file>`; Studio's

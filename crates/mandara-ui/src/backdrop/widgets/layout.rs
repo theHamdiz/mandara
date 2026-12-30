@@ -1008,10 +1008,11 @@ const TAPE_LEAN: f32 = 0.35;
 
 /// A decoration (unrotated: the painter rotates the plane's content).
 /// `clockwise`: which way vertical text turns its sideways runs.
-pub fn decoration(d: &Decoration, k: f32, clockwise: bool, align: f32, m: &mut dyn Measure) -> Composition {
+/// `across`: the display's width, physical px, for one as wide as that.
+pub fn decoration(d: &Decoration, k: f32, across: Option<f32>, clockwise: bool, align: f32, m: &mut dyn Measure) -> Composition {
     let px = |v: f32| v * k;
     let r = mandara_config::desktop_widgets::ranges::SHAPE_SIZE_PX;
-    let (w, h) = (px(d.width.clamp(r.0, r.1)), px(d.height.clamp(r.0, r.1)));
+    let (w, h) = (across.filter(|_| d.across && d.shape.has_height()).unwrap_or(px(d.width.clamp(r.0, r.1))), px(d.height.clamp(r.0, r.1)));
     let sr = mandara_config::desktop_widgets::ranges::STROKE_PX;
     let stroke = px(d.stroke.clamp(sr.0, sr.1));
     let rr = mandara_config::desktop_widgets::ranges::REPEAT;
@@ -1068,6 +1069,7 @@ pub fn decoration(d: &Decoration, k: f32, clockwise: bool, align: f32, m: &mut d
                 marks.push(Mark::new(MarkKind::Line { a: (x - h * TAPE_LEAN, h), b: (x + h * TAPE_LEAN, 0.0), width: stroke }, InkRole::Paper).dim(TAPE_ALPHA / 2.0));
             }
         }
+        shape => marks = super::ornaments::marks(shape, (w, if shape.round() { w } else { h }), stroke, count, d.seed),
     }
     let mut comp = Composition { marks, ..Composition::default() };
     comp.normalize();
@@ -1776,14 +1778,14 @@ pub(crate) mod tests {
 
     #[test]
     fn decorations_fill_their_extent() {
-        let stripes = decoration(&Decoration { shape: DecorShape::Stripes, width: 200.0, height: 100.0, count: 4, ..Default::default() }, 1.0, true, 0.5, &mut Fixed);
+        let stripes = decoration(&Decoration { shape: DecorShape::Stripes, width: 200.0, height: 100.0, count: 4, ..Default::default() }, 1.0, None, true, 0.5, &mut Fixed);
         assert_eq!(stripes.marks.len(), 4);
         assert!((stripes.size.0 - 200.0).abs() < 1e-3 && stripes.size.1 < 100.0 && stripes.size.1 > 80.0);
-        let disc = decoration(&Decoration { shape: DecorShape::Disc, width: 120.0, ..Default::default() }, 2.0, true, 0.5, &mut Fixed);
+        let disc = decoration(&Decoration { shape: DecorShape::Disc, width: 120.0, ..Default::default() }, 2.0, None, true, 0.5, &mut Fixed);
         assert_eq!(disc.size, (240.0, 240.0));
-        let waves = decoration(&Decoration { shape: DecorShape::Waves, count: 3, ..Default::default() }, 1.0, true, 0.5, &mut Fixed);
+        let waves = decoration(&Decoration { shape: DecorShape::Waves, count: 3, ..Default::default() }, 1.0, None, true, 0.5, &mut Fixed);
         assert_eq!(waves.marks.len(), 3);
-        let text = decoration(&Decoration { text: "المندرة".into(), ..Default::default() }, 1.0, true, 0.5, &mut Fixed);
+        let text = decoration(&Decoration { text: "المندرة".into(), ..Default::default() }, 1.0, None, true, 0.5, &mut Fixed);
         assert_eq!(text.marks.len(), 1);
     }
 

@@ -6,6 +6,55 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.76.0 — 2026-12-30
+
+Mandara makes you whole desktops in 24 art styles, without end. The dock can sit
+right between the pills of a bottom bar, and glass pills can stack their items on
+two rows.
+
+### New
+
+- **Looks in 24 art styles.** The look generator now draws a whole desktop as one
+  picture: liquid glass, art deco, comic book, zen, blueprint, mashrabiya,
+  synthwave, cut paper and many more. Each brings clocks, dates and ornaments that
+  belong together, and dresses the dock, panels, notifications, lock screen and
+  everything else to match. Pick a style or be surprised in Studio → Themes →
+  Looks.
+- **Sixteen ornaments for your desktop.** Sunbursts, orbits, woven stars, arches,
+  a brush stroke, hills, a skyline and more, in your theme's colors: Studio →
+  Desktop → Widgets → *Decoration*. *Another variation* draws it anew.
+- **How many community plugins there are.** The Community tab in Studio → Plugins
+  shows their number on GitHub, read again every hour while the page is open.
+- **The dock between the bar's pills.** With glass pills at the bottom and
+  nothing in their middle, the dock can sit right between them: Studio → Dock →
+  *Share the edge with the bar*. Its icons shrink to fit, and where there isn't
+  enough room it goes back above the bar. Thanks to @Mesyme.
+- **Glass pills with two rows.** Studio → Bars → *Pill rows* stacks a pill's
+  items on two rows, always or only when they no longer fit, so a full bar keeps
+  everything in sight on a narrow display. Works on second bars too. Thanks to
+  @Mesyme.
+
+### Improved
+
+- **The look generator shows the real thing.** The preview and the ideas beside it
+  draw every widget as your desktop would.
+
+### Fixed
+
+- **A generated look starts from a clear desktop.** Widgets of the theme before it
+  no longer lie across it. Yours are set aside, and come back with *Put back* or
+  one of the ready-made looks, up to the 24 widgets a desktop holds.
+- **Clock dials are easier to read.** On an analog clock with the day in its dial,
+  the day takes the place of a number and no longer covers it, and on dials that
+  aren't round the hour marks stay inside.
+- **The dock always stands above a bar on its edge.** Moving the bar to the
+  dock's edge, or switching the dock off and on, could leave it on top of the
+  bar's items. Its menus open right at their icons there too.
+- **A crowded bar in Arabic starts at workspace 1.** On a narrow display an item
+  without enough room now loses its far end in right-to-left languages, as it
+  does in English.
+- **A security update for the system bus library.** Mandara uses the latest `zvariant`.
+
 ## 0.75.0 — 2026-12-29
 
 Unlock with a fingerprint, your face or a security key, see birthdays in your

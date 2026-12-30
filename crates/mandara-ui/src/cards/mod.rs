@@ -194,7 +194,12 @@ fn is_strip(card: &str) -> bool {
 /// The output area a card may use: the output less every bar stack reserved
 /// on each of its edges (and a side bar's reservation), so a bottom-anchored
 /// card never runs under an extra bar on the bottom edge.
-pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Bounds<Pixels> {
+pub fn usable_area(
+    cfg: &ShellConfig,
+    monitor: &str,
+    output: (f32, f32),
+    live: &crate::bar::gaps::Live,
+) -> Bounds<Pixels> {
     use mandara_config::BarPosition;
     let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, output.0, output.1);
     for position in [
@@ -203,7 +208,7 @@ pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Boun
         BarPosition::Left,
         BarPosition::Right,
     ] {
-        let zone = crate::shell::ExclusionView::zone_for(position, cfg, monitor);
+        let zone = crate::shell::ExclusionView::zone_for(position, cfg, monitor, live);
         if zone <= 0.0 {
             continue;
         }
@@ -217,7 +222,7 @@ pub fn usable_area(cfg: &ShellConfig, monitor: &str, output: (f32, f32)) -> Boun
     // A vertical bar's screen frame insets the edges it does not take —
     // including the opposite vertical edge, so a right-anchored card does
     // not sit under the frame strip.
-    let frame = Metrics::of(cfg, crate::style::radius_scale()).screen_frame;
+    let frame = if cfg.bar_on_output(monitor) { Metrics::of(cfg, crate::style::radius_scale()).screen_frame } else { 0.0 };
     if frame > 0.0 {
         y0 = y0.max(frame);
         y1 = y1.min(output.1 - frame);
@@ -436,6 +441,7 @@ fn plan(
     clock: &MediaClock,
     rtl: bool,
     now: Instant,
+    live: impl Fn(&str) -> crate::bar::gaps::Live,
 ) -> (Vec<(Key, usize)>, Option<Instant>) {
     let mut want = Vec::new();
     let mut next: Option<Instant> = None;
@@ -452,7 +458,7 @@ fn plan(
                 continue;
             }
             let output = (o.width as f32, o.height as f32);
-            let area = usable_area(cfg, &o.name, output);
+            let area = usable_area(cfg, &o.name, output, &live(&o.name));
             let card = card_size(&c.card, w, (f32::from(area.size.width), output.1));
             if card.0 < 1.0 || card.1 < 1.0 {
                 continue;
@@ -517,7 +523,9 @@ fn reconcile(cx: &mut App) {
     let mut host = cx.remove_global::<Host>();
     host.clock.observe(presence, now);
     let outs = outputs(cx);
-    let (want, next) = plan(&cfg, &outs, &host.clock, crate::bidi::rtl(), now);
+    let (want, next) = plan(&cfg, &outs, &host.clock, crate::bidi::rtl(), now, |output| {
+        crate::bar::gaps::Live::on(&cfg, output, cx)
+    });
     // Close what is no longer wanted (or whose window / display went away).
     let mut keep = Vec::new();
     for entry in std::mem::take(&mut host.open) {
@@ -720,6 +728,8 @@ type ConfigKey = (
     mandara_config::outputs::DisplaysConfig,
     mandara_config::Locale,
     (Vec<String>, Vec<String>),
+    mandara_config::dock::DockConfig,
+    mandara_config::side_bars::SideBarsConfig,
 );
 
 fn config_key(cfg: &ShellConfig) -> ConfigKey {
@@ -731,6 +741,10 @@ fn config_key(cfg: &ShellConfig) -> ConfigKey {
         cfg.displays.clone(),
         cfg.general.locale,
         (cfg.plugins.enabled.clone(), cfg.plugins.disabled.clone()),
+        // And the dock, whose room the bar's strip keeps, and the side bars,
+        // which keep it out of the bar while they are joined.
+        cfg.dock.clone(),
+        cfg.side_bars.clone(),
     )
 }
 
@@ -770,6 +784,15 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
+    // The dock moved above the bar or back between its pills, or the pills
+    // changed their rows.
+    let room_changed = |cx: &mut App| {
+        if dc::enabled_cards(&config(cx).read(cx).get().desktop.widgets).next().is_some() {
+            reconcile(cx);
+        }
+    };
+    crate::plugins::dock::on_inline_fallback(cx, room_changed).detach();
+    crate::bar::gaps::on_rows(cx, room_changed).detach();
     cx.observe_global::<crate::overlays::Outputs>(|cx| {
         let cfg = config(cx).read(cx).snapshot();
         if should_reconcile_on_outputs(
@@ -786,6 +809,16 @@ pub fn init(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plan(
+        cfg: &ShellConfig,
+        outs: &[mandara_core::OutputGeometry],
+        clock: &MediaClock,
+        rtl: bool,
+        now: Instant,
+    ) -> (Vec<(Key, usize)>, Option<Instant>) {
+        super::plan(cfg, outs, clock, rtl, now, |_| Default::default())
+    }
     use mandara_config::desktop_widgets::Anchor;
 
     fn cfg_with(cards: &[(&str, Anchor)]) -> ShellConfig {
@@ -805,6 +838,14 @@ mod tests {
             height: h,
             mode: None,
         }
+    }
+
+    #[test]
+    fn joining_the_side_bars_moves_the_cards() {
+        let mut cfg = ShellConfig::default();
+        let apart = config_key(&cfg);
+        cfg.side_bars.joined = !cfg.side_bars.joined;
+        assert!(config_key(&cfg) != apart);
     }
 
     #[test]
@@ -975,8 +1016,16 @@ mod tests {
     fn side_bar_keeps_cards_beside_it() {
         let mut cfg = cfg_with(&[(CALENDAR, Anchor::TopLeft)]);
         cfg.bar_mut().position = mandara_config::BarPosition::Left;
-        let area = usable_area(&cfg, "DP-1", (2560.0, 1440.0));
+        let area = usable_area(&cfg, "DP-1", (2560.0, 1440.0), &Default::default());
         assert_eq!(f32::from(area.origin.x), cfg.bar().vertical_width());
+        // Its frame is round the displays it shows on, and no other.
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let mut one = cfg.clone();
+        one.bar_mut().screen_frame = true;
+        one.bar_mut().displays = ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["DP-1".into()] };
+        let on = |name| usable_area(&one, name, (2560.0, 1440.0), &Default::default());
+        assert!(f32::from(on("DP-1").origin.y) > 0.0);
+        assert_eq!(on("DP-2"), Bounds { origin: point(px(0.0), px(0.0)), size: size(px(2560.0), px(1440.0)) });
         let (want, _) = plan(
             &cfg,
             &[out("DP-1", 2560, 1440)],

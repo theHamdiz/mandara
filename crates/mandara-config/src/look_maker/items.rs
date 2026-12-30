@@ -134,8 +134,9 @@ enum Order {
     ClockFirst,
 }
 
-/// The items `seed` puts on the bar `placed`.
-pub(super) fn draw(seed: u64, placed: Placed, mood: Option<Mood>, fill: Option<Fill>) -> Zones {
+/// The items `seed` puts on the bar `placed`. `dock`: the dock has the
+/// middle, so everything is to either side of it.
+pub(super) fn draw(seed: u64, placed: Placed, mood: Option<Mood>, fill: Option<Fill>, dock: bool) -> Zones {
     let mut dice = Dice::new(seed, "items");
     // (Drawn whatever you set, so setting one thing leaves the rest.)
     let drawn = draw_fill(&mut dice, mood);
@@ -151,6 +152,7 @@ pub(super) fn draw(seed: u64, placed: Placed, mood: Option<Mood>, fill: Option<F
     // One shape in the middle of the edge needs its clock there.
     let order = match placed.bar {
         Bar::Plain(BarLayout::Notch | BarLayout::ContiguousIsland | BarLayout::Micro) => Order::Classic,
+        _ if dock && order == Order::Classic => Order::MenuBar,
         _ => order,
     };
     let always: &[&str] = if tiny { &ALWAYS_TINY } else { &ALWAYS };
@@ -175,7 +177,8 @@ pub(super) fn draw(seed: u64, placed: Placed, mood: Option<Mood>, fill: Option<F
         // (Every item draws, so one of them never changes another's luck.)
         let lucky = dice.unit() < chance;
         if lucky && !railed(id) {
-            zones[if tiny { 1 } else { zone(id, style, order, tools) }].push(id);
+            let at = if tiny { 1 } else { zone(id, style, order, tools) };
+            zones[if dock && at == 1 { 0 } else { at }].push(id);
         }
     }
     let room = if tiny { [0, ROOM_TINY, 0] } else if side { ROOM_SIDE } else { ROOM };
@@ -263,7 +266,7 @@ mod tests {
             let tiny = placed.bar == Bar::Plain(BarLayout::Micro);
             for seed in 0..300 {
                 for mood in [None, Some(Mood::Lively), Some(Mood::Calm)] {
-                    let zones = draw(seed, placed, mood, None);
+                    let zones = draw(seed, placed, mood, None, false);
                     let got = all(&zones);
                     let mut once = got.clone();
                     once.sort_unstable();
@@ -280,12 +283,24 @@ mod tests {
         }
     }
 
+    /// With the dock in the middle nothing else is there, and nothing that
+    /// belongs on every bar is lost.
+    #[test]
+    fn a_dock_between_the_pills_has_the_middle_to_itself() {
+        let placed = Placed { position: BarPosition::Bottom, ..bar(Bar::Plain(BarLayout::FloatingPills)) };
+        for seed in 0..300 {
+            let zones = draw(seed, placed, None, None, true);
+            assert!(zones[1].is_empty(), "{zones:?}");
+            assert!(ALWAYS.iter().all(|id| zones.iter().any(|z| z.contains(id))), "{zones:?}");
+        }
+    }
+
     /// The more an item matters, the more bars have it, and no chance is
     /// just for show.
     #[test]
     fn what_matters_more_turns_up_more() {
         let placed = bar(Bar::Plain(BarLayout::MinimalEdge));
-        let bars: Vec<_> = (0..4000).map(|seed| all(&draw(seed, placed, None, Some(Fill::Some)))).collect();
+        let bars: Vec<_> = (0..4000).map(|seed| all(&draw(seed, placed, None, Some(Fill::Some), false))).collect();
         let share = |id: &str| bars.iter().filter(|b| b.contains(&id)).count() as f32 / bars.len() as f32;
         for i in &ITEMS {
             assert!((share(i.id) - i.chance).abs() < 0.06, "{}: {} for {}", i.id, share(i.id), i.chance);
@@ -300,8 +315,8 @@ mod tests {
     #[test]
     fn a_fuller_bar_and_a_mood_change_the_odds() {
         let placed = bar(Bar::Plain(BarLayout::MinimalEdge));
-        let share = |id: &str, mood, fill| (0..1500).filter(|&s| all(&draw(s, placed, mood, fill)).contains(&id)).count();
-        let size = |fill| (0..500).map(|s| all(&draw(s, placed, None, Some(fill))).len()).sum::<usize>();
+        let share = |id: &str, mood, fill| (0..1500).filter(|&s| all(&draw(s, placed, mood, fill, false)).contains(&id)).count();
+        let size = |fill| (0..500).map(|s| all(&draw(s, placed, None, Some(fill), false)).len()).sum::<usize>();
         assert!(size(Fill::Few) < size(Fill::Some) && size(Fill::Some) < size(Fill::Many));
         let some = Some(Fill::Some);
         assert!(share("todo", Some(Mood::Focused), some) > 2 * share("todo", None, some));
@@ -314,7 +329,7 @@ mod tests {
     fn a_style_keeps_what_it_is_made_of() {
         for style in BarStyle::ALL {
             for seed in 0..100 {
-                let zones = draw(seed, bar(Bar::Style(style)), None, Some(Fill::Few));
+                let zones = draw(seed, bar(Bar::Style(style)), None, Some(Fill::Few), false);
                 for (got, own) in zones.iter().zip(style.signature()) {
                     assert!(own.iter().all(|id| got.contains(id)), "{style:?}: {zones:?}");
                 }

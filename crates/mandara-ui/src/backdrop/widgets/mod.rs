@@ -36,6 +36,7 @@ pub mod layout;
 pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
+mod ornaments;
 pub mod passive;
 pub mod productive;
 pub mod progress;
@@ -1102,33 +1103,51 @@ impl OutputCx<'_> {
 /// Gap kept between desktop widgets and the bar / screen edges, logical px.
 const SAFE_MARGIN_PX: f32 = 8.0;
 
-/// What the desktop clock and widgets keep clear of on an output, logical
-/// px: the bar's exclusive zone and the screen frame (where the bar shows),
-/// plus a small margin from every edge.
-pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool) -> Insets {
+/// What the desktop clock and widgets keep clear of where the main bar shows
+/// (`bar_here`) or none does, logical px. [`safe_insets_on`] for an output.
+pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool, live: &crate::bar::gaps::Live) -> Insets {
+    clear_of(cfg, cfg.bars.primary_id().filter(|_| bar_here).map(|id| (id, cfg.bar())).into_iter(), live)
+}
+
+/// What they keep clear of on `output`: every bar there.
+/// `live`: the bars as they stand there.
+pub fn safe_insets_on(cfg: &mandara_config::ShellConfig, output: &str, live: &crate::bar::gaps::Live) -> Insets {
+    clear_of(cfg, cfg.bars_on_output(output), live)
+}
+
+/// The exclusive zones of `bars` and their screen frame, plus a small margin
+/// from every edge.
+fn clear_of<'a>(cfg: &'a mandara_config::ShellConfig, bars: impl Iterator<Item = (&'a str, &'a mandara_config::BarConfig)>, live: &crate::bar::gaps::Live) -> Insets {
     use mandara_config::BarPosition;
     let mut i = Insets::default();
-    if bar_here {
-        let m = crate::bar::layout::Metrics::of(cfg, 1.0);
-        let frame = m.screen_frame.max(0.0);
-        i = Insets {
-            top: frame,
-            right: frame,
-            bottom: frame,
-            left: frame,
+    let mut frame = 0.0f32;
+    // Bars on the same edge stand one behind the other, the main one first.
+    let is_main = |id: &str| cfg.bars.primary_id() == Some(id);
+    let (mains, others): (Vec<_>, Vec<_>) = bars.partition(|(id, _)| is_main(id));
+    let main_here = !mains.is_empty();
+    let mut taken = Insets::default();
+    for (id, bar) in mains.into_iter().chain(others) {
+        let main = is_main(id);
+        let m = if main { live.main_metrics(cfg, 1.0) } else { live.metrics_of(cfg, id, bar, false, 1.0) };
+        frame = frame.max(m.screen_frame);
+        let (depth, taken) = match bar.position {
+            BarPosition::Top => (&mut i.top, &mut taken.top),
+            BarPosition::Bottom => (&mut i.bottom, &mut taken.bottom),
+            BarPosition::Left => (&mut i.left, &mut taken.left),
+            BarPosition::Right => (&mut i.right, &mut taken.right),
         };
         let zone = crate::bar::layout::exclusive_zone(&m);
-        match cfg.bar().position {
-            BarPosition::Top => i.top = zone,
-            BarPosition::Bottom => i.bottom = zone,
-            BarPosition::Left => i.left = zone,
-            BarPosition::Right => i.right = zone,
+        *depth = depth.max(*taken + zone);
+        if crate::bar::autohide::reserves(bar) {
+            *taken += zone + bar.window_gap();
         }
+    }
+    i = Insets { top: i.top.max(frame), right: i.right.max(frame), bottom: i.bottom.max(frame), left: i.left.max(frame) };
+    if main_here {
         // Pinned side bars (`[side_bars]`) keep their edges too.
         for right in [false, true] {
             if cfg.side_bar_on(right) && cfg.side_bars.side(right).pinned {
-                let depth =
-                    crate::bar::layout::exclusive_zone(&crate::bar::side::metrics(cfg, right, 1.0));
+                let depth = crate::bar::layout::exclusive_zone(&live.side_metrics(cfg, right, 1.0));
                 if right {
                     i.right = i.right.max(depth)
                 } else {
@@ -1710,7 +1729,7 @@ fn lay_out_fit(
                 align
             };
             (
-                layout::decoration(d, k, d.sideways.clockwise(&w.place), align, &mut m),
+                layout::decoration(d, k, Some(o.physical.0 as f32), d.sideways.clockwise(&w.place), align, &mut m),
                 d.rotation.clamp(ranges::ANGLE_DEG.0, ranges::ANGLE_DEG.1),
             )
         }

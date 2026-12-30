@@ -169,6 +169,44 @@ pub struct ShellConfig {
 /// forecast ([`ShellConfig::shows_weather`]).
 pub const WEATHER_PLUGIN: &str = "weather";
 
+/// What keeps `bar`, at the bottom edge, from having the dock between its
+/// pills.
+/// `joined`: side bars make it one frame with them; `crowded`: another bar
+/// stands on it.
+fn bar_inline_blocker(bar: &BarConfig, joined: bool, crowded: bool) -> Option<DockInlineBlocker> {
+    if bar.layout != BarLayout::FloatingPills {
+        Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+    } else if joined {
+        Some(DockInlineBlocker::BarJoined)
+    } else if crowded {
+        Some(DockInlineBlocker::AnotherBottomBar)
+    } else if bar.auto_hide.mode != crate::desktop::AutoHideMode::Never {
+        Some(DockInlineBlocker::BarAutoHides)
+    } else if bar.center.iter().any(|id| !id.trim().is_empty()) {
+        Some(DockInlineBlocker::CenterNotEmpty)
+    } else {
+        None
+    }
+}
+
+/// Reason [`ShellConfig::dock_inline_blocker`] prevents the dock from sharing
+/// the bottom bar's edge.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DockInlineBlocker {
+    /// The dock is placed on the left or right edge instead of the bottom.
+    DockNotBottom,
+    /// There is no enabled `FloatingPills` bar on the bottom edge.
+    NoBottomFloatingPillsBar,
+    /// The side bars join the bottom bar, which draws it as one long frame.
+    BarJoined,
+    /// Another bar stands on the bottom one, where the dock would reach.
+    AnotherBottomBar,
+    /// The bottom bar hides automatically, so there is no fixed row to share.
+    BarAutoHides,
+    /// The bottom bar's center zone still holds items.
+    CenterNotEmpty,
+}
+
 impl ShellConfig {
     /// `true` when the sidebar sits on the right edge (and the session dock
     /// therefore on the left).
@@ -183,8 +221,14 @@ impl ShellConfig {
     /// The dock's settings as drawn: sanitized, and moved to the bottom
     /// edge while a side bar holds its edge (the two can't share one).
     pub fn dock_sanitized(&self) -> crate::dock::DockConfig {
-        use crate::dock::DockPosition;
         let mut d = self.dock.sanitized();
+        d.position = self.dock_position();
+        d
+    }
+
+    /// The edge the dock is drawn at ([`Self::dock_sanitized`]).
+    pub fn dock_position(&self) -> crate::dock::DockPosition {
+        use crate::dock::DockPosition;
         // Any bar or side bar holds a left / right edge (the two can't share
         // one).
         let bar_takes = |edge: BarPosition| {
@@ -192,15 +236,72 @@ impl ShellConfig {
                 .in_order()
                 .any(|(_, bar)| bar.enabled && bar.position == edge)
         };
-        let taken = match d.position {
+        let taken = match self.dock.position {
             DockPosition::Left => bar_takes(BarPosition::Left) || self.side_bar_on(false),
             DockPosition::Right => bar_takes(BarPosition::Right) || self.side_bar_on(true),
             _ => false,
         };
-        if taken {
-            d.position = DockPosition::Bottom;
+        if taken { DockPosition::Bottom } else { self.dock.position }
+    }
+
+    /// The bar that reaches the bottom edge on `output`, as the bars stack
+    /// there: the primary one where it sits at the bottom, else the first
+    /// other bottom bar. The dock can share the edge with this bar alone.
+    pub fn bottom_edge_bar<'a>(&'a self, output: &'a str) -> Option<(&'a str, &'a BarConfig)> {
+        let primary = self.bars.primary_id();
+        let mut first = None;
+        for (id, bar) in self.bars_on_output(output) {
+            if bar.position != BarPosition::Bottom {
+                continue;
+            }
+            if primary == Some(id) {
+                return Some((id, bar));
+            }
+            first = first.or(Some((id, bar)));
         }
-        d
+        first
+    }
+
+    /// Why the dock cannot share the bottom bar's edge right now, if anything
+    /// blocks it: on `monitor`, or with `None` on every display (nothing
+    /// blocks it once one display's bottom bar has room for it).
+    pub fn dock_inline_blocker<'a>(&'a self, monitor: Option<&'a str>) -> Option<DockInlineBlocker> {
+        use crate::dock::DockPosition;
+
+        if self.dock_position() != DockPosition::Bottom {
+            return Some(DockInlineBlocker::DockNotBottom);
+        }
+        if let Some(name) = monitor {
+            return match self.bottom_edge_bar(name) {
+                Some((id, bar)) => {
+                    let joined = self.bars.primary_id() == Some(id) && self.side_bars_join_on(name);
+                    let crowded = self.bars_on_output(name).any(|(other, bar)| other != id && bar.position == BarPosition::Bottom);
+                    bar_inline_blocker(bar, joined, crowded)
+                }
+                None => Some(DockInlineBlocker::NoBottomFloatingPillsBar),
+            };
+        }
+        // Every display a setting names, and one that none does.
+        const UNNAMED: &str = "\0";
+        let named = |set: &'a crate::outputs::ScreenSet| set.outputs.iter().map(String::as_str);
+        let bars = self.bars.in_order().flat_map(|(_, bar)| named(&bar.displays).chain(bar.monitors.split(',')));
+        let outputs = bars.chain(named(&self.displays.surfaces.bar)).chain(self.displays.primary.as_deref());
+        let mut first = None;
+        for name in outputs.map(str::trim).filter(|name| !name.is_empty()).chain([UNNAMED]) {
+            // (`?`: this display's bar has room, so nothing blocks it.)
+            let blocker = self.dock_inline_blocker(Some(name))?;
+            // What a bar there says is more use than that there is none.
+            if first.is_none() || first == Some(DockInlineBlocker::NoBottomFloatingPillsBar) {
+                first = Some(blocker);
+            }
+        }
+        Some(first.unwrap_or(DockInlineBlocker::NoBottomFloatingPillsBar))
+    }
+
+    /// Whether the dock is allowed to sit inline between the bottom bar's pills
+    /// on `monitor`.
+    pub fn dock_can_share_bar_edge(&self, monitor: Option<&str>) -> bool {
+        self.dock.share_bar_edge && self.dock_inline_blocker(monitor).is_none()
     }
 
     /// The compositor settings as emitted: `look.gaps_follow_bar` resolved
@@ -1526,6 +1627,24 @@ impl BarPosition {
     }
 }
 
+/// Row mode for the pills of a horizontal `FloatingPills` bar.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BarPillRows {
+    /// One row per pill (the default).
+    #[default]
+    Single,
+    /// Two balanced rows whenever a pill holds two or more items.
+    Double,
+    /// Wrap to two rows automatically when horizontal space gets tight
+    /// (including to make room for an inline bottom dock).
+    Auto,
+}
+
+impl BarPillRows {
+    pub const ALL: [BarPillRows; 3] = [BarPillRows::Single, BarPillRows::Double, BarPillRows::Auto];
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BarConfig {
@@ -1544,6 +1663,9 @@ pub struct BarConfig {
     pub height: f32,
     /// Gap between the screen edge and the pills.
     pub edge_gap: f32,
+    /// Whether horizontal `FloatingPills` pills stay on one row, always wrap
+    /// onto two balanced rows, or wrap automatically when space runs tight.
+    pub pill_rows: BarPillRows,
     /// Horizontal inset of the outermost pills.
     pub side_gap: f32,
     pub corner_radius: f32,
@@ -1810,6 +1932,7 @@ impl Default for BarConfig {
             position: BarPosition::default(),
             height: defaults::BAR_HEIGHT_PX,
             edge_gap: defaults::BAR_EDGE_GAP_PX,
+            pill_rows: BarPillRows::Single,
             side_gap: defaults::BAR_SIDE_GAP_PX,
             corner_radius: defaults::BAR_CORNER_RADIUS_PX,
             flare_radius: defaults::BAR_FLARE_RADIUS_PX,
@@ -3011,5 +3134,159 @@ mod desktop_colors_tests {
         assert!(!off.theme.desktop_colors);
         let saved: ShellConfig = toml::from_str(&toml::to_string(&off).unwrap()).unwrap();
         assert!(!saved.theme.desktop_colors);
+    }
+}
+
+#[cfg(test)]
+mod dock_inline_tests {
+    use super::*;
+    use crate::desktop::AutoHideMode;
+    use crate::dock::DockPosition;
+
+    fn eligible_cfg() -> ShellConfig {
+        let mut cfg = ShellConfig::default();
+        cfg.dock.position = DockPosition::Bottom;
+        cfg.dock.share_bar_edge = true;
+        let bar = cfg.bar_mut();
+        bar.enabled = true;
+        bar.position = BarPosition::Bottom;
+        bar.layout = BarLayout::FloatingPills;
+        bar.auto_hide.mode = AutoHideMode::Never;
+        bar.center.clear();
+        cfg
+    }
+
+    #[test]
+    fn share_bar_edge_defaults_false_and_round_trips() {
+        assert!(!ShellConfig::default().dock.share_bar_edge);
+        let old: ShellConfig = toml::from_str("[dock]\nicon_size = 48.0\n").unwrap();
+        assert!(!old.dock.share_bar_edge);
+        let on = eligible_cfg();
+        let saved: ShellConfig = toml::from_str(&toml::to_string(&on).unwrap()).unwrap();
+        assert!(saved.dock.share_bar_edge);
+    }
+
+    #[test]
+    fn two_bars_on_the_same_display_leave_the_dock_no_room() {
+        use crate::outputs::{ScreenChoice, ScreenSet};
+        let only = |name: &str| ScreenSet { show_on: ScreenChoice::Selected, outputs: vec![name.into()] };
+        let mut cfg = eligible_cfg();
+        cfg.bar_mut().displays = only("DP-1");
+        let pills = cfg.bar().clone();
+        let second = cfg.bars.add(pills, None).unwrap();
+        cfg.bars.get_mut(&second).unwrap().displays = only("DP-1");
+        assert_eq!(cfg.dock_inline_blocker(None), Some(DockInlineBlocker::AnotherBottomBar));
+        // Each on a display of its own: there is room on both.
+        cfg.bars.get_mut(&second).unwrap().displays = only("DP-2");
+        for monitor in [None, Some("DP-1"), Some("DP-2")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), None, "{monitor:?}");
+        }
+        assert_eq!(cfg.dock_inline_blocker(Some("DP-3")), Some(DockInlineBlocker::NoBottomFloatingPillsBar));
+    }
+
+    #[test]
+    fn dock_inline_blocker_checks_every_requirement() {
+        let cfg = eligible_cfg();
+        assert_eq!(cfg.dock_inline_blocker(None), None);
+        assert!(cfg.dock_can_share_bar_edge(None));
+
+        let mut off = cfg.clone();
+        off.dock.share_bar_edge = false;
+        assert!(!off.dock_can_share_bar_edge(None));
+
+        let mut side = cfg.clone();
+        side.dock.position = DockPosition::Left;
+        assert_eq!(
+            side.dock_inline_blocker(None),
+            Some(DockInlineBlocker::DockNotBottom)
+        );
+
+        let mut top_bar = cfg.clone();
+        top_bar.bar_mut().position = BarPosition::Top;
+        assert_eq!(
+            top_bar.dock_inline_blocker(None),
+            Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+        );
+
+        let mut full_bar = cfg.clone();
+        full_bar.bar_mut().layout = BarLayout::MinimalEdge;
+        assert_eq!(
+            full_bar.dock_inline_blocker(None),
+            Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+        );
+
+        let mut hiding = cfg.clone();
+        hiding.bar_mut().auto_hide.mode = AutoHideMode::Overlap;
+        assert_eq!(
+            hiding.dock_inline_blocker(None),
+            Some(DockInlineBlocker::BarAutoHides)
+        );
+
+        let mut busy = cfg.clone();
+        busy.bar_mut().center.push("clock".into());
+        assert_eq!(
+            busy.dock_inline_blocker(None),
+            Some(DockInlineBlocker::CenterNotEmpty)
+        );
+    }
+
+    #[test]
+    fn bar_pill_rows_defaults_single_and_round_trips() {
+        assert_eq!(BarConfig::default().pill_rows, BarPillRows::Single);
+        for mode in BarPillRows::ALL {
+            let mut cfg = ShellConfig::default();
+            cfg.bar_mut().pill_rows = mode;
+            let saved: ShellConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(saved.bar().pill_rows, mode);
+        }
+    }
+
+    #[test]
+    fn a_bar_joined_by_side_bars_has_no_room_for_the_dock() {
+        let mut cfg = eligible_cfg();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = true;
+        cfg.side_bars.left.enabled = true;
+        for monitor in [None, Some("DP-1")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), Some(DockInlineBlocker::BarJoined), "{monitor:?}");
+        }
+        // Side by side with it, they leave its pills alone.
+        cfg.side_bars.joined = false;
+        for monitor in [None, Some("DP-1")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), None, "{monitor:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_bottom_bar_can_hold_the_dock_where_it_reaches_the_edge() {
+        let mut cfg = eligible_cfg();
+        let pills = cfg.bar().clone();
+        // The main bar goes to the top: the second one reaches the edge.
+        cfg.bar_mut().position = BarPosition::Top;
+        let second = cfg.bars.add(pills, None).unwrap();
+        assert_eq!(cfg.bottom_edge_bar("DP-1").unwrap().0, second);
+        assert_eq!(cfg.dock_inline_blocker(Some("DP-1")), None);
+        assert_eq!(cfg.dock_inline_blocker(None), None);
+        // Both at the bottom: the main bar is the one at the edge.
+        cfg.bar_mut().position = BarPosition::Bottom;
+        cfg.bar_mut().layout = BarLayout::MinimalEdge;
+        assert_ne!(cfg.bottom_edge_bar("DP-1").unwrap().0, second);
+        assert_eq!(
+            cfg.dock_inline_blocker(Some("DP-1")),
+            Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+        );
+        assert_eq!(
+            cfg.dock_inline_blocker(None),
+            Some(DockInlineBlocker::NoBottomFloatingPillsBar)
+        );
+        // Glass pills too: the other bar stands where the dock would reach.
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        for monitor in [None, Some("DP-1")] {
+            assert_eq!(cfg.dock_inline_blocker(monitor), Some(DockInlineBlocker::AnotherBottomBar), "{monitor:?}");
+        }
+        // The main bar on DP-1 alone: the others have the second one.
+        cfg.bar_mut().monitors = "DP-1".into();
+        assert_eq!(cfg.dock_inline_blocker(Some("HDMI-A-1")), None);
+        assert_eq!(cfg.dock_inline_blocker(None), None);
     }
 }

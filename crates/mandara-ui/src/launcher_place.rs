@@ -27,6 +27,7 @@ mod anchors;
 mod seam;
 pub use anchors::{BarAnchor, anchor_on, publish_anchor};
 
+use crate::bar::gaps::Live;
 use crate::bar::layout::{Metrics, PANEL_SLIDE_PX, exclusive_zone};
 
 /// Gap kept to screen sides (and above / below a floating card), px.
@@ -111,7 +112,8 @@ pub struct Inputs {
     pub bar_here: bool,
     /// Actual bar extent; compact bars are narrower than the screen.
     pub bar_span: Option<(f32, f32)>,
-    /// Room a bottom dock keeps free (band + gap), when it's on.
+    /// Room a bottom dock keeps free beyond the bars ([`dock_beyond_bars`]),
+    /// when it's on.
     pub dock_clearance: Option<f32>,
     /// The bar's launcher button on this output `(x, width)`, when the
     /// launcher should align to it.
@@ -365,7 +367,7 @@ fn attached(i: &Inputs, edge: LauncherEdge) -> Placement {
 /// `content_h` tall (`bar_here`: the bar shows on this output; `button`:
 /// its launcher button there).
 pub fn for_config(cfg: &mandara_config::ShellConfig, screen: (f32, f32), content_h: f32, bar_here: bool, button: Option<(f32, f32)>) -> Placement {
-    for_config_with_bar(cfg, screen, content_h, bar_here, None, button, None)
+    for_config_with_bar(cfg, screen, content_h, bar_here, None, button, None, &Live::default())
 }
 
 /// Resolves a placement using the bar geometry published for this output.
@@ -378,11 +380,13 @@ pub fn for_config_with_bar(
     bar_span: Option<(f32, f32)>,
     button: Option<(f32, f32)>,
     output: Option<&str>,
+    live: &Live,
 ) -> Placement {
     let look = &cfg.launcher.look;
     let (w, max_h) = look.size();
     let scale = crate::style::radius_scale();
-    let bar = Metrics::of(cfg, scale);
+    let bar = live.main_metrics(cfg, scale);
+    let edge_depths = edge_depths_for(cfg, output, scale, live);
     place(&Inputs {
         position: look.position,
         screen,
@@ -391,11 +395,11 @@ pub fn for_config_with_bar(
         bar,
         bar_here,
         bar_span,
-        dock_clearance: cfg.dock_bottom_clearance(),
+        dock_clearance: dock_beyond_bars(cfg, live, edge_depths.1),
         button: button.filter(|_| look.align_to_button),
         animation: cfg.panels.animation,
-        edge_depths: edge_depths_for(cfg, output, scale),
-        side_depths: side_depths_for(cfg, output, scale),
+        edge_depths,
+        side_depths: side_depths_for(cfg, output, scale, live),
     })
 }
 
@@ -412,7 +416,7 @@ pub fn stack_clearance_for_output(
     scale: f32,
 ) -> f32 {
     let bar = Metrics::of(cfg, scale);
-    let (top, bottom) = edge_depths_for(cfg, output, scale);
+    let (top, bottom) = edge_depths_for(cfg, output, scale, &Live::default());
     let stack = match bar.position {
         BarPosition::Top => top,
         BarPosition::Bottom => bottom,
@@ -421,13 +425,22 @@ pub fn stack_clearance_for_output(
     (stack - exclusive_zone(&bar)).max(0.0)
 }
 
+/// Room a bottom dock keeps free beyond the `bars` on its edge: all of its
+/// own, or what it stands out by while it sits between their pills (never
+/// less than its gap).
+pub fn dock_beyond_bars(cfg: &mandara_config::ShellConfig, live: &Live, bars: f32) -> Option<f32> {
+    let dock = cfg.dock_bottom_clearance()?;
+    Some(if live.dock == crate::plugins::dock::DockRoom::BetweenPills { (dock - bars).max(cfg.dock.margin) } else { dock })
+}
+
 /// Reserved depth `(top, bottom)` of every reserving bar on this output.
 pub fn edge_depths_for(
     cfg: &mandara_config::ShellConfig,
     output: Option<&str>,
     scale: f32,
+    live: &Live,
 ) -> (f32, f32) {
-    let (top, bottom, _, _) = edge_and_side_depths_for(cfg, output, scale);
+    let (top, bottom, _, _) = edge_and_side_depths_for(cfg, output, scale, live);
     (top, bottom)
 }
 
@@ -436,8 +449,9 @@ pub fn side_depths_for(
     cfg: &mandara_config::ShellConfig,
     output: Option<&str>,
     scale: f32,
+    live: &Live,
 ) -> (f32, f32) {
-    let (_, _, left, right) = edge_and_side_depths_for(cfg, output, scale);
+    let (_, _, left, right) = edge_and_side_depths_for(cfg, output, scale, live);
     (left, right)
 }
 
@@ -447,16 +461,17 @@ fn edge_and_side_depths_for(
     cfg: &mandara_config::ShellConfig,
     output: Option<&str>,
     scale: f32,
+    live: &Live,
 ) -> (f32, f32, f32, f32) {
     let mut top = 0.0f32;
     let mut bottom = 0.0f32;
     let mut left = 0.0f32;
     let mut right = 0.0f32;
-    let mut add = |bar: &mandara_config::BarConfig| {
+    let mut add = |id: &str, bar: &mandara_config::BarConfig| {
         if !bar.enabled || !crate::bar::autohide::reserves(bar) {
             return;
         }
-        let d = exclusive_zone(&Metrics::of_bar(cfg, bar, false, scale)) + bar.window_gap();
+        let d = exclusive_zone(&live.metrics_of(cfg, id, bar, false, scale)) + bar.window_gap();
         match bar.position {
             BarPosition::Top => top += d,
             BarPosition::Bottom => bottom += d,
@@ -466,13 +481,13 @@ fn edge_and_side_depths_for(
     };
     match output {
         Some(name) => {
-            for (_, bar) in cfg.bars_on_output(name) {
-                add(bar);
+            for (id, bar) in cfg.bars_on_output(name) {
+                add(id, bar);
             }
         }
         None => {
-            for (_, bar) in cfg.bars.in_order() {
-                add(bar);
+            for (id, bar) in cfg.bars.in_order() {
+                add(id, bar);
             }
         }
     }
@@ -516,16 +531,17 @@ pub fn beacon(
     modes: usize,
     rtl: bool,
     output: Option<&str>,
+    live: &Live,
 ) -> BeaconPlacement {
     let look = &cfg.launcher.look;
     let (width, top) = look.beacon();
     let scale = crate::style::radius_scale();
-    let m = Metrics::of(cfg, scale);
-    let (top_d, bottom_d, left_d, right_d) = edge_and_side_depths_for(cfg, output, scale);
+    let m = live.main_metrics(cfg, scale);
+    let (top_d, bottom_d, left_d, right_d) = edge_and_side_depths_for(cfg, output, scale, live);
     beacon_with(
         &m,
         bar_here,
-        cfg.dock_bottom_clearance(),
+        dock_beyond_bars(cfg, live, bottom_d),
         screen,
         width,
         top,
@@ -965,9 +981,9 @@ mod tests {
             .expect("second");
         let _ = second;
         let scale = 1.0;
-        let on_dp1 = edge_depths_for(&cfg, Some("DP-1"), scale);
-        let on_dp2 = edge_depths_for(&cfg, Some("DP-2"), scale);
-        let all = edge_depths_for(&cfg, None, scale);
+        let on_dp1 = edge_depths_for(&cfg, Some("DP-1"), scale, &Live::default());
+        let on_dp2 = edge_depths_for(&cfg, Some("DP-2"), scale, &Live::default());
+        let all = edge_depths_for(&cfg, None, scale, &Live::default());
         assert!(
             on_dp1.0 < on_dp2.0,
             "DP-1 only sees the primary; DP-2 sees both: {on_dp1:?} vs {on_dp2:?}"
@@ -1051,7 +1067,7 @@ mod tests {
             )
             .expect("secondary left");
         let scale = 1.0;
-        let side = side_depths_for(&cfg, Some("DP-1"), scale);
+        let side = side_depths_for(&cfg, Some("DP-1"), scale, &Live::default());
         assert!(side.0 >= 64.0 - 0.01, "DP-1 left depth includes the secondary: {side:?}");
         let mut i = inputs(LauncherPosition::TopLeft, BarLayout::FloatingPills, BarPosition::Top);
         i.bar_here = false;

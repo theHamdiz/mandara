@@ -1504,8 +1504,8 @@ pub fn register(r: &mut PluginRegistry) {
                 }
                 mandara_config::user_looks::delete(&id).map_err(|e| format!("{e:#}"))?;
                 let deleted = json!({ "deleted": id });
-                if config(cx).read(cx).get().looks.names(&id) {
-                    update_config(cx, move |c| c.looks.forget(&id));
+                if mandara_config::looks::aside::names(config(cx).read(cx).get(), &id) {
+                    update_config(cx, move |c| mandara_config::looks::aside::forget(c, &id));
                 }
                 Ok(deleted)
             },
