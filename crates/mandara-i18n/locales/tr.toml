@@ -8564,7 +8564,7 @@
 "On NixOS, install Mandara through your flake." = "NixOS üzerinde Mandara’yı flake yapılandırmanızla yükleyin."
 
 "Compositor (default: detected)" = "Compositor (varsayılan: otomatik algılanır)"
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll veya dwl seçin (varsayılan: otomatik algılanır). Eksik olanlar onayınız alındıktan sonra kurulabilir. KWin için Plasma önceden kurulmuş olmalıdır."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl veya zoolander seçin (varsayılan: otomatik algılanır). Eksik olanlar onayınız alındıktan sonra kurulabilir. KWin için Plasma önceden kurulmuş olmalıdır."
 
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "Compositor kısayollarını denetlemeden veya değiştirmeden önce libxkbcommon kurun."
@@ -12886,3 +12886,13 @@
 "Long-eared and quiet, curled up at night" = "Uzun kulaklı ve sakin; gece kıvrılıp uyur"
 "Black socks and a big brush of a tail" = "Siyah çoraplar ve kocaman, gür bir kuyruk"
 "A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop" = "Masaüstünde bir kedi, köpek, tavşan veya tilki, sabun köpükleri, bir fotoğraf çerçevesi ve çıkartmalar"
+"Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander" = "Mandara’yı Zoolander ile başlatan satır için “mandara setup --compositor zoolander” komutunu çalıştırın"
+"Zoolander settings stay in your own Lua config in ~/.config/zoolander" = "Zoolander ayarları ~/.config/zoolander içindeki kendi yapılandırma programınızda kalır"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara." = "Zoolander’ın ayarları ~/.config/zoolander içindeki kendi Lua programınızdır. Mandara çalışma alanlarını ve düzenlerini soketinden gösterir ve değiştirir, kısayollarını listeler ve oraya bir şey yazmaz. Mandara’yı başlatan satır için “mandara setup --compositor zoolander” komutunu çalıştırın."
+"Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs." = "Zoolander'ın kısayolları kendi yapılandırma programınızın parçasıdır. Kısayol sayfası, Zoolander çalışırken onları gösterir."
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there." = "Zoolander’ın ayarları ~/.config/zoolander içindeki kendi Lua programınızdır. Zoolander onu yüklerken denetler. Mandara onu asla çalıştırmaz ve oraya bir şey yazmaz."
+"To start Mandara with Zoolander, add this line to {path}:" = "Mandara’yı Zoolander ile başlatmak için bu satırı {path} dosyasına ekleyin:"
+"Zoolander switches keyboard layouts with its own shortcut" = "Zoolander klavye düzenini kendi kısayoluyla değiştirir"
+"Couldn't read your shortcuts" = "Kısayolların okunamadı"
+"{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} yanıt vermedi. Yeniden denemek için bu sayfayı kapatıp tekrar aç."
+"No description in your config" = "Yapılandırmanda açıklama yok"

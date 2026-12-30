@@ -196,11 +196,12 @@ pub fn setup(o: Options) -> Result<()> {
                 | Target::Drift
                 | Target::Jay
                 | Target::Pinnacle
+                | Target::Zoolander
                 | Target::Dwl
         ) {
             // No drop-in, no include line, no startup entry: these read only
             // their own settings, and Mandara follows them over their socket
-            // (Aqueous, DriftWM, Pinnacle), Wayland protocols (labwc,
+            // (Aqueous, DriftWM, Pinnacle, Zoolander), Wayland protocols (labwc,
             // COSMIC, Jay, dwl) or the status dwl writes to what it starts.
             if let Some(note) = target.settings_elsewhere() {
                 println!("{}", mandara_i18n::t(note));
@@ -211,6 +212,8 @@ pub fn setup(o: Options) -> Result<()> {
                 print!("{}", jay_hint(&target.user_config()));
             } else if target == Target::Pinnacle && !o.check {
                 print!("{}", pinnacle_hint());
+            } else if target == Target::Zoolander && !o.check {
+                print!("{}", zoolander_hint());
             } else if target == Target::Dwl && !o.check {
                 print!("{}", dwl_hint());
             } else if cfg.compositor.autostart && !o.check {
@@ -824,6 +827,20 @@ fn pinnacle_hint() -> String {
     )
 }
 
+/// The line that starts Mandara from a Zoolander config. Zoolander runs it
+/// in a shell.
+fn zoolander_hint() -> String {
+    let program = mandara_config::compositor::shell_quote(&mandara_config::paths::self_exe().display().to_string());
+    // Where Zoolander looks for it (`XDG_CONFIG_HOME` included).
+    let config = mandara_config::compositor::Target::Zoolander.user_config();
+    let config = mandara_services::app_install::tilde(&config);
+    format!(
+        "{}\n\n    {}\n\n",
+        mandara_i18n::tf("To start Mandara with Zoolander, add this line to {path}:", &[("path", &config)]),
+        mandara_config::zoolander::lua_start(&program),
+    )
+}
+
 /// How dwl starts Mandara. The line runs in a shell, and dwl hands what
 /// follows `-s` to another one.
 fn dwl_hint() -> String {
@@ -959,6 +976,12 @@ mod tests {
     fn pinnacle_setup_shows_the_line_for_both_languages() {
         let hint = pinnacle_hint();
         assert!(hint.contains(".once().spawn();") && hint.contains("spawn_once("), "{hint}");
+    }
+
+    #[test]
+    fn zoolander_setup_shows_the_line_for_its_config() {
+        let hint = zoolander_hint();
+        assert!(hint.contains("init.lua") && hint.contains("\n    zl.on(\"startup\", function() zl.exec_command(\""), "{hint}");
     }
 
     #[test]

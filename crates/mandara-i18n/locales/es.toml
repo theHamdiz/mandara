@@ -8559,7 +8559,7 @@
 "On NixOS, install Mandara through your flake." = "En NixOS, instala Mandara mediante tu flake."
 
 "Compositor (default: detected)" = "Compositor (por defecto: detectado)"
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Elige mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll o dwl (por defecto: detectado). Los compositores que falten se pueden instalar tras preguntar. KWin requiere una instalación de Plasma existente."
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "Elige mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl o zoolander (por defecto: detectado). Los compositores que falten se pueden instalar tras preguntar. KWin requiere una instalación de Plasma existente."
 
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "Instala libxkbcommon antes de comprobar o cambiar los atajos del compositor."
@@ -12881,3 +12881,13 @@
 "Long-eared and quiet, curled up at night" = "Tranquilo y de orejas largas; de noche se acurruca"
 "Black socks and a big brush of a tail" = "Calcetines negros y una gran cola tupida"
 "A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop" = "Un gato, un perro, un conejo o un zorro, pompas de jabón, un marco de fotos y pegatinas en el escritorio"
+"Run “mandara setup --compositor zoolander” for the line that starts Mandara with Zoolander" = "Ejecuta “mandara setup --compositor zoolander” para ver la línea que inicia Mandara con Zoolander"
+"Zoolander settings stay in your own Lua config in ~/.config/zoolander" = "Los ajustes de Zoolander se quedan en tu propio programa de configuración en ~/.config/zoolander"
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Mandara shows and switches its workspaces and layouts over its control socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor zoolander” for the line that starts Mandara." = "Los ajustes de Zoolander son tu propio programa en Lua en ~/.config/zoolander. Mandara muestra y cambia sus espacios de trabajo y disposiciones por su socket, enumera sus atajos y no escribe nada allí. Ejecuta “mandara setup --compositor zoolander” para ver la línea que inicia Mandara."
+"Zoolander's shortcuts are part of your own Lua config. The shortcuts sheet lists them while Zoolander runs." = "Los atajos de Zoolander forman parte de tu propio programa de configuración. La hoja de atajos los muestra mientras Zoolander está en ejecución."
+"Zoolander's settings are your own Lua program in ~/.config/zoolander. Zoolander checks it when it loads it. Mandara never runs it and writes nothing there." = "Los ajustes de Zoolander son tu propio programa en Lua en ~/.config/zoolander. Zoolander lo comprueba al cargarlo. Mandara nunca lo ejecuta ni escribe nada allí."
+"To start Mandara with Zoolander, add this line to {path}:" = "Para iniciar Mandara con Zoolander, añade esta línea a {path}:"
+"Zoolander switches keyboard layouts with its own shortcut" = "Zoolander cambia la distribución del teclado con su propio atajo"
+"Couldn't read your shortcuts" = "No se pudieron leer tus atajos"
+"{compositor} gave no answer. Close this sheet and open it again to try once more." = "{compositor} no respondió. Cierra esta hoja y vuelve a abrirla para intentarlo otra vez."
+"No description in your config" = "Sin descripción en tu configuración"

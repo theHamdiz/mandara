@@ -135,7 +135,7 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Design-first desktop shell for fifteen Wayland compositors";
+    description = "Design-first desktop shell for sixteen Wayland compositors";
     homepage = "https://github.com/theHamdiz/mandara";
     changelog = "https://github.com/theHamdiz/mandara/blob/main/CHANGELOG.md";
     license = lib.licenses.gpl3Plus;

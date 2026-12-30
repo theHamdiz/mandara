@@ -47,12 +47,14 @@ mod labwc;
 mod mango;
 mod niri;
 mod pinnacle;
+mod zoolander;
 mod river;
 pub use cosmic::NOTE as COSMIC_NOTE;
 pub use drift::NOTE as DRIFT_NOTE;
 pub use dwl::NOTE as DWL_NOTE;
 pub use jay::NOTE as JAY_NOTE;
 pub use pinnacle::NOTE as PINNACLE_NOTE;
+pub use zoolander::NOTE as ZOOLANDER_NOTE;
 pub use labwc::NOTE as LABWC_NOTE;
 mod sway;
 pub(crate) use sway::has_error as sway_has_error;
@@ -570,6 +572,7 @@ pub fn checker(target: Target) -> &'static dyn CompositorCheck {
         Target::Drift => &drift::Drift,
         Target::Jay => &jay::Jay,
         Target::Pinnacle => &pinnacle::Pinnacle,
+        Target::Zoolander => &zoolander::Zoolander,
     }
 }
 
@@ -1234,6 +1237,7 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
                     | Target::Drift
                     | Target::Jay
                     | Target::Pinnacle
+                    | Target::Zoolander
                     | Target::Dwl
             ) =>
         {

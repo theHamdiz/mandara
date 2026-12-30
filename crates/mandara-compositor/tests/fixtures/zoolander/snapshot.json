@@ -1,0 +1,18 @@
+{"event":"snapshot",
+"windows":[
+{"address":101,"id":"0000000000000065","app_id":"editor","title":"main.rs","tag":"","pid":4001,"xwayland":false,"class":"","instance":"","workspace":"1","special":false,"output":"DP-1","x":8,"y":40,"width":1264,"height":1392,"floating":false,"fullscreen":false,"maximized":false,"minimized":false,"focused":true,"urgent":false,"pinned":false},
+{"address":102,"id":"0000000000000066","app_id":"browser","title":"Docs","tag":"","pid":4002,"xwayland":false,"class":"","instance":"","workspace":"2","special":false,"output":"DP-1","x":0,"y":0,"width":2560,"height":1440,"floating":false,"fullscreen":true,"maximized":false,"minimized":false,"focused":false,"urgent":true,"pinned":false},
+{"address":103,"id":"0000000000000067","app_id":"player","title":"Player","tag":"","pid":4003,"xwayland":true,"class":"Player","instance":"player","workspace":"1","special":false,"output":"DP-1","x":0,"y":0,"width":0,"height":0,"floating":true,"fullscreen":false,"maximized":false,"minimized":true,"focused":false,"urgent":false,"pinned":false},
+{"address":104,"id":"0000000000000068","app_id":"notes","title":"Notes","tag":"","pid":4004,"xwayland":false,"class":"","instance":"","workspace":"special","special":true,"output":"DP-1","x":200,"y":200,"width":800,"height":600,"floating":true,"fullscreen":false,"maximized":false,"minimized":false,"focused":false,"urgent":false,"pinned":false}],
+"workspaces":[
+{"number":3,"name":"web","special":false,"output":"DP-1","active":false,"layout":"custom"},
+{"number":2,"name":"2","special":false,"output":"DP-1","active":false,"layout":"scrolling"},
+{"number":1,"name":"1","special":false,"output":"DP-1","active":true,"layout":"dwindle"},
+{"number":4,"name":"special","special":true,"output":"DP-1","active":false,"layout":"floating"},
+{"number":5,"name":"1","special":false,"output":"HDMI-A-1","active":true,"layout":"master_stack"}],
+"focused_window":101,
+"monitors":{"version":1,"outputs":[
+{"name":"DP-1","mirror":null,"focused":true,"enabled":true,"x":0,"y":0,"logical_width":2560,"logical_height":1440,"scale":1.5,"primary":true},
+{"name":"HDMI-A-1","mirror":null,"focused":false,"enabled":true,"x":2560,"y":0,"logical_width":1920,"logical_height":1080,"scale":1,"primary":false},
+{"name":"DP-2","mirror":null,"focused":false,"enabled":false,"x":0,"y":0,"logical_width":0,"logical_height":0,"scale":1,"primary":false}]},
+"keyboard_layout":{"group":0,"name":"English (US)"}}
