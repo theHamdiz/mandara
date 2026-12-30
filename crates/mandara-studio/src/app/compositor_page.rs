@@ -593,6 +593,9 @@ fn option_label(name: &str) -> (&'static str, &'static str) {
             tk("Force tiled state"),
             tk("Tell the app it is tiled, even when floating"),
         ),
+        "fullscreen" => (tk("Fullscreen"), tk("Open in fullscreen")),
+        "maximized" => (tk("Maximized"), tk("Open maximized")),
+        "no_focus" => (tk("No focus"), tk("Open without taking the focus")),
         _ => ("", ""),
     }
 }
@@ -606,6 +609,9 @@ fn rule_flag<'a>(r: &'a mut WindowRule, name: &str) -> Option<&'a mut Option<boo
         "no_shadow" => &mut r.no_shadow,
         "confine_pointer" => &mut r.confine_pointer,
         "force_tiled_state" => &mut r.force_tiled_state,
+        "fullscreen" => &mut r.fullscreen,
+        "maximized" => &mut r.maximized,
+        "no_focus" => &mut r.no_focus,
         _ => return None,
     })
 }
@@ -1438,6 +1444,14 @@ impl StudioView {
             let name: &'static str = name;
             let supported_here = rule_option_supported(tab, name);
             let (label, help) = option_label(name);
+            // An option this compositor lacks says so, and is changed on
+            // the tab of one that has it.
+            let lacking = (!supported_here).then(|| {
+                tf(
+                    "{compositor} can't do this. The coloured letters are the compositors that can.",
+                    &[("compositor", &tab.name())],
+                )
+            });
             let dots = div()
                 .row()
                 .gap(px(SPACE_3_PX))
@@ -1462,7 +1476,6 @@ impl StudioView {
                     .flex_col()
                     .justify_center()
                     .gap(px(SPACE_4_PX))
-                    .cursor_pointer()
                     .bg(if flag.is_some() {
                         color.with_alpha(ALPHA_12).hsla()
                     } else {
@@ -1475,7 +1488,6 @@ impl StudioView {
                         gpui::transparent_black()
                     })
                     .when(!supported_here, |el| el.opacity(ALPHA_45))
-                    .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
                     .child(
                         div()
                             .row()
@@ -1495,23 +1507,27 @@ impl StudioView {
                             ),
                     )
                     .child(dots)
-                    .tooltip(tip(tr(help), p))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        update_config(cx, |c| {
-                            if let Some(slot) = c
-                                .compositor
-                                .window_rules
-                                .get_mut(i)
-                                .and_then(|r| rule_flag(r, name))
-                            {
-                                *slot = match *slot {
-                                    None => Some(true),
-                                    Some(true) => Some(false),
-                                    Some(false) => None,
-                                };
-                            }
-                        });
-                    }))
+                    .tooltip(tip(lacking.unwrap_or_else(|| tr(help)), p))
+                    .when(supported_here, |el| {
+                        el.cursor_pointer()
+                            .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                update_config(cx, |c| {
+                                    if let Some(slot) = c
+                                        .compositor
+                                        .window_rules
+                                        .get_mut(i)
+                                        .and_then(|r| rule_flag(r, name))
+                                    {
+                                        *slot = match *slot {
+                                            None => Some(true),
+                                            Some(true) => Some(false),
+                                            Some(false) => None,
+                                        };
+                                    }
+                                });
+                            }))
+                    })
                     .into_any_element()
             } else {
                 let value = rule_opacity(&mut r, name).and_then(|v| *v);
@@ -1557,6 +1573,16 @@ impl StudioView {
                             .child(dots),
                     )
                     .child(slider)
+                    .when_some(lacking, |el, why| {
+                        el.relative().child(
+                            div()
+                                .id(SharedString::from(format!("rule-{i}-{name}-lacking")))
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .tooltip(tip(why, p)),
+                        )
+                    })
                     .into_any_element()
             };
             options = options.child(el);

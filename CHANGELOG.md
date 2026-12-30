@@ -6,9 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara runs on Zoolander, the sixteenth compositor it supports natively.
-Studio's System pages, Applications and Plugins are tidied into tabs with counters,
-Home is drawn anew, and the visualizer follows your sound to another output.
+Studio's Bars page gets a bar builder, and the System pages, Applications,
+Plugins and Compositor are tidied into tabs. Mandara runs on Zoolander, the
+sixteenth compositor it supports natively, window rules can decide how a window
+opens, and the visualizer follows your sound to another output.
 
 ### New
 
@@ -19,9 +20,23 @@ Home is drawn anew, and the visualizer follows your sound to another output.
   shows the one line that starts Mandara. It follows Zoolander's published
   protocol and hasn't met a running Zoolander yet, so tell us how it does on
   yours.
+- **Window rules say how a window opens.** Open an app in fullscreen, maximized
+  or without taking the focus: three new options under Studio → Compositor →
+  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+
+- **A bar builder in Studio.** Studio → Bars → Items is now one place for your
+  bars: add one, pick it, and see it drawn on your screen with its items. Drag
+  items on the drawing or in the lists below it, move the bar to another edge
+  with a click, rename, copy or switch it off, and jump straight to its presets,
+  layout, look and behaviour.
 
 ### Improved
 
+- **The Compositor page has tabs.** Overview, Look, Window rules (with a count),
+  Layouts and the generated file each get their own, and you only see the ones
+  your compositor can use.
+- **The session menu's preview shows where it opens.** Standing menus sit at the
+  edge of the card or panel they come from, and rows run across the top.
 - **The System pages in Studio are easy to look through.** Displays, Audio &
   Media, Network & Bluetooth, Power & Idle, Input and Date, Time & Location are
   split into tabs with a few short groups each, like the Desktop pages. Every tab
