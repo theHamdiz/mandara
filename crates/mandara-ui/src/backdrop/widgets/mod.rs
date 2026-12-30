@@ -1105,7 +1105,8 @@ const SAFE_MARGIN_PX: f32 = 8.0;
 /// What the desktop clock and widgets keep clear of on an output, logical
 /// px: the bar's exclusive zone and the screen frame (where the bar shows),
 /// plus a small margin from every edge.
-/// `rows`: the most rows a pill of the bar takes ([`crate::bar::gaps::main_rows`]).
+/// `rows`: the most rows a pill of the bar takes there
+/// ([`crate::bar::gaps::main_on_two_rows`]).
 pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool, rows: u8) -> Insets {
     use mandara_config::BarPosition;
     let mut i = Insets::default();

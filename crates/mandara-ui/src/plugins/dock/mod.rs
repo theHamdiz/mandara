@@ -2547,7 +2547,7 @@ pub enum DockRoom {
 
 /// Who keeps the dock's room on `monitor`.
 pub(crate) fn room_on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> DockRoom {
-    if !cfg.dock_enabled() || !crate::outputs::geometries(cx).iter().position(|o| o.name == monitor).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
+    if !cfg.dock_enabled() || !crate::outputs::with_geometries(cx, |all| all.iter().position(|o| o.name == monitor)).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
         return DockRoom::Own;
     }
     room_for(cfg, monitor, is_inline_fallback(monitor, cx))

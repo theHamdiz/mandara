@@ -2852,7 +2852,7 @@ impl Render for ShellView {
         }
         // Resolved once per frame: geometry, radii (global roundness) and
         // the panel / sidebar springs follow Studio edits immediately.
-        self.metrics = Metrics::of(&cfg, crate::style::radius_scale());
+        self.metrics = Metrics::on_output(&cfg, &self.monitor, crate::style::radius_scale());
         self.capsule_ids.clone_from(&cfg.bar().item_capsule);
         let (panel_spring, panel_custom) = spring_for(PANEL_SPRING, &cfg.panels.spring);
         self.panel.set_config(panel_spring);

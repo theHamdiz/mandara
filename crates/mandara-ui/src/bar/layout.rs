@@ -128,6 +128,12 @@ impl Metrics {
         Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join(), radius_scale)
     }
 
+    /// [`Self::of`] on one output: side bars may join the bar there, though a
+    /// second bar elsewhere keeps them apart.
+    pub fn on_output(cfg: &ShellConfig, output: &str, radius_scale: f32) -> Self {
+        Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join_on(output), radius_scale)
+    }
+
     /// The rect of an item `w` long that starts `x` into its zone `g` (both
     /// along the reading direction), `h` across from `y`.
     pub fn slot_rect(&self, g: &Bounds<Pixels>, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {

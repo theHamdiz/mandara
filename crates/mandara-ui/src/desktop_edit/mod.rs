@@ -228,7 +228,10 @@ fn output_size(output: &str, m: &Model, cx: &App) -> (f32, f32) {
 }
 
 fn safe_of(output: &str, m: &Model, cfg: &ShellConfig, cx: &App) -> Insets {
-    m.boxes.iter().find(|b| b.output == output).map(|b| b.safe).unwrap_or_else(|| crate::backdrop::widgets::safe_insets(cfg, cfg.bar_on_output(output), crate::bar::gaps::main_rows(cfg, cx)))
+    m.boxes.iter().find(|b| b.output == output).map(|b| b.safe).unwrap_or_else(|| {
+        let rows = if crate::bar::gaps::main_on_two_rows(cfg, cx).any(|tall| tall == output) { 2 } else { 1 };
+        crate::backdrop::widgets::safe_insets(cfg, cfg.bar_on_output(output), rows)
+    })
 }
 
 fn label_of(w: &DesktopWidget) -> (SharedString, &'static str) {

@@ -9,18 +9,6 @@ use mandara_core::Edge;
 
 use crate::dismiss::Rect;
 
-/// The part of an `output` a card may cover: all of it but the band the
-/// bar reserves (`zone` px) along its edge.
-pub fn usable_area((w, h): (f32, f32), position: BarPosition, zone: f32) -> Rect {
-    let z = if zone.is_finite() { zone.clamp(0.0, w.min(h)) } else { 0.0 };
-    match position {
-        BarPosition::Top => Rect::new(0.0, z, w, h - z),
-        BarPosition::Bottom => Rect::new(0.0, 0.0, w, h - z),
-        BarPosition::Left => Rect::new(z, 0.0, w - z, h),
-        BarPosition::Right => Rect::new(0.0, 0.0, w - z, h),
-    }
-}
-
 /// The top-left that keeps a card of `size` inside `area`, `margin` px
 /// clear of its edges. A card larger than the room pins to the room's
 /// top-left, so its grab handle always stays reachable; a non-finite
@@ -157,13 +145,9 @@ mod tests {
 
     const OUT: (f32, f32) = (2560.0, 1440.0);
 
-    #[test]
-    fn the_bar_band_is_off_limits() {
-        assert_eq!(usable_area(OUT, BarPosition::Top, 40.0), Rect::new(0.0, 40.0, 2560.0, 1400.0));
-        assert_eq!(usable_area(OUT, BarPosition::Bottom, 40.0), Rect::new(0.0, 0.0, 2560.0, 1400.0));
-        assert_eq!(usable_area(OUT, BarPosition::Left, 50.0), Rect::new(50.0, 0.0, 2510.0, 1440.0));
-        assert_eq!(usable_area(OUT, BarPosition::Right, 50.0), Rect::new(0.0, 0.0, 2510.0, 1440.0));
-        assert_eq!(usable_area(OUT, BarPosition::Top, f32::NAN), Rect::new(0.0, 0.0, 2560.0, 1440.0), "a broken zone reserves nothing");
+    /// All of an output but `zone` px along the bar's edge.
+    fn usable_area((w, h): (f32, f32), position: BarPosition, zone: f32) -> Rect {
+        if position == BarPosition::Top { Rect::new(0.0, zone, w, h - zone) } else { Rect::new(0.0, 0.0, w, h - zone) }
     }
 
     #[test]

@@ -341,7 +341,7 @@ impl ShellView {
                 bar.shown.snap_to(0.0);
                 continue;
             }
-            let m = side::metrics(cfg, right, scale);
+            let m = side::metrics_on(cfg, right, &self.monitor, scale);
             let chip = cfg.side_bars.items(right, cfg.bar()).chip_size;
             bar.on = true;
             bar.metrics = m;
