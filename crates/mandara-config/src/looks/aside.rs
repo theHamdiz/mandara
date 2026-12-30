@@ -59,6 +59,18 @@ pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str, inco
     }
 }
 
+/// Adds to `list`, the desktop of a snapshot, what `now` has of yours since
+/// then; what finds no room stays aside.
+pub(super) fn add_to_snapshot(list: &mut DesktopWidgetsConfig, mut now: DesktopWidgetsConfig) {
+    let waiting = take(&mut now, SHARED);
+    let live = std::mem::take(&mut now.items).into_iter().filter(|w| !portable_kind(&w.kind));
+    list.aside = now.aside;
+    let mut added: Vec<_> = live.chain(waiting).filter(|w| !list.items.iter().any(|x| x.id == w.id)).collect();
+    let rest = added.split_off(MAX_WIDGETS.saturating_sub(list.items.len()).min(added.len()));
+    list.items.extend(added);
+    put(list, SHARED, rest);
+}
+
 fn take(list: &mut DesktopWidgetsConfig, look: &str) -> Vec<DesktopWidget> {
     let (theirs, others): (Vec<_>, Vec<_>) = std::mem::take(&mut list.aside).into_iter().partition(|a| a.look == look);
     list.aside = others;

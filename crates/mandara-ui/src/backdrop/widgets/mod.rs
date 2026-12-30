@@ -1121,19 +1121,26 @@ fn clear_of<'a>(cfg: &'a mandara_config::ShellConfig, bars: impl Iterator<Item =
     use mandara_config::BarPosition;
     let mut i = Insets::default();
     let mut frame = 0.0f32;
-    let mut main_here = false;
-    for (id, bar) in bars {
-        let main = cfg.bars.primary_id() == Some(id);
-        main_here |= main;
+    // Bars on the same edge stand one behind the other, the main one first.
+    let is_main = |id: &str| cfg.bars.primary_id() == Some(id);
+    let (mains, others): (Vec<_>, Vec<_>) = bars.partition(|(id, _)| is_main(id));
+    let main_here = !mains.is_empty();
+    let mut taken = Insets::default();
+    for (id, bar) in mains.into_iter().chain(others) {
+        let main = is_main(id);
         let m = if main { live.main_metrics(cfg, 1.0) } else { live.metrics_of(cfg, id, bar, false, 1.0) };
         frame = frame.max(m.screen_frame);
-        // Bars on the same edge stand one behind the other.
-        *match bar.position {
-            BarPosition::Top => &mut i.top,
-            BarPosition::Bottom => &mut i.bottom,
-            BarPosition::Left => &mut i.left,
-            BarPosition::Right => &mut i.right,
-        } += crate::bar::layout::exclusive_zone(&m);
+        let (depth, taken) = match bar.position {
+            BarPosition::Top => (&mut i.top, &mut taken.top),
+            BarPosition::Bottom => (&mut i.bottom, &mut taken.bottom),
+            BarPosition::Left => (&mut i.left, &mut taken.left),
+            BarPosition::Right => (&mut i.right, &mut taken.right),
+        };
+        let zone = crate::bar::layout::exclusive_zone(&m);
+        *depth = depth.max(*taken + zone);
+        if crate::bar::autohide::reserves(bar) {
+            *taken += zone + bar.window_gap();
+        }
     }
     i = Insets { top: i.top.max(frame), right: i.right.max(frame), bottom: i.bottom.max(frame), left: i.left.max(frame) };
     if main_here {

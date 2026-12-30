@@ -1690,18 +1690,12 @@ pub fn restore(
     // What a Look set aside is yours, too, and what you added while a whole
     // one was on stays with it.
     let mut now = cfg.desktop.widgets.clone();
-    let incoming = c.desktop.widgets.items.iter().filter(|w| crate::user_looks::portable_kind(&w.kind)).count();
-    aside::change(&mut now, aside::owner(&cfg.looks), aside::SHARED, incoming);
+    aside::change(&mut now, aside::owner(&cfg.looks), aside::SHARED, 0);
     // The desktop comes back from the snapshot: a look replaced the widgets
     // of the kinds it carries, and what you changed of those while one was
     // on is kept as a look of your own. Widgets of the other kinds you
     // added since (notes, photos…) a look never touched: they stay.
-    for w in now.items {
-        if !crate::user_looks::portable_kind(&w.kind) && !c.desktop.widgets.items.iter().any(|x| x.id == w.id) {
-            c.desktop.widgets.items.push(w);
-        }
-    }
-    c.desktop.widgets.aside = now.aside;
+    aside::add_to_snapshot(&mut c.desktop.widgets, now);
     crate::desktop_widgets::sync_depth_clock(&mut c);
     // Snapshot positions win even for a hidden rail. Only items added
     // since the snapshot need their current placement merged back in.

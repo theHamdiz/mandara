@@ -445,8 +445,9 @@ pub fn search(query: &str) -> Result<Results, String> {
 /// Like [`search`], stopping before the next GitHub page when `keep_going`
 /// returns false (a superseded Studio search). An HTTP request already in
 /// flight is allowed to finish.
-pub fn search_while(query: &str, keep_going: impl FnMut() -> bool) -> Result<Results, String> {
-    search_with_policy_while(query, &moderation::Remote, keep_going)
+/// Also says how many plugins there are in all, when it read the whole list.
+pub fn search_while(query: &str, keep_going: impl FnMut() -> bool) -> Result<(Results, Option<u64>), String> {
+    counted(query, &moderation::Remote, keep_going)
 }
 
 /// Searches with a supplied policy provider, including for local fixtures.
@@ -455,7 +456,11 @@ pub fn search_with_policy(query: &str, source: &dyn moderation::PolicySource) ->
 }
 
 /// [`search_with_policy`] that can stop between pages when `keep_going` is false.
-pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySource, mut keep_going: impl FnMut() -> bool) -> Result<Results, String> {
+pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySource, keep_going: impl FnMut() -> bool) -> Result<Results, String> {
+    counted(query, source, keep_going).map(|(results, _)| results)
+}
+
+fn counted(query: &str, source: &dyn moderation::PolicySource, mut keep_going: impl FnMut() -> bool) -> Result<(Results, Option<u64>), String> {
     crate::offline::check()?;
     if !keep_going() {
         return Err(t("Search cancelled.").into());
@@ -465,15 +470,19 @@ pub fn search_with_policy_while(query: &str, source: &dyn moderation::PolicySour
     if !keep_going() {
         return Err(t("Search cancelled.").into());
     }
-    let results = if query.trim().is_empty() {
-        all?
-    } else if let Some(found) = found_in(all, query) {
+    if query.trim().is_empty() {
+        let all = moderated(all?, &policy)?;
+        let count = Some(all.total);
+        return Ok((all, count));
+    }
+    let count = all.as_ref().ok().and_then(|all| moderated(all.clone(), &policy).ok()).map(|all| all.total);
+    let results = if let Some(found) = found_in(all, query) {
         found
     } else {
         // Too long to have all of it, or GitHub didn't give it.
         asked(query, &mut keep_going)?
     };
-    moderated(results, &policy)
+    Ok((moderated(results, &policy)?, count))
 }
 
 /// What `query` finds in the whole list, asking nothing. `None` when the

@@ -232,11 +232,7 @@ impl StudioView {
                 let flags = marketplace::flags();
                 let mut local = Some((installed, flags));
                 match marketplace::search_while(&query, || !cancelled.load(Ordering::Relaxed)) {
-                    Ok(found) => {
-                        // A search reads the whole list, so this asks GitHub nothing.
-                        let count = if query.is_empty() { Some(found.total) } else { marketplace::search_while("", || !cancelled.load(Ordering::Relaxed)).ok().map(|all| all.total) };
-                        let _ = tx.send_blocking((Ok((Arc::new(previous.merge(found)), count)), local.take()));
-                    }
+                    Ok((found, count)) => { let _ = tx.send_blocking((Ok((Arc::new(previous.merge(found)), count)), local.take())); }
                     // Superseded: do not flash a cancel error on the Community tab.
                     Err(_) if cancelled.load(Ordering::Relaxed) => {}
                     Err(error) => { let _ = tx.send_blocking((Err(error), local.take())); }

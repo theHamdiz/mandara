@@ -924,12 +924,13 @@ pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Opti
     hold(&mut delta, cfg, &held);
     if whole {
         hold(&mut delta, cfg, looks::WHOLE_BAR_PATHS);
-        for (section, path) in [("hot_corners", "hot_corners"), ("notifications", "notifications.position")] {
-            if !active.is_some_and(|l| l.sets(path)) {
-                delta.settings.remove(section);
-                delta.unset.retain(|u| !u.starts_with(path));
+        for path in ["hot_corners", "notifications.position"].into_iter().filter(|path| !active.is_some_and(|l| l.sets(path))) {
+            if crate::profiles::get_path(&delta.settings, path).is_some() {
+                crate::profiles::set_path(&mut delta.settings, path, None);
             }
+            delta.unset.retain(|u| !u.starts_with(path));
         }
+        delta.settings.retain(|_, v| v.as_table().is_none_or(|t| !t.is_empty()));
     }
     delta
 }

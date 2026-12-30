@@ -3439,6 +3439,9 @@ mod tests {
         two.bars.bars.insert("second".into(), second);
         assert_eq!(on(&two, "DP-1"), bar);
         assert_eq!(on(&two, "DP-2").top, bar.top * 2.0 - none.top);
+        // With the space the first keeps before the next.
+        two.bar_mut().window_gap = 32.0;
+        assert_eq!(on(&two, "DP-2").top, bar.top * 2.0 - none.top + 32.0);
         let bare = inset(5.0);
         let scene = Scene { displays: cfg.displays, safe_bare: bare, ..scene };
         assert_eq!(scene.safe_for(&["DP-2".into()]).top, 70.0, "read also where the older setting has no bar");

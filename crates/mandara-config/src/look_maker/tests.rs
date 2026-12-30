@@ -488,16 +488,30 @@ fn your_corners_and_notifications_stay() {
     mine.hot_corners.top_left.action = CornerAction::Overview;
     mine.notifications.position = ToastPosition::BottomLeft;
     let hidden = Wishes { place: Some(Place::Hidden), ..Wishes::default() };
-    let mut parents = std::collections::HashSet::new();
+    let dressed = |c: &ShellConfig| {
+        let t = crate::profiles::to_table(c).unwrap();
+        looks::WHOLE_PATHS.iter().map(|p| crate::profiles::get_path(&t, p).cloned()).collect::<Vec<_>>()
+    };
+    let (mut parents, mut styled) = (std::collections::HashSet::new(), 0);
     for wishes in [hidden, Wishes::default()] {
         for seed in seeds(120) {
-            let look = make(seed, &wishes).look("Mine", false, "");
+            let made = make(seed, &wishes);
+            let look = made.look("Mine", false, "");
             parents.insert(look.parent.clone());
             assert!(!look.sets("hot_corners") && !look.sets("notifications.position"));
             let on = look.apply(&mine, LookOptions::default()).unwrap();
             assert_eq!((&on.hot_corners, on.notifications.position), (&mine.hot_corners, mine.notifications.position), "{}", look.parent);
+            // Every surface is as it was drawn, notifications too.
+            let mut drawn = made.def.apply(&ShellConfig::default(), LookOptions::default());
+            art::finish(&mut drawn, &made.def, made.art, made.seed);
+            drawn.dock.share_bar_edge = on.dock.share_bar_edge;
+            styled += usize::from(on.notifications.opacity != mine.notifications.opacity || on.notifications.compact != mine.notifications.compact);
+            for ((path, on), drawn) in looks::WHOLE_PATHS.iter().zip(dressed(&on)).zip(dressed(&drawn)) {
+                assert_eq!(on, drawn, "{path}");
+            }
         }
     }
+    assert!(styled > 60, "{styled}");
     assert!(parents.contains("zen") && parents.contains("antoniadis-garden"), "{parents:?}");
 }
 
@@ -520,6 +534,14 @@ fn a_full_desktop_leaves_room_for_the_next_looks_widgets() {
     let (looks, notes): (Vec<_>, Vec<_>) = next.desktop.widgets.items.iter().partition(|w| ul::portable_kind(&w.kind));
     assert_eq!((looks.len(), notes.len()), (placed, MAX_WIDGETS - placed));
     assert_eq!(next.desktop.widgets.aside.iter().map(|a| a.widgets.len()).sum::<usize>(), 1);
+    // Going back to the full desktop: each widget is there once, the new
+    // note aside.
+    let before = looks::before_snapshot(&ShellConfig { looks: Default::default(), ..mine.clone() }, "").unwrap();
+    let back = looks::restore(&on, &before).unwrap().desktop.widgets;
+    let ids = |list: &[DesktopWidget]| list.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&back.items), ids(&mine.desktop.widgets.items));
+    let new = on.desktop.widgets.items.last().unwrap().id.clone();
+    assert_eq!(back.aside.iter().flat_map(|a| ids(&a.widgets)).collect::<Vec<_>>(), [new]);
 }
 
 /// Every direction is reached, stays itself and keeps to what it may hold.
