@@ -12806,3 +12806,8 @@
 "Keep only one bar at the bottom first" = "Önce altta yalnızca bir çubuk bırakın"
 "Turn off auto-hide on the bottom bar first" = "Önce alt çubuğun otomatik gizlemesini kapatın"
 "Clear the bottom bar's center zone first" = "Önce alt çubuğun orta bölgesini boşaltın"
+"Pill rows" = "Kapsül satırları"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Cam kapsüldeki ögelerin kaç satır kapladığı. Otomatik, sığmadıklarında ikinci satırı ekler"
+"One row" = "Tek satır"
+"Two rows" = "İki satır"
+"For glass pills at the top or bottom" = "Üstteki veya alttaki cam kapsüller için"

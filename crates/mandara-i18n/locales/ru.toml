@@ -12841,3 +12841,8 @@
 "Keep only one bar at the bottom first" = "Сначала оставьте внизу только одну панель"
 "Turn off auto-hide on the bottom bar first" = "Сначала отключите автоскрытие нижней панели"
 "Clear the bottom bar's center zone first" = "Сначала очистите центральную зону нижней панели"
+"Pill rows" = "Ряды плашек"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Сколько рядов занимают элементы стеклянной плашки. «Автоматически» добавляет второй, когда они не помещаются"
+"One row" = "Один ряд"
+"Two rows" = "Два ряда"
+"For glass pills at the top or bottom" = "Для стеклянных плашек вверху или внизу"

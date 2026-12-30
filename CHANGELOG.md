@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The dock can sit right between the pills of a bottom bar.
+The dock can sit right between the pills of a bottom bar, and glass pills can
+stack their items on two rows.
 
 ### New
 
@@ -14,12 +15,19 @@ The dock can sit right between the pills of a bottom bar.
   nothing in their middle, the dock can sit right between them: Studio → Dock →
   *Share the edge with the bar*. Its icons shrink to fit, and where there isn't
   enough room it goes back above the bar. Thanks to @Mesyme.
+- **Glass pills with two rows.** Studio → Bars → *Pill rows* stacks a pill's
+  items on two rows, always or only when they no longer fit, so a full bar keeps
+  everything in sight on a narrow display. Works on second bars too. Thanks to
+  @Mesyme.
 
 ### Fixed
 
 - **The dock always stands above a bar on its edge.** Moving the bar to the
   dock's edge, or switching the dock off and on, could leave it on top of the
   bar's items. Its menus open right at their icons there too.
+- **A crowded bar in Arabic starts at workspace 1.** On a narrow display an item
+  without enough room now loses its far end in right-to-left languages, as it
+  does in English.
 
 ## 0.75.0 — 2026-12-29
 

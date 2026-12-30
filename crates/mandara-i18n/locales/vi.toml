@@ -12465,3 +12465,8 @@
 "Keep only one bar at the bottom first" = "Hãy chỉ giữ một thanh ở dưới trước"
 "Turn off auto-hide on the bottom bar first" = "Hãy tắt tự động ẩn của thanh phía dưới trước"
 "Clear the bottom bar's center zone first" = "Hãy xóa vùng giữa của thanh phía dưới trước"
+"Pill rows" = "Số hàng của viên kính"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Các mục trong một viên kính chiếm bao nhiêu hàng. Tự động thêm hàng thứ hai khi không đủ chỗ"
+"One row" = "Một hàng"
+"Two rows" = "Hai hàng"
+"For glass pills at the top or bottom" = "Dành cho viên kính ở trên hoặc dưới"

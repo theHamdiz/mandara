@@ -12567,3 +12567,8 @@
 "Keep only one bar at the bottom first" = "ابتدا فقط یک نوار در پایین نگه دارید"
 "Turn off auto-hide on the bottom bar first" = "ابتدا پنهان‌سازی خودکار نوار پایینی را خاموش کنید"
 "Clear the bottom bar's center zone first" = "ابتدا بخش میانی نوار پایینی را خالی کنید"
+"Pill rows" = "ردیف‌های کپسول"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "موارد یک کپسول شیشه‌ای چند ردیف می‌گیرند. حالت خودکار وقتی جا نشوند ردیف دوم را اضافه می‌کند"
+"One row" = "یک ردیف"
+"Two rows" = "دو ردیف"
+"For glass pills at the top or bottom" = "برای کپسول‌های شیشه‌ای در بالا یا پایین"

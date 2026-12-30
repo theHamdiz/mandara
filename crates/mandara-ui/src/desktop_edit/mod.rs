@@ -227,8 +227,10 @@ fn output_size(output: &str, m: &Model, cx: &App) -> (f32, f32) {
     m.boxes.iter().find(|b| b.output == output).map(|b| b.size).unwrap_or_else(|| crate::plugins::dock::output_size(output, cx))
 }
 
-fn safe_of(output: &str, m: &Model, cfg: &ShellConfig) -> Insets {
-    m.boxes.iter().find(|b| b.output == output).map(|b| b.safe).unwrap_or_else(|| crate::backdrop::widgets::safe_insets(cfg, cfg.bar_on_output(output)))
+fn safe_of(output: &str, m: &Model, cfg: &ShellConfig, cx: &App) -> Insets {
+    m.boxes.iter().find(|b| b.output == output).map(|b| b.safe).unwrap_or_else(|| {
+        crate::backdrop::widgets::safe_insets(cfg, cfg.bar_on_output(output), &crate::bar::gaps::Live::on(cfg, output, cx))
+    })
 }
 
 fn label_of(w: &DesktopWidget) -> (SharedString, &'static str) {
@@ -240,7 +242,7 @@ fn label_of(w: &DesktopWidget) -> (SharedString, &'static str) {
 /// above the wallpaper).
 fn items(output: &str, cfg: &ShellConfig, m: &Model, cx: &App) -> Vec<Item> {
     let size = output_size(output, m, cx);
-    let safe = Area::of(size, safe_of(output, m, cfg));
+    let safe = Area::of(size, safe_of(output, m, cfg, cx));
     let list = &cfg.desktop.widgets.items;
     let index = |id: &str| list.iter().position(|w| w.id == id).unwrap_or(usize::MAX);
     let mut out: Vec<(usize, Item)> = Vec::new();
@@ -1092,7 +1094,7 @@ impl Render for EditView {
         let cfg = config(cx).read(cx).snapshot();
         let m = self.model.read(cx).clone();
         let size = output_size(&self.output, &m, cx);
-        let safe = safe_of(&self.output, &m, &cfg);
+        let safe = safe_of(&self.output, &m, &cfg, cx);
         let items = items(&self.output, &cfg, &m, cx);
         let accent = readable(palette.primary, &palette);
         let guides: Vec<Guide> = m.guides.iter().filter(|(o, _)| *o == self.output).map(|(_, g)| *g).collect();

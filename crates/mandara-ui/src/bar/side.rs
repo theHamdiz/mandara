@@ -33,10 +33,19 @@ fn edge(right: bool) -> BarPosition {
 /// The left (`right == false`) or right side bar's resolved geometry
 /// settings, radii scaled by `radius_scale`. Panels keep `[panels]`.
 pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
+    metrics_joined(cfg, right, cfg.side_bars_join(), radius_scale)
+}
+
+/// [`metrics`] on one output, where the side bars may join the bar though a
+/// second bar elsewhere keeps them apart.
+pub fn metrics_on(cfg: &ShellConfig, right: bool, output: &str, radius_scale: f32) -> Metrics {
+    metrics_joined(cfg, right, cfg.side_bars_join_on(output), radius_scale)
+}
+
+pub fn metrics_joined(cfg: &ShellConfig, right: bool, joined: bool, radius_scale: f32) -> Metrics {
     let sb = &cfg.side_bars;
-    let joined = cfg.side_bars_join();
     let layout = sb.layout(joined);
-    let base = Metrics::of(cfg, radius_scale);
+    let base = Metrics::of_bar(cfg, cfg.bar(), joined, radius_scale);
     Metrics {
         layout,
         position: edge(right),
@@ -73,6 +82,8 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         // The corner belongs to the main bar.
         corner: 0.0,
         corner_item: 0.0,
+        pill_rows: mandara_config::BarPillRows::Single,
+        zone_rows: [1, 1, 1],
         ..base
     }
 }
@@ -121,7 +132,7 @@ pub fn from_screen(right: bool, b: Bounds<Pixels>, surface: (f32, f32), y0: f32)
 /// shows there, none while it slides away or is off.
 pub fn reserved(cfg: &ShellConfig, right: bool, output: &str, radius_scale: f32) -> f32 {
     if cfg.side_bar_on(right) && cfg.side_bars.side(right).pinned && cfg.bar_on_output(output) {
-        layout::exclusive_zone(&metrics(cfg, right, radius_scale)) + cfg.bar().window_gap()
+        layout::exclusive_zone(&metrics_on(cfg, right, output, radius_scale)) + cfg.bar().window_gap()
     } else {
         0.0
     }

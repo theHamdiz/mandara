@@ -397,6 +397,7 @@ mod tests {
                         Some((880.0, 800.0)),
                         Some(button),
                         None,
+                        &Default::default(),
                     );
                     let shape = p.drawer(p.rect, 24.0, 1.5);
                     assert_eq!(shape.ends[outer].flare, 0.0);
@@ -412,6 +413,7 @@ mod tests {
                             Some((880.0, 800.0)),
                             Some(button),
                             None,
+                            &Default::default(),
                         );
                         assert!(
                             p.drawer(p.rect, 24.0, 1.5)

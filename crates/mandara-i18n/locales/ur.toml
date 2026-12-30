@@ -12567,3 +12567,8 @@
 "Keep only one bar at the bottom first" = "پہلے نیچے صرف ایک بار رکھیں"
 "Turn off auto-hide on the bottom bar first" = "پہلے نچلی بار کا آٹو ہائیڈ بند کریں"
 "Clear the bottom bar's center zone first" = "پہلے نچلی بار کا درمیانی حصہ خالی کریں"
+"Pill rows" = "پِلز کی قطاریں"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "شیشے کی پِل کے آئٹمز کتنی قطاریں لیتے ہیں۔ جگہ نہ ہو تو خودکار دوسری قطار شامل کرتا ہے"
+"One row" = "ایک قطار"
+"Two rows" = "دو قطاریں"
+"For glass pills at the top or bottom" = "اوپر یا نیچے کی شیشے کی پِلز کے لیے"

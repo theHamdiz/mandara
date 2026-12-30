@@ -12808,3 +12808,8 @@
 "Keep only one bar at the bottom first" = "先に下端のバーを1つだけにしてください"
 "Turn off auto-hide on the bottom bar first" = "先に下部バーの自動非表示をオフにしてください"
 "Clear the bottom bar's center zone first" = "先に下部バーの中央エリアを空にしてください"
+"Pill rows" = "ピルの段数"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "ガラスピルの項目を何段に並べるか。自動では、入りきらないときに2段目を使います"
+"One row" = "1段"
+"Two rows" = "2段"
+"For glass pills at the top or bottom" = "上端または下端のガラスピル用"

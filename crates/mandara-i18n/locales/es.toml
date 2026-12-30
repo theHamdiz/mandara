@@ -12801,3 +12801,8 @@
 "Keep only one bar at the bottom first" = "Deja primero una sola barra abajo"
 "Turn off auto-hide on the bottom bar first" = "Desactiva primero la ocultación automática de la barra inferior"
 "Clear the bottom bar's center zone first" = "Vacía primero la zona central de la barra inferior"
+"Pill rows" = "Filas de píldoras"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Cuántas filas ocupan los elementos de una píldora de cristal. Automático añade la segunda cuando no caben"
+"One row" = "Una fila"
+"Two rows" = "Dos filas"
+"For glass pills at the top or bottom" = "Para píldoras de cristal arriba o abajo"

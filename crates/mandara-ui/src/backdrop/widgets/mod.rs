@@ -1105,11 +1105,12 @@ const SAFE_MARGIN_PX: f32 = 8.0;
 /// What the desktop clock and widgets keep clear of on an output, logical
 /// px: the bar's exclusive zone and the screen frame (where the bar shows),
 /// plus a small margin from every edge.
-pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool) -> Insets {
+/// `live`: the bars as they stand there.
+pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool, live: &crate::bar::gaps::Live) -> Insets {
     use mandara_config::BarPosition;
     let mut i = Insets::default();
     if bar_here {
-        let m = crate::bar::layout::Metrics::of(cfg, 1.0);
+        let m = live.main_metrics(cfg, 1.0);
         let frame = m.screen_frame.max(0.0);
         i = Insets {
             top: frame,
@@ -1127,8 +1128,7 @@ pub fn safe_insets(cfg: &mandara_config::ShellConfig, bar_here: bool) -> Insets 
         // Pinned side bars (`[side_bars]`) keep their edges too.
         for right in [false, true] {
             if cfg.side_bar_on(right) && cfg.side_bars.side(right).pinned {
-                let depth =
-                    crate::bar::layout::exclusive_zone(&crate::bar::side::metrics(cfg, right, 1.0));
+                let depth = crate::bar::layout::exclusive_zone(&live.side_metrics(cfg, right, 1.0));
                 if right {
                     i.right = i.right.max(depth)
                 } else {

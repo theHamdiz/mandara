@@ -12567,3 +12567,8 @@
 "Keep only one bar at the bottom first" = "Sisakan satu bilah saja di bawah terlebih dahulu"
 "Turn off auto-hide on the bottom bar first" = "Matikan sembunyi otomatis pada bilah bawah terlebih dahulu"
 "Clear the bottom bar's center zone first" = "Kosongkan bagian tengah bilah bawah terlebih dahulu"
+"Pill rows" = "Baris pil"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Berapa baris yang dipakai item dalam pil kaca. Otomatis menambah baris kedua bila tidak muat"
+"One row" = "Satu baris"
+"Two rows" = "Dua baris"
+"For glass pills at the top or bottom" = "Untuk pil kaca di atas atau di bawah"

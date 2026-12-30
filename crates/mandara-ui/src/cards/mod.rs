@@ -784,13 +784,15 @@ pub fn init(cx: &mut App) {
         }
     })
     .detach();
-    // The dock moved above the bar, or back between its pills.
-    crate::plugins::dock::on_inline_fallback(cx, |cx| {
+    // The dock moved above the bar or back between its pills, or the pills
+    // changed their rows.
+    let room_changed = |cx: &mut App| {
         if dc::enabled_cards(&config(cx).read(cx).get().desktop.widgets).next().is_some() {
             reconcile(cx);
         }
-    })
-    .detach();
+    };
+    crate::plugins::dock::on_inline_fallback(cx, room_changed).detach();
+    crate::bar::gaps::on_rows(cx, room_changed).detach();
     cx.observe_global::<crate::overlays::Outputs>(|cx| {
         let cfg = config(cx).read(cx).snapshot();
         if should_reconcile_on_outputs(

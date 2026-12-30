@@ -12807,3 +12807,8 @@
 "Keep only one bar at the bottom first" = "Gardez d'abord une seule barre en bas"
 "Turn off auto-hide on the bottom bar first" = "Désactivez d'abord le masquage automatique de la barre inférieure"
 "Clear the bottom bar's center zone first" = "Videz d'abord la zone centrale de la barre inférieure"
+"Pill rows" = "Lignes des pastilles"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Nombre de lignes que prennent les éléments d'une pastille de verre. Automatique ajoute la seconde quand ils ne tiennent pas"
+"One row" = "Une ligne"
+"Two rows" = "Deux lignes"
+"For glass pills at the top or bottom" = "Pour les pastilles de verre en haut ou en bas"

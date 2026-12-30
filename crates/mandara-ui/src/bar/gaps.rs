@@ -15,10 +15,12 @@
 //! already resolved for its last frame.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use gpui::{App, Bounds, Global, Pixels};
-use mandara_config::{BarLayout, BarPosition};
+use gpui::{App, Bounds, Context, Global, Pixels, Subscription};
+use mandara_config::{BarConfig, BarLayout, BarPosition, ShellConfig};
 
+use super::layout::Metrics;
 use crate::plugins::dock::DockRoom;
 use crate::state::{config, shell};
 
@@ -79,19 +81,58 @@ impl InlineSpan {
     }
 }
 
+/// Bars and the rows their pills take ([`Metrics::zone_rows`]).
+type Rows = Rc<[(String, [u8; 3])]>;
+
 /// What the bars and the dock on one output settled on by themselves, which
 /// the settings alone don't say: what their reservations go by.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Live {
     /// Who keeps the dock's room.
     pub dock: DockRoom,
+    /// The bars with pills on two rows.
+    rows: Option<Rows>,
+    /// Whether the side bars join the main bar here (`None`: no output known).
+    joined: Option<bool>,
 }
 
 impl Live {
-    pub fn on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> Self {
+    pub fn on(cfg: &ShellConfig, monitor: &str, cx: &App) -> Self {
         Self {
             dock: crate::plugins::dock::room_on(cfg, monitor, cx),
+            rows: rows_on(monitor, cx).cloned(),
+            joined: Some(cfg.side_bars_join_on(monitor)),
         }
+    }
+
+    /// [`Self::on`] for a surface that may not know its output yet.
+    pub fn on_any(cfg: &ShellConfig, monitor: Option<&str>, cx: &App) -> Self {
+        monitor.map_or_else(Self::default, |monitor| Self::on(cfg, monitor, cx))
+    }
+
+    /// The metrics of bar `id` as it stands.
+    pub fn metrics_of(&self, cfg: &ShellConfig, id: &str, bar: &BarConfig, joined: bool, radius_scale: f32) -> Metrics {
+        let mut m = Metrics::of_bar(cfg, bar, joined, radius_scale);
+        if m.supports_two_row_pills()
+            && let Some((_, rows)) = self.rows.iter().flat_map(|r| r.iter()).find(|(bar, _)| bar == id)
+        {
+            m.zone_rows = *rows;
+        }
+        m
+    }
+
+    /// The main bar's metrics as it stands.
+    pub fn main_metrics(&self, cfg: &ShellConfig, radius_scale: f32) -> Metrics {
+        let joined = self.joined.unwrap_or_else(|| cfg.side_bars_join());
+        match cfg.bars.primary_id() {
+            Some(id) => self.metrics_of(cfg, id, cfg.bar(), joined, radius_scale),
+            None => Metrics::of_bar(cfg, cfg.bar(), joined, radius_scale),
+        }
+    }
+
+    /// The left / right side bar's metrics here.
+    pub fn side_metrics(&self, cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
+        crate::bar::side::metrics_joined(cfg, right, self.joined.unwrap_or_else(|| cfg.side_bars_join()), radius_scale)
     }
 }
 
@@ -120,6 +161,93 @@ pub fn held_extent(
 #[derive(Default)]
 struct BarInlineSpans(BTreeMap<String, InlineSpan>);
 impl Global for BarInlineSpans {}
+
+/// Natural (unshrunk) horizontal width requested by an inline dock per output,
+/// so `BarPillRows::Auto` can wrap side pills onto two rows before the dock
+/// has to shrink.
+#[derive(Default)]
+struct DockNaturalWidths(BTreeMap<String, f32>);
+impl Global for DockNaturalWidths {}
+
+/// Publishes the inline dock's natural width for `monitor`, and says whether
+/// it changed.
+pub fn publish_dock_natural_width(monitor: &str, width: Option<f32>, cx: &mut App) -> bool {
+    let same = match (dock_natural_width(monitor, cx), width) {
+        (Some(old), Some(new)) => (old - new).abs() <= NATURAL_WIDTH_EPSILON_PX,
+        (old, new) => old == new,
+    };
+    if same {
+        return false;
+    }
+    let map = &mut cx.default_global::<DockNaturalWidths>().0;
+    match width {
+        Some(w) => {
+            map.insert(monitor.to_string(), w);
+        }
+        None => {
+            map.remove(monitor);
+        }
+    }
+    true
+}
+
+/// Forgets the natural width of docks that are gone, and says whose.
+pub fn drop_dock_widths(there: impl Fn(&str) -> bool, cx: &mut App) -> Vec<String> {
+    let gone: Vec<String> = cx
+        .try_global::<DockNaturalWidths>()
+        .map(|all| all.0.keys().filter(|monitor| !there(monitor)).cloned().collect())
+        .unwrap_or_default();
+    if !gone.is_empty() {
+        cx.default_global::<DockNaturalWidths>().0.retain(|monitor, _| !gone.contains(monitor));
+    }
+    gone
+}
+
+/// The smallest change of a dock's length its bar hears of, px.
+const NATURAL_WIDTH_EPSILON_PX: f32 = 0.5;
+
+/// Last published natural width of the inline dock on `monitor`, if any.
+pub fn dock_natural_width(monitor: &str, cx: &App) -> Option<f32> {
+    cx.try_global::<DockNaturalWidths>()
+        .and_then(|m| m.0.get(monitor).copied())
+}
+
+/// The bars with pills on two rows, per output.
+#[derive(Default)]
+pub struct BarRows(BTreeMap<String, Rows>);
+impl Global for BarRows {}
+
+fn rows_on<'a>(monitor: &str, cx: &'a App) -> Option<&'a Rows> {
+    cx.try_global::<BarRows>().and_then(|rows| rows.0.get(monitor))
+}
+
+/// Says how many rows the pills of `monitor`'s `bars` take. Those who watch
+/// ([`observe_rows`]) hear of it only when it changed.
+pub fn publish_rows<'a>(monitor: &str, bars: impl Iterator<Item = (&'a str, [u8; 3])> + Clone, cx: &mut App) {
+    let tall = bars.filter(|(_, rows)| rows.iter().any(|n| *n > 1));
+    let mut now = tall.clone();
+    let kept = rows_on(monitor, cx).map_or(&[][..], |rows| rows);
+    if kept.iter().all(|(id, rows)| now.next().is_some_and(|(bar, new)| bar == id && new == *rows)) && now.next().is_none() {
+        return;
+    }
+    let tall: Rows = tall.map(|(id, rows)| (id.to_string(), rows)).collect();
+    let all = &mut cx.default_global::<BarRows>().0;
+    if tall.is_empty() {
+        all.remove(monitor);
+    } else {
+        all.insert(monitor.to_string(), tall);
+    }
+}
+
+/// Calls `f` when a bar's pills take another row, or give one back.
+pub fn observe_rows<V: 'static>(cx: &mut Context<V>, mut f: impl FnMut(&mut V, &mut Context<V>) + 'static) -> Subscription {
+    cx.observe_global::<BarRows>(move |view, cx| f(view, cx))
+}
+
+/// [`observe_rows`] for the whole app.
+pub fn on_rows(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription {
+    cx.observe_global::<BarRows>(f)
+}
 
 /// Computes the inline gap for a horizontal bar from its oriented pill rects.
 /// Returns `None` unless the bar is a non-hiding bottom `FloatingPills` bar.
@@ -266,6 +394,47 @@ pub fn open_desktop_menu(cx: &mut App) {
 mod tests {
     use super::*;
     use gpui::{point, px, size};
+
+    #[test]
+    fn a_bar_with_two_rows_keeps_its_whole_height_free() {
+        let mut cfg = ShellConfig::default();
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        cfg.bar_mut().position = BarPosition::Bottom;
+        let id = cfg.bars.primary_id().unwrap().to_string();
+        let live = Live { rows: Some([(id, [1, 1, 2])].into()), ..Live::default() };
+        let one = Metrics::of(&cfg, 1.0);
+        let two = live.main_metrics(&cfg, 1.0);
+        let row = two.row_height() + crate::bar::layout::ROW_GAP_PX;
+        assert!((two.bar_far_edge() - one.bar_far_edge() - row).abs() < 0.01);
+        let zone = |live: &Live| crate::shell::ExclusionView::zone_for(BarPosition::Bottom, &cfg, "DP-1", live);
+        assert!(zone(&live) > zone(&Live::default()));
+        let depth = |live: &Live| crate::launcher_place::edge_depths_for(&cfg, Some("DP-1"), 1.0, live).1;
+        assert!((depth(&live) - depth(&Live::default()) - row).abs() < 0.01);
+        // Only the glass pills have rows.
+        cfg.bar_mut().layout = BarLayout::MinimalEdge;
+        assert_eq!(live.main_metrics(&cfg, 1.0), Metrics::of(&cfg, 1.0));
+    }
+
+    #[test]
+    fn a_second_bar_elsewhere_leaves_side_bars_joined_here() {
+        use mandara_config::outputs::{ScreenChoice, ScreenSet};
+        let mut cfg = ShellConfig::default();
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        cfg.bar_mut().pill_rows = mandara_config::BarPillRows::Double;
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.left.enabled = true;
+        cfg.side_bars.joined = true;
+        let displays = ScreenSet { show_on: ScreenChoice::Selected, outputs: vec!["HDMI-A-1".into()] };
+        cfg.bars.add(BarConfig { position: cfg.bar().position, displays, ..BarConfig::default() }, None);
+        assert!(cfg.side_bars_join_on("DP-1") && !cfg.side_bars_join_on("HDMI-A-1"));
+        let live = |joined| Live { joined: Some(joined), ..Live::default() };
+        for (output, joined) in [("DP-1", true), ("HDMI-A-1", false)] {
+            let drawn = Metrics::on_output(&cfg, output, 1.0);
+            assert_eq!(drawn.supports_two_row_pills(), !joined, "{output}: joined, it is the edge frame");
+            assert_eq!(live(joined).main_metrics(&cfg, 1.0).bar_far_edge(), drawn.bar_far_edge(), "{output}: what it keeps is what it draws");
+            assert_eq!(crate::bar::side::metrics_on(&cfg, false, output, 1.0).edge_gap == 0.0, joined, "{output}");
+        }
+    }
 
     fn pill(x: f32, w: f32) -> Bounds<Pixels> {
         Bounds {

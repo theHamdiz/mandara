@@ -1638,6 +1638,24 @@ impl BarPosition {
     }
 }
 
+/// Row mode for the pills of a horizontal `FloatingPills` bar.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BarPillRows {
+    /// One row per pill (the default).
+    #[default]
+    Single,
+    /// Two balanced rows whenever a pill holds two or more items.
+    Double,
+    /// Wrap to two rows automatically when horizontal space gets tight
+    /// (including to make room for an inline bottom dock).
+    Auto,
+}
+
+impl BarPillRows {
+    pub const ALL: [BarPillRows; 3] = [BarPillRows::Single, BarPillRows::Double, BarPillRows::Auto];
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BarConfig {
@@ -1656,6 +1674,9 @@ pub struct BarConfig {
     pub height: f32,
     /// Gap between the screen edge and the pills.
     pub edge_gap: f32,
+    /// Whether horizontal `FloatingPills` pills stay on one row, always wrap
+    /// onto two balanced rows, or wrap automatically when space runs tight.
+    pub pill_rows: BarPillRows,
     /// Horizontal inset of the outermost pills.
     pub side_gap: f32,
     pub corner_radius: f32,
@@ -1922,6 +1943,7 @@ impl Default for BarConfig {
             position: BarPosition::default(),
             height: defaults::BAR_HEIGHT_PX,
             edge_gap: defaults::BAR_EDGE_GAP_PX,
+            pill_rows: BarPillRows::Single,
             side_gap: defaults::BAR_SIDE_GAP_PX,
             corner_radius: defaults::BAR_CORNER_RADIUS_PX,
             flare_radius: defaults::BAR_FLARE_RADIUS_PX,
@@ -3199,6 +3221,17 @@ mod dock_inline_tests {
             busy.dock_inline_blocker(None),
             Some(DockInlineBlocker::CenterNotEmpty)
         );
+    }
+
+    #[test]
+    fn bar_pill_rows_defaults_single_and_round_trips() {
+        assert_eq!(BarConfig::default().pill_rows, BarPillRows::Single);
+        for mode in BarPillRows::ALL {
+            let mut cfg = ShellConfig::default();
+            cfg.bar_mut().pill_rows = mode;
+            let saved: ShellConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(saved.bar().pill_rows, mode);
+        }
     }
 
     #[test]

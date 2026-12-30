@@ -12805,3 +12805,8 @@
 "Keep only one bar at the bottom first" = "Zuerst nur eine Leiste am unteren Rand behalten"
 "Turn off auto-hide on the bottom bar first" = "Automatisches Ausblenden der unteren Leiste zuerst ausschalten"
 "Clear the bottom bar's center zone first" = "Mittelzone der unteren Leiste zuerst leeren"
+"Pill rows" = "Pillen-Zeilen"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "Auf wie viele Zeilen sich die Elemente einer Glaspille verteilen. Automatisch nimmt die zweite dazu, wenn sie nicht hineinpassen"
+"One row" = "Eine Zeile"
+"Two rows" = "Zwei Zeilen"
+"For glass pills at the top or bottom" = "Für Glaspillen oben oder unten"

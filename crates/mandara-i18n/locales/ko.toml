@@ -12566,3 +12566,8 @@
 "Keep only one bar at the bottom first" = "먼저 아래쪽에 바를 하나만 두세요"
 "Turn off auto-hide on the bottom bar first" = "먼저 하단 바의 자동 숨기기를 끄세요"
 "Clear the bottom bar's center zone first" = "먼저 하단 바의 가운데 영역을 비우세요"
+"Pill rows" = "필 줄 수"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "글래스 필의 항목이 차지하는 줄 수입니다. 자동은 다 들어가지 않을 때 둘째 줄을 씁니다"
+"One row" = "한 줄"
+"Two rows" = "두 줄"
+"For glass pills at the top or bottom" = "위쪽이나 아래쪽의 글래스 필 전용"

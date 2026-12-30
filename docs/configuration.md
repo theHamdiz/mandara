@@ -1198,6 +1198,11 @@ circles. `side_bars.icon_shape` does the same for a side bar's pill items
 (`match` follows the bar). `bar.height` goes up to 60 for the taller
 styles.
 
+With glass pills at the top or bottom, `bar.pill_rows` stacks a pill's items
+on two rows: `single` (the default), `double`, or `auto`, which adds the
+second row only to a pill whose items no longer fit. Windows and panels keep
+clear of the taller pill.
+
 **Bar styles** set all of this at once: Studio → Bars → Presets
 (*Expressive*, *Tile dock*, *Rail*, *Segmented*, *System monitor*,
 *Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*, *Montaza Pier*) or

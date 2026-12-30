@@ -38,6 +38,7 @@ use mandara_core::{
 use mandara_services::{Notification, NotificationCommand};
 use smallvec::SmallVec;
 
+use crate::bar::gaps::Live;
 use crate::bidi::Bidi as _;
 use crate::plugins::notifications::{CardStyle, notification_card_styled};
 use crate::plugins::panel_fx::{partner, readable};
@@ -204,7 +205,7 @@ fn surface_display<T>(
 
 /// The joined drawer on `output` with the bar slid `slid` px (`None`:
 /// joining is off, or there is nothing to join there).
-fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> Option<Drawer> {
+fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32, live: &Live) -> Option<Drawer> {
     let ncfg = &cfg.notifications;
     if !ncfg.joined {
         return None;
@@ -235,7 +236,7 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
         crate::plugins::notifications::TOAST_SCALE.0,
         crate::plugins::notifications::TOAST_SCALE.1,
     );
-    let bar = crate::bar::layout::Metrics::of(cfg, crate::style::radius_scale());
+    let bar = live.main_metrics(cfg, crate::style::radius_scale());
     // A side bar's (or a pinned flush sidebar's) fillet where it meets the
     // popups' edge.
     let fillet = |right: bool| {
@@ -323,7 +324,8 @@ impl SurfaceKey {
             crate::plugins::notifications::TOAST_SCALE.1,
         );
         let card_w = cfg.width * scale;
-        let joined = joined_drawer(shell, output, 0.0);
+        let live = Live::on_any(shell, output.map(|o| o.name.as_str()), cx);
+        let joined = joined_drawer(shell, output, 0.0, &live);
         // Capped by the popups' own display, joined or not; the first
         // output only when it isn't known.
         let first_h = || {
@@ -356,8 +358,8 @@ impl SurfaceKey {
                     BarPosition::Top
                 };
                 let monitor = output.map_or("", |o| o.name.as_str());
-                let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor, &crate::bar::gaps::Live::on(shell, monitor, cx));
-                let m = crate::bar::layout::Metrics::of(shell, crate::style::radius_scale());
+                let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor, &live);
+                let m = live.main_metrics(shell, crate::style::radius_scale());
                 let reach = pull.max(m.bar_far_edge() + m.screen_frame);
                 let w = toast_drawer::surface_width(&d, card_w + DRAWER_PAD_PX * scale * 2.0);
                 (
@@ -845,7 +847,7 @@ impl Render for ToastView {
                 .try_global::<GlobalToasts>()
                 .and_then(|g| g.0.read(cx).output.clone());
             let slid = bar_slid(output.as_ref().map(|o| o.name.as_str()), cx);
-            joined_drawer(&cfg, output.as_ref(), slid)
+            joined_drawer(&cfg, output.as_ref(), slid, &Live::on_any(&cfg, output.as_ref().map(|o| o.name.as_str()), cx))
         } else {
             None
         };
@@ -1717,8 +1719,8 @@ mod tests {
         cfg.dock.position = DockPosition::Bottom;
         cfg.notifications.joined = true;
         cfg.notifications.position = ToastPosition::BottomRight;
-        assert!(joined_drawer(&cfg, Some(&output("DP-2", 1)), 0.0).is_some());
-        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_none());
+        assert!(joined_drawer(&cfg, Some(&output("DP-2", 1)), 0.0, &Live::default()).is_some());
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_none());
     }
 
     #[test]
@@ -1745,8 +1747,8 @@ mod tests {
             width: 320.0,
             ..output("DP-1", 0)
         };
-        assert!(joined_drawer(&cfg, Some(&narrow), 0.0).is_none());
-        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
+        assert!(joined_drawer(&cfg, Some(&narrow), 0.0, &Live::default()).is_none());
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_some());
     }
 
     #[test]
@@ -1756,7 +1758,7 @@ mod tests {
         cfg.notifications.position = ToastPosition::TopRight;
         cfg.bar_mut().position = mandara_config::BarPosition::Bottom;
         // Only the primary (bottom) — top edge is free: joining is allowed.
-        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_some());
         cfg.bars
             .add(
                 mandara_config::BarConfig {
@@ -1767,7 +1769,7 @@ mod tests {
             )
             .expect("extra top bar");
         assert!(
-            joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_none(),
+            joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_none(),
             "a secondary on the toast edge must not join"
         );
     }

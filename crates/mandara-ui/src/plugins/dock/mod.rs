@@ -705,6 +705,9 @@ pub struct DockView {
     atlas_gen: u64,
     /// Whether this dock fell back above the bar because the inline gap was too narrow.
     inline_fallback: bool,
+    /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
+    /// deferring a closure on every frame when unchanged).
+    last_natural_width: Option<f32>,
 }
 
 impl DockView {
@@ -817,6 +820,7 @@ impl DockView {
             media_cover: Rc::default(),
             atlas_gen: atlas::generation(),
             inline_fallback: initial_fallback,
+            last_natural_width: None,
         }
     }
 
@@ -1327,6 +1331,18 @@ impl Render for DockView {
                 }
             }
             let natural = cfg.icon_size.max(MIN_ICON_PX);
+            let natural_len = (natural * icon_units + fixed_px).max(natural + cfg.padding * 2.0);
+            if self.last_natural_width.is_none_or(|old| (old - natural_len).abs() > 0.5) {
+                self.last_natural_width = Some(natural_len);
+                let monitor_pub = self.monitor.clone();
+                cx.defer(move |cx| {
+                    if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, Some(natural_len), cx)
+                        && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
+                    {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
             let max_len = inline_budget.unwrap_or_default();
             let fit = model::fit_inline(
                 natural,
@@ -1350,6 +1366,16 @@ impl Render for DockView {
             }
             (fit.icon_size.max(MIN_ICON_PX), fit.max_magnify, !fit.fallback, (!fit.fallback).then_some(span.center_x()))
         } else {
+            if self.last_natural_width.take().is_some() {
+                let monitor_pub = self.monitor.clone();
+                cx.defer(move |cx| {
+                    if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, None, cx)
+                        && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
+                    {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
             if self.inline_fallback {
                 self.inline_fallback = false;
                 let monitor = self.monitor.clone();
@@ -2527,7 +2553,7 @@ pub enum DockRoom {
 
 /// Who keeps the dock's room on `monitor`.
 pub(crate) fn room_on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> DockRoom {
-    if !cfg.dock_enabled() || !crate::outputs::geometries(cx).iter().position(|o| o.name == monitor).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
+    if !cfg.dock_enabled() || !crate::outputs::with_geometries(cx, |all| all.iter().position(|o| o.name == monitor)).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
         return DockRoom::Own;
     }
     room_for(cfg, monitor, inline_active_for(cfg, monitor, cx))
@@ -2690,7 +2716,14 @@ fn reconcile(cx: &mut App) {
             Err(err) => tracing::error!("dock surface: {err:#}"),
         }
     }
+    // The bars make no more room for a dock that is gone.
+    let gone = crate::bar::gaps::drop_dock_widths(|monitor| docks.iter().any(|(name, ..)| name == monitor), cx);
     cx.set_global(Docks(docks));
+    for monitor in gone {
+        if let Some(view) = crate::floating::shell_view(&monitor, cx) {
+            view.update(cx, |_, cx| cx.notify());
+        }
+    }
 }
 
 /// Starts the dock (when enabled) and follows the config and outputs.
@@ -3238,7 +3271,11 @@ mod tests {
         let after = seat(DockRoom::AfterBar, false);
         assert_eq!(after, Seat { zone: 0, margin: -(band as i32) });
 
-        let zone = |cfg: &ShellConfig, dock| crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, "DP-1", &crate::bar::gaps::Live { dock });
+        let zone = |cfg: &ShellConfig, dock| {
+            let mut live = crate::bar::gaps::Live::default();
+            live.dock = dock;
+            crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, "DP-1", &live)
+        };
         let bar = zone(&cfg, DockRoom::Own);
         assert!(bar > 0.0);
         assert_eq!(zone(&cfg, DockRoom::AfterBar), bar + band);

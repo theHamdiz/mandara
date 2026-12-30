@@ -12568,3 +12568,8 @@
 "Keep only one bar at the bottom first" = "প্রথমে নিচে শুধু একটি বার রাখুন"
 "Turn off auto-hide on the bottom bar first" = "প্রথমে নিচের বারের অটো-হাইড বন্ধ করুন"
 "Clear the bottom bar's center zone first" = "প্রথমে নিচের বারের মাঝখানের অংশ খালি করুন"
+"Pill rows" = "পিলের সারি"
+"How many rows the items of a glass pill take. Automatic adds the second one where they don't fit" = "কাচের পিলের আইটেমগুলো কত সারি নেয়। জায়গা না হলে স্বয়ংক্রিয় দ্বিতীয় সারি যোগ করে"
+"One row" = "এক সারি"
+"Two rows" = "দুই সারি"
+"For glass pills at the top or bottom" = "উপরে বা নিচে কাচের পিলের জন্য"
