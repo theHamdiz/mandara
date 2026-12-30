@@ -41,9 +41,12 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
+use smallvec::SmallVec;
 
 use super::StudioView;
-use crate::registry::{self, Section, Setting};
+use super::section_pages::MAX_TABS;
+use crate::registry::section_tabs::{self, SectionTab};
+use crate::registry::{self, Section};
 use crate::tokens::*;
 
 // ── Small shared building blocks (also used by the audio / diagnostics pages) ──
@@ -95,14 +98,18 @@ pub(super) fn card_radius() -> f32 {
     mandara_ui::style::studio_card_metrics().map_or(RADIUS_20_PX, |(radius, _)| radius)
 }
 
+/// The padding inside a settings card.
+pub(super) fn card_padding() -> f32 {
+    mandara_ui::style::studio_card_metrics().map_or(SPACE_18_PX, |(_, padding)| padding)
+}
+
 /// A settings card. Children (hover fills, bands, previews) are clipped to
 /// its rounded corners.
 pub(super) fn card(p: &MandaraPalette) -> Div {
     // Shaped and lifted in the card designs of Themes → Components.
     use mandara_ui::components::surfaces::{CardSurface as _, Fill};
     let radius = card_radius();
-    let padding =
-        mandara_ui::style::studio_card_metrics().map_or(SPACE_18_PX, |(_, padding)| padding);
+    let padding = card_padding();
     div()
         .clipped_card_surface(radius, Fill(p.surface_container, None), Vec::new(), p)
         .p(px(padding))
@@ -398,8 +405,6 @@ struct CompositorStudio {
     tag: u32,
     monitors: Loaded<MonitorInfo>,
     monitors_at: Option<Instant>,
-    /// Drop-in preview expanded.
-    preview: bool,
     /// The previewed drop-in text and what it was generated from.
     preview_text: Option<(Target, CompositorConfig, Option<BorderColors>, SharedString)>,
     /// "Include line installed" per target, read in the background.
@@ -436,13 +441,12 @@ impl CompositorStudio {
 
     /// Lets go of what the page loaded (the window list, the outputs, the
     /// drop-in preview, the include check, the last action's note) and
-    /// makes the answers still on their way stale. Only the chosen tab,
-    /// tag and preview toggle stay, so coming back looks the same.
+    /// makes the answers still on their way stale. Only the chosen
+    /// compositor and tag stay, so coming back looks the same.
     fn release(&mut self) {
         *self = Self {
             tab: self.tab,
             tag: self.tag,
-            preview: self.preview,
             included_gen: self.included_gen.wrapping_add(1),
             visit: self.visit.wrapping_add(1),
             ..Self::default()
@@ -473,6 +477,26 @@ pub(super) fn release(cx: &mut gpui::App) {
         cx.global_mut::<CompositorStudio>().release();
     }
     super::config_doctor::release(cx);
+}
+
+/// The page's tabs, by their route names (`registry/section_tabs.rs`).
+const OVERVIEW: &str = "overview";
+const LOOK: &str = "look";
+const RULES: &str = "rules";
+const LAYOUTS: &str = "layouts";
+const FILE: &str = "file";
+/// Tallest the generated file grows before it scrolls.
+const FILE_MAX_H_PX: f32 = 560.0;
+
+/// Whether the page has the tab `slug` for `target`: a compositor that keeps
+/// its own settings has only the overview, and the layouts are for the three
+/// with layout settings.
+fn has_tab(target: Target, slug: &str) -> bool {
+    match slug {
+        OVERVIEW => true,
+        LAYOUTS => matches!(target, Target::Mango | Target::Niri | Target::Hyprland),
+        _ => !target.self_configured(),
+    }
 }
 
 /// Percent per whole.
@@ -914,111 +938,101 @@ impl StudioView {
             release(cx);
             return self.plugin_gate(plugin, &GATE, p, window, cx);
         }
-        Self::refresh_monitors(cx);
-        Self::refresh_included(cx);
+        // `…_TAB=<compositor>,picker` opens the window picker's own tab.
         if std::mem::take(&mut Self::comp_state(cx).auto_picker) {
+            self.section_tab = section_tabs::parse(Section::Compositor, RULES);
             self.open_picker(None, cx);
         }
         let live = running();
-        let tab = Self::comp_state(cx).tab.or(live).unwrap_or(Target::Mango);
-        let all = registry::settings();
-        let group = |g: &str| -> Vec<&'static Setting> {
-            all.iter()
-                .filter(|s| s.section == Section::Compositor && s.group == g)
-                .collect()
-        };
-
-        let overview = self.comp_overview(cfg, live, tab, p, cx);
-        // The compositor's own verdict on the config comes next.
-        let doctor = self.config_doctor(cfg, tab, p, cx);
-        let integration = self.rows(group("Integration"), cfg, p, cx);
-        let page = div()
-            .row()
-            .flex_col()
-            .gap(px(SPACE_26_PX))
-            .child(overview)
-            .child(doctor)
-            .child(integration);
-        // A compositor that keeps its own settings gets where they live,
-        // not rows and rules that would write nothing.
-        if tab.self_configured() {
-            return page
-                .child(
-                    card(p).child(heading(
-                        tf("{compositor} keeps its own settings", &[("compositor", &target_name(tab))]),
-                        elsewhere_note(tab),
-                        p,
-                    )),
-                )
-                .into_any_element();
-        }
-
-        // Off "Manage compositor drop-in", the editors below would save
-        // settings Mandara never writes: each shows why instead (the rows
-        // lock themselves with the same reason).
+        let target = Self::comp_state(cx).tab.or(live).unwrap_or(Target::Mango);
+        let tabs: SmallVec<[&'static SectionTab; MAX_TABS]> = section_tabs::of(Section::Compositor).iter().filter(|t| has_tab(target, t.slug)).collect();
+        // A tab the chosen compositor lacks leads back to the first.
+        let tab = Some(self.section_tab_of(Section::Compositor)).filter(|t| tabs.contains(t)).unwrap_or(tabs[0]);
+        // Off "Manage compositor drop-in", the editors would save settings
+        // Mandara never writes: each tab shows why instead (the rows lock
+        // themselves with the same reason).
         let lock = registry::drop_in_locked(cfg, live);
-        let locked = |title: SharedString, reason: &'static str| card(p).child(heading(title, tr(reason), p)).into_any_element();
-        let specific = match tab {
-            Target::Mango => {
-                let tags = match lock {
-                    Some(reason) => locked(t("Tag & layout studio").into(), reason),
-                    None => {
-                        let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, closed: true };
-                        self.fold("Tag & layout studio", head, p, cx, |this, cx| this.tag_studio(cfg, p, cx))
+        let locked = |title: &'static str| lock.map(|reason| card(p).child(heading(t(title), tr(reason), p)).into_any_element());
+        let mut body: Vec<AnyElement> = Vec::with_capacity(4);
+        if tab.slug != OVERVIEW && live != Some(target) {
+            body.push(Self::comp_other(target, p, cx));
+        }
+        match tab.slug {
+            LOOK => {
+                body.push(match locked(tk("Quick looks")) {
+                    Some(why) => why,
+                    None => self.look_presets(cfg, p, cx),
+                });
+                body.push(self.tab_rows(tab, cfg, p, cx));
+            }
+            RULES => body.push(match locked(tk("Window rules")) {
+                Some(why) => why,
+                None => self.window_rules(cfg, target, p, cx),
+            }),
+            LAYOUTS => {
+                Self::refresh_monitors(cx);
+                let group = |names: &'static [&'static str]| names.iter().flat_map(|g| registry::in_section(Section::Compositor).filter(move |s| s.group == *g));
+                match target {
+                    Target::Niri => {
+                        body.push(self.rows(group(&["Niri"]), cfg, p, cx));
+                        body.push(match locked(tk("Columns & outputs")) {
+                            Some(why) => why,
+                            None => self.niri_studio(cfg, p, cx),
+                        });
                     }
+                    Target::Hyprland => body.push(self.rows(group(&["Hyprland", registry::system_settings::HYPR_LAYOUT]), cfg, p, cx)),
+                    _ => {
+                        body.push(match locked(tk("Tag & layout studio")) {
+                            Some(why) => why,
+                            None => {
+                                let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, closed: false };
+                                self.fold("Tag & layout studio", head, p, cx, |this, cx| this.tag_studio(cfg, p, cx))
+                            }
+                        });
+                        body.push(self.rows(group(&["MangoWM"]), cfg, p, cx));
+                    }
+                }
+            }
+            FILE => body.push(self.dropin_preview(cfg, target, p, cx)),
+            _ => {
+                Self::refresh_included(cx);
+                body.push(self.comp_overview(cfg, live, target, p, cx));
+                // The compositor's own verdict on the config comes next.
+                body.push(self.config_doctor(cfg, target, p, cx));
+                body.push(self.tab_rows(tab, cfg, p, cx));
+                // A compositor that keeps its own settings gets where they
+                // live; one without a page of its own, how its drop-in
+                // combines with the user's config.
+                let about = if target.self_configured() {
+                    Some((tf("{compositor} keeps its own settings", &[("compositor", &target_name(target))]), elsewhere_note(target)))
+                } else {
+                    (!has_tab(target, LAYOUTS)).then(|| (tf("How {compositor} reads Mandara's settings", &[("compositor", &target_name(target))]), drop_in_note(target)))
                 };
-                let fx = self.rows(group("MangoWM"), cfg, p, cx);
-                div().row().flex_col().gap(px(SPACE_12_PX)).child(tags).child(fx).into_any_element()
+                body.extend(about.map(|(title, note)| card(p).child(heading(title, note, p)).into_any_element()));
             }
-            Target::Niri => {
-                let rows = self.rows(group("Niri"), cfg, p, cx);
-                let cols = match lock {
-                    Some(reason) => locked(t("Columns & outputs").into(), reason),
-                    None => self.niri_studio(cfg, p, cx),
-                };
-                div().row().flex_col().gap(px(SPACE_12_PX)).child(rows).child(cols).into_any_element()
-            }
-            Target::Hyprland => {
-                let mut list = group("Hyprland");
-                list.extend(group(crate::registry::system_settings::HYPR_LAYOUT));
-                self.rows(list, cfg, p, cx)
-            }
-            // No settings of their own: how their drop-in combines with
-            // the user's config, in a sentence or two.
-            _ => card(p).child(heading(tf("How {compositor} reads Mandara's settings", &[("compositor", &target_name(tab))]), drop_in_note(tab), p)).into_any_element(),
-        };
-        let rules = match lock {
-            Some(reason) => locked(t("Window rules").into(), reason),
-            None => self.window_rules(cfg, tab, p, cx),
-        };
-        let look = {
-            let presets = match lock {
-                Some(reason) => locked(t("Quick looks").into(), reason),
-                None => self.look_presets(cfg, p, cx),
-            };
-            let mut list = group("Window look");
-            list.extend(group("Effects"));
-            let rows = self.rows(list, cfg, p, cx);
-            div()
-                .row()
-                .flex_col()
-                .gap(px(SPACE_10_PX))
-                .child(presets)
-                .child(rows)
-        };
-        let preview = self.dropin_preview(cfg, tab, p, cx);
-        page.child(
-            div()
-                .row()
-                .flex_col()
-                .gap(px(SPACE_10_PX))
-                .child(group_title(tf("{compositor} only", &[("compositor", &target_name(tab))]), p))
-                .child(specific),
-        )
-        .child(rules)
-        .child(look)
-        .child(preview)
-        .into_any_element()
+        }
+        self.section_page_of("compositor-tabs", &tabs, tab, body, p, window, cx)
+    }
+
+    /// Over a tab that edits another compositor than the running one: whose
+    /// settings these are, and the way back to choosing.
+    fn comp_other(target: Target, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(SPACE_10_PX))
+            .text_size(px(TEXT_12_5_PX))
+            .text_color(p.on_surface_variant.hsla())
+            .child(mandara_ui::bidi::paragraph(tf("These settings are for {compositor}, which isn't running.", &[("compositor", &target_name(target))])))
+            .child(
+                super::keyboard::key_target(button("comp-other", "tiles", t("Choose a compositor"), false, p), p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some(tab) = section_tabs::parse(Section::Compositor, OVERVIEW) {
+                        this.show_section_tab(tab, cx);
+                    }
+                })),
+            )
+            .into_any_element()
     }
 
     /// The page's head: what runs, what Mandara does with it, the actions
@@ -1167,75 +1181,52 @@ impl StudioView {
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = Self::comp_state(cx).preview;
-        let toggle = button(
-            "dropin-preview",
-            "window",
-            if open {
-                t("Hide generated file")
-            } else {
-                t("Preview generated file")
-            },
-            false,
+        // Generated once per config change, not per frame.
+        // What the shell writes: gaps that follow the bar and the
+        // palette's border colours included.
+        let effective = cfg.effective_compositor().into_owned();
+        let borders = cfg
+            .integrations
+            .compositor_borders
+            .then(|| preview_borders(p));
+        let cached = Self::comp_state(cx)
+            .preview_text
+            .as_ref()
+            .filter(|(t, c, b, _)| *t == tab && *c == effective && *b == borders)
+            .map(|(.., text)| text.clone());
+        let text = cached.unwrap_or_else(|| {
+            let text = SharedString::from(preview_text(tab, &effective, borders.clone()));
+            Self::comp_state(cx).preview_text = Some((tab, effective, borders, text.clone()));
+            text
+        });
+        let (scroll, bar) = mandara_ui::scrollbar::keyed("dropin-text");
+        let text_box = div()
+            .id("dropin-text")
+            .max_h(px(FILE_MAX_H_PX))
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .rounded(px(RADIUS_14_PX))
+            .bg(p.surface_dim.hsla())
+            .p(px(SPACE_14_PX))
+            .font_family(mandara_ui::fonts::fonts(cx).mono.clone())
+            .text_size(px(TEXT_11_5_PX))
+            .line_height(px(LEADING_16_PX))
+            .text_color(p.on_surface_variant.hsla())
+            // One text element: GPUI lays out each line itself.
+            .child(text);
+        let head = super::grouped::header(
+            t("Generated file"),
+            Some(tf("What Mandara writes for {compositor} from these settings, in {file}", &[("compositor", &target_name(tab)), ("file", &target_file(tab))]).into()),
+            Vec::new(),
             p,
-        )
-        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-            let st = Self::comp_state(cx);
-            st.preview = !st.preview;
-            cx.notify();
-        }));
-        let mut col = div().row().flex_col().gap(px(SPACE_10_PX)).child(
-            div()
-                .row()
-                .items_center()
-                .gap(px(SPACE_10_PX))
-                .child(toggle)
-                .child(
-                    div()
-                        .text_size(px(TEXT_12_PX))
-                        .text_color(p.on_surface_variant.hsla())
-                        .child(target_file(tab)),
-                ),
         );
-        if open {
-            // Generated once per config change, not per frame.
-            // What the shell writes: gaps that follow the bar and the
-            // palette's border colours included.
-            let effective = cfg.effective_compositor().into_owned();
-            let borders = cfg
-                .integrations
-                .compositor_borders
-                .then(|| preview_borders(p));
-            let cached = Self::comp_state(cx)
-                .preview_text
-                .as_ref()
-                .filter(|(t, c, b, _)| *t == tab && *c == effective && *b == borders)
-                .map(|(.., text)| text.clone());
-            let text = cached.unwrap_or_else(|| {
-                let text = SharedString::from(preview_text(tab, &effective, borders.clone()));
-                Self::comp_state(cx).preview_text = Some((tab, effective, borders, text.clone()));
-                text
-            });
-            let (scroll, bar) = mandara_ui::scrollbar::keyed("dropin-text");
-            let text_box = div()
-                .id("dropin-text")
-                .max_h(px(DIM_320_PX))
-                .overflow_y_scroll()
-                .track_scroll(&scroll)
-                .rounded(px(RADIUS_14_PX))
-                .bg(p.surface_dim.hsla())
-                .p(px(SPACE_14_PX))
-                .font_family(mandara_ui::fonts::fonts(cx).mono.clone())
-                .text_size(px(TEXT_11_5_PX))
-                .line_height(px(LEADING_16_PX))
-                .text_color(p.on_surface_variant.hsla())
-                // One text element: GPUI lays out each line itself.
-                .child(text);
-            col = col.child(mandara_ui::scrollbar::with_scrollbar(
-                text_box, &scroll, &bar, p,
-            ));
-        }
-        col.into_any_element()
+        div()
+            .row()
+            .flex_col()
+            .gap(px(SPACE_10_PX))
+            .child(head)
+            .child(mandara_ui::scrollbar::with_scrollbar(text_box, &scroll, &bar, p))
+            .into_any_element()
     }
 
     // ── Window rules ────────────────────────────────────────────────────────
@@ -1316,7 +1307,6 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(SPACE_10_PX))
-            .child(group_title(t("Window rules"), p))
             .child(
                 card(p)
                     .child(heading(
@@ -2609,12 +2599,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn leaving_the_page_keeps_only_the_tab_tag_and_preview_toggle() {
+    fn a_compositor_shows_the_tabs_it_can_use() {
+        let slugs = |target| section_tabs::of(Section::Compositor).iter().map(|t| t.slug).filter(|s| has_tab(target, s)).collect::<Vec<_>>();
+        assert_eq!(slugs(Target::Mango), [OVERVIEW, LOOK, RULES, LAYOUTS, FILE]);
+        assert_eq!(slugs(Target::Sway), [OVERVIEW, LOOK, RULES, FILE]);
+        for target in Target::ALL {
+            assert_eq!(target.self_configured(), slugs(target) == [OVERVIEW], "{target:?}");
+        }
+    }
+
+    #[test]
+    fn leaving_the_page_keeps_only_the_tab_and_tag() {
         let client = |app: &str, title: &str| ClientInfo { app_id: app.into(), title: title.into(), ..Default::default() };
         let mut st = CompositorStudio {
             tab: Some(Target::Niri),
             tag: 4,
-            preview: true,
             picker: Some((None, Some(Ok(picker_order(vec![client("foot", "a")]))))),
             monitors: Some(Ok(vec![MonitorInfo::default(); 3])),
             monitors_at: Some(Instant::now()),
@@ -2629,7 +2628,7 @@ mod tests {
         let (visit, generation) = (st.visit, st.included_gen);
         st.release();
         assert!(!st.holds(), "the window list, outputs, preview text and notes are gone");
-        assert_eq!((st.tab, st.tag, st.preview), (Some(Target::Niri), 4, true));
+        assert_eq!((st.tab, st.tag), (Some(Target::Niri), 4));
         assert_ne!(st.visit, visit, "answers started before leaving are stale");
         assert_ne!(st.included_gen, generation, "an include check in flight is stale");
     }

@@ -36,7 +36,7 @@ const fn tab(section: Section, slug: &'static str, title: &'static str, icon: &'
 }
 
 /// Every tab, by page and in display order; a page opens on its first.
-pub static SECTION_TABS: [SectionTab; 42] = [
+pub static SECTION_TABS: [SectionTab; 47] = [
     tab(Section::Dock, "apps", tk("Apps"), "tiles", &[wf::DOCK_APPS], &["pinned"]),
     tab(Section::Dock, "layout", tk("Layout"), "window", &[wf::DOCK_PLACEMENT, wf::DOCK_SIZE, wf::DOCK_MAGNIFICATION], &["placement", "size", "magnification"]),
     tab(Section::Dock, "behaviour", tk("Behaviour"), "pointer", &[wf::DOCK_HIDE, wf::DOCK_LAUNCHING, wf::DOCK_NAMES], &["behavior", "auto-hide"]),
@@ -79,6 +79,11 @@ pub static SECTION_TABS: [SectionTab; 42] = [
     tab(Section::DateTime, "clock", tk("Clock"), "clock", &[tk("Clock"), tk("Formats"), DESKTOP_CLOCKS], &["formats", "time", "zone"]),
     tab(Section::DateTime, "calendar", tk("Calendar"), "calendar", &[tk("Calendar"), tk("Reminders")], &["events", "reminders"]),
     tab(Section::DateTime, "weather", tk("Weather"), "cloud-sun", &[tk("Location"), tk("Weather")], &["location"]),
+    tab(Section::Compositor, "overview", tk("Overview"), "tiles", &[tk("Integration")], &["integration", "doctor"]),
+    tab(Section::Compositor, "look", tk("Look"), "palette", &[tk("Window look"), tk("Effects")], &["appearance", "effects", "borders", "gaps"]),
+    tab(Section::Compositor, "rules", tk("Window rules"), "sliders", &[], &["window-rules"]),
+    tab(Section::Compositor, "layouts", tk("Layouts"), "window", &["MangoWM", "Niri", "Hyprland", system::HYPR_LAYOUT], &["layout", "tags", "columns", "outputs"]),
+    tab(Section::Compositor, "file", tk("Generated file"), "note", &[], &["drop-in", "preview"]),
 ];
 
 /// The tabs of `section`, in display order; empty for a page without them.
@@ -129,6 +134,7 @@ mod tests {
             Section::Power,
             Section::Input,
             Section::DateTime,
+            Section::Compositor,
         ] {
             assert!(of(section).len() > 1, "{section:?}");
             for s in registry::in_section(section).filter(|s| !drawn_apart(s)) {

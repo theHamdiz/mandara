@@ -41,7 +41,7 @@ use mandara_ui::state::update_config;
 use serde_json::Value;
 
 use super::{StudioView, choice};
-use super::compositor_page::{badge, button, card, chip, group_title};
+use super::compositor_page::{badge, button, card, card_padding, chip, group_title};
 use crate::registry::{self, Section};
 use crate::tokens::*;
 
@@ -1279,7 +1279,46 @@ impl StudioView {
                         _ => t("This machine can't restart into the firmware setup").to_string(),
                     }),
             );
-        let preview = self.menu_preview(cfg, p);
+        let (caption, menu) = menu_preview(cfg, p);
+        // A standing menu is drawn on the edge of the card, on the side it
+        // opens on; one lying in the middle of the screen, across the top.
+        let list = div().flex_1().min_w(px(0.0)).child(list);
+        let body = match menu_side(cfg) {
+            Some(on_left) => {
+                let pad = card_padding();
+                let rail = div()
+                    .flex_none()
+                    .self_center()
+                    .py(px(SPACE_10_PX))
+                    .px(px(SPACE_8_PX))
+                    .bg(p.surface_dim.hsla())
+                    .map(|el| {
+                        if on_left {
+                            el.ml(px(-pad)).rounded_r(px(RADIUS_16_PX))
+                        } else {
+                            el.mr(px(-pad)).rounded_l(px(RADIUS_16_PX))
+                        }
+                    })
+                    .child(menu);
+                let row = div().ltr_row().gap(px(SPACE_16_PX));
+                if on_left { row.child(rail).child(list) } else { row.child(list).child(rail) }
+            }
+            None => div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_12_PX))
+                .child(
+                    div()
+                        .w_full()
+                        .py(px(SPACE_14_PX))
+                        .rounded(px(RADIUS_16_PX))
+                        .bg(p.surface_dim.hsla())
+                        .row()
+                        .justify_center()
+                        .child(menu),
+                )
+                .child(list),
+        };
         section(
             t("Menu entries"),
             t(
@@ -1289,151 +1328,11 @@ impl StudioView {
                 .row()
                 .flex_col()
                 .gap(px(SPACE_12_PX))
-                .child(preview)
-                .child(list)
+                .child(caption)
+                .child(body)
                 .child(adds),
             p,
         )
-    }
-
-    /// A miniature of the menu as it will open.
-    fn menu_preview(&self, cfg: &ShellConfig, p: &MandaraPalette) -> AnyElement {
-        let menu = &cfg.session_menu;
-        let visible: Vec<&SessionEntry> = menu.visible().collect();
-        let tiles = visible.iter().enumerate().map(|(i, e)| {
-            let selected = e.kind.id() == menu.default_action;
-            let (bg, fg) = if selected {
-                if e.kind.is_destructive() {
-                    (p.urgent_coral, p.on_primary)
-                } else {
-                    (p.primary, p.on_primary)
-                }
-            } else {
-                (p.surface_container_high, p.on_surface)
-            };
-            div()
-                .relative()
-                .size(px(MINI_TILE_PX))
-                .flex_none()
-                .rounded(px(RADIUS_10_PX))
-                .bg(bg.hsla())
-                .row()
-                .items_center()
-                .justify_center()
-                .child(any_icon(&entry_icon(e), MINI_ICON_PX, fg))
-                .when(menu.show_shortcuts && i < 9, |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .top(px(1.0))
-                            .inset_end(px(SPACE_3_PX))
-                            .text_size(px(TEXT_9_5_PX))
-                            .text_color(fg.with_alpha(ALPHA_70).hsla())
-                            .child((i + 1).to_string()),
-                    )
-                })
-        });
-        let grid = menu.style == SessionMenuStyle::Grid;
-        let cards = menu.style == SessionMenuStyle::Cards;
-        let cols = usize::from(menu.grid_columns).clamp(1, visible.len().max(1));
-        // Cards: separate tiles with wider gaps, up to five to a line.
-        let per_line = visible.len().clamp(1, MINI_CARDS_PER_LINE);
-        let line_px = |count: usize| count as f32 * (MINI_TILE_PX + SPACE_10_PX) - SPACE_10_PX;
-        let body = match menu.style {
-            SessionMenuStyle::Grid => div()
-                .w(px(cols as f32 * (MINI_TILE_PX + SPACE_6_PX)))
-                .row()
-                .flex_wrap()
-                .gap(px(SPACE_6_PX))
-                .children(tiles),
-            SessionMenuStyle::Cards if menu.cards_layout == SessionCardsLayout::Row => div()
-                .w(px(line_px(per_line)))
-                .row()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(SPACE_10_PX))
-                .children(tiles),
-            SessionMenuStyle::Cards => div()
-                .h(px(line_px(per_line)))
-                .row()
-                .flex_col()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(SPACE_10_PX))
-                .children(tiles),
-            SessionMenuStyle::Dock => div().row().flex_col().gap(px(SPACE_6_PX)).children(tiles),
-        };
-        let hint = match visible.iter().find(|e| e.kind.id() == menu.default_action) {
-            Some(e) => tf("Opens on “{entry}”", &[("entry", &entry_label(e))]),
-            None => t("Opens on the first entry").to_string(),
-        };
-        let title = if grid {
-            t("Grid").to_string()
-        } else if cards {
-            let layout = registry::MENU_CARD_LAYOUTS
-                .iter()
-                .find(|(id, _)| *id == menu.cards_layout.id())
-                .map_or("", |(_, label)| t(label));
-            format!("{} · {layout}", t("Cards"))
-        } else {
-            let position = registry::MENU_POSITIONS
-                .iter()
-                .find(|(id, _)| *id == menu.position.id())
-                .map_or("", |(_, label)| t(label));
-            format!("{} · {position}", t("Edge dock"))
-        };
-        let place = (menu.style == SessionMenuStyle::Dock)
-            .then(|| position_note(cfg, menu.position))
-            .flatten();
-        div()
-            .row()
-            .items_center()
-            .gap(px(SPACE_18_PX))
-            .child(
-                div()
-                    .p(px(SPACE_10_PX))
-                    .rounded(px(RADIUS_16_PX))
-                    .bg(p.surface_dim.hsla())
-                    .child(body),
-            )
-            .child(
-                div()
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_4_PX))
-                    .child(
-                        div()
-                            .text_size(px(TEXT_13_PX))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TEXT_12_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(hint),
-                    )
-                    .when_some(place, |el, note| {
-                        el.child(
-                            div()
-                                .text_size(px(TEXT_12_PX))
-                                .text_color(p.on_surface_variant.hsla())
-                                .child(t(note)),
-                        )
-                    })
-                    .when(menu.hold_to_confirm, |el| {
-                        el.child(
-                            div()
-                                .text_size(px(TEXT_12_PX))
-                                .text_color(p.on_surface_variant.hsla())
-                                .child(tf(
-                                    "Hold {ms} ms to log out, restart or shut down",
-                                    &[("ms", &menu.hold_ms)],
-                                )),
-                        )
-                    }),
-            )
-            .into_any_element()
     }
 
     // ── Hooks ──────────────────────────────────────────────────────────────
@@ -1917,6 +1816,150 @@ mod tests {
     }
 }
 
+/// The menu as it will open, in miniature: what to say about it, and its
+/// drawing.
+fn menu_preview(cfg: &ShellConfig, p: &MandaraPalette) -> (AnyElement, AnyElement) {
+    let menu = &cfg.session_menu;
+    let visible: Vec<&SessionEntry> = menu.visible().collect();
+    let tiles = visible.iter().enumerate().map(|(i, e)| {
+        let selected = e.kind.id() == menu.default_action;
+        let (bg, fg) = if selected {
+            if e.kind.is_destructive() {
+                (p.urgent_coral, p.on_primary)
+            } else {
+                (p.primary, p.on_primary)
+            }
+        } else {
+            (p.surface_container_high, p.on_surface)
+        };
+        div()
+            .relative()
+            .size(px(MINI_TILE_PX))
+            .flex_none()
+            .rounded(px(RADIUS_10_PX))
+            .bg(bg.hsla())
+            .row()
+            .items_center()
+            .justify_center()
+            .child(any_icon(&entry_icon(e), MINI_ICON_PX, fg))
+            .when(menu.show_shortcuts && i < 9, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(1.0))
+                        .inset_end(px(SPACE_3_PX))
+                        .text_size(px(TEXT_9_5_PX))
+                        .text_color(fg.with_alpha(ALPHA_70).hsla())
+                        .child((i + 1).to_string()),
+                )
+            })
+    });
+    let grid = menu.style == SessionMenuStyle::Grid;
+    let cards = menu.style == SessionMenuStyle::Cards;
+    let cols = usize::from(menu.grid_columns).clamp(1, visible.len().max(1));
+    // Cards: separate tiles with wider gaps, up to five to a line.
+    let per_line = visible.len().clamp(1, MINI_CARDS_PER_LINE);
+    let line_px = |count: usize| count as f32 * (MINI_TILE_PX + SPACE_10_PX) - SPACE_10_PX;
+    let body = match menu.style {
+        SessionMenuStyle::Grid => div()
+            .w(px(cols as f32 * (MINI_TILE_PX + SPACE_6_PX)))
+            .row()
+            .flex_wrap()
+            .gap(px(SPACE_6_PX))
+            .children(tiles),
+        SessionMenuStyle::Cards if menu.cards_layout == SessionCardsLayout::Row => div()
+            .w(px(line_px(per_line)))
+            .row()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(SPACE_10_PX))
+            .children(tiles),
+        SessionMenuStyle::Cards => div()
+            .h(px(line_px(per_line)))
+            .row()
+            .flex_col()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(SPACE_10_PX))
+            .children(tiles),
+        SessionMenuStyle::Dock => div().row().flex_col().gap(px(SPACE_6_PX)).children(tiles),
+    };
+    let hint = match visible.iter().find(|e| e.kind.id() == menu.default_action) {
+        Some(e) => tf("Opens on “{entry}”", &[("entry", &entry_label(e))]),
+        None => t("Opens on the first entry").to_string(),
+    };
+    let title = if grid {
+        t("Grid").to_string()
+    } else if cards {
+        let layout = registry::MENU_CARD_LAYOUTS
+            .iter()
+            .find(|(id, _)| *id == menu.cards_layout.id())
+            .map_or("", |(_, label)| t(label));
+        format!("{} · {layout}", t("Cards"))
+    } else {
+        let position = registry::MENU_POSITIONS
+            .iter()
+            .find(|(id, _)| *id == menu.position.id())
+            .map_or("", |(_, label)| t(label));
+        format!("{} · {position}", t("Edge dock"))
+    };
+    let place = (menu.style == SessionMenuStyle::Dock)
+        .then(|| position_note(cfg, menu.position))
+        .flatten();
+    let caption = div()
+        .row()
+        .flex_col()
+        .gap(px(SPACE_4_PX))
+        .child(
+            div()
+                .text_size(px(TEXT_13_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(TEXT_12_PX))
+                .text_color(p.on_surface_variant.hsla())
+                .child(hint),
+        )
+        .when_some(place, |el, note| {
+            el.child(
+                div()
+                    .text_size(px(TEXT_12_PX))
+                    .text_color(p.on_surface_variant.hsla())
+                    .child(t(note)),
+            )
+        })
+        .when(menu.hold_to_confirm, |el| {
+            el.child(
+                div()
+                    .text_size(px(TEXT_12_PX))
+                    .text_color(p.on_surface_variant.hsla())
+                    .child(tf(
+                        "Hold {ms} ms to log out, restart or shut down",
+                        &[("ms", &menu.hold_ms)],
+                    )),
+            )
+        });
+    (caption.into_any_element(), body.into_any_element())
+}
+
+/// The side of the screen a standing menu opens on (`true`: left); `None`
+/// for a grid or a row of cards, which open in the middle. A menu hanging
+/// from the top or bottom centre stands too, and is drawn on the far edge.
+fn menu_side(cfg: &ShellConfig) -> Option<bool> {
+    let menu = &cfg.session_menu;
+    match menu.style {
+        SessionMenuStyle::Grid => None,
+        SessionMenuStyle::Cards => (menu.cards_layout != SessionCardsLayout::Row).then_some(false),
+        SessionMenuStyle::Dock => Some(match menu.position {
+            SessionMenuPosition::Left => true,
+            SessionMenuPosition::Side => cfg.sidebar_on_right(),
+            SessionMenuPosition::Right | SessionMenuPosition::Top | SessionMenuPosition::Bottom => false,
+        }),
+    }
+}
+
 /// How a top or bottom dock meets `cfg`'s bar (`tk` text for the preview),
 /// so the choice explains itself when the bar can't take it: joined, a card
 /// under a floating bar, or the bare screen edge when the bar is elsewhere.
@@ -1948,6 +1991,21 @@ fn position_note(cfg: &ShellConfig, position: SessionMenuPosition) -> Option<&'s
 mod position_tests {
     use super::*;
     use mandara_config::{BarLayout, BarPosition};
+
+    #[test]
+    fn a_standing_menu_is_drawn_on_the_side_it_opens_on() {
+        let mut cfg = ShellConfig::default();
+        cfg.session_menu.style = SessionMenuStyle::Dock;
+        for (position, left) in [(SessionMenuPosition::Left, true), (SessionMenuPosition::Right, false), (SessionMenuPosition::Side, cfg.sidebar_on_right())] {
+            cfg.session_menu.position = position;
+            assert_eq!(menu_side(&cfg), Some(left), "{position:?}");
+        }
+        cfg.session_menu.style = SessionMenuStyle::Grid;
+        assert_eq!(menu_side(&cfg), None, "a grid lies across the top");
+        cfg.session_menu.style = SessionMenuStyle::Cards;
+        cfg.session_menu.cards_layout = SessionCardsLayout::Row;
+        assert_eq!(menu_side(&cfg), None);
+    }
 
     #[test]
     fn the_preview_says_how_a_centred_dock_meets_the_bar() {

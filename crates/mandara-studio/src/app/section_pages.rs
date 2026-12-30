@@ -24,7 +24,7 @@ pub(super) fn settings_of(tab: &'static SectionTab) -> impl Iterator<Item = &'st
 }
 
 /// Room for a page's tabs without an allocation.
-const MAX_TABS: usize = 8;
+pub(super) const MAX_TABS: usize = 8;
 
 /// How many things the person added on a tab, straight from the config:
 /// no tab is loaded to be counted. Nothing while there are none.
@@ -32,6 +32,7 @@ fn count(tab: &SectionTab, cfg: &ShellConfig) -> Option<TabCount> {
     let n = match (tab.section, tab.slug) {
         (Section::Dock, "folders") => cfg.dock.stacks.len(),
         (Section::Notifications, "rules") => cfg.notifications.rules.len(),
+        (Section::Compositor, "rules") => cfg.compositor.window_rules.len(),
         (Section::Power, "hooks") => cfg.hooks.rules.len(),
         _ => 0,
     };
@@ -69,8 +70,14 @@ impl StudioView {
     /// A tabbed page: its tab bar over the tab's content.
     pub(super) fn section_page(&mut self, id: &'static str, tab: &'static SectionTab, body: Vec<AnyElement>, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tabs: smallvec::SmallVec<[&'static SectionTab; MAX_TABS]> = section_tabs::of(tab.section).iter().collect();
+        self.section_page_of(id, &tabs, tab, body, p, window, cx)
+    }
+
+    /// [`Self::section_page`] with only `tabs` of the page's tabs, where some
+    /// don't apply right now.
+    pub(super) fn section_page_of(&mut self, id: &'static str, tabs: &[&'static SectionTab], tab: &'static SectionTab, body: Vec<AnyElement>, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-        let bar = super::page_tabs::bar_with_counts(id, &tabs, tab, |tab| count(tab, &cfg), p, |view: &mut Self, tab, _, _, cx| view.show_section_tab(tab, cx), window, cx);
+        let bar = super::page_tabs::bar_with_counts(id, tabs, tab, |tab| count(tab, &cfg), p, |view: &mut Self, tab, _, _, cx| view.show_section_tab(tab, cx), window, cx);
         div()
             .row()
             .flex_col()
