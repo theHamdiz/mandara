@@ -7,7 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 Mandara runs on Zoolander, the sixteenth compositor it supports natively,
-and the visualizer follows your sound to another output.
+window rules can decide how a window opens, and the visualizer follows your sound
+to another output.
 
 ### New
 
@@ -18,6 +19,9 @@ and the visualizer follows your sound to another output.
   shows the one line that starts Mandara. It follows Zoolander's published
   protocol and hasn't met a running Zoolander yet, so tell us how it does on
   yours.
+- **Window rules say how a window opens.** Open an app in fullscreen, maximized
+  or without taking the focus: three new options under Studio → Compositor →
+  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
 
 ### Fixed
 
