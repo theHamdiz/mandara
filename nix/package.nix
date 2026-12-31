@@ -132,7 +132,7 @@ rustPlatform.buildRustPackage {
     # The companion's Gemma adapter keeps Candle's Apache-2.0 notice.
     install -Dm644 crates/mandara-agent/src/gemma.LICENSE $out/share/licenses/mandara/gemma.LICENSE
     install -Dm644 packaging/org.mandara.studio.svg -t $out/share/icons/hicolor/scalable/apps
-    install -Dm644 packaging/pam/mandara-lock -t $out/share/doc/mandara/pam.d
+    install -Dm644 packaging/pam/mandara-lock packaging/pam/mandara-lock-fingerprint -t $out/share/doc/mandara/pam.d
     substituteInPlace $out/share/applications/org.mandara.studio.desktop \
       --replace-fail "Exec=mandara " "Exec=$out/bin/mandara "
   '';

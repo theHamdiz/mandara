@@ -180,14 +180,15 @@ mod tests {
             panic!("expected Choice control for /lock/biometric_trigger");
         };
         let keys: Vec<&str> = choices.iter().map(|(raw, _)| *raw).collect();
-        assert_eq!(keys, vec!["off", "on-enter", "on-wake"]);
+        assert_eq!(keys, vec!["auto", "off", "on-enter", "on-wake"]);
 
         let base = ShellConfig::default();
-        assert_eq!(registry::get(&base, setting), serde_json::json!("off"));
+        assert_eq!(registry::get(&base, setting), serde_json::json!("auto"));
         for (raw, expected) in [
             ("on-enter", LockBiometricTrigger::OnEnter),
             ("on-wake", LockBiometricTrigger::OnWake),
             ("off", LockBiometricTrigger::Off),
+            ("auto", LockBiometricTrigger::Auto),
         ] {
             let updated = registry::set(&base, setting, registry::choice_value(raw))
                 .expect("setting /lock/biometric_trigger should succeed");

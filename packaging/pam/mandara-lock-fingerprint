@@ -1,0 +1,8 @@
+#%PAM-1.0
+# Mandara Lock (`mandara lock`): checks your fingerprint, beside the password
+# in mandara-lock, so that typing never waits for the reader. Only for systems
+# with fprintd and an enrolled finger (`fprintd-enroll`).
+# Install with: sudo install -Dm644 packaging/pam/mandara-lock-fingerprint /etc/pam.d/mandara-lock-fingerprint
+# Keep password modules out of this file, and pam_fprintd out of mandara-lock.
+auth     required  pam_fprintd.so
+account  required  pam_permit.so

@@ -304,7 +304,11 @@ impl LockScreen {
         self.text.draw_centered(pm, &heading, &name, cx, y, p.on_surface, alpha);
         y += (NAME_LINE + FIELD_GAP) * unit;
 
-        // The field and the button beside it (on the reading end).
+        // The field and the button beside it (on the reading end), or the
+        // fingerprint in their place.
+        let whole = alpha;
+        let finger = self.finger_view();
+        let alpha = whole * (1.0 - finger);
         let fh_px = FIELD_H * unit;
         let inner_w = card_w - 2.0 * pad;
         let field_w = inner_w - fh_px - BUTTON_GAP * unit;
@@ -399,13 +403,21 @@ impl LockScreen {
             Phase::Idle => super::draw_padlock(pm, bx, by, br * 1.1, ink, alpha, s),
         }
 
-        // Supporting text under the field, from its start edge.
+        let alpha = whole;
+        self.draw_finger(pm, (cx + shake, y + fh_px / 2.0), unit, &p, alpha);
+
+        // Supporting text under the field, from its start edge (centred
+        // under the fingerprint).
         let support = Font { family: &ui, size: SUPPORT_SIZE * unit, weight: 500, tabular: false, tracking: 0.0 };
         let sy = y + fh_px + 6.0 * unit;
         let line: Option<(String, Color)> = match &self.note {
-            Some(Note::Error(m)) => Some((m.clone(), p.urgent_coral.with_lightness(p.urgent_coral.lightness().max(if p.is_dark { TINT_LIGHTNESS.0 } else { 0.0 })))),
+            Some(Note::Error(m)) => {
+                let ink = self.error_ink(&p);
+                Some((m.clone(), ink.with_lightness(ink.lightness().max(if p.is_dark { TINT_LIGHTNESS.0 } else { 0.0 }))))
+            }
             Some(Note::Info(m)) => Some((m.clone(), p.on_surface_variant)),
             None if self.phase == Phase::Checking => Some((t("Checking…").to_string(), p.on_surface_variant)),
+            None if self.finger_shown() => Some((self.finger_hint().to_string(), p.on_surface_variant)),
             None if self.keyboard.caps_lock => Some((t("Caps Lock is on").to_string(), p.warning_amber)),
             None => None,
         };
@@ -414,8 +426,12 @@ impl LockScreen {
             let text = self.text.shortened(text, &support, support_room);
             let (lw, _) = self.text.measure(&text, &support);
             let lx = if self.rtl { field_r - lw } else { field_l };
+            let lx = lx + (cx - lw / 2.0 - lx) * finger;
+            let sy = sy + (Self::finger_size(unit) - fh_px) / 2.0 * finger;
+            let alpha = if self.note.is_none() && self.finger_shown() { alpha * finger * self.finger_waiting() } else { alpha };
             self.text.draw(pm, &text, &support, lx, sy, ink, alpha);
         }
+        self.draw_finger_button(info, pm, (cx, card_y + card_h + CARD_CLEARANCE * unit), &p, alpha);
 
         // Footer: battery and keyboard layout as assist chips, the demo hint.
         let foot_y = fh - (FOOT_MARGIN + CHIP_H) * unit;
