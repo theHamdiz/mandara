@@ -6,9 +6,14 @@
 //! it, and go when the card does. Only lightning still draws paths, during
 //! its flash.
 //!
-//! The scene repaints at [`super::super::panel_fx::BEAT`] only while it is
-//! painted, and only the view that painted it is notified.
+//! While the sky moves only its own shapes are painted again, about every
+//! [`super::super::panel_fx::BEAT`] (`Window::paint_live`): the card, its
+//! texts and whatever is beside it are neither laid out nor painted. A
+//! lightning flash draws paths, so for its half second the card is drawn.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
+use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
@@ -400,27 +405,30 @@ fn centered(window: &mut Window, picture: &Arc<RenderImage>, (x, y): (f32, f32),
 }
 
 /// Where the copies of a field `width` wide start so that they cover a sky
-/// from 0 to `w`, `slid` px along.
+/// from 0 to `w`, `slid` px along. As many wherever they have drifted, so
+/// that the sky can move without its card being drawn again.
 fn copies(slid: f32, width: f32, w: f32) -> impl Iterator<Item = f32> {
     let first = slid.rem_euclid(width) - width;
-    let count = ((w - first) / width).ceil().max(1.0) as u32;
-    (0..count).map(move |i| first + i as f32 * width).filter(move |x| x + width > 0.0)
+    let count = (w / width).ceil().max(1.0) as u32 + 1;
+    (0..count).map(move |i| first + i as f32 * width)
 }
 
 fn clouds(window: &mut Window, s: &Stage, field: &Arc<RenderImage>, passes: &[Pass], fade: f32) {
-    for p in passes {
-        let height = s.h * p.height;
-        let width = height * FIELD_W as f32 / FIELD_H as f32;
-        let texel = height / FIELD_H as f32 * FIELD_EDGE as f32;
-        let toward = if s.rtl { -1.0 } else { 1.0 };
-        for x in copies(toward * (s.t * p.drift * s.scale + p.phase * width), width, s.w) {
-            let shown = rect(s.x + x, s.y + s.h * p.top, width, height);
-            let whole = rect(s.x + x - texel, s.y + s.h * p.top - texel, width + texel * 2.0, height + texel * 2.0);
-            window.with_element_opacity(Some(p.alpha * fade), |window| {
-                let _ = window.paint_image(shown, whole, Default::default(), field.clone(), 0, false);
-            });
+    window.paint_layer(s.bounds(), |window| {
+        for p in passes {
+            let height = s.h * p.height;
+            let width = height * FIELD_W as f32 / FIELD_H as f32;
+            let texel = height / FIELD_H as f32 * FIELD_EDGE as f32;
+            let toward = if s.rtl { -1.0 } else { 1.0 };
+            for x in copies(toward * (s.t * p.drift * s.scale + p.phase * width), width, s.w) {
+                let shown = rect(s.x + x, s.y + s.h * p.top, width, height);
+                let whole = rect(s.x + x - texel, s.y + s.h * p.top - texel, width + texel * 2.0, height + texel * 2.0);
+                window.with_element_opacity(Some(p.alpha * fade), |window| {
+                    let _ = window.paint_image(shown, whole, Default::default(), field.clone(), 0, false);
+                });
+            }
         }
-    }
+    });
 }
 
 fn sun(window: &mut Window, s: &Stage, p: &Pictures, fade: f32) {
@@ -428,28 +436,32 @@ fn sun(window: &mut Window, s: &Stage, p: &Pictures, fade: f32) {
     let r = SUN_R_PX * s.scale;
     let breath = 1.0 + SUN_BREATH.0 * (s.t * SUN_BREATH.1).sin();
     if let Some(glow) = &p.glow {
-        centered(window, glow, (x, y), r * SUN_GLOW.0 * 2.0, SUN_GLOW.1 * breath.min(1.0) * fade);
+        window.paint_layer(s.bounds(), |window| centered(window, glow, (x, y), r * SUN_GLOW.0 * 2.0, SUN_GLOW.1 * breath.min(1.0) * fade));
     }
     if let Some(beams) = &p.beams {
         let turn = SpriteGeometry::rotated(radians(s.t * SUN_BEAM_SPIN * TAU), point(px(x), px(y)));
-        window.with_sprite_geometry(turn, |window| centered(window, beams, (x, y), r * SUN_BEAMS.0 * breath, SUN_BEAMS.1 * fade));
+        window.paint_layer(s.bounds(), |window| window.with_sprite_geometry(turn, |window| centered(window, beams, (x, y), r * SUN_BEAMS.0 * breath, SUN_BEAMS.1 * fade)));
     }
     if let Some(glow) = &p.glow {
-        centered(window, glow, (x, y), r * SUN_NEAR.0 * 2.0, SUN_NEAR.1 * fade);
+        window.paint_layer(s.bounds(), |window| centered(window, glow, (x, y), r * SUN_NEAR.0 * 2.0, SUN_NEAR.1 * fade));
     }
-    let blinding = ink().sun.with_alpha(fade).hsla();
-    let core = rect(x - r * SUN_CORE, y - r * SUN_CORE, r * SUN_CORE * 2.0, r * SUN_CORE * 2.0);
-    window.paint_drop_shadows(core, px(r).into(), &[gpui::BoxShadow { color: blinding, offset: point(px(0.0), px(0.0)), blur_radius: px(r * 0.8), spread_radius: px(r * (SUN_BRIM - 1.0) * SUN_CORE), inset: false }]);
-    circle(window, x, y, r * SUN_CORE, ink().sun.with_alpha(fade));
+    window.paint_layer(s.bounds(), |window| {
+        let blinding = ink().sun.with_alpha(fade).hsla();
+        let core = rect(x - r * SUN_CORE, y - r * SUN_CORE, r * SUN_CORE * 2.0, r * SUN_CORE * 2.0);
+        window.paint_drop_shadows(core, px(r).into(), &[gpui::BoxShadow { color: blinding, offset: point(px(0.0), px(0.0)), blur_radius: px(r * 0.8), spread_radius: px(r * (SUN_BRIM - 1.0) * SUN_CORE), inset: false }]);
+        circle(window, x, y, r * SUN_CORE, ink().sun.with_alpha(fade));
+    });
 }
 
 /// The sun's reflections in the lens, on the line through the middle.
 fn lens(window: &mut Window, s: &Stage, fade: f32) {
     let (x, y) = s.body();
     let (mx, my) = (s.x + s.w / 2.0, s.y + s.h / 2.0);
-    for (at, r, alpha) in LENS {
-        circle(window, x + (mx - x) * at * 2.0, y + (my - y) * at * 2.0, SUN_R_PX * s.scale * r, ink().sun.with_alpha(alpha * fade));
-    }
+    window.paint_layer(s.bounds(), |window| {
+        for (at, r, alpha) in LENS {
+            circle(window, x + (mx - x) * at * 2.0, y + (my - y) * at * 2.0, SUN_R_PX * s.scale * r, ink().sun.with_alpha(alpha * fade));
+        }
+    });
 }
 
 fn stars(window: &mut Window, s: &Stage) {
@@ -473,10 +485,10 @@ fn stars(window: &mut Window, s: &Stage) {
 fn moon(window: &mut Window, s: &Stage, p: &Pictures, fade: f32) {
     let r = MOON_R_PX * s.scale;
     if let Some(glow) = &p.glow {
-        centered(window, glow, s.body(), r * MOON_GLOW.0, MOON_GLOW.1 * fade);
+        window.paint_layer(s.bounds(), |window| centered(window, glow, s.body(), r * MOON_GLOW.0, MOON_GLOW.1 * fade));
     }
     if let Some(moon) = &p.moon {
-        centered(window, moon, s.body(), r * 2.0, fade);
+        window.paint_layer(s.bounds(), |window| centered(window, moon, s.body(), r * 2.0, fade));
     }
 }
 
@@ -536,7 +548,8 @@ fn haze(window: &mut Window, s: &Stage, tone: Color) {
     let (from, alpha) = HAZE;
     let at = rect(s.x, s.y + s.h * from, s.w, s.h * (1.0 - from));
     let (clear, thick) = (tone.with_alpha(0.0), tone.with_alpha(alpha));
-    window.paint_quad(fill(at, linear_gradient(ANGLE_DOWN_DEG, linear_color_stop(clear.hsla(), 0.0), linear_color_stop(thick.hsla(), 1.0))));
+    let haze = fill(at, linear_gradient(ANGLE_DOWN_DEG, linear_color_stop(clear.hsla(), 0.0), linear_color_stop(thick.hsla(), 1.0)));
+    window.paint_layer(s.bounds(), |window| window.paint_quad(haze));
 }
 
 /// How bright a strike is `at` seconds into it, `0..=1`.
@@ -602,7 +615,73 @@ fn scrim(window: &mut Window, s: &Stage) {
     let w = s.w * reach;
     let angle = if s.rtl { ANGLE_RIGHT_DEG + HALF_TURN_DEG } else { ANGLE_RIGHT_DEG };
     let x = if s.rtl { s.x + s.w - w } else { s.x };
-    window.paint_quad(fill(rect(x, s.y, w, s.h), linear_gradient(angle, linear_color_stop(dark.with_alpha(alpha).hsla(), 0.0), linear_color_stop(dark.with_alpha(0.0).hsla(), 1.0))));
+    let scrim = fill(rect(x, s.y, w, s.h), linear_gradient(angle, linear_color_stop(dark.with_alpha(alpha).hsla(), 0.0), linear_color_stop(dark.with_alpha(0.0).hsla(), 1.0)));
+    window.paint_layer(s.bounds(), |window| window.paint_quad(scrim));
+}
+
+/// Everything a sky is painted from but its moment.
+struct Painted {
+    pictures: Option<Rc<Pictures>>,
+    condition: Condition,
+    animate: bool,
+    scale: f32,
+    rtl: bool,
+    flat: bool,
+    ground: Color,
+}
+
+impl Painted {
+    /// Whether a strike lights the sky `t` into the scene.
+    fn strikes(&self, t: f32) -> bool {
+        self.pictures.is_some() && self.condition == Condition::Thunder && t % STRIKE_EVERY_S < STRIKE_S
+    }
+
+    fn paint(&self, t: f32, bounds: Bounds<Pixels>, window: &mut Window) {
+        let s = Stage { x: bounds.origin.x.into(), y: bounds.origin.y.into(), w: bounds.size.width.into(), h: bounds.size.height.into(), scale: self.scale, t, rtl: self.rtl };
+        window.with_content_mask(Some(ContentMask::rect(bounds)), |window| {
+            if let Some(p) = self.pictures.as_deref() {
+                let fade = if self.animate { (p.since.elapsed().as_secs_f32() / FADE_IN_S).min(1.0) } else { 1.0 };
+                let Kind { condition, day, .. } = p.kind;
+                let open = matches!(condition, Condition::Clear | Condition::PartlyCloudy);
+                if open && !day {
+                    stars(window, &s);
+                }
+                let (_, passes) = passes(condition, day);
+                // High clouds and the Milky Way are behind the sun and
+                // the moon.
+                if condition == Condition::Clear {
+                    clouds(window, &s, &p.field, passes, fade);
+                }
+                if open {
+                    if day { sun(window, &s, p, fade) } else { moon(window, &s, p, fade) }
+                }
+                if condition != Condition::Clear {
+                    clouds(window, &s, &p.field, passes, fade);
+                }
+                if open && day {
+                    lens(window, &s, fade);
+                }
+                if condition == Condition::Thunder {
+                    lightning(window, &s, p.glow.as_ref());
+                }
+                if let Some(falling) = &p.falling {
+                    if !self.flat {
+                        haze(window, &s, self.ground);
+                    }
+                    if condition == Condition::Snow {
+                        snow(window, &s, falling, fade);
+                    } else {
+                        let heavy = condition != Condition::Drizzle;
+                        splashes(window, &s, heavy, fade);
+                        rain(window, &s, falling, heavy, fade);
+                    }
+                }
+            }
+            if !self.flat {
+                scrim(window, &s);
+            }
+        });
+    }
 }
 
 /// The animated sky for a condition, filling its parent.
@@ -613,55 +692,31 @@ pub(super) fn scene(sky_of: Entity<Sky>, condition: Condition, day: bool, palett
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, cx| {
-            let t = if animate { clock() } else { STILL_TIME_S };
-            let s = Stage { x: bounds.origin.x.into(), y: bounds.origin.y.into(), w: bounds.size.width.into(), h: bounds.size.height.into(), scale, t, rtl };
+            // The sky tells its card once the pictures are there.
             let pictures = sky_of.update(cx, |sky, cx| sky.pictures(Kind { condition, day, rtl }, cx));
-            window.with_content_mask(Some(ContentMask::rect(bounds)), |window| {
-                if let Some(p) = pictures.as_deref() {
-                    let fade = if animate { (p.since.elapsed().as_secs_f32() / FADE_IN_S).min(1.0) } else { 1.0 };
-                    let Kind { condition, day, .. } = p.kind;
-                    let open = matches!(condition, Condition::Clear | Condition::PartlyCloudy);
-                    if open && !day {
-                        stars(window, &s);
-                    }
-                    let (_, passes) = passes(condition, day);
-                    // High clouds and the Milky Way are behind the sun and
-                    // the moon.
-                    if condition == Condition::Clear {
-                        clouds(window, &s, &p.field, passes, fade);
-                    }
-                    if open {
-                        if day { sun(window, &s, p, fade) } else { moon(window, &s, p, fade) }
-                    }
-                    if condition != Condition::Clear {
-                        clouds(window, &s, &p.field, passes, fade);
-                    }
-                    if open && day {
-                        lens(window, &s, fade);
-                    }
-                    if condition == Condition::Thunder {
-                        lightning(window, &s, p.glow.as_ref());
-                    }
-                    if let Some(falling) = &p.falling {
-                        if !flat {
-                            haze(window, &s, bottom);
-                        }
-                        if condition == Condition::Snow {
-                            snow(window, &s, falling, fade);
-                        } else {
-                            let heavy = condition != Condition::Drizzle;
-                            splashes(window, &s, heavy, fade);
-                            rain(window, &s, falling, heavy, fade);
-                        }
-                    }
-                }
-                if !flat {
-                    scrim(window, &s);
-                }
-            });
-            if animate {
-                super::super::panel_fx::redraw_on_beat(window, cx);
+            let painted = Painted { condition: pictures.as_ref().map_or(condition, |p| p.kind.condition), pictures, animate, scale, rtl, flat, ground: bottom };
+            if !animate {
+                return painted.paint(STILL_TIME_S, bounds, window);
             }
+            let now = clock();
+            if painted.strikes(now) {
+                painted.paint(now, bounds, window);
+                return super::super::panel_fx::redraw_on_beat(window, cx);
+            }
+            if painted.pictures.is_none() {
+                return painted.paint(now, bounds, window);
+            }
+            // The first moment is the one being drawn.
+            let drawn = Cell::new(Some(now));
+            let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+                let now = drawn.take().unwrap_or_else(clock);
+                let moves = !painted.strikes(now);
+                if moves {
+                    painted.paint(now, bounds, window);
+                }
+                moves
+            };
+            window.paint_live(bounds, super::super::panel_fx::BEAT, Rc::new(paint), cx);
         },
     )
     .absolute()
@@ -710,7 +765,7 @@ mod tests {
             let at: Vec<f32> = copies(slid, 501.0, 388.0).collect();
             assert!(at[0] <= 0.0 && at[at.len() - 1] + 501.0 >= 388.0, "{slid}: {at:?}");
             assert!(at.windows(2).all(|p| (p[1] - p[0] - 501.0).abs() < 0.01), "no gap, no overlap");
-            assert!(at.len() <= 2, "nothing painted out of sight");
+            assert_eq!(at.len(), 2, "as many wherever they are");
         }
     }
 

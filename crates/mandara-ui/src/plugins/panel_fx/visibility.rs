@@ -1,5 +1,7 @@
 //! Close watches borrow panel presence; replacing a host cannot keep a watch alive.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -37,6 +39,23 @@ impl Visibility {
 pub(in crate::plugins) fn on_close(panel: &PanelCx, armed: &Rc<Cell<bool>>, cx: &mut App, on_close: impl FnOnce(&mut App) + 'static) {
     let panel = panel.downgrade();
     watch(move || panel.progress().is_some_and(|progress| progress > 0.0), armed, cx, on_close);
+}
+
+/// How to tell whether a view is still on screen.
+#[derive(Clone)]
+pub(in crate::plugins) enum Showing {
+    Panel(WeakPanelCx),
+    /// The sidebar card on this output.
+    Card(Rc<str>),
+}
+
+impl Showing {
+    pub fn now(&self, cx: &App) -> bool {
+        match self {
+            Self::Panel(panel) => panel.progress().is_some_and(|p| p > 0.0),
+            Self::Card(output) => crate::state::config(cx).read(cx).get().sidebar.pinned() || crate::state::shell(cx).read(cx).sidebar_visible_on(output),
+        }
+    }
 }
 
 fn watch(visible: impl Fn() -> bool + 'static, armed: &Rc<Cell<bool>>, cx: &mut App, on_close: impl FnOnce(&mut App) + 'static) {

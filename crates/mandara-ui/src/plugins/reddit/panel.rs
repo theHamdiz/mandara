@@ -1,6 +1,8 @@
 //! The panel: your communities, sorts, the post list and Discover. The
 //! post reader is in [`super::reader`].
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 
 use gpui::{
@@ -197,8 +199,9 @@ pub(super) fn render(context: &PanelCx, fields: &Fields, p: &MandaraPalette, win
             let now = std::time::Instant::now();
             if now >= at { m.feed.retry_at = None; m.refresh(want); } else { redraw_in(at - now + EXPIRY_MARGIN, window, cx); }
         }
-        // The queue's countdown ticks only while it is on screen.
-        if visible && m.waiting_until.is_some() { redraw_in(WAIT_TICK, window, cx); }
+        // The queue's countdown ticks only while it is on screen: a list that
+        // is loading.
+        if visible && m.page == Page::Posts && m.feed.loading && m.waiting_until.is_some() { redraw_in(WAIT_TICK, window, cx); }
         // An optional slow refresh, only while the panel shows the list.
         if visible && m.page == Page::Posts && let Some(every) = settings.refresh {
             match m.feed.loaded_at.map(|at| at.elapsed()) {
@@ -516,14 +519,14 @@ fn card(m: &mut Model, post: &Post, settings: &Settings, revealed: bool, p: &Man
     let hover = p.primary.with_alpha(alpha::HOVER).hsla();
     let focus = p.primary.with_alpha(alpha::SELECTED).hsla();
     let row = if compact {
-        div().id(SharedString::from(format!("reddit-post-{index}"))).focusable().tab_index(0).cursor_pointer()
+        div().id(("reddit-post", index)).focusable().tab_index(0).cursor_pointer()
             .px(px(tokens::SM)).py(px(tokens::SM)).rounded(px(crate::style::radius(tokens::MD))).row().items_center().gap(px(tokens::MD))
             .hover(move |s| s.bg(hover)).focus_visible(move |s| s.bg(focus))
             .when_some(thumb, |el, thumb| el.child(thumb))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(tokens::XS)).child(title).child(div().row().items_center().gap(px(tokens::SM)).child(badges).child(meta)))
             .on_click(open)
     } else {
-        glass_card(p).id(SharedString::from(format!("reddit-post-{index}"))).focusable().tab_index(0).cursor_pointer()
+        glass_card(p).id(("reddit-post", index)).focusable().tab_index(0).cursor_pointer()
             .p(px(tokens::MD)).row().items_start().gap(px(tokens::MD))
             .hover(move |s| s.bg(hover)).focus_visible(move |s| s.bg(focus))
             .child(div().flex_1().min_w_0().flex().flex_col().gap(px(tokens::XS)).child(meta).child(title).child(badges))

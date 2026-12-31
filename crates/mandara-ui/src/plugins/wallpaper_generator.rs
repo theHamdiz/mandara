@@ -20,6 +20,26 @@
 //! Settings: `[plugins.settings.wallpaper-generator]`
 //! ([`mandara_config::wallgen::WallgenSettings`]).
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 pub mod cli;
 pub mod jobs;
 pub mod model;
@@ -123,7 +143,7 @@ pub fn init(cx: &mut App) {
     let store = config(cx);
     let sync = |cx: &mut App| {
         // No entity, no schedule: stay at zero cost until something is on.
-        let on = settings(cx).schedule.enabled && enabled(cx);
+        let on = enabled(cx) && settings(cx).schedule.enabled;
         if on || existing(cx).is_some() {
             wallgen(cx).update(cx, |w, cx| w.reconcile(cx));
         }
@@ -241,12 +261,14 @@ impl Wallgen {
 
     /// The running job's progress (0–1, stills: `None`) and seconds.
     pub fn progress(&self) -> Option<(Option<f32>, f64)> {
-        self.runner.status().running.map(|(_, req, p, secs, _)| (req.is_video().then_some(p), secs))
+        self.runner.progress()
     }
 
     pub fn cancel(&mut self, cx: &mut Context<Self>) -> bool {
         let cancelled = self.runner.cancel();
-        cx.notify();
+        if cancelled {
+            cx.notify();
+        }
         cancelled
     }
 
@@ -313,7 +335,12 @@ impl Wallgen {
         self.waiters.push((id, tx));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(REPLY_BUDGET).await;
-            let _ = this.update(cx, |w, cx| {
+            // Answers the command alone: nothing a view shows changes.
+            let _ = this.update(cx, |w, _| {
+                // Answered already, by the job's end.
+                if !w.waiters.iter().any(|(waiting, _)| *waiting == id) {
+                    return;
+                }
                 let status = w.status().json();
                 w.waiters.retain(|(waiting, tx)| {
                     if *waiting == id {
@@ -324,7 +351,6 @@ impl Wallgen {
                         true
                     }
                 });
-                cx.notify();
             });
         })
         .detach();
@@ -648,13 +674,15 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("wallgen list", tk("Generated wallpapers in the output folder, newest first"), |a, cx| {
+        CommandSpec::new_output("wallgen list", tk("Generated wallpapers in the output folder, newest first"), |a, cx| {
             let limit = match a.get(0) {
                 Some(n) => n.parse().map_err(|_| t("Expected a number"))?,
                 None => LIST_DEFAULT,
             };
             let dir = settings(cx).output_dir(&crate::wallpaper::directory(cx));
-            Ok(list_json(&dir, limit))
+            // Reads the folder and every file's recipe: not on the UI thread.
+            let lang = mandara_i18n::language();
+            Ok(crate::powerctl::pending(move || mandara_i18n::with_language(Some(lang), || Ok(list_json(&dir, limit)))))
         })
         .arg(ArgSpec::optional("limit", ArgKind::Integer, tk("how many (default 50)"))),
     );

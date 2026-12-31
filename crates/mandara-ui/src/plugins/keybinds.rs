@@ -19,6 +19,26 @@
 //! `keybinds toggle`. Mandara adds no compositor bind for the sheet; bind
 //! `mandara msg keybinds toggle` yourself.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -38,7 +58,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::{CONTROL_H, caption, search_box};
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{CARD_RADIUS_PX, HEADER_H, chip, elevation, empty_state, header, readable, rim};
 use crate::bidi::{Bidi as _, paragraph};
 use crate::fonts::{fonts, tabular_nums};
@@ -581,7 +601,7 @@ fn bar_view(palette: &MandaraPalette, _: &mut Window, _: &mut App) -> AnyElement
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Shortcuts cheatsheet"), tk("Every keyboard shortcut, Mandara's and your compositor's, in one searchable sheet"), Some(Zone::Right)).opt_in(), |window, cx, _| {
-        let bar = fn_view(None, bar_view, window, cx);
+        let bar = model_view(None, bar_view, window, cx);
         PluginInstance {
             bar: Some(bar),
             on_click: Some(Rc::new(|_, cx| {

@@ -9,7 +9,27 @@
 //! `~/.local/state/mandara/screen-time.json`; `track = false` stops
 //! recording, `screentime reset` forgets.
 
-use std::cell::RefCell;
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -26,7 +46,7 @@ use mandara_theme::MandaraPalette;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::fn_view;
+use super::{follow, follow_with, model_view};
 use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, empty_state, header, meter, partner, readable, section, wash, WASH_FAINT};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -151,31 +171,74 @@ pub struct Tracker {
     notified: BTreeSet<String>,
 }
 
+/// What the panel shows of the records.
+struct Readout {
+    /// The last [`WEEK`] days, today last.
+    days: Vec<(NaiveDate, u64)>,
+    /// Today's [`TOP_APPS`], longest first.
+    top: Vec<(String, u64)>,
+}
+
 impl Tracker {
-    /// Today's readout borrows recorded history and adds the current interval.
-    fn total_today(&self, day: NaiveDate, at: Instant) -> u64 {
-        let active = self.current.as_ref().filter(|(app, since)| !self.idle && !app.is_empty() && at.saturating_duration_since(*since) <= MAX_STEP)
-            .map(|(_, since)| at.saturating_duration_since(*since).as_secs()).unwrap_or(0);
-        self.store.total(day) + active
+    /// The app being timed and the seconds not booked yet.
+    fn running(&self, at: Instant) -> Option<(&str, u64)> {
+        let (app, since) = self.current.as_ref()?;
+        let step = at.saturating_duration_since(*since);
+        (!self.idle && !app.is_empty() && step <= MAX_STEP).then_some((app.as_str(), step.as_secs()))
     }
 
-    /// Books the running interval to the current app.
-    fn flush(&mut self, cfg: &ScreenTimeConfig) {
-        if let Some((app, since)) = self.current.as_mut() {
-            let step = since.elapsed();
-            *since = Instant::now();
-            if cfg.track && !self.idle && step <= MAX_STEP {
-                self.store.add(Local::now().date_naive(), app, step.as_secs());
-                self.dirty = true;
+    /// Today's readout borrows recorded history and adds the current interval.
+    fn total_today(&self, day: NaiveDate, at: Instant) -> u64 {
+        self.store.total(day) + self.running(at).map_or(0, |(_, secs)| secs)
+    }
+
+    /// The panel's figures, with the current interval, without copying the
+    /// whole history.
+    fn readout(&self, today: NaiveDate, at: Instant) -> Readout {
+        let mut days = self.store.last_days(today, WEEK);
+        let mut top: Vec<(&str, u64)> = self.store.day(today).into_iter().flatten().map(|(app, secs)| (app.as_str(), *secs)).collect();
+        if let Some((app, secs)) = self.running(at).filter(|(_, secs)| *secs > 0) {
+            if let Some((_, total)) = days.last_mut() {
+                *total += secs;
+            }
+            match top.iter_mut().find(|(known, _)| *known == app) {
+                Some((_, total)) => *total += secs,
+                None => top.push((app, secs)),
             }
         }
+        top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        Readout { days, top: top.into_iter().take(TOP_APPS).map(|(app, secs)| (app.to_string(), secs)).collect() }
+    }
+
+    /// Books the running interval to the current app; whether that added
+    /// any time.
+    fn flush(&mut self, cfg: &ScreenTimeConfig) -> bool {
+        let Some((app, since)) = self.current.as_mut() else { return false };
+        let step = since.elapsed();
+        *since = Instant::now();
+        let booked = cfg.track && !self.idle && step <= MAX_STEP && step.as_secs() > 0;
+        if booked {
+            self.store.add(Local::now().date_naive(), app, step.as_secs());
+            self.dirty = true;
+        }
+        booked
     }
 
     fn focus(&mut self, app: Option<String>, cfg: &ScreenTimeConfig) {
         self.flush(cfg);
-        let app = app.filter(|a| !a.is_empty() && !crate::windows::is_shell(a) && !cfg.exclude.iter().any(|x| x.eq_ignore_ascii_case(a)));
-        self.current = app.map(|a| (a, Instant::now()));
+        self.current = app.filter(|a| counted(a, cfg)).map(|a| (a, Instant::now()));
     }
+
+    /// Whether the timed app is already `app` (`None`: none is timed).
+    fn times(&self, app: Option<&str>) -> bool {
+        self.current.as_ref().map(|(current, _)| current.as_str()) == app
+    }
+}
+
+/// Whether time in `app` is recorded: not the shell's own windows, nor an
+/// app left out in the settings.
+fn counted(app: &str, cfg: &ScreenTimeConfig) -> bool {
+    !app.is_empty() && !crate::windows::is_shell(app) && !cfg.exclude.iter().any(|x| x.eq_ignore_ascii_case(app))
 }
 
 struct GlobalTracker(Entity<Tracker>);
@@ -221,18 +284,17 @@ pub fn init(cx: &mut App) {
         }
     };
     apply_idle(cx);
-    let mut last = config(cx).read(cx).get().screen_time.idle_minutes;
-    let mut last_track = config(cx).read(cx).get().screen_time.track;
-    let mut last_plugins = config(cx).read(cx).get().plugins.clone();
-    let mut last_exclude = config(cx).read(cx).get().screen_time.exclude.clone();
+    let switches = |c: &mandara_config::ShellConfig, cx: &App| (cx.global::<PluginRegistry>().is_enabled(ID, &c.plugins), c.screen_time.track, c.screen_time.idle_minutes);
+    let now = config(cx).read(cx).snapshot();
+    let mut last = switches(&now, cx);
+    let mut last_exclude = now.screen_time.exclude.clone();
     let excluding = entity.clone();
     cx.observe(&config(cx), move |store, cx| {
         let c = store.read(cx).snapshot();
         // Turning tracking on or off also starts / stops the idle timeout.
-        if c.screen_time.idle_minutes != last || c.screen_time.track != last_track || c.plugins != last_plugins {
-            last = c.screen_time.idle_minutes;
-            last_track = c.screen_time.track;
-            last_plugins = c.plugins.clone();
+        let now = switches(&c, cx);
+        if now != last {
+            last = now;
             apply_idle(cx);
             sync_ticker(cx);
         }
@@ -249,19 +311,27 @@ pub fn init(cx: &mut App) {
     let t = entity.clone();
     cx.observe(&windows, move |w, cx| {
         let cfg = config(cx).read(cx).snapshot();
-        let enabled = cx.global::<PluginRegistry>().is_enabled(ID, &cfg.plugins);
-        let state = w.read(cx).state.clone();
-        let app = if state.available { state.active().map(|a| a.app_id.clone()) } else { crate::hub::hub(cx).read(cx).focused.as_ref().map(|c| c.app_id.clone()) };
-        t.update(cx, |tr, cx| {
-            let idle_changed = tr.idle != state.idle;
-            if idle_changed {
-                tr.flush(&cfg.screen_time);
-                tr.idle = state.idle;
+        let on = cx.global::<PluginRegistry>().is_enabled(ID, &cfg.plugins) && cfg.screen_time.track;
+        // Most window changes (a title, a window opened behind) change
+        // neither the app being timed nor whether anyone is there.
+        let (idle, next) = {
+            let state = &w.read(cx).state;
+            let app = if state.available { state.active().map(|a| a.app_id.as_str()) } else { crate::hub::hub(cx).read(cx).focused.as_ref().map(|c| c.app_id.as_str()) };
+            let app = app.filter(|a| on && counted(a, &cfg.screen_time));
+            let tr = t.read(cx);
+            let next = (!tr.times(app)).then(|| app.map(str::to_string));
+            if tr.idle == state.idle && next.is_none() {
+                return;
             }
-            let current = tr.current.as_ref().map(|(a, _)| a.clone());
-            let next = if enabled && cfg.screen_time.track { app } else { None };
-            if current != next {
-                tr.focus(next, &cfg.screen_time);
+            (state.idle, next)
+        };
+        t.update(cx, |tr, cx| {
+            if tr.idle != idle {
+                tr.flush(&cfg.screen_time);
+                tr.idle = idle;
+            }
+            if let Some(app) = next {
+                tr.focus(app, &cfg.screen_time);
                 cx.notify();
             }
         });
@@ -311,8 +381,7 @@ async fn tick_loop(cx: &mut gpui::AsyncApp) {
             let Some(t) = tracker(cx) else { return true };
             let mut save_now = None;
             t.update(cx, |tr, cx| {
-                tr.flush(&cfg.screen_time);
-                if tr.dirty {
+                if tr.flush(&cfg.screen_time) {
                     cx.notify();
                 }
                 if tr.dirty && tr.saved_at.elapsed() >= SAVE_EVERY {
@@ -340,16 +409,13 @@ async fn tick_loop(cx: &mut gpui::AsyncApp) {
     }
 }
 
-/// The tracked store with the running interval included.
+/// The tracked store with the running interval included, for the commands.
 fn snapshot(cx: &App) -> Store {
     let Some(t) = tracker(cx) else { return load() };
     let tr = t.read(cx);
     let mut s = tr.store.clone();
-    if let Some((app, since)) = &tr.current
-        && !tr.idle
-        && since.elapsed() <= MAX_STEP
-    {
-        s.add(Local::now().date_naive(), app, since.elapsed().as_secs());
+    if let Some((app, secs)) = tr.running(Instant::now()) {
+        s.add(Local::now().date_naive(), app, secs);
     }
     s
 }
@@ -392,13 +458,13 @@ fn week_chart(days: &[(NaiveDate, u64)], today: NaiveDate, palette: &MandaraPale
     div().h(px(CHART_H)).p(px(8.0)).rounded(px(crate::style::radius(14.0))).bg(wash(WASH_FAINT, palette).hsla()).row().items_end().children(bars).into_any_element()
 }
 
-fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
+fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
     move |palette, _, cx| {
         let cfg = config(cx).read(cx).snapshot();
-        let store = snapshot(cx);
         let today = Local::now().date_naive();
-        let total = store.total(today);
-        let top: Vec<(String, u64)> = store.top(today).into_iter().take(TOP_APPS).collect();
+        let Readout { days, top } = tracker(cx).map_or_else(|| Readout { days: Vec::new(), top: Vec::new() }, |t| t.read(cx).readout(today, Instant::now()));
+        let total = days.last().map_or(0, |(_, secs)| *secs);
+        let empty = days.iter().all(|(_, secs)| *secs == 0);
         let accent = readable(palette.primary, palette);
         let tracking = cfg.screen_time.track;
         let subtitle: SharedString = if tracking { t("Today · stays on this computer").into() } else { t("Tracking is paused").into() };
@@ -440,8 +506,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
                         .child(meter(*secs as f32 / max as f32, METER_H, accent.with_alpha(0.9), partner(accent), palette)),
                 )
         });
-        let days = store.last_days(today, WEEK);
-        let body = if total == 0 && days.iter().all(|(_, s)| *s == 0) {
+        let body = if empty {
             div().child(empty_state("timer", if tracking { t("Nothing yet today") } else { t("Tracking is paused") }, t("Time spent in each app shows up here"), EMPTY_H, palette)).into_any_element()
         } else {
             div()
@@ -454,7 +519,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
                 .when(!top.is_empty(), |el| el.child(section(t("TOP APPS TODAY"), palette, None)).child(div().flex().flex_col().children(rows)))
                 .into_any_element()
         };
-        let content_h = if total == 0 && days.iter().all(|(_, s)| *s == 0) {
+        let content_h = if empty {
             EMPTY_H
         } else {
             HERO_H + GAP + super::panel_fx::SECTION_H_PX + GAP + CHART_H + if top.is_empty() { 0.0 } else { GAP + super::panel_fx::SECTION_H_PX + GAP + top.len() as f32 * APP_ROW_H }
@@ -476,11 +541,15 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Screen time"), tk("How long you spend in each app, per day, with limits"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(
+        // The whole minutes the bar shows: time is booked every few
+        // seconds, and most bookings leave them as they are.
+        let minutes = Rc::new(Cell::new(0));
+        let shown = minutes.clone();
+        let bar = model_view(
             Some(Duration::from_secs(SECS_PER_MIN)),
-            |palette, _, cx| {
-                let day = Local::now().date_naive();
-                let total = tracker(cx).map(|tracker| tracker.read(cx).total_today(day, Instant::now())).unwrap_or_else(|| load().total(day));
+            move |palette, _, cx| {
+                let total = tracker(cx).map_or(0, |tracker| tracker.read(cx).total_today(Local::now().date_naive(), Instant::now()));
+                shown.set(total / SECS_PER_MIN);
                 div()
                     .flex()
                     .items_center()
@@ -492,11 +561,12 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0))));
+        let panel = model_view(Some(Duration::from_secs(SECS_PER_MIN)), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         if let Some(t) = tracker(cx) {
-            super::follow(&bar, &t, cx);
+            follow_with(&bar, &t, move |t, cx| t.read(cx).total_today(Local::now().date_naive(), Instant::now()) / SECS_PER_MIN != minutes.get(), cx);
+            follow(&panel, &t, cx);
         }
-        let size_cell = Rc::new(std::cell::Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0))));
-        let panel = fn_view(Some(Duration::from_secs(SECS_PER_MIN)), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -635,6 +705,42 @@ mod tests {
         assert_eq!(tracker.total_today(day, at + MAX_STEP + Duration::from_secs(1)), 120);
         tracker.current = None;
         assert_eq!(tracker.total_today(day, at + Duration::from_secs(5)), 120);
+    }
+
+    #[test]
+    fn the_panel_adds_the_running_interval_to_its_app_and_day() {
+        let (day, at) = (d("2026-10-27"), Instant::now());
+        let mut store = Store::default();
+        store.add(day, "browser", 130);
+        store.add(day, "editor", 120);
+        store.add(d("2026-10-26"), "browser", 900);
+        let mut tracker = Tracker { store, current: Some(("editor".into(), at)), idle: false, dirty: false, saved_at: at, notified: BTreeSet::new() };
+        let shown = tracker.readout(day, at + Duration::from_secs(20));
+        assert_eq!(shown.top, [("editor".to_string(), 140), ("browser".to_string(), 130)]);
+        assert_eq!(shown.days.len(), WEEK);
+        assert_eq!(shown.days[WEEK - 2..], [(d("2026-10-26"), 900), (day, 270)]);
+        // An app first used now, and a day with more apps than fit.
+        tracker.current = Some(("viewer".into(), at));
+        for n in 0..TOP_APPS as u64 {
+            tracker.store.add(day, &format!("app-{n}"), 10 + n);
+        }
+        let shown = tracker.readout(day, at + Duration::from_secs(30));
+        assert_eq!(shown.top.len(), TOP_APPS);
+        assert_eq!(shown.top[2], ("viewer".to_string(), 30));
+    }
+
+    #[test]
+    fn a_window_change_matters_only_when_the_timed_app_changes() {
+        let cfg = ScreenTimeConfig { exclude: vec!["Secret".into()], ..ScreenTimeConfig::default() };
+        assert!(counted("zed", &cfg) && !counted("secret", &cfg) && !counted("", &cfg));
+        let mut tr = Tracker { store: Store::default(), current: None, idle: false, dirty: false, saved_at: Instant::now(), notified: BTreeSet::new() };
+        assert!(tr.times(None) && !tr.times(Some("zed")));
+        tr.focus(Some("zed".into()), &cfg);
+        assert!(tr.times(Some("zed")) && !tr.times(None) && !tr.times(Some("firefox")));
+        // Nothing to book yet: nothing to show or save.
+        assert!(!tr.flush(&cfg) && !tr.dirty);
+        tr.current.as_mut().unwrap().1 -= Duration::from_secs(5);
+        assert!(tr.flush(&cfg) && tr.dirty);
     }
 
     #[test]

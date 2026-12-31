@@ -29,6 +29,26 @@
 //! <query>|paths|path <key>|step|step done|step peek [days]|saved|save
 //! <ref>|unsave <ref>`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 pub mod art;
 pub(crate) mod panel;
 mod share;
@@ -59,7 +79,7 @@ use serde_json::{Value, json};
 
 use super::at_rest::{self, Rest, Rests};
 use super::panel_fx::{ViewSet, readable};
-use super::{fn_view, plugin_lang};
+use super::{model_view, plugin_lang};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -1452,8 +1472,8 @@ pub fn register(r: &mut PluginRegistry) {
         |window, cx, panel_cx| {
             let shared = model(cx);
             ensure_timer(&shared, cx);
-            let bar = fn_view(None, plugin_lang::in_language(own_lang, bar_view(Rc::default())), window, cx);
-            let sidebar = fn_view(None, plugin_lang::in_language(own_lang, sidebar_view), window, cx);
+            let bar = model_view(None, plugin_lang::in_language(own_lang, bar_view(Rc::default())), window, cx);
+            let sidebar = model_view(None, plugin_lang::in_language(own_lang, sidebar_view), window, cx);
             let panel = panel::build(panel_cx, window, cx);
             PluginInstance {
                 bar: Some(bar),
