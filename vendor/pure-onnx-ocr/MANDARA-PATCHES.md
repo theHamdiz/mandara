@@ -37,7 +37,7 @@ them.
 The engine used two functions of `imageproc`: contour tracing and the bicubic
 perspective warp. The crate brought `nalgebra`, `simba`, `rand_distr` and
 their helpers with it. `src/geometry.rs` holds just those two (its header
-carries imageproc's MIT notice).
+carries imageproc's MIT notice, in full in `LICENSE-MIT-imageproc`).
 
 - Contours are the same, point for point, on 135,759 contours traced from
   noise and overlapping blobs.
