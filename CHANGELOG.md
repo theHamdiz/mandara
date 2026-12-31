@@ -6,6 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The shelf shared with file managers copes with drives that don't answer.
+
+### Improved
+
+- **One file that can't be reached no longer holds back the others.** When a
+  file manager puts files on your shelf or renames them, each file is answered
+  for by itself: one on a network share whose server is gone waits, the rest
+  are on the shelf at once.
+
+### Under the hood
+
+- [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus) is called
+  `sh.mandara.Shelf1` now, `Add` and `Moved` answer for each file, and `List`
+  says when there are more files than it lists and leaves room for details to
+  come. No released file manager used the old name.
+
 ## 0.80.0 — 2026-12-31
 
 The desktop's shelves and the shelf in Skwir, Mandara's Files app, are one.
