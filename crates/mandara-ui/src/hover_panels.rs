@@ -89,6 +89,12 @@ impl PanelState {
 struct OpenPanels(HashMap<String, usize>);
 impl Global for OpenPanels {}
 
+/// Whether a hover panel is open on `output`: its cards are on screen.
+pub fn open_on(output: &str, cx: &App) -> bool {
+    cx.try_global::<OpenPanels>()
+        .is_some_and(|open| open.0.get(output).is_some_and(|n| *n > 0))
+}
+
 /// Asks a display's shell surface to show a panel (a bar widget did).
 #[derive(Default)]
 struct Requests(Vec<(String, String, bool)>);
@@ -502,6 +508,14 @@ impl HoverPanels {
                 .absolute()
                 .size_full(),
             );
+        // A panel with nothing to draw says so, not just its padding.
+        let empty = !panel
+            .widgets
+            .iter()
+            .any(|w| w == CLOCK_WIDGET || state.cards.iter().any(|(id, _)| id == w));
+        if empty {
+            card = card.child(div().flex_none().child(mandara_i18n::t("Nothing here yet")));
+        }
         for widget in &panel.widgets {
             if widget == CLOCK_WIDGET {
                 card = card.child(clock(cx, palette));

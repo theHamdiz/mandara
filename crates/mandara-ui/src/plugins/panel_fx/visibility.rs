@@ -45,7 +45,7 @@ pub(in crate::plugins) fn on_close(panel: &PanelCx, armed: &Rc<Cell<bool>>, cx: 
 #[derive(Clone)]
 pub(in crate::plugins) enum Showing {
     Panel(WeakPanelCx),
-    /// The sidebar card on this output.
+    /// The sidebar card on this output, in the sidebar or a hover panel.
     Card(Rc<str>),
 }
 
@@ -53,7 +53,7 @@ impl Showing {
     pub fn now(&self, cx: &App) -> bool {
         match self {
             Self::Panel(panel) => panel.progress().is_some_and(|p| p > 0.0),
-            Self::Card(output) => crate::state::config(cx).read(cx).get().sidebar.pinned() || crate::state::shell(cx).read(cx).sidebar_visible_on(output),
+            Self::Card(output) => crate::hover_panels::open_on(output, cx) || crate::state::config(cx).read(cx).get().sidebar.pinned() || crate::state::shell(cx).read(cx).sidebar_visible_on(output),
         }
     }
 }
