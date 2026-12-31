@@ -10,7 +10,8 @@ About → What's new shows it too.
 
 The dock's glass can blur what's behind it, like the bar's, and the launcher's
 grid can open on your pinned apps, which you can now drag into order. Logging
-out brings SDDM's login screen back.
+out brings SDDM's login screen back. Every nearby Wi-Fi network stays reachable
+in the Network panel.
 
 ### New
 
@@ -34,6 +35,11 @@ out brings SDDM's login screen back.
   SDDM's login screen comes back.
 - **SDDM's login screen comes back after logging out of the other compositors
   too**, such as labwc or River, and COSMIC logs out as its own menu does.
+- **The Network panel reaches every nearby Wi-Fi network.** The header and
+  connection card stay fixed while the list shows as many rows as `Networks
+  shown` sets and scrolls to the last network, however many access points are
+  around, instead of stopping early or clipping rows past the panel edge. Only
+  the rows in view are built, so a crowded place stays light.
 
 ## 0.80.0 — 2026-12-31
 

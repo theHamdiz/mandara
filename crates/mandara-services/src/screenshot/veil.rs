@@ -168,7 +168,7 @@ mod tests {
     /// Fine black and white stripes, as text would be, as the frame and as
     /// the cropped picture that starts at `origin` in it.
     fn page(w: u32, h: u32, origin: (u32, u32)) -> (Vec<u8>, image::RgbaImage) {
-        let shade = |x: u32| if x / 2 % 2 == 0 { 255 } else { 0 };
+        let shade = |x: u32| if (x / 2).is_multiple_of(2) { 255 } else { 0 };
         let frame = (0..w * h).flat_map(|i| [shade(i % w), shade(i % w), shade(i % w), 255]).collect();
         (frame, image::RgbaImage::from_fn(w - origin.0, h - origin.1, |x, _| image::Rgba([shade(x + origin.0), shade(x + origin.0), shade(x + origin.0), 255])))
     }
