@@ -345,6 +345,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             let rows = styled(div().id(id.clone()), &Style { padding: n.style.padding, radius: n.style.radius, ..bare_style() }).size_full().flex().flex_col().gap(px(gap(n, 0.0))).overflow_y_scroll().track_scroll(&handle).children(children(window, cx));
             styled(div().id(ElementId::NamedChild(std::sync::Arc::new(id), "area".into())).relative(), &place)
                 .h(px(h))
+                .when(place.min_height <= 0.0, |el| el.min_h(px(0.0)))
                 .child(rows)
                 .child(overlay_scrollbar(&handle, &state, p))
                 .into_any_element()
@@ -880,9 +881,9 @@ fn list(view: &Rc<View>, n: &Node, i: u32, depth: u32, p: &MandaraPalette, frame
     })
     .with_width_from_item(Some(probe))
     .track_scroll(&scroll)
-    .h(px(h))
-    .w_full();
-    crate::scrollbar::with_scrollbar(rows, &handle, &state, p).w_full().into_any_element()
+    .size_full();
+    // In a column with less room than that, it shrinks and scrolls.
+    crate::scrollbar::with_scrollbar(rows, &handle, &state, p).h(px(h)).min_h(px(0.0)).w_full().into_any_element()
 }
 
 /// The `range` a virtual list's row callback asks the plugin for, if any:
@@ -953,6 +954,61 @@ mod tests {
                         window.draw(cx).clear(cx);
                         enter(window, cx);
                         assert_eq!(HEARD.take(), heard);
+                    }
+                })
+                .unwrap();
+        }]);
+    }
+
+    thread_local! {
+        static VIEWPORTS: std::cell::RefCell<Vec<gpui::ScrollHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A list and a scroll area of 240 px, each in a column of 180 px with a
+    /// header of 40 px above it.
+    struct Bounded;
+    impl gpui::Render for Bounded {
+        fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let node = |id: &str, kind, height: f32, min_height: f32, index, children| Node {
+                id: id.into(), kind, text: String::new(), hint: String::new(), action: String::new(), value: 0.0, min: 0.0, max: 0.0, step: 0.0, index, children,
+                style: Style { height, min_height, ..bare_style() },
+                options: Vec::new(), image: 0, marks: Vec::new(), disabled: false,
+            };
+            let nodes = vec![
+                node("both", Kind::Column, 0.0, 0.0, 0, vec![1, 4]),
+                node("one", Kind::Column, 180.0, 0.0, 0, vec![2, 3]),
+                node("head", Kind::Column, 0.0, 40.0, 0, Vec::new()),
+                node("list", Kind::List, 240.0, 0.0, 20, Vec::new()),
+                node("other", Kind::Column, 180.0, 0.0, 0, vec![5, 6]),
+                node("head2", Kind::Column, 0.0, 40.0, 0, Vec::new()),
+                node("area", Kind::Scroll, 240.0, 0.0, 0, vec![7]),
+                node("tall", Kind::Column, 0.0, 500.0, 0, Vec::new()),
+            ];
+            let sink: Sink = Rc::new(|_, _, _| {});
+            let context = RenderContext { surface: mandara_plugins::wasm::SurfaceKind::Panel, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
+            let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, emoji: None };
+            let (list, area) = (nodes[3].clone(), frame.element_id(&nodes[6], 6));
+            let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+            let drawn = render(View { nodes, root: 0, focus: String::new() }, &palette, &frame, window, cx);
+            // The handles the two keep.
+            let list = window.use_keyed_state(frame.state_key(&list, "scrollbar"), cx, |_, _| -> (gpui::UniformListScrollHandle, Rc<ScrollbarState>) { panic!("the list has none") });
+            let area = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(area), "scrollbar".into()), cx, |_, _| -> (gpui::ScrollHandle, Rc<ScrollbarState>) { panic!("the area has none") });
+            VIEWPORTS.set(vec![list.read(cx).0.0.borrow().base_handle.clone(), area.read(cx).0.clone()]);
+            drawn
+        }
+    }
+
+    #[test]
+    fn what_scrolls_shrinks_into_the_room_its_column_leaves() {
+        crate::test_app::run(&[|cx| {
+            let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| Bounded)).unwrap();
+            gpui::AnyWindowHandle::from(window)
+                .update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    for (handle, content) in VIEWPORTS.take().iter().zip([20.0 * LIST_ROW_H_PX, 500.0]) {
+                        let (tall, below) = (f32::from(handle.bounds().size.height), f32::from(handle.max_offset().y));
+                        assert!((tall - 140.0).abs() < 1.0, "{tall} px tall");
+                        assert!((below - (content - 140.0)).abs() < 1.0, "its end scrolls into view: {below}");
                     }
                 })
                 .unwrap();

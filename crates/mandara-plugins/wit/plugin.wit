@@ -98,8 +98,9 @@ interface ui {
         /// A switch: on when `value` >= 0.5; sends `checked`.
         toggle,
         /// A slider over `min`..`max` (step `step`, 0 = continuous);
-        /// sends `number`. Upright on a vertical bar, and where its
-        /// `style.height` is larger than its `style.width`.
+        /// sends `number`. Upright where its `style.height` is larger than
+        /// a `style.width` it sets, and on a vertical bar unless its
+        /// `style.width` is larger than its `style.height`.
         slider,
         /// A segmented control: `options`, the chosen one at `index`
         /// (raised); sends `choice` with the option's value. It spans its

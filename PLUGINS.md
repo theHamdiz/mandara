@@ -276,7 +276,7 @@ tooltip or image description), `action`, `value`, `min`, `max`, `step`,
 | `meter`, `spacer`, `divider` | Progress (`value` 0–1), flexible space, a thin rule. |
 | `input` | A text field: `text` is its value, `hint` its placeholder; sends `text` while typing and `submit` on Enter. |
 | `toggle` | A switch (on when `value` ≥ 0.5) with `text` as its label; sends `checked`. |
-| `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. It stands upright where its `style.height` is larger than its `style.width`, and on a side bar. |
+| `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. It stands upright where its `style.height` is larger than a `style.width` you set, and on a side bar unless its `style.width` is larger than its `style.height`. |
 | `choice` | A segmented control: `options` (`value`, `label`), the chosen one at `index`, raised; sends `choice`. |
 | `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. With `image` 0 and `text` set to `window:` and a window's id (from `windows.read`), a live picture of that window: see [Window pictures](#window-pictures). |
 | `canvas` | Vector `marks` (`rect`, `ellipse`, `line`) in fractions of the canvas, with a tone, opacity and corner radius: bars, rings, sparklines and charts. Without a width a canvas fills its parent. |
