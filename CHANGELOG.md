@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Plugins can now control the night light, with your permission.
+
+### New
+
+- **Plugins can switch the night light and set its warmth**, if you grant them
+  the night light setting, so a bar item for it is possible. Your place and the
+  apps that pause it stay private.
+
 ## 0.81.1 — 2026-12-31
 
 The changes in this release, taken from its commit history.

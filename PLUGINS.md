@@ -559,7 +559,10 @@ and speed, grain, panels' look, the bars' and side bars' look, the dock's
 look, the sidebar, the launcher's look, notifications' and OSDs'
 placement and look, screen corners, the window switcher's and session
 menu's look, the wallpaper's fill, transition, desktop clock and depth
-split, and the desktop menu's look.
+split, the desktop menu's look, and the night light: `/night_light/enabled`,
+`/night_light/schedule` (`sun`, `fixed` or `always`) and
+`/night_light/night_temperature`. Declare `settings:/night_light` for a bar
+item that switches it and sets its warmth.
 It can never reach (Mandara refuses them whatever you declare, and checks
 again on every request): what runs or opens something (apps, commands,
 hooks, scripts, launcher commands, skills and providers, startup apps,

@@ -256,6 +256,11 @@ pub const PRESENTATION: &[&str] = &[
     "/osd/scale",
     "/osd/show_value",
     "/screen_corners",
+    // The screens' warmth: on or off, when, and how warm. Its place, the
+    // apps that pause it and its gamma stay out.
+    "/night_light/enabled",
+    "/night_light/schedule",
+    "/night_light/night_temperature",
     "/switcher/style",
     "/switcher/thumbnail_width",
     "/switcher/captions",
@@ -681,7 +686,7 @@ macro_rules! sections {
     };
 }
 
-sections!(theme, style, appearance, typography, motion, grain, panels, bars, side_bars, sidebar, wallpaper, desktop, dock, launcher, notifications, osd, screen_corners, switcher, session_menu);
+sections!(theme, style, appearance, typography, motion, grain, panels, bars, side_bars, sidebar, wallpaper, desktop, dock, launcher, notifications, osd, screen_corners, night_light, switcher, session_menu);
 
 /// The section and the pointer inside it, for a resolved, reachable pointer.
 fn split(pointer: &str) -> Result<(&str, &str), String> {
@@ -1115,6 +1120,23 @@ mod tests {
         look["origin_badges"] = Value::Bool(false);
         assert!(write(&mut cfg, "/launcher/look", look).is_err(), "not through a parent either");
         assert_eq!(cfg, before);
+    }
+
+    /// A plugin can switch the night light and set its warmth, and reaches
+    /// nothing else of it: not your place, nor the apps you listed.
+    #[test]
+    fn the_night_light_is_reachable_without_the_place_or_the_apps() {
+        let mut cfg = ShellConfig::default();
+        assert!(valid_scope("/night_light").is_ok());
+        for (pointer, value) in [("/night_light/enabled", serde_json::json!(true)), ("/night_light/schedule", serde_json::json!("always"))] {
+            write(&mut cfg, pointer, value.clone()).unwrap();
+            assert_eq!(read(&cfg, pointer), Ok(value), "{pointer}");
+        }
+        assert!(write(&mut cfg, "/night_light/schedule", serde_json::json!("sometimes")).is_err());
+        assert!(read(&cfg, "/night_light/night_temperature").is_ok());
+        for pointer in ["/night_light", "/night_light/latitude", "/night_light/longitude", "/night_light/excluded_apps", "/night_light/gamma", "/night_light/brightness"] {
+            assert!(read(&cfg, pointer).is_err() && unreachable(pointer).is_some(), "{pointer}");
+        }
     }
 
     #[test]
