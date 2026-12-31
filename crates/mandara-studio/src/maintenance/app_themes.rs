@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use mandara_config::IntegrationsConfig;
 use mandara_i18n::{t, tn};
 use mandara_services::app_themes::apply::AppliedOwner;
-use mandara_theme::templates::{KVANTUM_THEME, Ledger};
+use mandara_theme::templates::{KVANTUM_THEME, Ledger, custom::Template, kvantum_dir};
 
 use super::{Health, Roots, config_in};
 
@@ -51,26 +51,33 @@ fn owner_enabled(integrations: &IntegrationsConfig, app: &str) -> bool {
     }
 }
 
-/// Whether `t` is an enabled hook-only template (no output paths and no GTK
-/// extension, with at least one hook).
-fn is_hook_only_template(t: &mandara_theme::templates::custom::Template) -> bool {
-    t.enabled
-        && t.output_path.iter().next().is_none()
-        && t.output_path_dynamic.is_empty()
-        && t.gtk_extension.is_none()
-        && (!t.pre_hook.is_empty() || !t.post_hook.is_empty())
+/// Whether an enabled template of yours has never been set up, or didn't
+/// finish the last time. One that waits for an app (`requires_path`) may
+/// have been skipped, and one without files or hooks does nothing.
+fn unfinished(owner: &str, template: &Template, ledger: &Ledger, applied: &[AppliedOwner]) -> bool {
+    let writes = template.output_path.iter().next().is_some() || template.gtk_extension.is_some();
+    let hooks = !template.pre_hook.is_empty() || !template.post_hook.is_empty();
+    if !template.enabled || template.requires_path.is_some() || !(writes || hooks) {
+        return false;
+    }
+    let record = applied.iter().find(|entry| entry.owner == owner);
+    if template.gtk_extension.is_some() || !template.post_action.is_empty() {
+        // These never note that they finished.
+        return record.is_none() && !ledger.has(owner);
+    }
+    !record.is_some_and(|entry| entry.completed)
 }
 
-/// Whether `owner` is a currently enabled hook-only user template.
-fn is_hook_only_user_template(integrations: &IntegrationsConfig, owner: &str) -> bool {
-    let Some(id) = owner.strip_prefix("user/") else {
-        return false;
+/// Whether exporting again would write `app`'s missing file at `path`.
+/// Templates that wait for their app are skipped once its folder is gone;
+/// the built-in themes and your other templates make the folder anew.
+fn comes_back(integrations: &IntegrationsConfig, app: &str, path: &Path) -> bool {
+    let waits = match app.split_once('/') {
+        Some(("user", id)) => integrations.app_themes.user.get(id).is_some_and(|t| t.requires_path.is_some()),
+        Some(_) => true,
+        None => false,
     };
-    integrations
-        .app_themes
-        .user
-        .get(id)
-        .is_some_and(is_hook_only_template)
+    !waits || path.parent().is_some_and(Path::is_dir)
 }
 
 /// Regular files under `dir`, recursing into real subdirectories (such as
@@ -152,24 +159,23 @@ fn has_missing_active_output(
 ) -> bool {
     // Any recorded file or import block for an enabled app/template that was
     // deleted from disk needs a re-export even if other apps are still intact.
-    if ledger
-        .files
-        .iter()
-        .any(|(key, entry)| owner_enabled(integrations, &entry.app) && !Path::new(key).is_file())
+    let gone = |app: &str, path: &Path| {
+        owner_enabled(integrations, app) && !path.is_file() && comes_back(integrations, app, path)
+    };
+    if ledger.files.iter().any(|(key, entry)| gone(&entry.app, Path::new(key)))
+        || ledger.blocks.iter().any(|(key, block)| gone(&block.app, block.path.as_deref().unwrap_or_else(|| Path::new(key))))
     {
         return true;
     }
-    if ledger.blocks.iter().any(|(key, block)| {
-        let path = block.path.as_deref().unwrap_or_else(|| Path::new(key));
-        owner_enabled(integrations, &block.app) && !path.is_file()
-    }) {
-        return true;
-    }
     // A link that was already there with the theme selected is left alone and
-    // not recorded, so without a record the link itself is what counts.
+    // not recorded, so without a record a link to our theme is what counts.
     let kvantum_live = match &ledger.kvantum {
         Some(_) => kvantum_link_live(ledger).is_some(),
-        None => config_home.join("Kvantum").join(KVANTUM_THEME).is_dir(),
+        None => {
+            let link = config_home.join("Kvantum").join(KVANTUM_THEME);
+            std::fs::read_link(&link).is_ok()
+                && link.canonicalize().is_ok_and(|to| kvantum_dir(cache_dir).canonicalize().is_ok_and(|theme| to == theme))
+        }
     };
     if integrations.kvantum && integrations.kvantum_apply && !kvantum_live {
         return true;
@@ -224,43 +230,18 @@ fn has_missing_active_output(
         return true;
     }
 
-    // An enabled template recorded in `custom-app-themes.json` without a
-    // completion signature or any ledger output failed before finishing.
-    if applied_owners.iter().any(|entry| {
-        !entry.completed && !ledger.has(&entry.owner) && owner_enabled(integrations, &entry.owner)
-    }) {
-        return true;
-    }
-
-    // Unconditional enabled hook-only user templates must have a completed
-    // entry recorded (templates gated by `requires_path` may legitimately skip).
-    integrations.app_themes.user.iter().any(|(id, template)| {
-        if !is_hook_only_template(template) || template.requires_path.is_some() {
-            return false;
-        }
-        let owner = format!("user/{id}");
-        !applied_owners
-            .iter()
-            .any(|entry| entry.completed && entry.owner == owner)
-    })
+    integrations
+        .app_themes
+        .user
+        .iter()
+        .any(|(id, template)| unfinished(&format!("user/{id}"), template, ledger, applied_owners))
 }
 
-fn completed_hook_only_count(
-    integrations: &IntegrationsConfig,
-    ledger: &Ledger,
-    applied_owners: &[AppliedOwner],
-) -> usize {
+/// Finished templates that leave no file behind: those that only run hooks.
+fn completed_without_files(integrations: &IntegrationsConfig, ledger: &Ledger, applied_owners: &[AppliedOwner]) -> usize {
     applied_owners
         .iter()
-        .filter(|entry| {
-            entry.completed
-                && !ledger.has(&entry.owner)
-                && owner_enabled(integrations, &entry.owner)
-                && match entry.owner.strip_prefix("user/") {
-                    Some(_) => is_hook_only_user_template(integrations, &entry.owner),
-                    None => true,
-                }
-        })
+        .filter(|entry| entry.completed && !ledger.has(&entry.owner) && owner_enabled(integrations, &entry.owner))
         .count()
 }
 
@@ -326,7 +307,7 @@ pub(super) fn check(roots: &Roots) -> Health {
             &[("n", &total)],
         ));
     }
-    let applied_hook_only = completed_hook_only_count(&cfg.integrations, &ledger, &applied_owners);
+    let applied_hook_only = completed_without_files(&cfg.integrations, &ledger, &applied_owners);
     if applied_hook_only > 0 {
         return Health::Ok(tn(
             "1 app theme template applied",
@@ -672,9 +653,69 @@ mod tests {
         write(&theme.join("Mandara.kvconfig"), "[General]\n");
         write(&theme.join("Mandara.svg"), "<svg/>\n");
         assert!(matches!(check(&roots), Health::Warn(_)), "not linked yet");
-        let kvantum = roots.config.parent().unwrap().join("Kvantum");
-        std::fs::create_dir_all(&kvantum).unwrap();
-        std::os::unix::fs::symlink(&theme, kvantum.join("Mandara")).unwrap();
+        let link = roots.config.parent().unwrap().join("Kvantum/Mandara");
+        std::fs::create_dir_all(&link).unwrap();
+        assert!(matches!(check(&roots), Health::Warn(_)), "a folder of the same name isn't our theme");
+        std::fs::remove_dir(&link).unwrap();
+        std::os::unix::fs::symlink(roots.themes(), &link).unwrap();
+        assert!(matches!(check(&roots), Health::Warn(_)), "nor is a link elsewhere");
+        for to in [theme.clone(), Path::new("../../cache/mandara/themes/kvantum/Mandara").into()] {
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink(&to, &link).unwrap();
+            assert!(check(&roots).is_ok(), "{}", to.display());
+        }
+    }
+
+    /// Your own templates count once their update finished, whatever else is
+    /// exported; ones that may be skipped or do nothing never ask for one.
+    #[test]
+    fn your_templates_are_judged_by_whether_they_finished() {
+        let (dir, roots) = sandbox();
+        let output = dir.path().join("external/mine.conf");
+        write(&roots.themes().join("foot.ini"), "[colors]\n");
+        let config = |template: &str| write(&roots.config_file(), &format!("[integrations]\nfoot = true\n[integrations.app_themes.user.mine]\nenabled = true\n{template}\n"));
+        let applied = |signature: &str| write(&roots.app_themes_applied(), &format!(r#"{{"entries":{{"user/mine":{{"directory":"/tmp","command":null,"environment":[],"signature":{signature}}}}}}}"#));
+
+        // Never exported, though Foot is.
+        let writes = format!("content = \"x\"\noutput_path = {output:?}\npost_hook = \"false\"");
+        config(&writes);
+        assert!(matches!(check(&roots), Health::Warn(_)));
+        // Its file is there, but the hook after it failed.
+        let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
+        ledger.put_file("user/mine", &output, "x").unwrap();
+        ledger.store(&roots.app_themes_ledger()).unwrap();
+        applied("null");
+        assert!(matches!(check(&roots), Health::Warn(_)));
+        applied("\"done\"");
+        assert!(check(&roots).is_ok());
+
+        // Finished, and its command named no file.
+        std::fs::remove_file(roots.app_themes_ledger()).unwrap();
+        config("content = \"x\"\noutput_path_dynamic = \"true\"\npost_hook = \"true\"");
+        assert!(check(&roots).is_ok());
+        // Waiting for its app, it may have been skipped.
+        std::fs::remove_file(roots.app_themes_applied()).unwrap();
+        config(&format!("{writes}\nrequires_path = \"/nowhere/app\""));
+        assert!(check(&roots).is_ok());
+        // Nothing to write or run.
+        config("content = \"x\"");
+        assert!(check(&roots).is_ok());
+    }
+
+    /// An app that is gone took its theme along: its template is skipped, so
+    /// exporting again wouldn't bring the file back.
+    #[test]
+    fn a_removed_app_does_not_ask_for_its_theme() {
+        let (dir, roots) = sandbox();
+        write(&roots.config_file(), "[integrations]\nfoot = true\n[integrations.app_themes]\nenabled = [\"official:btop\"]\n");
+        write(&roots.themes().join("foot.ini"), "[colors]\n");
+        let theme = dir.path().join("external/btop/mandara.theme");
+        let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
+        ledger.put_file("official:btop/btop", &theme, "x").unwrap();
+        ledger.store(&roots.app_themes_ledger()).unwrap();
+        std::fs::remove_file(&theme).unwrap();
+        assert!(matches!(check(&roots), Health::Warn(_)), "only the file is gone");
+        std::fs::remove_dir(theme.parent().unwrap()).unwrap();
         assert!(check(&roots).is_ok());
     }
 
