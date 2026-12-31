@@ -4,6 +4,8 @@
 //! closely doubles the wait before the next, up to [`MAX_HOLD`]; a plugin
 //! that pauses starts over.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

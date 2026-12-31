@@ -1,5 +1,7 @@
 //! Borrow running tasks first without collecting a temporary display order.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_services::progress::{Status, Task};
 
 /// Keeps each status group's snapshot order; callers apply their visible row limit.

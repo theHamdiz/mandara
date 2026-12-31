@@ -1,5 +1,7 @@
 //! Shared keyboard activation for panel controls with pointer handlers.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 use gpui::{App, Div, InteractiveElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window};
 use mandara_core::ToGpui as _;

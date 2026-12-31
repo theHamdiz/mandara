@@ -1,5 +1,7 @@
 //! A running read and one replaceable successor; closing drops the successor.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 pub(super) struct Slot<T> {
     running: bool,
     next: Option<T>,

@@ -1,5 +1,7 @@
 //! Copy complete themed reading cards as PNGs, with one lazy bounded export job.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 mod document;
 pub(crate) mod jobs;
 mod paint;

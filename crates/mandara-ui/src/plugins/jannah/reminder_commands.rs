@@ -2,6 +2,8 @@
 //! one answers with the times of the day and the next one due, so a change
 //! shows what it did.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use chrono::{DateTime, Local, SecondsFormat, Utc};
 use gpui::App;
 use mandara_i18n::{t, tf, tk};

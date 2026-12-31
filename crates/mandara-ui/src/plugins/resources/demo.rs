@@ -8,6 +8,8 @@
 //! real hardware. Process lists and the hostname stay real (in a sandbox
 //! they are the sandbox's own).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::f32::consts::TAU;
 use std::sync::OnceLock;
 use std::time::Instant;

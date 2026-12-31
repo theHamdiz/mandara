@@ -1,5 +1,7 @@
 //! Cached task metadata resolves its status and colours against the live frame.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_i18n::t;
 use mandara_services::progress::{Status, Task};
 use mandara_theme::{Color, MandaraPalette};

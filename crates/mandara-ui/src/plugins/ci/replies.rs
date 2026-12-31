@@ -1,5 +1,7 @@
 //! Command replies are serialized only when a caller is waiting.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use async_channel::Sender;
 
 pub(super) fn send(waiters: &[Sender<Result<String, String>>], serialize: impl FnOnce() -> String) {

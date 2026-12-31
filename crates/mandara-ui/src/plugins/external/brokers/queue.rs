@@ -1,5 +1,7 @@
 //! Shared limits for blocking broker work, including cancelled requests.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::VecDeque;
 
 /// Callers of the same short lookup share one result, with a bounded waiter list.

@@ -1,5 +1,7 @@
 //! The current reminder, its displayed meaning and citations, in the same crown.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{AnyElement, Window};
 use mandara_i18n::t;
 use mandara_services::jannah::{catalog, meanings};

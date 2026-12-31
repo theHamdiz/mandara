@@ -1,5 +1,7 @@
 //! The list of keyboard layouts a right-click on the bar item opens.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

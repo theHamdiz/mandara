@@ -1,5 +1,7 @@
 //! A backup's presentation is prepared off the UI thread for the current language.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::SharedString;
 use mandara_i18n::{Lang, t, tf};
 use mandara_services::backups::Snapshot;

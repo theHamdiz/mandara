@@ -4,6 +4,8 @@
 //! colour from the theme rather than a full highlighter, and runs once per
 //! entry when its row is first shown.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::ops::Range;
 
 /// What a run of a line is.

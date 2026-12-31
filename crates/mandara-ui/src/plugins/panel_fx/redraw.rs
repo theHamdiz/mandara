@@ -1,5 +1,7 @@
 //! Per-view redraw deadlines. Replaced timers cannot invalidate a newer frame.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

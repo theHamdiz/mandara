@@ -1,5 +1,7 @@
 //! One export owns the worker slot until all of its work has finished.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

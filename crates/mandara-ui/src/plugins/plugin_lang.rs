@@ -11,6 +11,8 @@
 //! The peek bar steps a panel's "today" item back and forth for a look
 //! only: it never marks anything done or read and is forgotten on restart.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 
 use chrono::NaiveDate;

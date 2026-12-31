@@ -1,5 +1,7 @@
 //! A bounded software strip, using the reading cards' existing ornament geometry.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_theme::Color;
 use tiny_skia::{GradientStop, LinearGradient, Paint, PixmapMut, Point, SpreadMode, Transform};
 

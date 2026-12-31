@@ -1,5 +1,7 @@
 //! A focused permission inspector: explicit grants, clear scope and persistent Undo.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
