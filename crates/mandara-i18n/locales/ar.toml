@@ -13089,7 +13089,7 @@
 "Themes, wallpapers, icons and fonts" = "السمات والخلفيات والأيقونات والخطوط"
 "Volume, sound devices and equalizer" = "مستوى الصوت وأجهزة الصوت والمُعادِل"
 "Weather, feeds and online services" = "الطقس والموجزات والخدمات عبر الإنترنت"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "مهما سمحت به هنا، يظل Mandara يسألك في كل مرة قبل أن توقف إضافةٌ هذا الحاسوب أو تعيد تشغيله، أو تثبّت شيئًا أو تزيله، أو تشغّل برنامجًا أو تفتح ملفات. وتبقى كلمات المرور والأذونات والإضافات الأخرى وملف إعدادات Mandara بعيدة عن متناولها."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "مهما سمحت به هنا، يظل Mandara يسألك في كل مرة قبل أن توقف إضافةٌ هذا الحاسوب أو تعيد تشغيله، أو تثبّت برمجيات أو تزيلها، أو تشغّل برنامجًا أو تفتح ملفات. وتبقى كلمات المرور والأذونات والإضافات الأخرى وملف إعدادات Mandara بعيدة عن متناولها."
 "Wi-Fi, network and VPN" = "‏Wi-Fi والشبكة وVPN"
 "Windows, workspaces and compositor" = "النوافذ ومساحات العمل والمُركِّب"
 "Your location and time zone" = "موقعك ومنطقتك الزمنية"

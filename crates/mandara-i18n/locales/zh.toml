@@ -12992,7 +12992,7 @@
 "Themes, wallpapers, icons and fonts" = "主题、壁纸、图标和字体"
 "Volume, sound devices and equalizer" = "音量、声音设备和均衡器"
 "Weather, feeds and online services" = "天气、订阅源和在线服务"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "无论您在此允许什么，插件在关闭或重启此计算机、安装或移除内容、运行程序或打开文件之前，Mandara 每次仍会询问您。密码、权限、其他插件和 Mandara 的设置文件始终无法触及。"
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "无论您在此允许什么，插件在关闭或重启此计算机、安装或移除软件、运行程序或打开文件之前，Mandara 每次仍会询问您。密码、权限、其他插件和 Mandara 的设置文件始终无法触及。"
 "Wi-Fi, network and VPN" = "Wi-Fi、网络和 VPN"
 "Windows, workspaces and compositor" = "窗口、工作区和合成器"
 "Your location and time zone" = "您的位置和时区"

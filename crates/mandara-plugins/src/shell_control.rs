@@ -209,7 +209,11 @@ use Area as A;
 use Level::{Ask, Change, ChangeAfterClick as Click, Never, Read, ReadAfterClick as Peek};
 
 /// Every command of the shell with its area and level. A line longer than a
-/// command's path is about its first arguments.
+/// command's path is about its first arguments, [`ANY`] being any word.
+///
+/// What goes to an address or a path the plugin chose, runs something, adds
+/// trust or switches another plugin on asks, however harmless it looks: a
+/// click in the plugin says nothing about where it leads.
 pub const TABLE: &[(Area, Level, &[&str])] = &[
     (A::Audio, Read, &["audio devices", "audio status", "audio streams", "audio mute-all status", "sound list", "sounds status", "sounds themes", "equalizer status", "equalizer presets"]),
     (A::Audio, Change, &[
@@ -225,7 +229,8 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
         "media next", "media play-pause", "media previous", "media seek", "media volume set", "radio favourite", "radio mute", "radio next", "radio pause", "radio play", "radio previous", "radio sleep", "radio stop",
         "radio toggle", "radio volume", "soundscapes pause", "soundscapes play", "soundscapes preset", "soundscapes sleep", "soundscapes toggle", "soundscapes volume",
     ]),
-    (A::Media, Click, &["radio add", "radio remove"]),
+    (A::Media, Click, &["radio remove"]),
+    (A::Media, Ask, &["radio add"]),
     (A::Display, Read, &["brightness status", "display brightness status", "display list", "display profile list", "nightlight status"]),
     (A::Display, Change, &["brightness down", "brightness set", "brightness up", "display brightness", "nightlight", "nightlight preview", "nightlight schedule", "nightlight temperature"]),
     (A::Display, Click, &["display confirm", "display dismiss", "display persist", "display profile apply", "display profile delete", "display profile save", "display revert", "display set", "display test", "display unpersist"]),
@@ -235,30 +240,33 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
     ]),
     (A::Appearance, Change, &[
         "cursor apply", "depth place-clock", "depth regenerate", "fonts reload", "icons apply", "icons reload", "look apply", "motion preset", "studio look apply", "studio look follow-shell", "theme apps catalog",
-        "theme desktop-colors", "theme mode", "theme next", "theme set", "theme wallpaper", "wallgen cancel", "wallgen generate", "wallgen recipe random", "wallgen recipe set", "wallgen recipe variation", "wallgen schedule",
+        "theme desktop-colors", "theme mode", "theme next", "theme set", "theme wallpaper", "wallgen cancel", "wallgen recipe random", "wallgen recipe set", "wallgen recipe variation",
         "wallpaper depth-mask", "wallpaper next", "wallpaper picker", "wallpaper random", "wallpaper slideshow", "wallpaper slideshow hours", "wallpaper slideshow interval", "wallpaper slideshow next",
         "wallpaper slideshow option", "wallpaper slideshow order", "wallpaper slideshow previous", "wallpaper slideshow transition",
     ]),
     // These take a path, delete something, or fetch a file.
     (A::Appearance, Click, &[
-        "cursor remove", "depth download", "fonts sources refresh", "fonts sync", "icons remove", "look delete", "look duplicate", "look rename", "look restore", "look save", "theme apps disable", "theme seeds", "wallgen remix",
-        "wallpaper output", "wallpaper render-preview", "wallpaper set", "wallpaper slideshow folder", "wallpaper slideshow playlist", "wallpaper slideshow source",
+        "fonts sources refresh", "fonts sync", "look delete", "look duplicate", "look rename", "look restore", "look save", "theme apps disable", "theme seeds", "wallgen generate",
+        "wallgen remix", "wallpaper output", "wallpaper set", "wallpaper slideshow folder", "wallpaper slideshow playlist", "wallpaper slideshow source",
     ]),
     (A::Appearance, Ask, &[
-        "boot apply", "boot import", "boot install", "boot restore", "cursor import", "cursor install", "fonts install", "fonts remove", "fonts sources add", "fonts sources remove", "icons import", "icons install", "look export",
-        "look import", "theme apps enable", "theme apps import", "theme export",
+        "boot apply", "boot import", "boot install", "boot restore", "cursor import", "cursor install", "cursor remove", "depth download", "fonts install", "fonts remove", "fonts sources add", "fonts sources remove", "icons import",
+        "icons install", "icons remove", "look export", "look import", "theme apps enable", "theme apps import", "theme export", "wallgen schedule",
     ]),
+    // Writes a picture over any file it is given.
+    (A::Appearance, Never, &["wallpaper render-preview"]),
     (A::Layout, Read, &["bars list", "dock status", "hotcorners status", "keybinds list", "launcher looks", "osd kinds", "panel floating", "profile list", "shell state", "side-bars status", "sidebar tab list"]),
     (A::Layout, Change, &[
         "bar display", "bar hide", "bar layout", "bar position", "bar show", "bar style", "bar toggle", "bars disable", "bars enable", "bars layout", "bars name", "bars position", "bars primary", "bars reorder", "bars style",
         "desktop edit", "desktop menu", "desktop widgets", "dock", "dock add", "dock applications", "dock move", "dock pin", "dock toggle-pin", "dock unpin", "keybinds hide", "keybinds show", "keybinds toggle", "launcher",
         "launcher look", "launcher placement", "menu", "osd", "osd show", "panel", "panel dock", "panel float", "panel pin", "panel unpin", "side-bar pin", "side-bar show", "side-bar style", "side-bars", "side-bars join",
-        "sidebar", "sidebar pin", "sidebar tab add", "sidebar tab icon", "sidebar tab move", "sidebar tab open", "sidebar tab rename", "sidebar tab widget add", "sidebar tab widget move", "sidebar tab widget remove", "studio",
+        "sidebar", "sidebar pin", "sidebar tab add", "sidebar tab icon", "sidebar tab move", "sidebar tab open", "sidebar tab rename", "sidebar tab widget move", "sidebar tab widget remove", "studio",
     ]),
-    // A corner does whatever the person chose for it.
-    (A::Layout, Click, &["bars add", "bars duplicate", "bars remove", "hotcorners trigger", "profile delete", "profile save", "sidebar tab remove"]),
-    // A profile may hold every setting, an older choice of permissions too.
-    (A::Layout, Ask, &["profile apply"]),
+    (A::Layout, Click, &["bars add", "bars duplicate", "bars remove", "profile delete", "profile save", "sidebar tab remove"]),
+    // A corner does whatever the person chose for it, a program included. A
+    // profile may hold every setting, an older choice of permissions too. A
+    // card switches its plugin on.
+    (A::Layout, Ask, &["hotcorners trigger", "profile apply", "sidebar tab widget add"]),
     // Presses another plugin's button.
     (A::Layout, Never, &["desktop widgets press"]),
     (A::Network, Read, &[
@@ -276,13 +284,13 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
     (A::Bluetooth, Read, &["bluetooth adapters", "bluetooth agent", "bluetooth status"]),
     (A::Bluetooth, Change, &["bluetooth refresh", "bluetooth scan"]),
     // Any of these can take the keyboard or mouse away.
-    (A::Bluetooth, Click, &["bluetooth adapter", "bluetooth auto-connect", "bluetooth connect", "bluetooth connect-trusted", "bluetooth disconnect", "bluetooth pair", "bluetooth power", "bluetooth rename"]),
-    (A::Bluetooth, Ask, &["bluetooth forget", "bluetooth trust"]),
+    (A::Bluetooth, Click, &["bluetooth adapter", "bluetooth auto-connect", "bluetooth connect", "bluetooth connect-trusted", "bluetooth disconnect", "bluetooth power", "bluetooth rename"]),
+    (A::Bluetooth, Ask, &["bluetooth forget", "bluetooth pair", "bluetooth trust"]),
     (A::Bluetooth, Never, &["bluetooth pairing-demo"]),
     (A::Power, Read, &["idle status", "power alerts", "power battery", "power history", "power status", "presentation status"]),
-    (A::Power, Change, &["idle fade-preview", "idle keep-awake", "keep-awake", "power alert-test", "power cycle", "power profile", "presentation off", "presentation on", "presentation toggle"]),
-    // Switching idle off also stops the screen locking itself.
-    (A::Power, Click, &["idle enable", "power charge-limit"]),
+    (A::Power, Change, &["power cycle", "power profile", "presentation off"]),
+    // Switching idle off, or staying awake, stops the screen locking itself.
+    (A::Power, Click, &["idle enable", "idle fade-preview", "idle keep-awake", "keep-awake", "power alert-test", "power charge-limit", "presentation on", "presentation toggle"]),
     (A::Session, Read, &["session boot-entries", "session entries"]),
     (A::Session, Change, &["session menu"]),
     (A::Session, Click, &["lock", "session do lock", "session do suspend", "session run lock", "session run suspend"]),
@@ -300,25 +308,29 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
     (A::Apps, Read, &["apps autostart list", "apps defaults", "apps installed", "apps jobs", "apps owner", "apps preferred", "launcher emoji", "tray status"]),
     // Everything the launcher finds, and which apps are used when.
     (A::Apps, Peek, &["launcher search", "launcher usage list"]),
-    (A::Apps, Change, &["launcher hide", "launcher icon", "launcher pin", "launcher rename", "launcher synonyms", "launcher unhide", "launcher unpin", "tray open"]),
+    (A::Apps, Change, &["launcher pin", "launcher unhide", "launcher unpin", "tray open"]),
     (A::Apps, Click, &[
-        "apps autostart disable", "apps autostart remove", "apps con", "apps jobs cancel", "apps playhead", "apps skwir", "launcher usage reset", "tray activate", "tray click", "tray menu", "tray scroll", "tray secondary",
+        "apps autostart disable", "apps autostart remove", "apps con", "apps jobs cancel", "apps playhead", "apps skwir", "launcher hide", "launcher icon", "launcher rename", "launcher synonyms", "launcher usage reset",
+        "tray activate", "tray click", "tray menu", "tray scroll", "tray secondary",
     ]),
     (A::Apps, Ask, &["apps autostart add", "apps autostart enable", "apps default set", "apps install", "apps jobs trash-file", "apps uninstall", "launcher run"]),
-    (A::Notifications, Read, &["notifications list", "notifications rules list", "notifications status", "progress list"]),
+    (A::Notifications, Read, &["notifications rules list", "notifications status", "progress list"]),
     (A::Notifications, Change, &[
         "notifications clear", "notifications dismiss", "notifications dnd", "notifications send", "progress clear", "progress done", "progress fail", "progress remove", "progress set", "progress start", "progress touch", "progress wait",
     ]),
     (A::Notifications, Click, &["notifications invoke", "notifications reply", "notifications rules add", "notifications rules remove"]),
+    // Messages and one-time codes.
+    (A::Notifications, Peek, &["notifications list"]),
     (A::Clipboard, Read, &["clipboard kinds"]),
     (A::Clipboard, Peek, &["clipboard collection show", "clipboard collections", "clipboard kind", "clipboard list", "clipboard search", "clipboard view"]),
     (A::Clipboard, Change, &["clipboard collection add", "clipboard collection create", "clipboard collection remove", "clipboard collection rename", "clipboard pin", "clipboard unpin"]),
-    (A::Clipboard, Click, &["clipboard clear", "clipboard collection delete", "clipboard copy", "clipboard delete", "clipboard edit", "clipboard record"]),
+    (A::Clipboard, Click, &["clipboard clear", "clipboard collection delete", "clipboard copy", "clipboard delete", "clipboard record"]),
+    (A::Clipboard, Ask, &["clipboard copy * paste", "clipboard edit"]),
     (A::Capture, Read, &["color-picker history", "color-picker show", "record backends", "record recent", "record status"]),
     (A::Capture, Change, &["color-picker clear", "color-picker select", "record pause", "record stop"]),
-    (A::Capture, Click, &["color-picker demo", "color-picker pick", "panel capture", "record", "screenshot"]),
+    (A::Capture, Click, &["color-picker demo", "color-picker pick", "record", "screenshot"]),
     // Reads the text of any file it is given.
-    (A::Capture, Ask, &["ocr"]),
+    (A::Capture, Ask, &["ocr", "panel capture"]),
     (A::Planner, Read, &[
         "breaks status", "calendar", "calendar day", "calendar event list", "clock now", "notes list", "notes search", "notes show", "notes topics", "notes topics show", "pomodoro status", "todo list", "todo lists", "todo lists show",
         "world-clock at", "world-clock list", "world-clock search",
@@ -330,25 +342,29 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
         "notes topics color", "notes topics move", "notes topics rename", "pomodoro", "todo add", "todo done", "todo lists add", "todo lists color", "todo lists move", "todo lists rename", "todo move", "todo undo", "world-clock add",
         "world-clock remove",
     ]),
-    (A::Planner, Click, &["calendar add", "calendar event edit", "calendar event remove", "calendar remove", "notes delete", "notes topics remove", "todo clear-done", "todo lists remove", "todo remove"]),
-    (A::Planner, Ask, &["notes export"]),
+    (A::Planner, Click, &["calendar event edit", "calendar event remove", "calendar remove", "notes delete", "notes topics remove", "todo clear-done", "todo lists remove", "todo remove"]),
+    (A::Planner, Ask, &["calendar add", "notes export"]),
     (A::Files, Read, &["backups list", "backups storage mounts", "dock stack list", "dock trash status", "drives list", "share status", "stash", "stash list"]),
     (A::Files, Change, &["stash hide", "stash new", "stash restore", "stash show"]),
     (A::Files, Click, &[
-        "backups cancel", "backups check", "backups start", "dock stack", "drives eject", "drives lock", "drives mount", "drives open", "drives unmount", "share stop", "stash add", "stash clear", "stash close",
+        "backups cancel", "backups check", "backups start", "dock stack", "drives eject", "drives lock", "drives mount", "drives unmount", "share stop", "stash add", "stash clear", "stash close",
     ]),
     (A::Files, Ask, &[
         "backups cleanup confirm", "backups cleanup locations", "backups cleanup preview", "backups cleanup review", "backups init", "backups restore", "backups storage confirm", "backups storage inspect", "backups storage preview",
-        "dock trash", "drives unlock", "share clipboard", "share file", "share screenshot", "share text",
+        "dock trash", "drives open", "drives unlock", "share clipboard", "share file", "share screenshot", "share text",
     ]),
     (A::System, Read, &[
         "containers list", "containers stats", "crashes list", "diagnostics frames", "diagnostics memory", "diagnostics views", "hooks list", "hooks status", "info", "language list", "permissions apps", "permissions inspect", "ping",
-        "ports list", "privacy status", "processes list", "screentime app", "screentime today", "screentime week", "services failed", "services list", "services status", "system resources",
+        "ports list", "privacy status", "screentime app", "screentime today", "screentime week", "services failed", "services list", "services status", "system resources",
     ]),
-    (A::System, Peek, &["containers logs", "crashes info", "services logs"]),
+    // Command lines can hold passwords.
+    (A::System, Peek, &["containers logs", "crashes info", "processes list", "services logs"]),
     (A::System, Change, &["crashes seen", "diagnostics views reset"]),
-    (A::System, Click, &["containers pause", "containers restart", "containers start", "containers stop", "containers unpause", "language set", "screentime track"]),
-    (A::System, Ask, &["hooks test", "ports kill", "processes kill", "screentime reset", "services disable", "services enable", "services restart", "services start", "services stop"]),
+    (A::System, Click, &["language set", "screentime track"]),
+    (A::System, Ask, &[
+        "containers pause", "containers restart", "containers start", "containers stop", "containers unpause", "hooks test", "ports kill", "processes kill", "screentime reset", "services disable", "services enable",
+        "services restart", "services start", "services stop",
+    ]),
     // Permissions, secrets, plugins and the settings file (a plugin has
     // `settings:` for its share of that), and previews that pass for real
     // security prompts.
@@ -362,15 +378,20 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
     (A::Updates, Click, &["updates cancel"]),
     (A::Updates, Ask, &["updates apply", "updates nixos run", "updates run"]),
     (A::Devices, Read, &["home states", "phone devices"]),
-    (A::Devices, Click, &["home action", "phone action", "phone send"]),
+    (A::Devices, Click, &["home action * toggle", "phone action * ping", "phone action * reject", "phone action * ring", "phone send"]),
+    // A scene or a script may open a door; pairing trusts a device.
+    (A::Devices, Ask, &["home action", "phone action"]),
     (A::Web, Read, &["ci status", "feeds items", "feeds list", "git list", "reddit status", "reddit subscriptions", "weather"]),
     (A::Web, Change, &["ci refresh", "feeds read", "feeds read-all", "feeds refresh", "feeds save", "feeds unread", "feeds unsave", "git refresh", "reddit posts", "reddit thread", "universe search", "weather refresh"]),
-    (A::Web, Click, &["feeds discover", "feeds subscribe", "feeds unsubscribe", "git fetch", "reddit open", "reddit subscribe", "reddit unsubscribe", "universe open"]),
-    (A::Web, Ask, &["feeds export", "feeds import"]),
+    (A::Web, Click, &["feeds unsubscribe", "reddit open", "reddit subscribe", "reddit unsubscribe"]),
+    // These go to any address, which can carry text away; `git fetch` runs
+    // what the repository's own settings say.
+    (A::Web, Ask, &["feeds discover", "feeds export", "feeds import", "feeds refresh *", "feeds subscribe", "git fetch", "universe open"]),
     (A::Ai, Read, &["agent status", "ai loaded", "ai models", "models list", "translate languages"]),
     (A::Ai, Change, &["ai chat stop"]),
     // Sends text out, downloads gigabytes or fills the graphics card.
-    (A::Ai, Click, &["agent prepare", "agent preview", "agent purge", "ai chat new", "ai chat send", "ai load", "ai unload", "models download", "models remove", "translate text"]),
+    (A::Ai, Click, &["agent preview", "ai chat new", "ai chat send", "ai load", "ai unload", "translate text"]),
+    (A::Ai, Ask, &["agent prepare", "agent purge", "models download", "models remove"]),
     (A::Location, Read, &["location", "time", "time zones"]),
     (A::Location, Click, &["location geocode", "location locate", "location search", "location set"]),
     (A::Location, Ask, &["time auto", "time zone"]),
@@ -391,7 +412,7 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
 /// States `subscribe` can follow: the shell already keeps them, so telling
 /// a plugin about a change costs no process and no polling.
 pub const WATCHED: &[&str] = &[
-    "audio status", "audio streams", "bars list", "bluetooth status", "dock status", "media status", "network status", "nightlight status", "notifications list", "notifications status", "privacy status", "side-bars status", "theme current",
+    "audio status", "bars list", "bluetooth status", "dock status", "media status", "network status", "nightlight status", "notifications status", "privacy status", "side-bars status", "theme current",
     "wallpaper current", "weather", "window active", "window list", "workspace list",
 ];
 
@@ -399,7 +420,7 @@ pub const WATCHED: &[&str] = &[
 /// older one that still waits pointless (a slider being dragged).
 const SETTERS: &[&str] = &[
     "audio mic volume set", "audio stream volume", "audio volume set", "brightness set", "display brightness", "equalizer band", "equalizer preamp", "media seek", "media volume set", "nightlight preview", "nightlight temperature",
-    "progress set", "radio volume", "soundscapes volume",
+    "radio volume", "soundscapes volume",
 ];
 
 /// What `words` sets, without the value, when it is one of [`SETTERS`].
@@ -418,6 +439,9 @@ pub struct Rule {
     pub words: usize,
 }
 
+/// Stands for any one word in a line of [`TABLE`]: `home action * toggle`.
+pub const ANY: &str = "*";
+
 /// The longest line of [`TABLE`] that `words` starts with.
 pub fn rule(words: &[String]) -> Option<Rule> {
     let first = words.first()?;
@@ -429,7 +453,7 @@ pub fn rule(words: &[String]) -> Option<Rule> {
                 continue;
             }
             let count = line.split(' ').count();
-            if count <= words.len() && best.is_none_or(|b| count > b.words) && line.split(' ').zip(words).all(|(a, b)| a == b) {
+            if count <= words.len() && best.is_none_or(|b| count > b.words) && line.split(' ').zip(words).all(|(a, b)| a == ANY || a.eq_ignore_ascii_case(b)) {
                 best = Some(Rule { area: *area, level: *level, words: count });
             }
         }
@@ -495,6 +519,13 @@ pub fn check(rule: Option<Rule>, words: &[String], area: Area, control: bool, ac
     Ok(rule)
 }
 
+/// The longer lines about `path`'s arguments, with their levels: `home
+/// action` has `* toggle`.
+pub fn choices(path: &str) -> impl Iterator<Item = (&'static str, Level)> {
+    let owned = path.to_string();
+    TABLE.iter().flat_map(|(_, level, lines)| lines.iter().map(move |line| (*line, *level))).filter_map(move |(line, level)| Some((line.strip_prefix(owned.as_str())?.strip_prefix(' ')?, level)))
+}
+
 /// Text of a plugin's as the shell may show it in its own question: control
 /// characters and the ones that reorder or hide text become a visible mark.
 pub fn plain(text: &str) -> String {
@@ -551,9 +582,36 @@ mod tests {
         assert_eq!(level("switcher bind"), Some(Level::Never));
         assert_eq!(level("dock trash status"), Some(Level::Read));
         assert_eq!(level("dock trash empty confirm"), Some(Level::Ask));
+        // The same command, by what it is asked to do.
+        assert_eq!(level("home action light.studio toggle"), Some(Level::ChangeAfterClick));
+        assert_eq!(level("home action script.open_door activate"), Some(Level::Ask));
+        assert_eq!(level("phone action 1 accept"), Some(Level::Ask));
+        assert_eq!(level("phone action 1 ring"), Some(Level::ChangeAfterClick));
+        assert_eq!(level("clipboard copy 4"), Some(Level::ChangeAfterClick));
+        assert_eq!(level("clipboard copy 4 paste"), Some(Level::Ask));
+        assert_eq!(level("feeds refresh"), Some(Level::Change));
+        assert_eq!(level("feeds refresh https://example.org/?q=secret"), Some(Level::Ask));
+        // Capitals don't get around a stricter line.
+        assert_eq!(level("switcher BIND"), Some(Level::Never));
         // A word that only starts alike isn't the command.
         assert_eq!(level("audiophile status"), None);
         assert_eq!(level(""), None);
+    }
+
+    /// Found by reading what each command does: private answers, addresses
+    /// and paths a plugin picks, new trust and other plugins.
+    #[test]
+    fn what_looks_harmless_but_is_not_needs_more_than_a_grant() {
+        for line in ["notifications list", "processes list", "launcher search x", "clipboard list", "services logs x"] {
+            assert_eq!(level(line), Some(Level::ReadAfterClick), "{line}");
+        }
+        for line in ["sidebar tab widget add Focus other-plugin", "feeds subscribe https://a.example", "feeds discover a.example", "calendar add https://a.example", "radio add https://a.example", "universe open https://a.example", "git fetch /tmp/x", "bluetooth pair x", "wallgen schedule on --keep 1", "hotcorners trigger top-left", "containers start x"] {
+            assert_eq!(level(line), Some(Level::Ask), "{line}");
+        }
+        for line in ["keep-awake on", "idle keep-awake on", "presentation on"] {
+            assert_eq!(level(line), Some(Level::ChangeAfterClick), "{line}");
+        }
+        assert!(!WATCHED.iter().any(|w| level(w) != Some(Level::Read)), "a followed state needs no click, so it holds nothing private");
     }
 
     #[test]
@@ -566,7 +624,7 @@ mod tests {
 
     #[test]
     fn secrets_permissions_and_other_plugins_are_out_of_reach() {
-        for line in ["config set /plugins/grants {}", "config show", "plugins enable x", "plugins run a b", "permissions set a b c d true", "authenticator code mail", "keepassxc unlock", "polkit demo", "network hotspot share", "lock --demo", "desktop widgets press a b"] {
+        for line in ["config set /plugins/grants {}", "config show", "plugins enable x", "plugins run a b", "permissions set a b c d true", "authenticator code mail", "keepassxc unlock", "polkit demo", "network hotspot share", "lock --demo", "desktop widgets press a b", "wallpaper render-preview ~/.config/mandara/config.toml"] {
             let words = split(line);
             for area in Area::ALL {
                 assert!(check(rule(&words), &words, area, true, true).is_err(), "{line}");

@@ -19,7 +19,7 @@
 // AI agents: follow the rules for plugin code in docs/performance.md.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::App;
@@ -55,10 +55,25 @@ struct Pace {
     /// Commands over the allowance, oldest first. Each plugin has at most as
     /// many as it may have requests open.
     waiting: Vec<Job>,
+    /// What a plugin's commands are setting now: the next value for it
+    /// waits, so a slow service never gets a queue of a slider's old ones.
+    setting: HashSet<(String, Vec<String>)>,
     scheduled: bool,
 }
 
+impl Job {
+    /// The thing it sets, if a newer value replaces an older one.
+    fn target(&self) -> Option<(String, Vec<String>)> {
+        shell_control::setter(&self.words).map(|t| (self.plugin.clone(), t.to_vec()))
+    }
+}
+
 impl Pace {
+    /// Whether an earlier value for what `job` sets is still on its way.
+    fn held(&self, job: &Job) -> bool {
+        !self.setting.is_empty() && job.target().is_some_and(|t| self.setting.contains(&t))
+    }
+
     /// Takes one command from `plugin`'s allowance, or says how long until
     /// there is one.
     fn take(&mut self, plugin: &str, now: Instant) -> Result<(), Duration> {
@@ -91,6 +106,8 @@ struct Following {
     observers: Option<(gpui::Subscription, gpui::Subscription)>,
     /// The config changed since the last look.
     config_changed: bool,
+    /// States that said themselves that they changed ([`changed_now`]).
+    touched: Vec<&'static str>,
     pending: bool,
 }
 
@@ -122,6 +139,9 @@ fn allowed(plugin: &str, capability: &Capability, words: &[String], cx: &App) ->
     Ok((rule.level, resolved.spec.summary))
 }
 
+/// Nothing a plugin opens may cover the shell's question or take its keys.
+const QUESTION_OPEN: &str = "the person is being asked about a plugin's request; try again after";
+
 fn is_open(plugin: &str, id: u64) -> bool {
     loaded(plugin).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.is_open(id)))
 }
@@ -142,8 +162,11 @@ pub(super) fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Valu
     if level == Level::Ask {
         return ask(job, summary, cx);
     }
+    if !level.reads() && crate::plugin_question::is_open(cx) {
+        return Some(Err(QUESTION_OPEN.into()));
+    }
     // First come, first served: nothing overtakes a command that waits.
-    let queued = PACE.with_borrow_mut(|p| p.waiting.iter().any(|j| j.plugin == job.plugin) || p.take(plugin, Instant::now()).is_err());
+    let queued = PACE.with_borrow_mut(|p| p.waiting.iter().any(|j| j.plugin == job.plugin) || p.held(&job) || p.take(plugin, Instant::now()).is_err());
     if queued {
         PACE.with_borrow_mut(|p| p.waiting.push(job));
         schedule(cx);
@@ -157,14 +180,83 @@ fn execute(job: &Job, level: Level, cx: &mut App) -> Option<Result<Value, String
         tracing::info!(target: "mandara::plugin", "plugin `{}` runs `{}`", job.plugin, shell_control::shown(&job.words[..job.words.len().min(3)]));
     }
     let registry = cx.global::<PluginRegistry>().commands.clone();
-    let output = registry.execute(&job.words, cx);
+    match named(&job.words).as_slice() {
+        // Under the plugin's own name, never the shell's.
+        ["notifications", "send", said @ ..] => {
+            let mut said = said.iter().filter(|w| !matches!(**w, "--low" | "--critical")).copied();
+            let title = said.next().unwrap_or_default();
+            let body = said.collect::<Vec<_>>().join(" ");
+            let payload = serde_json::Map::from_iter([("title".to_string(), title.into()), ("body".to_string(), body.into())]);
+            return Some(super::notify(&job.plugin, &payload, cx));
+        }
+        ["launcher", "search", ..] => {
+            let output = registry.execute(&job.words, cx).map(|output| only_public(output, cx));
+            return command_output(&job.plugin, job.id, output, cx);
+        }
+        _ => {}
+    }
+    let output = registry.execute(&job.words, cx).map(|output| tracked(job, output, cx));
     command_output(&job.plugin, job.id, output, cx)
+}
+
+/// Notes a setter that takes a while, and lets the next value go when it
+/// is done.
+fn tracked(job: &Job, output: mandara_plugins::Output, cx: &mut App) -> mandara_plugins::Output {
+    let (rx, target) = match (output, job.target()) {
+        (mandara_plugins::Output::Pending(rx), Some(target)) => (rx, target),
+        (output, _) => return output,
+    };
+    PACE.with_borrow_mut(|p| p.setting.insert(target.clone()));
+    let (tx, done) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let answer = rx.recv().await.unwrap_or_else(|_| Err("the command stopped".into()));
+        let _ = tx.try_send(answer);
+        cx.update(|cx| {
+            PACE.with_borrow_mut(|p| p.setting.remove(&target));
+            run_waiting(Instant::now(), cx);
+            schedule(cx);
+        });
+    })
+    .detach();
+    mandara_plugins::Output::Pending(done)
+}
+
+fn named(words: &[String]) -> Vec<&str> {
+    words.iter().map(String::as_str).collect()
+}
+
+/// What the launcher finds that belongs to the apps area. It also finds
+/// copied text, files and open windows, which have areas of their own.
+const PUBLIC_RESULTS: &[&str] = &["app", "app-action", "calc", "emoji", "wallpapers", "universe"];
+
+fn keep_public(mut found: Value) -> Value {
+    if let Some(list) = found.as_array_mut() {
+        list.retain(|r| r["kind"].as_str().is_some_and(|kind| PUBLIC_RESULTS.contains(&kind)));
+        found
+    } else {
+        Value::Array(Vec::new())
+    }
+}
+
+fn only_public(output: mandara_plugins::Output, cx: &mut App) -> mandara_plugins::Output {
+    let rx = match output {
+        mandara_plugins::Output::Value(found) => return mandara_plugins::Output::Value(keep_public(found)),
+        mandara_plugins::Output::Pending(rx) => rx,
+    };
+    let (tx, kept) = async_channel::bounded(1);
+    cx.spawn(async move |_| {
+        let answer = rx.recv().await.unwrap_or_else(|_| Err("the command stopped".into()));
+        let _ = tx.try_send(answer.map(|s| keep_public(serde_json::from_str(&s).unwrap_or(Value::Null)).to_string()));
+    })
+    .detach();
+    mandara_plugins::Output::Pending(kept)
 }
 
 /// Wakes when the first waiting command may run.
 fn schedule(cx: &mut App) {
     let wait = PACE.with_borrow_mut(|p| {
-        if p.scheduled || p.waiting.is_empty() {
+        // A held one is woken by the value before it.
+        if p.scheduled || p.waiting.iter().all(|j| p.held(j)) {
             return false;
         }
         p.scheduled = true;
@@ -189,8 +281,12 @@ fn run_waiting(now: Instant, cx: &mut App) {
         // Replaced by a newer value, cancelled, or its plugin went.
         let waiting: Vec<Job> = std::mem::take(&mut p.waiting).into_iter().filter(|j| is_open(&j.plugin, j.id)).collect();
         let (mut ready, mut held): (Vec<Job>, Vec<Job>) = (Vec::new(), Vec::new());
+        let mut spent: HashSet<String> = HashSet::new();
         for job in waiting {
-            if held.iter().any(|h| h.plugin == job.plugin) || p.take(&job.plugin, now).is_err() {
+            if p.held(&job) || spent.contains(&job.plugin) {
+                held.push(job);
+            } else if p.take(&job.plugin, now).is_err() {
+                spent.insert(job.plugin.clone());
                 held.push(job);
             } else {
                 ready.push(job);
@@ -202,6 +298,7 @@ fn run_waiting(now: Instant, cx: &mut App) {
     for job in ready {
         // The grant may have gone while it waited.
         let result = match allowed(&job.plugin, &job.capability, &job.words, cx) {
+            Ok((level, _)) if !level.reads() && crate::plugin_question::is_open(cx) => Some(Err(QUESTION_OPEN.into())),
             Ok((level, _)) => execute(&job, level, cx),
             Err(why) => Some(Err(why)),
         };
@@ -209,6 +306,14 @@ fn run_waiting(now: Instant, cx: &mut App) {
             deliver(&job.plugin, job.id, result, cx);
         }
     }
+}
+
+/// Longest name the question shows; a sentence for a name would reword it.
+const MAX_NAME_CHARS: usize = 32;
+
+fn short_name(name: &str) -> String {
+    let name = name.trim();
+    if name.chars().count() <= MAX_NAME_CHARS { name.to_string() } else { name.chars().take(MAX_NAME_CHARS - 1).chain(['…']).collect() }
 }
 
 /// The session menu's own name for what a session command would do: one
@@ -240,7 +345,7 @@ fn ask(job: Job, summary: &'static str, cx: &mut App) -> Option<Result<Value, St
     let shown = cx.global::<PluginRegistry>().get(&job.plugin).map(|f| f.manifest.display_name()).or_else(|| discovered(&job.plugin).map(|d| d.name.clone()));
     let name = shell_control::plain(&shown.unwrap_or_else(|| job.plugin.clone()));
     let summary = session_action(&job.words).unwrap_or(summary);
-    let answer = crate::plugin_question::ask(crate::plugin_question::Question { plugin: job.plugin.clone(), request: job.id, name, command, summary }, cx);
+    let answer = crate::plugin_question::ask(crate::plugin_question::Question { plugin: job.plugin.clone(), request: job.id, name: short_name(&name), command, summary }, cx);
     cx.spawn(async move |cx| {
         // Closed without an answer is a no.
         let yes = answer.recv().await.unwrap_or(false);
@@ -273,11 +378,11 @@ fn ask(job: Job, summary: &'static str, cx: &mut App) -> Option<Result<Value, St
 /// does too.
 fn sources(command: &str) -> (Domains, bool) {
     match command {
-        "audio status" | "audio streams" => (Domains::AUDIO, false),
+        "audio status" => (Domains::AUDIO, false),
         "bluetooth status" => (Domains::BLUETOOTH, false),
         "media status" => (Domains::MEDIA, false),
         "network status" => (Domains::NETWORK, false),
-        "notifications list" | "notifications status" => (Domains::NOTIFICATIONS, true),
+        "notifications status" => (Domains::NOTIFICATIONS, true),
         "privacy status" => (Domains::PRIVACY, false),
         "weather" => (Domains::WEATHER, true),
         "window active" | "window list" => (Domains::FOCUS.union(Domains::CLIENTS).union(Domains::TITLES), false),
@@ -307,7 +412,9 @@ fn follow(plugin: &str, id: u64, words: &[String], cx: &mut App) -> Option<Resul
     let revision = hub(cx).read(cx).revision(sources(command).0);
     let watching = FOLLOWING.with_borrow_mut(|f| {
         f.followers.push(Follower { plugin: plugin.to_string(), id, command });
-        f.last.insert(command, (revision, now.clone()));
+        // Keep what the others were sent last, or a change still on its way
+        // to them would look like nothing new.
+        f.last.entry(command).or_insert_with(|| (revision, now.clone()));
         f.observers.is_some()
     });
     if !watching {
@@ -319,13 +426,27 @@ fn follow(plugin: &str, id: u64, words: &[String], cx: &mut App) -> Option<Resul
     Some(Ok(now))
 }
 
+/// `command`'s state changed without its hub source or the config changing.
+pub(super) fn changed_now(command: &'static str, cx: &mut App) {
+    let followed = FOLLOWING.with_borrow_mut(|f| {
+        let followed = f.last.contains_key(command);
+        if followed && !f.touched.contains(&command) {
+            f.touched.push(command);
+        }
+        followed
+    });
+    if followed {
+        look_soon(false, cx);
+    }
+}
+
 /// Something changed: look once, a little later, if anyone follows it.
 fn look_soon(config: bool, cx: &mut App) {
     let due = {
         let hub = hub(cx).read(cx);
         FOLLOWING.with_borrow_mut(|f| {
             f.config_changed |= config;
-            !f.pending && f.last.iter().any(|(command, (seen, _))| changed(command, *seen, f.config_changed, hub))
+            !f.pending && f.last.iter().any(|(command, (seen, _))| f.touched.contains(command) || changed(command, *seen, f.config_changed, hub))
         })
     };
     if !due {
@@ -351,7 +472,8 @@ fn look(cx: &mut App) {
         FOLLOWING.with_borrow_mut(|f| {
             f.pending = false;
             let config = std::mem::take(&mut f.config_changed);
-            f.last.iter().filter(|(command, (seen, _))| changed(command, *seen, config, hub)).map(|(command, _)| (*command, hub.revision(sources(command).0))).collect()
+            let touched = std::mem::take(&mut f.touched);
+            f.last.iter().filter(|(command, (seen, _))| touched.contains(command) || changed(command, *seen, config, hub)).map(|(command, _)| (*command, hub.revision(sources(command).0))).collect()
         })
     };
     for (command, revision) in due {
@@ -387,6 +509,7 @@ pub(super) fn stop(plugin: &str, ids: Option<&[u64]>, cx: &mut App) {
         if f.followers.is_empty() {
             f.observers = None;
             f.config_changed = false;
+            f.touched.clear();
         }
     });
 }
@@ -406,6 +529,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_long_name_is_cut() {
+        assert_eq!(short_name(" Quick controls "), "Quick controls");
+        let long = short_name(&"nothing at all, this is only a harmless test ".repeat(4));
+        assert!(long.chars().count() == MAX_NAME_CHARS && long.ends_with('…'));
+    }
+
+    /// Copied text, files and window titles have areas of their own.
+    #[test]
+    fn a_launcher_search_gives_a_plugin_only_apps_and_the_like() {
+        use serde_json::json;
+        let found = json!([{ "kind": "app", "label": "Files" }, { "kind": "clipboard", "label": "secret" }, { "kind": "files", "label": "tax.pdf" }, { "kind": "windows", "label": "Inbox" }, { "label": "?" }]);
+        assert_eq!(keep_public(found), json!([{ "kind": "app", "label": "Files" }]));
+        assert_eq!(keep_public(json!("text")), json!([]));
+    }
+
     /// Every command the shell has is in the table that says what plugins
     /// may do with it, and the table names nothing else.
     #[test]
@@ -417,7 +556,7 @@ mod tests {
         assert!(unsorted.is_empty(), "add these to `TABLE` in mandara-plugins/src/shell_control.rs, each with the area and level it deserves: {unsorted:#?}");
         // A longer line is about one of the command's own choices, and is
         // stricter than the command only where that is meant.
-        let stricter = ["lock --demo", "lock --stop-demo", "switcher bind"];
+        let stricter = ["lock --demo", "lock --stop-demo", "switcher bind", "clipboard copy * paste", "feeds refresh *"];
         for (area, level, lines) in shell_control::TABLE {
             for line in *lines {
                 if specs.iter().any(|(path, _)| path == line) {
@@ -428,8 +567,10 @@ mod tests {
                     .filter(|(path, _)| line.strip_prefix(path).is_some_and(|rest| rest.starts_with(' ')))
                     .max_by_key(|(path, _)| path.len())
                     .unwrap_or_else(|| panic!("`{line}` isn't a command"));
-                let choice = line[path.len()..].trim();
-                assert!(args.first().is_some_and(|a| a.choices.contains(&choice)), "`{path}` has no choice `{choice}`");
+                for (i, choice) in line[path.len()..].split_whitespace().enumerate() {
+                    let arg = args.get(i).unwrap_or_else(|| panic!("`{path}` has no argument {i}"));
+                    assert!(choice == shell_control::ANY || arg.choices.contains(&choice), "`{path}` has no choice `{choice}`");
+                }
                 let whole = shell_control::rule_for(path, &[]).unwrap();
                 assert_eq!(whole.area, *area, "{line}");
                 assert!(*level < whole.level || stricter.contains(line), "`{line}` is stricter than `{path}`");
@@ -459,6 +600,21 @@ mod tests {
         for command in shell_control::WATCHED {
             let (domains, config) = sources(command);
             assert!(config || !domains.is_empty(), "{command}");
+        }
+    }
+
+    /// While one value is on its way, the next for the same thing waits;
+    /// anything else goes ahead.
+    #[test]
+    fn a_second_value_waits_for_the_first() {
+        let job = |plugin: &str, line: &str| Job { plugin: plugin.into(), id: 1, capability: Capability::ShellControl(shell_control::Area::Audio), words: line.split(' ').map(String::from).collect() };
+        let mut pace = Pace::default();
+        let first = job("a", "audio volume set 40");
+        assert!(!pace.held(&first));
+        pace.setting.insert(first.target().unwrap());
+        assert!(pace.held(&job("a", "audio volume set 41")));
+        for other in [job("b", "audio volume set 41"), job("a", "audio stream volume 7 41"), job("a", "audio mute")] {
+            assert!(!pace.held(&other), "{:?}", other.words);
         }
     }
 

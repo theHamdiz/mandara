@@ -117,6 +117,15 @@ fn desired(cfg: &ShellConfig, forced: &mut Option<Forced>, preview: Option<Gamma
 
 /// Re-evaluates and sends a new target if it changed.
 fn evaluate(fade: Duration, cx: &mut App) {
+    let shows = |st: &NightLight| (st.sent, st.forced, st.paused, st.gamma.is_some());
+    let before = shows(state(cx));
+    send_target(fade, cx);
+    if shows(state(cx)) != before {
+        crate::plugins::external::state_changed("nightlight status", cx);
+    }
+}
+
+fn send_target(fade: Duration, cx: &mut App) {
     let cfg = config(cx).read(cx).snapshot();
     let focused = crate::hub::hub(cx).read(cx).focused.as_ref().map(|c| (c.app_id.clone(), c.fullscreen));
     let st = state(cx);

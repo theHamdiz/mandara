@@ -12757,7 +12757,7 @@
 "Themes, wallpapers, icons and fonts" = "테마, 배경 화면, 아이콘 및 글꼴"
 "Volume, sound devices and equalizer" = "볼륨, 사운드 장치 및 이퀄라이저"
 "Weather, feeds and online services" = "날씨, 피드 및 온라인 서비스"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "여기서 무엇을 허용하든, 플러그인이 이 컴퓨터를 끄거나 다시 시작하거나, 무언가를 설치하거나 제거하거나, 프로그램을 실행하거나 파일을 열기 전에 Mandara가 매번 확인합니다. 암호, 권한, 다른 플러그인 및 Mandara 설정 파일에는 접근할 수 없습니다."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "여기서 무엇을 허용하든, 플러그인이 이 컴퓨터를 끄거나 다시 시작하거나, 소프트웨어를 설치하거나 제거하거나, 프로그램을 실행하거나 파일을 열기 전에 Mandara가 매번 확인합니다. 암호, 권한, 다른 플러그인 및 Mandara 설정 파일에는 접근할 수 없습니다."
 "Wi-Fi, network and VPN" = "Wi-Fi, 네트워크 및 VPN"
 "Windows, workspaces and compositor" = "창, 작업 공간 및 컴포지터"
 "Your location and time zone" = "내 위치와 시간대"

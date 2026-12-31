@@ -35,7 +35,7 @@ mod brokers;
 mod reload;
 pub(crate) mod launcher_updates;
 pub use reload::Reload as ReloadState;
-pub(crate) use brokers::live;
+pub(crate) use brokers::{live, state_changed};
 pub use brokers::relay::{ShellRelay, command as relay_live_wallpaper};
 pub use brokers::settings::{RelayError as SettingsRelayError, SettingsRelay, command as relay_settings};
 

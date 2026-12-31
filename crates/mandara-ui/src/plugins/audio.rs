@@ -804,7 +804,7 @@ pub fn register(r: &mut PluginRegistry) {
 
     r.command(ID, CommandSpec::new("audio status", tk("Output / input volume and mute"), |_, cx| Ok(json(&hub(cx).read(cx).audio))));
     // Per-app mixer and device pickers (same calls as Studio → Audio & media).
-    r.command(ID, CommandSpec::new("audio streams", tk("Apps playing sound, with their own volume and mute"), |_, _| Ok(json(mandara_services::audio::mixer()?.streams))));
+    r.command(ID, CommandSpec::new_output("audio streams", tk("Apps playing sound, with their own volume and mute"), |_, _| Ok(crate::powerctl::pending(|| Ok(json(mandara_services::audio::mixer()?.streams))))));
     r.command(ID, CommandSpec::new("audio devices", tk("Output and input devices with your names; the default is marked, hidden ones too"), |_, cx| {
         let m = mandara_services::audio::mixer()?;
         let cfg = crate::state::config(cx).read(cx).get().audio.clone();

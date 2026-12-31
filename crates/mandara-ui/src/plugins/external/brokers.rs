@@ -58,6 +58,11 @@ pub mod relay;
 pub mod settings;
 mod shell;
 
+/// A state a plugin may follow changed by itself ([`shell::changed_now`]).
+pub(crate) fn state_changed(command: &'static str, cx: &mut App) {
+    shell::changed_now(command, cx);
+}
+
 /// Most items one page of a listing returns.
 pub const MAX_PAGE: usize = 60;
 /// Most entries read from one folder (a huge folder is cut here).

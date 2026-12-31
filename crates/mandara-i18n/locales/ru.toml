@@ -13035,7 +13035,7 @@
 "Themes, wallpapers, icons and fonts" = "Темы, обои, значки и шрифты"
 "Volume, sound devices and equalizer" = "Громкость, аудиоустройства и эквалайзер"
 "Weather, feeds and online services" = "Погода, ленты и онлайн-сервисы"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Что бы вы ни разрешили здесь, Mandara всё равно каждый раз спрашивает, прежде чем плагин выключит или перезагрузит этот компьютер, что-то установит или удалит, запустит программу или откроет файлы. Пароли, разрешения, другие плагины и файл настроек Mandara остаются недоступны."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Что бы вы ни разрешили здесь, Mandara всё равно каждый раз спрашивает, прежде чем плагин выключит или перезагрузит этот компьютер, установит или удалит программы, запустит программу или откроет файлы. Пароли, разрешения, другие плагины и файл настроек Mandara остаются недоступны."
 "Wi-Fi, network and VPN" = "Wi-Fi, сеть и VPN"
 "Windows, workspaces and compositor" = "Окна, рабочие столы и композитор"
 "Your location and time zone" = "Ваше местоположение и часовой пояс"

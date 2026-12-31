@@ -336,15 +336,26 @@ impl CommandRegistry {
     }
 
     /// The catalog with what a plugin needs for each command
-    /// (`mandara commands --json`): `plugin.permission`, and
-    /// `plugin.level` ([`crate::shell_control::Level`]).
+    /// (`mandara commands --json`): `plugin.permission`,
+    /// `plugin.level` ([`crate::shell_control::Level`]), and in
+    /// `plugin.arguments` the arguments with a level of their own.
     pub fn catalog_with_access_json(&self) -> Value {
         let mut catalog = self.catalog_json();
         for (entry, spec) in catalog.as_array_mut().into_iter().flatten().zip(self.commands.iter()) {
             let access = match crate::shell_control::rule_for(spec.path, &[]) {
                 Some(r) if r.level != crate::shell_control::Level::Never => {
                     let kind = if r.level.reads() { "read" } else { "control" };
-                    serde_json::json!({ "permission": format!("shell.{kind}:{}", r.area.id()), "level": r.level.id() })
+                    let mut access = serde_json::json!({ "permission": format!("shell.{kind}:{}", r.area.id()), "level": r.level.id() });
+                    // Its arguments with a level of their own.
+                    let own = self.commands.iter().map(|c| c.path);
+                    let choices: serde_json::Map<String, Value> = crate::shell_control::choices(spec.path)
+                        .filter(|(choice, _)| !own.clone().any(|p| p.strip_prefix(spec.path).and_then(|rest| rest.strip_prefix(' ')).is_some_and(|rest| choice.starts_with(rest))))
+                        .map(|(choice, level)| (choice.to_string(), level.id().into()))
+                        .collect();
+                    if !choices.is_empty() {
+                        access["arguments"] = Value::Object(choices);
+                    }
+                    access
                 }
                 _ => serde_json::json!({ "permission": null, "level": "never" }),
             };

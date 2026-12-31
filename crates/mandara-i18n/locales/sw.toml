@@ -12655,7 +12655,7 @@
 "Themes, wallpapers, icons and fonts" = "Mandhari, picha za ukuta, ikoni na fonti"
 "Volume, sound devices and equalizer" = "Sauti, vifaa vya sauti na kisawazishi"
 "Weather, feeds and online services" = "Hali ya hewa, milisho na huduma za mtandaoni"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Chochote unachoruhusu hapa, Mandara bado hukuuliza kila mara kabla programu-jalizi haijazima au kuwasha upya kompyuta hii, haijasakinisha au kuondoa kitu, haijaendesha programu au kufungua faili. Manenosiri, ruhusa, programu-jalizi nyingine na faili ya mipangilio ya Mandara haviwezi kufikiwa."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Chochote unachoruhusu hapa, Mandara bado hukuuliza kila mara kabla programu-jalizi haijazima au kuwasha upya kompyuta hii, haijasakinisha au kuondoa programu, haijaendesha programu au kufungua faili. Manenosiri, ruhusa, programu-jalizi nyingine na faili ya mipangilio ya Mandara haviwezi kufikiwa."
 "Wi-Fi, network and VPN" = "Wi-Fi, mtandao na VPN"
 "Windows, workspaces and compositor" = "Madirisha, maeneo kazi na komposita"
 "Your location and time zone" = "Mahali ulipo na saa za eneo"

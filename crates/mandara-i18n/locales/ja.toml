@@ -12998,7 +12998,7 @@
 "Themes, wallpapers, icons and fonts" = "テーマ、壁紙、アイコン、フォント"
 "Volume, sound devices and equalizer" = "音量、サウンドデバイス、イコライザー"
 "Weather, feeds and online services" = "天気、フィード、オンラインサービス"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "ここで何を許可しても、プラグインがこのコンピューターの電源を切ったり再起動したり、何かをインストールまたは削除したり、プログラムを実行したりファイルを開いたりする前に、Mandara は毎回確認します。パスワード、権限、ほかのプラグイン、Mandara の設定ファイルには触れられません。"
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "ここで何を許可しても、プラグインがこのコンピューターの電源を切ったり再起動したり、ソフトウェアをインストールまたは削除したり、プログラムを実行したりファイルを開いたりする前に、Mandara は毎回確認します。パスワード、権限、ほかのプラグイン、Mandara の設定ファイルには触れられません。"
 "Wi-Fi, network and VPN" = "Wi-Fi、ネットワーク、VPN"
 "Windows, workspaces and compositor" = "ウィンドウ、ワークスペース、コンポジター"
 "Your location and time zone" = "現在地とタイムゾーン"

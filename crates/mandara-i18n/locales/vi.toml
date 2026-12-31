@@ -12655,7 +12655,7 @@
 "Themes, wallpapers, icons and fonts" = "Chủ đề, hình nền, biểu tượng và phông chữ"
 "Volume, sound devices and equalizer" = "Âm lượng, thiết bị âm thanh và bộ chỉnh âm"
 "Weather, feeds and online services" = "Thời tiết, nguồn tin và dịch vụ trực tuyến"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Dù bạn cho phép gì ở đây, Mandara vẫn hỏi bạn mỗi lần trước khi plugin tắt hoặc khởi động lại máy tính này, cài hoặc gỡ thứ gì đó, chạy chương trình hoặc mở tệp. Mật khẩu, quyền, các plugin khác và tệp cài đặt của Mandara luôn nằm ngoài tầm với."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Dù bạn cho phép gì ở đây, Mandara vẫn hỏi bạn mỗi lần trước khi plugin tắt hoặc khởi động lại máy tính này, cài hoặc gỡ phần mềm, chạy chương trình hoặc mở tệp. Mật khẩu, quyền, các plugin khác và tệp cài đặt của Mandara luôn nằm ngoài tầm với."
 "Wi-Fi, network and VPN" = "Wi-Fi, mạng và VPN"
 "Windows, workspaces and compositor" = "Cửa sổ, không gian làm việc và trình tổng hợp"
 "Your location and time zone" = "Vị trí và múi giờ của bạn"

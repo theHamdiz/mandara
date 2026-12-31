@@ -12996,7 +12996,7 @@
 "Themes, wallpapers, icons and fonts" = "Temalar, duvar kâğıtları, simgeler ve yazı tipleri"
 "Volume, sound devices and equalizer" = "Ses düzeyi, ses aygıtları ve ekolayzır"
 "Weather, feeds and online services" = "Hava durumu, akışlar ve çevrimiçi hizmetler"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Burada neye izin verirsen ver, bir eklenti bu bilgisayarı kapatmadan veya yeniden başlatmadan, bir şey yüklemeden veya kaldırmadan, bir program çalıştırmadan veya dosya açmadan önce Mandara yine her seferinde sana sorar. Parolalar, izinler, diğer eklentiler ve Mandara'nın ayar dosyası erişilemez kalır."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Burada neye izin verirsen ver, bir eklenti bu bilgisayarı kapatmadan veya yeniden başlatmadan, yazılım yüklemeden veya kaldırmadan, bir program çalıştırmadan veya dosya açmadan önce Mandara yine her seferinde sana sorar. Parolalar, izinler, diğer eklentiler ve Mandara'nın ayar dosyası erişilemez kalır."
 "Wi-Fi, network and VPN" = "Wi-Fi, ağ ve VPN"
 "Windows, workspaces and compositor" = "Pencereler, çalışma alanları ve birleştirici"
 "Your location and time zone" = "Konumun ve saat dilimin"

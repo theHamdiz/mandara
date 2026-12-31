@@ -10578,7 +10578,7 @@ What you do not want done to yourself, do not do to others.
 What's in {version}
 What's new
 Whatever has happened, sincere repentance opens the way again.
-Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach.
+Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach.
 When
 When Bluetooth turns on, at login and after sleep
 When I walk along with two others, they may serve me as my teachers.

@@ -12758,7 +12758,7 @@
 "Themes, wallpapers, icons and fonts" = "Tema, wallpaper, ikon, dan fon"
 "Volume, sound devices and equalizer" = "Volume, perangkat suara, dan ekualiser"
 "Weather, feeds and online services" = "Cuaca, umpan, dan layanan daring"
-"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Apa pun yang Anda izinkan di sini, Mandara tetap bertanya setiap kali sebelum plugin mematikan atau memulai ulang komputer ini, memasang atau menghapus sesuatu, menjalankan program, atau membuka berkas. Kata sandi, izin, plugin lain, dan berkas pengaturan Mandara tetap di luar jangkauan."
+"Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach." = "Apa pun yang Anda izinkan di sini, Mandara tetap bertanya setiap kali sebelum plugin mematikan atau memulai ulang komputer ini, memasang atau menghapus perangkat lunak, menjalankan program, atau membuka berkas. Kata sandi, izin, plugin lain, dan berkas pengaturan Mandara tetap di luar jangkauan."
 "Wi-Fi, network and VPN" = "Wi-Fi, jaringan, dan VPN"
 "Windows, workspaces and compositor" = "Jendela, ruang kerja, dan kompositor"
 "Your location and time zone" = "Lokasi dan zona waktu Anda"

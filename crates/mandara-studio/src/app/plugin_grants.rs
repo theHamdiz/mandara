@@ -133,7 +133,7 @@ impl StudioView {
         if asks_for_commands {
             list = list.child(
                 div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla())
-                    .child(mandara_ui::bidi::paragraph(t("Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach."))),
+                    .child(mandara_ui::bidi::paragraph(t("Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach."))),
             );
         }
         // Grants add up: what it may read, it could send where it connects.

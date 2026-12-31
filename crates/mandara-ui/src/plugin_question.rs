@@ -82,6 +82,12 @@ struct Questions {
 }
 impl Global for Questions {}
 
+impl Questions {
+    fn shown(&self, cx: &App) -> bool {
+        self.window.is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()))
+    }
+}
+
 /// Asks; the answer comes through the channel, which closes without one
 /// when the question can't be shown or is withdrawn (a no).
 pub fn ask(question: Question, cx: &mut App) -> async_channel::Receiver<bool> {
@@ -92,6 +98,11 @@ pub fn ask(question: Question, cx: &mut App) -> async_channel::Receiver<bool> {
         show_next(cx);
     }
     rx
+}
+
+/// Whether a question is up or about to be.
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<Questions>().is_some_and(|q| !q.waiting.is_empty() || q.shown(cx))
 }
 
 /// The request went (cancelled, its grant revoked, its plugin unloaded):
@@ -112,21 +123,20 @@ pub fn withdraw(plugin: &str, request: u64, cx: &mut App) {
 }
 
 fn show_next(cx: &mut App) {
-    let open = cx.global::<Questions>().window.is_some_and(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
-    if open {
-        return;
+    while !cx.global::<Questions>().shown(cx) {
+        // One that can't be shown is a no: the next takes its place.
+        let Some((question, answer)) = cx.global_mut::<Questions>().waiting.pop_front() else { return };
+        // The focused monitor: its display and size together.
+        let (display, (w, h)) = crate::outputs::overlay_target(cx);
+        let mut spec = LayerSurfaceSpec::overlay(SurfaceRole::Lock, gpui::size(px(w), px(h)), display).with_keyboard(KeyboardInteractivity::Exclusive);
+        spec.layer = Layer::Overlay;
+        spec.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
+        let handle = cx
+            .open_window(spec.window_options(), move |window, cx| cx.new(|cx| QuestionCard::new(question, answer, (w, h), window, cx)))
+            .map_err(|e| tracing::error!("plugin question: {e:#}"))
+            .ok();
+        cx.global_mut::<Questions>().window = handle;
     }
-    let Some((question, answer)) = cx.global_mut::<Questions>().waiting.pop_front() else { return };
-    // The focused monitor: its display and size together.
-    let (display, (w, h)) = crate::outputs::overlay_target(cx);
-    let mut spec = LayerSurfaceSpec::overlay(SurfaceRole::Lock, gpui::size(px(w), px(h)), display).with_keyboard(KeyboardInteractivity::Exclusive);
-    spec.layer = Layer::Overlay;
-    spec.anchor = Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT;
-    let handle = cx
-        .open_window(spec.window_options(), move |window, cx| cx.new(|cx| QuestionCard::new(question, answer, (w, h), window, cx)))
-        .map_err(|e| tracing::error!("plugin question: {e:#}"))
-        .ok();
-    cx.global_mut::<Questions>().window = handle;
 }
 
 struct QuestionCard {
@@ -146,6 +156,9 @@ struct QuestionCard {
 impl QuestionCard {
     fn new(question: Question, answer: async_channel::Sender<bool>, expected: (f32, f32), window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
+        // However the window goes (answered, never drawn, its monitor
+        // unplugged), the next question follows.
+        cx.on_release(|_, cx| cx.defer(show_next)).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         first_frame::guard("plugin question", window, cx, |this| this.first.drawn(), |this, cx| this.answer(false, cx));
@@ -227,7 +240,6 @@ impl Render for QuestionCard {
         let moving = self.appear.step(self.clock.tick(Instant::now()));
         if self.closing && self.appear.value() <= GONE {
             window.remove_window();
-            cx.defer(show_next);
         } else if moving {
             window.request_animation_frame();
         } else {
@@ -240,7 +252,14 @@ impl Render for QuestionCard {
             .items_center()
             .gap(px(HEADER_GAP_PX))
             .child(icon("alert", HEADER_ICON_PX, p.warning_amber))
-            .child(div().flex_1().min_w_0().text_size(px(TITLE_PX)).font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(title)));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_size(px(TITLE_PX)).font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(title)))
+                    // Its id, which no name can stand in for.
+                    .child(div().text_size(px(SMALL_PX)).line_height(px(SMALL_LEADING_PX)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::ltr_isolate(&self.question.plugin))),
+            );
         // Left to right in every language: it is a command.
         let command = div()
             .w_full()

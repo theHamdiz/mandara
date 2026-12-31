@@ -58,22 +58,26 @@ const ROW_GAP: f32 = 12.0;
 const SECTION_GAP: f32 = 16.0;
 /// How much one step of the wheel changes the volume, in percent.
 const WHEEL_STEP: f32 = 5.0;
+/// How often a state that can't be followed is asked for again.
+const MAX_TRIES: u8 = 3;
 const FULL: f32 = 100.0;
 
 /// Everything the views show. Numbers and switches: nothing here grows.
 struct State {
     /// The subscription of each of `FOLLOWED`, while its permission lasts.
     following: [Option<u64>; FOLLOWED.len()],
-    /// Which of them were allowed at the last look.
-    allowed: [bool; FOLLOWED.len()],
+    /// How often each was asked for since it last answered.
+    tries: [u8; FOLLOWED.len()],
     percent: f32,
     muted: bool,
     night: bool,
     quiet: bool,
     /// The newest change that hasn't been answered yet. Until it is, the
-    /// view keeps what the person chose, and states that come wait here.
+    /// view keeps what the person chose.
     changing: Option<u64>,
-    held: [Option<String>; FOLLOWED.len()],
+    /// What the shell last said, and whether the view still has to show it.
+    known: [Option<String>; FOLLOWED.len()],
+    waiting: [bool; FOLLOWED.len()],
     /// The restart Mandara is asking the person about.
     restart: Option<u64>,
     /// Why the last command failed.
@@ -82,7 +86,7 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = const {
-        RefCell::new(State { following: [None; FOLLOWED.len()], allowed: [false; FOLLOWED.len()], percent: 0.0, muted: false, night: false, quiet: false, changing: None, held: [const { None }; FOLLOWED.len()], restart: None, problem: String::new() })
+        RefCell::new(State { following: [None; FOLLOWED.len()], tries: [0; FOLLOWED.len()], percent: 0.0, muted: false, night: false, quiet: false, changing: None, known: [const { None }; FOLLOWED.len()], waiting: [false; FOLLOWED.len()], restart: None, problem: String::new() })
     };
 }
 
@@ -96,16 +100,19 @@ fn submit(capability: &str, operation: &str, words: &[&str]) -> Result<u64, Stri
     broker::submit(&broker::Request { capability: capability.into(), operation: operation.into(), payload: json::command(words) })
 }
 
-/// Follows each state whose permission came, once. A withdrawn permission
-/// ends its subscription by itself; it is followed again when it is back.
+/// Follows each state that is allowed and not followed yet. A change of any
+/// permission ends every subscription, so this looks at each render; one
+/// that keeps failing is left alone until its permission comes back.
 fn follow() -> Vec<String> {
     let granted = broker::granted();
     with(|s| {
         for (i, (capability, words)) in FOLLOWED.iter().enumerate() {
             let allowed = granted.iter().any(|g| g == capability);
-            if allowed != s.allowed[i] {
-                s.allowed[i] = allowed;
-                s.following[i] = if allowed { submit(capability, "subscribe", words).ok() } else { None };
+            if !allowed {
+                (s.following[i], s.tries[i]) = (None, 0);
+            } else if s.following[i].is_none() && s.tries[i] < MAX_TRIES {
+                s.tries[i] += 1;
+                s.following[i] = submit(capability, "subscribe", words).ok();
             }
         }
     });
@@ -120,8 +127,32 @@ fn change(capability: &str, words: &[&str]) {
             s.changing = Some(id);
             s.problem.clear();
         }
-        Err(why) => s.problem = why,
+        Err(why) => {
+            s.problem = why;
+            put_back(s);
+        }
     });
+}
+
+/// A change didn't happen: show what the shell last said again, once
+/// nothing newer is on its way.
+fn put_back(s: &mut State) {
+    s.waiting = [true; FOLLOWED.len()];
+    settle(s);
+}
+
+fn settle(s: &mut State) {
+    if s.changing.is_some() {
+        return;
+    }
+    for followed in 0..FOLLOWED.len() {
+        if std::mem::take(&mut s.waiting[followed])
+            && let Some(state) = s.known[followed].take()
+        {
+            update(s, followed, &state);
+            s.known[followed] = Some(state);
+        }
+    }
 }
 
 fn set_volume(percent: f32) {
@@ -153,19 +184,19 @@ fn answered(reply: ui::Reply) {
     with(|s| {
         if let Some(followed) = s.following.iter().position(|id| *id == Some(reply.id)) {
             match reply.outcome {
-                Ok(state) if s.changing.is_some() => s.held[followed] = Some(state),
-                Ok(state) => update(s, followed, &state),
+                Ok(state) => {
+                    s.tries[followed] = 0;
+                    s.known[followed] = Some(state);
+                    s.waiting[followed] = true;
+                    settle(s);
+                }
                 Err(_) => s.following[followed] = None,
             }
             return;
         }
         if s.changing == Some(reply.id) {
             s.changing = None;
-            for followed in 0..FOLLOWED.len() {
-                if let Some(state) = s.held[followed].take() {
-                    update(s, followed, &state);
-                }
-            }
+            settle(s);
         }
         if s.restart == Some(reply.id) {
             s.restart = None;
@@ -175,6 +206,7 @@ fn answered(reply: ui::Reply) {
             && why != SAID_NO
         {
             s.problem = why;
+            put_back(s);
         }
     });
 }

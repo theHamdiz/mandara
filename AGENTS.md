@@ -453,7 +453,7 @@ Decide what third-party plugins may do with it: add it to `TABLE` in
 `Change` is for what a timer may do and undo; private answers and anything
 that interrupts the person need a click (`ReadAfterClick`,
 `ChangeAfterClick`); what installs, removes, runs a program, opens files or
-ends the session asks (`Ask`); secrets, permissions and settings are `Never`.
+an address the plugin picks, trusts a device or ends the session asks (`Ask`); secrets, permissions and settings are `Never`.
 A test fails for a command that isn't in the table, and plugins can't run it.
 An `Ask` command is also listed in PLUGINS.md.
 

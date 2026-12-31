@@ -170,9 +170,10 @@ bars, looks, power and everything else `mandara msg` can do. Each part of the
 shell is its own permission, off until you switch it on under *Studio → Plugins
 → the plugin → Permissions*, and you can switch it off again at any time.
 Before a plugin turns off or restarts the computer, installs or removes
-something, runs a program or opens files, Mandara shows you the exact command
-and asks. Passwords, permissions, other
-plugins and Mandara's settings file are never open to them
+software, runs a program, opens files or goes to a web address it picked,
+Mandara shows you the exact command and asks. Smaller changes, such as deleting
+a note or closing a window, need only a click in the plugin. Passwords,
+permissions, other plugins and Mandara's settings file are never open to them
 ([how plugin authors use it](../PLUGINS.md#controlling-the-shell)).
 
 Every Mandara plugin can be **switched off**, which stops everything it

@@ -733,26 +733,26 @@ reading, so you never need both for one area.
 | Area | What it covers | Asks the person first |
 |---|---|---|
 | `audio` | Volume, sound devices and equalizer | `equalizer export`, `equalizer import`, `sound import`, `sound install` |
-| `media` | Music, radio and soundscapes | nothing |
+| `media` | Music, radio and soundscapes | `radio add` |
 | `display` | Displays, brightness and night light | nothing |
-| `appearance` | Themes, wallpapers, icons and fonts | `boot apply`, `boot import`, `boot install`, `boot restore`, `cursor import`, `cursor install`, `fonts install`, `fonts remove`, `fonts sources add`, `fonts sources remove`, `icons import`, `icons install`, `look export`, `look import`, `theme apps enable`, `theme apps import`, `theme export` |
-| `layout` | Bars, dock, panels and desktop | `profile apply` |
+| `appearance` | Themes, wallpapers, icons and fonts | `boot apply`, `boot import`, `boot install`, `boot restore`, `cursor import`, `cursor install`, `cursor remove`, `depth download`, `fonts install`, `fonts remove`, `fonts sources add`, `fonts sources remove`, `icons import`, `icons install`, `icons remove`, `look export`, `look import`, `theme apps enable`, `theme apps import`, `theme export`, `wallgen schedule` |
+| `layout` | Bars, dock, panels and desktop | `hotcorners trigger`, `profile apply`, `sidebar tab widget add` |
 | `network` | Wi-Fi, network and VPN | `network hotspot start`, `network ipv4 set`, `network saved forget`, `network vpn import`, `network vpn remove`, `tailscale exit-node` |
-| `bluetooth` | Bluetooth devices | `bluetooth forget`, `bluetooth trust` |
+| `bluetooth` | Bluetooth devices | `bluetooth forget`, `bluetooth pair`, `bluetooth trust` |
 | `power` | Battery, power profile and keep awake | nothing |
 | `session` | Lock, sleep, log out and shut down | `quit`, `restart`, `session do`, `session reboot-to`, `session run` |
 | `windows` | Windows, workspaces and compositor | `compositor dispatch`, `compositor fix`, `compositor install-include`, `compositor sync` |
 | `apps` | Apps, launcher and tray | `apps autostart add`, `apps autostart enable`, `apps default set`, `apps install`, `apps jobs trash-file`, `apps uninstall`, `launcher run` |
 | `notifications` | Notifications and progress | nothing |
-| `clipboard` | Clipboard history | nothing |
-| `capture` | Screenshots, recording and color picker | `ocr` |
-| `planner` | Notes, tasks, calendar and timers | `notes export` |
-| `files` | Drives, shared files, shelves and backups | `backups cleanup confirm`, `backups cleanup locations`, `backups cleanup preview`, `backups cleanup review`, `backups init`, `backups restore`, `backups storage confirm`, `backups storage inspect`, `backups storage preview`, `dock trash`, `drives unlock`, `share clipboard`, `share file`, `share screenshot`, `share text` |
-| `system` | Processes, services and system details | `hooks test`, `ports kill`, `processes kill`, `screentime reset`, `services disable`, `services enable`, `services restart`, `services start`, `services stop` |
+| `clipboard` | Clipboard history | `clipboard copy * paste`, `clipboard edit` |
+| `capture` | Screenshots, recording and color picker | `ocr`, `panel capture` |
+| `planner` | Notes, tasks, calendar and timers | `calendar add`, `notes export` |
+| `files` | Drives, shared files, shelves and backups | `backups cleanup confirm`, `backups cleanup locations`, `backups cleanup preview`, `backups cleanup review`, `backups init`, `backups restore`, `backups storage confirm`, `backups storage inspect`, `backups storage preview`, `dock trash`, `drives open`, `drives unlock`, `share clipboard`, `share file`, `share screenshot`, `share text` |
+| `system` | Processes, services and system details | `containers pause`, `containers restart`, `containers start`, `containers stop`, `containers unpause`, `hooks test`, `ports kill`, `processes kill`, `screentime reset`, `services disable`, `services enable`, `services restart`, `services start`, `services stop` |
 | `updates` | Software updates | `updates apply`, `updates nixos run`, `updates run` |
-| `devices` | Phone and smart home | nothing |
-| `web` | Weather, feeds and online services | `feeds export`, `feeds import` |
-| `ai` | AI chat, models and translation | nothing |
+| `devices` | Phone and smart home | `home action`, `phone action` |
+| `web` | Weather, feeds and online services | `feeds discover`, `feeds export`, `feeds import`, `feeds refresh *`, `feeds subscribe`, `git fetch`, `universe open` |
+| `ai` | AI chat, models and translation | `agent prepare`, `agent purge`, `models download`, `models remove` |
 | `location` | Your location and time zone | `time auto`, `time zone` |
 | `faith` | Prayer times, Quran and hadith | nothing |
 | `games` | Games | nothing |
@@ -762,31 +762,44 @@ Each command has a level, whatever the person granted:
 | Level | What it means |
 |---|---|
 | `read` | Runs at once, from a timer too. `shell.read:<area>` is enough. |
-| `read-after-click` | Private (copied text, logs, the launcher's results): needs a user gesture. `shell.read:<area>` is enough. |
+| `read-after-click` | Private (copied text, notifications, processes, logs, the launcher's results): needs a user gesture. `shell.read:<area>` is enough. |
 | `change` | Runs at once: volume, brightness, warmth, media, do not disturb, workspaces, looks. Sliders and schedules work with these. |
-| `change-after-click` | Needs a user gesture, one for each command: Wi-Fi and Bluetooth on or off, closing a window, deleting a note, unmuting the microphone, locking the screen. |
+| `change-after-click` | Needs a user gesture, one for each command: Wi-Fi and Bluetooth on or off, closing a window, deleting a note, unmuting the microphone, staying awake, locking the screen. |
 | `ask` | Needs a user gesture, and then Mandara asks the person in its own window, which names your plugin and shows the exact command. Refusing answers your request with the error `the person said no`. The command may have at most 400 bytes. |
 | `never` | Refused whatever is granted. |
 
+A `*` stands for any word: `home action * toggle` needs a click, any other
+`home action` asks. `plugin.arguments` in the catalog lists these. A web
+address, a path to write to, a new trusted device or another plugin's card
+always asks, because a click in your plugin doesn't show where it leads.
+
+`notifications send` posts under your plugin's name, and `launcher search`
+finds apps, sums, emoji and wallpapers; copied text, files and windows have
+areas of their own.
+
 These are `never`: passwords and one-time codes, Mandara's settings file
-(use `settings:<pointer>`), app permissions, installing, switching or granting
-plugins, pressing another plugin's buttons (use `plugins.call:<id>`), and
-previews that look like a real password prompt or lock screen. A command that
-is new in a release and not sorted yet is refused as well.
+(use `settings:<pointer>`), app permissions, installing or granting plugins
+and the `plugins` commands, pressing another plugin's buttons (use
+`plugins.call:<id>`), and previews that look like a real password prompt or
+lock screen. A command that is new in a release and not sorted yet is refused
+as well.
 
 `subscribe` follows the states the shell keeps anyway, so nothing polls:
-`audio status`, `audio streams`, `bars list`, `bluetooth status`, `dock
-status`, `media status`, `network status`, `nightlight status`, `notifications
-list`, `notifications status`, `privacy status`, `side-bars status`, `theme
-current`, `wallpaper current`, `weather`, `window active`, `window list`,
-`workspace list`.
-The first answer is the state now; later ones come only when it differs.
+`audio status`, `bars list`, `bluetooth status`, `dock status`,
+`media status`, `network status`, `nightlight status`,
+`notifications status`, `privacy status`, `side-bars status`,
+`theme current`, `wallpaper current`, `weather`, `window active`,
+`window list`, `workspace list`.
+The first answer is the state now; later ones come only when it differs. When
+the person changes any of your permissions, every subscription ends with an
+error: ask again for the ones you may still have, as the example does.
 
 Up to 30 commands a second run for one plugin; more wait their turn. When a
 slider is dragged, a newer value replaces the ones still waiting, which are
 answered with `{"replaced": true}`, so the last value always lands and you may
 send every step. While the screen is locked, commands that need a gesture are
-refused. These run in the shell: in a Studio tab they answer with an error.
+refused, and while Mandara asks the person something, so are all that change
+anything. These run in the shell: in a Studio tab they answer with an error.
 
 Ask only for the areas you use: the person sees each of them, and an area that
 can only be read reads better than one that can be controlled. They may grant
