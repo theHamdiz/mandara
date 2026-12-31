@@ -5227,6 +5227,7 @@
 "The day" = "Siku"
 "The hour" = "Saa"
 "The list is full — remove a widget to add another" = "Orodha imejaa — ondoa wijeti kuongeza nyingine"
+"The list of installed apps can't be read, so it was left alone: {error}" = "Orodha ya programu zilizosakinishwa haisomeki, kwa hiyo haikuguswa: {error}"
 "Title (optional)" = "Kichwa (si lazima)"
 "Vertical poem" = "Shairi la wima"
 "Wave" = "Wimbi"

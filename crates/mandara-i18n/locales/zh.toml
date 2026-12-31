@@ -5262,6 +5262,7 @@
 "The day" = "一天"
 "The hour" = "一小时"
 "The list is full — remove a widget to add another" = "列表已满 — 删除一个小组件后再添加"
+"The list of installed apps can't be read, so it was left alone: {error}" = "无法读取已安装应用的列表，因此未作改动：{error}"
 "Title (optional)" = "标题(可选)"
 "Vertical poem" = "竖排诗"
 "Wave" = "波形"

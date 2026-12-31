@@ -384,6 +384,8 @@ pub fn rewrite_desktop(text: &str, program: &Path, icon: Option<&str>, markers: 
 
 /// A desktop entry for an app that came without one.
 pub fn synthesize_desktop(name: &str, program: &Path, icon: Option<&str>, comment: &str, markers: &[(&str, &str)]) -> String {
+    let line = |text: &str| text.replace(char::is_control, " ");
+    let (name, comment) = (line(name), line(comment));
     let mut out = format!("{DESKTOP_GROUP}\nType=Application\nName={name}\nExec={}\n", quote_exec_arg(&program.to_string_lossy()));
     if !comment.is_empty() {
         out.push_str(&format!("Comment={comment}\n"));

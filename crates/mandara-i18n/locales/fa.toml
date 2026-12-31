@@ -5387,6 +5387,7 @@
 "The link stops working after this long" = "پیوند پس از این مدت از کار می‌افتد"
 "The link stops working once your phone has downloaded the item" = "پیوند پس از دانلود مورد توسط تلفن شما از کار می‌افتد"
 "The list is full — remove a widget to add another" = "فهرست پر است — برای افزودن ابزارک دیگر، یکی را حذف کنید"
+"The list of installed apps can't be read, so it was left alone: {error}" = "فهرست برنامه‌های نصب‌شده خوانده نشد و دست‌نخورده ماند: {error}"
 "The lock screen's text" = "متن صفحهٔ قفل"
 "The main menu is see-through glass with solid cards on it" = "منوی اصلی شیشه‌ای شفاف با کارت‌های مات روی آن است"
 "The name is empty" = "نام خالی است"

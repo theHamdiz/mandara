@@ -5301,6 +5301,7 @@
 "The day" = "اليوم"
 "The hour" = "الساعة"
 "The list is full — remove a widget to add another" = "القائمة ممتلئة — احذف أداة لإضافة أخرى"
+"The list of installed apps can't be read, so it was left alone: {error}" = "تعذرت قراءة قائمة التطبيقات المثبتة فتُركت كما هي: {error}"
 "Title (optional)" = "العنوان (اختياري)"
 "Vertical poem" = "قصيدة عمودية"
 "Wave" = "موجة"

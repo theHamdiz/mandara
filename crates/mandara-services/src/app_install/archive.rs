@@ -533,7 +533,10 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 /// archive's name without version (`obsidian`), preferred when several
 /// programs are present.
 pub fn scan(root: &Path, hint: &str) -> Layout {
-    let files = walk(root);
+    let mut files = walk(root);
+    // A line break in a name would write lines of its own into the
+    // launcher entry.
+    files.retain(|f| !f.to_string_lossy().contains(char::is_control));
     let hint = hint.to_lowercase();
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
     let depth = |p: &Path| p.components().count();
@@ -647,6 +650,19 @@ pub mod tests {
         let layout = scan(&root, "tool");
         assert_eq!(layout.program, Some(PathBuf::from("tool")));
         assert_eq!(layout.icon, Some(PathBuf::from("resources/icon.png")));
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_is_no_program() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let odd = dir.path().join("a\nNoDisplay=true\nExec=sh #");
+        std::fs::create_dir(&odd).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), odd.join("tool")).unwrap();
+        std::fs::set_permissions(odd.join("tool"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(scan(dir.path(), "tool").program, None);
+        std::fs::rename(&odd, dir.path().join("a")).unwrap();
+        assert_eq!(scan(dir.path(), "tool").program, Some(PathBuf::from("a/tool")));
     }
 
     #[test]

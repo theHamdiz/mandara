@@ -5227,6 +5227,7 @@
 "The day" = "Ngày"
 "The hour" = "Giờ"
 "The list is full — remove a widget to add another" = "Danh sách đã đầy — hãy gỡ một widget để thêm cái khác"
+"The list of installed apps can't be read, so it was left alone: {error}" = "Không đọc được danh sách ứng dụng đã cài nên danh sách được giữ nguyên: {error}"
 "Title (optional)" = "Tiêu đề (không bắt buộc)"
 "Vertical poem" = "Thơ dọc"
 "Wave" = "Sóng"

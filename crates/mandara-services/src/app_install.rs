@@ -950,6 +950,8 @@ pub fn execute(plan: &Plan, choices: &Choices, env: &InstallEnv, runner: &dyn Ru
         return Err(b.clone());
     }
     let dry_run = choices.dry_run || env.force_dry_run;
+    // Nothing is installed that couldn't be recorded afterwards.
+    registry::read(&env.data_home)?;
     let i = &plan.inspection;
     let mut outcome = Outcome { dry_run, id: i.id.clone(), name: i.name.clone(), desktop_id: plan.desktop_id.clone(), command: plan.command.clone(), steps: plan.steps.clone(), warnings: plan.warnings.clone(), ..Default::default() };
     if dry_run {
@@ -1357,7 +1359,7 @@ mod tests {
         assert_eq!(reg[0].sha256.len(), 64);
         assert_eq!(reg[0].paths.len(), 4, "dir, icon, entry, shim: {:?}", reg[0].paths);
         // No stray staging folders.
-        assert!(std::fs::read_dir(&env.apps_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.') || e.file_name() == "registry.toml"));
+        assert!(std::fs::read_dir(&env.apps_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.') || e.file_name() == registry::LOCK_FILE));
     }
 
     #[test]

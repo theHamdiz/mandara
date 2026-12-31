@@ -6,6 +6,23 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara and Skwir, its Files app, keep one list of the apps you install.
+
+### Improved
+
+- **Apps installed from Skwir are Mandara's too.** Mandara and Skwir now share
+  the list of apps installed from files, so whichever one you install an app
+  with, the other shows it and removes exactly its files. Apps Skwir installed
+  before you had Mandara are listed as well, with a Skwir badge.
+
+### Fixed
+
+- **A damaged list of installed apps is never replaced.** When Mandara can't
+  read the list, it now says so and leaves the file alone. Nothing in it is
+  lost, and nothing is installed that Mandara couldn't remove again later.
+- **A portable app's file names can't change its launcher entry.** A line break
+  hidden in a name inside the archive is no longer copied into the entry.
+
 ## 0.78.2 — 2026-12-31
 
 Every built-in plugin was gone through, line by line, to do less work: the bar,
