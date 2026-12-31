@@ -12630,6 +12630,7 @@
 "Use password" = "పాస్‌వర్డ్ ఉపయోగించండి"
 "Use fingerprint" = "వేలిముద్ర ఉపయోగించండి"
 "Fingerprint not recognized" = "వేలిముద్ర గుర్తించబడలేదు"
+"Installed at {path}, but not used while Unlock above is off." = "{path} వద్ద ఇన్‌స్టాల్ అయి ఉంది, కానీ పైన ఉన్న “అన్‌లాక్” ఆఫ్‌లో ఉన్నంత వరకు ఉపయోగించబడదు."
 "Fingerprint service: {service}" = "వేలిముద్ర సేవ: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "వేలిముద్రలు {path} ద్వారా తనిఖీ అవుతాయి, కాబట్టి టైప్ చేసిన పాస్‌వర్డ్ ఎప్పుడూ రీడర్ కోసం వేచి ఉండదు."
 "The fingerprint reader shares the password's service" = "వేలిముద్ర రీడర్ పాస్‌వర్డ్ సేవనే పంచుకుంటోంది"

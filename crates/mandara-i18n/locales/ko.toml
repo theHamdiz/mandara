@@ -12731,6 +12731,7 @@
 "Use password" = "비밀번호 사용"
 "Use fingerprint" = "지문 사용"
 "Fingerprint not recognized" = "지문을 인식하지 못했습니다"
+"Installed at {path}, but not used while Unlock above is off." = "{path}에 설치되어 있지만 위의 ‘잠금 해제’가 꺼져 있는 동안에는 사용하지 않습니다."
 "Fingerprint service: {service}" = "지문 서비스: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "지문은 {path}(으)로 확인하므로 입력한 비밀번호가 인식기를 기다리지 않습니다."
 "The fingerprint reader shares the password's service" = "지문 인식기가 비밀번호와 같은 서비스를 사용합니다"

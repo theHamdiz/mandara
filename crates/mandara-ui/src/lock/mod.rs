@@ -3527,6 +3527,96 @@ mod tests {
         assert_eq!(settle(&mut s), AppControl::Unlock);
     }
 
+    /// The scan now running, as the reader's worker sees it.
+    fn scans_reach(s: &mut LockScreen, scans: &AtomicUsize, wanted: usize, now: Instant) {
+        let start = Instant::now();
+        while scans.load(Ordering::Acquire) < wanted || s.finger.as_ref().is_some_and(|f| f.silent_for_now()) {
+            assert!(start.elapsed() < Duration::from_secs(5), "{} of {wanted} scans", scans.load(Ordering::Acquire));
+            s.update(now);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_miss_and_then_no_touch_leaves_the_tries_that_remain() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let mut now = Instant::now();
+        touch.send(Touch::Miss).unwrap();
+        pump_until(&mut s, |s| s.note.is_some());
+        now += Duration::from_secs(30);
+        s.update(now);
+        touch.send(Touch::End).unwrap();
+        scans_reach(&mut s, &scans, 2, now);
+        assert!(s.finger_shown(), "still scanning");
+    }
+
+    #[test]
+    fn the_reader_goes_on_behind_the_password_until_its_tries_are_used_up() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let mut now = Instant::now();
+        scans_reach(&mut s, &scans, 1, now);
+        press(&mut s, keys::TAB);
+        now += Duration::from_secs(30);
+        touch.send(Touch::End).unwrap();
+        scans_reach(&mut s, &scans, 2, now);
+        assert!(!s.finger_shown());
+        touch.send(Touch::Miss).unwrap();
+        touch.send(Touch::End).unwrap();
+        pump_until(&mut s, |s| s.finger.as_ref().is_some_and(|f| !f.scanning()));
+        s.finger_poke(now);
+        pass_time(&mut s, &mut now, 100);
+        assert_eq!(scans.load(Ordering::Acquire), 2, "out of tries, it isn't started unseen");
+        press(&mut s, keys::TAB);
+        scans_reach(&mut s, &scans, 3, now);
+    }
+
+    #[test]
+    fn a_reader_that_says_nothing_is_given_up_on() {
+        struct Mute(Arc<Mutex<std::sync::mpsc::Receiver<()>>>);
+        impl Authenticator for Mute {
+            fn authenticate(&mut self, _: &str, _: &mut dyn Conversation) -> AuthResult {
+                let _ = self.0.lock().unwrap().recv();
+                AuthResult { ok: true, error: None, messages: Vec::new() }
+            }
+        }
+        let (free, hung) = std::sync::mpsc::channel();
+        let hung = Arc::new(Mutex::new(hung));
+        let mut s = screen(false);
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::Auto;
+        let now = Instant::now();
+        s.enable_finger(AuthWorker::new(move || Box::new(Mute(Arc::clone(&hung)))), false, now);
+        s.update(now + Duration::from_secs(29));
+        assert!(s.finger_shown());
+        let deadline = s.finger.as_ref().and_then(|f| f.deadline()).expect("the screen wakes for it");
+        s.update(deadline);
+        assert!(!s.finger_shown() && !s.finger_ready());
+        assert!(s.finger.as_ref().is_some_and(|f| f.deadline().is_none() && !f.scanning()));
+        free.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        s.update(deadline + Duration::from_secs(1));
+        assert_eq!(s.phase, Phase::Idle, "its late answer counts for nothing");
+    }
+
+    #[test]
+    fn a_late_answer_with_the_displays_off_waits_for_them() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let now = Instant::now();
+        while scans.load(Ordering::Acquire) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Its last scan failed, and this one hasn't been heard yet.
+        s.finger.as_mut().unwrap().seem_away();
+        s.on_wake_event(wake::WakeEvent::DisplayOff, now);
+        scans_reach(&mut s, &scans, 1, now);
+        assert!(!s.finger_shown());
+        touch.send(Touch::End).unwrap();
+        let mut later = now;
+        pass_time(&mut s, &mut later, 100);
+        assert_eq!(scans.load(Ordering::Acquire), 1, "no scan while the displays are off");
+        s.on_wake_event(wake::WakeEvent::DisplayOn, later);
+        assert!(s.finger_shown());
+    }
+
     #[test]
     fn typing_goes_to_the_password_which_never_waits_for_the_reader() {
         let (mut s, _touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);

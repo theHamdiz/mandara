@@ -12970,6 +12970,7 @@
 "Use password" = "Parola kullan"
 "Use fingerprint" = "Parmak izi kullan"
 "Fingerprint not recognized" = "Parmak izi tanınmadı"
+"Installed at {path}, but not used while Unlock above is off." = "{path} konumunda kurulu, ancak yukarıdaki “Kilidi aç” kapalıyken kullanılmaz."
 "Fingerprint service: {service}" = "Parmak izi hizmeti: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Parmak izleri {path} üzerinden denetlenir; böylece yazılan parola okuyucuyu hiç beklemez."
 "The fingerprint reader shares the password's service" = "Parmak izi okuyucusu parolanın hizmetini paylaşıyor"

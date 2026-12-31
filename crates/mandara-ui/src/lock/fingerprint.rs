@@ -13,7 +13,6 @@
 //! rests until there is input. Nothing polls meanwhile: the worker wakes the
 //! screen, and the waiting fingerprint is a still picture.
 //!
-//! The drawing ([`ridges`]) is a loop pattern of ridges around a core. A match
 //! The drawing ([`ridges`]) is a loop pattern of glass tubes around a core. On
 //! a match, liquid in the accent colours runs through every tube from one end
 //! to the other ([`pour`]) before the screen opens; a miss does the same in
@@ -36,6 +35,9 @@ use super::{LockScreen, Note, Phase, keys, wake};
 /// reader (none there, no finger enrolled, still waking up). `pam_fprintd`
 /// waits 30 seconds for a finger.
 const STUMBLE: Duration = Duration::from_secs(5);
+/// How long a scan may say nothing at all. The reader's service answers or
+/// fails long before (a call on the bus gives up after 25 seconds).
+const SILENCE_MAX: Duration = Duration::from_secs(30);
 /// How often such a scan is tried again, and after how long: a reader needs
 /// a moment after a suspend.
 const STUMBLES_MAX: u32 = 3;
@@ -158,12 +160,15 @@ pub(super) struct Finger {
     scan: Option<Instant>,
     /// The running scan reached the reader (PAM asked for a finger).
     ready: bool,
-    /// The running scan saw a finger it doesn't know.
-    missed: bool,
+    /// When the running scan last saw a finger it doesn't know.
+    missed: Option<Instant>,
     /// The reader hasn't answered on this lock (see [`STUMBLE`]).
     unavailable: bool,
     stumbles: u32,
     quiet: u32,
+    /// Out of tries, or failing at once each time: it rests until it is
+    /// asked for or the displays wake.
+    spent: bool,
     /// The displays are off or the system sleeps: no new scan.
     paused: bool,
     retry_at: Option<Instant>,
@@ -193,10 +198,11 @@ impl Finger {
             shown: false,
             scan: None,
             ready: false,
-            missed: false,
+            missed: None,
             unavailable: false,
             stumbles: 0,
             quiet: 0,
+            spent: false,
             paused: false,
             retry_at: None,
             miss_until: None,
@@ -218,7 +224,9 @@ impl Finger {
         self.view.set_target(if shown { 1.0 } else { 0.0 });
         self.quiet = 0;
         self.give_up = false;
-        if !shown {
+        if shown {
+            self.spent = false;
+        } else {
             self.miss_until = None;
             self.heat.set_target(0.0);
         }
@@ -231,7 +239,7 @@ impl Finger {
             return;
         }
         self.ready = false;
-        self.missed = false;
+        self.missed = None;
         match self.worker.start_passwordless(user) {
             Ok(()) => self.scan = Some(now),
             Err(err) => {
@@ -263,8 +271,11 @@ impl Finger {
     /// The scan ended without a match: what comes next.
     fn ended(&mut self, trigger: LockBiometricTrigger, user: &str, now: Instant) {
         let Some(started) = self.scan.take() else { return };
-        if self.missed {
-            // Out of tries. The button gives new ones.
+        if self.missed.is_some_and(|at| now.saturating_duration_since(at) < STUMBLE) {
+            // It ends right after a miss once the tries are used up; one
+            // that waited for another touch ends much later. The button
+            // gives new ones.
+            self.spent = true;
             if self.miss_until.is_some() { self.give_up = true } else { self.show(false) }
             return;
         }
@@ -277,6 +288,7 @@ impl Finger {
             if self.stumbles <= STUMBLES_MAX && !self.paused {
                 self.retry_at = Some(now + STUMBLE_RETRY);
             } else if !self.paused {
+                self.spent = true;
                 self.show(false);
             }
             return;
@@ -286,16 +298,33 @@ impl Finger {
         if trigger != LockBiometricTrigger::Auto {
             // One scan was asked for, not a standing one.
             self.show(false);
-        } else if self.shown && !self.paused && self.quiet < QUIET_SCANS_MAX {
+        } else if !self.paused && self.quiet < QUIET_SCANS_MAX {
+            // Behind the password field too.
             self.start(user, false, now);
         }
     }
 
+    /// The running scan never said anything: gives up on it, until the
+    /// displays wake. A late answer is dropped with it.
+    fn silent(&mut self) {
+        tracing::warn!("lock screen: the fingerprint service doesn't answer; giving up on it");
+        self.worker.abandon();
+        self.scan = None;
+        self.unavailable = true;
+        self.show(false);
+    }
+
+    /// When the running scan has been silent for too long.
+    fn silent_at(&self) -> Option<Instant> {
+        self.scan.filter(|_| !self.ready && self.missed.is_none()).map(|started| started + SILENCE_MAX)
+    }
+
     /// Someone is here: a resting reader scans again.
-    fn poke(&mut self, user: &str, demo: bool, now: Instant) {
+    fn poke(&mut self, trigger: LockBiometricTrigger, user: &str, demo: bool, now: Instant) {
         self.quiet = 0;
         self.paused = false;
-        if self.shown && self.miss_until.is_none() && self.retry_at.is_none() {
+        let behind = trigger == LockBiometricTrigger::Auto && !self.spent && !self.unavailable;
+        if (self.shown || behind) && self.miss_until.is_none() && self.retry_at.is_none() {
             self.start(user, demo, now);
         }
     }
@@ -319,7 +348,7 @@ impl Finger {
 
     /// The next moment something changes by itself.
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.retry_at.into_iter().chain(self.miss_until).min()
+        self.retry_at.into_iter().chain(self.miss_until).chain(self.silent_at()).min()
     }
 
     /// Holds the fill, a miss's flow and its red at `values` (snapshots).
@@ -328,6 +357,19 @@ impl Finger {
         self.fill.snap_to(fill);
         self.miss.snap_to(miss);
         self.heat.snap_to(heat);
+    }
+
+    /// The running scan hasn't said anything yet.
+    #[cfg(test)]
+    pub(super) fn silent_for_now(&self) -> bool {
+        self.silent_at().is_some()
+    }
+
+    /// As after a scan that never reached the reader.
+    #[cfg(test)]
+    pub(super) fn seem_away(&mut self) {
+        self.unavailable = true;
+        self.show(false);
     }
 
     pub(super) fn scanning(&self) -> bool {
@@ -441,11 +483,12 @@ impl LockScreen {
 
     /// Input arrived: a resting reader scans again.
     pub(super) fn finger_poke(&mut self, now: Instant) {
+        let trigger = self.look.cfg.biometric_trigger;
         if self.phase == Phase::Idle
             && let Some(finger) = &mut self.finger
         {
             let was = finger.scanning();
-            finger.poke(&self.user.name, self.demo, now);
+            finger.poke(trigger, &self.user.name, self.demo, now);
             self.dirty |= was != finger.scanning();
         }
     }
@@ -565,12 +608,13 @@ impl LockScreen {
                     // The reader asks for a finger. Some then fail at once
                     // all the same, so this alone forgives no stumble.
                     finger.ready = true;
-                    if std::mem::take(&mut finger.unavailable) && trigger == LockBiometricTrigger::Auto && self.password.is_empty() {
+                    // With the displays off, waking shows it.
+                    if std::mem::take(&mut finger.unavailable) && !finger.paused && trigger == LockBiometricTrigger::Auto && self.password.is_empty() {
                         self.show_finger(now);
                     }
                 }
                 AuthPoll::Event(AuthEvent::Message { text, .. }) => {
-                    finger.missed = true;
+                    finger.missed = Some(now);
                     finger.stumbles = 0;
                     finger.quiet = 0;
                     if finger.shown {
@@ -599,6 +643,10 @@ impl LockScreen {
             self.dirty = true;
         }
         let Some(finger) = &mut self.finger else { return };
+        if finger.silent_at().is_some_and(|at| now >= at) {
+            finger.silent();
+            self.dirty = true;
+        }
         if finger.miss_until.is_some_and(|at| now >= at) {
             if !finger.end_miss() {
                 self.note = None;

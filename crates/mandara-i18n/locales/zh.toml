@@ -12966,6 +12966,7 @@
 "Use password" = "使用密码"
 "Use fingerprint" = "使用指纹"
 "Fingerprint not recognized" = "未能识别指纹"
+"Installed at {path}, but not used while Unlock above is off." = "已安装在 {path}，但上方的“解锁”关闭时不会使用。"
 "Fingerprint service: {service}" = "指纹服务：{service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "指纹通过 {path} 验证，因此输入的密码无需等待识别器。"
 "The fingerprint reader shares the password's service" = "指纹识别器与密码共用同一服务"

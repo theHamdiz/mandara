@@ -12732,6 +12732,7 @@
 "Use password" = "Gunakan kata sandi"
 "Use fingerprint" = "Gunakan sidik jari"
 "Fingerprint not recognized" = "Sidik jari tidak dikenali"
+"Installed at {path}, but not used while Unlock above is off." = "Terpasang di {path}, tetapi tidak dipakai selama “Buka kunci” di atas nonaktif."
 "Fingerprint service: {service}" = "Layanan sidik jari: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Sidik jari diperiksa melalui {path}, jadi kata sandi yang diketik tidak pernah menunggu pembaca."
 "The fingerprint reader shares the password's service" = "Pembaca sidik jari berbagi layanan dengan kata sandi"

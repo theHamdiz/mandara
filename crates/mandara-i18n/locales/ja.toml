@@ -12972,6 +12972,7 @@
 "Use password" = "パスワードを使う"
 "Use fingerprint" = "指紋を使う"
 "Fingerprint not recognized" = "指紋を認識できませんでした"
+"Installed at {path}, but not used while Unlock above is off." = "{path} にインストールされていますが、上の「ロック解除」がオフの間は使われません。"
 "Fingerprint service: {service}" = "指紋サービス: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "指紋は {path} で確認されるため、入力したパスワードがリーダーを待つことはありません。"
 "The fingerprint reader shares the password's service" = "指紋リーダーがパスワードと同じサービスを使っています"

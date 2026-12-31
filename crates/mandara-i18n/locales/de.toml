@@ -12969,6 +12969,7 @@
 "Use password" = "Passwort verwenden"
 "Use fingerprint" = "Fingerabdruck verwenden"
 "Fingerprint not recognized" = "Fingerabdruck nicht erkannt"
+"Installed at {path}, but not used while Unlock above is off." = "Installiert unter {path}, wird aber nicht verwendet, solange „Entsperren“ oben ausgeschaltet ist."
 "Fingerprint service: {service}" = "Fingerabdruck-Dienst: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Fingerabdrücke werden über {path} geprüft, daher wartet ein getipptes Passwort nie auf den Leser."
 "The fingerprint reader shares the password's service" = "Der Fingerabdruckleser teilt sich den Dienst mit dem Passwort"

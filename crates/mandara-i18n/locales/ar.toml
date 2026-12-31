@@ -13063,6 +13063,7 @@
 "Use password" = "استخدام كلمة المرور"
 "Use fingerprint" = "استخدام البصمة"
 "Fingerprint not recognized" = "لم يتم التعرف على البصمة"
+"Installed at {path}, but not used while Unlock above is off." = "مثبّتة في {path}، لكنها لا تُستخدم ما دام خيار «فتح القفل» أعلاه متوقفًا."
 "Fingerprint service: {service}" = "خدمة البصمة: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "تُفحص البصمات عبر {path}، لذا لا تنتظر كلمة المرور المكتوبة القارئ أبدًا."
 "The fingerprint reader shares the password's service" = "قارئ البصمة يشارك خدمة كلمة المرور"

@@ -12971,6 +12971,7 @@
 "Use password" = "Utiliser le mot de passe"
 "Use fingerprint" = "Utiliser l'empreinte digitale"
 "Fingerprint not recognized" = "Empreinte digitale non reconnue"
+"Installed at {path}, but not used while Unlock above is off." = "Installé dans {path}, mais inutilisé tant que « Déverrouiller » ci-dessus est désactivé."
 "Fingerprint service: {service}" = "Service d'empreinte digitale : {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Les empreintes sont vérifiées via {path} : un mot de passe saisi n'attend donc jamais le lecteur."
 "The fingerprint reader shares the password's service" = "Le lecteur d'empreintes partage le service du mot de passe"

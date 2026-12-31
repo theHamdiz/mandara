@@ -12629,6 +12629,7 @@
 "Use password" = "Tumia nenosiri"
 "Use fingerprint" = "Tumia alama ya kidole"
 "Fingerprint not recognized" = "Alama ya kidole haikutambuliwa"
+"Installed at {path}, but not used while Unlock above is off." = "Imesakinishwa katika {path}, lakini haitumiki “Fungua” hapo juu ikiwa imezimwa."
 "Fingerprint service: {service}" = "Huduma ya alama ya kidole: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Alama za vidole hukaguliwa kupitia {path}, kwa hiyo nenosiri lililoandikwa halisubiri kisomaji kamwe."
 "The fingerprint reader shares the password's service" = "Kisomaji cha alama ya kidole kinatumia huduma ileile ya nenosiri"

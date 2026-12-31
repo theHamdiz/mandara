@@ -12732,6 +12732,7 @@
 "Use password" = "پاس ورڈ استعمال کریں"
 "Use fingerprint" = "انگلی کا نشان استعمال کریں"
 "Fingerprint not recognized" = "انگلی کا نشان پہچانا نہیں گیا"
+"Installed at {path}, but not used while Unlock above is off." = "{path} میں نصب ہے، لیکن اوپر “اَن لاک کریں” بند ہونے تک استعمال نہیں ہوتی۔"
 "Fingerprint service: {service}" = "انگلی کے نشان کی سروس: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "انگلی کے نشان {path} کے ذریعے جانچے جاتے ہیں، اس لیے ٹائپ کیا گیا پاس ورڈ کبھی ریڈر کا انتظار نہیں کرتا۔"
 "The fingerprint reader shares the password's service" = "فنگر پرنٹ ریڈر پاس ورڈ ہی کی سروس استعمال کرتا ہے"

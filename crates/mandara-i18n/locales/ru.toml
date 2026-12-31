@@ -13009,6 +13009,7 @@
 "Use password" = "Ввести пароль"
 "Use fingerprint" = "Использовать отпечаток"
 "Fingerprint not recognized" = "Отпечаток не распознан"
+"Installed at {path}, but not used while Unlock above is off." = "Установлена в {path}, но не используется, пока параметр «Разблокировать» выше выключен."
 "Fingerprint service: {service}" = "Служба отпечатков: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Отпечатки проверяются через {path}, поэтому введённый пароль никогда не ждёт сканера."
 "The fingerprint reader shares the password's service" = "Сканер отпечатков использует ту же службу, что и пароль"

@@ -12733,6 +12733,7 @@
 "Use password" = "পাসওয়ার্ড ব্যবহার করুন"
 "Use fingerprint" = "ফিঙ্গারপ্রিন্ট ব্যবহার করুন"
 "Fingerprint not recognized" = "ফিঙ্গারপ্রিন্ট চেনা যায়নি"
+"Installed at {path}, but not used while Unlock above is off." = "{path}-এ ইনস্টল করা আছে, কিন্তু উপরের “আনলক করুন” বন্ধ থাকলে ব্যবহার হয় না।"
 "Fingerprint service: {service}" = "ফিঙ্গারপ্রিন্ট সার্ভিস: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "ফিঙ্গারপ্রিন্ট {path} দিয়ে যাচাই হয়, তাই টাইপ করা পাসওয়ার্ডকে কখনো রিডারের জন্য অপেক্ষা করতে হয় না।"
 "The fingerprint reader shares the password's service" = "ফিঙ্গারপ্রিন্ট রিডার পাসওয়ার্ডের সার্ভিসই ব্যবহার করছে"

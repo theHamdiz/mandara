@@ -12630,6 +12630,7 @@
 "Use password" = "पासवर्ड वापरा"
 "Use fingerprint" = "फिंगरप्रिंट वापरा"
 "Fingerprint not recognized" = "फिंगरप्रिंट ओळखता आला नाही"
+"Installed at {path}, but not used while Unlock above is off." = "{path} येथे स्थापित आहे, पण वरील “अनलॉक” बंद असताना वापरले जात नाही."
 "Fingerprint service: {service}" = "फिंगरप्रिंट सेवा: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "फिंगरप्रिंट {path} द्वारे तपासले जातात, त्यामुळे टाइप केलेला पासवर्ड कधीही रीडरची वाट पाहत नाही."
 "The fingerprint reader shares the password's service" = "फिंगरप्रिंट रीडर पासवर्डचीच सेवा वापरतो"

@@ -138,10 +138,10 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
         },
     };
 
-    match fingerprint_row(report) {
+    match fingerprint_row(report, trigger) {
         // The fingerprint has its own service: that the password's has no
         // such module is how it should be.
-        Some(row) if report.fingerprint.is_some() && report.state == LockPamState::PasswordOnly => vec![service_row, row],
+        Some(row) if trigger != LockBiometricTrigger::Off && report.fingerprint.is_some() && report.state == LockPamState::PasswordOnly => vec![service_row, row],
         Some(row) => vec![service_row, stack_row, row],
         None => vec![service_row, stack_row],
     }
@@ -149,9 +149,17 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
 
 /// The fingerprint's own service, or what a shared one costs. That the
 /// password's service still asks the reader outweighs a second one.
-fn fingerprint_row(report: &LockPamReport) -> Option<RowCopy> {
+fn fingerprint_row(report: &LockPamReport, trigger: LockBiometricTrigger) -> Option<RowCopy> {
     let shared = matches!(&report.state, LockPamState::BiometricReady { modules } if modules.iter().any(|m| m.kind == BiometricKind::Fingerprint));
     if let Some(path) = report.fingerprint.as_ref().filter(|_| !shared) {
+        if trigger == LockBiometricTrigger::Off {
+            return Some(RowCopy {
+                icon: "key",
+                title: tf("Fingerprint service: {service}", &[("service", &FINGERPRINT_SERVICE)]),
+                subtitle: tf("Installed at {path}, but not used while Unlock above is off.", &[("path", path)]),
+                tone: Tone::Neutral,
+            });
+        }
         return Some(RowCopy {
             icon: "check",
             title: tf("Fingerprint service: {service}", &[("service", &FINGERPRINT_SERVICE)]),
@@ -366,6 +374,11 @@ mod tests {
             assert!(rows.iter().all(|row| row.tone == Tone::Ok));
             assert!(rows[1].title.contains("mandara-lock-fingerprint"));
         }
+        // Installed isn't in use.
+        let off = describe_report(&report, LockBiometricTrigger::Off);
+        assert_eq!(off.len(), 3);
+        assert_eq!(off[2].tone, Tone::Neutral);
+        assert!(off[2].subtitle.contains("not used"));
     }
 
     #[test]

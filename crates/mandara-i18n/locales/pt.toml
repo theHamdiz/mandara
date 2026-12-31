@@ -12628,6 +12628,7 @@
 "Use password" = "Usar senha"
 "Use fingerprint" = "Usar impressão digital"
 "Fingerprint not recognized" = "Impressão digital não reconhecida"
+"Installed at {path}, but not used while Unlock above is off." = "Instalado em {path}, mas não é usado enquanto “Desbloquear”, acima, estiver desativado."
 "Fingerprint service: {service}" = "Serviço de impressão digital: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "As impressões digitais são verificadas por {path}, então uma senha digitada nunca espera pelo leitor."
 "The fingerprint reader shares the password's service" = "O leitor de impressão digital compartilha o serviço da senha"

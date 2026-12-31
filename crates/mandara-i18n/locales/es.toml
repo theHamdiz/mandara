@@ -12965,6 +12965,7 @@
 "Use password" = "Usar contraseña"
 "Use fingerprint" = "Usar huella dactilar"
 "Fingerprint not recognized" = "Huella dactilar no reconocida"
+"Installed at {path}, but not used while Unlock above is off." = "Instalado en {path}, pero no se usa mientras «Desbloquear», arriba, esté desactivado."
 "Fingerprint service: {service}" = "Servicio de huella dactilar: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Las huellas se comprueban mediante {path}, así que una contraseña escrita nunca espera al lector."
 "The fingerprint reader shares the password's service" = "El lector de huellas comparte el servicio de la contraseña"

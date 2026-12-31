@@ -12629,6 +12629,7 @@
 "Use password" = "Dùng mật khẩu"
 "Use fingerprint" = "Dùng vân tay"
 "Fingerprint not recognized" = "Không nhận ra vân tay"
+"Installed at {path}, but not used while Unlock above is off." = "Đã cài tại {path}, nhưng không được dùng khi “Mở khóa” ở trên đang tắt."
 "Fingerprint service: {service}" = "Dịch vụ vân tay: {service}"
 "Fingerprints are checked through {path}, so a typed password never waits for the reader." = "Vân tay được kiểm tra qua {path}, nên mật khẩu đã nhập không bao giờ phải chờ đầu đọc."
 "The fingerprint reader shares the password's service" = "Đầu đọc vân tay dùng chung dịch vụ với mật khẩu"
