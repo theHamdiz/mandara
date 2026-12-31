@@ -3,10 +3,75 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use mandara_config::IntegrationsConfig;
 use mandara_i18n::{t, tn};
+use mandara_services::app_themes::apply::AppliedOwner;
 use mandara_theme::templates::Ledger;
 
 use super::{Health, Roots, config_in};
+
+/// Whether `app` (a ledger `app` tag or `custom-app-themes.json` owner id)
+/// belongs to an integration currently enabled in `integrations`.
+fn owner_enabled(integrations: &IntegrationsConfig, app: &str) -> bool {
+    match app {
+        "cava" => integrations.cava,
+        "tmux" => integrations.tmux,
+        "zellij" => integrations.zellij,
+        "spicetify" => integrations.spicetify,
+        "ghostty" => integrations.ghostty,
+        "con" => integrations.con,
+        "gtk" => integrations.gtk4,
+        "qt" => integrations.qt6,
+        "zed" => integrations.zed,
+        "fuzzel" => integrations.fuzzel,
+        "btop" => integrations.btop,
+        "kitty" => integrations.kitty,
+        "wezterm" => integrations.wezterm,
+        "helix" => integrations.helix,
+        "neovim" => integrations.neovim,
+        "vesktop" => integrations.vesktop,
+        "kde" => integrations.kde,
+        _ => match app.split_once('/') {
+            Some(("user", id)) => integrations
+                .app_themes
+                .user
+                .get(id)
+                .is_some_and(|template| template.enabled),
+            Some((package, _)) => integrations
+                .app_themes
+                .enabled
+                .iter()
+                .any(|enabled| enabled == package),
+            None => integrations
+                .app_themes
+                .enabled
+                .iter()
+                .any(|enabled| enabled == app),
+        },
+    }
+}
+
+/// Whether `t` is an enabled hook-only template (no output paths and no GTK
+/// extension, with at least one hook).
+fn is_hook_only_template(t: &mandara_theme::templates::custom::Template) -> bool {
+    t.enabled
+        && t.output_path.iter().next().is_none()
+        && t.output_path_dynamic.is_empty()
+        && t.gtk_extension.is_none()
+        && (!t.pre_hook.is_empty() || !t.post_hook.is_empty())
+}
+
+/// Whether `owner` is a currently enabled hook-only user template.
+fn is_hook_only_user_template(integrations: &IntegrationsConfig, owner: &str) -> bool {
+    let Some(id) = owner.strip_prefix("user/") else {
+        return false;
+    };
+    integrations
+        .app_themes
+        .user
+        .get(id)
+        .is_some_and(is_hook_only_template)
+}
 
 /// Regular files under `dir`, recursing into real subdirectories (such as
 /// `kvantum/Mandara/` and `firefox/`) without following directory symlinks.
@@ -27,6 +92,17 @@ fn collect_cache_files(dir: &Path, out: &mut BTreeSet<PathBuf>) {
     }
 }
 
+fn kvantum_link_live(ledger: &Ledger) -> Option<&PathBuf> {
+    // `kvantum.link` is a symlink pointing at the exported Kvantum theme
+    // directory; require both a symlink and a live target directory so
+    // dangling links and regular-file replacements do not satisfy the check.
+    ledger.kvantum.as_ref().and_then(|kvantum| {
+        (std::fs::symlink_metadata(&kvantum.link).is_ok_and(|m| m.file_type().is_symlink())
+            && kvantum.link.is_dir())
+        .then_some(&kvantum.link)
+    })
+}
+
 /// Deduplicated on-disk targets recorded in `ledger` that currently exist.
 fn collect_ledger_targets(ledger: &Ledger) -> BTreeSet<PathBuf> {
     let mut out = BTreeSet::new();
@@ -42,16 +118,142 @@ fn collect_ledger_targets(ledger: &Ledger) -> BTreeSet<PathBuf> {
             out.insert(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
         }
     }
-    // `kvantum.link` is a symlink pointing at the exported Kvantum theme
-    // directory; require both a symlink and a live target directory so
-    // dangling links and regular-file replacements do not satisfy the check.
-    if let Some(kvantum) = &ledger.kvantum
-        && std::fs::symlink_metadata(&kvantum.link).is_ok_and(|m| m.file_type().is_symlink())
-        && kvantum.link.is_dir()
-    {
-        out.insert(kvantum.link.clone());
+    if let Some(link) = kvantum_link_live(ledger) {
+        out.insert(link.clone());
     }
     out
+}
+
+/// Whether `ledger` currently holds at least one live on-disk file or block
+/// belonging to `app`.
+fn ledger_has_live_app(ledger: &Ledger, app: &str) -> bool {
+    ledger
+        .files
+        .iter()
+        .any(|(key, entry)| entry.app == app && Path::new(key).is_file())
+        || ledger.blocks.iter().any(|(key, block)| {
+            block.app == app
+                && block
+                    .path
+                    .as_deref()
+                    .unwrap_or_else(|| Path::new(key))
+                    .is_file()
+        })
+}
+
+/// Whether any enabled integration or active recorded output is missing or
+/// failed to finish applying.
+fn has_missing_active_output(
+    integrations: &IntegrationsConfig,
+    cache_dir: &Path,
+    ledger: &Ledger,
+    applied_owners: &[AppliedOwner],
+) -> bool {
+    // Any recorded file or import block for an enabled app/template that was
+    // deleted from disk needs a re-export even if other apps are still intact.
+    if ledger
+        .files
+        .iter()
+        .any(|(key, entry)| owner_enabled(integrations, &entry.app) && !Path::new(key).is_file())
+    {
+        return true;
+    }
+    if ledger.blocks.iter().any(|(key, block)| {
+        let path = block.path.as_deref().unwrap_or_else(|| Path::new(key));
+        owner_enabled(integrations, &block.app) && !path.is_file()
+    }) {
+        return true;
+    }
+    if integrations.kvantum && integrations.kvantum_apply && kvantum_link_live(ledger).is_none() {
+        return true;
+    }
+
+    // Expected cache outputs for enabled built-in cache-writing integrations
+    // (mirroring `mandara_theme::templates::{sync_checked, sync_apps_checked}`).
+    let expected_cache = [
+        (integrations.kvantum, "kvantum/Mandara/Mandara.kvconfig"),
+        (integrations.kvantum, "kvantum/Mandara/Mandara.svg"),
+        (integrations.gtk4, "gtk.css"),
+        (integrations.fuzzel, "fuzzel.ini"),
+        (integrations.kitty, "kitty.conf"),
+        (integrations.foot, "foot.ini"),
+        (integrations.alacritty, "alacritty.toml"),
+        (integrations.firefox, "firefox/colors.json"),
+        (integrations.firefox, "firefox/userChrome.css"),
+    ];
+    if expected_cache
+        .iter()
+        .any(|(enabled, rel)| *enabled && !cache_dir.join(rel).is_file())
+    {
+        return true;
+    }
+
+    // Enabled built-in ledger-backed integrations always write at least one
+    // file or import block into `ledger` when exported.
+    let expected_ledger_apps = [
+        (integrations.cava, "cava"),
+        (integrations.tmux, "tmux"),
+        (integrations.zellij, "zellij"),
+        (integrations.spicetify, "spicetify"),
+        (integrations.ghostty, "ghostty"),
+        (integrations.con, "con"),
+        (integrations.gtk4, "gtk"),
+        (integrations.qt6, "qt"),
+        (integrations.zed, "zed"),
+        (integrations.fuzzel, "fuzzel"),
+        (integrations.btop, "btop"),
+        (integrations.kitty, "kitty"),
+        (integrations.wezterm, "wezterm"),
+        (integrations.helix, "helix"),
+        (integrations.neovim, "neovim"),
+        (integrations.vesktop, "vesktop"),
+        (integrations.kde, "kde"),
+    ];
+    if expected_ledger_apps
+        .iter()
+        .any(|(enabled, app)| *enabled && !ledger_has_live_app(ledger, app))
+    {
+        return true;
+    }
+
+    // An enabled template recorded in `custom-app-themes.json` without a
+    // completion signature or any ledger output failed before finishing.
+    if applied_owners.iter().any(|entry| {
+        !entry.completed && !ledger.has(&entry.owner) && owner_enabled(integrations, &entry.owner)
+    }) {
+        return true;
+    }
+
+    // Unconditional enabled hook-only user templates must have a completed
+    // entry recorded (templates gated by `requires_path` may legitimately skip).
+    integrations.app_themes.user.iter().any(|(id, template)| {
+        if !is_hook_only_template(template) || template.requires_path.is_some() {
+            return false;
+        }
+        let owner = format!("user/{id}");
+        !applied_owners
+            .iter()
+            .any(|entry| entry.completed && entry.owner == owner)
+    })
+}
+
+fn completed_hook_only_count(
+    integrations: &IntegrationsConfig,
+    ledger: &Ledger,
+    applied_owners: &[AppliedOwner],
+) -> usize {
+    applied_owners
+        .iter()
+        .filter(|entry| {
+            entry.completed
+                && !ledger.has(&entry.owner)
+                && owner_enabled(integrations, &entry.owner)
+                && match entry.owner.strip_prefix("user/") {
+                    Some(_) => is_hook_only_user_template(integrations, &entry.owner),
+                    None => true,
+                }
+        })
+        .count()
 }
 
 pub(super) fn check(roots: &Roots) -> Health {
@@ -87,6 +289,13 @@ pub(super) fn check(roots: &Roots) -> Health {
     }
 
     let cache_dir = roots.themes();
+    if has_missing_active_output(&cfg.integrations, &cache_dir, &ledger, &applied_owners) {
+        return Health::Warn(
+            t("Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported")
+                .into(),
+        );
+    }
+
     let mut cache_files = BTreeSet::new();
     collect_cache_files(&cache_dir, &mut cache_files);
     let ledger_targets = collect_ledger_targets(&ledger);
@@ -108,14 +317,7 @@ pub(super) fn check(roots: &Roots) -> Health {
             &[("n", &total)],
         ));
     }
-    // Hook-only user templates write no files to cache/ or app-themes.toml and
-    // record themselves only in custom-app-themes.json. Exclude owners already
-    // present in the file/block ledger so deleting a file-writing template's
-    // output still triggers a warning.
-    let applied_hook_only = applied_owners
-        .iter()
-        .filter(|owner| !ledger.has(owner))
-        .count();
+    let applied_hook_only = completed_hook_only_count(&cfg.integrations, &ledger, &applied_owners);
     if applied_hook_only > 0 {
         return Health::Ok(tn(
             "1 app theme template applied",
@@ -181,9 +383,12 @@ mod tests {
 
     #[test]
     fn ledger_only_builtin_and_catalog_templates_are_counted_and_detect_deletions() {
-        for config in [
-            "[integrations]\ncon = true\n",
-            "[integrations.app_themes]\nenabled = [\"official:btop\"]\n",
+        for (config, app) in [
+            ("[integrations]\ncon = true\n", "con"),
+            (
+                "[integrations.app_themes]\nenabled = [\"official:btop\"]\n",
+                "official:btop/btop",
+            ),
         ] {
             let (dir, roots) = sandbox();
             write(&roots.config_file(), config);
@@ -192,9 +397,11 @@ mod tests {
                 "enabled integration with no files warns"
             );
 
-            let exported = dir.path().join("external/con/themes/mandara");
+            let exported = dir.path().join("external/theme/mandara");
             let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
-            ledger.put_file("con", &exported, "background = #111111\n").unwrap();
+            ledger
+                .put_file(app, &exported, "background = #111111\n")
+                .unwrap();
             ledger.store(&roots.app_themes_ledger()).unwrap();
             let health = check(&roots);
             assert_eq!(
@@ -212,26 +419,99 @@ mod tests {
     }
 
     #[test]
-    fn hook_only_user_templates_clear_warning_without_masking_deleted_file_templates() {
+    fn partial_missing_active_output_warns_even_when_other_outputs_or_cache_remain() {
+        // Two ledger-only apps enabled: deleting only one must warn.
+        let (dir, roots) = sandbox();
+        write(
+            &roots.config_file(),
+            "[integrations]\ncon = true\nghostty = true\n",
+        );
+        let con_file = dir.path().join("external/con/themes/mandara");
+        let ghostty_file = dir.path().join("external/ghostty/themes/mandara");
+        let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
+        ledger.put_file("con", &con_file, "con").unwrap();
+        ledger.put_file("ghostty", &ghostty_file, "ghostty").unwrap();
+        ledger.store(&roots.app_themes_ledger()).unwrap();
+        assert_eq!(check(&roots), Health::Ok("2 app theme files exported".into()));
+
+        std::fs::remove_file(&con_file).unwrap();
+        assert!(
+            matches!(check(&roots), Health::Warn(_)),
+            "deleting one of two active ledger files must warn"
+        );
+
+        // Cache + ledger integration (`kitty`): a surviving cache copy must
+        // not mask a deleted installed file.
+        let (dir2, roots2) = sandbox();
+        write(&roots2.config_file(), "[integrations]\nkitty = true\n");
+        let cache_copy = roots2.themes().join("kitty.conf");
+        let installed = dir2.path().join("external/kitty/themes/mandara.conf");
+        write(&cache_copy, "foreground #ffffff\n");
+        let mut ledger2 = Ledger::read(&roots2.app_themes_ledger()).unwrap();
+        ledger2
+            .put_file("kitty", &installed, "foreground #ffffff\n")
+            .unwrap();
+        ledger2.store(&roots2.app_themes_ledger()).unwrap();
+        assert_eq!(
+            check(&roots2),
+            Health::Ok("2 app theme files exported".into())
+        );
+
+        std::fs::remove_file(&installed).unwrap();
+        assert!(
+            matches!(check(&roots2), Health::Warn(_)),
+            "retained cache copy must not hide a missing installed ledger file"
+        );
+
+        // Enabling a second app that has never been exported yet must warn.
+        let (dir3, roots3) = sandbox();
+        write(
+            &roots3.config_file(),
+            "[integrations]\ncon = true\nghostty = true\n",
+        );
+        let ghostty_only = dir3.path().join("external/ghostty/themes/mandara");
+        let mut ledger3 = Ledger::read(&roots3.app_themes_ledger()).unwrap();
+        ledger3.put_file("ghostty", &ghostty_only, "ghostty").unwrap();
+        ledger3.store(&roots3.app_themes_ledger()).unwrap();
+        assert!(
+            matches!(check(&roots3), Health::Warn(_)),
+            "newly enabled unexported app must warn even while another app is exported"
+        );
+    }
+
+    #[test]
+    fn hook_only_user_templates_require_completion_signature_and_do_not_mask_deleted_files() {
         let (_dir, roots) = sandbox();
         write(
             &roots.config_file(),
-            "[integrations.app_themes.user.my-hook]\nenabled = true\npost_hook = \"true\"\n",
+            "[integrations.app_themes.user.my-hook]\nenabled = true\npost_hook = \"false\"\nhook_async = false\n",
         );
         assert!(matches!(check(&roots), Health::Warn(_)));
 
-        // Recorded in custom-app-themes.json with no file ledger entries.
+        // A failed hook writes an undo record with no completion signature:
+        // must remain Attention so Re-export stays available.
         write(
             &roots.app_themes_applied(),
             r#"{"entries":{"user/my-hook":{"directory":"/tmp","command":null,"environment":[]}}}"#,
+        );
+        assert!(
+            matches!(check(&roots), Health::Warn(_)),
+            "undo record without completion signature must not pass as applied"
+        );
+
+        // Once the hook succeeds, a completion signature is committed -> OK.
+        write(
+            &roots.app_themes_applied(),
+            r#"{"entries":{"user/my-hook":{"directory":"/tmp","command":null,"environment":[],"signature":"deadbeef"}}}"#,
         );
         assert_eq!(
             check(&roots),
             Health::Ok("1 app theme template applied".into())
         );
 
-        // A file-writing template present in both custom-app-themes.json and
-        // app-themes.toml must still warn when its exported file is deleted.
+        // A file-writing template present in both custom-app-themes.json (even
+        // with a signature) and app-themes.toml must still warn when its
+        // exported file is deleted.
         let (dir2, roots2) = sandbox();
         write(
             &roots2.config_file(),
@@ -239,11 +519,11 @@ mod tests {
         );
         let exported = dir2.path().join("external/btop/mandara.theme");
         let mut ledger = Ledger::read(&roots2.app_themes_ledger()).unwrap();
-        ledger.put_file("official:btop", &exported, "theme").unwrap();
+        ledger.put_file("official:btop/btop", &exported, "theme").unwrap();
         ledger.store(&roots2.app_themes_ledger()).unwrap();
         write(
             &roots2.app_themes_applied(),
-            r#"{"entries":{"official:btop":{"directory":"/tmp","command":null,"environment":[]}}}"#,
+            r#"{"entries":{"official:btop/btop":{"directory":"/tmp","command":null,"environment":[],"signature":"deadbeef"}}}"#,
         );
         assert_eq!(check(&roots2), Health::Ok("1 app theme file exported".into()));
         std::fs::remove_file(&exported).unwrap();
@@ -251,22 +531,55 @@ mod tests {
             matches!(check(&roots2), Health::Warn(_)),
             "deleting a file-writing template output must warn even while custom-app-themes.json keeps its undo record"
         );
+
+        // A post-action template (e.g. pywalfox) that legitimately stores
+        // `signature: null` alongside its ledger-tracked file stays OK while
+        // its file exists.
+        let (dir3, roots3) = sandbox();
+        write(
+            &roots3.config_file(),
+            "[integrations.app_themes]\nenabled = [\"community:pywalfox\"]\n",
+        );
+        let pywal = dir3.path().join("external/wal/colors.json");
+        let mut ledger3 = Ledger::read(&roots3.app_themes_ledger()).unwrap();
+        ledger3
+            .put_file("community:pywalfox/pywalfox", &pywal, "{}")
+            .unwrap();
+        ledger3.store(&roots3.app_themes_ledger()).unwrap();
+        write(
+            &roots3.app_themes_applied(),
+            r#"{"entries":{"community:pywalfox/pywalfox":{"directory":"/tmp","command":null,"environment":[]}}}"#,
+        );
+        assert_eq!(check(&roots3), Health::Ok("1 app theme file exported".into()));
     }
 
     #[test]
     fn shared_and_legacy_block_entries_deduplicate_and_require_files_on_disk() {
         let (dir, roots) = sandbox();
-        write(&roots.config_file(), "[integrations]\ngtk4 = true\n");
+        write(
+            &roots.config_file(),
+            "[integrations.app_themes]\nenabled = [\"official:one\", \"official:two\"]\n",
+        );
         let css = dir.path().join("external/gtk-4.0/gtk.css");
         let legacy = dir.path().join("external/fuzzel/fuzzel.ini");
         write(&legacy, "[main]\n");
 
         let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
         ledger
-            .put_block("one", &css, &["@import 'one.css';"], Placement::AfterImports)
+            .put_block(
+                "official:one/a",
+                &css,
+                &["@import 'one.css';"],
+                Placement::AfterImports,
+            )
             .unwrap();
         ledger
-            .put_block("two", &css, &["@import 'two.css';"], Placement::AfterImports)
+            .put_block(
+                "official:two/b",
+                &css,
+                &["@import 'two.css';"],
+                Placement::AfterImports,
+            )
             .unwrap();
         ledger.store(&roots.app_themes_ledger()).unwrap();
         assert_eq!(ledger.blocks.len(), 2);
@@ -279,15 +592,17 @@ mod tests {
         // Legacy block entry with `path` omitted uses its map key as the path.
         let mut raw = std::fs::read_to_string(roots.app_themes_ledger()).unwrap();
         raw.push_str(&format!(
-            "\n[blocks.{:?}]\napp = \"fuzzel\"\nlines = [\"include=mandara.ini\"]\n",
+            "\n[blocks.{:?}]\napp = \"official:two/legacy\"\nlines = [\"include=mandara.ini\"]\n",
             legacy.to_string_lossy()
         ));
         std::fs::write(roots.app_themes_ledger(), raw).unwrap();
         assert_eq!(check(&roots), Health::Ok("2 app theme files exported".into()));
 
         std::fs::remove_file(&css).unwrap();
-        std::fs::remove_file(&legacy).unwrap();
-        assert!(matches!(check(&roots), Health::Warn(_)));
+        assert!(
+            matches!(check(&roots), Health::Warn(_)),
+            "deleting one of two active block target files must warn"
+        );
     }
 
     #[test]
@@ -296,6 +611,14 @@ mod tests {
         write(
             &roots.config_file(),
             "[integrations]\nkvantum = true\nkvantum_apply = true\n",
+        );
+        write(
+            &roots.themes().join("kvantum/Mandara/Mandara.kvconfig"),
+            "[General]\n",
+        );
+        write(
+            &roots.themes().join("kvantum/Mandara/Mandara.svg"),
+            "<svg/>\n",
         );
         let target = dir.path().join("external/kvantum-target");
         let link = dir.path().join("external/Kvantum/Mandara");
@@ -307,7 +630,7 @@ mod tests {
         let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
         ledger.record_kvantum(&link, &target, &kvconfig).unwrap();
         ledger.store(&roots.app_themes_ledger()).unwrap();
-        assert_eq!(check(&roots), Health::Ok("1 app theme file exported".into()));
+        assert_eq!(check(&roots), Health::Ok("3 app theme files exported".into()));
 
         // Replacing the symlink with a regular file must not count.
         std::fs::remove_file(&link).unwrap();
@@ -327,7 +650,7 @@ mod tests {
     #[test]
     fn cache_files_handle_singular_plural_symlinks_cycles_and_ledger_combination() {
         let (dir, roots) = sandbox();
-        write(&roots.config_file(), "[integrations]\nfirefox = true\n");
+        write(&roots.config_file(), "[integrations]\nfoot = true\n");
 
         // An empty subdirectory, a dangling file symlink, and a directory
         // symlink cycle under themes/ do not count and never loop.
@@ -341,8 +664,8 @@ mod tests {
         assert!(matches!(check(&roots), Health::Warn(_)));
 
         // Singular cache-only count uses singular grammar.
-        let f1 = roots.themes().join("firefox/colors.json");
-        write(&f1, "{}");
+        let f1 = roots.themes().join("foot.ini");
+        write(&f1, "[colors]\n");
         match check(&roots) {
             Health::Ok(detail) => assert!(
                 detail.starts_with("1 theme file in "),
@@ -351,8 +674,17 @@ mod tests {
             other => panic!("expected Ok, got {other:?}"),
         }
 
-        let f2 = roots.themes().join("kvantum/Mandara/Mandara.svg");
-        write(&f2, "<svg/>");
+        // Two cache files (`firefox` writes both colors.json and userChrome.css).
+        write(&roots.config_file(), "[integrations]\nfirefox = true\n");
+        std::fs::remove_file(&f1).unwrap();
+        let ff1 = roots.themes().join("firefox/colors.json");
+        let ff2 = roots.themes().join("firefox/userChrome.css");
+        write(&ff1, "{}");
+        assert!(
+            matches!(check(&roots), Health::Warn(_)),
+            "firefox requires both colors.json and userChrome.css"
+        );
+        write(&ff2, "/* css */");
         match check(&roots) {
             Health::Ok(detail) => assert!(
                 detail.starts_with("2 theme files in "),
@@ -363,6 +695,10 @@ mod tests {
 
         // A valid file symlink inside themes/ pointing to an external ledger
         // target is deduplicated rather than double-counted.
+        write(
+            &roots.config_file(),
+            "[integrations]\nfirefox = true\nghostty = true\n",
+        );
         let external = dir.path().join("external/ghostty/mandara");
         let mut ledger = Ledger::read(&roots.app_themes_ledger()).unwrap();
         ledger.put_file("ghostty", &external, "background = #000000\n").unwrap();

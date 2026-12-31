@@ -558,11 +558,27 @@ fn read_applied(locations: &Locations) -> Result<Applied> {
     read_applied_at(&locations.applied())
 }
 
-/// Read-only inspection of `custom-app-themes.json`: returns the owner ids
-/// currently recorded as applied, or an error when the record is damaged or a
-/// dangling symlink.
-pub fn inspect_applied_owners(path: &Path) -> Result<Vec<String>> {
-    Ok(read_applied_at(path)?.entries.into_keys().collect())
+/// Read-only summary of one entry in `custom-app-themes.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedOwner {
+    /// Owner id (`"user/<id>"` or `"<source>:<app>/<template>"`).
+    pub owner: String,
+    /// Whether the template committed a completion signature after running.
+    pub completed: bool,
+}
+
+/// Read-only inspection of `custom-app-themes.json`: returns the owners
+/// recorded in the file along with whether each committed a completion
+/// signature, or an error when the record is damaged or a dangling symlink.
+pub fn inspect_applied_owners(path: &Path) -> Result<Vec<AppliedOwner>> {
+    Ok(read_applied_at(path)?
+        .entries
+        .into_iter()
+        .map(|(owner, entry)| AppliedOwner {
+            owner,
+            completed: entry.signature.is_some(),
+        })
+        .collect())
 }
 
 /// The enabled packages: catalog ids, and `user` while one of your own
@@ -1557,10 +1573,16 @@ pub(super) mod tests {
 
         std::fs::write(
             &path,
-            r#"{"entries":{"user/hook":{"directory":"/tmp","command":null,"environment":[]}}}"#,
+            r#"{"entries":{"user/hook-done":{"directory":"/tmp","command":null,"environment":[],"signature":"abc"},"user/hook-failed":{"directory":"/tmp","command":null,"environment":[]}}}"#,
         )
         .unwrap();
-        assert_eq!(inspect_applied_owners(&path).unwrap(), ["user/hook"]);
+        assert_eq!(
+            inspect_applied_owners(&path).unwrap(),
+            [
+                AppliedOwner { owner: "user/hook-done".into(), completed: true },
+                AppliedOwner { owner: "user/hook-failed".into(), completed: false },
+            ]
+        );
 
         std::fs::write(&path, "{not json").unwrap();
         assert!(inspect_applied_owners(&path).is_err());
