@@ -1,5 +1,7 @@
 //! Actual prayer boundaries around a day, without a temporary event list.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use chrono::NaiveDateTime;
 use mandara_services::prayer::{Prayer, PrayerTimes};
 

@@ -1,5 +1,7 @@
 //! Measure once, paint one reusable strip and stream every row into the PNG.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::io::Write as _;
 
 use crate::lock::paint::TextPainter;

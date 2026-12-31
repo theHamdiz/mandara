@@ -3,6 +3,8 @@
 //! the panel's recording section (what records and how, start / pause /
 //! stop / mute, the display to record) and its recent recordings.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::time::Duration;
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div, px};

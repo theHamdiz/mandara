@@ -6,6 +6,8 @@
 //! Nothing runs while a panel is open or once everything is let go: the one
 //! timer starts with the last close.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;

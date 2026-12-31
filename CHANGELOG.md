@@ -6,6 +6,44 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Every built-in plugin was gone through, line by line, to do less work: the bar,
+its panels, the sidebar and the desktop now draw only what changed. And Firefox
+opens again with Mandara's fonts.
+
+### Improved
+
+- **The bar and its panels are lighter on your processor.** Going through the
+  bar, every default panel, the sidebar and the launcher now takes 29% less
+  processor time for drawing and 36% fewer memory requests, and the bar by
+  itself 11% and 29% less. The sidebar needs 68% less while it's open and the
+  weather panel 60%: a moving sky no longer draws the cards around it again. The
+  busy network and resources panels need 28% and 39% less. Memory stays as it
+  was. Measured with release builds of before and after, side by side on one
+  computer.
+- **Plugins rest when you can't see them.** Panels you closed or replaced stop
+  their timers and lookups at once, and pictures they loaded are let go.
+- **Downloads leave the dock alone.** A file on its way no longer makes the dock
+  read its folders again and again.
+
+### Fixed
+
+- **Mini stats shows the temperature** on Linux.
+- **The Share chip pulses** while your screen is shared, as it was meant to.
+- **The presentation timer counts from its first second** instead of standing
+  still for a minute.
+- **Copying a link in Feeds says so.**
+- **Firefox opens again with Mandara's fonts.** With *Fontconfig* or *Web
+  browsers* switched on under Studio → Typography → System fonts, Firefox could
+  crash before its window appeared. Mandara now writes a much smaller font rule,
+  which also makes each font lookup quicker, and it replaces the old one by
+  itself the next time the shell starts. Then open Firefox again.
+
+### Under the hood
+
+- Every file that registers a plugin starts with the rules this review came
+  down to, and a test checks that they stay. They are explained in
+  [Rules for plugin code](docs/performance.md#rules-for-plugin-code).
+
 ## 0.78.0 — 2026-12-30
 
 Studio's Bars page gets a bar builder, and the System pages, Applications,

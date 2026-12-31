@@ -429,13 +429,13 @@ impl ShellView {
     }
 
     /// Chip rects of every visible slot in side bar zone `z`.
-    pub(super) fn side_slot_rects(&self, z: usize) -> Vec<Option<Bounds<Pixels>>> {
+    pub(super) fn side_slot_rects(&self, z: usize) -> SlotRects {
         let Some(Zone::Side(s, g)) = zone_kind(z, self.extras.len()) else {
-            return Vec::new();
+            return SlotRects::new();
         };
         let bar = &self.sides[s];
         if !bar.on {
-            return vec![None; bar.zones[g].len()];
+            return bar.zones[g].iter().map(|_| None).collect();
         }
         let extents: smallvec::SmallVec<[f32; 16]> = bar.zones[g]
             .iter()
@@ -1068,9 +1068,9 @@ impl ShellView {
     }
 
     /// Chip rects of every visible slot in extra bar `e`, group `g`.
-    pub(super) fn extra_slot_rects(&self, e: usize, g: usize) -> Vec<Option<Bounds<Pixels>>> {
+    pub(super) fn extra_slot_rects(&self, e: usize, g: usize) -> SlotRects {
         let Some(bar) = self.extras.get(e) else {
-            return Vec::new();
+            return SlotRects::new();
         };
         let m = &bar.metrics;
         let gb = bar.geometry.pills[g];
@@ -1094,7 +1094,7 @@ impl ShellView {
             )
         };
         let mut x = if m.attached() { 0.0 } else { m.pill_inset() };
-        let mut out = Vec::with_capacity(bar.zones[g].len());
+        let mut out = SlotRects::with_capacity(bar.zones[g].len());
         for slot in &bar.zones[g] {
             let w = slot.limit.get().map_or(0.0, |l| {
                 content_length(slot, m.vertical, m.height - m.chip_inset() * 2.0).min(l)

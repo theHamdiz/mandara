@@ -1,5 +1,7 @@
 //! Borrowed temperature cells keep readings and labels aligned within each row.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 /// The dashboard reserves two equal-width cells per temperature row.
 pub(super) const TEMP_COLUMNS: usize = 2;
 

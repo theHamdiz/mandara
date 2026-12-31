@@ -1,5 +1,7 @@
 //! One edit or Undo at a time, with the same completion for the panel and IPC.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::{Arc, atomic::AtomicBool};
 use gpui::App;
 use mandara_i18n::t;

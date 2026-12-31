@@ -5,6 +5,8 @@
 //! like icons); the painted desktop widget samples the same curves into
 //! smooth polylines. No living beings, only geometry.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::f32::consts::{FRAC_PI_4, FRAC_PI_8, TAU};
 use std::fmt::Write as _;
 use std::sync::OnceLock;

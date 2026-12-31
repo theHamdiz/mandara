@@ -8,6 +8,8 @@
 //! that opens the plugin's own panel at that part, or `none` to keep a click
 //! on it from opening the panel at all.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 

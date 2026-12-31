@@ -15,6 +15,8 @@
 //! receives (motion, and drags over it) with a cheap pure detector
 //! ([`mandara_core::shake`]); nothing is registered while shaking is off.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
@@ -29,14 +31,26 @@ use super::{Origin, running};
 const SPRING_COOLDOWN: Duration = Duration::from_millis(1500);
 
 thread_local! {
-    /// Output names handed to shake hooks.
+    /// Output names handed to shake hooks and catcher strips.
     static NAMES: RefCell<Vec<gpui::SharedString>> = const { RefCell::new(Vec::new()) };
     /// Shake detectors, one per window that feeds them, alongside their reset epoch.
     static DETECTORS: RefCell<Vec<(gpui::WindowId, ShakeDetector, u64)>> = const { RefCell::new(Vec::new()) };
     /// When each edge last sprang a shelf.
     static SPRUNG: RefCell<[Option<Instant>; 4]> = const { RefCell::new([None; 4]) };
-    /// The last strips worked out, with what they depend on.
-    static STRIPS: RefCell<Option<Strips>> = const { RefCell::new(None) };
+    /// The strips worked out for each output, with what they depend on.
+    static STRIPS: RefCell<Vec<Strips>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The output's name, shared (no copy per render).
+fn shared_name(monitor: &str) -> gpui::SharedString {
+    NAMES.with_borrow_mut(|names| match names.iter().find(|n| n.as_ref() == monitor) {
+        Some(n) => n.clone(),
+        None => {
+            let n: gpui::SharedString = monitor.to_string().into();
+            names.push(n.clone());
+            n
+        }
+    })
 }
 
 /// Catcher strips with every input they were worked out from (the config
@@ -47,7 +61,25 @@ struct Strips {
     monitor: String,
     surface: (f32, f32),
     outputs: Vec<mandara_core::OutputGeometry>,
-    rects: smallvec::SmallVec<[(ScreenEdge, Rect); 4]>,
+    rects: EdgeRects,
+}
+
+type EdgeRects = smallvec::SmallVec<[(ScreenEdge, Rect); 4]>;
+
+/// The strips kept for `monitor`, when everything they came from holds.
+fn kept(strips: &[Strips], config: &std::sync::Arc<mandara_config::ShellConfig>, monitor: &str, surface: (f32, f32), outputs: &[mandara_core::OutputGeometry]) -> Option<EdgeRects> {
+    strips
+        .iter()
+        .find(|s| s.monitor == monitor)
+        .filter(|s| std::ptr::eq(s.config.as_ptr(), std::sync::Arc::as_ptr(config)) && s.surface == surface && s.outputs == outputs)
+        .map(|s| s.rects.clone())
+}
+
+/// Keeps `new` in place of its output's older strips; those of outputs that
+/// are gone go too.
+fn keep(strips: &mut Vec<Strips>, new: Strips) {
+    strips.retain(|s| s.monitor != new.monitor && new.outputs.iter().any(|o| o.name == s.monitor));
+    strips.push(new);
 }
 
 /// The catcher strips of `monitor`'s shell surface (`surface`: its logical
@@ -66,8 +98,9 @@ pub fn catchers(monitor: &str, surface: (f32, f32), mask: &InputMaskRegistry, cx
         return Vec::new();
     }
     let Some(outputs) = cx.try_global::<crate::overlays::Outputs>().map(|o| &o.0) else { return Vec::new() };
-    // Strips are worked out once per config, output layout and surface size.
-    let hit = STRIPS.with_borrow(|c| c.as_ref().filter(|c| std::ptr::eq(c.config.as_ptr(), std::sync::Arc::as_ptr(&cfg)) && c.monitor == monitor && c.surface == surface && c.outputs == *outputs).map(|c| c.rects.clone()));
+    // Strips are worked out once per output, config, output layout and
+    // surface size.
+    let hit = STRIPS.with_borrow(|s| kept(s, &cfg, monitor, surface, outputs));
     let rects = match hit {
         Some(rects) => rects,
         None => {
@@ -78,17 +111,15 @@ pub fn catchers(monitor: &str, surface: (f32, f32), mask: &InputMaskRegistry, cx
             let rects = cfg_stash::catcher_rects(here, &layout, active, |c| cfg_stash::corner_gap(&cfg, c, ctx));
             tracing::info!("stash: edge catchers on {monitor}: {:?}", rects.iter().map(|(e, r)| (e.id(), r.x, r.y, r.w, r.h)).collect::<Vec<_>>());
             let outputs = outputs.clone();
-            STRIPS.with_borrow_mut(|c| *c = Some(Strips { config: std::sync::Arc::downgrade(&cfg), monitor: monitor.to_string(), surface, outputs, rects: rects.clone() }));
+            STRIPS.with_borrow_mut(|s| keep(s, Strips { config: std::sync::Arc::downgrade(&cfg), monitor: monitor.to_string(), surface, outputs, rects: rects.clone() }));
             rects
         }
     };
+    let monitor = shared_name(monitor);
     rects
         .into_iter()
         .map(|(edge, r)| {
-            let m1 = monitor.to_string();
-            let m2 = monitor.to_string();
-            let m3 = monitor.to_string();
-            let m4 = monitor.to_string();
+            let (m1, m2, m3, m4) = (monitor.clone(), monitor.clone(), monitor.clone(), monitor.clone());
             div()
                 .id(("stash-catcher", edge.index()))
                 .absolute()
@@ -151,15 +182,7 @@ fn shelf_for_drop(monitor: &str, edge: ScreenEdge, window: &Window, cx: &mut App
 /// is its output, `origin` where the window sits on it.
 pub fn shake_hook(monitor: &str, origin: (f32, f32)) -> Option<impl IntoElement> {
     mandara_core::shake::current_tuning()?;
-    // The output's name, shared (no copy per render).
-    let monitor: gpui::SharedString = NAMES.with_borrow_mut(|names| match names.iter().find(|n| n.as_ref() == monitor) {
-        Some(n) => n.clone(),
-        None => {
-            let n: gpui::SharedString = monitor.to_string().into();
-            names.push(n.clone());
-            n
-        }
-    });
+    let monitor = shared_name(monitor);
     Some(
         canvas(
             |_, _, _| {},
@@ -252,7 +275,10 @@ pub fn reset() {
         d.clear();
         d.shrink_to_fit();
     });
-    STRIPS.with_borrow_mut(|s| *s = None);
+    STRIPS.with_borrow_mut(|s| {
+        s.clear();
+        s.shrink_to_fit();
+    });
     NAMES.with_borrow_mut(|n| {
         n.clear();
         n.shrink_to_fit();
@@ -262,6 +288,31 @@ pub fn reset() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two outputs keep their own strips; a changed layout or a replaced
+    /// config works them out again, and an unplugged output's go.
+    #[test]
+    fn each_output_keeps_its_strips() {
+        use std::sync::Arc;
+        let config = Arc::new(mandara_config::ShellConfig::default());
+        let output = |name: &str| mandara_core::OutputGeometry { name: name.into(), width: 1920, height: 1080, ..Default::default() };
+        let both = [output("DP-1"), output("DP-2")];
+        let surface = (1920.0, 1080.0);
+        let strips = |monitor: &str, outputs: &[mandara_core::OutputGeometry]| Strips { config: Arc::downgrade(&config), monitor: monitor.into(), surface, outputs: outputs.to_vec(), rects: EdgeRects::new() };
+        let mut all = Vec::new();
+        keep(&mut all, strips("DP-1", &both));
+        keep(&mut all, strips("DP-2", &both));
+        for _ in 0..2 {
+            assert!(kept(&all, &config, "DP-1", surface, &both).is_some());
+            assert!(kept(&all, &config, "DP-2", surface, &both).is_some());
+        }
+        assert!(kept(&all, &config, "DP-1", (1280.0, 720.0), &both).is_none());
+        assert!(kept(&all, &Arc::new((*config).clone()), "DP-1", surface, &both).is_none(), "another config snapshot");
+        let one = [output("DP-1")];
+        assert!(kept(&all, &config, "DP-1", surface, &one).is_none(), "another layout");
+        keep(&mut all, strips("DP-1", &one));
+        assert_eq!(all.iter().map(|s| s.monitor.as_str()).collect::<Vec<_>>(), ["DP-1"]);
+    }
 
     #[test]
     fn bare_pointer_motion_resets_and_never_fires_without_hold_or_drag() {

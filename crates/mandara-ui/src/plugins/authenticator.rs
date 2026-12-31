@@ -8,6 +8,26 @@
 //! The keyring is opened only when the panel opens or a command needs it.
 //! Settings (`[plugins.settings.authenticator]`): `clear_seconds`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -22,8 +42,8 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 
 use super::extras::{CONTROL_H, Flash, caption, monogram, name_color, search_box, toast};
-use super::fn_view;
-use super::panel_fx::{Cached, HEADER_H, PanelShape, ViewSet, WASH_SOFT, chip, empty_state, glass_card, header, pill_button, readable, redraw_in};
+use super::model_view;
+use super::panel_fx::{Cached, EXPIRY_MARGIN, HEADER_H, PanelShape, ViewSet, WASH_SOFT, chip, empty_state, glass_card, header, pill_button, readable, redraw_in};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
@@ -285,6 +305,12 @@ fn status_view(status: &AuthStatus, flash: &Flash, palette: &MandaraPalette) -> 
     )
 }
 
+/// Whether the row of `a` shows a countdown: a counter code stays until it is
+/// used.
+fn counts_down(a: &Account) -> bool {
+    matches!(a.kind, OtpKind::Totp { .. })
+}
+
 fn countdown(account: &Account, now_ms: u64, palette: &MandaraPalette) -> AnyElement {
     match account.kind {
         OtpKind::Totp { period } => {
@@ -353,8 +379,8 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
     let (title, sub) = if a.issuer.is_empty() { (a.label.clone(), String::new()) } else { (a.issuer.clone(), a.label.clone()) };
     let emerald = readable(palette.success_emerald, palette);
     let coral = readable(palette.urgent_coral, palette);
-    let account = a.clone();
-    let id = a.id.clone();
+    let id: Rc<str> = a.id.as_str().into();
+    let copied_id = id.clone();
     let flash_copy = flash.clone();
     let flash_del = flash.clone();
     div()
@@ -397,13 +423,13 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
                 move |_, cx| {
                     cx.stop_propagation();
                     let m = model();
-                    let confirm = m.borrow().armed.as_ref().is_some_and(|(i, at)| *i == id && at.elapsed() < ARM_FOR);
+                    let confirm = m.borrow().armed.as_ref().is_some_and(|(i, at)| *i == *id && at.elapsed() < ARM_FOR);
                     if confirm {
                         m.borrow_mut().armed = None;
-                        send(AuthCommand::Remove(id.clone()), Some(flash_del.clone()), cx);
+                        send(AuthCommand::Remove(id.to_string()), Some(flash_del.clone()), cx);
                         flash_del.show(true, t("Account removed from the keyring"));
                     } else {
-                        m.borrow_mut().armed = Some((id.clone(), Instant::now()));
+                        m.borrow_mut().armed = Some((id.to_string(), Instant::now()));
                         flash_del.show(false, t("Click the bin again to remove this account"));
                     }
                     views().notify(cx);
@@ -411,7 +437,13 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
             )),
         )
         .child(countdown(a, u64::try_from(now.as_millis()).unwrap_or(u64::MAX), palette))
-        .on_click(move |_, _, cx| copy_code(&account, &flash_copy, cx))
+        .on_click(move |_, _, cx| {
+            // Looked up now: a row keeps no copy of the secret.
+            let account = model().borrow().state.accounts.iter().find(|a| a.id == *copied_id).cloned();
+            if let Some(account) = account {
+                copy_code(&account, &flash_copy, cx);
+            }
+        })
         .into_any_element()
 }
 
@@ -496,10 +528,6 @@ impl View {
                 })
                 .detach();
             }
-            // Repaint the countdown rings on tick boundaries, only while open.
-            let tick_ms = TICK.as_millis();
-            let into_tick = Duration::from_millis(u64::try_from(unix_now().as_millis() % tick_ms).unwrap_or(0));
-            redraw_in(TICK.saturating_sub(into_tick) + TICK_MARGIN, window, cx);
         }
         let (search, uri) = fields(&m, cx);
         {
@@ -510,6 +538,11 @@ impl View {
             if mm.armed.as_ref().is_some_and(|(_, at)| at.elapsed() >= ARM_FOR) {
                 mm.armed = None;
             }
+            // The check and the armed bin go by themselves.
+            let ends = [(&mm.copied, COPIED_FOR), (&mm.armed, ARM_FOR)].into_iter().filter_map(|(mark, lasts)| mark.as_ref().map(|(_, at)| lasts.saturating_sub(at.elapsed()))).min();
+            if let Some(left) = ends.filter(|_| visible) {
+                redraw_in(left + EXPIRY_MARGIN, window, cx);
+            }
         }
         let mut mm = m.borrow_mut();
         let query = search.read(cx).value.clone();
@@ -518,6 +551,11 @@ impl View {
         let ready = state.status == AuthStatus::Ready;
         // `(index in the full list, account)`: indices give rows stable ids.
         let accounts: Vec<(usize, &Account)> = state.accounts.iter().enumerate().filter(|(_, a)| a.matches(&query)).collect();
+        // Repaint the countdown rings on tick boundaries, only while some show.
+        if visible && ready && accounts.iter().any(|(_, a)| counts_down(a)) {
+            let into_tick = Duration::from_millis(u64::try_from(unix_now().as_millis() % TICK.as_millis()).unwrap_or(0));
+            redraw_in(TICK.saturating_sub(into_tick) + TICK_MARGIN, window, cx);
+        }
         let show_search = ready && state.accounts.len() >= SEARCH_FROM;
         let visible = visible_rows(cx);
         let h = panel_height(accounts.len(), visible, adding, show_search, !ready);
@@ -599,10 +637,10 @@ fn request(command: AuthCommand, cx: &mut App) -> Output {
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Authenticator"), tk("Two-factor codes (TOTP / HOTP) stored in your keyring"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(None, |palette, _, _| icon("shield", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element(), window, cx);
+        let bar = model_view(None, |palette, _, _| icon("shield", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element(), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(panel_height(0, DEFAULT_VISIBLE_ROWS as usize, false, false, true)))));
         let view = View { p: panel_cx.clone(), size_cell: size_cell.clone(), flash: Flash::default(), footer: RefCell::default() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -687,6 +725,14 @@ mod tests {
         assert_eq!(panel_height(6 + 5, 6, false, true, false), a);
         assert!(panel_height(2, 6, true, false, false) > panel_height(2, 6, false, false, false));
         assert_eq!(panel_height(0, 6, false, false, true), panel_height(0, 6, false, false, false));
+    }
+
+    /// The panel redraws four times a second only for the codes that run out.
+    #[test]
+    fn only_timed_codes_count_down() {
+        let account = |uri| otp::parse_uri(uri).unwrap();
+        assert!(counts_down(&account("otpauth://totp/Example:me?secret=JBSWY3DPEHPK3PXP&issuer=Example")));
+        assert!(!counts_down(&account("otpauth://hotp/Example:me?secret=JBSWY3DPEHPK3PXP&issuer=Example&counter=3")));
     }
 
     #[test]

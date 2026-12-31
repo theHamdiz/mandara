@@ -4,10 +4,32 @@
 //! Markdown view with clickable task lists, and an editor with Markdown
 //! keys (see [`crate::markdown`]).
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
@@ -18,14 +40,15 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PanelSpec, PluginI
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::fn_view;
+use super::{follow, model_view};
+use super::panel_fx::{EXPIRY_MARGIN, redraw_in};
 use super::todo::color_of;
 use crate::bidi::Bidi as _;
 use crate::card_drafts::TextDraft;
 use crate::icons::{any_icon, icon};
 use crate::kit::{card, icon_button, reveal, text, tokens};
 use crate::markdown::{self, Doc, RenderCx};
-use crate::notes_store::{DEFAULT_TOPIC, NoteStore, NotesSnapshot, Topic};
+use crate::notes_store::{DEFAULT_TOPIC, Note, NoteStore, NotesSnapshot, Topic};
 use crate::productivity::{Productivity, productivity};
 use crate::text_field::TextField;
 use crate::todo_lists::{OnDelete, SWATCH_HUES, TONES};
@@ -190,13 +213,76 @@ struct NotesUi {
     query: String,
     menu: Option<Menu>,
     naming: Option<Naming>,
-    /// Parsed notes keyed by their text (parsed once per edit).
-    docs: HashMap<u64, (String, Rc<Doc>)>,
+    /// The open note's id, text and parsed body (parsed once per edit).
+    doc: Option<(u64, String, Rc<Doc>)>,
+    /// The title and preview line of each listed note.
+    lines: HashMap<u64, Lines>,
+    /// The last search and what it found.
+    hits: Option<Hits>,
+    /// How long the ages on the list stay as drawn.
+    ages: Option<Duration>,
     /// The topic switcher (wheel and drag scroll it sideways).
     chips: crate::hstrip::HStrip,
 }
 
 type Ui = Rc<RefCell<NotesUi>>;
+
+/// A note's title and preview, as long as it is this note: an edit makes a
+/// new one, and only its address is compared (a held [`Weak`] keeps that
+/// address from being used again).
+struct Lines {
+    of: Weak<Note>,
+    lang: mandara_i18n::Lang,
+    title: SharedString,
+    preview: SharedString,
+}
+
+impl NotesUi {
+    /// `note`'s title and preview, parsed again only after an edit.
+    fn lines(&mut self, note: &Arc<Note>) -> (SharedString, SharedString) {
+        // An untitled note is named in the shell's language.
+        let lang = mandara_i18n::language();
+        if let Some(known) = self.lines.get(&note.id)
+            && known.lang == lang
+            && std::ptr::eq(known.of.as_ptr(), Arc::as_ptr(note))
+        {
+            return (known.title.clone(), known.preview.clone());
+        }
+        let (title, preview) = (SharedString::from(note.title()), SharedString::from(note.preview()));
+        self.lines.insert(note.id, Lines { of: Arc::downgrade(note), lang, title: title.clone(), preview: preview.clone() });
+        (title, preview)
+    }
+
+    /// The notes matching `query`, searched again only when the query or a
+    /// note changed.
+    fn search(&mut self, query: &str, store: &NotesSnapshot) -> Rc<[u64]> {
+        if let Some(hits) = &self.hits
+            && hits.current(query, store)
+        {
+            return hits.ids.clone();
+        }
+        let ids: Rc<[u64]> = store.search(query).into();
+        self.hits = Some(Hits { query: query.to_owned(), lang: mandara_i18n::language(), notes: store.notes.iter().map(Arc::downgrade).collect(), ids: ids.clone() });
+        ids
+    }
+}
+
+/// What a search found, with the query and the notes it looked through.
+struct Hits {
+    query: String,
+    lang: mandara_i18n::Lang,
+    notes: Vec<Weak<Note>>,
+    ids: Rc<[u64]>,
+}
+
+impl Hits {
+    fn current(&self, query: &str, store: &NotesSnapshot) -> bool {
+        self.query == query
+            && self.lang == mandara_i18n::language()
+            && self.notes.len() == store.notes.len()
+            && self.notes.iter().zip(&store.notes).all(|(then, now)| std::ptr::eq(then.as_ptr(), Arc::as_ptr(now)))
+    }
+}
 
 fn refresh(cx: &mut App) {
     productivity(cx).update(cx, |_, cx| cx.notify());
@@ -443,6 +529,22 @@ fn ago(ts: i64) -> String {
     super::clipboard::ago(ts)
 }
 
+const SECS_PER_MIN: i64 = 60;
+const SECS_PER_HOUR: i64 = 60 * SECS_PER_MIN;
+const SECS_PER_DAY: i64 = 24 * SECS_PER_HOUR;
+
+/// How long [`ago`] says the same about a note edited `secs` ago; `None`
+/// once it shows the date.
+fn ago_lasts(secs: i64) -> Option<Duration> {
+    let left = match secs {
+        ..SECS_PER_MIN => SECS_PER_MIN - secs,
+        SECS_PER_MIN..SECS_PER_HOUR => SECS_PER_MIN - secs % SECS_PER_MIN,
+        SECS_PER_HOUR..SECS_PER_DAY => SECS_PER_HOUR - secs % SECS_PER_HOUR,
+        _ => return None,
+    };
+    u64::try_from(left).ok().map(Duration::from_secs)
+}
+
 /// What's dragged when a note moves onto a topic chip.
 #[derive(Clone)]
 struct DragNote {
@@ -655,11 +757,11 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
 fn rendered(ui: &Ui, id: u64, text_now: &str, palette: &MandaraPalette, ids: &'static Ids, mono: SharedString) -> AnyElement {
     let doc = {
         let mut u = ui.borrow_mut();
-        match u.docs.get(&id) {
-            Some((t, d)) if t == text_now => d.clone(),
+        match &u.doc {
+            Some((of, t, d)) if *of == id && t == text_now => d.clone(),
             _ => {
                 let d = Rc::new(markdown::parse(text_now));
-                u.docs.insert(id, (text_now.to_string(), d.clone()));
+                u.doc = Some((id, text_now.to_string(), d.clone()));
                 d
             }
         }
@@ -681,18 +783,23 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
 
     {
         let mut state = ui.borrow_mut();
-        if state.root.as_ref().is_some_and(|root| root != &p.notes.root) {
-            state.selected = None;
-            state.editing = false;
-            state.menu = None;
-            state.docs.clear();
+        if state.root.as_ref() != Some(&p.notes.root) {
+            if state.root.is_some() {
+                state.selected = None;
+                state.editing = false;
+                state.menu = None;
+                state.doc = None;
+                state.lines.clear();
+                state.hits = None;
+            }
+            state.root = Some(p.notes.root.clone());
         }
-        state.root = Some(p.notes.root.clone());
     }
     let store = &p.notes;
     let state = ui.borrow();
     let selected = state.selected.filter(|id| store.note(*id).is_some());
     let shown = p.notes_topic;
+    let count = store.count(shown);
     let (ui_new, f_new) = (ui.clone(), f.clone());
     let ui_search = ui.clone();
     let searching = state.searching;
@@ -702,7 +809,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         .gap(px(tokens::SM))
         .child(icon("note", HEAD_ICON_PX, palette.primary))
         .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Notes")))
-        .when(store.count(shown) > 0, |el| el.child(div().text_size(px(text::LABEL)).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(store.count(shown).to_string())))
+        .when(count > 0, |el| el.child(div().text_size(px(text::LABEL)).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count.to_string())))
         .child(icon_button(ids.search, "search", BUTTON_PX, if searching { palette.primary } else { palette.on_surface_variant }, searching.then_some(palette.primary.with_alpha(NEW_FILL_ALPHA)), {
             let search = f.search.clone();
             move |window, cx| {
@@ -867,24 +974,26 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         );
     }
     // The list: search hits, or the topic's notes, newest first.
-    let order: Vec<u64> = if !query.is_empty() {
-        store.search(&query)
+    let listed: Vec<&Arc<Note>> = if query.is_empty() {
+        ui.borrow_mut().hits = None;
+        store.notes.iter().filter(|n| Some(n.id) != selected && shown.is_none_or(|t| n.topic == t) && !n.text.trim().is_empty()).take(limit).collect()
     } else {
-        store.notes.iter().filter(|n| shown.is_none_or(|t| n.topic == t) && !n.text.trim().is_empty()).map(|n| n.id).collect()
+        let hits = ui.borrow_mut().search(&query, store);
+        hits.iter().filter(|id| Some(**id) != selected).take(limit).filter_map(|id| store.notes.iter().find(|n| n.id == *id)).collect()
     };
-    let list: Vec<AnyElement> = order
+    ui.borrow_mut().lines.retain(|id, _| listed.iter().any(|n| n.id == *id));
+    // The ages on the list count on by themselves.
+    let now = chrono::Local::now().timestamp();
+    ui.borrow_mut().ages = listed.iter().filter_map(|n| ago_lasts(now - n.updated)).min();
+    let list: Vec<AnyElement> = listed
         .into_iter()
-        .filter(|id| Some(*id) != selected)
-        .take(limit)
-        .filter_map(|id| store.note(id))
         .map(|n| {
             let (id, ui, f, ui_menu) = (n.id, ui.clone(), f.clone(), ui.clone());
-            let preview = n.preview();
-            let title = n.title();
+            let (title, preview) = ui.borrow_mut().lines(n);
             // Arabic (RTL) notes read from the right whatever the UI language.
             let rtl = crate::bidi::text_is_rtl(&title);
             let tint = store.topic(n.topic).map_or(palette.primary, |t| color_of(palette, &t.color));
-            let drag = DragNote { id, title: title.clone().into(), bg: palette.primary, fg: palette.on_primary };
+            let drag = DragNote { id, title: title.clone(), bg: palette.primary, fg: palette.on_primary };
             div()
                 .id((ids.note, id))
                 .px(px(TILE_PAD_X_PX))
@@ -942,17 +1051,21 @@ fn surface(limit: usize, ids: &'static Ids, in_card: bool, reveal_cx: Option<Pan
     let ui: Ui = Rc::default();
     let f = fields(&ui, cx);
     let kept = drafts.map(|card| (card, ui.clone(), f.clone()));
-    let view = fn_view(
+    let view = model_view(
         None,
-        move |palette, _, cx| {
+        move |palette, window, cx| {
             let mono = crate::fonts::fonts(cx).mono;
             let p = productivity(cx).read(cx);
             let b = body(p, &ui, &f, palette, limit, ids, reveal_cx.as_ref(), mono);
+            if let Some(lasts) = ui.borrow_mut().ages.take() {
+                redraw_in(lasts + EXPIRY_MARGIN, window, cx);
+            }
             if in_card { card(palette).child(b).into_any_element() } else { div().size_full().p(px(tokens::LG)).child(b).into_any_element() }
         },
         window,
         cx,
     );
+    follow(&view, &productivity(cx), cx);
     if let Some((card, ui, f)) = kept {
         keep_drafts(&view, card, ui, f, cx);
     }
@@ -1020,7 +1133,7 @@ fn complete<T: Send + 'static>(
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Notes"), mandara_i18n::tk("Markdown notes in topics, saved as .md files"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(None, |palette, _, _| div().flex().items_center().child(icon("note", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element(), window, cx);
+        let bar = model_view(None, |palette, _, _| div().flex().items_center().child(icon("note", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element(), window, cx);
         let panel = surface(PANEL_NOTES, &PANEL_IDS, false, Some(panel_cx.clone()), None, window, cx);
         let sidebar = surface(CARD_NOTES, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), window, cx);
         PluginInstance {
@@ -1211,10 +1324,7 @@ pub fn register(r: &mut PluginRegistry) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
-    use crate::notes_store::Note;
 
     fn store(root: &str) -> NotesSnapshot {
         let mut s = NotesSnapshot::empty(PathBuf::from(root));
@@ -1254,6 +1364,30 @@ mod tests {
         assert_eq!(new_topic.naming.map(|(n, _)| n), Some(Naming::New), "a new topic's name fits any folder");
         let gone = NotesDraft::new(root_key(&s.root), Some(OpenNote { id: 404, ..note }), false, None, Some(Naming::Rename(404)), typed("x")).unwrap().applicable(&s);
         assert_eq!((gone.note, gone.naming), (None, None));
+    }
+
+    #[test]
+    fn titles_and_searches_are_read_again_only_after_an_edit() {
+        let mut s = store("/notes");
+        let mut ui = NotesUi::default();
+        assert_eq!(ui.lines(&s.notes[0]), ("Plan".into(), "half-written".into()));
+        let found = ui.search("plan", &s);
+        assert_eq!(&found[..], [9]);
+        assert!(Rc::ptr_eq(&found, &ui.search("plan", &s)), "nothing changed");
+        assert!(!Rc::ptr_eq(&found, &ui.search("half", &s)), "another query");
+        s.notes[0] = Arc::new(Note { id: 9, topic: 5, path: None, text: "# Trip\npacked".into(), updated: 1 });
+        assert_eq!(ui.lines(&s.notes[0]), ("Trip".into(), "packed".into()));
+        assert!(ui.search("half", &s).is_empty(), "the note no longer says it");
+    }
+
+    #[test]
+    fn an_age_lasts_until_its_next_step() {
+        let secs = |s| Some(Duration::from_secs(s));
+        assert_eq!(ago_lasts(-5), secs(65));
+        assert_eq!(ago_lasts(10), secs(50));
+        assert_eq!(ago_lasts(61), secs(59));
+        assert_eq!(ago_lasts(2 * SECS_PER_HOUR + 60), secs(59 * 60));
+        assert_eq!(ago_lasts(SECS_PER_DAY), None);
     }
 
     #[test]

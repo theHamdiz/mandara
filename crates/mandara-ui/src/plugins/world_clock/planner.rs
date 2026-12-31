@@ -1,6 +1,8 @@
 //! Planner input shares the latest layout across redraws. Its time runs in
 //! reading order: earlier hours at the left, at the right in Arabic.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 
 use gpui::{Bounds, Pixels, SharedString};

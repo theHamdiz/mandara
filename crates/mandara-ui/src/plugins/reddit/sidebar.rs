@@ -2,6 +2,8 @@
 //! them only while it is shown, at most every few minutes, through the same
 //! worker (and limited mode's one-a-minute queue) as the panel.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};

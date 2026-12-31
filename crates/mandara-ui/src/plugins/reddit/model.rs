@@ -7,6 +7,8 @@
 //! pages and thread a little later; switching the plugin off drops all of
 //! it and the token.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;

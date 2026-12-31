@@ -5,6 +5,26 @@
 //! do-not-disturb pill and clear-all. Popups (toasts) are drawn by the
 //! shell host from the same state with [`notification_card`].
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -867,7 +887,8 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
 }
 
 /// The "Show more" row under a paged list.
-fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
+fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette, window: &Window) -> AnyElement {
+    let view = window.current_view();
     let accent = readable(palette.primary, palette);
     div()
         .h(px(MORE_H))
@@ -888,9 +909,9 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
                 .text_color(accent.hsla())
                 .hover(move |s| s.bg(accent.with_alpha(LINK_HOVER_ALPHA).hsla()))
                 .child(t("Show more"))
-                .on_click(move |_, window, _| {
+                .on_click(move |_, _, cx| {
                     shown.set(shown.get() + PAGE_SIZE);
-                    window.refresh();
+                    cx.notify(view);
                 }),
         )
         .into_any_element()
@@ -938,9 +959,10 @@ fn send_reply(cx: &mut App) {
 }
 
 /// The inline-reply composer shown at the top of the notification center.
-fn reply_composer(state: &NotificationsState, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+fn reply_composer(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let id = REPLY.with(|r| r.borrow().as_ref().map(|r| r.id))?;
-    let Some(n) = state.items.iter().find(|n| n.id == id && n.can_reply()) else {
+    let answered = hub(cx).read(cx).notifications.items.iter().find(|n| n.id == id && n.can_reply()).cloned();
+    let Some(n) = answered else {
         end_reply();
         return None;
     };
@@ -1057,7 +1079,7 @@ pub fn register(r: &mut PluginRegistry) {
                     end_reply();
                     swipe.update(cx, |s, _| { s.clear(); });
                 }
-                let composer = reply_composer(&hub.read(cx).notifications.clone(), palette, window, cx);
+                let composer = reply_composer(palette, window, cx);
                 let alive = swipe.read(cx).id().is_none_or(|id| hub.read(cx).notifications.items.iter().any(|n| n.id == id));
                 let frame = swipe::Controller::frame(&swipe, alive, window, cx);
                 // Borrow this frame's history instead of cloning it.
@@ -1072,7 +1094,7 @@ pub fn register(r: &mut PluginRegistry) {
                     .p(px(PAD))
                     .when_some(composer, |el, c| el.child(div().pb(px(tokens::MD)).child(c)))
                     .child(body)
-                    .when(more, |el| el.child(show_more(page.clone(), palette)));
+                    .when(more, |el| el.child(show_more(page.clone(), palette, window)));
                 crate::scrollbar::with_scrollbar(list, &scroll, &scroll_bar, palette).size_full().children(frame.listeners()).into_any_element()
             },
             window,

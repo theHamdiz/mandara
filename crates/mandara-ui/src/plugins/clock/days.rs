@@ -2,6 +2,8 @@
 //! month steps, relative day names, Hijri dates and the targets
 //! `calendar goto` accepts. No GUI types, so all of it is unit-tested.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use chrono::{Datelike, Months, NaiveDate, TimeDelta};
 
 /// Weeks on the grid: every month fits in six, and a fixed count keeps the

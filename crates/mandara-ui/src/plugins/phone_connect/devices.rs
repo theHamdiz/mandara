@@ -1,5 +1,7 @@
 //! Borrow the visible device list while keeping the daemon's order.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_services::phone_connect::Device;
 
 pub(super) fn visible_devices(

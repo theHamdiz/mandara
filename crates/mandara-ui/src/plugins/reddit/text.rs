@@ -4,6 +4,8 @@
 //! `/u/` links become reddit.com addresses), raw HTML stays plain text,
 //! and `>!spoilers!<` are masked until the reader reveals them.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use crate::markdown::{Block, Doc, Inline};
 
 /// What a masked spoiler shows, sized to the hidden text up to this many marks.

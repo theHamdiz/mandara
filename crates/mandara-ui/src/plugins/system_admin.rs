@@ -20,6 +20,8 @@
 //! * `profile list|save|apply|delete` (the Profiles & backups plugin's,
 //!   `plugins::profiles`), `config export|import|reset` (always available).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{App, AsyncApp};
 use mandara_config::apps::{self, AutostartNew};
 use mandara_config::profiles::{self, ExportOptions, ProfileScope};
@@ -29,7 +31,7 @@ use mandara_services::BluetoothCommand;
 use mandara_services::nm_admin::{self, DbusNm, Ipv4Settings, NmBackend as _};
 use serde_json::{Value, json};
 
-use crate::hub::hub;
+use crate::hub::{Domains, hub};
 use crate::state::{config, update_config};
 
 const NETWORK: &str = super::network::ID;
@@ -240,8 +242,15 @@ fn init_notifications(cx: &mut App) {
         (bt, vpns)
     };
     let watch = std::cell::RefCell::new(ConnectionWatch::default());
+    let seen = std::cell::Cell::new(None);
     let hub_entity = hub(cx);
-    cx.observe(&hub_entity, move |_, cx| {
+    cx.observe(&hub_entity, move |hub, cx| {
+        // The hub also reports songs, titles, sound and more: only these two
+        // can have connected something.
+        let revision = hub.read(cx).revision(Domains::BLUETOOTH.union(Domains::NETWORK));
+        if seen.replace(Some(revision)) == Some(revision) {
+            return;
+        }
         let (bt, vpns) = snapshot(cx);
         let announcements = watch.borrow_mut().update(bt, vpns);
         if announcements.is_empty() {
@@ -278,8 +287,7 @@ fn init_bluetooth(cx: &mut App) {
     let last = std::cell::RefCell::new(push(cx));
     let store = config(cx);
     cx.observe(&store, move |_, cx| {
-        let now = config(cx).read(cx).get().bluetooth.clone();
-        if *last.borrow() != now {
+        if config(cx).read(cx).get().bluetooth != *last.borrow() {
             *last.borrow_mut() = push(cx);
         }
     })

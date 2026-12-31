@@ -1,5 +1,7 @@
 //! Prepare fixed ornaments once; strip clipping cannot reshape their curves.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_i18n::t;
 use mandara_theme::Color;
 use tiny_skia::Transform;

@@ -4,6 +4,8 @@
 //! What is costly to derive (titles, tinted lines, a parsed Markdown head)
 //! is computed once per entry in [`RowText`] and cached by the panel.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;

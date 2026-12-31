@@ -1,5 +1,7 @@
 //! A transient chat: one owned stream, a bounded transcript and no background polling.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use crate::kit::tokens;
 use crate::plugins::integration::{self, Data};
 use crate::plugins::panel_fx::visibility::Visibility;

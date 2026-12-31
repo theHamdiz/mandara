@@ -1,6 +1,8 @@
 //! App styling commands share Studio's catalog and template worker; they
 //! belong to the App templates plugin.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{App, AsyncApp};
 use mandara_i18n::tk;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};

@@ -1,5 +1,7 @@
 //! Reply-driven launcher invalidation; no polling or hidden-window work.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{App, Entity, EventEmitter, Global};
 use gpui::AppContext as _;
 

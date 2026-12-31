@@ -18,6 +18,26 @@
 //! Commands: `presentation on`, `presentation off`, `presentation toggle`,
 //! `presentation status`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -33,9 +53,10 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, SECTION_H_PX, glass_card, glow, header, partner, readable, redraw_in, section, switch};
-use super::{fn_view, follow};
+use super::{domain_view, follow, model_view};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
+use crate::hub::Domains;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
 use crate::state::{config, update_config};
@@ -297,8 +318,18 @@ fn elapsed_label(ms: i64) -> String {
 
 /// Delay until the elapsed label next changes.
 fn until_next_minute(since_ms: i64, now: i64) -> Duration {
-    let into = (now - since_ms).max(0) % MINUTE_MS;
-    Duration::from_millis(u64::try_from(MINUTE_MS - into).unwrap_or(0)) + EXPIRY_MARGIN
+    until_next(MINUTE_MS, since_ms, now)
+}
+
+/// Delay until the panel's "On for" next changes: it counts seconds in the
+/// first minute, then minutes.
+fn until_next_length(since_ms: i64, now: i64) -> Duration {
+    until_next(if now - since_ms < MINUTE_MS { MS_PER_S } else { MINUTE_MS }, since_ms, now)
+}
+
+fn until_next(step_ms: i64, since_ms: i64, now: i64) -> Duration {
+    let into = (now - since_ms).max(0) % step_ms;
+    Duration::from_millis(u64::try_from(step_ms - into).unwrap_or(0)) + EXPIRY_MARGIN
 }
 
 fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -345,7 +376,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
     if let Some(s) = session
         && p.progress() > 0.0
     {
-        redraw_in(until_next_minute(s.since_ms, now), window, cx);
+        redraw_in(until_next_length(s.since_ms, now), window, cx);
     }
     let sw = current(cx);
     let auto = auto_setting(&config(cx).read(cx).snapshot());
@@ -415,10 +446,11 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Presentation mode"), tk("One switch for talks and screen sharing: quiet, awake and tidy"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let m = model(cx);
-        let bar = fn_view(None, bar_view, window, cx);
+        let bar = model_view(None, bar_view, window, cx);
         follow(&bar, &m, cx);
         let p = panel_cx.clone();
-        let panel = fn_view(None, move |palette, window, cx| panel_view(&p, palette, window, cx), window, cx);
+        // The panel shows whether notifications are silenced.
+        let panel = domain_view(Domains::NOTIFICATIONS, None, move |palette, window, cx| panel_view(&p, palette, window, cx), window, cx);
         follow(&panel, &m, cx);
         PluginInstance {
             bar: Some(bar),
@@ -495,5 +527,11 @@ mod tests {
         assert_eq!(elapsed_label(72 * MINUTE_MS), "1:12");
         let d = until_next_minute(0, 90 * MS_PER_S);
         assert_eq!(d, Duration::from_secs(30) + EXPIRY_MARGIN);
+    }
+
+    #[test]
+    fn the_length_counts_seconds_only_in_the_first_minute() {
+        assert_eq!(until_next_length(0, 12_250), Duration::from_millis(750) + EXPIRY_MARGIN);
+        assert_eq!(until_next_length(0, 90 * MS_PER_S), Duration::from_secs(30) + EXPIRY_MARGIN);
     }
 }

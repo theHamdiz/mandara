@@ -84,7 +84,9 @@ pub fn list_depth(dir: &Path, depth: u8) -> Vec<PathBuf> {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for e in entries.flatten() {
             let p = e.path();
-            if p.is_dir() {
+            // A link says only that it is one.
+            let folder = e.file_type().is_ok_and(|t| if t.is_symlink() { p.is_dir() } else { t.is_dir() });
+            if folder {
                 if depth > 0 && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
                     scan(&p, depth - 1, out);
                 }
@@ -95,7 +97,7 @@ pub fn list_depth(dir: &Path, depth: u8) -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     scan(dir, depth, &mut out);
-    out.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    out.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     out
 }
 
@@ -1668,29 +1670,31 @@ pub fn apply(path: PathBuf, cx: &mut App) {
 /// catalog theme it replaced); off → back to that theme. Returns `true` if
 /// it changed anything.
 pub fn reconcile_theme(c: &mut mandara_config::ShellConfig) -> bool {
+    let Some(source) = theme_after(c) else { return false };
+    if let (ThemeSource::Preset { preset }, ThemeSource::Wallpaper { .. }) = (&c.theme.source, &source) {
+        c.theme.last_preset = Some(preset.clone());
+    }
+    c.theme.source = source;
+    true
+}
+
+/// The source [`reconcile_theme`] gives the colours, when it isn't theirs
+/// already. It copies nothing until then: every settings change asks.
+fn theme_after(c: &mandara_config::ShellConfig) -> Option<ThemeSource> {
     // The colours follow the image on screen: the light / dark variant
     // when one is set, else the main wallpaper.
-    let shown = mandara_config::desktop::effective_wallpaper(c.wallpaper.path.as_ref(), &c.wallpaper.variants, None, c.theme.mode.is_dark());
-    match (&c.theme.source, c.wallpaper.match_colors, shown) {
+    let shown = || mandara_config::desktop::effective_wallpaper(c.wallpaper.path.as_ref(), &c.wallpaper.variants, None, c.theme.mode.is_dark());
+    match (&c.theme.source, c.wallpaper.match_colors) {
         // A new wallpaper keeps the scheme style; the seed choice resets.
-        (ThemeSource::Wallpaper { path, variant, .. }, true, Some(wp)) if *path != wp => {
-            c.theme.source = ThemeSource::Wallpaper { path: wp, variant: *variant, seed: 0 };
-            true
+        (ThemeSource::Wallpaper { path, variant, .. }, true) => {
+            shown().filter(|wp| path != wp).map(|path| ThemeSource::Wallpaper { path, variant: *variant, seed: 0 })
         }
-        (ThemeSource::Wallpaper { .. }, true, _) => false,
-        (source, true, Some(wp)) => {
-            if let ThemeSource::Preset { preset } = source {
-                c.theme.last_preset = Some(preset.clone());
-            }
-            c.theme.source = ThemeSource::Wallpaper { path: wp, variant: SchemeVariant::default(), seed: 0 };
-            true
-        }
-        (ThemeSource::Wallpaper { .. }, false, _) => {
+        (_, true) => shown().map(|path| ThemeSource::Wallpaper { path, variant: SchemeVariant::default(), seed: 0 }),
+        (ThemeSource::Wallpaper { .. }, false) => {
             let preset = c.theme.last_preset.clone().unwrap_or_else(|| mandara_theme::DEFAULT_THEME.to_string());
-            c.theme.source = ThemeSource::Preset { preset };
-            true
+            Some(ThemeSource::Preset { preset })
         }
-        _ => false,
+        (_, false) => None,
     }
 }
 
@@ -1698,9 +1702,10 @@ pub fn reconcile_theme(c: &mut mandara_config::ShellConfig) -> bool {
 pub fn init_theme_sync(cx: &mut App) {
     let store = config(cx);
     let sync = |cx: &mut App| {
-        let mut next = (*config(cx).read(cx).snapshot()).clone();
-        if reconcile_theme(&mut next) {
-            update_config(cx, |c| *c = next);
+        if theme_after(config(cx).read(cx).get()).is_some() {
+            update_config(cx, |c| {
+                reconcile_theme(c);
+            });
         }
     };
     sync(cx);

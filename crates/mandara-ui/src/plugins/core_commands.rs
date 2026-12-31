@@ -1,5 +1,7 @@
 //! Shell-level commands: panels, sidebar, themes, layout, config, plugins.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::{BarLayout, ThemeMode};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
 use mandara_theme::{SchemeVariant, ThemeSource, catalog};

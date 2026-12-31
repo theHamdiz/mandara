@@ -5,6 +5,26 @@
 //! nearby networks with signal bars, lock badges and connect / disconnect
 //! actions.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -25,7 +45,7 @@ use serde_json::json;
 
 use super::bar_chip;
 use super::panel_fx::{
-    self, ANGLE_DIAGONAL_DEG, Cached, HEADER_H, PanelShape, SECTION_H_PX, WASH_SOFT, empty_state, header, partner, percent_text, pill_button, readable, redraw_in, section,
+    self, ANGLE_DIAGONAL_DEG, Cached, HEADER_H, PanelShape, SECTION_H_PX, WASH_SOFT, empty_state, header, partner, percent_text, pill_button, readable, section,
     signal_bars, wash,
 };
 use super::settings_cache::{ConfigSettings, SettingsCache};
@@ -83,8 +103,6 @@ const BAND_5GHZ_FROM_MHZ: u32 = 4900;
 
 /// Throughput sampling cadence while the panel is visible.
 const RATE_EVERY: Duration = Duration::from_secs(1);
-/// A sample younger than this is not retaken (absorbs timer jitter).
-const RATE_MIN_GAP: Duration = Duration::from_millis(900);
 /// Shortest interval used to divide byte deltas (guards tiny `dt`).
 const RATE_MIN_DT_S: f64 = 0.1;
 
@@ -186,8 +204,8 @@ struct Rates {
     last: Option<(u64, u64, Instant)>,
     down: f64,
     up: f64,
-    /// A sysfs read is running on the background executor.
-    in_flight: bool,
+    /// [`watch_rates`] is reading them.
+    watched: bool,
     down_text: Cached<u64>,
     up_text: Cached<u64>,
 }
@@ -227,44 +245,49 @@ fn read_counters() -> (Option<String>, Option<(u64, u64)>) {
 }
 
 impl Rates {
-    fn due(&self) -> bool {
-        !self.in_flight && self.last.is_none_or(|(_, _, t)| t.elapsed() >= RATE_MIN_GAP)
-    }
-
-    /// Folds a read taken at `now` into the rates.
-    fn apply(&mut self, (iface, counters): (Option<String>, Option<(u64, u64)>), now: Instant) {
+    /// Folds a read taken at `now` into the rates; whether they read
+    /// differently.
+    fn apply(&mut self, (iface, counters): (Option<String>, Option<(u64, u64)>), now: Instant) -> bool {
+        let before = (self.down as u64, self.up as u64);
         if iface != self.iface {
             self.iface = iface;
             self.last = None;
         }
-        let Some((rx, tx)) = counters else { return };
+        let Some((rx, tx)) = counters else { return false };
         if let Some((prx, ptx, at)) = self.last {
             let dt = now.duration_since(at).as_secs_f64().max(RATE_MIN_DT_S);
             self.down = rx.saturating_sub(prx) as f64 / dt;
             self.up = tx.saturating_sub(ptx) as f64 / dt;
         }
         self.last = Some((rx, tx, now));
+        let now = (self.down as u64, self.up as u64);
+        before != now && (rate(&before.0) != rate(&now.0) || rate(&before.1) != rate(&now.1))
     }
 }
 
-/// Starts a throughput read off the UI thread when one is due; re-renders
-/// the calling view when it lands (sysfs reads never block a frame).
-fn sample_rates(rates: &Rc<RefCell<Rates>>, window: &gpui::Window, cx: &mut App) {
-    if !rates.borrow().due() {
+/// Reads the throughput every [`RATE_EVERY`] while the panel `shows`, off
+/// the UI thread (sysfs reads never block a frame), and the saved VPNs when
+/// they are due. The calling view is drawn again only for a number that
+/// reads differently.
+fn watch_rates(rates: &Rc<RefCell<Rates>>, vpns: &Rc<RefCell<Vpns>>, panel: &PanelCx, window: &gpui::Window, cx: &mut App) {
+    if std::mem::replace(&mut rates.borrow_mut().watched, true) {
         return;
     }
-    rates.borrow_mut().in_flight = true;
-    let view = window.current_view();
-    let task = cx.background_executor().spawn(async { read_counters() });
-    let rates = rates.clone();
+    let (view, panel) = (window.current_view(), panel.downgrade());
+    let (rates, vpns) = (rates.clone(), vpns.clone());
     cx.spawn(async move |cx| {
-        let read = task.await;
-        {
-            let mut r = rates.borrow_mut();
-            r.in_flight = false;
-            r.apply(read, Instant::now());
+        while panel.progress().is_some_and(|p| p > 0.0) {
+            let read = cx.background_executor().spawn(async { read_counters() }).await;
+            let changed = rates.borrow_mut().apply(read, Instant::now());
+            cx.update(|cx| {
+                load_vpns(&vpns, view, cx);
+                if changed {
+                    cx.notify(view);
+                }
+            });
+            cx.background_executor().timer(RATE_EVERY).await;
         }
-        cx.update(|cx| cx.notify(view));
+        rates.borrow_mut().watched = false;
     })
     .detach();
 }
@@ -305,23 +328,27 @@ fn nm_work<T: Send + 'static>(cx: &mut App, f: impl FnOnce(&DbusNm) -> anyhow::R
 
 /// Reads the saved VPNs when the connected set changed or the list is
 /// older than [`VPN_REFRESH`]; re-renders the calling view when it lands.
-fn load_vpns(vpns: &Rc<RefCell<Vpns>>, connected: &[String], window: &gpui::Window, cx: &mut App) {
+fn load_vpns(vpns: &Rc<RefCell<Vpns>>, view: gpui::EntityId, cx: &mut App) {
     {
+        let connected = &hub(cx).read(cx).network.vpns;
         let mut v = vpns.borrow_mut();
         if v.in_flight || v.read.as_ref().is_some_and(|(at, seen)| seen == connected && at.elapsed() < VPN_REFRESH) {
             return;
         }
         v.in_flight = true;
-        v.read = Some((Instant::now(), connected.to_vec()));
+        v.read = Some((Instant::now(), connected.clone()));
     }
-    let view = window.current_view();
     let vpns = vpns.clone();
     nm_work(cx, |nm| nm_admin::vpns(nm), move |result, cx| {
         {
             let mut v = vpns.borrow_mut();
             v.in_flight = false;
             // Without NetworkManager the section stays hidden.
-            v.list = result.unwrap_or_default();
+            let list = result.unwrap_or_default();
+            if v.list == list {
+                return;
+            }
+            v.list = list;
         }
         cx.notify(view);
     });
@@ -578,10 +605,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
         // Borrow this frame's hub state instead of cloning its lists.
         let hub = hub(cx);
         if p.progress() > 0.0 {
-            sample_rates(&rates, window, cx);
-            let connected = hub.read(cx).network.vpns.clone();
-            load_vpns(&vpns, &connected, window, cx);
-            redraw_in(RATE_EVERY, window, cx);
+            watch_rates(&rates, &vpns, &p, window, cx);
+            load_vpns(&vpns, window.current_view(), cx);
         }
         let state = &hub.read(cx).network;
         let plugins = &crate::state::config(cx).read(cx).snapshot().plugins;
@@ -776,9 +801,9 @@ mod tests {
         let mut r = Rates::default();
         let t0 = Instant::now();
         r.apply((Some("wlan0".into()), Some((1000, 500))), t0);
-        r.apply((Some("wlan0".into()), Some((3000, 1500))), t0 + Duration::from_secs(2));
+        assert!(r.apply((Some("wlan0".into()), Some((3000, 1500))), t0 + Duration::from_secs(2)));
         assert_eq!((r.down, r.up), (1000.0, 500.0));
-        assert!(!r.due(), "a fresh sample is not retaken");
+        assert!(!r.apply((Some("wlan0".into()), Some((5000, 2500))), t0 + Duration::from_secs(4)), "the same speed again draws nothing");
         assert_eq!(r.down_text.get(r.down as u64, rate).as_ref(), rate(&1000).as_str());
     }
 

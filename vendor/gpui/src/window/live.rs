@@ -1,12 +1,12 @@
-//! Mandara patch 25: quads that move between two draws.
+//! Mandara patch 25: shapes that move between two draws.
 //!
 //! A meter in a panel moves with every refresh of the screen while nothing
 //! around it changes. Drawing the window for it lays out and paints the whole
 //! panel again, several milliseconds for a few rounded bars. [`Window::paint_live`]
-//! paints such quads in a layer of their own and keeps the closure that did.
-//! On the next frames only those quads are painted again, straight into the
-//! finished scene, and the scene is presented. Anything else that changes
-//! draws the window as usual, which paints them too.
+//! paints such quads, shadows, icons and pictures in a layer of their own and keeps
+//! the closure that did. On the next frames only those are painted again,
+//! straight into the finished scene, and the scene is presented. Anything else
+//! that changes draws the window as usual, which paints them too.
 
 use std::{
     ops::Range,
@@ -15,11 +15,12 @@ use std::{
 };
 
 use collections::FxHashSet;
+use smallvec::SmallVec;
 
 use super::{Frame, Window};
-use crate::{App, Bounds, ContentMask, DrawPhase, EdgeFadeChain, EdgeFadeId, EntityId, Pixels, ScaledPixels, Scene, scene::{PaintOperation, Primitive}};
+use crate::{App, Bounds, ContentMask, DrawPhase, EdgeFadeChain, EdgeFadeId, EntityId, Pixels, ScaledPixels, Scene, scene::{PaintOperation, Primitive, PrimitiveKind}, text_guard::TextGuard};
 
-/// Paints the quads inside the bounds it is given. `false` once they stand
+/// Paints the shapes inside the bounds it is given. `false` once they stand
 /// still: their view is then drawn again as usual.
 pub type LivePaint = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App) -> bool>;
 
@@ -65,7 +66,25 @@ impl Refresh {
     }
 }
 
-/// Live quads of a frame.
+/// Runs of one kind of shape that need no allocation. A meter is one run, a
+/// weather sky about six.
+const RUNS_INLINE: usize = 2;
+
+/// Shapes of one kind that were painted one after another and stay together
+/// when the scene is sorted.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    kind: PrimitiveKind,
+    /// The first one among the live shapes' operations, and how many follow
+    /// one another.
+    operation: usize,
+    len: usize,
+    /// The place of the first among the shapes of its kind: as inserted,
+    /// then (in a finished scene) as sorted.
+    first: usize,
+}
+
+/// Live shapes of a frame.
 #[derive(Clone)]
 pub(crate) struct LiveQuads {
     /// `None` once they stand still.
@@ -76,46 +95,59 @@ pub(crate) struct LiveQuads {
     /// Mandara patch: scroll edge-fade chain active when the live quads were painted.
     edge_fade: EdgeFadeChain<Pixels>,
     opacity: f32,
+    /// Icons keep the ink and the edge the guard gives them.
+    text_guard: Option<TextGuard>,
     every: Duration,
     /// Refreshes since they were painted.
     waited: u32,
     /// Their primitives among the scene's paint operations.
     operations: Range<usize>,
-    /// Their first quad: as inserted, then (in a finished scene) as sorted.
-    first: usize,
+    runs: SmallVec<[Run; RUNS_INLINE]>,
+}
+
+/// How many shapes of each kind that can be live a scene holds.
+#[derive(Clone, Copy)]
+struct Counts {
+    shadows: usize,
+    quads: usize,
+    icons: usize,
+    pictures: usize,
 }
 
 impl Frame {
-    /// Finds the live quads in the scene that is about to be sorted: they are
-    /// one layer, so they stay together.
+    /// Finds the live shapes in the scene that is about to be sorted: those
+    /// of a run share an order (and a texture), so they stay together.
     pub(super) fn place_live(&mut self) {
-        for live in &mut self.live {
-            live.first = self.scene.sorted_place(live.first);
+        for run in self.live.iter_mut().flat_map(|live| &mut live.runs) {
+            run.first = self.scene.sorted_place(run.kind, run.first);
         }
     }
 }
 
 impl Window {
-    /// Paints quads that move on their own within `bounds`, over what was
+    /// Paints shapes that move on their own within `bounds`, over what was
     /// painted before and under what comes after. While `paint` returns true
     /// it is called again on every refresh of the screen, or on every second,
     /// third and so on, whichever comes closest to `every`, without drawing
-    /// anything else of the window. It may paint quads only, inside `bounds`,
-    /// and no more of them than when the view was drawn; when it paints more
-    /// or returns false, its view is drawn again. Nothing is called while
+    /// anything else of the window. It may paint quads, drop shadows,
+    /// tinted icons and pictures inside `bounds`, in layers of their own where one goes over
+    /// another, always the same ones in the same order (quads alone may be
+    /// fewer than when the view was drawn). When it paints something else or
+    /// returns false, its view is drawn again. Nothing is called while
     /// `bounds` are scrolled out of view.
     pub fn paint_live(&mut self, bounds: Bounds<Pixels>, every: Duration, paint: LivePaint, cx: &mut App) {
-        let (mask, edge_fade, opacity, view) = (self.content_mask(), self.edge_fade(), self.element_opacity(), self.current_view());
+        let (mask, edge_fade, opacity, text_guard, view) = (self.content_mask(), self.edge_fade(), self.element_opacity(), self.text_guard, self.current_view());
         if bounds.intersect(&mask.bounds).is_empty() {
             return;
         }
         let live = self.paint_layer(bounds, |window| {
-            let (start, first) = (window.next_frame.scene.len(), window.next_frame.scene.quads.len());
+            let (start, before) = (window.next_frame.scene.len(), window.next_frame.scene.counts());
             window.next_frame.scene.keep_clipped = true;
             let moves = paint(bounds, window, cx);
             window.next_frame.scene.keep_clipped = false;
             let operations = start..window.next_frame.scene.len();
-            (moves && window.next_frame.scene.only_quads(operations.clone())).then(|| LiveQuads { paint: Some(paint), view, bounds, mask, edge_fade, opacity, every, waited: 0, operations, first })
+            let runs = moves.then(|| window.next_frame.scene.runs(operations.clone(), before)).flatten()?;
+            Some(LiveQuads { paint: Some(paint), view, bounds, mask, edge_fade, opacity, text_guard, every, waited: 0, operations, runs })
         });
         if let Some(live) = live {
             self.next_frame.live.push(live);
@@ -129,15 +161,16 @@ impl Window {
         let mut at = range.start;
         for quads in &last.live[live] {
             next.scene.replay(at..quads.operations.start, &last.scene);
-            let (start, first) = (next.scene.len(), next.scene.quads.len());
+            let (start, before) = (next.scene.len(), next.scene.counts());
             next.scene.keep_clipped = true;
             next.scene.replay(quads.operations.clone(), &last.scene);
             next.scene.keep_clipped = false;
             at = quads.operations.end;
             // One that ended keeps its place, so that later ranges hold.
             let operations = start..next.scene.len();
-            let paint = quads.paint.clone().filter(|_| !operations.is_empty());
-            next.live.push(LiveQuads { paint, operations, first, ..quads.clone() });
+            let runs = next.scene.runs(operations.clone(), before);
+            let paint = quads.paint.clone().filter(|_| runs.is_some());
+            next.live.push(LiveQuads { paint, operations, runs: runs.unwrap_or_default(), ..quads.clone() });
         }
         next.scene.replay(at..range.end, &last.scene);
     }
@@ -168,21 +201,25 @@ impl Window {
             let Some(paint) = live.paint.clone().filter(|_| live.waited >= self.live_refresh.steps(live.every)) else { continue };
             live.waited = 0;
             debug_assert_eq!(self.next_frame.scene.len(), 0);
+            let pictures = self.next_frame.painted_images.len();
             self.invalidator.set_phase(DrawPhase::Paint);
             // Mandara patch: restore the scroll edge-fade chain alongside the content mask.
             let moves = self.with_content_mask_and_edge_fade(Some(live.mask.clone()), live.edge_fade.bands(), |window| {
                 window.with_element_opacity(Some(live.opacity), |window| {
-                    window.next_frame.scene.push_layer(Bounds::default());
-                    window.next_frame.scene.keep_clipped = true;
-                    let moves = paint(live.bounds, window, cx);
-                    window.next_frame.scene.keep_clipped = false;
-                    moves
+                    window.with_text_guard(live.text_guard, |window| {
+                        window.next_frame.scene.push_layer(Bounds::default());
+                        window.next_frame.scene.keep_clipped = true;
+                        let moves = paint(live.bounds, window, cx);
+                        window.next_frame.scene.keep_clipped = false;
+                        moves
+                    })
                 })
             });
             self.invalidator.set_phase(DrawPhase::None);
+            // The last frame lists the pictures already.
+            self.next_frame.painted_images.truncate(pictures);
             let scene = &mut self.next_frame.scene;
-            if moves && scene.only_quads(1..scene.len()) && scene.quads.len() <= live.operations.len() {
-                self.rendered_frame.scene.put_quads(live.first, live.operations.clone(), scene);
+            if moves && self.rendered_frame.scene.put_live(&live.runs, live.operations.clone(), scene) {
                 painted = true;
             } else {
                 live.paint = None;
@@ -212,53 +249,157 @@ impl Window {
     }
 }
 
-impl Scene {
-    /// The operations are quads, at least one.
-    fn only_quads(&self, operations: Range<usize>) -> bool {
-        let operations = &self.paint_operations[operations];
-        !operations.is_empty() && operations.iter().all(|op| matches!(op, PaintOperation::Primitive(Primitive::Quad(_))))
-    }
-
-    /// Where the quad inserted as number `first` goes once the quads are
-    /// sorted by their order, which keeps equal ones as they were inserted.
-    fn sorted_place(&self, first: usize) -> usize {
-        let Some(order) = self.quads.get(first).map(|quad| quad.order) else { return first };
-        let equal = self.quads[..first].iter().filter(|quad| quad.order == order).count();
-        equal + self.quads.iter().filter(|quad| quad.order < order).count()
-    }
-
-    /// Replaces the quads from `first` on, and their `operations`, with
-    /// `from_scene.quads`, remapping any scroll edge-fade ids into `self`.
-    /// The ones left over take no room.
-    fn put_quads(&mut self, first: usize, operations: Range<usize>, from_scene: &Scene) {
-        // Mandara patch: remap fade ids from `from_scene` into `self` (deduplicated).
-        let mut remapped_fades: smallvec::SmallVec<[EdgeFadeId; 8]> = from_scene
-            .quads
-            .iter()
-            .map(|quad| {
-                let old_id = EdgeFadeId(quad.background.edge_fade_id());
-                if old_id == EdgeFadeId::NONE {
-                    EdgeFadeId::NONE
-                } else {
-                    self.remap_edge_fade_id(old_id, from_scene)
-                }
-            })
-            .collect();
-        let places = self.quads[first..].iter_mut().zip(&mut self.paint_operations[operations]);
-        for (i, (place, operation)) in places.enumerate() {
-            let quad = match from_scene.quads.get(i) {
-                Some(quad) => {
-                    let mut quad = crate::Quad { order: place.order, ..*quad };
-                    if let Some(fade_id) = remapped_fades.get_mut(i) {
-                        quad.background.set_edge_fade_id(fade_id.0);
-                    }
-                    quad
-                }
-                None => crate::Quad { bounds: Bounds::<ScaledPixels>::default(), ..*place },
-            };
-            *place = quad;
-            *operation = PaintOperation::Primitive(Primitive::Quad(quad));
+impl Primitive {
+    /// What the scene sorts a shape that can be live by, besides its kind.
+    fn live_key(&self) -> Option<(PrimitiveKind, u32, u32)> {
+        match self {
+            Primitive::Shadow(shadow) => Some((PrimitiveKind::Shadow, shadow.order, 0)),
+            Primitive::Quad(quad) => Some((PrimitiveKind::Quad, quad.order, 0)),
+            Primitive::MonochromeSprite(sprite) => Some((PrimitiveKind::MonochromeSprite, sprite.order, sprite.tile.texture_id.index)),
+            Primitive::PolychromeSprite(sprite) => Some((PrimitiveKind::PolychromeSprite, sprite.order, sprite.tile.texture_id.index)),
+            _ => None,
         }
+    }
+}
+
+impl Scene {
+    fn counts(&self) -> Counts {
+        Counts { shadows: self.shadows.len(), quads: self.quads.len(), icons: self.monochrome_sprites.len(), pictures: self.polychrome_sprites.len() }
+    }
+
+    /// The shapes among `operations`, the scene having held `counts` of them
+    /// before. `None` when there are none, or some that can't be live.
+    fn runs(&self, operations: Range<usize>, mut counts: Counts) -> Option<SmallVec<[Run; RUNS_INLINE]>> {
+        let mut runs: SmallVec<[Run; RUNS_INLINE]> = SmallVec::new();
+        let mut last = None;
+        for (operation, op) in self.paint_operations[operations].iter().enumerate() {
+            let PaintOperation::Primitive(primitive) = op else {
+                last = None;
+                continue;
+            };
+            let key = primitive.live_key()?;
+            let count = match key.0 {
+                PrimitiveKind::Shadow => &mut counts.shadows,
+                PrimitiveKind::Quad => &mut counts.quads,
+                PrimitiveKind::MonochromeSprite => &mut counts.icons,
+                _ => &mut counts.pictures,
+            };
+            match runs.last_mut().filter(|_| last == Some(key)) {
+                Some(run) => run.len += 1,
+                None => runs.push(Run { kind: key.0, operation, len: 1, first: *count }),
+            }
+            *count += 1;
+            last = Some(key);
+        }
+        (!runs.is_empty()).then_some(runs)
+    }
+
+    /// Where the shape of `kind` inserted as number `first` goes once they are
+    /// sorted by their order, which keeps equal ones as they were inserted.
+    fn sorted_place(&self, kind: PrimitiveKind, first: usize) -> usize {
+        fn place<T, K: Ord>(all: &[T], first: usize, key: impl Fn(&T) -> K) -> usize {
+            let Some(own) = all.get(first).map(&key) else { return first };
+            let equal = all[..first].iter().filter(|other| key(other) == own).count();
+            equal + all.iter().filter(|other| key(other) < own).count()
+        }
+        match kind {
+            PrimitiveKind::Shadow => place(&self.shadows, first, |shadow| shadow.order),
+            PrimitiveKind::Quad => place(&self.quads, first, |quad| quad.order),
+            PrimitiveKind::MonochromeSprite => place(&self.monochrome_sprites, first, |sprite| (sprite.order, sprite.tile.texture_id.index)),
+            _ => place(&self.polychrome_sprites, first, |sprite| (sprite.order, sprite.tile.texture_id.index)),
+        }
+    }
+
+    /// Whether the scene (one layer, painted live) holds the shapes of `runs`
+    /// again, one for one. Quads alone may be fewer.
+    fn fits(&self, runs: &[Run], operations: usize) -> bool {
+        let painted = &self.paint_operations[1..];
+        if let [run] = runs
+            && run.kind == PrimitiveKind::Quad
+            && run.len == operations
+        {
+            return !painted.is_empty() && painted.len() <= operations && self.quads.len() == painted.len();
+        }
+        let mut count = 0;
+        let same = runs.iter().all(|run| {
+            count += run.len;
+            let Some(shapes) = painted.get(run.operation..run.operation + run.len) else { return false };
+            let key = |op: &PaintOperation| if let PaintOperation::Primitive(primitive) = op { primitive.live_key().map(|key| (key.0, key.2)) } else { None };
+            let first = key(&shapes[0]);
+            first.is_some_and(|(kind, _)| kind == run.kind) && shapes.iter().all(|op| key(op) == first)
+        });
+        same && painted.len() == operations && count == self.shadows.len() + self.quads.len() + self.monochrome_sprites.len() + self.polychrome_sprites.len()
+    }
+
+    /// Replaces the live shapes of `runs`, and their `operations`, with those
+    /// `painted` now, remapping any scroll edge-fade ids into `self`. Quads
+    /// left over take no room. `false`, changing nothing, when they are other
+    /// shapes than before.
+    fn put_live(&mut self, runs: &[Run], operations: Range<usize>, painted: &Scene) -> bool {
+        if runs.is_empty() || !painted.fits(runs, operations.len()) || !self.keeps_textures(runs, painted) {
+            return false;
+        }
+        for run in runs {
+            for i in 0..run.len {
+                let (at, place) = (operations.start + run.operation + i, run.first + i);
+                let shape = match painted.paint_operations.get(1 + run.operation + i) {
+                    Some(PaintOperation::Primitive(shape)) => {
+                        let mut shape = shape.clone();
+                        // Mandara patch: remap fade ids from `painted` into `self` (deduplicated).
+                        let fade = shape.edge_fade_id();
+                        if fade != EdgeFadeId::NONE {
+                            let fade = self.remap_edge_fade_id(fade, painted);
+                            shape.set_edge_fade_id(fade);
+                        }
+                        shape
+                    }
+                    _ => Primitive::Quad(crate::Quad { bounds: Bounds::<ScaledPixels>::default(), ..self.quads[place] }),
+                };
+                let shape = match shape {
+                    Primitive::Shadow(shadow) => {
+                        let kept = &mut self.shadows[place];
+                        *kept = crate::Shadow { order: kept.order, ..shadow };
+                        Primitive::Shadow(*kept)
+                    }
+                    Primitive::Quad(quad) => {
+                        let kept = &mut self.quads[place];
+                        *kept = crate::Quad { order: kept.order, ..quad };
+                        Primitive::Quad(*kept)
+                    }
+                    Primitive::MonochromeSprite(sprite) => {
+                        let kept = &mut self.monochrome_sprites[place];
+                        *kept = crate::MonochromeSprite { order: kept.order, ..sprite };
+                        Primitive::MonochromeSprite(*kept)
+                    }
+                    Primitive::PolychromeSprite(sprite) => {
+                        let kept = &mut self.polychrome_sprites[place];
+                        *kept = crate::PolychromeSprite { order: kept.order, ..sprite };
+                        Primitive::PolychromeSprite(*kept)
+                    }
+                    _ => continue,
+                };
+                self.paint_operations[at] = PaintOperation::Primitive(shape);
+            }
+        }
+        true
+    }
+
+    /// Whether every icon and picture of `runs` is still painted from the texture it
+    /// was sorted by.
+    fn keeps_textures(&self, runs: &[Run], painted: &Scene) -> bool {
+        runs.iter().all(|run| {
+            let kept = match run.kind {
+                PrimitiveKind::MonochromeSprite => self.monochrome_sprites.get(run.first).map(|sprite| sprite.tile.texture_id),
+                PrimitiveKind::PolychromeSprite => self.polychrome_sprites.get(run.first).map(|sprite| sprite.tile.texture_id),
+                _ => return true,
+            };
+            let now = match &painted.paint_operations[1 + run.operation] {
+                PaintOperation::Primitive(Primitive::MonochromeSprite(sprite)) => Some(sprite.tile.texture_id),
+                PaintOperation::Primitive(Primitive::PolychromeSprite(sprite)) => Some(sprite.tile.texture_id),
+                _ => None,
+            };
+            now == kept
+        })
     }
 }
 
@@ -333,11 +474,12 @@ mod tests {
     fn bars(window: &Window) -> Vec<f32> {
         let scene = &window.rendered_frame.scene;
         let live = &window.rendered_frame.live[0];
-        let drawn = &scene.quads[live.first..live.first + live.operations.len()];
+        let first = live.runs[0].first;
+        let drawn = &scene.quads[first..first + live.operations.len()];
         let kept: Vec<_> = scene.paint_operations[live.operations.clone()].iter().map(|op| if let PaintOperation::Primitive(Primitive::Quad(q)) = op { *q } else { panic!("a quad") }).collect();
         assert!(drawn.iter().zip(&kept).all(|(a, b)| a.bounds == b.bounds));
-        assert!(live.first >= 2 && live.first + drawn.len() < scene.quads.len(), "one over them");
-        assert!(scene.quads[live.first - 1].order < drawn[0].order && drawn[drawn.len() - 1].order < scene.quads[live.first + drawn.len()].order);
+        assert!(first >= 2 && first + drawn.len() < scene.quads.len(), "one over them");
+        assert!(scene.quads[first - 1].order < drawn[0].order && drawn[drawn.len() - 1].order < scene.quads[first + drawn.len()].order);
         let scale = window.scale_factor();
         drawn.iter().map(|q| q.bounds.size.height.0 / scale).collect()
     }
@@ -424,6 +566,43 @@ mod tests {
             .unwrap();
     }
 
+    /// An icon that breathes changes its colour in place, and only that.
+    #[crate::test]
+    fn live_icons_change_colour_without_drawing_their_view(cx: &mut TestAppContext) {
+        const DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        thread_local! {
+            static DRAWS: Cell<usize> = const { Cell::new(0) };
+            static ALPHA: Cell<f32> = const { Cell::new(1.0) };
+        }
+        struct Bolt;
+        impl Render for Bolt {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                DRAWS.set(DRAWS.get() + 1);
+                let icon = |ink: fn() -> f32| {
+                    move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                        let ink = red().opacity(ink());
+                        window.paint_svg(bounds, "dot.svg".into(), Some(DOT), crate::TransformationMatrix::unit(), ink, cx).is_ok()
+                    }
+                };
+                let still = canvas(|_, _, _| {}, move |bounds, _, window, cx| assert!(icon(|| 0.5)(bounds, window, cx)));
+                let live = canvas(|_, _, _| {}, move |bounds, _, window, cx| window.paint_live(bounds, Duration::ZERO, Rc::new(icon(|| ALPHA.get())), cx));
+                div().flex().child(still.size(px(8.0))).child(live.size(px(8.0)))
+            }
+        }
+        let window: AnyWindowHandle = cx.add_window(|_, _| Bolt).into();
+        window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        DRAWS.set(0);
+        let alphas = |window: &Window| window.rendered_frame.scene.monochrome_sprites.iter().map(|icon| icon.color.a).collect::<Vec<_>>();
+        assert_eq!(window.update(cx, |_, window, _| alphas(window)).unwrap(), [0.5, 1.0]);
+        for alpha in [0.75, 0.25] {
+            ALPHA.set(alpha);
+            window.update(cx, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+            cx.run_until_parked();
+            assert_eq!(window.update(cx, |_, window, _| alphas(window)).unwrap(), [0.5, alpha]);
+        }
+        assert_eq!(DRAWS.get(), 0, "the view around it is not drawn");
+    }
+
     /// The window is drawn for something else: the meter's view is reused,
     /// moves on in the new scene, and still asks for one frame at a time.
     #[crate::test]
@@ -493,7 +672,8 @@ mod tests {
             .update(cx, |_, window, _| {
                 let scene = &window.rendered_frame.scene;
                 let live = &window.rendered_frame.live[0];
-                let ids: Vec<u32> = scene.quads[live.first..live.first + live.operations.len()]
+                let first = live.runs[0].first;
+                let ids: Vec<u32> = scene.quads[first..first + live.operations.len()]
                     .iter()
                     .map(|q| q.background.edge_fade_id())
                     .collect();
@@ -512,12 +692,144 @@ mod tests {
                 .update(cx, |_, window, _| {
                     let scene = &window.rendered_frame.scene;
                     let live = &window.rendered_frame.live[0];
-                    for quad in &scene.quads[live.first..live.first + live.operations.len()] {
+                    let first = live.runs[0].first;
+                    for quad in &scene.quads[first..first + live.operations.len()] {
                         assert_eq!(quad.background.edge_fade_id(), initial_fade_id);
                     }
                     assert_eq!(scene.edge_fades().len(), initial_table_len);
                 })
                 .unwrap();
+        }
+    }
+
+    thread_local! {
+        /// Where the sky's shapes are, how many clouds it has, and how often
+        /// its view was drawn.
+        static SKY: Cell<(f32, usize)> = const { Cell::new((0.0, 2)) };
+        static SKIES: Cell<usize> = const { Cell::new(0) };
+        static PICTURE: std::cell::OnceCell<std::sync::Arc<crate::RenderImage>> = const { std::cell::OnceCell::new() };
+    }
+
+    fn picture() -> std::sync::Arc<crate::RenderImage> {
+        PICTURE.with(|kept| kept.get_or_init(|| std::sync::Arc::new(crate::RenderImage::new(SmallVec::from_elem(image::Frame::new(image::RgbaImage::new(4, 4)), 1)))).clone())
+    }
+
+    /// Clouds, a sun with its glow over them and drops over that, then a
+    /// caption on top that doesn't move.
+    struct SkyView;
+
+    impl Render for SkyView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            SKIES.set(SKIES.get() + 1);
+            div()
+                .relative()
+                .size_full()
+                .child(
+                    canvas(|_, _, _| {}, |bounds, _, window, cx| {
+                        let paint: LivePaint = Rc::new(|bounds, window, _| {
+                            let (x, clouds) = SKY.get();
+                            let at = |x: f32, side: f32| Bounds::new(bounds.origin + point(px(x), px(0.0)), size(px(side), px(side)));
+                            let place = |window: &mut Window, at: Bounds<Pixels>| window.paint_image(at, at, Default::default(), picture(), 0, false).unwrap();
+                            for i in 0..clouds {
+                                place(window, at(x + i as f32 * 5.0, 20.0));
+                            }
+                            window.paint_layer(bounds, |window| {
+                                window.paint_drop_shadows(at(x, 10.0), Default::default(), &[crate::BoxShadow { color: red(), offset: point(px(0.0), px(0.0)), blur_radius: px(2.0), spread_radius: px(1.0), inset: false }]);
+                                window.paint_quad(fill(at(x, 10.0), red()));
+                            });
+                            window.paint_layer(bounds, |window| {
+                                for i in 0..3 {
+                                    place(window, at(x + i as f32, 2.0));
+                                }
+                            });
+                            true
+                        });
+                        window.paint_live(bounds, Duration::ZERO, paint, cx);
+                    })
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(div().absolute().inset_0().bg(red()))
+        }
+    }
+
+    struct Under {
+        sky: Entity<SkyView>,
+    }
+
+    impl Render for Under {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(AnyView::from(self.sky.clone()).cached(StyleRefinement::default().w(px(60.0)).h(px(40.0))))
+        }
+    }
+
+    /// The left edges of every live shape as they are drawn, by run, checked
+    /// against those kept for a view that is reused.
+    fn shapes(window: &Window) -> Vec<(PrimitiveKind, Vec<f32>)> {
+        let scene = &window.rendered_frame.scene;
+        let live = &window.rendered_frame.live[0];
+        let scale = window.scale_factor();
+        let mut below = 0;
+        live.runs
+            .iter()
+            .map(|run| {
+                let kept = &scene.paint_operations[live.operations.clone()][run.operation..run.operation + run.len];
+                let drawn = (run.first..run.first + run.len).map(|i| match run.kind {
+                    PrimitiveKind::Shadow => (scene.shadows[i].bounds, scene.shadows[i].order),
+                    PrimitiveKind::Quad => (scene.quads[i].bounds, scene.quads[i].order),
+                    _ => (scene.polychrome_sprites[i].bounds, scene.polychrome_sprites[i].order),
+                });
+                let edges = drawn
+                    .zip(kept)
+                    .map(|((bounds, order), op)| {
+                        let PaintOperation::Primitive(kept) = op else { panic!("a shape") };
+                        assert_eq!(*kept.bounds(), bounds);
+                        assert!(order >= below, "over the ones before");
+                        below = order;
+                        bounds.origin.x.0 / scale
+                    })
+                    .collect();
+                (run.kind, edges)
+            })
+            .collect()
+    }
+
+    #[crate::test]
+    fn pictures_shadows_and_layers_move_without_drawing_their_view(cx: &mut TestAppContext) {
+        SKY.set((1.0, 2));
+        let window: AnyWindowHandle = cx.add_window(|_, cx| Under { sky: cx.new(|_| SkyView) }).into();
+        window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        SKIES.set(0);
+        let at = |x: f32| {
+            use PrimitiveKind::{PolychromeSprite as Picture, Quad, Shadow};
+            vec![(Picture, vec![x, x + 5.0]), (Shadow, vec![x - 1.0]), (Quad, vec![x]), (Picture, vec![x, x + 1.0, x + 2.0])]
+        };
+        assert_eq!(window.update(cx, |_, window, _| shapes(window)).unwrap(), at(1.0));
+        // Also far out of sight, and back.
+        for x in [4.0, 9.0, 500.0, 3.0] {
+            SKY.set((x, 2));
+            let pictures = window.update(cx, |_, window, _| window.rendered_frame.painted_images.len()).unwrap();
+            refresh(&window, cx);
+            assert_eq!(SKIES.take(), 0);
+            window
+                .update(cx, |_, window, _| {
+                    assert_eq!(shapes(window), at(x));
+                    assert_eq!((window.rendered_frame.painted_images.len(), window.next_frame.painted_images.len()), (pictures, 0), "listed once");
+                })
+                .unwrap();
+        }
+        // A window drawn again around it keeps it where it is, still moving.
+        window.update(cx, |_, window, cx| { window.draw(cx).clear(cx); }).unwrap();
+        SKIES.set(0);
+        SKY.set((7.0, 2));
+        refresh(&window, cx);
+        assert_eq!((SKIES.take(), window.update(cx, |_, window, _| shapes(window)).unwrap()), (0, at(7.0)));
+        // Another number of clouds, more or fewer, needs the view.
+        for clouds in [3, 2] {
+            SKY.set((7.0, clouds));
+            refresh(&window, cx);
+            assert_eq!(SKIES.take(), 1);
+            assert_eq!(window.update(cx, |_, window, _| shapes(window)[0].1.len()).unwrap(), clouds);
         }
     }
 }

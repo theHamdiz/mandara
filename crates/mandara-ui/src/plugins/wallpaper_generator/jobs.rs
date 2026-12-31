@@ -8,6 +8,8 @@
 //! No GUI types: the plugin's entity wraps a [`JobRunner`] and turns
 //! [`Finished`] results into wallpapers, the tests drive it directly.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -244,6 +246,14 @@ impl JobRunner {
 
     pub fn busy(&self) -> bool {
         self.state.lock().is_ok_and(|s| s.running.is_some())
+    }
+
+    /// The running job's progress (0–1, stills: `None`) and seconds,
+    /// without copying its request or the last result.
+    pub fn progress(&self) -> Option<(Option<f32>, f64)> {
+        let state = self.state.lock().ok()?;
+        let r = state.running.as_ref()?;
+        Some((r.request.is_video().then(|| r.progress.load(Ordering::Relaxed) as f32 / PERMILLE), r.started.elapsed().as_secs_f64()))
     }
 
     pub fn status(&self) -> Status {
