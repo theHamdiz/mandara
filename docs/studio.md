@@ -838,7 +838,10 @@ and verifies models, and provides a dry-run test bench. See
   redacted) and import, reset any page to defaults, and a redacted support
   report.
 - **Maintenance**: health checks with one-click repair, model and font
-  downloads, cache cleanup, backups and factory reset. Its icon-theme check
+  downloads, cache cleanup, backups and factory reset. Its app-theme check
+  follows the **App templates** plugin, active app selections, and exported
+  ledger and cache files, leaving a damaged ownership ledger for manual
+  recovery rather than retrying a refused re-export. Its icon-theme check
   flags a missing selected theme; **Themes** opens **Themes → Icons** so
   you can choose another. **Repair all** leaves that choice alone, and only
   fetches the OCR models for your Screenshot text recognition setting (or

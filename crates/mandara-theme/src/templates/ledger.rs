@@ -181,13 +181,15 @@ impl Ledger {
         })
     }
 
-    /// A damaged ownership record must be reported before any new write.
-    pub fn read(path: &Path) -> std::io::Result<Self> {
+    fn parse_file(path: &Path) -> std::io::Result<Self> {
         use std::io::Read as _;
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(path).is_err() => {
-                return Ok(Self { record: Some(path.into()), ..Self::default() });
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && std::fs::symlink_metadata(path).is_err() =>
+            {
+                return Ok(Self::default());
             }
             Err(error) => return Err(error),
         };
@@ -198,7 +200,29 @@ impl Ledger {
                 "app-theme ownership record is too large",
             ));
         }
-        let mut ledger: Self = toml::from_str(&text).map_err(std::io::Error::other)?;
+        toml::from_str(&text).map_err(std::io::Error::other)
+    }
+
+    /// Reads the ledger at `path` without modifying disk or settling any
+    /// pending journal entry. Intended for read-only diagnostics.
+    pub fn inspect(path: &Path) -> std::io::Result<Self> {
+        Self::parse_file(path)
+    }
+
+    /// Returns an error message if a pending journal entry is in a fail-closed
+    /// state that [`Ledger::read`] would refuse to recover automatically.
+    /// Purely read-only; returns `Ok(None)` for clean ledgers and normal
+    /// in-flight or recoverable journal entries.
+    pub fn pending_error(&self, record: &Path) -> std::io::Result<Option<String>> {
+        let Some(pending) = &self.pending else {
+            return Ok(None);
+        };
+        pending.fail_closed_error(Some(record))
+    }
+
+    /// A damaged ownership record must be reported before any new write.
+    pub fn read(path: &Path) -> std::io::Result<Self> {
+        let mut ledger = Self::parse_file(path)?;
         ledger.record = Some(path.into());
         ledger.settle()?;
         Ok(ledger)
@@ -847,6 +871,125 @@ mod tests {
         assert!(!ledger.file_matches("app", &first, "a"));
         std::fs::remove_file(&first).unwrap();
         assert!(!ledger.file_matches("app", &first, "a"));
+    }
+
+    #[test]
+    fn inspect_reads_entries_without_modifying_disk_or_settling_pending_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let record = root.path().join("ledger.toml");
+        // Missing record yields an empty ledger without creating the file.
+        let missing = Ledger::inspect(&record).unwrap();
+        assert!(missing.is_empty());
+        assert!(!record.exists());
+
+        // Populated files, blocks, and kvantum entries parse accurately.
+        let theme_file = root.path().join("con/mandara");
+        let block_file = root.path().join("gtk.css");
+        let kv_target = root.path().join("cache/kvantum/Mandara");
+        let kv_link = root.path().join("Kvantum/Mandara");
+        let kv_cfg = root.path().join("Kvantum/kvantum.kvconfig");
+        std::fs::create_dir_all(&kv_target).unwrap();
+        let mut ledger = Ledger::read(&record).unwrap();
+        ledger.put_file("con", &theme_file, "palette").unwrap();
+        ledger
+            .put_block(
+                "gtk",
+                &block_file,
+                &["@import 'mandara.css';"],
+                super::super::Placement::AfterImports,
+            )
+            .unwrap();
+        ledger.record_kvantum(&kv_link, &kv_target, &kv_cfg).unwrap();
+        ledger.store(&record).unwrap();
+
+        let inspected = Ledger::inspect(&record).unwrap();
+        assert_eq!(inspected.files.len(), 1);
+        assert_eq!(inspected.blocks.len(), 1);
+        assert!(inspected.kvantum.is_some());
+        assert!(inspected.record.is_none());
+
+        // A pending journal entry is NOT settled or rewritten by inspect().
+        let next_file = root.path().join("ghostty/mandara");
+        let next_entry = FileEntry {
+            app: "ghostty".into(),
+            hash: hash_hex(b"next"),
+            backup: None,
+            created_dirs: Vec::new(),
+        };
+        ledger
+            .begin_file(&key(&next_file), &next_entry, None)
+            .unwrap();
+        let raw_before = std::fs::read_to_string(&record).unwrap();
+        let inspected_pending = Ledger::inspect(&record).unwrap();
+        assert!(inspected_pending.pending.is_some());
+        assert!(inspected_pending.record.is_none());
+        assert_eq!(inspected_pending.pending_error(&record).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&record).unwrap(), raw_before);
+        assert!(!next_file.exists());
+        // Ledger::read still settles the pending journal as expected.
+        let settled = Ledger::read(&record).unwrap();
+        assert!(settled.pending.is_none());
+
+        // A fail-closed Apply journal (backup gone + destination changed) is
+        // flagged by pending_error() without modifying disk.
+        let fail_apply_record = root.path().join("fail-apply.toml");
+        let apply_path = root.path().join("user-theme");
+        let apply_backup = root.path().join("user-theme.mandara-backup");
+        std::fs::write(&apply_path, "user original").unwrap();
+        let mut fail_apply = Ledger::read(&fail_apply_record).unwrap();
+        let apply_entry = FileEntry {
+            app: "ghostty".into(),
+            hash: hash_hex(b"generated"),
+            backup: Some(apply_backup.clone()),
+            created_dirs: Vec::new(),
+        };
+        fail_apply
+            .begin_file(&key(&apply_path), &apply_entry, Some(&apply_backup))
+            .unwrap();
+        std::fs::write(&apply_path, "changed after interruption").unwrap();
+        let raw_fail_apply = std::fs::read_to_string(&fail_apply_record).unwrap();
+        let inspected_fail_apply = Ledger::inspect(&fail_apply_record).unwrap();
+        let apply_err = inspected_fail_apply
+            .pending_error(&fail_apply_record)
+            .unwrap()
+            .expect("fail-closed Apply pending journal should report an error");
+        assert!(apply_err.contains(&fail_apply_record.display().to_string()), "{apply_err}");
+        assert_eq!(std::fs::read_to_string(&fail_apply_record).unwrap(), raw_fail_apply);
+
+        // A fail-closed Restore journal (backup gone + destination not restored)
+        // is also flagged without modifying disk.
+        let fail_restore_record = root.path().join("fail-restore.toml");
+        let restore_path = root.path().join("restore-theme");
+        let restore_backup = root.path().join("restore-theme.mandara-backup");
+        std::fs::write(&restore_path, "generated").unwrap();
+        std::fs::write(&restore_backup, "user original").unwrap();
+        let mut fail_restore = Ledger::read(&fail_restore_record).unwrap();
+        let restore_entry = FileEntry {
+            app: "ghostty".into(),
+            hash: hash_hex(b"generated"),
+            backup: Some(restore_backup.clone()),
+            created_dirs: Vec::new(),
+        };
+        fail_restore.begin_restore(&restore_path, &restore_entry).unwrap();
+        std::fs::remove_file(&restore_backup).unwrap();
+        let raw_fail_restore = std::fs::read_to_string(&fail_restore_record).unwrap();
+        let inspected_fail_restore = Ledger::inspect(&fail_restore_record).unwrap();
+        assert!(inspected_fail_restore.pending_error(&fail_restore_record).unwrap().is_some());
+        assert_eq!(std::fs::read_to_string(&fail_restore_record).unwrap(), raw_fail_restore);
+
+        // Damaged, dangling, and oversized records return Err.
+        let bad = root.path().join("bad.toml");
+        std::fs::write(&bad, "not = [toml").unwrap();
+        assert!(Ledger::inspect(&bad).is_err());
+
+        let dangling = root.path().join("dangling.toml");
+        std::os::unix::fs::symlink(root.path().join("missing-target"), &dangling).unwrap();
+        assert!(Ledger::inspect(&dangling).is_err());
+
+        let huge = root.path().join("huge.toml");
+        let huge_file = std::fs::File::create(&huge).unwrap();
+        huge_file.set_len(MAX_LEDGER_BYTES + 1).unwrap();
+        assert!(Ledger::inspect(&huge).is_err());
     }
 
 }

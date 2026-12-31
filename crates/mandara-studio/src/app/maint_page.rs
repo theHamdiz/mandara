@@ -222,8 +222,31 @@ impl Maint {
 
     /// Offer bulk repair only when a failing check has an automatic repair path.
     fn can_repair(&self, compositor: bool, missing_models: bool) -> bool {
-        missing_models || self.results.iter().any(|(id, health)| !health.is_ok() && *id != CheckId::Icons && (!matches!(id, CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts) || compositor))
+        missing_models
+            || self
+                .results
+                .iter()
+                .any(|(id, health)| can_auto_repair(*id, health, compositor))
     }
+}
+
+/// Whether a check row offers its action button. A broken `AppThemes` ledger
+/// is left for manual recovery so `theme export` doesn't loop on a refused
+/// ownership record; `Icons` still offers its "Themes" shortcut.
+fn can_fix_row(id: CheckId, health: &Health, compositor: bool) -> bool {
+    !health.is_ok()
+        && !(id == CheckId::AppThemes && matches!(health, Health::Broken(_)))
+        && (!matches!(
+            id,
+            CheckId::CompositorInclude
+                | CheckId::CompositorDropIn
+                | CheckId::CompositorConflicts
+        ) || compositor)
+}
+
+/// Whether "Repair all" can run `id` automatically.
+fn can_auto_repair(id: CheckId, health: &Health, compositor: bool) -> bool {
+    id != CheckId::Icons && can_fix_row(id, health, compositor)
 }
 
 fn run_ipc(cx: &App, commands: Vec<Vec<String>>) {
@@ -404,13 +427,18 @@ impl StudioView {
 
     /// Repair eligible checks; icon-theme choices remain an explicit Themes action.
     fn maint_repair_all(&mut self, cx: &mut Context<Self>) {
-        let broken: Vec<CheckId> = CheckId::ALL.iter().copied().filter(|id| self.maint.results.get(id).is_some_and(|h| !h.is_ok())).collect();
-        // Pointless without a compositor; skip checks that can't be fixed here.
+        let compositor = mandara_compositor::detected().is_some();
+        let broken: Vec<CheckId> = CheckId::ALL
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.maint
+                    .results
+                    .get(id)
+                    .is_some_and(|h| can_auto_repair(*id, h, compositor))
+            })
+            .collect();
         for id in broken {
-            if id == CheckId::Icons { continue; }
-            if matches!(id, CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts) && mandara_compositor::detected().is_none() {
-                continue;
-            }
             self.maint_fix(id, cx);
         }
         let missing_models: Vec<&'static models::Model> = {
@@ -552,8 +580,9 @@ impl StudioView {
             let cfg = mandara_ui::state::config(cx).read(cx).get();
             required_models(cfg, screenshot_enabled).filter(|m| !m.installed()).count()
         };
+        let compositor = mandara_compositor::detected().is_some();
         let issues = self.maint.results.values().filter(|h| !h.is_ok()).count() + missing_models;
-        let can_repair = self.maint.can_repair(mandara_compositor::detected().is_some(), missing_models > 0);
+        let can_repair = self.maint.can_repair(compositor, missing_models > 0);
         let all_good = !self.maint.results.is_empty() && issues == 0;
         let tone = if all_good { p.success_emerald } else { p.warning_amber };
         let summary = if self.maint.checking && self.maint.results.is_empty() {
@@ -596,7 +625,7 @@ impl StudioView {
         for id in CheckId::ALL {
             let h = self.maint.results.get(&id).cloned();
             let key = format!("check:{id:?}");
-            let fixable = h.as_ref().is_some_and(|h| !h.is_ok()) && !(matches!(id, CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts) && mandara_compositor::detected().is_none());
+            let fixable = h.as_ref().is_some_and(|h| can_fix_row(id, h, compositor));
             let row = grouped::row(Some(id.icon()), tr(id.title())).caption(h.as_ref().map(|h| h.detail().to_string()).unwrap_or_default()).wrap().trailing(health(h.as_ref()));
             let row = if fixable { row.trailing(button(format!("fix-{id:?}"), tr(id.fix_label()), Some(&key), ButtonKind::Tonal).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.maint_fix(id, cx)))) } else { row };
             checks.push(row.render(stack, mono.clone(), p));
@@ -881,6 +910,7 @@ mod tests {
     #[test]
     fn repair_all_only_appears_when_it_can_do_work() {
         let mut state = Maint { results: HashMap::from([(CheckId::Icons, Health::Warn("missing".into()))]), ..Default::default() };
+        assert!(can_fix_row(CheckId::Icons, &Health::Warn("missing".into()), true));
         assert!(!state.can_repair(true, false));
         assert!(state.can_repair(true, true));
         state.results.insert(CheckId::Fonts, Health::Warn("missing".into()));
@@ -889,6 +919,19 @@ mod tests {
         state.results.insert(CheckId::CompositorConflicts, Health::Warn("unavailable".into()));
         assert!(!state.can_repair(false, false));
         assert!(state.can_repair(true, false));
+        state.results.remove(&CheckId::CompositorConflicts);
+        // A broken app-theme ownership ledger is surfaced honestly without
+        // offering a doomed Re-export or Repair all loop.
+        let broken_ledger = Health::Broken("app-themes.toml: parse error".into());
+        assert!(!can_fix_row(CheckId::AppThemes, &broken_ledger, true));
+        state.results.insert(CheckId::AppThemes, broken_ledger);
+        assert!(!state.can_repair(true, false));
+        let unexported = Health::Warn("Not exported yet".into());
+        assert!(can_fix_row(CheckId::AppThemes, &unexported, true));
+        assert!(can_fix_row(CheckId::AppThemes, &unexported, false));
+        state.results.insert(CheckId::AppThemes, unexported);
+        assert!(state.can_repair(true, false));
+        assert!(state.can_repair(false, false));
     }
 
     #[test]

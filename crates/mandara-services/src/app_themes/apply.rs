@@ -544,13 +544,41 @@ pub fn may_have_applied(locations: &Locations) -> bool {
     !matches!(std::fs::symlink_metadata(locations.applied()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The undo records of what is applied (none yet: empty).
-fn read_applied(locations: &Locations) -> Result<Applied> {
-    match read_text(&locations.applied()) {
+/// The undo records of what is applied at `path` (none yet: empty).
+fn read_applied_at(path: &Path) -> Result<Applied> {
+    match read_text(path) {
         Ok(text) => serde_json::from_str(&text).context("reading applied app themes"),
-        Err(error) if super::file_io::absent(&locations.applied(), &error) => Ok(Applied::default()),
+        Err(error) if super::file_io::absent(path, &error) => Ok(Applied::default()),
         Err(error) => Err(error),
     }
+}
+
+/// The undo records of what is applied (none yet: empty).
+fn read_applied(locations: &Locations) -> Result<Applied> {
+    read_applied_at(&locations.applied())
+}
+
+/// Read-only summary of one entry in `custom-app-themes.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedOwner {
+    /// Owner id (`"user/<id>"` or `"<source>:<app>/<template>"`).
+    pub owner: String,
+    /// Whether the template committed a completion signature after running.
+    pub completed: bool,
+}
+
+/// Read-only inspection of `custom-app-themes.json`: returns the owners
+/// recorded in the file along with whether each committed a completion
+/// signature, or an error when the record is damaged or a dangling symlink.
+pub fn inspect_applied_owners(path: &Path) -> Result<Vec<AppliedOwner>> {
+    Ok(read_applied_at(path)?
+        .entries
+        .into_iter()
+        .map(|(owner, entry)| AppliedOwner {
+            owner,
+            completed: entry.signature.is_some(),
+        })
+        .collect())
 }
 
 /// The enabled packages: catalog ids, and `user` while one of your own
@@ -1535,6 +1563,33 @@ pub(super) mod tests {
         assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
         let seen: Applied = serde_json::from_str(&std::fs::read_to_string(locations.home.join("seen")).unwrap()).unwrap();
         assert_eq!(seen.entries.keys().collect::<Vec<_>>(), ["user/next"]);
+    }
+
+    #[test]
+    fn inspect_applied_owners_handles_missing_valid_damaged_and_dangling_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom-app-themes.json");
+        assert!(inspect_applied_owners(&path).unwrap().is_empty());
+
+        std::fs::write(
+            &path,
+            r#"{"entries":{"user/hook-done":{"directory":"/tmp","command":null,"environment":[],"signature":"abc"},"user/hook-failed":{"directory":"/tmp","command":null,"environment":[]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            inspect_applied_owners(&path).unwrap(),
+            [
+                AppliedOwner { owner: "user/hook-done".into(), completed: true },
+                AppliedOwner { owner: "user/hook-failed".into(), completed: false },
+            ]
+        );
+
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(inspect_applied_owners(&path).is_err());
+
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("missing"), &path).unwrap();
+        assert!(inspect_applied_owners(&path).is_err());
     }
 }
 
