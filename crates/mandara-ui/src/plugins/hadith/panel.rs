@@ -136,6 +136,9 @@ pub(super) struct Ui {
     pub share: super::super::design_share::View,
     /// The reader's chain, shown or folded (`None`: the setting decides).
     show_chain: Option<bool>,
+    /// What this panel's reader last remembered as read: a page is told once,
+    /// so two panels open at different places don't take turns redrawing.
+    visited: Option<(Collection, u32)>,
     /// A collection whose Remove was pressed once.
     armed: Option<(Collection, Instant)>,
     /// Peeking: the hero shows the hadith this many slots from today's (a
@@ -180,6 +183,7 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
         slide: None,
         flash: Flash::default(), share: super::super::design_share::View::new(p.clone()),
         show_chain: None,
+        visited: None,
         armed: None,
         peek: 0,
         chips: Default::default(),
@@ -1015,7 +1019,9 @@ fn reader_page(c: &Ctx, col: Collection, list: Rc<[u32]>, at: usize, window: &mu
     let Some(h) = lib.get(index) else { return div().into_any_element() };
     let key = lib.key(index).unwrap_or_default();
     let url = lib.url(index).unwrap_or_default();
-    super::visit(c.shared, col, index, &key, cx);
+    if c.ui.borrow_mut().visited.replace((col, index)) != Some((col, index)) {
+        super::visit(c.shared, col, index, &key, cx);
+    }
     let book = h.book;
     let name = book_name(lib, book);
     let n = list.len();

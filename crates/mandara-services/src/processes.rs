@@ -140,7 +140,7 @@ impl Sampler {
         let elapsed = self.at.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0);
         let mut out = Vec::with_capacity(self.prev.len());
         #[cfg(target_os = "freebsd")]
-        freebsd::read_all(&self.users, &mut out);
+        freebsd::read_all((!self.light).then_some(&self.users), &mut out);
         #[cfg(not(target_os = "freebsd"))]
         {
             let Ok(dir) = std::fs::read_dir("/proc") else { return out };
