@@ -299,6 +299,15 @@ controls, including when empty.
   items come back after a restart, and a closed shelf can be reopened with
   `mandara msg stash restore` until the cache limit clears it.
 
+- **It's one shelf with Files.** skwir, Mandara's Files app, has a shelf too,
+  and from the version that shares it the two hold the same files: drop a file
+  on either, or take it off, and it is so on both, and a file you rename or
+  move in Files stays on the shelf under its new name. *Open in Files* in the
+  shelf's menu shows them there. What isn't a file (text, links, pictures the
+  stash keeps itself) stays on Mandara's shelf alone, and Files' *Share the
+  shelf with the desktop* setting keeps the two apart. Other file managers can
+  do the same: [The shelf on the bus](#the-shelf-on-the-bus).
+
 **Summoning a shelf.** Wayland shows an app the pointer only while it is
 over that app's own surfaces, and Mandara never reads your keyboard, mouse or
 touchpad behind its back, so:
@@ -337,6 +346,62 @@ stash keeps live in `~/.cache/mandara/stash/`; the shelves themselves in
 `~/.local/state/mandara/stash.json`. The cache limit (1 GiB by default)
 removes what closed shelves kept, oldest first; it never removes items of
 open shelves without asking.
+
+### The shelf on the bus
+
+While Stash is on, Mandara serves the files on its open shelves on the session
+bus, so that a file manager's own shelf can be the same one. The name and the
+interface are `org.mandara.Shelf1`, the object `/org/mandara/Shelf1`; nothing
+is there while Stash is off. Another desktop may serve the same interface.
+
+| Method | In | Out |
+| --- | --- | --- |
+| `List` | | `t` revision, `a(tba(tsb))` shelves |
+| `Add` | `t` shelf, `as` URIs | `t` revision, `t` the shelf they're on |
+| `Remove` | `at` items | `t` revision |
+| `Moved` | `a(ss)` files: the URI each had, and has | `t` revision |
+| signal `Changed` | | `t` revision |
+
+- `List` gives every open shelf, oldest first: its id, whether it is
+  minimized, and its files as id, `file://` URI and whether it is a folder.
+  Anything else on a shelf isn't listed, nor is what the user drops past 5,000
+  files in all.
+- `Add` keeps files by reference, also pictures while *Copy dropped picture
+  files* is on. Shelf `0` is the newest open one, left minimized if it is; where
+  none is open, one opens at the side of the screen. A file already on a shelf,
+  one that isn't there, and one past the 5,000 files shelves share are left
+  out. The answer names the shelf the new files are on, or where none is new
+  the one that has them already (`0`: none has).
+- `Remove` takes items off by id, whatever shelf they're on, and ignores ids
+  that aren't there. The files themselves are never touched.
+- `Moved` puts each item of a moved file at its new place, all at once, closed
+  shelves included. A file that isn't at its new place is left as it was. For a
+  folder that moved, name the items inside it one by one.
+- A call takes at most 500 files to add and 5,000 to remove or move
+  (`LimitsExceeded` past that), and only absolute `file://` URIs of this
+  computer, without `.` or `..` and never `/` itself; one that isn't fails the
+  whole call
+  (`InvalidArgs`), and so does a shelf that isn't open.
+- Calls are done in the order they come, each before the next begins, `List`
+  among them: a list shows everything asked before it, and nothing asked before
+  it happens after it. Where an answer was lost, ask for the list before telling
+  anything again: a second `Moved` could follow another file that has the old
+  name by now.
+- A call that fails isn't done, then or later. Files are looked at for three
+  seconds at most: on a drive that doesn't answer, `Add` and `Moved` then fail
+  (`Failed`), and so does each later one, at once, until the drive answers.
+  `List` and `Remove` look at no files, but wait for the calls before them, each
+  of which may take those three seconds. The rest of Mandara doesn't wait at all.
+- The same `Add` or `Moved` again, while the first still waits and nothing else
+  was to change since, is that one. Up to 16 calls wait; more are refused
+  (`LimitsExceeded`).
+- `Changed` comes once for changes made close together. Revisions grow as long
+  as one program owns the name, and mean nothing across two. Item ids are never
+  given to another item.
+
+A program that follows the shelf shouldn't answer a change with a change:
+compare what `List` says with what it said last, and send only what differs
+because of your own user.
 
 ## Games
 
