@@ -34,16 +34,10 @@ async-channel.workspace = true
 futures.workspace = true
 libc.workspace = true
 mandara-services.workspace = true
-# Global allocators (see src/alloc.rs); exactly one `alloc-*` feature.
-mimalloc = { version = "0.1.52", optional = true, default-features = false }
-tikv-jemallocator = { version = "0.7", optional = true, features = ["background_threads"] }
 
 [features]
 default = ["alloc-system-tuned"]
-alloc-mimalloc = ["dep:mimalloc"]
-alloc-mimalloc-v2 = ["dep:mimalloc", "mimalloc/v2"]
-alloc-jemalloc = ["dep:tikv-jemallocator"]
-alloc-system = []
+# The system allocator with Mandara's tuning (src/alloc.rs); without it, as is.
 alloc-system-tuned = []
 # Sandbox tests only (see mandara-services): trusts MANDARA_MOCK_RELEASE_KEYS.
 mock-release = ["mandara-services/mock-release"]

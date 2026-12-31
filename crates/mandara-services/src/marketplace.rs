@@ -362,7 +362,7 @@ pub fn api_base() -> String {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).build().into()
+    mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).build().into()
 }
 
 fn header_u64(r: &ureq::http::Response<ureq::Body>, name: &str) -> Option<u64> {

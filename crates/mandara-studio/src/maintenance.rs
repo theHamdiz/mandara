@@ -697,7 +697,7 @@ pub fn fix_in(
 fn download(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     mandara_services::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_services::http::config_builder()
         .timeout_global(Some(DOWNLOAD_TIMEOUT))
         .build()
         .into();

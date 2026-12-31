@@ -152,7 +152,7 @@ fn millis(d: Duration) -> u32 {
 }
 
 fn http(url: &str, timeout: Duration) -> Result<u32, (Option<u32>, String)> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).max_redirects(0).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).max_redirects(0).build().into();
     let started = Instant::now();
     match agent.get(url).header("User-Agent", "Mandara uptime").call() {
         Ok(reply) => {

@@ -140,7 +140,7 @@ pub struct Http { agent: ureq::Agent }
 
 impl Default for Http {
     fn default() -> Self {
-        Self { agent: ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).build().into() }
+        Self { agent: mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).build().into() }
     }
 }
 

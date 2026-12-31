@@ -22,7 +22,7 @@ const GITHUB_NAME_MAX: usize = 39;
 const CURRENCY_CODE_LEN: usize = 3;
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into()
+    mandara_install::http::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into()
 }
 
 fn get(url: &str) -> Result<String, String> {

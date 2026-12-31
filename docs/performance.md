@@ -207,9 +207,8 @@ resources through these controls:
 - **Hand-tuned glibc malloc.** We benchmarked mimalloc v2 and v3, jemalloc
   and glibc on the real shell. Tuned glibc won: at most 2 malloc arenas
   (`M_ARENA_MAX`) instead of one per thread, and a `malloc_trim(0)` every 30
-  seconds that hands freed pages back to the kernel. It needs no C
-  allocator in the build. The other allocators stay one cargo feature away
-  ([numbers](releasing.md#memory-allocator)).
+  seconds that hands freed pages back to the kernel. It needs no other
+  allocator in the build ([numbers](releasing.md#memory-allocator)).
 - **A patched GPUI renderer.** `vendor/gpui_wgpu` is GPUI's wgpu renderer
   with six Mandara patches ([details and measurements](../vendor/gpui_wgpu/MANDARA-PATCHES.md)):
   path and anti-aliasing textures allocated lazily and sized to what is

@@ -828,7 +828,7 @@ fn fetch_art(url: &str) -> Option<PathBuf> {
     }
     let result = (|| -> Result<PathBuf> {
         std::fs::create_dir_all(&dir)?;
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(ART_TIMEOUT)).build().into();
+        let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(ART_TIMEOUT)).build().into();
         let bytes = agent.get(url).call()?.body_mut().with_config().limit(ART_MAX_BYTES).read_to_vec()?;
         // Validate the header (format + size) without decoding the pixels.
         let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;

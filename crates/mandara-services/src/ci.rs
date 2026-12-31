@@ -263,7 +263,7 @@ pub fn fetch(repo: &str, auth: &Auth, etag: Option<&str>) -> Fetch {
     if let Err(e) = crate::offline::check() {
         return Fetch::Failed(e);
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).build().into();
     let url = format!("{API}/repos/{repo}/actions/runs?per_page={RUNS_PER_REPO}");
     let mut req = agent
         .get(&url)

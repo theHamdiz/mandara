@@ -549,6 +549,11 @@ impl<T: Springable> SpringValue<T> {
 mod tests {
     use super::*;
 
+    #[track_caller]
+    fn assert_close(a: f32, b: f32, within: f32) {
+        assert!((a - b).abs() <= within, "{a} is not within {within} of {b}");
+    }
+
     /// A panel stops asking for frames as soon as what is left of its bounce
     /// can't be seen, and a slow spring that can still swing on goes on.
     #[test]
@@ -609,7 +614,6 @@ mod tests {
         }
         assert_eq!(SURFACE_SPEED.with(std::cell::Cell::get), 1.0);
     }
-    use approx::assert_abs_diff_eq;
 
     fn run<T: Springable>(s: &mut SpringValue<T>, hz: f32, seconds: f32) -> usize {
         let dt = 1.0 / hz;
@@ -639,8 +643,8 @@ mod tests {
                 x += v * h;
             }
             let (ax, av) = cfg.solve(1.0, 0.0, 0.2);
-            assert_abs_diff_eq!(ax, x, epsilon = 2e-3);
-            assert_abs_diff_eq!(av, v, epsilon = 2e-2);
+            assert_close(ax, x, 2e-3);
+            assert_close(av, v, 2e-2);
         }
     }
 
@@ -656,7 +660,7 @@ mod tests {
         for _ in 0..144 {
             b.step(1.0 / 144.0);
         }
-        assert_abs_diff_eq!(a.value(), b.value(), epsilon = 1e-2);
+        assert_close(a.value(), b.value(), 1e-2);
     }
 
     #[test]
@@ -809,7 +813,7 @@ mod tests {
             max_detour = max_detour.max(dist);
         }
         assert!(max_detour < 30.0, "hue wandered {max_detour}° from the short arc");
-        assert_abs_diff_eq!(s.value().hue(), 20.0, epsilon = 0.1);
+        assert_close(s.value().hue(), 20.0, 0.1);
     }
 
     #[test]

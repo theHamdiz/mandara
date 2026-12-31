@@ -3,7 +3,7 @@
 //! up in the theme (`$XDG_DATA_HOME/sounds`, `$XDG_DATA_DIRS/sounds`), its
 //! `Inherits=` chain and finally `freedesktop`, trying ever shorter names
 //! ("message-new-instant" → "message-new" → "message"); a `.disabled` file
-//! silences it. Files decode in pure Rust (`lewton` for Ogg Vorbis, `hound`
+//! silences it. Files decode in pure Rust (`symphonia` for Ogg Vorbis, `hound`
 //! for WAV).
 //!
 //! Playback goes through the PulseAudio native protocol's sample cache
@@ -22,7 +22,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CString;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -501,14 +500,33 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
 }
 
 fn decode_vorbis(path: &Path) -> Result<Clip, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut reader = lewton::inside_ogg::OggStreamReader::new(BufReader::new(file)).map_err(|e| format!("{}: {e}", path.display()))?;
-    let channels = reader.ident_hdr.audio_channels;
-    let rate = reader.ident_hdr.audio_sample_rate;
+    use symphonia::core::codecs::audio::AudioDecoderOptions;
+    use symphonia::core::formats::probe::Hint;
+    use symphonia::core::formats::{FormatOptions, TrackType};
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    let source = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("ogg");
+    let mut format = symphonia::default::get_probe().probe(&hint, source, FormatOptions::default(), MetadataOptions::default()).map_err(|e| failed(&e))?;
+    let track = format.default_track(TrackType::Audio).ok_or_else(|| failed(&"no audio"))?;
+    let id = track.id;
+    let params = track.codec_params.as_ref().and_then(|params| params.audio()).ok_or_else(|| failed(&"no audio"))?;
+    let rate = params.sample_rate.ok_or_else(|| failed(&"no audio"))?;
+    let channels = params.channels.as_ref().and_then(|channels| u8::try_from(channels.count()).ok()).ok_or_else(|| failed(&"no audio"))?;
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default()).map_err(|e| failed(&e))?;
     let cap = (MAX_CLIP.as_secs_f64() * f64::from(rate) * f64::from(channels)) as usize;
     let mut samples = Vec::new();
-    while let Some(packet) = reader.read_dec_packet_itl().map_err(|e| format!("{}: {e}", path.display()))? {
-        samples.extend_from_slice(&packet);
+    let mut packet_samples = Vec::new();
+    while let Some(packet) = format.next_packet().map_err(|e| failed(&e))? {
+        if packet.track_id != id {
+            continue;
+        }
+        decoder.decode(&packet).map_err(|e| failed(&e))?.copy_to_vec_interleaved(&mut packet_samples);
+        samples.extend_from_slice(&packet_samples);
         if samples.len() >= cap {
             samples.truncate(cap);
             break;

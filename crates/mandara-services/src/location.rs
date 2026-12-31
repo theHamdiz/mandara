@@ -51,7 +51,7 @@ const GEOCLUE_CLIENT: &str = "org.freedesktop.GeoClue2.Client";
 const GEOCLUE_LOCATION: &str = "org.freedesktop.GeoClue2.Location";
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into()
+    mandara_install::http::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into()
 }
 
 #[derive(Deserialize)]

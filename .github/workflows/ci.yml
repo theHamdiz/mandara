@@ -78,14 +78,10 @@ jobs:
           ./target/debug/mandara-wallgen --companion-info
           ./target/debug/mandara-boot-look --companion-info
 
-      # The default build uses the tuned system allocator (pure Rust); the C
-      # allocators (mimalloc, jemalloc — built with the cc toolchain above)
-      # stay selectable and must keep building.
-      - name: Alternative allocators
-        run: |
-          for f in alloc-mimalloc alloc-mimalloc-v2 alloc-jemalloc alloc-system; do
-            cargo check --locked -p mandara-app --no-default-features --features "$f"
-          done
+      # The default build tunes the system allocator; the untuned one must
+      # keep building for comparisons.
+      - name: Untuned system allocator
+        run: cargo check --locked -p mandara-app --no-default-features
 
       # Warnings are errors ([workspace.lints] in Cargo.toml): any rustc or
       # clippy warning fails the build, so this step gates the PR.

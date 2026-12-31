@@ -21,6 +21,7 @@ tracing.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
 # Retire legacy Niri output nodes and retain native shortcut source spans.
+# `span`: where a binding stands in its file.
 kdl = { workspace = true, features = ["span"] }
 roxmltree.workspace = true
 ron.workspace = true

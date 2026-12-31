@@ -23,6 +23,7 @@
 //!   tool that adds packages to the next image;
 //! * [`installer`] — the flows, against a [`host::Host`] so tests (and
 //!   `--dry-run`) change nothing;
+//! * [`http`] — the HTTPS settings every download in Mandara starts from;
 //! * `tui` — the wordmark and the arrow-key setup screen.
 
 pub mod args;
@@ -30,6 +31,7 @@ pub mod compositors;
 pub mod family;
 pub mod files;
 pub mod host;
+pub mod http;
 pub mod image;
 pub mod index;
 pub mod installer;

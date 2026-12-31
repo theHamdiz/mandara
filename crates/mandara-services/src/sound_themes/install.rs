@@ -579,7 +579,7 @@ pub fn download_url(url: &str, cache: &Path, progress: &dyn Fn(Progress), cancel
     }
     crate::offline::check()?;
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).https_only(true).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).https_only(true).build().into();
     let mut response = agent.get(url).header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| tf("Download failed: {error}", &[("error", &e)]))?;
     let total = response.body().content_length().unwrap_or(0).min(MAX_DOWNLOAD);
     let mut reader = response.body_mut().with_config().limit(MAX_DOWNLOAD + 1).reader();

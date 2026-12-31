@@ -24,7 +24,6 @@ tempfile.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-approx.workspace = true
 serde_json.workspace = true
 
 [lints]

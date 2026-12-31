@@ -2104,7 +2104,7 @@ pub(crate) mod tests {
     #[test]
     fn niri_blocks_are_valid_kdl() {
         let text = emit_niri(&full());
-        kdl::KdlDocument::parse_v1(&text)
+        crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
         for needle in [
             "layout \"us,ara\"",
@@ -2610,7 +2610,7 @@ mod dropin_tests {
                 "Niri support of {key}:\n{niri_input}"
             );
             let niri = emit_niri(&managed(&c)).text;
-            kdl::KdlDocument::parse_v1(&niri)
+            crate::compositor::niri_document(&niri)
                 .unwrap_or_else(|e| panic!("{key}: invalid KDL v1: {e:?}\n{niri}"));
             let hypr_input = super::emit_hyprland_conf(&input);
             assert_eq!(
@@ -2808,7 +2808,7 @@ mod dropin_tests {
     fn niri_dropin_with_input_parses() {
         let c = with_extras();
         let text = emit_niri(&managed(&c)).text;
-        let doc = kdl::KdlDocument::parse_v1(&text)
+        let doc = crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
         assert!(doc.nodes().iter().any(|n| n.name().value() == "input"));
         assert!(doc.nodes().iter().any(|n| n.name().value() == "cursor"));

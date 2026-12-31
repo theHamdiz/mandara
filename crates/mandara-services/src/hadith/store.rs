@@ -113,7 +113,7 @@ pub struct Progress {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into()
+    mandara_install::http::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into()
 }
 
 /// Fetches `url` into memory, reporting bytes as they arrive.

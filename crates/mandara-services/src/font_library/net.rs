@@ -242,7 +242,7 @@ impl Net {
     }
 
     fn at_home(hosts: Hosts, home: Option<Home>, names: impl Resolver) -> Self {
-        let config = ureq::Agent::config_builder()
+        let config = mandara_install::http::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(ANSWER_TIMEOUT))
             .timeout_per_read(Some(STALL_TIMEOUT))

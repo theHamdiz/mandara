@@ -122,7 +122,7 @@ pub struct Http(ureq::Agent);
 impl Default for Http {
     fn default() -> Self {
         Self(
-            ureq::Agent::config_builder()
+            mandara_install::http::config_builder()
                 .https_only(true)
                 .timeout_global(Some(REQUEST_TIMEOUT))
                 .build()

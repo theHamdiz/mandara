@@ -1,48 +1,18 @@
-//! The process-wide memory allocator, picked at build time by exactly one
-//! `alloc-*` cargo feature of `mandara-app`:
+//! The process-wide memory allocator: the system's malloc, tuned by the
+//! default feature `alloc-system-tuned` of `mandara-app`.
 //!
 //! * `alloc-system-tuned` (default) — glibc malloc with at most [`ARENA_MAX`]
 //!   arenas and a fixed [`MMAP_THRESHOLD`]. Released caches request a trim;
 //!   a [`TRIM_EVERY`] check requests one for other freed storage, but only
 //!   when the heap's free bytes have grown by [`TRIM_GROWTH`] since the last
 //!   check, so an idle shell never walks its heap.
-//! * `alloc-mimalloc` — mimalloc v3 (C, vendored by the `mimalloc` crate);
-//!   frees return to the OS through its own page purging.
-//! * `alloc-mimalloc-v2` — the same, on the older v2 line.
-//! * `alloc-jemalloc` — jemalloc (C, `tikv-jemallocator`) with a background
-//!   purge thread, few arenas and short dirty / muzzy decay.
-//! * `alloc-system` — glibc malloc, untouched.
+//! * without it (`--no-default-features`) — glibc malloc, untouched, for
+//!   comparison.
 //!
-//! Rust allocations only: C libraries (Mesa, fontconfig, FreeType, Wayland)
-//! keep using glibc malloc in every variant.
+//! C libraries (Mesa, fontconfig, FreeType, Wayland) share the same heap.
 //!
 //! On musl the "tuned" variant is plain musl malloc (mallocng hands freed
 //! memory back by itself and has no `mallopt` / `malloc_trim`).
-
-#[cfg(any(
-    all(feature = "alloc-mimalloc", any(feature = "alloc-mimalloc-v2", feature = "alloc-jemalloc", feature = "alloc-system", feature = "alloc-system-tuned")),
-    all(feature = "alloc-mimalloc-v2", any(feature = "alloc-jemalloc", feature = "alloc-system", feature = "alloc-system-tuned")),
-    all(feature = "alloc-jemalloc", any(feature = "alloc-system", feature = "alloc-system-tuned")),
-    all(feature = "alloc-system", feature = "alloc-system-tuned"),
-))]
-compile_error!("enable exactly one `alloc-*` feature of mandara-app (use --no-default-features to switch)");
-
-#[cfg(any(feature = "alloc-mimalloc", feature = "alloc-mimalloc-v2"))]
-#[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-#[cfg(feature = "alloc-jemalloc")]
-#[global_allocator]
-static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// jemalloc options, read by jemalloc at its first allocation: a background
-/// thread purges unused pages (instead of the allocating threads), two
-/// arenas instead of four per CPU, dirty pages returned after one second
-/// and muzzy (lazily freed) pages immediately.
-#[cfg(feature = "alloc-jemalloc")]
-#[allow(non_upper_case_globals)]
-#[unsafe(export_name = "_rjem_malloc_conf")]
-pub static malloc_conf: Option<&'static u8> = Some(&b"background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:0\0"[0]);
 
 /// glibc arenas allowed by `alloc-system-tuned` (glibc's default is eight
 /// per core, each holding on to the memory its threads freed).
@@ -84,13 +54,7 @@ fn free_heap_bytes() -> usize {
 
 /// Name of the allocator this binary was built with (for `--version`
 /// style diagnostics and the benchmark logs).
-pub const NAME: &str = if cfg!(feature = "alloc-mimalloc") {
-    "mimalloc v3"
-} else if cfg!(feature = "alloc-mimalloc-v2") {
-    "mimalloc v2"
-} else if cfg!(feature = "alloc-jemalloc") {
-    "jemalloc"
-} else if cfg!(target_env = "musl") {
+pub const NAME: &str = if cfg!(target_env = "musl") {
     "musl"
 } else if cfg!(target_os = "freebsd") {
     // The system allocator: FreeBSD's libc malloc is its own jemalloc. The

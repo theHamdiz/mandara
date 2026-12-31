@@ -234,7 +234,7 @@ mod tests {
             |c: &mut BuildConfig| c.profile = "dev".into(),
             |c: &mut BuildConfig| c.target = "aarch64-unknown-linux-gnu".into(),
             |c: &mut BuildConfig| c.rustc = "rustc 1.100.0".into(),
-            |c: &mut BuildConfig| c.features.push("alloc-jemalloc".into()),
+            |c: &mut BuildConfig| c.features.push("mock-release".into()),
             |c: &mut BuildConfig| c.default_features = false,
             |c: &mut BuildConfig| c.rustflags = "-C target-cpu=x86-64-v3".into(),
         ] {

@@ -5,14 +5,13 @@
 //! Pixel thresholds and mean candidate scores serve different purposes:
 //! the former forms connected regions; the latter rejects weak regions.
 
+use crate::geometry::{BorderType, Contour, Point, find_contours};
 use crate::detection::DetInferenceOutput;
 use geo_types::{Coord, LineString, Polygon};
 use i_overlay::float::overlay::OverlayOptions;
 use i_overlay::mesh::outline::offset::OutlineOffset;
 use i_overlay::mesh::style::{LineJoin, OutlineStyle};
 use image::{GrayImage, Luma};
-use imageproc::contours::{find_contours, BorderType, Contour};
-use imageproc::point::Point;
 use ndarray::Array2;
 use std::error::Error;
 use std::fmt;
@@ -84,7 +83,7 @@ impl DetPostProcessor {
     pub fn process(
         &self,
         output: &DetInferenceOutput,
-    ) -> Result<Vec<Contour<i32>>, DetPostProcessorError> {
+    ) -> Result<Vec<Contour>, DetPostProcessorError> {
         self.process_probability_map(&output.probability_map)
     }
 
@@ -94,7 +93,7 @@ impl DetPostProcessor {
     pub fn process_probability_map(
         &self,
         probability_map: &Array2<f32>,
-    ) -> Result<Vec<Contour<i32>>, DetPostProcessorError> {
+    ) -> Result<Vec<Contour>, DetPostProcessorError> {
         if probability_map.is_empty() {
             return Err(DetPostProcessorError::EmptyProbabilityMap);
         }
@@ -117,14 +116,14 @@ impl DetPostProcessor {
             *pixel = if pixel[0] > 0 { Luma([255]) } else { Luma([0]) };
         }
 
-        let contours = find_contours::<i32>(&gray);
+        let contours = find_contours(&gray);
         let min_area = self.config.min_area.max(0.0);
 
         let box_threshold = self.config.box_threshold.clamp(0.0, 1.0);
 
         // Only outer borders describe text regions; hole borders would
         // produce duplicate or inverted candidates.
-        let mut candidates: Vec<(f32, Contour<i32>)> = contours
+        let mut candidates: Vec<(f32, Contour)> = contours
             .into_iter()
             .filter(|contour| contour.border_type == BorderType::Outer)
             .filter(|contour| contour.points.len() >= 3)
@@ -151,7 +150,7 @@ impl DetPostProcessor {
 
 /// Mean probability over the pixels enclosed by `contour` (boundary included),
 /// mirroring PaddleOCR's `box_score_fast`.
-fn contour_score(probability_map: &Array2<f32>, contour: &Contour<i32>) -> f32 {
+fn contour_score(probability_map: &Array2<f32>, contour: &Contour) -> f32 {
     let (height, width) = probability_map.dim();
     if contour.points.is_empty() || height == 0 || width == 0 {
         return 0.0;
@@ -217,7 +216,7 @@ fn contour_score(probability_map: &Array2<f32>, contour: &Contour<i32>) -> f32 {
     }
 }
 
-fn contour_area(contour: &Contour<i32>) -> f32 {
+fn contour_area(contour: &Contour) -> f32 {
     if contour.points.len() < 3 {
         return 0.0;
     }
@@ -286,7 +285,7 @@ impl DetPolygonUnclipper {
         Self { config }
     }
 
-    pub fn unclip_contours(&self, contours: &[Contour<i32>]) -> Vec<Polygon<f64>> {
+    pub fn unclip_contours(&self, contours: &[Contour]) -> Vec<Polygon<f64>> {
         contours
             .iter()
             .filter_map(contour_to_polygon)
@@ -434,7 +433,7 @@ impl DetPolygonScaler {
     }
 }
 
-fn contour_to_polygon(contour: &Contour<i32>) -> Option<Polygon<f64>> {
+fn contour_to_polygon(contour: &Contour) -> Option<Polygon<f64>> {
     if contour.points.len() < 3 {
         return None;
     }
@@ -637,7 +636,7 @@ impl DetPostProcessor {
             .ok_or(DetPostProcessorError::ImageCreationFailed)?;
 
         // cv2.RETR_LIST: every border, outer and hole alike.
-        let contours = find_contours::<i32>(&gray);
+        let contours = find_contours(&gray);
         let limit = if self.config.max_candidates == 0 {
             contours.len()
         } else {
@@ -885,7 +884,6 @@ mod tests {
                 Point::new(0, 4),
             ],
             BorderType::Outer,
-            None,
         );
 
         let unclipper = DetPolygonUnclipper::new(DetPolygonUnclipperConfig {

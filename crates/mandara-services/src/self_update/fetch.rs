@@ -43,7 +43,7 @@ pub fn get(url: &str, limit: u64, on_bytes: &dyn Fn(u64)) -> Result<Vec<u8>, Fet
 pub fn get_to(url: &str, limit: u64, timeout: Duration, out: &mut dyn Write, on_bytes: &dyn Fn(u64)) -> Result<u64, Fetch> {
     crate::offline::check().map_err(Fetch::Failed)?;
     let reach = |e: &dyn std::fmt::Display| Fetch::Failed(tf("Couldn't reach GitHub: {error}", &[("error", &e)]));
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into();
     let mut r = agent
         .get(url)
         .header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION")))
