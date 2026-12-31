@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use mandara_config::IntegrationsConfig;
 use mandara_i18n::{t, tn};
 use mandara_services::app_themes::apply::AppliedOwner;
-use mandara_theme::templates::Ledger;
+use mandara_theme::templates::{KVANTUM_THEME, Ledger};
 
 use super::{Health, Roots, config_in};
 
@@ -146,6 +146,7 @@ fn ledger_has_live_app(ledger: &Ledger, app: &str) -> bool {
 fn has_missing_active_output(
     integrations: &IntegrationsConfig,
     cache_dir: &Path,
+    config_home: &Path,
     ledger: &Ledger,
     applied_owners: &[AppliedOwner],
 ) -> bool {
@@ -164,7 +165,13 @@ fn has_missing_active_output(
     }) {
         return true;
     }
-    if integrations.kvantum && integrations.kvantum_apply && kvantum_link_live(ledger).is_none() {
+    // A link that was already there with the theme selected is left alone and
+    // not recorded, so without a record the link itself is what counts.
+    let kvantum_live = match &ledger.kvantum {
+        Some(_) => kvantum_link_live(ledger).is_some(),
+        None => config_home.join("Kvantum").join(KVANTUM_THEME).is_dir(),
+    };
+    if integrations.kvantum && integrations.kvantum_apply && !kvantum_live {
         return true;
     }
 
@@ -189,7 +196,9 @@ fn has_missing_active_output(
     }
 
     // Enabled built-in ledger-backed integrations always write at least one
-    // file or import block into `ledger` when exported.
+    // file or import block into `ledger` when exported. Not Fuzzel: lines that
+    // were already in its config stay the user's and aren't recorded, so its
+    // cached file above is the proof.
     let expected_ledger_apps = [
         (integrations.cava, "cava"),
         (integrations.tmux, "tmux"),
@@ -200,7 +209,6 @@ fn has_missing_active_output(
         (integrations.gtk4, "gtk"),
         (integrations.qt6, "qt"),
         (integrations.zed, "zed"),
-        (integrations.fuzzel, "fuzzel"),
         (integrations.btop, "btop"),
         (integrations.kitty, "kitty"),
         (integrations.wezterm, "wezterm"),
@@ -289,7 +297,8 @@ pub(super) fn check(roots: &Roots) -> Health {
     }
 
     let cache_dir = roots.themes();
-    if has_missing_active_output(&cfg.integrations, &cache_dir, &ledger, &applied_owners) {
+    let config_home = roots.config.parent().unwrap_or(&roots.config);
+    if has_missing_active_output(&cfg.integrations, &cache_dir, config_home, &ledger, &applied_owners) {
         return Health::Warn(
             t("Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported")
                 .into(),
@@ -645,6 +654,28 @@ mod tests {
             matches!(check(&roots), Health::Warn(_)),
             "dangling Kvantum symlink must not satisfy the check"
         );
+    }
+
+    /// Lines or a link that were there first are never recorded: exporting
+    /// again would change nothing, so they mustn't ask for it.
+    #[test]
+    fn setups_made_by_hand_are_not_reported_as_missing() {
+        let (_dir, roots) = sandbox();
+        write(&roots.config_file(), "[integrations]\nfuzzel = true\n");
+        assert!(matches!(check(&roots), Health::Warn(_)));
+        write(&roots.themes().join("fuzzel.ini"), "[colors]\n");
+        assert!(check(&roots).is_ok());
+
+        let (_dir, roots) = sandbox();
+        write(&roots.config_file(), "[integrations]\nkvantum = true\nkvantum_apply = true\n");
+        let theme = roots.themes().join("kvantum/Mandara");
+        write(&theme.join("Mandara.kvconfig"), "[General]\n");
+        write(&theme.join("Mandara.svg"), "<svg/>\n");
+        assert!(matches!(check(&roots), Health::Warn(_)), "not linked yet");
+        let kvantum = roots.config.parent().unwrap().join("Kvantum");
+        std::fs::create_dir_all(&kvantum).unwrap();
+        std::os::unix::fs::symlink(&theme, kvantum.join("Mandara")).unwrap();
+        assert!(check(&roots).is_ok());
     }
 
     #[test]
