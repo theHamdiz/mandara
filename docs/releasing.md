@@ -47,6 +47,9 @@ covers), so a `feat:` in the updater makes a minor shell release:
 | `feat:` | minor | minor |
 | `feat!:`, `fix!:`, `BREAKING CHANGE:` in the body | major | minor |
 
+`0.99.x` is the last pre-1.0 series: the next feature or breaking release after
+it is `1.0.0`, not `0.100.0`. Patches stay in `0.99.x`.
+
 A component whose own folder and dependencies only saw `fix:`-type commits
 gets a patch bump.
 
