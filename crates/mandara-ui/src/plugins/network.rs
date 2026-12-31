@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::SharedString;
-use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px, size};
+use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, UniformListScrollHandle, div, prelude::FluentBuilder as _, px, size, uniform_list};
 use mandara_config::ShellConfig;
 use mandara_config::bar_display::{BarDisplay, NETWORK_BAR_WIDTH, NETWORK_BAR_WIDTH_RANGE, NetworkBar};
 use mandara_core::{ToGpui, oklab_gradient};
@@ -613,18 +613,20 @@ fn list_view_h(visible: usize, count: usize) -> f32 {
     }
 }
 
-/// The network rows in their own bounded, overlay-scrollbar viewport. All
-/// `rows` are built (no truncation), so scrolling reaches the last network.
-fn network_list(rows: Vec<AnyElement>, view_h: f32, scroll: &gpui::ScrollHandle, scroll_bar: &Rc<crate::scrollbar::ScrollbarState>, palette: &MandaraPalette) -> AnyElement {
-    let scroller = div()
-        .id("network-list-scroll")
-        .flex_none()
-        .w_full()
-        .h(px(view_h))
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .child(div().flex_none().flex().flex_col().children(rows));
-    crate::scrollbar::with_scrollbar(scroller, scroll, scroll_bar, palette).flex_none().into_any_element()
+/// The network rows in their own bounded, virtualized viewport. `uniform_list`
+/// builds only the rows in view while scrolling reaches every network, so a
+/// busy place with a hundred access points stays light as rates redraw.
+fn network_list(
+    count: usize,
+    view_h: f32,
+    rows: impl 'static + Fn(std::ops::Range<usize>, &mut gpui::Window, &mut App) -> Vec<AnyElement>,
+    scroll: &gpui::UniformListScrollHandle,
+    scroll_bar: &Rc<crate::scrollbar::ScrollbarState>,
+    palette: &MandaraPalette,
+) -> AnyElement {
+    let list = uniform_list("network-list-rows", count, rows).flex_none().w_full().h(px(view_h)).track_scroll(scroll);
+    let base = scroll.0.borrow().base_handle.clone();
+    crate::scrollbar::with_scrollbar(list, &base, scroll_bar, palette).flex_none().into_any_element()
 }
 
 fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
@@ -632,7 +634,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
     let vpns = Rc::new(RefCell::new(Vpns::default()));
     let sections_scroll = gpui::ScrollHandle::new();
     let sections_bar = crate::scrollbar::ScrollbarState::new();
-    let list_scroll = gpui::ScrollHandle::new();
+    let list_scroll = UniformListScrollHandle::new();
     let list_bar = crate::scrollbar::ScrollbarState::new();
     move |palette, window, cx| {
         let shape = PanelShape::of(cx);
@@ -689,11 +691,33 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
         }
         if state.wifi_enabled {
             let count = others.len();
-            let list = if others.is_empty() {
+            let list = if count == 0 {
                 empty_state("wifi-0", t("No networks found"), t("Rescan or move closer to an access point"), list_h, palette).into_any_element()
             } else {
-                let rows = others.iter().enumerate().map(|(i, ap)| ap_row(i, ap, palette).into_any_element()).collect();
-                network_list(rows, list_h, &list_scroll, &list_bar, palette)
+                // The list's render closure is 'static, so it borrows the hub
+                // entity rather than copying the access-point list per frame.
+                let hub = hub.clone();
+                let row_palette = palette.clone();
+                let lang = mandara_i18n::language();
+                network_list(
+                    count,
+                    list_h,
+                    move |range: std::ops::Range<usize>, _: &mut gpui::Window, cx: &mut App| {
+                        let _lang = mandara_i18n::scoped(Some(lang));
+                        hub.read(cx)
+                            .network
+                            .access_points
+                            .iter()
+                            .filter(|a| !a.active)
+                            .enumerate()
+                            .filter(|(i, _)| range.contains(i))
+                            .map(|(i, ap)| ap_row(i, ap, &row_palette).into_any_element())
+                            .collect()
+                    },
+                    &list_scroll,
+                    &list_bar,
+                    palette,
+                )
             };
             body = body.child(div().flex_none().h(px(GAP))).child(div().flex_none().child(reveal(
                 &p,
@@ -875,10 +899,10 @@ mod tests {
         assert_eq!(list_view_h(visible, 3), 3.0 * ROW_H, "a short list reserves no empty space");
     }
 
-    /// Drives the real list element in a headless GPUI window: with 26
-    /// networks the header stays put, 7 rows are visible, and scrolling the
-    /// list reaches row 26. The old truncation / capped-height layout failed
-    /// this even though its arithmetic test passed.
+    /// Drives the real virtualized list in a headless GPUI window: with 26
+    /// networks the header stays put, 7 rows are visible and built, and
+    /// scrolling the list reaches row 26. The old truncation / capped-height
+    /// layout failed this even though its arithmetic test passed.
     #[gpui::test]
     fn twenty_six_networks_scroll_to_the_last_row_under_a_fixed_header(cx: &mut gpui::TestAppContext) {
         use gpui::{AppContext as _, Bounds, Render, canvas, point};
@@ -887,31 +911,41 @@ mod tests {
         struct Seen {
             header: Option<Bounds<gpui::Pixels>>,
             last_row: Option<Bounds<gpui::Pixels>>,
+            built_rows: usize,
         }
 
         struct Fixture {
             palette: MandaraPalette,
-            scroll: gpui::ScrollHandle,
+            scroll: UniformListScrollHandle,
             bar: Rc<crate::scrollbar::ScrollbarState>,
-            aps: Vec<AccessPoint>,
+            aps: Rc<Vec<AccessPoint>>,
             seen: Rc<RefCell<Seen>>,
         }
 
         impl Render for Fixture {
             fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
-                let seen = self.seen.clone();
-                let last = self.aps.len() - 1;
-                let rows: Vec<AnyElement> = self.aps.iter().enumerate().map(|(i, ap)| {
-                    let row = ap_row(i, ap, &self.palette);
-                    if i == last {
-                        let seen = seen.clone();
-                        row.child(canvas(move |bounds, _, _| seen.borrow_mut().last_row = Some(bounds), |_, _, _, _| {}).w(px(0.0)).h(px(ROW_H))).into_any_element()
-                    } else {
-                        row.into_any_element()
-                    }
-                }).collect();
+                let row_seen = self.seen.clone();
+                let header_seen = self.seen.clone();
+                let aps = self.aps.clone();
+                let palette = self.palette.clone();
+                let last = aps.len() - 1;
+                let lang = mandara_i18n::language();
+                let rows = move |range: std::ops::Range<usize>, _: &mut gpui::Window, _: &mut App| {
+                    let _lang = mandara_i18n::scoped(Some(lang));
+                    row_seen.borrow_mut().built_rows = range.len();
+                    range
+                        .filter_map(|i| aps.get(i).map(|ap| (i, ap)))
+                        .map(|(i, ap)| {
+                            let mut row = ap_row(i, ap, &palette);
+                            if i == last {
+                                let seen = row_seen.clone();
+                                row = row.child(canvas(move |bounds, _, _| seen.borrow_mut().last_row = Some(bounds), |_, _, _, _| {}).w(px(0.0)).h(px(ROW_H)));
+                            }
+                            row.into_any_element()
+                        })
+                        .collect::<Vec<_>>()
+                };
                 let view_h = list_view_h(DEFAULT_NETWORKS_SHOWN as usize, self.aps.len());
-                let header_seen = seen.clone();
                 div()
                     .relative()
                     .size_full()
@@ -925,18 +959,20 @@ mod tests {
                             .child(canvas(move |bounds, _, _| header_seen.borrow_mut().header = Some(bounds), |_, _, _, _| {}).size_full()),
                     )
                     .child(div().flex_none().h(px(GAP)))
-                    .child(network_list(rows, view_h, &self.scroll, &self.bar, &self.palette))
+                    .child(network_list(self.aps.len(), view_h, rows, &self.scroll, &self.bar, &self.palette))
             }
         }
 
-        let aps: Vec<AccessPoint> = (0..26)
-            .map(|i| AccessPoint { ssid: format!("Net-{i:02}"), strength: 80, secured: true, active: false, frequency_mhz: 5180 })
-            .collect();
+        let aps: Rc<Vec<AccessPoint>> = Rc::new(
+            (0..26)
+                .map(|i| AccessPoint { ssid: format!("Net-{i:02}"), strength: 80, secured: true, active: false, frequency_mhz: 5180 })
+                .collect(),
+        );
         let visible = DEFAULT_NETWORKS_SHOWN as usize;
         let view_h = list_view_h(visible, aps.len());
         let height = panel_height(GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + view_h);
         let seen = Rc::new(RefCell::new(Seen::default()));
-        let scroll = gpui::ScrollHandle::new();
+        let scroll = UniformListScrollHandle::new();
         let bar = crate::scrollbar::ScrollbarState::new();
         let window = cx
             .open_window(gpui::size(px(PANEL_W), px(height)), |_, _| Fixture {
@@ -949,24 +985,24 @@ mod tests {
             .into();
         let draw = |cx: &mut gpui::TestAppContext| {
             cx.update_window(window, |_, window, cx| {
-                window.refresh();
                 window.draw(cx).clear(cx);
             })
             .unwrap();
         };
         draw(cx);
 
-        let viewport = scroll.bounds();
+        let viewport = scroll.0.borrow().base_handle.bounds();
         assert_eq!(viewport.size.height, px(view_h), "exactly 7 rows are visible");
-        assert_eq!(scroll.max_offset().y, px(26.0 * ROW_H - view_h), "the scroll range covers all 26 rows");
+        assert_eq!(scroll.0.borrow().base_handle.max_offset().y, px(26.0 * ROW_H - view_h), "the scroll range covers all 26 rows");
+        assert!(seen.borrow().built_rows <= visible + 2, "only the rows in view are built: {}", seen.borrow().built_rows);
         let header_before = seen.borrow().header.unwrap();
-        let last_before = seen.borrow().last_row.unwrap();
-        assert!(last_before.top() >= viewport.bottom(), "row 26 starts outside the viewport");
+        assert!(seen.borrow().last_row.is_none(), "row 26 is not built while outside the viewport");
 
-        scroll.set_offset(point(px(0.0), -scroll.max_offset().y));
+        scroll.0.borrow().base_handle.set_offset(point(px(0.0), -scroll.0.borrow().base_handle.max_offset().y));
         draw(cx);
 
         assert_eq!(seen.borrow().header.unwrap(), header_before, "the header stays fixed while scrolling");
+        assert!(seen.borrow().built_rows <= visible + 2, "still only rows in view are built: {}", seen.borrow().built_rows);
         let last_after = seen.borrow().last_row.unwrap();
         assert!(
             last_after.top() >= viewport.top() && last_after.bottom() <= viewport.bottom() + px(1.0),

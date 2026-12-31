@@ -36,7 +36,8 @@ in the Network panel.
 - **The Network panel reaches every nearby Wi-Fi network.** The header and
   connection card stay fixed while the list shows as many rows as `Networks
   shown` sets and scrolls to the last network, however many access points are
-  around, instead of stopping early or clipping rows past the panel edge.
+  around, instead of stopping early or clipping rows past the panel edge. Only
+  the rows in view are built, so a crowded place stays light.
 
 ## 0.80.0 — 2026-12-31
 
