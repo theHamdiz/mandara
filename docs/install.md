@@ -490,6 +490,12 @@ fresh clone always builds the newest release. Every
 ready `PKGBUILD` for `mandara-shell-bin`: download it into an empty folder
 and run `makepkg -si`.
 
+`mandara-shell-bin` follows the processor in your `makepkg.conf`: with
+`-march=x86-64-v3` or `-march=x86-64-v4`, or with `-march=native` on a
+processor that has AVX2, it packages the x86-64-v3 build, and the plain one
+otherwise. The two source recipes use your `RUSTFLAGS`
+(`/etc/makepkg.conf.d/rust.conf`).
+
 The package installs the `mandara` binary, the Studio desktop entry and
 icon, and the lock screen's PAM file (`/etc/pam.d/mandara-lock`). Then hook
 Mandara into your compositor (non-destructive: one include line, with a
@@ -1693,7 +1699,7 @@ attestations:
 | Alpine, Void musl, Chimera (musl tarball) | ✓ | | ✓ |
 | Debian, Ubuntu, Mint, Pop!_OS (`.deb`) | ✓ | | ✓ |
 | Fedora, openSUSE, RHEL family (`.rpm`) | ✓ | | ✓ |
-| Arch, Manjaro, EndeavourOS, CachyOS (`PKGBUILD`) | ✓ | | ✓ |
+| Arch, Manjaro, EndeavourOS, CachyOS (`PKGBUILD`) | ✓ | ✓ | ✓ |
 | FreeBSD 14.4 and newer, 15 included (tarball) | ✓ (amd64) | | |
 
 Plus the bundled plugins, a build manifest per binary (source fingerprint,
@@ -1702,7 +1708,8 @@ releases for [smart updates](apps-and-updates.md#updates-by-binary-patch), one l
 pack per language (`mandara-<v>-<code>.mlang`, and the compressed
 `.mlang.zst` the shell downloads), `update.json` and `SHA256SUMS`. Every
 package and tarball ships all language packs. The installer picks the right build for your system (glibc,
-musl or FreeBSD, x86-64-v3 when your CPU supports it); Gentoo, Solus and other glibc
+musl or FreeBSD, x86-64-v3 when your CPU supports it), and an update moves a
+plain build to the x86-64-v3 one on such a CPU; Gentoo, Solus and other glibc
 systems use the tarball. NixOS builds from source with the
 [flake](#nixos).
 

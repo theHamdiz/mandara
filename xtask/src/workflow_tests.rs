@@ -557,7 +557,7 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
         // same recipe, so it gains the companion with the release that
         // ships it.
         let id = c.id.to_ascii_uppercase().replace('-', "_");
-        for arch in ["X86_64", "AARCH64"] {
+        for arch in ["X86_64", "X86_64_V3", "AARCH64"] {
             assert!(publish.contains(&format!("s/@SHA_{id}_{arch}@/$(sha {} ", c.binary)), "the Arch recipe must carry {}'s {arch} checksum", c.binary);
         }
         assert!(publish.contains("dist/PKGBUILD > packaging/aur/mandara-shell-bin/PKGBUILD"), "the AUR -bin recipe must be the release's own");
@@ -586,6 +586,25 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
             let text = std::fs::read_to_string(crate::root().join(recipe)).unwrap();
             assert!(text.contains(&format!("-p {}", c.package)) && text.contains(&format!("target/release/{}", c.binary)), "{recipe}");
         }
+    }
+}
+
+/// xtask shares crates with the shell, but runs in jobs without `nasm` (the
+/// version bump, signing, the plugin builds): the video codecs' assembly is
+/// only asked for by the programs that play video.
+#[test]
+fn xtask_builds_without_an_assembler() {
+    let tree = std::process::Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--offline", "-p", "xtask", "-e", "normal,build", "--prefix", "none", "-f", "{p} {f}"])
+        .current_dir(crate::root())
+        .output()
+        .unwrap();
+    assert!(tree.status.success(), "{}", String::from_utf8_lossy(&tree.stderr));
+    let tree = String::from_utf8(tree.stdout).unwrap();
+    assert!(tree.lines().any(|line| line.starts_with("mandara-config ")), "the tree lists xtask's crates");
+    for line in tree.lines() {
+        let codec = line.starts_with("rav1d ") || line.starts_with("rav1e ");
+        assert!(!(codec && line.contains("asm")), "xtask would need nasm: {line}");
     }
 }
 
@@ -635,6 +654,49 @@ fn committed_aur_recipes_are_complete() {
         recipes += 1;
     }
     assert_eq!(recipes, 3);
+}
+
+/// The binary recipe packages the build for the processor makepkg builds for,
+/// and never an AVX2 build in a package for every x86_64 computer.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_arch_recipe_follows_makepkgs_processor() {
+    let recipe = crate::root().join("packaging/arch/PKGBUILD.in");
+    let packaged = |arch: &str, cflags: &str| {
+        let script = r#"source "$1"; echo "$_tuned|${source_x86_64[*]##*/}|${sha256sums_x86_64[*]}""#;
+        let out = std::process::Command::new("bash").args(["-euc", script, "bash"]).arg(&recipe).env("CARCH", arch).env("CFLAGS", cflags).output().expect("bash");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let [tuned, sources, sums]: [String; 3] = text.trim_end().split('|').map(str::to_string).collect::<Vec<_>>().try_into().unwrap();
+        // Each archive with its own checksum, in the same order.
+        let (mut archives, mut checksums) = (Vec::new(), Vec::new());
+        for (name, sum) in [("mandara", ""), ("mandara-agent", "AGENT_"), ("mandara-wallgen", "WALLGEN_"), ("mandara-boot-look", "BOOT_LOOK_")] {
+            archives.push(format!("{name}-@VERSION@-x86_64-linux-gnu{tuned}.tar.zst"));
+            checksums.push(format!("@SHA_{sum}X86_64{}@", if tuned.is_empty() { "" } else { "_V3" }));
+        }
+        assert_eq!(archives.len(), 1 + mandara_version::companions::ALL.len());
+        assert_eq!((sources, sums), (archives.join(" "), checksums.join(" ")));
+        tuned
+    };
+    let tuned = "-x86-64-v3";
+    for (arch, cflags, want) in [
+        ("x86_64", "", ""),
+        ("x86_64", "-march=x86-64 -mtune=generic -O2", ""),
+        ("x86_64", "-march=x86-64-v2 -O2", ""),
+        ("x86_64", "-O3 -march=x86-64-v3", tuned),
+        ("x86_64", "-march=x86-64-v4 -O2", tuned),
+        ("x86_64", "-march=x86-64-v3 -O2 -march=x86-64", ""),
+        ("x86_64", "-march=x86-64 -march=x86-64-v3", tuned),
+        ("x86_64", "-mtune=x86-64-v3", ""),
+        ("aarch64", "-march=armv8-a", ""),
+    ] {
+        assert_eq!(packaged(arch, cflags), want, "{arch} {cflags}");
+    }
+    let native = packaged("x86_64", "-march=native -O3");
+    #[cfg(target_arch = "x86_64")]
+    assert!(native.is_empty() || std::arch::is_x86_feature_detected!("avx2"), "an AVX2 build for a processor without it");
+    #[cfg(not(target_arch = "x86_64"))]
+    assert!(native.is_empty());
 }
 
 /// Only the step that publishes the wiki may write, after everything is built.

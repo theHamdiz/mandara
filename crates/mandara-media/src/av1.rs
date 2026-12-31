@@ -1,5 +1,5 @@
-//! A safe wrapper over `rav1d` (the pure-Rust port of dav1d), built without
-//! its assembly so no C toolchain or nasm is involved.
+//! A safe wrapper over `rav1d` (the Rust port of dav1d), built with dav1d's
+//! assembly: it picks AVX-512, AVX2, SSE or NEON for the processor it runs on.
 //!
 //! rav1d exposes dav1d's C-shaped API as Rust functions; this module owns
 //! the context and picture references and turns them into plain values.
