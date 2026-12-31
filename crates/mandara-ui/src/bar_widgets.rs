@@ -11,6 +11,7 @@ use gpui::{
 };
 use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId};
 use mandara_config::bar_widgets::WidgetKind;
+use mandara_core::ToGpui as _;
 use mandara_plugins::{BuildFn, PanelCx, PluginInstance};
 
 use crate::kit::text;

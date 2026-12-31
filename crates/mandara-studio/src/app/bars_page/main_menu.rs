@@ -5,6 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use mandara_config::ShellConfig;
+use mandara_core::ToGpui as _;
 use mandara_config::main_menu::{CUSTOM, GridTile, MAX_COLUMNS, MAX_TILES, MIN_COLUMNS};
 use mandara_i18n::{t, tr};
 use mandara_theme::MandaraPalette;

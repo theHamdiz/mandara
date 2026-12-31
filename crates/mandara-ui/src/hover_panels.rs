@@ -21,7 +21,7 @@ use mandara_config::ShellConfig;
 use mandara_config::hover_panels::{
     CLOCK_WIDGET, HoverPanel, MAX_PANELS, PanelEdge, PanelLook, PanelPreset, add_preset,
 };
-use mandara_core::{InputMaskRegistry, SpringConfig, SpringValue};
+use mandara_core::{InputMaskRegistry, SpringConfig, SpringValue, ToGpui as _};
 use mandara_plugins::{ArgKind, ArgSpec, CardRelease, CommandSpec, PanelCx, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use serde_json::json;
