@@ -68,14 +68,10 @@ pub fn open_shelf(cx: &mut App) {
     start(cx, |file_manager, options| run(&Job::Shelf, file_manager, options));
 }
 
-/// The file manager set in Studio, as set.
-pub fn files_app(cx: &mut App) -> String {
-    config(cx).read(cx).get().apps.file_manager.clone()
-}
-
-/// Whether folders open in a Files app that shows Mandara's shelf, with
-/// `file_manager` set (it reads the app lists off the UI thread).
-pub fn files_has_shelf(file_manager: String, cx: &App) -> gpui::Task<bool> {
+/// Whether folders open in a Files app that shows Mandara's shelf (it reads
+/// the app lists off the UI thread).
+pub fn files_has_shelf(cx: &mut App) -> gpui::Task<bool> {
+    let file_manager = config(cx).read(cx).get().apps.file_manager.clone();
     cx.background_executor().spawn(async move { plan_shelf(&OpenEnv::system(crate::apps::application_dirs()), &file_manager).is_ok() })
 }
 

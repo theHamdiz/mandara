@@ -23,16 +23,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_channel::Sender;
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Task};
 use mandara_services::runtime;
 use mandara_services::shelf::{Landed, MAX_SHARED, Refused, Request, Server, SharedFile, SharedShelf};
 
 use super::model::{ItemKind, StashState};
 use super::{ID, Origin, entity, entity_ref, ingest, store};
 
-/// How long files may take to be looked at for a call. Less than callers wait
-/// for an answer (Files: five seconds), so they get one, and so do those who
-/// ask after them.
+/// How long files may take to be looked at for a call: less than callers wait
+/// for an answer (Files: five seconds), so that one on a drive that hangs gets
+/// one.
 const PATIENCE: Duration = Duration::from_secs(3);
 
 /// What is served, and how it last looked. Dropped with the stash's other
@@ -43,9 +43,9 @@ pub(super) struct Shared {
     revision: u64,
     /// What was shared at that revision.
     seen: u64,
-    /// The Files app set when it was looked up, once a program asked for the
-    /// shelves.
-    looked_up: Option<String>,
+    /// Looks up `in_files`, first when a program asks for the shelves; ends
+    /// as it is replaced.
+    looking: Option<Task<()>>,
     /// That app shows this shelf: the menu offers to open it there.
     pub(super) in_files: bool,
 }
@@ -120,16 +120,21 @@ fn looks(state: &StashState) -> u64 {
     h.finish()
 }
 
-/// The open shelves with their files.
+/// The open shelves with their files, up to [`MAX_SHARED`] in all: the user
+/// may have dropped more.
 fn listed(state: &StashState) -> Vec<SharedShelf> {
-    let files = |items: &[super::Item]| {
-        items
+    let mut room = MAX_SHARED;
+    let mut files = |items: &[super::Item]| {
+        let files: Vec<SharedFile> = items
             .iter()
             .filter_map(|i| match &i.kind {
                 ItemKind::File { path, dir, .. } => Some(SharedFile { id: i.id, path: path.clone(), dir: *dir }),
                 _ => None,
             })
-            .collect()
+            .take(room)
+            .collect();
+        room -= files.len();
+        files
     };
     state.shelves.iter().map(|s| SharedShelf { id: s.id, minimized: s.minimized, files: files(&s.items) }).collect()
 }
@@ -137,13 +142,10 @@ fn listed(state: &StashState) -> Vec<SharedShelf> {
 /// Of `kinds`, those no open shelf holds yet, each once, up to
 /// [`MAX_SHARED`] files in all.
 fn fresh(state: &StashState, kinds: Vec<ItemKind>) -> Vec<ItemKind> {
-    let mut held: HashSet<PathBuf> = state
-        .shelves
-        .iter()
-        .flat_map(|s| &s.items)
-        .filter_map(|i| path_of(&i.kind).cloned())
-        .collect();
-    let room = MAX_SHARED.saturating_sub(held.len());
+    let files = || state.shelves.iter().flat_map(|s| &s.items).filter_map(|i| path_of(&i.kind));
+    // The user may have dropped a file twice: each counts, as listed.
+    let room = MAX_SHARED.saturating_sub(files().count());
+    let mut held: HashSet<PathBuf> = files().cloned().collect();
     kinds.into_iter().filter(|k| matches!(k, ItemKind::File { path, .. } if held.insert(path.clone()))).take(room).collect()
 }
 
@@ -168,6 +170,7 @@ fn follow(state: &mut StashState, moved: &HashMap<PathBuf, (PathBuf, String)>) -
         {
             path.clone_from(to);
             mime.clone_from(kind);
+            item.moved += 1;
             ids.push(item.id);
         }
     }
@@ -180,7 +183,7 @@ pub(super) fn serve(cx: &mut App) {
     let (calls, session) = e.update(cx, |s, _| {
         const FIRST: u64 = 1;
         let (server, calls) = Server::start(FIRST);
-        s.shared = Some(Shared { server, revision: FIRST, seen: looks(&s.state), looked_up: None, in_files: false });
+        s.shared = Some(Shared { server, revision: FIRST, seen: looks(&s.state), looking: None, in_files: false });
         (calls, s.session_id)
     });
     // Ends with the server, and the reader with it.
@@ -226,7 +229,7 @@ async fn take(call: Request, reader: &mut Reader, session: u64, cx: &mut AsyncAp
             let shelves = in_session(session, cx, |cx| Some((revision(cx)?, listed(&entity(cx).read(cx).state))));
             if let Some(shelves) = shelves {
                 let _ = reply.try_send(shelves);
-                cx.update(look_up_files);
+                cx.update(followed);
             }
         }
         Request::Add { shelf, paths, reply } => {
@@ -274,8 +277,8 @@ fn land<T>(session: u64, cx: &mut AsyncApp, read: Option<T>, reply: &Sender<Land
 /// Takes `items` off whatever open shelves they are on.
 fn remove(items: &HashSet<u64>, cx: &mut App) {
     let mut on: Vec<(u64, Vec<u64>)> = Vec::new();
-    for shelf in listed(&entity(cx).read(cx).state) {
-        let ids: Vec<u64> = shelf.files.iter().map(|f| f.id).filter(|id| items.contains(id)).collect();
+    for shelf in &entity(cx).read(cx).state.shelves {
+        let ids: Vec<u64> = shelf.items.iter().filter(|i| path_of(&i.kind).is_some() && items.contains(&i.id)).map(|i| i.id).collect();
         if !ids.is_empty() {
             on.push((shelf.id, ids));
         }
@@ -333,45 +336,40 @@ fn put(moved: &HashMap<PathBuf, (PathBuf, String)>, cx: &mut App) {
     }
 }
 
-/// Once some program asked for the shelves: whether the Files app is one
-/// that shows them.
-fn look_up_files(cx: &mut App) {
-    if entity(cx).read(cx).shared.as_ref().is_some_and(|shared| shared.looked_up.is_none()) {
+/// A program asked for the shelves: from the first time on, whether the Files
+/// app is one that shows them is of interest.
+fn followed(cx: &mut App) {
+    if entity(cx).read(cx).shared.as_ref().is_some_and(|shared| shared.looking.is_none()) {
         tracing::debug!("{ID}: the shelves are followed over the bus");
         look_up(cx);
     }
 }
 
-/// The settings may have changed: another Files app is looked up again.
-pub(super) fn follow_files(cx: &mut App) {
-    let set = crate::opener::files_app(cx);
-    if entity(cx).read(cx).shared.as_ref().and_then(|shared| shared.looked_up.as_ref()).is_some_and(|looked_up| *looked_up != set) {
+/// A shelf's menu was opened: another app may open folders by now.
+pub(super) fn menu_opened(cx: &mut App) {
+    if entity(cx).read(cx).shared.as_ref().is_some_and(|shared| shared.looking.is_some()) {
         look_up(cx);
     }
 }
 
 fn look_up(cx: &mut App) {
-    let set = crate::opener::files_app(cx);
-    let (e, session) = (entity(cx), entity(cx).read(cx).session_id);
-    e.update(cx, |s, _| {
+    let found = crate::opener::files_has_shelf(cx);
+    let looking = cx.spawn(async move |cx: &mut AsyncApp| {
+        let found = found.await;
+        cx.update(|cx| {
+            entity(cx).update(cx, |s, cx| {
+                if let Some(shared) = s.shared.as_mut().filter(|shared| shared.in_files != found) {
+                    shared.in_files = found;
+                    cx.notify();
+                }
+            });
+        });
+    });
+    entity(cx).update(cx, |s, _| {
         if let Some(shared) = &mut s.shared {
-            shared.looked_up = Some(set.clone());
+            shared.looking = Some(looking);
         }
     });
-    let found = crate::opener::files_has_shelf(set.clone(), cx);
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        let found = found.await;
-        in_session(session, cx, |cx| {
-            entity(cx).update(cx, |s, cx| {
-                // Set to another meanwhile, that one is being looked up.
-                let shared = s.shared.as_mut().filter(|shared| shared.looked_up.as_ref() == Some(&set) && shared.in_files != found)?;
-                shared.in_files = found;
-                cx.notify();
-                Some(())
-            })
-        });
-    })
-    .detach();
 }
 
 #[cfg(test)]

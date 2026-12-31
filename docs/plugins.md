@@ -364,7 +364,8 @@ is there while Stash is off. Another desktop may serve the same interface.
 
 - `List` gives every open shelf, oldest first: its id, whether it is
   minimized, and its files as id, `file://` URI and whether it is a folder.
-  Anything else on a shelf isn't listed.
+  Anything else on a shelf isn't listed, nor is what the user drops past 5,000
+  files in all.
 - `Add` keeps files by reference, also pictures while *Copy dropped picture
   files* is on. Shelf `0` is the newest open one, left minimized if it is; where
   none is open, one opens at the side of the screen. A file already on a shelf,
@@ -389,8 +390,8 @@ is there while Stash is off. Another desktop may serve the same interface.
 - A call that fails isn't done, then or later. Files are looked at for three
   seconds at most: on a drive that doesn't answer, `Add` and `Moved` then fail
   (`Failed`), and so does each later one, at once, until the drive answers.
-  `List` and `Remove` wait those three seconds at most, and the rest of Mandara
-  doesn't wait at all.
+  `List` and `Remove` look at no files, but wait for the calls before them, each
+  of which may take those three seconds. The rest of Mandara doesn't wait at all.
 - The same `Add` or `Moved` again, while the first still waits and nothing else
   was to change since, is that one. Up to 16 calls wait; more are refused
   (`LimitsExceeded`).

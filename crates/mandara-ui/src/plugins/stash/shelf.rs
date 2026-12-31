@@ -766,6 +766,7 @@ impl Render for ShelfWindow {
                         ui.menu = None;
                         ui.shelf_menu = true;
                     });
+                    super::bus::menu_opened(cx);
                     cx.stop_propagation();
                     return;
                 }
@@ -785,7 +786,7 @@ impl Render for ShelfWindow {
             .when_some(note, |el, n| el.child(note_bar(id, n, &p)))
             .when_some(over, |el, bytes| el.child(over_bar(bytes, &p)))
             .when(!frameless, |el| el.child(grip(&p, cx)))
-            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, &p)))
+            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, h, &p)))
             .when_some(menu, |el, (item, at)| el.when_some(items_of(id, &[item], cx).into_iter().next(), |el, it| el.child(item_menu(id, &it, point(at.x - px(left), at.y - px(top)), w, h, &p))))
             .when(confirm, |el| el.child(confirm_close(id, count, &p)))
             .when_some(poof.filter(|_| !reduce), |el, (at, centres)| el.child(poof_el(now.duration_since(at), &centres, (w, h), &p)))
@@ -940,10 +941,15 @@ impl ShelfWindow {
             .child(count_badge)
             .when(move_out, |el| el.child(icon("arrow-up", 12.0, p.tertiary)))
             .child(small_button(("stash-view", id), view_glyph, p, move |_, cx| super::set_view(id, next_view, cx)))
-            .child(small_button(("stash-more", id), "chevron-down", p, move |_, cx| ui(id, cx, |u| {
-                u.shelf_menu = !u.shelf_menu;
-                u.menu = None;
-            })))
+            .child(small_button(("stash-more", id), "chevron-down", p, move |_, cx| {
+                ui(id, cx, |u| {
+                    u.shelf_menu = !u.shelf_menu;
+                    u.menu = None;
+                });
+                if entity(cx).read(cx).ui.get(&id).is_some_and(|u| u.shelf_menu) {
+                    super::bus::menu_opened(cx);
+                }
+            }))
             .child(small_button(("stash-min", id), "minus", p, move |_, cx| super::minimize(id, cx)))
             .child(small_button(("stash-close", id), "close", p, move |_, cx| {
                 let empty = entity(cx).read(cx).state.shelf(id).is_none_or(|s| s.items.is_empty());
@@ -967,7 +973,7 @@ impl ShelfWindow {
             let mut out = Vec::with_capacity(range.len());
             for index in range.clone() {
                 let Some(item) = sh.items.get(index) else { break };
-                let key = Key { item: item.id, w: edge, h: edge, cover: true };
+                let key = Key { item: item.id, moved: item.moved, w: edge, h: edge, cover: true };
                 let picture = |path: PathBuf, thumbs: &mut super::thumbs::Thumbs| match thumbs.get(id, key, &path) {
                     Some(Thumb::Ready(i)) => Some(i.clone()),
                     _ => None,
@@ -1368,9 +1374,15 @@ fn grip(p: &MandaraPalette, cx: &mut Context<ShelfWindow>) -> impl IntoElement {
         )
 }
 
-fn menu_box(p: &MandaraPalette) -> gpui::Div {
+/// A menu `top` below the edge of a card `h` high; it scrolls where the card
+/// is too low for all of it.
+fn menu_box(id: (&'static str, usize), top: f32, h: f32, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     div()
+        .id(id)
         .absolute()
+        .top(px(top))
+        .max_h(px((h - top - MENU_PAD).max(MENU_ROW_H)))
+        .overflow_y_scroll()
         .w(px(MENU_W))
         .p(px(MENU_PAD))
         .rounded(px(MENU_RADIUS))
@@ -1384,6 +1396,7 @@ fn menu_row(id: (&'static str, usize), glyph: &'static str, label: SharedString,
     let hover = p.on_surface.with_alpha(0.08);
     div()
         .id(id)
+        .flex_none()
         .min_h(px(MENU_ROW_H))
         .px(px(tokens::SM))
         .py(px(tokens::XS))
@@ -1410,9 +1423,8 @@ fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &Man
     let picture_link = matches!(&item.kind, ItemKind::Url { url, .. } if super::model::looks_like_image(url) && super::model::fetchable(url));
     let has_icon = matches!(&item.kind, ItemKind::Url { icon: Some(_), .. });
     let n = id as usize;
-    menu_box(p)
+    menu_box(("stash-m", n), y, h, p)
         .left(px(x))
-        .top(px(y))
         .child(menu_row(("stash-m-open", n), "external", t("Open").into(), p, move |cx| {
             for it in items_of(shelf, &selection(cx), cx) {
                 super::open_item(&it, shelf, cx);
@@ -1454,11 +1466,10 @@ fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &Man
         }))
 }
 
-fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, p: &MandaraPalette) -> impl IntoElement {
+fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, h: f32, p: &MandaraPalette) -> impl IntoElement {
     let n = shelf as usize;
-    menu_box(p)
+    menu_box(("stash-s", n), HEADER_H - MENU_PAD, h, p)
         .inset_end(px(MENU_EDGE))
-        .top(px(HEADER_H - MENU_PAD))
         .child(menu_row(("stash-s-move", n), if move_out { "check" } else { "arrow-up" }, t("Move items out (don't keep them)").into(), p, move |cx| {
             super::change(cx, |s, _| {
                 if let Some(sh) = s.state.shelf_mut(shelf) {

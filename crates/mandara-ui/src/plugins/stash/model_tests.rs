@@ -3,7 +3,7 @@
 use super::*;
 
 fn item(id: u64, kind: ItemKind) -> Item {
-    Item { id, added: 0, kind }
+    Item { id, added: 0, moved: 0, kind }
 }
 
 fn blob_dir(name: &str) -> PathBuf {

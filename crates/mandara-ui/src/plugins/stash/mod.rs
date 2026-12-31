@@ -316,9 +316,6 @@ pub fn apply_settings(cx: &mut App) {
     let on = running(cx);
     let level = if on { ShakeSensitivity::from_u8(s.shake) } else { ShakeSensitivity::Off };
     mandara_core::shake::set_level(level);
-    if on {
-        bus::follow_files(cx);
-    }
     // Reported once the shell is up (the load that follows start-up runs
     // this again).
     if !on || cx.try_global::<crate::hub::GlobalHub>().is_none() {
@@ -750,7 +747,7 @@ fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: 
         let mut fresh = Vec::with_capacity(kinds.len());
         for kind in kinds {
             let id = s.state.take_id();
-            fresh.push(Item { id, added, kind });
+            fresh.push(Item { id, added, moved: 0, kind });
             ids.push(id);
         }
         let Some(sh) = s.state.shelf_mut(shelf) else { return Vec::new() };
@@ -768,18 +765,19 @@ fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: 
     enforce_cache(cx);
 }
 
-/// Keeps only icon resolutions whose item still belongs to an un-minimized shelf.
-fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashState, found: Vec<(u64, Option<PathBuf>)>) -> bool {
-    let shown: std::collections::HashSet<u64> = state
+/// Keeps only icon resolutions whose item still belongs to an un-minimized shelf,
+/// its file where it was when they were asked for ([`Item::moved`]).
+fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashState, found: Vec<((u64, u32), Option<PathBuf>)>) -> bool {
+    let shown: std::collections::HashSet<(u64, u32)> = state
         .shelves
         .iter()
         .filter(|sh| !sh.minimized)
-        .flat_map(|sh| sh.items.iter().map(|i| i.id))
+        .flat_map(|sh| sh.items.iter().map(|i| (i.id, i.moved)))
         .collect();
     let mut changed = false;
-    for (id, path) in found {
-        if shown.contains(&id) {
-            icons.insert(id, path);
+    for (item, path) in found {
+        if shown.contains(&item) {
+            icons.insert(item.0, path);
             changed = true;
         }
     }
@@ -790,7 +788,7 @@ fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashSt
 /// thread.
 fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
-    let wanted: Vec<(u64, Vec<String>)> = {
+    let wanted: Vec<((u64, u32), Vec<String>)> = {
         let s = e.read(cx);
         s.state
             .shelves
@@ -799,8 +797,8 @@ fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
             .flat_map(|sh| sh.items.iter())
             .filter(|i| items.as_ref().is_none_or(|ids| ids.contains(&i.id)) && !s.icons.contains_key(&i.id))
             .filter_map(|i| match &i.kind {
-                ItemKind::File { dir, mime, .. } => Some((i.id, icon_names(*dir, mime))),
-                ItemKind::Data { mime, .. } => Some((i.id, icon_names(false, mime))),
+                ItemKind::File { dir, mime, .. } => Some(((i.id, i.moved), icon_names(*dir, mime))),
+                ItemKind::Data { mime, .. } => Some(((i.id, i.moved), icon_names(false, mime))),
                 _ => None,
             })
             .collect()
@@ -808,7 +806,7 @@ fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
     if wanted.is_empty() {
         return;
     }
-    let task = cx.background_executor().spawn(async move { wanted.into_iter().map(|(id, names)| (id, names.iter().find_map(|n| crate::icon_theme::resolve(n, None, false)).map(|r| r.path))).collect::<Vec<_>>() });
+    let task = cx.background_executor().spawn(async move { wanted.into_iter().map(|(item, names)| (item, names.iter().find_map(|n| crate::icon_theme::resolve(n, None, false)).map(|r| r.path))).collect::<Vec<_>>() });
     cx.spawn(async move |cx| {
         let found = task.await;
         cx.update(|cx| {
@@ -1795,12 +1793,20 @@ fn pick_closed_for_restore(state: &StashState, restoring_closed: &[u64], id: Opt
     Some((closed.shelf.id, closed.shelf.items.clone()))
 }
 
-fn apply_staged_restore(state: &mut StashState, closed_id: u64, primary: u64, from_dir: &std::path::Path, reloc: store::StagedRelocation) -> RestoreOutcome {
+fn apply_staged_restore(state: &mut StashState, closed_id: u64, primary: u64, from_dir: &std::path::Path, mut reloc: store::StagedRelocation) -> RestoreOutcome {
     let closed_ix = state.closed.iter().position(|c| c.shelf.id == closed_id);
     let primary_ix = state.shelves.iter().position(|sh| sh.id == primary);
     let (Some(closed_ix), Some(primary_ix)) = (closed_ix, primary_ix) else {
         return RestoreOutcome::Cancelled { staged_destinations: reloc.staged_destinations };
     };
+    // Files may have moved while the rest was copied: they are as the closed
+    // shelf has them now.
+    let mut files: HashMap<u64, Item> = std::mem::take(&mut state.closed[closed_ix].shelf.items).into_iter().filter(|i| matches!(i.kind, ItemKind::File { .. })).map(|i| (i.id, i)).collect();
+    for item in &mut reloc.moved_items {
+        if let Some(now) = files.remove(&item.id) {
+            *item = now;
+        }
+    }
     let added_ids: Vec<u64> = reloc.moved_items.iter().map(|i| i.id).collect();
     state.shelves[primary_ix].items.extend(reloc.moved_items);
     let all_moved = reloc.unmoved_items.is_empty();

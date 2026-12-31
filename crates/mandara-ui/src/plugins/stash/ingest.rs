@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::io::Read as _;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::model::{self, DropPlan, ItemKind};
 use super::store;
@@ -19,12 +19,30 @@ fn mime_dirs() -> Vec<PathBuf> {
     mandara_config::open::OpenEnv::system(Vec::new()).mime_dirs
 }
 
+/// `path` from the root, without `.`, `..` or doubled slashes: the one way a
+/// file is written on a shelf and on the bus. The folder a `..` leaves is
+/// followed where it is a link; where nothing is there, its name goes.
+pub fn plain(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        if part == Component::ParentDir {
+            plain = plain.canonicalize().unwrap_or(plain);
+            plain.pop();
+        } else {
+            plain.push(part);
+        }
+    }
+    plain
+}
+
 /// Files and folders dropped (or added): kept by reference, except
 /// pictures when `copy_images` (copied into the stash).
 pub fn from_paths(dir: &Path, paths: &[PathBuf], copy_images: bool) -> Vec<ItemKind> {
     let dirs = mime_dirs();
     let mut out = Vec::with_capacity(paths.len().min(model::MAX_ITEMS_PER_DROP));
     for path in paths.iter().take(model::MAX_ITEMS_PER_DROP) {
+        let path = &plain(path);
         let Ok(meta) = std::fs::metadata(path) else {
             tracing::warn!("stash: {} is gone", path.display());
             continue;

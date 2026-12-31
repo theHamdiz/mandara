@@ -83,6 +83,10 @@ pub struct Item {
     pub id: u64,
     /// Seconds since the epoch.
     pub added: u64,
+    /// How often its file moved since Stash started: an icon or a picture
+    /// looked up before the last time isn't its any more.
+    #[serde(skip)]
+    pub moved: u32,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
