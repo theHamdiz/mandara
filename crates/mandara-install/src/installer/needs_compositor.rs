@@ -79,6 +79,7 @@ impl Installer<'_> {
         if let Some(desktop) = self.unsupported_desktop() {
             self.say(Level::Info, tf("You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen.", &[("desktop", &desktop)]));
         }
+        let listed = self.package_manager().is_none_or(|pm| index::missing(pm, &self.facts.root).is_empty());
         let mut offered: Vec<Wanted> = Vec::new();
         let mut elsewhere: Vec<&'static str> = Vec::new();
         for c in compositors::SUPPORTED {
@@ -86,6 +87,11 @@ impl Installer<'_> {
             // offered as a compositor. One that is installed and can't be
             // used isn't fixed by installing it.
             if c.id == "kwin" || c.installed(|p| self.has(p)) {
+                continue;
+            }
+            // Only some Debian and Ubuntu releases carry Hyprland: not
+            // suggested before the package lists can confirm it.
+            if c.id == "hyprland" && self.facts.family == Family::Debian && !listed {
                 continue;
             }
             match self.compositor_package(c) {
@@ -105,7 +111,7 @@ impl Installer<'_> {
         if !elsewhere.is_empty() {
             self.say(Level::Detail, format!("not in {}'s repositories: {}", self.facts.os.display_name(), elsewhere.join(", ")));
         }
-        if self.package_manager().is_some_and(|pm| !index::missing(pm, &self.facts.root).is_empty()) {
+        if !listed {
             self.say(Level::Detail, "from Mandara's package table: the package databases aren't downloaded yet");
         }
         const QUESTION: &str = "Install which one?";

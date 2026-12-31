@@ -95,6 +95,9 @@ pub fn sync_before_install(pm: PackageManager) -> bool {
     pm == PackageManager::AptGet
 }
 
+/// How apk (2 and 3) says it couldn't read a repository's index.
+const APK_NO_INDEX: &str = "WARNING: ";
+
 /// argv asking, read-only and without root, whether the repositories carry
 /// `package`, and whether the answer is "yes" from the output. `None` when
 /// the manager has no quick, reliable query (the package tables are
@@ -106,11 +109,16 @@ pub fn available_query(pm: PackageManager, package: &str) -> Option<(Vec<String>
     fn by_listing(o: &crate::host::Output) -> bool {
         o.success && !o.stdout.trim().is_empty()
     }
+    /// apk fetches its index for this; offline it can't tell, and the
+    /// package table is trusted.
+    fn by_index(o: &crate::host::Output) -> bool {
+        by_listing(o) || (o.stdout.trim().is_empty() && o.stderr.contains(APK_NO_INDEX))
+    }
     let (argv, judge): (&[&str], fn(&crate::host::Output) -> bool) = match pm {
         PackageManager::Pacman => (&["pacman", "-Si"], by_exit),
         PackageManager::AptGet => (&["apt-cache", "show"], by_exit),
         PackageManager::Xbps => (&["xbps-query", "-R"], by_exit),
-        PackageManager::Apk => (&["apk", "search", "-x"], by_listing),
+        PackageManager::Apk => (&["apk", "search", "-x"], by_index),
         // `-U`: the cached catalogue, without root.
         PackageManager::Pkg => (&["pkg", "rquery", "-U", "%n"], by_listing),
         PackageManager::Dnf | PackageManager::Zypper | PackageManager::Emerge | PackageManager::Eopkg => return None,
@@ -301,6 +309,9 @@ mod tests {
         let (_, judge) = available_query(PackageManager::Apk, "x").unwrap();
         assert!(!judge(&crate::host::Output { success: true, ..Default::default() }));
         assert!(judge(&crate::host::Output { success: true, stdout: "niri-25.11-r2\n".into(), ..Default::default() }));
+        // Offline, apk can't tell: the package table is trusted.
+        let offline = "WARNING: updating and opening https://cdn.alpinelinux.org/v3.25/main/x86_64/APKINDEX.tar.gz: DNS: transient error (try again later)\n";
+        assert!(judge(&crate::host::Output { success: false, stderr: offline.into(), ..Default::default() }));
     }
 
     #[test]

@@ -2852,6 +2852,16 @@ fn compositors_follow_each_familys_repositories() {
     run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Debian, ""), InstallArgs { no_greeter: true, ..Default::default() }).unwrap_err();
     assert!(host.text().contains("Install a supported compositor, then run the same command again."), "{}", host.text());
     nothing_changed(&f, &host);
+    // Without package lists yet, Hyprland (only some releases carry it) is
+    // suggested to nobody, but still tried for who names it.
+    let bare = Fixture::new();
+    let mut host = FakeHost::with(&["apt-get", "sudo"]);
+    run(&mut host, &FakeProbe::default(), bare.elsewhere(Family::Debian, ""), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("with this at the end: --compositor sway") && !host.text().contains("hyprland"), "{}", host.text());
+    nothing_changed(&bare, &host);
+    let mut host = FakeHost::with(&["apt-get", "sudo"]);
+    run(&mut host, &FakeProbe::default(), bare.elsewhere(Family::Debian, ""), dry(InstallArgs { yes: true, no_greeter: true, compositor: Some("hyprland".into()), ..Default::default() })).unwrap();
+    assert!(!host.text().contains("repositories don't have Hyprland"), "{}", host.text());
     // Fedora: Niri only.
     let mut host = FakeHost::with(&["dnf", "sudo"]);
     host.choice = Some(1);
