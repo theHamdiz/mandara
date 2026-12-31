@@ -4602,7 +4602,7 @@
 "plugin with bar chips" = "バーチップのあるプラグイン"
 "{n} devices" = "{n} 台のデバイス"
 
-"Other Wi-Fi networks listed in the panel" = "パネルに表示するほかの Wi-Fi ネットワーク"
+"Nearby Wi-Fi rows visible at once; scroll for the rest" = "一度に表示する近くの Wi-Fi 行。残りはスクロールで表示"
 "Saved VPNs listed in the panel" = "パネルに表示する保存済みVPN"
 "Sensors listed before the list folds" = "リストを折りたたむ前に表示するセンサー数"
 "Tasks in the panel" = "パネルのタスク数"

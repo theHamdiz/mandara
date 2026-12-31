@@ -22,11 +22,24 @@ The shelf shared with file managers copes with drives that don't answer.
   says when there are more files than it lists and leaves room for details to
   come. No released file manager used the old name.
 
+## 0.81.1 — 2026-12-31
+
+The changes in this release, taken from its commit history.
+
+### Changes
+
+- Keep row controls clear of both scrollbar lanes.
+- Separate nested scrollbar lanes and drop the fixed panel cap.
+- Use is_multiple_of in veil test for clippy.
+- Virtualize nearby network rows with uniform_list.
+- Scroll all nearby networks under a fixed panel header.
+
 ## 0.81.0 — 2026-12-31
 
 The dock's glass can blur what's behind it, like the bar's, and the launcher's
 grid can open on your pinned apps, which you can now drag into order. Logging
-out brings SDDM's login screen back.
+out brings SDDM's login screen back. Every nearby Wi-Fi network stays reachable
+in the Network panel.
 
 ### New
 
@@ -50,6 +63,11 @@ out brings SDDM's login screen back.
   SDDM's login screen comes back.
 - **SDDM's login screen comes back after logging out of the other compositors
   too**, such as labwc or River, and COSMIC logs out as its own menu does.
+- **The Network panel reaches every nearby Wi-Fi network.** The header and
+  connection card stay fixed while the list shows as many rows as `Networks
+  shown` sets and scrolls to the last network, however many access points are
+  around, instead of stopping early or clipping rows past the panel edge. Only
+  the rows in view are built, so a crowded place stays light.
 
 ## 0.80.0 — 2026-12-31
 
