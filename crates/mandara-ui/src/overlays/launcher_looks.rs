@@ -34,7 +34,7 @@ use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, ScrollEvent, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
     uniform_list,
 };
-use mandara_config::workflow::{LauncherProviders, LauncherStyle};
+use mandara_config::workflow::{GridPage, LauncherLook, LauncherProviders, LauncherStyle};
 use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tk};
 use mandara_theme::{Color, MandaraPalette};
@@ -209,6 +209,11 @@ pub(super) fn categories(apps: &[crate::apps::App], pinned: &[String]) -> Vec<Gr
     groups.dedup();
     let any_pinned = apps.iter().any(|a| pinned.iter().any(|p| p.eq_ignore_ascii_case(&a.id)));
     any_pinned.then_some(GridFilter::Pinned).into_iter().chain(groups.into_iter().map(GridFilter::Group)).collect()
+}
+
+/// The page the grid opens on (`None` = All): one of the chips shown.
+fn first_page(look: &LauncherLook, offered: &[GridFilter]) -> Option<GridFilter> {
+    (look.grid_categories && look.grid_page == GridPage::Pinned && offered.contains(&GridFilter::Pinned)).then_some(GridFilter::Pinned)
 }
 
 /// The next category (`None` = All) cycling forward or back.
@@ -554,44 +559,43 @@ impl LauncherView {
                         cx.notify();
                     }
                 });
-                row = row.child(
-                    div()
-                        .id(("tile", i))
-                        .relative()
-                        .left(px(dx))
-                        .top(px(dy))
-                        .opacity(opacity)
-                        .w(px(g.cell_w))
-                        .h(px(g.tile_h))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .pt(px(TILE_PAD_TOP))
-                        .gap(px(NAME_GAP))
-                        .rounded(px(crate::style::radius(TILE_RADIUS)))
-                        .cursor_pointer()
-                        .when(selected, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
-                        .when(!selected && self.app_menu.is_none(), |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
-                        .child(lead)
-                        .child(
-                            div()
-                                .w_full()
-                                .px(px(CHIP_GAP))
-                                // Arabic letters reach below the tight
-                                // last line, where the clamp cuts them.
-                                .pb(px(TILE_PAD_BOTTOM))
-                                .text_center()
-                                .clamp_text(NAME_LINES)
-                                .text_size(px(text::BODY_S))
-                                .line_height(px(NAME_LINE_H))
-                                .when(selected, |el| el.text_color(accent.hsla()))
-                                .child(super::result_line(title_of(&item))),
-                        )
-                        .on_hover(hover)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx)))
-                        .when(super::app_menu::app_of(&item).is_some(), |el| el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.app_menu_at(i, e.position, window, cx))))
-                        .children(self.app_menu_probe(i)),
-                );
+                let tile = div()
+                    .id(("tile", i))
+                    .relative()
+                    .left(px(dx))
+                    .top(px(dy))
+                    .opacity(opacity)
+                    .w(px(g.cell_w))
+                    .h(px(g.tile_h))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .pt(px(TILE_PAD_TOP))
+                    .gap(px(NAME_GAP))
+                    .rounded(px(crate::style::radius(TILE_RADIUS)))
+                    .cursor_pointer()
+                    .when(selected, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
+                    .when(!selected && self.app_menu.is_none(), |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
+                    .child(lead)
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(CHIP_GAP))
+                            // Arabic letters reach below the tight
+                            // last line, where the clamp cuts them.
+                            .pb(px(TILE_PAD_BOTTOM))
+                            .text_center()
+                            .clamp_text(NAME_LINES)
+                            .text_size(px(text::BODY_S))
+                            .line_height(px(NAME_LINE_H))
+                            .when(selected, |el| el.text_color(accent.hsla()))
+                            .child(super::result_line(title_of(&item))),
+                    )
+                    .on_hover(hover)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx)))
+                    .when(super::app_menu::app_of(&item).is_some(), |el| el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.app_menu_at(i, e.position, window, cx))))
+                    .children(self.app_menu_probe(i));
+                row = row.child(self.with_pin_drag(tile, &item, g.icon, &palette, cx));
             }
             out.push(row.into_any_element());
         }
@@ -669,21 +673,36 @@ impl LauncherView {
         for child in 0..count {
             let index = super::beacon_keyboard::category_child(child, count, rtl);
             if index == 0 {
-                row = row.child(chip("launcher-chip-all".into(), t("All").into(), self.category.is_none(), 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_category(None, cx))));
+                row = row.child(chip("launcher-chip-all".into(), t("All").into(), self.page().is_none(), 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_category(None, cx))));
                 continue;
             }
             let n = index - 1;
             let f = self.categories[n];
-            row = row.child(chip(SharedString::from(format!("launcher-chip-{n}")), f.label(), self.category == Some(f), n + 1).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                let next = if this.category == Some(f) { None } else { Some(f) };
+            row = row.child(chip(SharedString::from(format!("launcher-chip-{n}")), f.label(), self.page() == Some(f), n + 1).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let next = if this.page() == Some(f) { None } else { Some(f) };
                 this.set_category(next, cx);
             })));
         }
         row.into_any_element()
     }
 
+    /// The chips for the apps and pins there are, and the page to open on.
+    pub(super) fn offer_categories(&mut self) {
+        self.categories = categories(&self.ctx.catalog.apps, &self.ctx.pinned);
+        if self.first_page {
+            self.category = first_page(&self.look, &self.categories);
+        }
+    }
+
+    /// The chip shown: the page the grid opened on makes way for every app
+    /// once something is typed, a picked one stays.
+    pub(super) fn page(&self) -> Option<GridFilter> {
+        self.category.filter(|_| !self.first_page || self.query.trim().is_empty())
+    }
+
     pub(super) fn set_category(&mut self, category: Option<GridFilter>, cx: &mut Context<Self>) {
         self.category = category;
+        self.first_page = false;
         self.refilter(cx);
         cx.notify();
     }
@@ -1050,6 +1069,19 @@ mod tests {
         for (grid, chips) in [(false, false), (false, true), (true, false)] {
             assert_eq!(tab_hint_label(grid, chips, false), None);
         }
+    }
+
+    /// The grid opens on Pinned only while that chip is there to leave it by.
+    #[test]
+    fn the_grid_opens_on_pinned_when_asked_and_offered() {
+        let offered = [GridFilter::Pinned, GridFilter::Group("Internet")];
+        let mut look = LauncherLook::default();
+        assert_eq!(first_page(&look, &offered), None);
+        look.grid_page = GridPage::Pinned;
+        assert_eq!(first_page(&look, &offered), Some(GridFilter::Pinned));
+        assert_eq!(first_page(&look, &offered[1..]), None, "nothing pinned");
+        look.grid_categories = false;
+        assert_eq!(first_page(&look, &offered), None);
     }
 
     /// Ctrl+Enter is hinted only while a file is selected, after Enter;

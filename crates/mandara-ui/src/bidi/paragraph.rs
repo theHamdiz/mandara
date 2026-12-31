@@ -57,7 +57,7 @@ pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<us
         return Latin { text, highlights }.into_any_element();
     }
     let (text, highlights) = mark_latin(text, highlights);
-    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
+    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, line: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// The name every command a sentence can tell you to run starts with.
@@ -192,14 +192,14 @@ fn forget_other_fonts(kept: &mut Vec<Rc<Rows>>, now: usize) {
 /// (a translation reads like the Arabic beside it), its rows kept in `kept`
 /// between frames.
 pub fn reading_paragraph(text: &str, kept: &Kept) -> AnyElement {
-    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true, full_width: false, keep_spaces: false }.into_any_element()
+    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, line: None, kept: Some(kept.clone()), own_side: true, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// [`paragraph`] with this module's own layout whatever the direction, for
 /// a few clamped lines: they end on a whole word with an ellipsis, never
 /// inside a word. Only the rows shown are measured.
 pub fn clamped_paragraph(text: impl Into<SharedString>) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, line: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// The laid-out rows of an editable paragraph, shared with its editor:
@@ -209,12 +209,21 @@ pub fn clamped_paragraph(text: impl Into<SharedString>) -> AnyElement {
 pub struct ParagraphLayout {
     rows: Rc<RefCell<Option<Rc<Rows>>>>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// How far a line longer than its field is moved to show the caret
+    /// ([`editable_line`]).
+    shift: Rc<Cell<Pixels>>,
 }
 
 /// An editor's text: always this module's own layout (whatever the
 /// direction), reporting its rows through `layout`.
 pub fn editable_paragraph(text: impl Into<SharedString>, layout: &ParagraphLayout) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false, keep_spaces: true }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), line: None, kept: None, own_side: true, full_width: false, keep_spaces: true }.into_any_element()
+}
+
+/// [`editable_paragraph`] on one line: longer than its field, it moves so the
+/// caret at byte `caret` stays in sight, and shows its start without one.
+pub fn editable_line(text: impl Into<SharedString>, layout: &ParagraphLayout, caret: Option<usize>) -> AnyElement {
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), line: Some(caret), kept: None, own_side: true, full_width: false, keep_spaces: true }.into_any_element()
 }
 
 impl ParagraphLayout {
@@ -271,7 +280,7 @@ pub fn linked_paragraph_with_layout(
     layout: &ParagraphLayout,
 ) -> AnyElement {
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false, keep_spaces: false }.into_any_element()
+    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), line: None, kept: None, own_side: true, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// [`styled_paragraph`] with font families for byte ranges (`families`,
@@ -297,7 +306,7 @@ pub fn linked_paragraph(
         return InteractiveText::new(id, styled).on_click(links, move |ix, window, cx| on_click(ix, window, cx)).into_any_element();
     }
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
+    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, line: None, kept: None, own_side: false, full_width: false, keep_spaces: false }.into_any_element()
 }
 
 /// The element behind [`paragraph`] for text with right-to-left characters.
@@ -309,6 +318,8 @@ pub struct Paragraph {
     layout: Rc<RefCell<Option<Rc<Rows>>>>,
     /// Set for an editor's text ([`editable_paragraph`]).
     handle: Option<ParagraphLayout>,
+    /// Set for [`editable_line`]: where its caret is, if it has one.
+    line: Option<Option<usize>>,
     /// Where a reading paragraph keeps its rows between frames
     /// ([`reading_paragraph`]).
     kept: Option<Kept>,
@@ -362,7 +373,7 @@ impl Element for Latin {
         let (text, highlights) = (self.text.clone(), std::mem::take(&mut self.highlights));
         let style = window.text_style();
         let mut drawn = if needs_own_rows(&text, style.text_align, style.white_space) {
-            Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: true, keep_spaces: false }.into_any_element()
+            Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, line: None, kept: None, own_side: false, full_width: true, keep_spaces: false }.into_any_element()
         } else {
             StyledText::new(text).with_highlights(highlights).into_any_element()
         };
@@ -473,10 +484,15 @@ impl Element for Paragraph {
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) {
-        if let Some(handle) = &self.handle {
-            handle.bounds.set(Some(bounds));
-        }
         let mut state = self.layout.borrow_mut();
+        if let Some(handle) = &self.handle {
+            let shift = match (self.line, state.as_ref()) {
+                (Some(caret), Some(rows)) => rows.shift_to(caret, handle.shift.get(), bounds),
+                _ => Pixels::ZERO,
+            };
+            handle.shift.set(shift);
+            handle.bounds.set(Some(bounds + point(shift, Pixels::ZERO)));
+        }
         let Some(rows) = state.as_ref() else { return };
         let stale = rows.inputs.wrap && !rows_still_fit(rows.wrap_width.map(f32::from), rows.size.width.into(), bounds.size.width.into());
         if stale {
@@ -486,6 +502,7 @@ impl Element for Paragraph {
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
+        let bounds = self.handle.as_ref().map_or(bounds, |handle| bounds + point(handle.shift.get(), Pixels::ZERO));
         {
             let state = self.layout.borrow();
             let Some(rows) = state.as_ref() else { return };
@@ -655,6 +672,22 @@ impl Rows {
         // An empty row: its start edge.
         let w = self.lines.get(row).map_or(Pixels::ZERO, |l| l.width);
         if self.inputs.rtl { left + w } else { left }
+    }
+
+    /// How far the only row moves from its place in `bounds` so the caret at
+    /// `caret` is in sight: as little as it can from `shift`, never past the
+    /// row's ends. Without a caret, or with room for all of it: not at all.
+    fn shift_to(&self, caret: Option<usize>, shift: Pixels, bounds: Bounds<Pixels>) -> Pixels {
+        /// Room for the caret itself at the field's edges.
+        const EDGE: Pixels = px(2.0);
+        let width = self.lines.first().map_or(Pixels::ZERO, |line| line.width);
+        let Some(caret) = caret.filter(|_| width > bounds.size.width) else {
+            return Pixels::ZERO;
+        };
+        let (left, x) = (self.row_left(0, bounds), self.caret_x(0, caret, bounds));
+        let least = (bounds.right() - EDGE - (left + width)).min(Pixels::ZERO);
+        let most = if left < bounds.left() { bounds.left() + EDGE - left } else { Pixels::ZERO };
+        shift.max(bounds.left() + EDGE - x).min(bounds.right() - EDGE - x).max(least).min(most)
     }
 
     /// The char boundary nearest to `pos` (rows painted in `bounds`).
@@ -1298,7 +1331,7 @@ mod tests {
         let align = if inputs.rtl { TextAlign::Right } else { TextAlign::Left };
         let rows = layout_rows(&inputs, width.map(px), px(20.0), align, ts);
         let bounds = Bounds::new(point(px(10.0), px(20.0)), gpui::size(px(width.unwrap_or(400.0)), rows.size.height));
-        (ParagraphLayout { rows: Rc::new(RefCell::new(Some(Rc::new(rows)))), bounds: Rc::new(Cell::new(Some(bounds))) }, bounds)
+        (ParagraphLayout { rows: Rc::new(RefCell::new(Some(Rc::new(rows)))), bounds: Rc::new(Cell::new(Some(bounds))), shift: Rc::default() }, bounds)
     }
 
     /// Every character moves the caret on in reading order, a space at the
@@ -1652,6 +1685,33 @@ mod tests {
         });
     }
 
+    /// A line longer than its field follows the caret, in both directions of
+    /// writing, and goes no further than it has to.
+    #[test]
+    fn a_long_line_follows_its_caret() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        for text in ["org.gnome.Nautilus, firefox, org.telegram.desktop, dev.zed.Zed", "متصفح الويب، مدير الملفات، تيليجرام، محرر النصوص، الموسيقى"] {
+            let (layout, all) = edited(&ts, text, None);
+            let rows = layout.rows.borrow().clone().unwrap();
+            let width = rows.lines[0].width;
+            let bounds = Bounds::new(all.origin, gpui::size(width / 3.0, all.size.height));
+            let mut shift = Pixels::ZERO;
+            let ends = [0, text.len()];
+            for caret in text.char_indices().map(|(i, _)| i).chain(ends).chain(text.char_indices().rev().map(|(i, _)| i)) {
+                let before = shift;
+                shift = rows.shift_to(Some(caret), shift, bounds);
+                let x = rows.caret_x(0, caret, bounds);
+                assert!(x + shift >= bounds.left() && x + shift <= bounds.right(), "{caret} in {text:?}");
+                let was_seen = x + before >= bounds.left() + px(2.0) && x + before <= bounds.right() - px(2.0);
+                assert!(!was_seen || shift == before, "moved for a caret in sight: {caret} in {text:?}");
+            }
+            assert_eq!(rows.shift_to(None, shift, bounds), Pixels::ZERO, "shows its start without a caret");
+            let roomy = Bounds::new(all.origin, gpui::size(width + px(1.0), all.size.height));
+            assert_eq!(rows.shift_to(Some(text.len()), shift, roomy), Pixels::ZERO);
+        }
+    }
+
     /// Querying caret or selection bounds against a previous frame's shorter
     /// layout (as Wayland IME `Done` does right after preedit mutates text)
     /// clamps safely instead of panicking on out-of-bounds or mid-char indices.
@@ -1671,7 +1731,7 @@ mod tests {
         };
         let layout = ParagraphLayout {
             rows: Rc::new(RefCell::new(Some(Rc::new(empty)))),
-            bounds: Rc::new(Cell::new(Some(bounds))),
+            bounds: Rc::new(Cell::new(Some(bounds))), shift: Rc::default(),
         };
         assert_eq!(layout.caret_bounds(3, px(1.5)), None);
         assert!(layout.selection_rects(0..6).is_empty());
@@ -1689,7 +1749,7 @@ mod tests {
         };
         let layout = ParagraphLayout {
             rows: Rc::new(RefCell::new(Some(Rc::new(one_line)))),
-            bounds: Rc::new(Cell::new(Some(bounds))),
+            bounds: Rc::new(Cell::new(Some(bounds))), shift: Rc::default(),
         };
         // Past-end index (e.g. "한ㄱ" queried against previous frame's "한")
         // and mid-codepoint indices must clamp cleanly without panicking.

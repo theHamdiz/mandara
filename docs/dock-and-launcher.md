@@ -121,7 +121,8 @@
   seconds if a drive does not respond.
   It learns what you open (frecency, kept on this computer, with up to 1,024
   recent ranking entries), shows pinned
-  and recent apps first, and lists desktop actions (*New Private Window*).
+  and recent apps first (drag a pinned one onto another to give it that
+  place), and lists desktop actions (*New Private Window*).
   **An app's own menu:** right-click an app, or press the **Menu** key or
   **Shift+F10** on the selected one, in every look. It has *Open*, *New
   Window* when the app already runs and *Open* would bring its window
@@ -167,7 +168,9 @@
   every app as a large icon with its name, in as many columns as fit, with
   All / Pinned / category chips on top; arrows move in two dimensions,
   Tab switches the category, and the tiles reflow with a spring as you
-  type. **Beacon** is a centred glass search bar in the upper part of the
+  type. It opens on All, or on your pinned apps with *First page* (Studio →
+  Launcher → Results, `[launcher.look] grid_page = "pinned"`), and typing
+  searches every app from either. **Beacon** is a centred glass search bar in the upper part of the
   screen, in the style of macOS Spotlight: round mode buttons beside it
   (Apps, Files, Actions, Clipboard, or Ctrl+1–4) and the results under it,
   grouped under a Top hit and headings by kind, once you type. Any look's

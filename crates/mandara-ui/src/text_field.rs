@@ -1037,7 +1037,7 @@ impl Render for TextField {
             );
             div()
                 .relative()
-                .child(crate::bidi::editable_paragraph(shown, &self.layout))
+                .child(if multiline { crate::bidi::editable_paragraph(shown, &self.layout) } else { crate::bidi::editable_line(shown, &self.layout, focused.then_some(caret_d)) })
                 .child(
                     canvas(
                         |_, _, _| {},

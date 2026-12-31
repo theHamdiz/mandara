@@ -72,7 +72,7 @@ use gpui::{
 use mandara_config::dock::{AttentionFeedback, HoverMotion, IndicatorMotion, ItemMotion, LaunchFeedback, MinimizeFeedback, SeparatorStyle, TooltipStyle};
 use mandara_config::BarPosition;
 use mandara_config::workflow::{DockAlignment, DockAutoHide, DockConfig, DockIndicator, DockPosition};
-use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
+use mandara_core::{BlurRegistry, FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_theme::{Color, MandaraPalette};
@@ -697,6 +697,8 @@ pub struct DockView {
     attention_wake: Option<gpui::Task<()>>,
     hide: SpringValue<f32>,
     clock: FrameClock,
+    /// The glass, for the compositor to blur behind (`dock.blur`).
+    blur: BlurRegistry,
     /// Pointer position along the dock axis (surface coords), when inside.
     pointer: Option<f32>,
     hovered: Option<SharedString>,
@@ -836,6 +838,7 @@ impl DockView {
             attention_wake: None,
             hide: SpringValue::new(1.0, SpringConfig::new(HIDE_STIFFNESS, HIDE_DAMPING, 1.0)),
             clock: FrameClock::new(),
+            blur: BlurRegistry::new(),
             pointer: None,
             hovered: None,
             hover_since: None,
@@ -2250,6 +2253,13 @@ impl Render for DockView {
         let material = crate::components::materials::Material::dock(cfg);
         let glass_r = crate::style::radius(cfg.radius.min(thickness / 2.0));
         let glass_h = if horizontal { bg.3 } else { bg.2 };
+        self.blur.begin();
+        self.blur
+            .layer(cfg.blur && cfg.see_through() && shown >= crate::shell::BLUR_FROM_ALPHA)
+            .rounded(
+                Bounds { origin: point(px(bg.0), px(bg.1)), size: size(px(bg.2), px(bg.3)) },
+                gpui::Corners::all(px(glass_r)),
+            );
         let background = div().id("dock-glass").absolute().left(px(bg.0)).top(px(bg.1)).w(px(bg.2)).h(px(bg.3));
         let background = crate::components::materials::dress(background, &material, glass_h, glass_r, &palette, scale, Some(window.window_handle()), cx);
         let background = if self.install_hover {
@@ -2342,6 +2352,7 @@ impl Render for DockView {
                 };
                 el.children(crate::plugins::stash::shake_hook(&self.monitor, origin))
             })
+            .child(self.blur.commit())
     }
 }
 
