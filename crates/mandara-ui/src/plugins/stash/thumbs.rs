@@ -137,10 +137,11 @@ impl Thumbs {
         freed
     }
 
-    /// Releases one item's pictures (it was removed).
-    pub fn release_item(&mut self, item: u64, mut drop_image: impl FnMut(Arc<RenderImage>)) {
+    /// Releases the pictures of `items` (they were removed, or their files
+    /// moved).
+    pub fn release_items(&mut self, items: &std::collections::HashSet<u64>, mut drop_image: impl FnMut(Arc<RenderImage>)) {
         self.slots.retain(|k, s| {
-            if k.item != item {
+            if !items.contains(&k.item) {
                 return true;
             }
             if let Thumb::Ready(image) = std::mem::replace(&mut s.thumb, Thumb::Failed) {

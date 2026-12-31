@@ -4,6 +4,7 @@
 
 // AI agents: follow the rules for plugin code in docs/performance.md.
 
+use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
@@ -45,6 +46,20 @@ pub fn from_paths(dir: &Path, paths: &[PathBuf], copy_images: bool) -> Vec<ItemK
         out.push(ItemKind::File { path: path.clone(), dir: is_dir, mime });
     }
     out
+}
+
+/// Files and folders another program shelved: kept by reference, pictures
+/// too.
+pub fn by_reference(paths: &[PathBuf]) -> Vec<ItemKind> {
+    from_paths(Path::new(""), paths, false)
+}
+
+/// Of files that moved (from, to), those that are there now, each with its
+/// type: a new name can be of another.
+pub fn moved(files: HashMap<PathBuf, PathBuf>) -> HashMap<PathBuf, (PathBuf, String)> {
+    let dirs = mime_dirs();
+    let there = files.into_iter().filter(|(_, to)| std::fs::symlink_metadata(to).is_ok());
+    there.map(|(from, to)| { let mime = mandara_config::open::mime_type_in(&dirs, &to); (from, (to, mime)) }).collect()
 }
 
 fn read_capped(reader: &mut dyn std::io::Read, limit: u64) -> Result<Vec<u8>, String> {

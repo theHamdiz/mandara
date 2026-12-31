@@ -651,6 +651,7 @@ impl Render for ShelfWindow {
         let (fill, _) = crate::overlays::panel_fill(cfg, &p, false);
         let (view, count, move_out) = e.read(cx).state.shelf(id).map(|s| (s.view, s.items.len(), s.move_out)).unwrap_or((ShelfView::Grid, 0, false));
         // View state, with finished animations dropped.
+        let in_files = e.read(cx).shared.as_ref().is_some_and(|s| s.in_files);
         let (opened, poof, busy, note, confirm, shelf_menu, menu, drag_over, selected_n, origin, over) = e.update(cx, |s, _| {
             s.thumbs.frame();
             let over = s.over_limit;
@@ -782,7 +783,7 @@ impl Render for ShelfWindow {
             .when_some(note, |el, n| el.child(note_bar(id, n, &p)))
             .when_some(over, |el, bytes| el.child(over_bar(bytes, &p)))
             .when(!frameless, |el| el.child(grip(&p, cx)))
-            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, count, &p)))
+            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, &p)))
             .when_some(menu, |el, (item, at)| el.when_some(items_of(id, &[item], cx).into_iter().next(), |el, it| el.child(item_menu(id, &it, point(at.x - px(left), at.y - px(top)), w, h, &p))))
             .when(confirm, |el| el.child(confirm_close(id, count, &p)))
             .when_some(poof.filter(|_| !reduce), |el, (at, centres)| el.child(poof_el(now.duration_since(at), &centres, (w, h), &p)))
@@ -1451,7 +1452,7 @@ fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &Man
         }))
 }
 
-fn shelf_menu_el(shelf: u64, move_out: bool, count: usize, p: &MandaraPalette) -> impl IntoElement {
+fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, p: &MandaraPalette) -> impl IntoElement {
     let n = shelf as usize;
     menu_box(p)
         .inset_end(px(MENU_EDGE))
@@ -1481,6 +1482,12 @@ fn shelf_menu_el(shelf: u64, move_out: bool, count: usize, p: &MandaraPalette) -
                 ui(shelf, cx, |u| u.shelf_menu = false);
                 let centres = vec![(160.0, 160.0)];
                 super::clear(shelf, centres, cx);
+            }))
+        })
+        .when(in_files, |el| {
+            el.child(menu_row(("stash-s-files", n), "folder", t("Open in Files").into(), p, move |cx| {
+                ui(shelf, cx, |u| u.shelf_menu = false);
+                crate::opener::open_shelf(cx);
             }))
         })
         .child(menu_row(("stash-s-settings", n), "sliders", t("Stash settings").into(), p, move |cx| {

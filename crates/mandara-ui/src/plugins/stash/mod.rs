@@ -46,6 +46,7 @@
 // 7. Measure release builds before and after. Never give up speed for memory,
 //    never lose an update, and add no other memory allocator.
 
+mod bus;
 mod edges;
 mod drop_zone;
 mod ingest;
@@ -158,6 +159,8 @@ pub struct Stash {
     in_flight_cleanups: Vec<(PathBuf, Vec<PathBuf>, bool)>,
     /// Background save task spawned by `stop()`, awaited before `start()` loads.
     pending_stop: Option<gpui::Task<()>>,
+    /// The shelves' files on the session bus, while loaded.
+    shared: Option<bus::Shared>,
 }
 
 struct GlobalStash(Entity<Stash>);
@@ -243,6 +246,7 @@ pub fn start(cx: &mut App) {
             reconcile(cx);
             enforce_cache(cx);
             apply_settings(cx);
+            bus::serve(cx);
         });
     })
     .detach();
@@ -351,7 +355,8 @@ pub fn apply_settings(cx: &mut App) {
 
 // ── Changes ──────────────────────────────────────────────────────────────
 
-/// Runs `f` on the stash, then saves and brings the windows in line.
+/// Runs `f` on the stash, then saves, brings the windows in line and tells
+/// who shares the shelves.
 fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R) -> Option<R> {
     let e = entity_ref(cx)?;
     if !e.read(cx).running || !e.read(cx).loaded {
@@ -364,6 +369,7 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R)
         r
     });
     reconcile(cx);
+    bus::tell(cx);
     save_soon(cx);
     Some(r)
 }
@@ -698,6 +704,14 @@ pub fn new_shelf(output: Option<String>, at: Option<(f32, f32)>, origin: Origin,
     Some(id)
 }
 
+/// Opens a shelf at the end of the focused output, halfway down: one that
+/// something else than your hand asked for, out of the way.
+fn new_shelf_aside(origin: Origin, cx: &mut App) -> Option<u64> {
+    let output = crate::outputs::focused_monitor(cx).or_else(|| outputs(cx).first().map(|o| o.name.clone()))?;
+    let (w, h) = output_size(&output, cx);
+    new_shelf(Some(output), Some((w, h / 2.0)), origin, cx)
+}
+
 /// Space kept between a shelf and the screen edge it springs from or snaps to.
 pub const EDGE_INSET: f32 = 8.0;
 
@@ -900,7 +914,7 @@ fn note(shelf: u64, text: String, cx: &mut App) {
 
 /// Removes items (their stash files and cached thumbnails too).
 pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
-    let ids = ids.to_vec();
+    let ids: std::collections::HashSet<u64> = ids.iter().copied().collect();
     let mut images = Vec::new();
     let blobs = change(cx, |s, _| {
         let Some(sh) = s.state.shelf_mut(shelf) else { return Vec::new() };
@@ -912,10 +926,8 @@ pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
             }
             !gone
         });
-        for id in &ids {
-            s.thumbs.release_item(*id, |i| images.push(i));
-            s.icons.remove(id);
-        }
+        s.thumbs.release_items(&ids, |i| images.push(i));
+        s.icons.retain(|id, _| !ids.contains(id));
         if let Some(ui) = s.ui.get_mut(&shelf) {
             ui.selected.retain(|i| !ids.contains(i));
             ui.menu = None;
@@ -931,7 +943,7 @@ pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
         cx.background_executor()
             .spawn(async move {
                 blobs.iter().for_each(|b| store::remove_blob(&dir, b));
-                ids.iter().for_each(|id| store::remove_item_thumbs(*id));
+                store::remove_items_thumbs(&ids);
                 mandara_services::memory::request_trim();
             })
             .detach();
@@ -959,10 +971,10 @@ pub fn clear(shelf: u64, centres: Vec<(f32, f32)>, cx: &mut App) {
 pub fn close(shelf: u64, empty: bool, cx: &mut App) {
     release_icons(shelf, cx);
     let mut images = Vec::new();
-    let (gone, gone_items, live_items): (Vec<u64>, Vec<u64>, Option<std::collections::HashSet<u64>>) = change(cx, |s, _| {
+    let (gone, gone_items, live_items): (Vec<u64>, std::collections::HashSet<u64>, Option<std::collections::HashSet<u64>>) = change(cx, |s, _| {
         s.thumbs.release_shelf(shelf, |i| images.push(i));
         s.ui.remove(&shelf);
-        let gone_ids = if empty { s.state.shelf(shelf).map(|sh| sh.items.iter().map(|i| i.id).collect()).unwrap_or_default() } else { Vec::new() };
+        let gone_ids = if empty { s.state.shelf(shelf).map(|sh| sh.items.iter().map(|i| i.id).collect()).unwrap_or_default() } else { std::collections::HashSet::new() };
         let protected = protected_shelf_ids(s);
         let gone = s.state.close_preserving(shelf, empty, now_secs(), &protected).map(|(_, gone)| gone).unwrap_or_default();
         s.icons.retain(|id, _| s.state.shelves.iter().any(|sh| sh.items.iter().any(|i| i.id == *id)));
@@ -978,7 +990,7 @@ pub fn close(shelf: u64, empty: bool, cx: &mut App) {
         cx.background_executor()
             .spawn(async move {
                 gone.iter().for_each(|id| store::remove_shelf_dir(*id));
-                gone_items.iter().for_each(|id| store::remove_item_thumbs(*id));
+                store::remove_items_thumbs(&gone_items);
                 if let Some(live) = live_items {
                     store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
                 }
@@ -1152,16 +1164,14 @@ pub fn open_item(item: &Item, shelf: u64, cx: &mut App) {
     }
 }
 
-/// Shows an item's folder in the file manager.
+/// Shows an item in its folder: selected there, where the file manager can.
 pub fn reveal(item: &Item, shelf: u64, cx: &mut App) {
     let path = match &item.kind {
         ItemKind::File { path, .. } => path.clone(),
         ItemKind::Image { blob, .. } | ItemKind::Text { blob, .. } | ItemKind::Data { blob, .. } => store::blob_path(shelf, blob),
         ItemKind::Url { .. } => return,
     };
-    if let Some(dir) = path.parent() {
-        crate::opener::open_path(dir, cx);
-    }
+    crate::opener::show_in_folder(&path, cx);
 }
 
 /// Fetches the picture a link points at (HTTPS, size-capped) and turns the
