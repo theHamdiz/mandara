@@ -7,6 +7,7 @@
   rustPlatform,
   pkg-config,
   cmake,
+  nasm,
   makeWrapper,
   wayland,
   libxkbcommon,
@@ -42,6 +43,7 @@ rustPlatform.buildRustPackage {
       "khronos-egl-6.0.0" = "sha256-VeDtEMFI7C9b5INaIIVI3AO9akPxXiE11TiM3Gw/knU=";
       "naga-30.0.0" = "sha256-ZLW6cQINooN20HUyRQj5BPnc7RODgcsbOOAzcGJEsM4=";
       "oo7-0.6.0" = "sha256-QXblWsnq+graWOSW0iA8pUzpwizDLi/kOSWDdSQVZ/0=";
+      "rav1d-1.1.0" = "sha256-OAfuUeScdjL7xIpf6pclNyo4ugRLIIcTjjf0AwoF+7o=";
       "zed-font-kit-0.14.1-zed" = "sha256-KXygi0olNQi5yM8eaJVykNDtbPMDjT+cWPBF8UrtXR4=";
     };
   };
@@ -49,6 +51,7 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     cmake
+    nasm
     makeWrapper
   ];
 

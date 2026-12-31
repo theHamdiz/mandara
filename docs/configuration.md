@@ -929,7 +929,7 @@ longer a silent grey desktop: a notification says why, once per session.
 
 - **One decoder per clip.** Every display showing the same clip shares one
   decode thread (VA-API through ffmpeg when the GPU can, otherwise
-  pure-Rust rav1d for AV1); each display converts the decoded
+  the built-in rav1d for AV1); each display converts the decoded
   picture straight into its own wallpaper buffer at the clip's resolution,
   and the compositor scales it with the fill mode (Tile shows a clip once,
   centred).

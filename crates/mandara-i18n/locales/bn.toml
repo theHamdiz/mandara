@@ -5387,6 +5387,7 @@
 "The link stops working after this long" = "এই সময় পরে লিংকটি আর কাজ করে না"
 "The link stops working once your phone has downloaded the item" = "আপনার ফোন আইটেমটি ডাউনলোড করার পরই লিংকটি আর কাজ করে না"
 "The list is full — remove a widget to add another" = "তালিকা পূর্ণ — আরেকটি যোগ করতে একটি উইজেট সরান"
+"The list of installed apps can't be read, so it was left alone: {error}" = "ইনস্টল করা অ্যাপের তালিকা পড়া যায়নি, তাই তা অপরিবর্তিত আছে: {error}"
 "The lock screen's text" = "লক স্ক্রিনের লেখা"
 "The main menu is see-through glass with solid cards on it" = "প্রধান মেনু স্বচ্ছ কাচের, তার উপর নিরেট কার্ড"
 "The name is empty" = "নাম খালি"

@@ -1,10 +1,16 @@
 [package]
 name = "mandara-media"
 description = "Pure-Rust video pipeline: WebM / Matroska and IVF demuxing, AV1 decoding (rav1d), YUV conversion and threaded players"
-version = "0.3.6"
+version = "0.3.7"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
+
+[features]
+# rav1d's AVX2, AVX-512 and NEON code, picked while it runs; x86-64 builds need
+# nasm. The programs that play video turn it on. Tools that only share a crate
+# with them (xtask, the config checks) build without an assembler.
+asm = ["rav1d/asm", "rav1d/asm_arm64_dotprod", "rav1d/asm_arm64_i8mm", "rav1d/asm_arm64_sve2"]
 
 [dependencies]
 rav1d.workspace = true
@@ -22,6 +28,7 @@ tracing.workspace = true
 # Test clips are encoded in pure Rust (rav1e) and muxed with the screen
 # recorder's WebM writer.
 rav1e.workspace = true
+sha2.workspace = true
 mandara-services.workspace = true
 tempfile.workspace = true
 

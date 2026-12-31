@@ -309,8 +309,8 @@ controls, including when empty.
   do the same: [The shelf on the bus](#the-shelf-on-the-bus).
 
 **Summoning a shelf.** Wayland shows an app the pointer only while it is
-over that app's own surfaces, and Mandara never reads your input devices,
-so:
+over that app's own surfaces, and Mandara never reads your keyboard, mouse or
+touchpad behind its back, so:
 
 - **Shake** the pointer quickly from side to side while dragging or holding a
   mouse button over the desktop, the bar, the dock, a panel, the sidebar or a

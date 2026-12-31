@@ -5267,6 +5267,7 @@
 "The day" = "Gün"
 "The hour" = "Saat"
 "The list is full — remove a widget to add another" = "Liste dolu — başka eklemek için bir araç kaldırın"
+"The list of installed apps can't be read, so it was left alone: {error}" = "Yüklü uygulamaların listesi okunamıyor, bu yüzden ona dokunulmadı: {error}"
 "Title (optional)" = "Başlık (isteğe bağlı)"
 "Vertical poem" = "Dikey şiir"
 "Wave" = "Dalga"

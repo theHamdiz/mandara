@@ -534,6 +534,9 @@ fn walk(root: &Path) -> Vec<PathBuf> {
 /// programs are present.
 pub fn scan(root: &Path, hint: &str) -> Layout {
     let files = walk(root);
+    // A line break in the program's path would write lines of its own into
+    // the launcher entry.
+    let plain = |f: &Path| !f.to_string_lossy().contains(char::is_control);
     let hint = hint.to_lowercase();
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
     let depth = |p: &Path| p.components().count();
@@ -544,14 +547,16 @@ pub fn scan(root: &Path, hint: &str) -> Layout {
         let exec = super::meta::desktop_value(&text, "Exec")?;
         let (program, _) = super::meta::split_exec(&exec);
         let name = Path::new(&program).file_name()?.to_string_lossy().to_string();
-        files.iter().find(|f| f.file_name().is_some_and(|n| n.to_string_lossy() == name) && is_executable_file(&root.join(f))).cloned()
+        let named: Vec<&PathBuf> = files.iter().filter(|f| f.file_name().is_some_and(|n| n.to_string_lossy() == name) && is_executable_file(&root.join(f))).collect();
+        // None that can be written: no program, rather than another one.
+        (!named.is_empty()).then(|| named.into_iter().find(|f| plain(f)).cloned())
     });
-    let program = from_entry.or_else(|| {
+    let program = from_entry.unwrap_or_else(|| {
         let mut candidates: Vec<&PathBuf> = files
             .iter()
             .filter(|f| {
                 let full = root.join(f);
-                is_executable_file(&full) && is_elf(&full) && !f.to_string_lossy().contains(".so") && !f.components().any(|c| c.as_os_str() == "lib")
+                plain(f) && is_executable_file(&full) && is_elf(&full) && !f.to_string_lossy().contains(".so") && !f.components().any(|c| c.as_os_str() == "lib")
             })
             .collect();
         // Named like the archive, then shallowest, then biggest.
@@ -647,6 +652,24 @@ pub mod tests {
         let layout = scan(&root, "tool");
         assert_eq!(layout.program, Some(PathBuf::from("tool")));
         assert_eq!(layout.icon, Some(PathBuf::from("resources/icon.png")));
+    }
+
+    #[test]
+    fn a_name_with_a_line_break_is_no_program() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let odd = dir.path().join("a\nNoDisplay=true\nExec=sh #");
+        std::fs::create_dir(&odd).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), odd.join("tool")).unwrap();
+        std::fs::set_permissions(odd.join("tool"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(scan(dir.path(), "tool").program, None);
+        // Nor is another put in the place of the one its entry names.
+        std::fs::copy(odd.join("tool"), dir.path().join("tool-helper")).unwrap();
+        assert_eq!(scan(dir.path(), "tool").program, Some(PathBuf::from("tool-helper")));
+        std::fs::write(odd.join("tool.desktop"), "[Desktop Entry]\nExec=tool\n").unwrap();
+        assert_eq!(scan(dir.path(), "tool").program, None);
+        std::fs::rename(&odd, dir.path().join("a")).unwrap();
+        assert_eq!(scan(dir.path(), "tool").program, Some(PathBuf::from("a/tool")));
     }
 
     #[test]

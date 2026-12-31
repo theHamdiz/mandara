@@ -1634,7 +1634,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.14",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -4293,7 +4293,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mandara-agent"
-version = "0.73.1"
+version = "0.73.2"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -4317,7 +4317,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-app"
-version = "0.78.1"
+version = "0.78.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4347,7 +4347,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-av1"
-version = "0.71.0"
+version = "0.71.1"
 dependencies = [
  "mandara-i18n",
  "rav1e",
@@ -4355,7 +4355,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-boot-look"
-version = "0.73.1"
+version = "0.73.2"
 dependencies = [
  "bzip2",
  "flate2",
@@ -4379,7 +4379,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-compositor"
-version = "0.70.0"
+version = "0.70.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4406,7 +4406,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-config"
-version = "0.71.0"
+version = "0.71.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4431,7 +4431,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-core"
-version = "0.26.2"
+version = "0.26.3"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4454,7 +4454,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-delta"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "bidiff",
  "bipatch",
@@ -4471,7 +4471,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-greeter"
-version = "0.75.1"
+version = "0.75.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4501,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-i18n"
-version = "0.70.0"
+version = "0.70.1"
 dependencies = [
  "mandara-version",
  "tempfile",
@@ -4510,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-install"
-version = "0.65.0"
+version = "0.65.1"
 dependencies = [
  "clap",
  "flate2",
@@ -4528,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-media"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "dirs",
  "image",
@@ -4537,6 +4537,7 @@ dependencies = [
  "png 0.18.1",
  "rav1d",
  "rav1e",
+ "sha2 0.10.9",
  "tempfile",
  "tracing",
  "zune-core",
@@ -4545,7 +4546,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-plugins"
-version = "0.71.1"
+version = "0.71.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4568,7 +4569,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-services"
-version = "0.74.1"
+version = "0.74.2"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -4658,7 +4659,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-studio"
-version = "0.77.1"
+version = "0.77.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4697,7 +4698,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-theme"
-version = "0.14.3"
+version = "0.14.4"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4717,7 +4718,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-ui"
-version = "0.75.1"
+version = "0.75.2"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4763,7 +4764,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-version"
-version = "0.6.2"
+version = "0.6.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -4773,7 +4774,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-wallgen"
-version = "0.69.0"
+version = "0.69.1"
 dependencies = [
  "image",
  "libc",
@@ -4790,7 +4791,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-wallgen-model"
-version = "0.71.0"
+version = "0.71.1"
 dependencies = [
  "mandara-i18n",
  "mandara-version",
@@ -4802,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-webp"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "image",
 ]
@@ -6508,8 +6509,7 @@ dependencies = [
 [[package]]
 name = "rav1d"
 version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed"
+source = "git+https://github.com/memorysafety/rav1d?rev=782dab2135ea64a057c097088a13eb8ed3cc3320#782dab2135ea64a057c097088a13eb8ed3cc3320"
 dependencies = [
  "assert_matches",
  "atomig",
@@ -6540,6 +6540,7 @@ dependencies = [
  "av1-grain",
  "bitstream-io",
  "built",
+ "cc",
  "cfg-if",
  "interpolate_name",
  "itertools 0.14.0",
@@ -6547,6 +6548,7 @@ dependencies = [
  "libfuzzer-sys",
  "log",
  "maybe-rayon",
+ "nasm-rs",
  "new_debug_unreachable",
  "noop_proc_macro",
  "num-derive",
@@ -9984,7 +9986,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.73.0"
+version = "0.73.1"
 dependencies = [
  "ab_glyph",
  "anyhow",

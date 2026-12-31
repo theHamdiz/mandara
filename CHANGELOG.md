@@ -6,8 +6,29 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara and Skwir, its Files app, keep one list of the apps you install.
+
+### Improved
+
+- **Apps installed from Skwir are Mandara's too.** Mandara and Skwir now share
+  the list of apps installed from files, so whichever one you install an app
+  with, the other shows it and removes exactly its files. Apps Skwir installed
+  before you had Mandara are listed as well, with a Skwir badge.
+
+### Fixed
+
+- **A damaged list of installed apps is never replaced.** When Mandara can't
+  read the list, it now says so and leaves the file alone. Nothing in it is
+  lost, and nothing is installed that Mandara couldn't remove again later.
+- **A portable app's file names can't change its launcher entry.** A line break
+  hidden in a name inside the archive is no longer copied into the entry.
+
+## 0.78.2 — 2026-12-31
+
 Every built-in plugin was gone through, line by line, to do less work: the bar,
-its panels, the sidebar and the desktop now draw only what changed.
+its panels, the sidebar and the desktop now draw only what changed. Video
+wallpapers and screen recordings use what your processor is best at, and updates
+bring the build that fits it.
 
 ### New
 
@@ -29,6 +50,17 @@ its panels, the sidebar and the desktop now draw only what changed.
   busy network and resources panels need 28% and 39% less. Memory stays as it
   was. Measured with release builds of before and after, side by side on one
   computer.
+- **Video is about five times lighter on the processor.** Playing AV1 without the
+  graphics card's help, and encoding screen recordings and generated video
+  wallpapers, now runs on code made for AVX2, AVX-512 or ARM's NEON. Mandara
+  checks what your processor has while it runs, so every download gets it. For the
+  same 1080p clip on a Ryzen 9 9950X, decoding took 58 ms instead of 319 ms and
+  encoding 2.1 s instead of 10.7 s.
+- **You get the build for your processor.** Updates now move a plain x86-64 install
+  to the build for AVX2 processors when yours is one, as `mandara install` already
+  does; that single update downloads the full package. There, shrinking a 4K
+  picture takes about half the time. On Arch, `mandara-shell-bin` follows the
+  `-march` in your `makepkg.conf`.
 - **Plugins rest when you can't see them.** Panels you closed or replaced stop
   their timers and lookups at once, and pictures they loaded are let go.
 - **Show in folder on a shelf selects the file** instead of only opening its
@@ -38,6 +70,10 @@ its panels, the sidebar and the desktop now draw only what changed.
 
 ### Fixed
 
+- **Playing with a controller keeps the screens on.** Compositors don't count
+  controllers as input, so screens could dim, lock or go dark in the middle of a
+  game. A button or stick now counts like the mouse does, and a worn stick that
+  drifts doesn't keep the screens on all night. Thanks to @mqrkin for the report.
 - **Mini stats shows the temperature** on Linux.
 - **The Share chip pulses** while your screen is shared, as it was meant to.
 - **The presentation timer counts from its first second** instead of standing

@@ -1,7 +1,7 @@
 [package]
 name = "mandara-greeter"
 description = "Mandara Login: an animated greetd greeter with pure-Rust AV1 video backgrounds"
-version = "0.75.1"
+version = "0.75.2"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -15,7 +15,7 @@ mandara-i18n.workspace = true
 mandara-config.workspace = true
 mandara-ui.workspace = true
 # The shared video pipeline (demux, AV1 decode, conversion, player).
-mandara-media.workspace = true
+mandara-media = { workspace = true, features = ["asm"] }
 serde.workspace = true
 serde_json.workspace = true
 toml = { workspace = true, features = ["display"] }

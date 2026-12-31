@@ -332,7 +332,10 @@ displays at negative layout coordinates.
   compositor (`ext-idle-notify-v1`, so a fullscreen video's inhibitor
   counts) and switched with `wlr-output-power-management` (Niri / Hyprland / Umbriel / Sway / scroll
   IPC as fallback). *Keep awake* (also for N minutes) holds it all back; playing
-  media holds back screens-off and sleep but never the lock; screens go dark sooner on the lock screen; your own commands run
+  media holds back screens-off and sleep but never the lock; on Linux a button
+  or stick of a game controller counts as activity too (a worn stick that
+  drifts doesn't; controllers are only listened to while the compositor says
+  nobody is there); screens go dark sooner on the lock screen; your own commands run
   after N idle seconds with a resume command. Lock before sleeping (a logind
   delay inhibitor waits until the lock is really up), on lid close, at
   login, with an optional grace period after automatic locks (it ends when the
