@@ -1,5 +1,5 @@
-//! The desktop's shelf on the session bus: `org.mandara.Shelf1` at
-//! `/org/mandara/Shelf1`, through which a file manager's own shelf and
+//! The desktop's shelf on the session bus: `sh.mandara.Shelf1` at
+//! `/sh/mandara/Shelf1`, through which a file manager's own shelf and
 //! Mandara's floating shelves (the Stash plugin) hold the same files. The
 //! interface is written down in docs/plugins.md, "The shelf on the bus", so
 //! that any desktop may serve it and any file manager follow it.
@@ -21,16 +21,21 @@ use futures::FutureExt as _;
 use futures::future::{BoxFuture, Shared};
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
+use zbus::zvariant::OwnedValue;
 
 use crate::runtime::{self, Backoff};
 
 /// The well-known name, and the interface's.
-pub const NAME: &str = "org.mandara.Shelf1";
-pub const PATH: &str = "/org/mandara/Shelf1";
+pub const NAME: &str = "sh.mandara.Shelf1";
+pub const PATH: &str = "/sh/mandara/Shelf1";
 /// Most files one `Add` may bring.
 pub const MAX_ADDED: usize = 500;
 /// Most files the shelves share, and most a `Remove` or a `Moved` names.
 pub const MAX_SHARED: usize = 5_000;
+
+/// Longest URI taken: a path's most bytes, each percent-encoded, after
+/// `file://localhost`.
+const MAX_URI: usize = 16 + 3 * 4096;
 
 /// Changes within this time are told as one.
 const SETTLE: Duration = Duration::from_millis(50);
@@ -56,40 +61,90 @@ pub struct SharedShelf {
     pub files: Vec<SharedFile>,
 }
 
-/// Why a request was refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refused {
-    /// No open shelf has that id.
-    NoSuchShelf,
-    /// The files are on a drive that doesn't answer. Nothing was done, and
-    /// nothing will be.
-    NoAnswer,
+/// The open shelves, as listed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub revision: u64,
+    /// They hold more files than are listed.
+    pub cut: bool,
+    pub shelves: Vec<SharedShelf>,
 }
 
-impl From<Refused> for fdo::Error {
-    fn from(refused: Refused) -> Self {
-        match refused {
-            Refused::NoSuchShelf => Self::InvalidArgs("no open shelf has that id".into()),
-            Refused::NoAnswer => Self::Failed("a drive doesn't answer: nothing was done".into()),
+/// What became of one file a call named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Put on a shelf.
+    Added,
+    /// Already on one; not added again.
+    Held,
+    /// Its items are where it is now.
+    Moved,
+    /// No shelf had it where it was.
+    Unheld,
+    /// Nothing is there.
+    Missing,
+    /// The shelves share as many files as they may.
+    Full,
+    /// Its drive didn't answer in time: nothing was done, and nothing will
+    /// be. It may be asked again.
+    Unreachable,
+    /// Not the URI of a file on this computer, or a file named before in the
+    /// same call as going elsewhere.
+    Invalid,
+}
+
+impl Outcome {
+    /// Its name on the bus.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Held => "held",
+            Self::Moved => "moved",
+            Self::Unheld => "unheld",
+            Self::Missing => "missing",
+            Self::Full => "full",
+            Self::Unreachable => "unreachable",
+            Self::Invalid => "invalid",
         }
     }
 }
 
-/// What a call that looked at files did: the revision then, and the shelf
-/// the files are on (0: none, or not asked).
-pub type Landed = Result<(u64, u64), Refused>;
+/// What became of a file to add, and where it is: its shelf and its item
+/// there (0: on none).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landed {
+    pub outcome: Outcome,
+    pub shelf: u64,
+    pub item: u64,
+}
+
+impl From<Outcome> for Landed {
+    /// On no shelf.
+    fn from(outcome: Outcome) -> Self {
+        Self { outcome, shelf: 0, item: 0 }
+    }
+}
+
+/// No open shelf has the id a call names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoSuchShelf;
+
+/// What a call that names files did: the revision then, and what became of
+/// each file, in the order they were named.
+pub type Done<T> = (u64, Vec<T>);
 
 /// A call, already checked, to answer once it is done: what `List` says
 /// next includes it. They are to be done in the order they arrive, each
 /// before the next is begun. One dropped unanswered fails for its caller.
 #[derive(Debug)]
 pub enum Request {
-    List { reply: Sender<(u64, Vec<SharedShelf>)> },
+    List { reply: Sender<Listing> },
     /// Files for `shelf` (0: the newest open one).
-    Add { shelf: u64, paths: Vec<PathBuf>, reply: Sender<Landed> },
+    Add { shelf: u64, paths: Vec<PathBuf>, reply: Sender<Result<Done<Landed>, NoSuchShelf>> },
     Remove { items: HashSet<u64>, reply: Sender<u64> },
-    /// Files that are elsewhere now, by where they were.
-    Moved { files: HashMap<PathBuf, PathBuf>, reply: Sender<Landed> },
+    /// Files that are elsewhere now: where each was, once, and where it is
+    /// (`None`: nowhere a shelf can follow it to).
+    Moved { files: Vec<(PathBuf, Option<PathBuf>)>, reply: Sender<Done<Outcome>> },
 }
 
 /// The running service; dropping it ends the task and frees the name.
@@ -175,19 +230,27 @@ async fn serve(bus: &impl Fn() -> zbus::Result<zbus::connection::Builder<'static
     Ok(Ended::Dropped)
 }
 
-/// A shelf as listed: its id, whether it is minimized, its files (id, URI,
-/// whether a folder).
-type Listed = (u64, bool, Vec<(u64, String, bool)>);
+/// What a shelf or a file says besides, by name: nothing yet. A reader
+/// passes over the names it doesn't know.
+type More = HashMap<String, OwnedValue>;
+
+/// A file as listed: its id, URI, whether a folder, and what else it says.
+type ListedFile = (u64, String, bool, More);
+
+/// A shelf as listed: its id, whether it is minimized, what else it says,
+/// and its files.
+type Listed = (u64, bool, More, Vec<ListedFile>);
 
 /// A call that looks at files.
 #[derive(Clone, PartialEq, Eq)]
 enum Looks {
     Add(u64, Vec<PathBuf>),
-    Moved(HashMap<PathBuf, PathBuf>),
+    Moved(Vec<(PathBuf, Option<PathBuf>)>),
 }
 
 /// The answer to one, for everyone who asked the same (`None`: put away).
-type Answer = Shared<BoxFuture<'static, Option<Landed>>>;
+/// That to a `Moved` names no shelf.
+type Answer = Shared<BoxFuture<'static, Option<Result<Done<Landed>, NoSuchShelf>>>>;
 
 struct Shelf1 {
     requests: Sender<Request>,
@@ -218,32 +281,47 @@ impl Shelf1 {
     /// Asks what looks at files. A caller that gave up and asks again joins
     /// its first call while that still waits, unless something else was to
     /// change in between: files are looked at once.
-    async fn look(&self, looks: Looks) -> fdo::Result<(u64, u64)> {
+    async fn look(&self, looks: Looks) -> fdo::Result<Done<Landed>> {
         let answer = {
             let mut last = self.last();
             match last.as_ref().filter(|(same, answer)| *same == looks && answer.peek().is_none()) {
                 Some((_, answer)) => answer.clone(),
                 None => {
-                    let (reply, answer) = async_channel::bounded(1);
-                    self.hand_on(match looks.clone() {
-                        Looks::Add(shelf, paths) => Request::Add { shelf, paths, reply },
-                        Looks::Moved(files) => Request::Moved { files, reply },
-                    })?;
-                    let answer = async move { answer.recv().await.ok() }.boxed().shared();
+                    let answer = match looks.clone() {
+                        Looks::Add(shelf, paths) => {
+                            let (reply, answer) = async_channel::bounded(1);
+                            self.hand_on(Request::Add { shelf, paths, reply })?;
+                            async move { answer.recv().await.ok() }.boxed()
+                        }
+                        Looks::Moved(files) => {
+                            let (reply, answer) = async_channel::bounded(1);
+                            self.hand_on(Request::Moved { files, reply })?;
+                            async move { answer.recv().await.ok().map(|(revision, files)| Ok((revision, files.into_iter().map(Landed::from).collect()))) }.boxed()
+                        }
+                    }
+                    .shared();
                     *last = Some((looks, answer.clone()));
                     answer
                 }
             }
         };
-        let landed = answer.await;
+        let done = answer.await;
         // Its paths aren't kept past the answer.
         let mut last = self.last();
         if last.as_ref().is_some_and(|(_, answer)| answer.peek().is_some()) {
             *last = None;
         }
         drop(last);
-        Ok(landed.ok_or_else(put_away)??)
+        done.ok_or_else(put_away)?.map_err(|NoSuchShelf| fdo::Error::InvalidArgs("no open shelf has that id".into()))
     }
+}
+
+/// `done` of the files that were asked about, with `Invalid` in the places
+/// (`false` in `valid`) of those that weren't.
+fn in_places(valid: &[bool], done: Vec<Landed>) -> Vec<Landed> {
+    let mut done = done.into_iter();
+    // A holder that answers for fewer did nothing with the rest.
+    valid.iter().map(|valid| if *valid { done.next().unwrap_or(Outcome::Unreachable.into()) } else { Outcome::Invalid.into() }).collect()
 }
 
 fn put_away() -> fdo::Error {
@@ -257,24 +335,23 @@ fn at_most(max: usize, n: usize) -> fdo::Result<()> {
     Ok(())
 }
 
-fn local(uri: &str) -> fdo::Result<PathBuf> {
-    local_file(uri).ok_or_else(|| fdo::Error::InvalidArgs("not the URI of a file on this computer".into()))
-}
-
-#[zbus::interface(name = "org.mandara.Shelf1")]
+#[zbus::interface(name = "sh.mandara.Shelf1")]
 impl Shelf1 {
-    #[zbus(out_args("revision", "shelves"))]
-    async fn list(&self) -> fdo::Result<(u64, Vec<Listed>)> {
-        let (revision, shelves) = self.ask(|reply| Request::List { reply }).await?;
-        let shelves = shelves.into_iter().map(|s| (s.id, s.minimized, s.files.into_iter().map(|f| (f.id, file_uri(&f.path), f.dir)).collect())).collect();
-        Ok((revision, shelves))
+    #[zbus(out_args("revision", "cut", "shelves"))]
+    async fn list(&self) -> fdo::Result<(u64, bool, Vec<Listed>)> {
+        let listing = self.ask(|reply| Request::List { reply }).await?;
+        let file = |f: SharedFile| (f.id, file_uri(&f.path), f.dir, More::new());
+        let shelves = listing.shelves.into_iter().map(|s| (s.id, s.minimized, More::new(), s.files.into_iter().map(file).collect())).collect();
+        Ok((listing.revision, listing.cut, shelves))
     }
 
-    #[zbus(out_args("revision", "on"))]
-    async fn add(&self, shelf: u64, uris: Vec<String>) -> fdo::Result<(u64, u64)> {
+    #[zbus(out_args("revision", "files"))]
+    async fn add(&self, shelf: u64, uris: Vec<String>) -> fdo::Result<(u64, Vec<(&'static str, u64, u64)>)> {
         at_most(MAX_ADDED, uris.len())?;
-        let paths = uris.iter().map(|uri| local(uri)).collect::<fdo::Result<Vec<PathBuf>>>()?;
-        self.look(Looks::Add(shelf, paths)).await
+        let paths: Vec<Option<PathBuf>> = uris.iter().map(|uri| local_file(uri)).collect();
+        let valid: Vec<bool> = paths.iter().map(Option::is_some).collect();
+        let (revision, done) = self.look(Looks::Add(shelf, paths.into_iter().flatten().collect())).await?;
+        Ok((revision, in_places(&valid, done).into_iter().map(|l| (l.outcome.name(), l.shelf, l.item)).collect()))
     }
 
     #[zbus(out_args("revision"))]
@@ -286,11 +363,29 @@ impl Shelf1 {
         self.ask(|reply| Request::Remove { items, reply }).await
     }
 
-    #[zbus(out_args("revision"))]
-    async fn moved(&self, files: Vec<(String, String)>) -> fdo::Result<u64> {
+    #[zbus(out_args("revision", "files"))]
+    async fn moved(&self, files: Vec<(String, String)>) -> fdo::Result<(u64, Vec<&'static str>)> {
         at_most(MAX_SHARED, files.len())?;
-        let files = files.iter().map(|(from, to)| Ok((local(from)?, local(to)?))).collect::<fdo::Result<HashMap<PathBuf, PathBuf>>>()?;
-        self.look(Looks::Moved(files)).await.map(|(revision, _)| revision)
+        // Each file once: said again it is the same answer, said to be
+        // elsewhere too it isn't one.
+        let mut places: HashMap<PathBuf, usize> = HashMap::with_capacity(files.len());
+        let mut moves: Vec<(PathBuf, Option<PathBuf>)> = Vec::with_capacity(files.len());
+        let at: Vec<Option<usize>> = files
+            .iter()
+            .map(|(from, to)| {
+                let (from, to) = (local_file(from)?, local_file(to));
+                let place = *places.entry(from.clone()).or_insert(moves.len());
+                if place == moves.len() {
+                    moves.push((from, to));
+                    return Some(place);
+                }
+                (moves[place].1 == to).then_some(place)
+            })
+            .collect();
+        drop(places);
+        let (revision, done) = self.look(Looks::Moved(moves)).await?;
+        let became = |place: Option<usize>| place.map_or(Outcome::Invalid, |place| done.get(place).map_or(Outcome::Unreachable, |l| l.outcome));
+        Ok((revision, at.into_iter().map(|place| became(place).name()).collect()))
     }
 
     #[zbus(signal)]
@@ -303,6 +398,9 @@ impl Shelf1 {
 /// one through `.` or `..`.
 fn local_file(uri: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
+    if uri.len() > MAX_URI {
+        return None;
+    }
     let path = file_uri_path(uri)?;
     let bytes = path.as_os_str().as_bytes();
     let dots = bytes.split(|b| *b == b'/').any(|name| name == b"." || name == b"..");

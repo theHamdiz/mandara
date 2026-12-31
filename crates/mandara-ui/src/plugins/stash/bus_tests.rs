@@ -2,7 +2,7 @@
 
 use mandara_config::stash::ShelfView;
 
-use super::super::model::{ClosedShelf, Item, Shelf};
+use super::super::model::{ClosedShelf, Shelf};
 use super::*;
 
 fn file(path: &str) -> ItemKind {
@@ -30,7 +30,7 @@ fn only_files_are_shared_and_only_their_changes_are_told() {
     let text = ItemKind::Text { blob: "t.txt".into(), preview: String::new(), chars: 0, html: None };
     let mut s = state(vec![vec![file("/a"), link.clone()], vec![text]]);
     s.shelves[1].minimized = true;
-    let shelves = listed(&s);
+    let Listing { revision: 9, cut: false, shelves } = listed(&s, 9) else { panic!("{s:?}") };
     assert_eq!(shelves.iter().map(|s| (s.id, s.minimized, s.files.len())).collect::<Vec<_>>(), [(1, false, 1), (4, true, 0)]);
     assert_eq!(shelves[0].files[0], SharedFile { id: 2, path: "/a".into(), dir: false });
 
@@ -47,73 +47,96 @@ fn only_files_are_shared_and_only_their_changes_are_told() {
     assert_ne!(looks(&s), minimized);
 }
 
+/// What looking at `files` found, each there as it was asked for.
+fn there(files: &[&str]) -> Found<ItemKind> {
+    files.iter().map(|path| (path.into(), Some(Some(file(path))))).collect()
+}
+
+fn asked(files: &[&str]) -> Vec<PathBuf> {
+    files.iter().map(PathBuf::from).collect()
+}
+
+/// Each file has an answer of its own, and none is on the shelves twice.
 #[test]
-fn a_file_is_taken_once_whatever_shelf_it_is_on() {
+fn each_file_to_add_is_answered() {
     let s = state(vec![vec![file("/a")], vec![file("/b")]]);
-    let taken = fresh(&s, vec![file("/b"), file("/c"), file("/a"), file("/c"), file("/d")]);
-    assert_eq!(paths(&taken), ["/c", "/d"]);
-    // Up to what is shared in all.
-    let full = state(vec![(0..MAX_SHARED - 1).map(|n| file(&format!("/f/{n}"))).collect()]);
-    assert_eq!(paths(&fresh(&full, vec![file("/f/1"), file("/x"), file("/y")])), ["/x"]);
+    let names = asked(&["/b", "/c", "/gone", "/x/../a", "/c", "/hangs", "/d"]);
+    assert_eq!(unshelved(&s, &names), asked(&["/c", "/gone", "/x/../a", "/hangs", "/d"]), "one on a shelf isn't looked at");
+    let mut found = there(&["/c", "/d"]);
+    found.insert("/gone".into(), Some(None));
+    found.insert("/hangs".into(), None);
+    found.insert("/x/../a".into(), Some(Some(file("/a"))));
+    let (kinds, places) = sorted(&s, &names, found);
+    assert_eq!(paths(&kinds), ["/c", "/d"]);
+    let told: Vec<(&str, u64, u64)> = landed(&places, 3, &[50, 51]).iter().map(|l| (l.outcome.name(), l.shelf, l.item)).collect();
+    assert_eq!(told, [("held", 3, 4), ("added", 3, 50), ("missing", 0, 0), ("held", 1, 2), ("held", 3, 50), ("unreachable", 0, 0), ("added", 3, 51)]);
+    // Its shelf closed meanwhile: they can be asked again.
+    assert_eq!(landed(&places, 3, &[])[1], Outcome::Unreachable.into());
 }
 
 /// The user may drop more than is shared, and a file twice.
 #[test]
-fn what_is_dropped_past_the_shared_files_isnt_listed() {
+fn past_the_shared_files_the_list_says_so_and_nothing_is_added() {
     let dropped = |n: usize| (0..n).map(|_| file("/twice")).collect::<Vec<_>>();
-    let counts = |s: &StashState| listed(s).iter().map(|s| s.files.len()).collect::<Vec<_>>();
-    let s = state(vec![dropped(MAX_SHARED - 1), dropped(3), dropped(2)]);
-    assert_eq!(counts(&s), [MAX_SHARED - 1, 1, 0]);
-    assert!(fresh(&s, vec![file("/x")]).is_empty());
-    let s = state(vec![dropped(MAX_SHARED - 1)]);
-    assert_eq!(paths(&fresh(&s, vec![file("/x"), file("/y")])), ["/x"], "each counts, as listed");
-}
-
-#[test]
-fn files_already_shelved_are_answered_with_their_shelf() {
-    let s = state(vec![vec![file("/a")], vec![file("/b")]]);
-    let on = s.shelves[1].id;
-    assert_eq!(holder(&s, &[file("/c"), file("/b")]), on);
-    assert_eq!(holder(&s, &[file("/c")]), 0);
-    assert_eq!(holder(&s, &[]), 0);
-}
-
-/// A drive that hangs holds one thread, whatever is asked meanwhile, and
-/// what it finds after all is dropped.
-#[test]
-fn a_look_that_hangs_is_given_up_and_nothing_else_begun() {
-    const PATIENCE: Duration = Duration::from_secs(20);
-    let mut reader = Reader::new(Duration::from_millis(50));
-    let begun = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let look = |on: async_channel::Receiver<()>| {
-        let begun = begun.clone();
-        move || {
-            begun.fetch_add(1, Ordering::AcqRel);
-            let _ = on.recv_blocking();
-            std::thread::current().id()
-        }
+    let counts = |s: &StashState| {
+        let listing = listed(s, 1);
+        (listing.cut, listing.shelves.iter().map(|s| s.files.len()).collect::<Vec<_>>())
     };
-    let (drive, hangs) = async_channel::bounded::<()>(1);
-    runtime::block_on(async {
-        assert!(reader.read(look(hangs.clone())).await.is_none());
-        let asked = std::time::Instant::now();
-        for _ in 0..100 {
-            assert!(reader.read(look(hangs.clone())).await.is_none());
-        }
-        assert!(asked.elapsed() < reader.patience * 100, "they don't wait for it");
-        assert_eq!(begun.load(Ordering::Acquire), 1);
+    let added = |s: &StashState, files: &[&str]| {
+        let (kinds, places) = sorted(s, &asked(files), there(files));
+        (kinds.len(), places)
+    };
+    let full = Place::Not(Outcome::Full);
+    let s = state(vec![dropped(MAX_SHARED - 1), dropped(3), dropped(2)]);
+    assert_eq!(counts(&s), (true, vec![MAX_SHARED - 1, 1, 0]));
+    assert_eq!(added(&s, &["/x"]), (0, vec![full]));
+    let s = state(vec![dropped(MAX_SHARED - 1)]);
+    assert_eq!(counts(&s), (false, vec![MAX_SHARED - 1]));
+    assert_eq!(added(&s, &["/x", "/twice", "/y"]), (1, vec![Place::New(0), Place::On(1, 2), full]), "each counts, as listed");
+    let s = state(vec![dropped(MAX_SHARED), Vec::new()]);
+    assert_eq!(counts(&s), (false, vec![MAX_SHARED, 0]), "all of them fit");
+}
 
-        // The drive is back.
-        drop(drive);
-        reader.patience = PATIENCE;
-        let asked = std::time::Instant::now();
-        while reader.busy.load(Ordering::Acquire) {
-            assert!(asked.elapsed() < PATIENCE, "it ends");
-            runtime::sleep(Duration::from_millis(5)).await;
-        }
-        let on = reader.read(look(hangs.clone())).await.unwrap();
-        assert_eq!(reader.read(look(hangs)).await, Some(on), "one thread for all");
-    });
+/// Of files that moved, one that can't be followed is answered so and holds
+/// back only those that take its name.
+#[test]
+fn each_moved_file_is_answered() {
+    let mut s = state(vec![vec![file("/a"), file("/b"), file("/c"), file("/d"), file("/1"), file("/2")], vec![file("/closed")]]);
+    let closed = s.shelves.remove(1);
+    s.closed.push(ClosedShelf { shelf: closed, closed: 1 });
+    let files: Vec<(PathBuf, Option<PathBuf>)> = [
+        ("/a", Some("/z")),
+        ("/b", Some("/hangs")),
+        ("/c", Some("/gone")),
+        ("/d", None),
+        ("/nobody", Some("/y")),
+        ("/closed", Some("/back")),
+        // Two that changed places, and a third that takes the name of one
+        // that can't be followed.
+        ("/1", Some("/2")),
+        ("/2", Some("/1")),
+    ]
+    .into_iter()
+    .map(|(from, to)| (from.into(), to.map(PathBuf::from)))
+    .collect();
+    let (from, to) = sought(&s, &files);
+    assert_eq!(from, asked(&["/a", "/b", "/c", "/closed", "/1", "/2"]));
+    assert_eq!(to, asked(&["/z", "/hangs", "/gone", "/back", "/2", "/1"]));
+    let found = |missing: &[&str], hangs: &[&str]| -> Found<(PathBuf, String)> {
+        let find = |to: &PathBuf| match to.to_str().unwrap() {
+            to if hangs.contains(&to) => None,
+            to if missing.contains(&to) => Some(None),
+            to => Some(Some((to.into(), "text/plain".to_string()))),
+        };
+        from.iter().cloned().zip(to.iter().map(find)).collect()
+    };
+    let names = |outcomes: &[Outcome]| outcomes.iter().map(|o| o.name()).collect::<Vec<_>>();
+    let (outcomes, moved) = follows(&s, &files, found(&["/gone"], &["/hangs"]));
+    assert_eq!(names(&outcomes), ["moved", "unreachable", "missing", "invalid", "unheld", "moved", "moved", "moved"]);
+    assert_eq!(moved.len(), 4);
+    let (outcomes, moved) = follows(&s, &files, found(&["/gone"], &["/hangs", "/1"]));
+    assert_eq!(names(&outcomes)[6..], ["unreachable", "unreachable"], "or both would be the same file");
+    assert_eq!(moved.len(), 2);
 }
 
 #[test]
@@ -143,7 +166,7 @@ fn files_are_shelved_by_their_plain_path() {
     std::fs::write(root.join("far/report.txt"), b"x").unwrap();
     std::os::unix::fs::symlink(root.join("far/deep"), root.join("near/link")).unwrap();
     std::os::unix::fs::symlink(root.join("far/report.txt"), root.join("near/alias")).unwrap();
-    let shelved = |path: &str| ingest::by_reference(&[root.join(path)]).iter().filter_map(path_of).cloned().collect::<Vec<_>>();
+    let shelved = |path: &str| ingest::by_reference(&[], &root.join(path)).iter().filter_map(path_of).cloned().collect::<Vec<_>>();
     assert_eq!(shelved("near/../far/report.txt"), [root.join("far/report.txt")]);
     assert_eq!(shelved("far/.//deep/"), [root.join("far/deep")]);
     assert_eq!(shelved("near/link/../report.txt"), [root.join("far/report.txt")], "out of the folder the link leads to");
@@ -154,11 +177,13 @@ fn files_are_shelved_by_their_plain_path() {
 #[test]
 fn what_is_read_for_a_call_is_only_what_is_there() {
     let dir = tempfile::tempdir().unwrap();
-    let (here, gone) = (dir.path().join("it's 100% قائمة.png"), dir.path().join("gone"));
+    let (here, gone, pipe) = (dir.path().join("it's 100% قائمة.png"), dir.path().join("gone"), dir.path().join("pipe"));
     std::fs::write(&here, b"not a picture").unwrap();
-    let kinds = ingest::by_reference(&[gone.clone(), here.clone(), dir.path().to_path_buf()]);
-    assert!(matches!(&kinds[..], [ItemKind::File { path, dir: false, .. }, ItemKind::File { dir: true, .. }] if *path == here), "{kinds:?}");
-    let moved = ingest::moved(HashMap::from([("/a".into(), here.clone()), ("/b".into(), gone)]));
-    assert_eq!(moved.len(), 1);
-    assert_eq!(moved[std::path::Path::new("/a")].0, here);
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    assert!(matches!(ingest::by_reference(&[], &here), Some(ItemKind::File { path, dir: false, .. }) if path == here));
+    assert!(matches!(ingest::by_reference(&[], dir.path()), Some(ItemKind::File { dir: true, .. })));
+    assert!(ingest::by_reference(&[], &gone).is_none());
+    assert!(ingest::by_reference(&[], &pipe).is_some(), "without waiting for who writes to it");
+    assert_eq!(ingest::moved(&[], &here).unwrap().0, here);
+    assert!(ingest::moved(&[], &gone).is_none());
 }

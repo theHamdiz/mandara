@@ -87,24 +87,40 @@ impl Bus {
     }
 }
 
-/// A holder of one shelf, 7, as simple as can be.
+/// A holder of one shelf, 7, as simple as can be: files named `gone…` aren't
+/// there, those named `far…` are on a drive that doesn't answer.
 fn answer(calls: &Receiver<Request>, mut files: Vec<SharedFile>) {
     let mut revision = 1;
+    let there = |path: &Path| match path.file_name().unwrap().to_string_lossy() {
+        name if name.starts_with("gone") => Some(Outcome::Missing),
+        name if name.starts_with("far") => Some(Outcome::Unreachable),
+        _ => None,
+    };
     while let Ok(call) = calls.recv_blocking() {
         match call {
             Request::List { reply } => {
-                let _ = reply.send_blocking((revision, vec![SharedShelf { id: 7, minimized: true, files: files.clone() }]));
+                let shelves = vec![SharedShelf { id: 7, minimized: true, files: files.clone() }];
+                let _ = reply.send_blocking(Listing { revision, cut: files.len() == MAX_SHARED, shelves });
             }
             Request::Add { shelf, paths, reply } => {
                 if shelf != 0 && shelf != 7 {
-                    let _ = reply.send_blocking(Err(Refused::NoSuchShelf));
+                    let _ = reply.send_blocking(Err(NoSuchShelf));
                     continue;
                 }
                 revision += 1;
-                for path in paths {
-                    files.push(SharedFile { id: files.len() as u64 + 1, path, dir: false });
-                }
-                let _ = reply.send_blocking(Ok((revision, 7)));
+                let mut add = |path: PathBuf| {
+                    if let Some(not) = there(&path) {
+                        return not.into();
+                    }
+                    if let Some(held) = files.iter().find(|f| f.path == path) {
+                        return Landed { outcome: Outcome::Held, shelf: 7, item: held.id };
+                    }
+                    let id = files.len() as u64 + 1;
+                    files.push(SharedFile { id, path, dir: false });
+                    Landed { outcome: Outcome::Added, shelf: 7, item: id }
+                };
+                let done = paths.into_iter().map(&mut add).collect();
+                let _ = reply.send_blocking(Ok((revision, done)));
             }
             Request::Remove { items, reply } => {
                 revision += 1;
@@ -113,12 +129,17 @@ fn answer(calls: &Receiver<Request>, mut files: Vec<SharedFile>) {
             }
             Request::Moved { files: moved, reply } => {
                 revision += 1;
-                for file in &mut files {
-                    if let Some(to) = moved.get(&file.path) {
-                        file.path = to.clone();
+                let mut follow = |(from, to): (PathBuf, Option<PathBuf>)| {
+                    let Some(to) = to else { return Outcome::Invalid };
+                    if let Some(not) = there(&to) {
+                        return not;
                     }
-                }
-                let _ = reply.send_blocking(Ok((revision, 0)));
+                    let Some(file) = files.iter_mut().find(|f| f.path == from) else { return Outcome::Unheld };
+                    file.path = to;
+                    Outcome::Moved
+                };
+                let done = moved.into_iter().map(&mut follow).collect();
+                let _ = reply.send_blocking((revision, done));
             }
         }
     }
@@ -139,6 +160,18 @@ fn refused(result: &zbus::Result<impl std::fmt::Debug>, error: &str) {
     }
 }
 
+/// What `List`, `Add` and `Moved` answer.
+type Lists = (u64, bool, Vec<Listed>);
+type Adds = (u64, Vec<(String, u64, u64)>);
+type Moves = (u64, Vec<String>);
+
+fn added(answer: &Adds) -> Vec<(&str, u64, u64)> {
+    answer.1.iter().map(|(outcome, shelf, item)| (outcome.as_str(), *shelf, *item)).collect()
+}
+
+/// URIs that aren't of a file on this computer.
+const NO_FILES: [&str; 8] = ["https://example.org/a", "file://elsewhere/a", "file:///a/../b", "file:///a%00b", "file:///", "/a", "file:///bad%zz", ""];
+
 #[test]
 fn a_file_manager_lists_adds_takes_off_and_follows() {
     let Some(bus) = Bus::new() else { return };
@@ -146,27 +179,24 @@ fn a_file_manager_lists_adds_takes_off_and_follows() {
     let server = bus.serve(vec![SharedFile { id: 1, path: odd.clone(), dir: true }]);
     runtime::block_on(async {
         let conn = bus.client().await;
-        let listed: (u64, Vec<Listed>) = call(&conn, "List", &()).await.unwrap();
-        assert_eq!(listed, (1, vec![(7, true, vec![(1, file_uri(&odd), true)])]));
+        let listed: Lists = call(&conn, "List", &()).await.unwrap();
+        assert_eq!(listed, (1, false, vec![(7, true, More::new(), vec![(1, file_uri(&odd), true, More::new())])]));
 
-        let on: (u64, u64) = call(&conn, "Add", &(0u64, vec!["file:///home/u/a%20b"])).await.unwrap();
-        assert_eq!(on, (2, 7));
-        let revision: u64 = call(&conn, "Moved", &(vec![("file:///home/u/a%20b", "file://localhost/home/u/c")],)).await.unwrap();
-        assert_eq!(revision, 3);
+        let answer: Adds = call(&conn, "Add", &(0u64, vec!["file:///home/u/a%20b"])).await.unwrap();
+        assert_eq!((answer.0, added(&answer)), (2, vec![("added", 7, 2)]));
+        let moved: Moves = call(&conn, "Moved", &(vec![("file:///home/u/a%20b", "file://localhost/home/u/c")],)).await.unwrap();
+        assert_eq!(moved, (3, vec!["moved".to_string()]));
         let revision: u64 = call(&conn, "Remove", &(vec![1u64, 99],)).await.unwrap();
         assert_eq!(revision, 4);
-        let listed: (u64, Vec<Listed>) = call(&conn, "List", &()).await.unwrap();
-        assert_eq!(listed, (4, vec![(7, true, vec![(2, "file:///home/u/c".into(), false)])]));
+        let listed: Lists = call(&conn, "List", &()).await.unwrap();
+        assert_eq!(listed, (4, false, vec![(7, true, More::new(), vec![(2, "file:///home/u/c".into(), false, More::new())])]));
 
-        // Checked and bounded before it gets to the shelves.
-        for uri in ["https://example.org/a", "file://elsewhere/a", "file:///a/../b", "file:///a%00b", "file:///", "/a", "file:///bad%zz"] {
-            refused(&call::<_, (u64, u64)>(&conn, "Add", &(0u64, vec!["file:///good", uri])).await, "InvalidArgs");
-            refused(&call::<_, u64>(&conn, "Moved", &(vec![("file:///good", uri)],)).await, "InvalidArgs");
-        }
-        refused(&call::<_, (u64, u64)>(&conn, "Add", &(8u64, vec!["file:///good"])).await, "InvalidArgs");
-        refused(&call::<_, (u64, u64)>(&conn, "Add", &(0u64, vec!["file:///good"; MAX_ADDED + 1])).await, "LimitsExceeded");
+        // Bounded before it gets to the shelves.
+        refused(&call::<_, Adds>(&conn, "Add", &(8u64, vec!["file:///good"])).await, "InvalidArgs");
+        refused(&call::<_, Adds>(&conn, "Add", &(0u64, vec!["file:///good"; MAX_ADDED + 1])).await, "LimitsExceeded");
         refused(&call::<_, u64>(&conn, "Remove", &(vec![1u64; MAX_SHARED + 1],)).await, "LimitsExceeded");
-        let listed: (u64, Vec<Listed>) = call(&conn, "List", &()).await.unwrap();
+        refused(&call::<_, Moves>(&conn, "Moved", &(vec![("file:///a", "file:///b"); MAX_SHARED + 1],)).await, "LimitsExceeded");
+        let listed: Lists = call(&conn, "List", &()).await.unwrap();
         assert_eq!(listed.0, 4, "nothing of a refused call was done");
 
         // Many changes, one word of the last.
@@ -190,16 +220,52 @@ fn a_file_manager_lists_adds_takes_off_and_follows() {
     });
 }
 
+/// One file that is refused or can't be reached never fails the others.
 #[test]
-fn five_thousand_files_are_listed_at_once() {
+fn each_file_of_a_call_has_its_own_answer() {
+    let Some(bus) = Bus::new() else { return };
+    let _server = bus.serve(vec![SharedFile { id: 1, path: "/held".into(), dir: false }]);
+    let long = format!("file:///{}", "a".repeat(MAX_URI));
+    runtime::block_on(async {
+        let conn = bus.client().await;
+        let mut uris = vec!["file:///a", "file:///far", "file:///held", "file:///gone"];
+        uris.extend(NO_FILES);
+        uris.extend([long.as_str(), "file:///b"]);
+        let answer: Adds = call(&conn, "Add", &(7u64, uris)).await.unwrap();
+        let mut expected = vec![("added", 7, 2), ("unreachable", 0, 0), ("held", 7, 1), ("missing", 0, 0)];
+        expected.extend(vec![("invalid", 0, 0); NO_FILES.len() + 1]);
+        expected.push(("added", 7, 3));
+        assert_eq!(added(&answer), expected);
+
+        let mut moves = vec![("file:///a", "file:///a2"), ("file:///b", "file:///far"), ("file:///held", "file:///gone"), ("file:///nobody", "file:///x")];
+        // Said twice it is one; said to be elsewhere too, it isn't.
+        moves.extend([("file:///a", "file:///a2"), ("file:///a", "file:///a3")]);
+        moves.extend(NO_FILES.iter().flat_map(|uri| [("file:///b", *uri), (*uri, "file:///b2")]));
+        let answer: Moves = call(&conn, "Moved", &(moves,)).await.unwrap();
+        assert_eq!(answer.1[..6], ["moved", "unreachable", "missing", "unheld", "moved", "invalid"]);
+        assert!(answer.1[6..].iter().all(|o| o == "invalid") && answer.1.len() == 6 + 2 * NO_FILES.len());
+        let answer: Moves = call(&conn, "Moved", &(vec![("file:///b", "/no"), ("file:///held", "file:///there")],)).await.unwrap();
+        assert_eq!(answer.1, ["invalid", "moved"]);
+
+        // None of them a file: still an answer each.
+        let answer: Adds = call(&conn, "Add", &(0u64, vec!["no"; 3])).await.unwrap();
+        assert_eq!(added(&answer), [("invalid", 0, 0); 3]);
+        let answer: Adds = call(&conn, "Add", &(0u64, Vec::<&str>::new())).await.unwrap();
+        assert!(answer.1.is_empty());
+    });
+}
+
+#[test]
+fn five_thousand_files_are_listed_at_once_and_the_list_says_there_are_more() {
     let Some(bus) = Bus::new() else { return };
     let files = (1..=MAX_SHARED as u64).map(|id| SharedFile { id, path: format!("/home/u/صور/{id}.jpg").into(), dir: false }).collect();
     let _server = bus.serve(files);
     runtime::block_on(async {
         let conn = bus.client().await;
-        let (_, shelves): (u64, Vec<Listed>) = call(&conn, "List", &()).await.unwrap();
-        assert_eq!(shelves[0].2.len(), MAX_SHARED);
-        assert_eq!(local_file(&shelves[0].2[41].1), Some("/home/u/صور/42.jpg".into()));
+        let (_, cut, shelves): Lists = call(&conn, "List", &()).await.unwrap();
+        assert!(cut);
+        assert_eq!(shelves[0].3.len(), MAX_SHARED);
+        assert_eq!(local_file(&shelves[0].3[41].1), Some("/home/u/صور/42.jpg".into()));
     });
 }
 
@@ -210,7 +276,7 @@ fn the_name_is_taken_over_and_comes_back_with_the_bus() {
     let Some(mut bus) = Bus::new() else { return };
     let file = |id| vec![SharedFile { id, path: "/a".into(), dir: false }];
     let first = bus.serve(file(1));
-    let holder = async |conn: &Connection| call::<_, (u64, Vec<Listed>)>(conn, "List", &()).await.unwrap().1[0].2[0].0;
+    let holder = async |conn: &Connection| call::<_, Lists>(conn, "List", &()).await.unwrap().2[0].3[0].0;
     let conn = runtime::block_on(bus.client());
     let second = bus.serve(file(2));
     runtime::block_on(async {
@@ -251,19 +317,21 @@ fn a_call_asked_again_joins_the_one_that_waits() {
         let conn = bus.client().await;
         let add = |uri: &'static str| {
             let conn = conn.clone();
-            async move { call::<_, (u64, u64)>(&conn, "Add", &(0u64, vec![uri])).await }
+            async move { call::<_, Adds>(&conn, "Add", &(0u64, vec![uri])).await }
         };
         let taken = async || runtime::timeout(PATIENCE, calls.recv()).await.unwrap().unwrap();
+        let on = |item: u64| vec![Landed { outcome: Outcome::Added, shelf: 7, item }];
+        let told = |revision: u64, item: u64| (revision, vec![("added".to_string(), 7, item)]);
         let none_more = async || assert!(runtime::timeout(SETTLE * 4, calls.recv()).await.is_none());
 
         let first = (add("file:///a"), add("file:///a"), async {
             let Request::Add { paths, reply, .. } = taken().await else { panic!("not an Add") };
             assert_eq!(paths, [PathBuf::from("/a")]);
             none_more().await;
-            reply.send(Ok((2, 7))).await.unwrap();
+            reply.send(Ok((2, on(1)))).await.unwrap();
         });
         let (one, same, ()) = futures::join!(first.0, first.1, first.2);
-        assert_eq!((one.unwrap(), same.unwrap()), ((2, 7), (2, 7)));
+        assert_eq!((one.unwrap(), same.unwrap()), (told(2, 1), told(2, 1)));
 
         // Answered, it is asked anew; and so it is past a Remove.
         let begun = Instant::now();
@@ -275,27 +343,27 @@ fn a_call_asked_again_joins_the_one_that_waits() {
                 let asked = add("file:///a");
                 let answered = async {
                     let Request::Add { reply: anew, .. } = taken().await else { panic!("not an Add") };
-                    slow.send(Err(Refused::NoAnswer)).await.unwrap();
+                    slow.send(Ok((2, vec![Outcome::Unreachable.into()]))).await.unwrap();
                     reply.send(3).await.unwrap();
-                    anew.send(Ok((4, 7))).await.unwrap();
+                    anew.send(Ok((4, on(2)))).await.unwrap();
                 };
                 futures::join!(asked, answered).0
             };
             futures::join!(removed, again)
         };
         let (failed, (removed, anew)) = futures::join!(add("file:///a"), later);
-        refused(&failed, "Failed");
-        assert_eq!((removed.unwrap(), anew.unwrap()), (3, (4, 7)));
+        assert_eq!(failed.unwrap().1, [("unreachable".to_string(), 0, 0)]);
+        assert_eq!((removed.unwrap(), anew.unwrap()), (3, told(4, 2)));
         assert!(begun.elapsed() < PATIENCE);
 
         // Nobody takes them: past what may wait, a call is refused at once.
-        let lists = futures::future::join_all((0..=REQUESTS_QUEUED).map(|_| call::<_, (u64, Vec<Listed>)>(&conn, "List", &())));
+        let lists = futures::future::join_all((0..=REQUESTS_QUEUED).map(|_| call::<_, Lists>(&conn, "List", &())));
         let answers = async {
             runtime::sleep(SETTLE * 4).await;
             assert_eq!(calls.len(), REQUESTS_QUEUED);
             while let Ok(call) = calls.try_recv() {
                 let Request::List { reply } = call else { panic!("not a List") };
-                reply.send((4, Vec::new())).await.unwrap();
+                reply.send(Listing::default()).await.unwrap();
             }
         };
         let (lists, ()) = futures::join!(lists, answers);

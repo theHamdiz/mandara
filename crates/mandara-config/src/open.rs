@@ -104,6 +104,10 @@ pub fn mime_type_in(mime_dirs: &[PathBuf], path: &Path) -> String {
     if let Some(t) = glob_type(mime_dirs, &name) {
         return t;
     }
+    // Only a file is read: opening a pipe waits for whoever writes to it.
+    if !path.is_file() {
+        return UNKNOWN.into();
+    }
     let mut head = Vec::new();
     let read = std::fs::File::open(path).and_then(|f| f.take(SNIFF_BYTES).read_to_end(&mut head));
     // Text: no NUL bytes, and valid UTF-8 up to a character the read cut.
@@ -577,6 +581,10 @@ mod tests {
         assert_eq!(mime_type_in(&f.env.mime_dirs, &f.file("LICENSE", b"MIT License\n")), "text/plain");
         assert_eq!(mime_type_in(&f.env.mime_dirs, &f.file("blob", &[0x7f, b'E', 0, 1])), "application/octet-stream");
         assert_eq!(mime_type_in(&[], &f.file("empty", b"")), "text/plain");
+        // A pipe isn't waited for.
+        let pipe = f.root().join("files/pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        assert_eq!(mime_type_in(&[], &pipe), "application/octet-stream");
     }
 
     #[test]
