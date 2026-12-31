@@ -6,6 +6,12 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[features]
+# rav1d's AVX2, AVX-512 and NEON code, picked while it runs; x86-64 builds need
+# nasm. The programs that play video turn it on. Tools that only share a crate
+# with them (xtask, the config checks) build without an assembler.
+asm = ["rav1d/asm", "rav1d/asm_arm64_dotprod", "rav1d/asm_arm64_i8mm", "rav1d/asm_arm64_sve2"]
+
 [dependencies]
 rav1d.workspace = true
 image.workspace = true

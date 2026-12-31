@@ -160,8 +160,9 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 # `asm`: hand-written SSE, AVX2 and AVX-512 (assembled by nasm) or NEON code,
 # picked for the processor at run time: five times faster than without.
 rav1e = { version = "0.8", default-features = false, features = ["asm", "threading"] }
-# AV1 decoder (the Rust port of dav1d), with dav1d's own processor code as above.
-rav1d = { version = "1.1", default-features = false, features = ["asm", "asm_arm64_dotprod", "asm_arm64_i8mm", "asm_arm64_sve2", "bitdepth_8", "bitdepth_16"] }
+# AV1 decoder (the Rust port of dav1d). dav1d's own processor code is the `asm`
+# feature of mandara-media.
+rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 # Lean: no `parallel-compilation` (a rayon pool for a one-time compile —
 # compiled plugins are cached on disk), no cache/pooling/profiling/WASI-p1.
 wasmtime = { version = "52", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
