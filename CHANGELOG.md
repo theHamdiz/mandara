@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.78.2 — 2026-12-31
+
 Every built-in plugin was gone through, line by line, to do less work: the bar,
 its panels, the sidebar and the desktop now draw only what changed. Video
 wallpapers and screen recordings use what your processor is best at, and updates
