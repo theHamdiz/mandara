@@ -76,7 +76,7 @@ impl SessionAction {
     pub fn describe(self) -> &'static str {
         match self {
             SessionAction::Lock => "login1.Session.Lock",
-            SessionAction::Logout => "compositor quit / Plasma's logout / login1.Session.Terminate",
+            SessionAction::Logout => "compositor quit / the desktop's logout / login1.Session.Terminate",
             SessionAction::Suspend => "login1.Manager.Suspend",
             SessionAction::Hibernate => "login1.Manager.Hibernate",
             SessionAction::Reboot => "login1.Manager.Reboot",
@@ -86,8 +86,8 @@ impl SessionAction {
 
     /// Runs the action over logind's D-Bus API (no external tools). Logout
     /// asks the running compositor to quit first (MangoWM, Niri, Hyprland,
-    /// Sway), or Plasma to log out; only when neither answers does it fall
-    /// back to logind `Session.Terminate`.
+    /// Sway), or Plasma or COSMIC to log out; only when neither answers does
+    /// it fall back to logind `Session.Terminate`.
     ///
     /// Blocks the calling thread (D-Bus round trips, compositor sockets):
     /// call it from a worker thread, never from the UI or a service task.
@@ -99,6 +99,12 @@ impl SessionAction {
     /// restores it when the compositor exits or the machine goes down).
     pub fn ends_session(self) -> bool {
         matches!(self, SessionAction::Logout | SessionAction::Reboot | SessionAction::Shutdown)
+    }
+
+    /// Whether the desktop shows its own way out: Plasma's logout screen, and
+    /// apps that ask about unsaved work, which nothing may cover.
+    pub fn desktop_shows_it(self) -> bool {
+        self == SessionAction::Logout && DesktopLogout::current() == Some(DesktopLogout::Plasma)
     }
 
     async fn call(self) -> Result<(), String> {
@@ -116,22 +122,24 @@ impl SessionAction {
                     tracing::info!("log out: {how}");
                     return Ok(());
                 }
-                Err(CompositorQuit::Unreachable(_)) if in_plasma(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()) => {
-                    let asked = match crate::runtime::session().await {
-                        Ok(conn) => plasma_logout(&conn).await,
-                        Err(e) => Err(e),
-                    };
-                    match asked {
-                        Ok(()) => {
-                            tracing::info!("log out: Plasma's own logout");
-                            return Ok(());
+                // No compositor socket, or a stale one: the desktop's own
+                // logout, or logind ends the session instead.
+                Err(CompositorQuit::Unreachable(e)) => match DesktopLogout::current() {
+                    Some(desktop) => {
+                        let asked = match crate::runtime::session().await {
+                            Ok(conn) => desktop.ask(&conn).await,
+                            Err(e) => Err(e),
+                        };
+                        match asked {
+                            Ok(()) => {
+                                tracing::info!("log out: {desktop:?}'s own logout");
+                                return Ok(());
+                            }
+                            Err(e) => tracing::warn!("log out: {desktop:?} didn't answer ({e}); asking logind"),
                         }
-                        Err(e) => tracing::warn!("log out: Plasma didn't answer ({e}); asking logind"),
                     }
-                }
-                // No compositor socket, or a stale one: end the session
-                // through logind instead.
-                Err(CompositorQuit::Unreachable(e)) => tracing::warn!("log out: {e}; asking logind"),
+                    None => tracing::warn!("log out: {e}; asking logind"),
+                },
                 Err(CompositorQuit::Refused { call, error }) => {
                     return Err(tf("{action} failed ({call}): {error}", &[("action", &self.label()), ("call", &call), ("error", &error)]));
                 }
@@ -157,7 +165,9 @@ impl SessionAction {
                 // for), not logind's "auto" guess.
                 let path = crate::logind::session_path(&conn).await.map_err(err)?;
                 let session = proxy(&conn, DEST, path.as_str(), SESSION).await.map_err(err)?;
+                // COSMIC starts a compositor that is asked to quit again.
                 if self == SessionAction::Logout
+                    && DesktopLogout::current().is_none()
                     && session.get_property::<String>("Service").await.is_ok_and(|service| started_by_sddm(&service))
                     && let Some(compositor) = mandara_compositor::detect().and_then(|_| mandara_compositor::display_server_pid())
                     && end_process(compositor, COMPOSITOR_QUITS_WITHIN).await
@@ -223,9 +233,45 @@ enum CompositorQuit {
     Refused { call: String, error: String },
 }
 
-/// Whether `desktops` (`XDG_CURRENT_DESKTOP`) names Plasma.
-fn in_plasma(desktops: Option<&str>) -> bool {
-    desktops.is_some_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("KDE")))
+/// A desktop whose session manager logs out itself, on the session bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DesktopLogout {
+    /// As its own menu does: apps may ask about unsaved work, then the
+    /// session ends.
+    Plasma,
+    Cosmic,
+}
+
+impl DesktopLogout {
+    /// The desktop this session runs, if it is one of them.
+    fn current() -> Option<Self> {
+        Self::named(&std::env::var("XDG_CURRENT_DESKTOP").ok()?)
+    }
+
+    /// The first of `desktops` (`XDG_CURRENT_DESKTOP`) that is one of them.
+    fn named(desktops: &str) -> Option<Self> {
+        desktops.split(':').find_map(|d| match d {
+            d if d.eq_ignore_ascii_case("KDE") => Some(Self::Plasma),
+            d if d.eq_ignore_ascii_case("COSMIC") => Some(Self::Cosmic),
+            _ => None,
+        })
+    }
+
+    /// The bus name (its interface too), the object and the method.
+    fn call(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Plasma => ("org.kde.Shutdown", "/Shutdown", "logout"),
+            Self::Cosmic => ("com.system76.CosmicSession", "/com/system76/CosmicSession", "Exit"),
+        }
+    }
+
+    /// Asks it to log out. Plasma answers before it asks the apps.
+    async fn ask(self, conn: &zbus::Connection) -> zbus::Result<()> {
+        const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+        let (name, object, method) = self.call();
+        let call = async { crate::actor::proxy(conn, name, object, name).await?.call::<_, _, ()>(method, &()).await };
+        crate::runtime::timeout(ANSWER_WITHIN, call).await.unwrap_or_else(|| Err(zbus::Error::Failure("no answer".into())))
+    }
 }
 
 /// Whether SDDM started the session (its logind `Service`: `sddm`,
@@ -255,18 +301,6 @@ async fn end_process(pid: u32, within: std::time::Duration) -> bool {
         }
     };
     crate::runtime::timeout(within, gone).await.is_some()
-}
-
-/// Logs out of Plasma as its own menu does: apps may ask about unsaved work,
-/// then its session ends by itself.
-async fn plasma_logout(conn: &zbus::Connection) -> zbus::Result<()> {
-    // The service is started for the call, and answers before apps are asked.
-    const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
-    let call = async {
-        let shutdown = crate::actor::proxy(conn, "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown").await?;
-        shutdown.call::<_, _, ()>("logout", &()).await
-    };
-    crate::runtime::timeout(ANSWER_WITHIN, call).await.unwrap_or_else(|| Err(zbus::Error::Failure("no answer".into())))
 }
 
 /// Asks the running compositor to quit so its session wrapper (niri-session,
@@ -609,12 +643,20 @@ mod tests {
         assert_eq!(mango_reply_error(""), None);
     }
 
-    struct PlasmaShutdown(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    /// Counts the logouts it was asked for.
+    struct Asked(std::sync::Arc<std::sync::atomic::AtomicUsize>);
     #[zbus::interface(name = "org.kde.Shutdown")]
-    impl PlasmaShutdown {
+    impl Asked {
         #[zbus(name = "logout")]
         fn logout(&self) {
             self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    struct Cosmic(Asked);
+    #[zbus::interface(name = "com.system76.CosmicSession")]
+    impl Cosmic {
+        fn exit(&self) {
+            self.0.logout();
         }
     }
 
@@ -643,12 +685,16 @@ mod tests {
         assert!(!crate::runtime::block_on(end_process(0, COMPOSITOR_QUITS_WITHIN)) && !crate::runtime::block_on(end_process(1, COMPOSITOR_QUITS_WITHIN)));
     }
 
-    /// Plasma logs out itself; ending its session through logind left SDDM on
-    /// a black screen (#616).
+    /// Plasma and COSMIC log out themselves; ending Plasma's session through
+    /// logind left SDDM on a black screen (#616), and COSMIC starts its
+    /// compositor again.
     #[test]
-    fn logout_on_plasma_is_plasmas_own() {
-        assert!(in_plasma(Some("KDE")) && in_plasma(Some("mandara:KDE")));
-        assert!(!in_plasma(None) && !in_plasma(Some("niri")) && !in_plasma(Some("")));
+    fn desktops_with_a_logout_of_their_own_use_it() {
+        assert_eq!(DesktopLogout::named("KDE"), Some(DesktopLogout::Plasma));
+        assert_eq!(DesktopLogout::named("mandara:kde"), Some(DesktopLogout::Plasma));
+        assert_eq!(DesktopLogout::named("COSMIC"), Some(DesktopLogout::Cosmic));
+        assert_eq!(DesktopLogout::named("niri"), None);
+        assert_eq!(DesktopLogout::named(""), None);
         crate::runtime::block_on(async {
             let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -656,13 +702,17 @@ mod tests {
                 .server(zbus::Guid::generate())
                 .unwrap()
                 .p2p()
-                .serve_at("/Shutdown", PlasmaShutdown(asked.clone()))
+                .serve_at("/Shutdown", Asked(asked.clone()))
+                .unwrap()
+                .serve_at("/com/system76/CosmicSession", Cosmic(Asked(asked.clone())))
                 .unwrap();
             let client = zbus::connection::Builder::async_io_unix_stream(client).p2p();
             let (client, server) = futures::join!(crate::runtime::connect(client), crate::runtime::connect(server));
             let (client, _server) = (client.unwrap(), server.unwrap());
-            plasma_logout(&client).await.unwrap();
-            assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+            for (n, desktop) in [DesktopLogout::Plasma, DesktopLogout::Cosmic].into_iter().enumerate() {
+                desktop.ask(&client).await.unwrap();
+                assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), n + 1);
+            }
         });
     }
 

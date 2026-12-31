@@ -220,7 +220,9 @@ pub fn run(entry: &SessionEntry, cfg: &ShellConfig, cx: &mut App) -> Result<(), 
     let (label, icon) = (entry_label(&entry), kind_icon(entry.kind));
     let (done, outcome) = async_channel::bounded::<String>(1);
     // Ending the session fades the screens to the console's colour first.
-    let cover = (before_hook(entry.kind).is_some() && !sleep::dry_run()).then(|| super::session_fade::cover(cx));
+    // Not over a desktop that shows its own way out, and its prompts.
+    let desktop_shows_it = entry.kind == SessionEntryKind::Logout && SessionAction::Logout.desktop_shows_it();
+    let cover = (before_hook(entry.kind).is_some() && !desktop_shows_it && !sleep::dry_run()).then(|| super::session_fade::cover(cx));
     std::thread::Builder::new()
         .name("mandara-session".into())
         .spawn(move || {

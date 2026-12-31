@@ -14,7 +14,7 @@ Logging out brings you back to SDDM's login screen, on Plasma and elsewhere.
   out* now does what Plasma's own does: apps can ask about unsaved work, and
   SDDM's login screen comes back.
 - **SDDM's login screen comes back after logging out of the other compositors
-  too**, such as labwc, River or COSMIC.
+  too**, such as labwc or River, and COSMIC logs out as its own menu does.
 
 ## 0.80.0 — 2026-12-31
 
