@@ -6,25 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara and Skwir, its Files app, share more: one shelf for the files you
-gather, and one list of the apps you install.
+The desktop's shelves and the shelf in Skwir, Mandara's Files app, are one.
 
 ### New
 
 - **One shelf for the desktop and Files.** With Stash on, its floating shelves
-  and the shelf in skwir, Mandara's Files app, hold the same files: drop a file
-  on either and it's on both, take it off either and it's gone from both, and a
-  file you rename in Files stays on the shelf. It works from skwir's next
-  version on; *Open in Files* in a shelf's menu shows it there. Other file
-  managers can join in:
+  and Skwir's shelf hold the same files: drop a file on either and it's on both,
+  take it off either and it's gone from both, and a file you rename in Files
+  stays on the shelf. It works from Skwir's next version on; *Open in Files* in
+  a shelf's menu shows it there. Other file managers can join in:
   [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus).
 
 ### Improved
 
-- **Apps installed from Skwir are Mandara's too.** Mandara and Skwir now share
-  the list of apps installed from files, so whichever one you install an app
-  with, the other shows it and removes exactly its files. Apps Skwir installed
-  before you had Mandara are listed as well, with a Skwir badge.
 - **Show in folder on a shelf selects the file** instead of only opening its
   folder.
 
@@ -34,6 +28,20 @@ gather, and one list of the apps you install.
   file whose name isn't valid text could lose every shelf at the next start.
 - **A shelf's shadow fades out** on light windows instead of ending in a faint
   square.
+
+## 0.79.0 — 2026-12-31
+
+Mandara and Skwir, its Files app, keep one list of the apps you install.
+
+### Improved
+
+- **Apps installed from Skwir are Mandara's too.** Mandara and Skwir now share
+  the list of apps installed from files, so whichever one you install an app
+  with, the other shows it and removes exactly its files. Apps Skwir installed
+  before you had Mandara are listed as well, with a Skwir badge.
+
+### Fixed
+
 - **A damaged list of installed apps is never replaced.** When Mandara can't
   read the list, it now says so and leaves the file alone. Nothing in it is
   lost, and nothing is installed that Mandara couldn't remove again later.
