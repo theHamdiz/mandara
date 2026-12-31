@@ -403,6 +403,12 @@ mod tests {
                 }
             }
         }
+        // The website names each of them, but for the faith plugins, which
+        // have a place of their own in the guides.
+        let homepage = include_str!("../../../index.html");
+        for area in Area::ALL.into_iter().filter(|a| *a != Area::Faith) {
+            assert_eq!(homepage.matches(&format!("title=\"shell.control:{}\"", area.id())).count(), 1, "index.html lists the {} area", area.id());
+        }
         for state in shell_control::WATCHED {
             assert!(guide.replace('\n', " ").contains(&format!("`{state}`")), "PLUGINS.md says that `{state}` can be followed");
         }

@@ -29,5 +29,5 @@ pub fn is_true(json: &str, key: &str) -> bool {
 /// `{"command": [words]}`, the payload of `run` and `subscribe`. The words
 /// here are the plugin's own (names and numbers), so nothing needs escaping.
 pub fn command(words: &[&str]) -> String {
-    format!("{{\"command\": [\"{}\"]}}", words.join("\", \""))
+    ["{\"command\": [\"", &words.join("\", \""), "\"]}"].concat()
 }

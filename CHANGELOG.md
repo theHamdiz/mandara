@@ -17,13 +17,15 @@ you decide, one part of the shell at a time, which of them may.
   part of the shell is its own permission in Studio, off until you switch it on.
   Before a plugin turns off the computer, installs or removes software, runs a
   program, opens files or goes to a web address it picked, Mandara shows you the
-  exact command and asks, every time. Passwords, permissions, other plugins and Mandara's settings file stay
-  out of reach.
+  exact command and asks, every time. Passwords, permissions, other plugins and
+  Mandara's settings file stay out of reach.
 - **Plugin makers can see what each command needs.** `mandara commands --json`
   names the permission and how careful Mandara is with it, and live states such
   as the volume or the open windows arrive as they change. The new Quick
   controls example, a volume slider with switches for a bar or a side bar, shows
-  how it all fits together.
+  how it all fits together. The website has a section on building plugins, and
+  [one file for AI agents](https://mandara.sh/llms-full.txt) holds every guide,
+  the plugin interface and that example.
 
 ## 0.82.0 — 2026-12-31
 

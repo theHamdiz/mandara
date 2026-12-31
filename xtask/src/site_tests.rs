@@ -101,6 +101,16 @@ fn language_models_get_every_guide_at_an_address_that_exists() {
             assert!(full.contains(&format!("{{% include_relative {source} %}}")), "llms-full.txt: {source}");
         }
     }
+    // The site's builder reads these too, so none may hold its braces.
+    let example = "plugins/examples/quick-controls";
+    let mut code = vec!["crates/mandara-plugins/wit/plugin.wit".to_string(), format!("{example}/plugin.toml"), format!("{example}/Cargo.toml")];
+    let files = std::fs::read_dir(crate::root().join(example).join("src")).unwrap();
+    code.extend(files.map(|f| format!("{example}/src/{}", f.unwrap().file_name().to_string_lossy())));
+    for source in code {
+        assert!(full.contains(&format!("{{% include_relative {source} %}}")), "llms-full.txt: {source}");
+        let text = read(&source);
+        assert!(!text.contains("{{") && !text.contains("{%"), "{source}: braces the site's builder would read");
+    }
 }
 
 /// Liquid in an example is text for the reader, never for the site's builder.

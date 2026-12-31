@@ -638,6 +638,34 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .bind-what code { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
 .keys-note { margin-top: 20px; color: var(--muted); font-size: 14px; }
 
+/* Building plugins. */
+.build-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
+.build-shot { grid-column: span 8; }
+.build-shot figcaption { padding: 12px 8px 0; color: var(--muted); font-size: 14px; }
+.build-shot figcaption b { color: var(--ink); font-weight: 650; }
+.build-rules, .build-code, .build-start, .build-areas { display: flex; flex-direction: column; gap: 18px; min-width: 0; padding: clamp(20px, 3vw, 36px); border-radius: var(--r-xl); }
+.build-rules { grid-column: span 4; background: var(--soft); color: var(--on-soft); }
+.build-rules .display-3 em { color: inherit; }
+.build-rules dl { margin-top: auto; }
+.build-rules dl div { padding: 14px 0; border-top: 1px solid color-mix(in oklab, var(--on-soft) 18%, transparent); }
+.build-rules dl div:last-child { padding-bottom: 0; }
+.build-rules dt { font-size: 17px; font-weight: 650; }
+.build-rules dd { font-size: 15px; line-height: 1.45; }
+.build-code { grid-column: span 7; background: var(--tile-2); }
+.build-start { grid-column: span 5; background: var(--tile); border: 1px solid var(--rim); }
+.build-code p, .build-start p, .build-start li { color: color-mix(in oklab, var(--muted) 45%, var(--ink)); font-size: 15px; }
+.build-code pre { margin: auto 0 0; padding: 18px 20px; border-radius: var(--r-m); background: var(--ground); color: var(--ink); overflow-x: auto; font-size: 14px; line-height: 1.6; }
+.build-code pre code { font-size: 1em; }
+.code-note { color: var(--muted); }
+.build-start li { display: flex; flex-direction: column; padding: 14px 0; border-top: 1px solid var(--rim); }
+.build-start li:first-child { padding-top: 0; border-top: 0; }
+.build-start .text-link { align-self: start; font-size: 17px; }
+.build-start p { margin-top: auto; }
+.build-start p a { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.build-areas { grid-column: span 12; background: var(--tile); border: 1px solid var(--rim); }
+.build-areas .chip { background: var(--ground); }
+.build-areas .chip:hover { background: var(--accent); }
+
 /* Install. */
 .install-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
 .install-main { grid-column: span 12; display: flex; flex-direction: column; gap: 24px; padding: clamp(20px, 3vw, 36px); border-radius: var(--r-xl); background: var(--tile); border: 1px solid var(--rim); }
@@ -820,7 +848,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .piece-slider, .piece-shapes, .piece-toast { grid-column: span 12; }
   .piece-tags { grid-column: span 12; }
   .piece-clock, .piece-toggle { grid-column: span 6; }
-  .install-main, .nix, .bsd, .imm, .cli, .first { grid-column: span 12; }
+  .install-main, .nix, .bsd, .imm, .cli, .first, .build-shot, .build-rules, .build-code, .build-start { grid-column: span 12; }
   .files-app { flex-direction: column; align-items: flex-start; }
   .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }

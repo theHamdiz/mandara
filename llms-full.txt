@@ -136,3 +136,43 @@ layout: null
 <!-- Source: https://mandara.sh/PLUGINS.html -->
 
 {% include_relative PLUGINS.md %}
+
+# The plugin interface and a complete example
+
+The WebAssembly interface every plugin is built against, then the source of the `quick-controls` example: a volume slider for any bar, live switches and a button Mandara asks about.
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/crates/mandara-plugins/wit/plugin.wit -->
+
+```wit
+{% include_relative crates/mandara-plugins/wit/plugin.wit %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/quick-controls/plugin.toml -->
+
+```toml
+{% include_relative plugins/examples/quick-controls/plugin.toml %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/quick-controls/Cargo.toml -->
+
+```toml
+{% include_relative plugins/examples/quick-controls/Cargo.toml %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/quick-controls/src/lib.rs -->
+
+```rust
+{% include_relative plugins/examples/quick-controls/src/lib.rs %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/quick-controls/src/tree.rs -->
+
+```rust
+{% include_relative plugins/examples/quick-controls/src/tree.rs %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/quick-controls/src/json.rs -->
+
+```rust
+{% include_relative plugins/examples/quick-controls/src/json.rs %}
+```

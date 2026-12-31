@@ -44,7 +44,7 @@ Key facts:
 - [Scripting, automation and agents](https://mandara.sh/docs/agent-ready.html): driving Mandara from scripts and AI agents
 - [Configuration](https://mandara.sh/docs/configuration.html): every setting in config.toml
 - [Performance](https://mandara.sh/docs/performance.html): how memory, video memory and CPU stay low
-- [All guides in one file](https://mandara.sh/llms-full.txt): every guide joined as plain Markdown
+- [All guides in one file](https://mandara.sh/llms-full.txt): every guide joined as plain Markdown, with the plugin interface (WIT) and the full source of an example plugin
 
 ## Developers
 
