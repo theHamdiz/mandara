@@ -8,6 +8,7 @@ pkgbase = mandara-shell-git
 	license = GPL-3.0-or-later
 	makedepends = cargo
 	makedepends = git
+	makedepends = nasm
 	makedepends = pkgconf
 	depends = fontconfig
 	depends = freetype2

@@ -364,7 +364,7 @@ fn from_source_adds_build_tools_and_gentoo_uses_atoms() {
     let args = dry(InstallArgs { from_source: true, no_greeter: true, ..Default::default() });
     run(&mut host, &FakeProbe::default(), f.facts(Family::Gentoo), args).unwrap();
     let text = host.text();
-    assert!(text.contains("would run: sudo emerge --noreplace x11-libs/libxkbcommon dev-libs/wayland media-libs/vulkan-loader media-libs/mesa media-libs/fontconfig media-libs/freetype dev-vcs/git net-misc/curl virtual/pkgconfig dev-build/cmake\n"), "{text}");
+    assert!(text.contains("would run: sudo emerge --noreplace x11-libs/libxkbcommon dev-libs/wayland media-libs/vulkan-loader media-libs/mesa media-libs/fontconfig media-libs/freetype dev-vcs/git net-misc/curl virtual/pkgconfig dev-build/cmake dev-lang/nasm\n"), "{text}");
     assert!(text.contains("would run: sudo emerge --noreplace gui-libs/xdg-desktop-portal-hyprland\n"));
     assert!(text.contains(&format!("would ensure Rust ≥ {MIN_RUST}")));
     assert!(text.contains("clone of https://github.com/theHamdiz/mandara.git"));

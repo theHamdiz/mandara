@@ -101,8 +101,8 @@ pub fn running_version() -> &'static str {
 /// The release target this binary was built for: `x86_64-linux-gnu`,
 /// `x86_64-linux-gnu-x86-64-v3` (compiled with the v3 features, as the
 /// tuned release is), `aarch64-linux-gnu`, or the musl builds
-/// `x86_64-linux-musl` / `aarch64-linux-musl`. Updates stay on the libc and
-/// variant `mandara install` picked.
+/// `x86_64-linux-musl` / `aarch64-linux-musl`. Updates stay on the libc
+/// `mandara install` picked ([`update_targets`]).
 pub fn running_target() -> String {
     // FreeBSD: one build per architecture (`x86_64-freebsd`).
     if cfg!(target_os = "freebsd") {
@@ -112,6 +112,12 @@ pub fn running_target() -> String {
     // The x86-64-v3 tuning is only released for glibc.
     let v3 = libc == "gnu" && cfg!(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "bmi2", target_feature = "fma", target_feature = "movbe"));
     format!("{}-linux-{libc}{}", std::env::consts::ARCH, if v3 { "-x86-64-v3" } else { "" })
+}
+
+/// The builds an update of this one may install, best first: a processor
+/// with AVX2 and the rest of x86-64-v3 gets the build made for it.
+fn update_targets() -> Vec<String> {
+    mandara_install::platform::update_targets(&running_target(), mandara_install::platform::runs_x86_64_v3())
 }
 
 /// `latest` is a newer semantic version than `current` (pre-releases sort
@@ -291,6 +297,14 @@ pub(crate) fn signed_sums(assets: &[AssetJson], version: &str) -> Result<String,
 
 /// Checks `api` for a release newer than `current` for `target` (no cache).
 pub fn check_with(api: &str, current: &str, target: &str) -> Result<UpdateInfo, String> {
+    check_for(api, current, &[target.to_string()])
+}
+
+/// Checks `api` for a release newer than `current` with one of `targets`:
+/// the first it has, where the last is the installed build (no cache).
+/// Another build than the installed one is downloaded whole.
+pub fn check_for(api: &str, current: &str, targets: &[String]) -> Result<UpdateInfo, String> {
+    let installed = targets.last().ok_or("no build to look for")?;
     let body = fetch::get(&format!("{api}/repos/{REPO}/releases/latest"), MAX_JSON_BYTES, &|_| {}).map_err(|f| match f {
         fetch::Fetch::NotFound => t("No Mandara release is published yet").to_string(),
         other => other.into(),
@@ -301,7 +315,7 @@ pub fn check_with(api: &str, current: &str, target: &str) -> Result<UpdateInfo, 
         current: current.to_string(),
         available: is_newer(&latest, current),
         latest: latest.clone(),
-        target: target.to_string(),
+        target: installed.clone(),
         notes_url: release.html_url.clone(),
         notes: release.body.clone().unwrap_or_default(),
         checked_at: now_secs(),
@@ -325,20 +339,33 @@ pub fn check_with(api: &str, current: &str, target: &str) -> Result<UpdateInfo, 
         },
         None => None,
     };
-    match manifest.as_ref().and_then(|m| m.targets.get(target)) {
-        Some(entry) => {
-            info.full = archive_of(entry, &release.assets);
+    // Another build than the installed one counts only with its archive there.
+    let offered = manifest.as_ref().and_then(|m| {
+        targets.iter().find_map(|target| {
+            let entry = m.targets.get(target)?;
+            let full = archive_of(entry, &release.assets);
+            (full.is_some() || target == installed).then_some((target, entry, full))
+        })
+    });
+    match offered {
+        Some((target, entry, full)) => {
+            info.target = target.clone();
+            info.full = full;
             info.binary_sha256 = Some(entry.binary.sha256.clone());
             info.binary_size = Some(entry.binary.size);
-            info.patch = manifest.as_ref().and_then(|m| m.patch_for(target, current)).and_then(|p| patch_of(p, &release.assets));
+            info.patch = manifest.as_ref().filter(|_| target == installed).and_then(|m| m.patch_for(target, current)).and_then(|p| patch_of(p, &release.assets));
             info.companions = manifest.as_ref().map(|m| companions::downloads(m, &release.assets, target)).unwrap_or_default();
         }
         None => {
-            info.full = [ZST_SUFFIX, GZ_SUFFIX].into_iter().find_map(|suffix| {
+            let found = targets.iter().flat_map(|target| [ZST_SUFFIX, GZ_SUFFIX].map(|suffix| (target, suffix))).find_map(|(target, suffix)| {
                 let file = format!("mandara-{latest}-{target}{suffix}");
                 let sha256 = mandara_delta::sha256sums_lookup(&sums, &file);
-                asset_url(&release.assets, &file).map(|(url, size)| Download { file, url, size, sha256 })
+                asset_url(&release.assets, &file).map(|(url, size)| (target, Download { file, url, size, sha256 }))
             });
+            if let Some((target, full)) = found {
+                info.target = target.clone();
+                info.full = Some(full);
+            }
         }
     }
     info.signed_sums = Some(sums);
@@ -371,7 +398,7 @@ fn cache_path() -> PathBuf {
 /// The last check's answer, if it was made by this build (no network).
 pub fn cached() -> Option<UpdateInfo> {
     let info: UpdateInfo = serde_json::from_slice(&std::fs::read(cache_path()).ok()?).ok()?;
-    (info.current == running_version() && info.target == running_target() && (!info.available || info.signed_sums.is_some())).then_some(info)
+    (info.current == running_version() && update_targets().contains(&info.target) && (!info.available || info.signed_sums.is_some())).then_some(info)
 }
 
 /// Checks for an update. Without `force`, an answer younger than
@@ -383,7 +410,7 @@ pub fn check(force: bool, interval: Duration) -> Result<UpdateInfo, String> {
     {
         return Ok(info);
     }
-    let info = check_with(&api_base(), running_version(), &running_target())?;
+    let info = check_for(&api_base(), running_version(), &update_targets())?;
     let path = cache_path();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);

@@ -27,7 +27,7 @@ libc.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 # Proves written videos demux and decode (pure-Rust rav1d pipeline).
-mandara-media.workspace = true
+mandara-media = { workspace = true, features = ["asm"] }
 
 [build-dependencies]
 # build.rs reads the glibc version to decide on packed relocations, as the
