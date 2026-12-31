@@ -790,6 +790,37 @@ fn what_cannot_be_seen_on_the_screens_does_not_keep_anyone_waiting() {
 }
 
 #[test]
+fn a_monitor_back_without_its_adaptive_sync_or_its_own_rate_is_not_restored() {
+    let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
+    let restored = |head: &Head, asked: &OutputConfig| restored(std::slice::from_ref(head), std::slice::from_ref(asked));
+    let plain = screen.to_config();
+    let synced = OutputConfig { vrr: Some(VrrMode::On), ..plain.clone() };
+    assert!(restored(&screen, &plain));
+    assert!(!restored(&screen, &synced));
+    assert!(restored(&Head { adaptive_sync: Some(true), ..screen.clone() }, &synced));
+    assert!(restored(&Head { adaptive_sync: None, ..screen.clone() }, &synced), "it has none to give");
+    // 75 Hz isn't one it lists.
+    let faster = OutputConfig { width: Some(1920), height: Some(1080), refresh_mhz: Some(75_000), ..plain };
+    let at = |refresh_mhz: i32| {
+        let mut modes = screen.modes.clone();
+        modes.push(Mode { width: 1920, height: 1080, refresh_mhz, preferred: false });
+        Head { current_mode: Some(modes.len() - 1), modes, ..screen.clone() }
+    };
+    assert!(!restored(&at(60_000), &faster));
+    assert!(restored(&at(74_973), &faster), "computed modes come close");
+}
+
+#[test]
+fn a_monitor_that_left_and_returned_in_one_step_is_noticed() {
+    let mut connected = Connected::default();
+    let as_kept = [Head { scale: 2.0, ..head("DP-1") }];
+    connected.returned(1, &as_kept);
+    assert!(!connected.returned(1, &[head("DP-1")]), "a change to one that stayed");
+    assert!(!connected.returned(2, &[head("DP-1")]), "back as it was");
+    assert!(connected.returned(3, &as_kept));
+}
+
+#[test]
 fn the_screens_show_an_arrangement_or_they_do_not() {
     let screen = Head { scale: 1.0 + 1.0 / 3.0, ..head("DP-1") };
     let asked = OutputConfig { scale: Some(1.33), ..screen.to_config() };
@@ -1407,6 +1438,15 @@ fn monitors_that_are_still_settling_get_the_saved_arrangement_all_the_same() {
     restore(rig.trials, vec![scaled("DP-1", 1.25)]);
     rig.quiet();
     assert_eq!(rig.on(), is_on("DP-1", 1.25));
+    // Once its owner stopped, it isn't tried again.
+    rig.desk.outdated.store(usize::MAX, Ordering::SeqCst);
+    let stop = AtomicBool::new(false);
+    let mut first = |_: &[Head]| {
+        stop.store(true, Ordering::SeqCst);
+        Ok(())
+    };
+    assert!(rig.process.apply_settled(&[scaled("DP-1", 2.0)], Some(&stop), &mut first).is_err());
+    assert_eq!(usize::MAX - rig.desk.outdated.load(Ordering::SeqCst), 1);
     // Not for ever.
     rig.desk.outdated.store(usize::MAX, Ordering::SeqCst);
     assert!(rig.apply(&[scaled("DP-1", 2.0)]).is_err());

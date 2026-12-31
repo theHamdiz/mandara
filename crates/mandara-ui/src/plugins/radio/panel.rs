@@ -994,7 +994,8 @@ thread_local! {
 /// Components.
 fn field_box(field: &Entity<TextField>, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
     let focused = crate::components::inputs::embed(field, cx);
-    crate::components::inputs::search_frame(div(), FIELD_RADIUS_PX, focused, palette)
+    let label = field.read(cx).floating_label();
+    crate::components::inputs::field_frame(div(), FIELD_RADIUS_PX, focused, label, palette)
         .h(px(FIELD_H_PX))
         .px(px(FIELD_PAD_X_PX))
         .flex()
