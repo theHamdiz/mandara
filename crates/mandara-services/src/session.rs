@@ -76,7 +76,7 @@ impl SessionAction {
     pub fn describe(self) -> &'static str {
         match self {
             SessionAction::Lock => "login1.Session.Lock",
-            SessionAction::Logout => "compositor quit / login1.Session.Terminate",
+            SessionAction::Logout => "compositor quit / Plasma's logout / login1.Session.Terminate",
             SessionAction::Suspend => "login1.Manager.Suspend",
             SessionAction::Hibernate => "login1.Manager.Hibernate",
             SessionAction::Reboot => "login1.Manager.Reboot",
@@ -86,8 +86,8 @@ impl SessionAction {
 
     /// Runs the action over logind's D-Bus API (no external tools). Logout
     /// asks the running compositor to quit first (MangoWM, Niri, Hyprland,
-    /// Sway); only when that socket is missing does it fall back to logind
-    /// `Session.Terminate`.
+    /// Sway), or Plasma to log out; only when neither answers does it fall
+    /// back to logind `Session.Terminate`.
     ///
     /// Blocks the calling thread (D-Bus round trips, compositor sockets):
     /// call it from a worker thread, never from the UI or a service task.
@@ -115,6 +115,19 @@ impl SessionAction {
                 Ok(how) => {
                     tracing::info!("log out: {how}");
                     return Ok(());
+                }
+                Err(CompositorQuit::Unreachable(_)) if in_plasma(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()) => {
+                    let asked = match crate::runtime::session().await {
+                        Ok(conn) => plasma_logout(&conn).await,
+                        Err(e) => Err(e),
+                    };
+                    match asked {
+                        Ok(()) => {
+                            tracing::info!("log out: Plasma's own logout");
+                            return Ok(());
+                        }
+                        Err(e) => tracing::warn!("log out: Plasma didn't answer ({e}); asking logind"),
+                    }
                 }
                 // No compositor socket, or a stale one: end the session
                 // through logind instead.
@@ -144,6 +157,14 @@ impl SessionAction {
                 // for), not logind's "auto" guess.
                 let path = crate::logind::session_path(&conn).await.map_err(err)?;
                 let session = proxy(&conn, DEST, path.as_str(), SESSION).await.map_err(err)?;
+                if self == SessionAction::Logout
+                    && session.get_property::<String>("Service").await.is_ok_and(|service| started_by_sddm(&service))
+                    && let Some(compositor) = mandara_compositor::detect().and_then(|_| mandara_compositor::display_server_pid())
+                    && end_process(compositor, COMPOSITOR_QUITS_WITHIN).await
+                {
+                    tracing::info!("log out: the compositor quit");
+                    return Ok(());
+                }
                 let method = if self == SessionAction::Lock { "Lock" } else { "Terminate" };
                 session.call::<_, _, ()>(method, &()).await.map_err(err)
             }
@@ -200,6 +221,52 @@ enum CompositorQuit {
     Unreachable(String),
     /// It answered with an error.
     Refused { call: String, error: String },
+}
+
+/// Whether `desktops` (`XDG_CURRENT_DESKTOP`) names Plasma.
+fn in_plasma(desktops: Option<&str>) -> bool {
+    desktops.is_some_and(|d| d.split(':').any(|d| d.eq_ignore_ascii_case("KDE")))
+}
+
+/// Whether SDDM started the session (its logind `Service`: `sddm`,
+/// `sddm-autologin`). `Session.Terminate` kills SDDM's helper as well, which
+/// then exits as if the login had failed: SDDM leaves the screen black and
+/// never shows its login screen (#616). Its session has to end by itself.
+fn started_by_sddm(service: &str) -> bool {
+    service.starts_with("sddm")
+}
+
+/// How long a compositor gets to quit by itself before logind ends the session.
+const COMPOSITOR_QUITS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Asks process `pid` to quit (`SIGTERM`); whether it did in time.
+async fn end_process(pid: u32, within: std::time::Duration) -> bool {
+    use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+    const LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
+    let Some(pid) = i32::try_from(pid).ok().filter(|pid| *pid > 1).and_then(Pid::from_raw) else {
+        return false;
+    };
+    if kill_process(pid, Signal::TERM).is_err() {
+        return false;
+    }
+    let gone = async {
+        while test_kill_process(pid).is_ok() {
+            async_io::Timer::after(LOOK_EVERY).await;
+        }
+    };
+    crate::runtime::timeout(within, gone).await.is_some()
+}
+
+/// Logs out of Plasma as its own menu does: apps may ask about unsaved work,
+/// then its session ends by itself.
+async fn plasma_logout(conn: &zbus::Connection) -> zbus::Result<()> {
+    // The service is started for the call, and answers before apps are asked.
+    const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+    let call = async {
+        let shutdown = crate::actor::proxy(conn, "org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown").await?;
+        shutdown.call::<_, _, ()>("logout", &()).await
+    };
+    crate::runtime::timeout(ANSWER_WITHIN, call).await.unwrap_or_else(|| Err(zbus::Error::Failure("no answer".into())))
 }
 
 /// Asks the running compositor to quit so its session wrapper (niri-session,
@@ -540,6 +607,63 @@ mod tests {
         assert_eq!(mango_reply_error(r#"{"error":"unknown dispatcher"}"#).as_deref(), Some("unknown dispatcher"));
         assert_eq!(mango_reply_error(r#"{"success":true}"#), None);
         assert_eq!(mango_reply_error(""), None);
+    }
+
+    struct PlasmaShutdown(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    #[zbus::interface(name = "org.kde.Shutdown")]
+    impl PlasmaShutdown {
+        #[zbus(name = "logout")]
+        fn logout(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Under SDDM the compositor is asked to quit; one that won't is left to
+    /// logind.
+    #[test]
+    fn sddm_sessions_end_with_their_compositor() {
+        assert!(started_by_sddm("sddm") && started_by_sddm("sddm-autologin"));
+        assert!(!started_by_sddm("greetd") && !started_by_sddm("login") && !started_by_sddm(""));
+        let run = |script: &str| std::process::Command::new("sh").args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let ready = |child: &mut std::process::Child| {
+            use std::io::Read as _;
+            child.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
+        };
+        let mut quits = run("echo; exec sleep 60");
+        ready(&mut quits);
+        let pid = quits.id();
+        let reaped = std::thread::spawn(move || quits.wait());
+        assert!(crate::runtime::block_on(end_process(pid, COMPOSITOR_QUITS_WITHIN)));
+        reaped.join().unwrap().unwrap();
+        let mut stays = run("trap '' TERM; echo; exec sleep 60");
+        ready(&mut stays);
+        assert!(!crate::runtime::block_on(end_process(stays.id(), std::time::Duration::from_millis(200))));
+        stays.kill().unwrap();
+        stays.wait().unwrap();
+        assert!(!crate::runtime::block_on(end_process(0, COMPOSITOR_QUITS_WITHIN)) && !crate::runtime::block_on(end_process(1, COMPOSITOR_QUITS_WITHIN)));
+    }
+
+    /// Plasma logs out itself; ending its session through logind left SDDM on
+    /// a black screen (#616).
+    #[test]
+    fn logout_on_plasma_is_plasmas_own() {
+        assert!(in_plasma(Some("KDE")) && in_plasma(Some("mandara:KDE")));
+        assert!(!in_plasma(None) && !in_plasma(Some("niri")) && !in_plasma(Some("")));
+        crate::runtime::block_on(async {
+            let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+            let server = zbus::connection::Builder::async_io_unix_stream(server)
+                .server(zbus::Guid::generate())
+                .unwrap()
+                .p2p()
+                .serve_at("/Shutdown", PlasmaShutdown(asked.clone()))
+                .unwrap();
+            let client = zbus::connection::Builder::async_io_unix_stream(client).p2p();
+            let (client, server) = futures::join!(crate::runtime::connect(client), crate::runtime::connect(server));
+            let (client, _server) = (client.unwrap(), server.unwrap());
+            plasma_logout(&client).await.unwrap();
+            assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 1);
+        });
     }
 
     /// Niri must get `Quit` with skip_confirmation so niri-session can stop

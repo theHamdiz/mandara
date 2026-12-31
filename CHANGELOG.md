@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Logging out brings you back to SDDM's login screen, on Plasma and elsewhere.
+
+### Fixed
+
+- **Logging out of KDE Plasma no longer ends on a black screen.** Mandara's *Log
+  out* now does what Plasma's own does: apps can ask about unsaved work, and
+  SDDM's login screen comes back.
+- **SDDM's login screen comes back after logging out of the other compositors
+  too**, such as labwc, River or COSMIC.
+
 ## 0.79.0 — 2026-12-31
 
 Mandara and Skwir, its Files app, keep one list of the apps you install.
