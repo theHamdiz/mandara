@@ -8,11 +8,31 @@
 //! `~/.local/state/mandara/soundscapes.toml`. Settings
 //! (`[plugins.settings.soundscapes]`): `bar_timer`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, FontWeight, SharedString, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, size};
+use gpui::{AnyElement, App, Bounds, BoxShadow, FontWeight, Hsla, SharedString, InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, size};
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{Lang, t, tf, tk, tr};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
@@ -21,11 +41,12 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::{Flash, Segment, caption, segmented, toast};
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, Cached, PanelShape, SECTION_H_PX, WASH_TRACK, alpha, big_slider, glass_card, glow, header, partner, percent_text,
+    ANGLE_DIAGONAL_DEG, Cached, EXPIRY_MARGIN, PanelShape, SECTION_H_PX, ViewSet, WASH_TRACK, alpha, big_slider, glass_card, glow, header, partner, percent_text,
     readable, redraw_in, section,
 };
+use super::visualizer::live_glow;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::{icon, ring};
@@ -52,17 +73,21 @@ const FOOTER_H: f32 = 16.0;
 const PLAY_D: f32 = 38.0;
 /// Bar chip animation cadence while playing (gentle, not per-frame).
 const CHIP_FRAME: Duration = Duration::from_millis(40);
-/// Panel animation cadence while playing (the play button glows with the
-/// live output level).
-const PANEL_FRAME: Duration = Duration::from_millis(33);
-/// Panel cadence while only the sleep countdown changes (whole seconds).
-const COUNTDOWN_FRAME: Duration = Duration::from_secs(1);
+/// Cadence of the play button's glow, which follows the live output level.
+const GLOW_FRAME: Duration = Duration::from_millis(33);
+/// The countdown moves in whole seconds.
+const COUNTDOWN_STEP: Duration = Duration::from_secs(1);
+/// How often a running mix is looked at for what it does by itself: it has
+/// faded out, the sleep timer ended, the sound server went away. Views are
+/// drawn only when something did change.
+const WATCH: Duration = Duration::from_millis(100);
 /// Bar chip "breathing" bars.
 const CHIP_BARS: usize = 3;
 const CHIP_BAR_MAX: f32 = 12.0;
 const CHIP_BAR_MIN: f32 = 3.0;
 const CHIP_BAR_W_PX: f32 = 3.0;
 const CHIP_BAR_GAP_PX: f32 = 2.0;
+const CHIP_BARS_W_PX: f32 = CHIP_BARS as f32 * (CHIP_BAR_W_PX + CHIP_BAR_GAP_PX) - CHIP_BAR_GAP_PX;
 const CHIP_GAP_PX: f32 = 6.0;
 const CHIP_TIMER_TEXT_PX: f32 = 10.5;
 const BAR_ICON_PX: f32 = 15.0;
@@ -85,6 +110,8 @@ const PLAY_GLOW_LEVEL_CAP: f32 = 0.25;
 const PLAY_GLOW_ALPHA_GAIN: f32 = 1.6;
 const PLAY_GLOW_BLUR_PX: f32 = 10.0;
 const PLAY_GLOW_BLUR_GAIN_PX: f32 = 30.0;
+/// How far the glow reaches past the button at its loudest.
+const PLAY_GLOW_REACH_PX: f32 = 60.0;
 const PLAY_ICON_PX: f32 = 17.0;
 
 // Presets.
@@ -144,10 +171,58 @@ const PERCENT: f32 = 100.0;
 thread_local! {
     static MIXER: RefCell<Option<Soundscapes>> = const { RefCell::new(None) };
     static STARTED: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The bar chips and panels that show the mixer.
+    static VIEWS: ViewSet = ViewSet::default();
+    /// [`watch`] runs (one task however many views there are).
+    static WATCHED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// The mixer, made on first use (which reads the saved levels).
 fn mixer() -> Soundscapes {
     MIXER.with(|m| m.borrow_mut().get_or_insert_with(Soundscapes::new).clone())
+}
+
+/// The views that show the mixer.
+fn views() -> ViewSet {
+    VIEWS.with(ViewSet::clone)
+}
+
+/// Draws every view that shows the mixer again.
+fn changed(cx: &mut App) {
+    views().notify(cx);
+}
+
+/// What the mixer changes by itself: whether it plays, whether it is still
+/// heard, and whether a sleep timer runs.
+fn state(p: &ss::Params) -> (bool, bool, bool) {
+    (p.is_playing(), p.is_running(), p.sleep_remaining().is_some())
+}
+
+/// Follows a mix until it is silent, drawing the views again when it changed
+/// by itself. A view that shows a running mix asks for it. `shown` is the
+/// state that view draws.
+fn watch(mixer: &Soundscapes, mut shown: (bool, bool, bool), cx: &mut App) {
+    if WATCHED.with(|w| w.replace(true)) {
+        return;
+    }
+    let mixer = mixer.clone();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(WATCH).await;
+            let now = state(mixer.params());
+            let running = now.0 || now.1;
+            if !running {
+                WATCHED.with(|w| w.set(false));
+            }
+            if std::mem::replace(&mut shown, now) != now {
+                cx.update(changed);
+            }
+            if !running {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 /// Silences the mixer because the plugin was turned off (no-op when it
@@ -206,7 +281,7 @@ fn toggle(flash: Option<&Flash>, cx: &mut App) {
             }
         }
     }
-    cx.refresh_windows();
+    changed(cx);
 }
 
 fn mmss(d: Duration) -> String {
@@ -223,41 +298,78 @@ thread_local! {
     static CHIP_SLEEP: RefCell<Cached<u64>> = RefCell::new(Cached::default());
 }
 
-fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
-    let m = mixer();
-    let p = m.params();
-    let playing = p.is_playing() || p.is_running();
-    let accent = readable(palette.primary, palette);
-    if !playing {
-        // Idle: a static glyph, no timer.
-        return icon("waves", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element();
-    }
-    redraw_in(CHIP_FRAME, window, cx);
-    let t0 = STARTED.with(|s| s.get()).unwrap_or_else(Instant::now);
-    let t = t0.elapsed().as_secs_f32();
-    let level = (p.output_level() * CHIP_LEVEL_GAIN).clamp(CHIP_LEVEL_MIN, 1.0) * if p.is_playing() { 1.0 } else { CHIP_FADING_SCALE };
-    let bars = (0..CHIP_BARS).map(|i| {
-        // Slow, out-of-phase breathing scaled by the real output level.
+/// The heights of the chip's bars `t` seconds into the mix: slow, out of
+/// phase breathing scaled by the real output level.
+fn chip_bars(level: f32, playing: bool, t: f32) -> [f32; CHIP_BARS] {
+    let level = (level * CHIP_LEVEL_GAIN).clamp(CHIP_LEVEL_MIN, 1.0) * if playing { 1.0 } else { CHIP_FADING_SCALE };
+    std::array::from_fn(|i| {
         let k = i as f32;
         let phase = t * (BREATH_RATE + k * BREATH_RATE_STEP) + k * BREATH_PHASE_STEP;
-        let h = CHIP_BAR_MIN + (CHIP_BAR_MAX - CHIP_BAR_MIN) * level * (BREATH_BASE + BREATH_SWING * phase.sin());
-        div().w(px(CHIP_BAR_W_PX)).h(px(h)).rounded_full().bg(accent.mix(partner(accent), k / CHIP_BARS as f32).hsla())
-    });
+        CHIP_BAR_MIN + (CHIP_BAR_MAX - CHIP_BAR_MIN) * level * (BREATH_BASE + BREATH_SWING * phase.sin())
+    })
+}
+
+/// The chip's bars. They breathe on their own, without drawing the bar item,
+/// until the mix is silent.
+fn breathing_bars(mixer: &Soundscapes, accent: Color) -> impl IntoElement + use<> {
+    let mixer = mixer.clone();
+    let inks: [Hsla; CHIP_BARS] = std::array::from_fn(|i| accent.mix(partner(accent), i as f32 / CHIP_BARS as f32).hsla());
+    let started = STARTED.with(Cell::get).unwrap_or_else(Instant::now);
+    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        let p = mixer.params();
+        let heights = chip_bars(p.output_level(), p.is_playing(), started.elapsed().as_secs_f32());
+        for (i, (h, ink)) in heights.into_iter().zip(inks).enumerate() {
+            let left = bounds.left() + px(i as f32 * (CHIP_BAR_W_PX + CHIP_BAR_GAP_PX));
+            let bar = Bounds::new(point(left, bounds.top() + px((CHIP_BAR_MAX - h) / 2.0)), size(px(CHIP_BAR_W_PX), px(h)));
+            window.paint_quad(gpui::fill(bar, ink).corner_radii(px(CHIP_BAR_W_PX.min(h) / 2.0)));
+        }
+        p.is_playing() || p.is_running()
+    };
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| window.paint_live(bounds, CHIP_FRAME, Rc::new(paint), cx)).flex_none().w(px(CHIP_BARS_W_PX)).h(px(CHIP_BAR_MAX))
+}
+
+/// How long the chip's label of whole minutes, rounded up, stays right.
+fn minute_lasts(left: Duration) -> Duration {
+    let label = left.as_secs().div_ceil(SECS_PER_MIN);
+    if label == 0 {
+        return COUNTDOWN_STEP;
+    }
+    // The label steps once the whole seconds left reach the minute below.
+    let next = Duration::from_secs((label - 1) * SECS_PER_MIN + 1);
+    left.saturating_sub(next) + EXPIRY_MARGIN
+}
+
+fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+    views().track(window);
+    // An idle mixer isn't made here: that reads the saved levels.
+    let running = MIXER.with(|m| m.borrow().clone()).filter(|m| m.params().is_playing() || m.params().is_running());
+    let Some(m) = running else {
+        // Idle: a static glyph, no timer.
+        return icon("waves", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element();
+    };
+    let p = m.params();
+    watch(&m, state(p), cx);
     let show_timer = crate::state::config(cx).read(cx).get().plugins.setting(ID, "bar_timer", true);
-    let sleep = p
-        .sleep_remaining()
-        .filter(|_| show_timer)
-        .map(|(left, _)| CHIP_SLEEP.with(|c| c.borrow_mut().get(left.as_secs().div_ceil(SECS_PER_MIN), |m| format!("{m}m"))));
+    let sleep = p.sleep_remaining().filter(|_| show_timer).map(|(left, _)| {
+        redraw_in(minute_lasts(left), window, cx);
+        CHIP_SLEEP.with(|c| c.borrow_mut().get(left.as_secs().div_ceil(SECS_PER_MIN), |m| format!("{m}m")))
+    });
     div()
         .flex()
         .items_center()
         .gap(px(CHIP_GAP_PX))
-        .child(div().h(px(CHIP_BAR_MAX)).flex().items_center().gap(px(CHIP_BAR_GAP_PX)).children(bars))
+        .child(breathing_bars(&m, readable(palette.primary, palette)))
         .when_some(sleep, |el, s| el.child(div().font_features(tabular_nums()).text_size(px(CHIP_TIMER_TEXT_PX)).text_color(palette.on_surface_variant.hsla()).child(s)))
         .into_any_element()
 }
 
-fn play_button(playing: bool, level: f32, flash: &Flash, palette: &MandaraPalette) -> AnyElement {
+/// The play button's glow at the output's `level`.
+fn play_glow(accent: Color, level: f32) -> BoxShadow {
+    glow(accent.with_alpha(PLAY_GLOW_ALPHA + level.min(PLAY_GLOW_LEVEL_CAP) * PLAY_GLOW_ALPHA_GAIN), PLAY_GLOW_BLUR_PX + level * PLAY_GLOW_BLUR_GAIN_PX, 0.0, 1.0)
+}
+
+fn play_button(mixer: &Soundscapes, visible: bool, flash: &Flash, palette: &MandaraPalette) -> AnyElement {
+    let playing = mixer.params().is_playing();
     let accent = readable(palette.primary, palette);
     use crate::components::buttons::{Ink, designed};
     let flash = flash.clone();
@@ -265,25 +377,26 @@ fn play_button(playing: bool, level: f32, flash: &Flash, palette: &MandaraPalett
     // button keeps the gradient and its glow that follows the sound.
     let ink = Ink { bg: Some(palette.primary), hover: palette.primary.mix(palette.on_primary, crate::kit::alpha::HOVER_FILLED), outline: None };
     let el = div().id("ss-play").size(px(PLAY_D)).flex_none();
-    designed(el, "ss-play", PLAY_D, true, ink, Some(palette), |el| {
-        el.rounded_full()
-            .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness())))
-            .when(playing, |el| {
-                el.shadow(vec![glow(
-                    accent.with_alpha(PLAY_GLOW_ALPHA + level.min(PLAY_GLOW_LEVEL_CAP) * PLAY_GLOW_ALPHA_GAIN),
-                    PLAY_GLOW_BLUR_PX + level * PLAY_GLOW_BLUR_GAIN_PX,
-                    0.0,
-                    1.0,
-                )])
-            })
+    let mut glows = false;
+    let button = designed(el, "ss-play", PLAY_D, true, ink, Some(palette), |el| {
+        glows = playing && visible;
+        el.rounded_full().bg(oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness())))
     })
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(if playing { "pause" } else { "play" }, PLAY_ICON_PX, palette.on_primary))
-        .on_click(move |_, _, cx| toggle(Some(&flash), cx))
-        .into_any_element()
+    .cursor_pointer()
+    .flex()
+    .items_center()
+    .justify_center()
+    .child(icon(if playing { "pause" } else { "play" }, PLAY_ICON_PX, palette.on_primary))
+    .on_click(move |_, _, cx| toggle(Some(&flash), cx));
+    // The glow moves on its own: the panel isn't drawn again for it.
+    let light = glows.then(|| {
+        let mixer = mixer.clone();
+        live_glow(PLAY_D, PLAY_GLOW_REACH_PX, GLOW_FRAME, move || {
+            let p = mixer.params();
+            p.is_playing().then(|| play_glow(accent, p.output_level()))
+        })
+    });
+    div().relative().flex_none().children(light).child(button).into_any_element()
 }
 
 fn presets(current: Option<&'static str>, palette: &MandaraPalette) -> AnyElement {
@@ -310,11 +423,11 @@ fn presets(current: Option<&'static str>, palette: &MandaraPalette) -> AnyElemen
                 .when(active, |el| el.bg(accent.with_alpha(alpha(PRESET_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
                 .when(!active, |el| el.bg(palette.on_surface.with_alpha(PRESET_IDLE_ALPHA).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
                 .child(crate::bidi::paragraph(tr(p.label)))
-                .on_click(move |_, window, _| {
+                .on_click(move |_, _, cx| {
                     if let Some(p) = ss::preset(key) {
                         mixer().apply_preset(p);
                     }
-                    window.refresh();
+                    changed(cx);
                 })
         }))
         .into_any_element()
@@ -369,9 +482,9 @@ fn layer_card(index: usize, layer: Layer, level: f32, palette: &MandaraPalette, 
                         .child(percent_text(level)),
                 ),
         )
-        .child(slider(("ss-layer", index), level, palette, move |v, window, _| {
+        .child(slider(("ss-layer", index), level, palette, move |v, _, cx| {
             mixer().set_level(layer, v);
-            window.refresh();
+            changed(cx);
         }))
         .into_any_element()
 }
@@ -413,7 +526,7 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
                 label: if mins == 0 { t("Off").into() } else { SLEEP_LABELS.with_borrow_mut(|l| l.get()[i].clone()) },
                 icon: None,
                 active: if mins == 0 { remaining.is_none() } else { selected == Some(mins) },
-                on_click: Rc::new(move |window, _| {
+                on_click: Rc::new(move |_, cx| {
                     let m = mixer();
                     if mins == 0 {
                         m.cancel_sleep();
@@ -427,11 +540,10 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
                             }
                         }
                     }
-                    window.refresh();
+                    changed(cx);
                 }),
             }
-        })
-        .collect();
+        });
     let info: AnyElement = match remaining {
         Some((left, total)) => {
             let accent = readable(palette.primary, palette);
@@ -449,6 +561,12 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
         None => div().h(px(TIMER_INFO_H)).row().items_center().child(caption(t("Plays until you pause it"), palette)).into_any_element(),
     };
     div().flex().flex_col().gap(px(SECTION_GAP)).child(segmented("ss-sleep", segments, palette)).child(info).into_any_element()
+}
+
+/// How long a countdown of whole seconds stays right.
+fn second_lasts(left: Duration) -> Duration {
+    // A timer that ran out while nothing plays stays at zero.
+    if left.is_zero() { COUNTDOWN_STEP } else { Duration::from_nanos(u64::from(left.subsec_nanos())) + EXPIRY_MARGIN }
 }
 
 fn panel_height(error: bool) -> f32 {
@@ -509,14 +627,17 @@ struct View {
 
 impl View {
     fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+        views().track(window);
         let m = mixer();
         let params = m.params();
-        let playing = params.is_playing();
+        let shown = state(params);
+        let playing = shown.0;
         let visible = self.p.progress() > 0.0;
-        if visible && (playing || params.is_running()) {
-            redraw_in(PANEL_FRAME, window, cx);
-        } else if visible && params.sleep_remaining().is_some() {
-            redraw_in(COUNTDOWN_FRAME, window, cx);
+        if playing || shown.1 {
+            watch(&m, shown, cx);
+        }
+        if visible && let Some((left, _)) = params.sleep_remaining() {
+            redraw_in(second_lasts(left), window, cx);
         }
         let error = m.error();
         let h = panel_height(error.is_some());
@@ -526,12 +647,12 @@ impl View {
         let radius = PanelShape::of(cx).inner(PAD);
         let accent = readable(palette.primary, palette);
         let preset = m.current_preset();
-        let status = if playing { Playback::Playing } else if params.is_running() { Playback::Fading } else { Playback::Paused };
+        let status = if playing { Playback::Playing } else if shown.1 { Playback::Fading } else { Playback::Paused };
         let subtitle = subtitle(&mut self.subtitle.borrow_mut(), preset.map(|preset| preset.label), status);
-        let head = header("waves", accent, t("Soundscapes"), subtitle, palette, Some(play_button(playing, params.output_level(), &self.flash, palette)));
-        let master = big_slider("ss-master", params.master(), "volume-high", false, palette, |v, window, _| {
+        let head = header("waves", accent, t("Soundscapes"), subtitle, palette, Some(play_button(&m, visible, &self.flash, palette)));
+        let master = big_slider("ss-master", params.master(), "volume-high", false, palette, |v, _, cx| {
             mixer().set_master(v);
-            window.refresh();
+            changed(cx);
         });
         let rows = Layer::ALL.chunks(2).enumerate().map(|(row, pair)| {
             div().row().gap(px(LAYER_GAP)).children(pair.iter().enumerate().map(|(col, l)| layer_card(row * 2 + col, *l, params.level_of(*l), palette, radius)))
@@ -585,10 +706,10 @@ fn status_json() -> serde_json::Value {
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Soundscapes"), tk("Ambient sea, rain, wind, café, fire and noise — synthesized live"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(None, bar_view, window, cx);
+        let bar = model_view(None, bar_view, window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(panel_height(false)))));
         let view = View { p: panel_cx.clone(), size_cell: size_cell.clone(), flash: Flash::default(), subtitle: RefCell::default(), countdown: RefCell::default() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), sidebar: None, on_click: None, on_secondary_click: Some(Rc::new(|_, cx| toggle(None, cx))) }
     });
     r.command(ID, CommandSpec::new("soundscapes status", tk("Playback state, levels, preset and sleep timer"), |_, _| Ok(status_json())));
@@ -607,7 +728,7 @@ pub fn register(r: &mut PluginRegistry) {
                     }
                 }
             }
-            cx.refresh_windows();
+            changed(cx);
             Ok(status_json())
         }));
     }
@@ -622,7 +743,7 @@ pub fn register(r: &mut PluginRegistry) {
             } else {
                 m.set_level(Layer::parse(target).ok_or_else(|| tf("Unknown layer {name}", &[("name", &target)]))?, v);
             }
-            cx.refresh_windows();
+            changed(cx);
             Ok(status_json())
         })
         .arg(ArgSpec::required("layer", ArgKind::String, tk("master or a layer")).choices(&["master", "sea", "rain", "wind", "cafe", "fire", "white", "pink", "brown"]))
@@ -634,7 +755,7 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new("soundscapes preset", tk("Load a preset mix"), |a, cx| {
             let p = ss::preset(a.str(0)?).ok_or_else(|| t("Unknown preset").to_string())?;
             mixer().apply_preset(p);
-            cx.refresh_windows();
+            changed(cx);
             Ok(status_json())
         })
         .arg(ArgSpec::required("name", ArgKind::String, tk("preset")).choices(&["corniche-night", "rainy-study", "deep-focus", "fireside"]))
@@ -651,7 +772,7 @@ pub fn register(r: &mut PluginRegistry) {
                     m.set_sleep(Duration::from_secs(mins.max(1) * SECS_PER_MIN));
                 }
             }
-            cx.refresh_windows();
+            changed(cx);
             Ok(status_json())
         })
         .arg(ArgSpec::required("minutes", ArgKind::String, tk("minutes, or off")))
@@ -679,6 +800,31 @@ mod tests {
         assert_ne!(subtitle(&mut subtitle_cache, None, Playback::Playing), english);
         assert_ne!(stops_in(&mut countdown, 61), english_countdown);
         assert_eq!(subtitle_cache.get((Lang::Ar, None, Playback::Playing), |_| panic!("warm Arabic subtitle reformatted")), subtitle(&mut subtitle_cache, None, Playback::Playing));
+    }
+
+    /// A label is drawn again just after it changes, not before.
+    #[test]
+    fn labels_last_until_their_next_step() {
+        for left in [Duration::from_millis(900_400), Duration::from_secs(61), Duration::from_secs(60), Duration::from_millis(1_250)] {
+            let minutes = |d: Duration| d.as_secs().div_ceil(SECS_PER_MIN);
+            let last = minute_lasts(left);
+            assert!(minutes(left.saturating_sub(last)) < minutes(left), "{left:?}");
+            assert_eq!(minutes(left.saturating_sub(last.saturating_sub(EXPIRY_MARGIN * 2))), minutes(left), "{left:?}");
+        }
+        let left = Duration::from_millis(12_300);
+        assert_eq!(second_lasts(left), Duration::from_millis(300) + EXPIRY_MARGIN);
+        assert_eq!((left - second_lasts(left)).as_secs(), 11);
+        assert_eq!((second_lasts(Duration::ZERO), minute_lasts(Duration::ZERO)), (COUNTDOWN_STEP, COUNTDOWN_STEP), "nothing left to count");
+    }
+
+    #[test]
+    fn chip_bars_stay_inside_the_chip() {
+        for t in 0..200 {
+            for (level, playing) in [(0.0, true), (0.2, false), (9.0, true)] {
+                assert!(chip_bars(level, playing, t as f32 * 0.1).iter().all(|h| (CHIP_BAR_MIN..=CHIP_BAR_MAX).contains(h)));
+            }
+        }
+        assert_eq!(CHIP_BARS_W_PX, 13.0);
     }
 
     #[test]

@@ -188,6 +188,7 @@ fn inputs(palette: mandara_theme::MandaraPalette, cx: &App) -> Inputs {
         integrations: cfg.integrations.clone(),
         font_family: cfg.typography.ui_font.clone(),
         image,
+        refresh: false,
         undo_only: None,
         retire: Vec::new(),
     }
@@ -233,6 +234,14 @@ pub fn export_app_themes_report(
     cx: &mut App,
 ) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
     submit(palette, true, cx)
+}
+
+/// Exports every app theme again, with the setup commands of templates
+/// that haven't changed: asked for by hand (`theme export`, Studio's Apply).
+pub fn refresh_app_themes(cx: &mut App) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+    let inputs = Inputs { refresh: true, ..inputs(palette, cx) };
+    submit_inputs(inputs, true, cx)
 }
 
 /// Undoes app template `template` (`source:app`), which was just switched

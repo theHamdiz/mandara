@@ -17,6 +17,26 @@
 //! and the cards on it are solid. Every action tile wears its own faint
 //! ornament in its own accent (`panels.menu_patterns`, see [`ornament`]).
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 mod card_decoration;
 pub(crate) mod ornament;
 mod theme_card;
@@ -44,7 +64,8 @@ use mandara_services::MediaCommand;
 use mandara_theme::{MandaraPalette, ThemeSource, catalog};
 use serde_json::json;
 
-use super::fn_view_observing;
+use super::domain_view_observing;
+use crate::hub::Domains;
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -468,9 +489,10 @@ const LOOK: &[Action] = &[
         ornament: Ornament::motif(Motif::Zellige, 40.0),
         hint: "theme next",
         run: |cx| {
-            let next = match &config(cx).read(cx).get().theme.source {
-                ThemeSource::Preset { preset } => catalog::next_id(preset),
-                _ => catalog::DEFAULT_THEME.to_string(),
+            let cfg = config(cx).read(cx).snapshot();
+            let next = match &cfg.theme.source {
+                ThemeSource::Preset { preset } => catalog::next_id(preset, &cfg.looks.hidden_themes),
+                _ => catalog::first_id(&cfg.looks.hidden_themes),
             };
             apply_theme(next, cx);
         },
@@ -994,6 +1016,7 @@ fn home(
         .flex_none()
         .child(super::quick_settings::tiles_with(
             palette,
+            p.monitor(),
             cx,
             |tile, key, active| {
                 card_decoration::toggle(
@@ -1210,6 +1233,8 @@ impl Glow {
 /// What a page of tiles draws with.
 #[derive(Copy, Clone)]
 struct TileCx<'a> {
+    /// The view holding the tiles, redrawn when one is pointed at.
+    view: gpui::EntityId,
     glow: &'a Rc<RefCell<Glow>>,
     /// The media card's cover, decoded at the size drawn.
     cover: &'a Rc<RefCell<super::media::CoverSlot>>,
@@ -1387,7 +1412,7 @@ fn look(
         _ => String::new(),
     };
     let dark = config(cx).read(cx).get().theme.mode.is_dark();
-    let themes = theme_card::Catalog::choices(cache, dark, cx);
+    let themes = theme_card::Catalog::choices(cache, dark, window.current_view(), cx);
     let fits = themes.len().div_ceil(THEMES_PER_ROW) <= THEME_ROWS_FIT;
     let mut grid = theme_card::grid(fits);
     for (r, chunk) in themes.chunks(THEMES_PER_ROW).enumerate() {
@@ -1444,6 +1469,7 @@ fn look(
             palette,
             p,
             &TileCx {
+                view: window.current_view(),
                 compact: true,
                 ..*tc
             },
@@ -1584,13 +1610,14 @@ fn render(
         ));
     }
     // The menu's own pages.
+    let view = window.current_view();
     for (i, pg) in Page::ALL.into_iter().enumerate() {
         let page = page.clone();
         rail = rail.child(slot(
             rail_button(("menu-page", i), pg.icon(), pg.title(), pg == now).on_click(
-                move |_, window, _| {
+                move |_, _, cx| {
                     page.set(pg);
-                    window.refresh();
+                    cx.notify(view);
                 },
             ),
         ));
@@ -1666,6 +1693,7 @@ fn render(
         ));
     let panels = &config(cx).read(cx).get().panels;
     let tc = TileCx {
+        view: window.current_view(),
         glow,
         cover,
         patterns,
@@ -1864,10 +1892,19 @@ pub fn register(r: &mut PluginRegistry) {
             let clear = themes.clone();
             let cover = Rc::new(RefCell::new(super::media::CoverSlot::default()));
             let release = cover.clone();
-            let panel = fn_view_observing(
+            let output = p.clone();
+            let mut open = false;
+            let panel = domain_view_observing(
+                // What plays and the weather; the tiles follow their own.
+                Domains::MEDIA.union(Domains::WEATHER),
                 None,
                 move |cx| {
                     Some(cx.observe(&shell(cx), move |_, state, cx| {
+                        let opened = state.read(cx).panel_on(output.monitor()) == Some(ID);
+                        if opened && !open {
+                            crate::display_brightness::look(output.monitor(), cx);
+                        }
+                        open = opened;
                         if state.read(cx).panel.as_deref() != Some(ID) {
                             clear.borrow_mut().clear();
                             release_pictures(&release, cx);
@@ -1875,11 +1912,15 @@ pub fn register(r: &mut PluginRegistry) {
                     }))
                 },
                 move |palette, window, cx| {
+                    // Its clock and uptime show minutes.
+                    let minute = super::clock::until_next_tick(&chrono::Local::now(), false);
+                    super::panel_fx::redraw_in(minute, window, cx);
                     render(&page, &glow, &cover, &themes, &measured, palette, &p, window, cx)
                 },
                 window,
                 cx,
             );
+            super::quick_settings::follow_tiles(&panel, cx);
             PluginInstance {
                 panel: Some(PanelSpec {
                     view: panel,

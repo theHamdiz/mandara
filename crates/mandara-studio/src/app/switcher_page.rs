@@ -1,9 +1,9 @@
-//! Studio → Window switcher: the Alt-Tab switcher's options (registry
-//! rows, with "Bind Alt+Tab" and a non-grabbing preview), owned by the
-//! Window switcher plugin, then Screen time: the plugin's switch, its
-//! options and per-app daily reminders, in grouped sections. With Window
-//! switcher off the page offers the plugin; Screen time is its own plugin
-//! and stays below.
+//! Studio → Window switcher, in tabs: the Alt-Tab switcher's options and
+//! its appearance (registry rows, with "Bind Alt+Tab" and a non-grabbing
+//! preview), owned by the Window switcher plugin, and Screen time: the
+//! plugin's switch, its options and per-app daily reminders. With Window
+//! switcher off its tabs offer the plugin; Screen time is its own plugin
+//! and keeps its tab.
 
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
@@ -33,6 +33,11 @@ impl StudioView {
         let registry = cx.try_global::<mandara_plugins::PluginRegistry>();
         let switcher_on = registry.is_none_or(|r| r.is_enabled(window_switcher::ID, &cfg.plugins));
         let screen_time_on = registry.is_some_and(|r| r.is_enabled(SCREEN_TIME_ID, &cfg.plugins));
+        let tab = self.section_tab_of(Section::WindowSwitcher);
+        if tab.slug == "screen-time" {
+            let body = self.screen_time_tab(screen_time_on, cfg, p, cx);
+            return self.section_page("switcher-tabs", tab, body, p, window, cx);
+        }
         let stack = self.stack_rows;
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         // A shell from before Window switcher was a plugin still opens it on
@@ -54,12 +59,19 @@ impl StudioView {
             )
         });
         let switcher = if switcher_on {
-            self.rows(registry::in_section(Section::WindowSwitcher).filter(|s| s.group != workflow_settings::SCREEN_TIME), cfg, p, cx)
+            self.tab_rows(tab, cfg, p, cx)
         } else {
             let gate = self.plugin_gate(window_switcher::ID, switcher_gate(outdated), p, window, cx);
             div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).children(notice).into_any_element()
         };
 
+        self.section_page("switcher-tabs", tab, vec![switcher], p, window, cx)
+    }
+
+    /// Studio → Window Switcher → Screen time.
+    fn screen_time_tab(&mut self, screen_time_on: bool, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let stack = self.stack_rows;
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         // Screen time: its plugin switch heads its settings, one group
         // instead of a separate card under a second title.
         let switch = super::keyboard::switch("plugin-switch-screen-time", t("Screen time"), screen_time_on, p)
@@ -100,7 +112,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(GROUP_ROW_GAP_PX))
-                    .child(div().size(px(GROUP_TILE_PX)).flex_none().row().items_center().justify_center().child(mandara_ui::plugins::workspaces::app_icon(&app, ICON_22_PX, p.on_surface, false, p)))
+                    .child(div().size(px(GROUP_MARK_PX)).flex_none().row().items_center().justify_center().child(mandara_ui::plugins::workspaces::app_icon(&app, ICON_22_PX, p.on_surface, false, p)))
                     .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(TEXT_13_5_PX)).child(mandara_ui::plugins::window::app_name(&app)))
                     .child(div().w(px(DIM_90_PX)).child(field))
                     .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("min a day")))
@@ -142,15 +154,7 @@ impl StudioView {
             grouped::group(rows, true, p),
         );
 
-        div()
-            .row()
-            .flex_col()
-            .gap(px(GROUP_SECTION_GAP_PX))
-            .child(switcher)
-            .child(screen_time_head)
-            .child(screen_time)
-            .child(reminders)
-            .into_any_element()
+        vec![screen_time_head.into_any_element(), screen_time, reminders.into_any_element()]
     }
 }
 

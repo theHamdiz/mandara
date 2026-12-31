@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::greetd::{Conversation, DemoGreetd, GreetdSocket, Notes, Step, Transport};
+use crate::greetd::{Conversation, DemoGreetd, GreetdSocket, Note, Notes, Step, Transport};
 
 /// Fake PAM round-trip of the demo greeter (no real authentication).
 const DEMO_AUTH_DELAY: std::time::Duration = std::time::Duration::from_millis(420);
@@ -22,6 +22,8 @@ pub enum AuthCommand {
 
 #[derive(Debug)]
 pub enum AuthEvent {
+    /// What the login is waiting for right now (`None`: nothing to say).
+    Waiting(Option<Note>),
     Step(Step, Notes),
     Started(Result<(), String>),
 }
@@ -75,6 +77,10 @@ impl AuthWorker {
 
 fn worker(mut conv: Conversation<Box<dyn Transport>>, rx: Receiver<(u64, AuthCommand)>, tx: async_channel::Sender<(u64, AuthEvent)>) {
     while let Ok((attempt, cmd)) = rx.recv() {
+        let live = tx.clone();
+        conv.listen(move |note| {
+            let _ = live.send_blocking((attempt, AuthEvent::Waiting(note)));
+        });
         let event = match cmd {
             // The conversation takes the password and wipes every copy it makes.
             AuthCommand::Begin { user, secret } => {

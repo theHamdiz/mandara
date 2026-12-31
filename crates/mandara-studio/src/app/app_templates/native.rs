@@ -69,6 +69,7 @@ const GROUPS: &[(&str, &[AppTile])] = &[
             AppTile { path: "/integrations/foot", name: "foot", icon: "terminal" },
             AppTile { path: "/integrations/alacritty", name: "Alacritty", icon: "terminal" },
             AppTile { path: "/integrations/wezterm", name: "WezTerm", icon: "terminal" },
+            AppTile { path: "/integrations/con", name: "con", icon: "terminal" },
             AppTile { path: "/integrations/tmux", name: "tmux", icon: "terminal" },
             AppTile { path: "/integrations/zellij", name: "Zellij", icon: "terminal" },
         ],
@@ -89,8 +90,6 @@ const GROUPS: &[(&str, &[AppTile])] = &[
 
 /// Tiles: narrow enough for four across a normal page, one name per line.
 const TILE_GRID: CardGrid = CardGrid { min_w: 200.0, max_w: 320.0, gap: SPACE_8_PX };
-/// The glyph's rounded square.
-const GLYPH_BOX_PX: f32 = DIM_32_PX;
 
 thread_local! {
     /// Tiles whose details are disclosed (config paths), for this session.
@@ -196,15 +195,7 @@ impl StudioView {
                 toggle_open(path);
                 cx.notify();
             }));
-        let glyph = div()
-            .size(px(GLYPH_BOX_PX))
-            .flex_none()
-            .rounded(px(RADIUS_10_PX))
-            .row()
-            .items_center()
-            .justify_center()
-            .bg(if on { p.primary.with_alpha(ALPHA_16).hsla() } else { p.on_surface.with_alpha(ALPHA_6).hsla() })
-            .child(icon(tile.icon, ICON_16_PX, if on { p.primary } else { p.on_surface_variant }));
+        let glyph = crate::app::grouped::mark(tile.icon, if on { p.primary } else { p.on_surface_variant });
         let header = div()
             .row()
             .items_center()
@@ -222,7 +213,7 @@ impl StudioView {
                 .flex_col()
                 .gap(px(SPACE_8_PX))
                 .child(div().text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM).child(mandara_ui::bidi::paragraph(tr(setting.label))))
-                .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(super::super::bundled_row::skwir_text(super::super::bundled_row::names_skwir(setting.help), mandara_ui::bidi::paragraph(tr(setting.help)))));
+                .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(super::super::bundled_row::text_with_apps(setting.help, mandara_ui::bidi::paragraph(tr(setting.help)))));
             if path == KVANTUM_PATH
                 && let Some(apply) = registry::by_path(KVANTUM_APPLY_PATH)
             {

@@ -1,13 +1,34 @@
 //! Active window plugin: the focused window's app and title.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::RefCell;
 
-use gpui::{IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{InteractiveElement as _, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
 use mandara_plugins::{CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use serde_json::json;
 
 use super::domain_view;
+use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use crate::hub::hub;
 use crate::kit::{ellipsize, tokens};
@@ -82,9 +103,10 @@ impl Show {
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Active window"), mandara_i18n::tk("Focused window title"),Some(Zone::Left)), |window, cx, _| {
+    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Active window"), mandara_i18n::tk("Focused window title"),Some(Zone::Left)), |window, cx, panel_cx| {
+        let monitor: SharedString = panel_cx.monitor().to_string().into();
         let labels = RefCell::new(Labels::default());
-        let bar = domain_view(Domains::FOCUS,
+        let bar = domain_view(Domains::FOCUS.union(Domains::TITLES),
             None,
             move |palette, _, cx| {
                 let Some(client) = hub(cx).read(cx).focused.as_ref() else { return div().into_any_element() };
@@ -100,8 +122,9 @@ pub fn register(r: &mut PluginRegistry) {
                 let show = Show::of(&cfg);
                 let max_w = cfg.plugins.setting(ID, "max_width", f64::from(MAX_W_PX)).clamp(MAX_W_RANGE.0, MAX_W_RANGE.1) as f32;
                 let (app, title) = show.parts(&l.app, &l.shown_title);
+                let monitor = monitor.clone();
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(tokens::SM))
                     .max_w(px(max_w))
@@ -110,6 +133,11 @@ pub fn register(r: &mut PluginRegistry) {
                     .min_w(px(0.0))
                     .when_some(app, |el, app| el.child(div().flex_none().font_weight(gpui::FontWeight::MEDIUM).child(app)))
                     .when_some(title, |el, title| el.child(div().min_w(px(0.0)).truncate().text_color(palette.on_surface_variant.hsla()).child(title)))
+                    // The next or previous window of the workspace.
+                    .on_scroll(move |e, _, cx| {
+                        cx.stop_propagation();
+                        super::workspaces::wheel(e, &monitor, true, cx);
+                    })
                     .into_any_element()
             },
             window,

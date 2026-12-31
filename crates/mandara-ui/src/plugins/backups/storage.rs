@@ -1,5 +1,7 @@
 //! Native snapshot selection and a concrete review before filesystem changes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
@@ -115,10 +117,8 @@ fn refresh(model: &Shared, cx: &mut App) {
 }
 
 fn action(id: impl Into<SharedString>, title: &'static str, glyph: &'static str, p: &MandaraPalette, callback: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(callback);
-    let click = action.clone();
     // In a row of its own, so a column does not stretch it.
-    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), title, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
+    div().flex_none().row().child(super::super::panel_fx::controls::focusable(pill_button(id.into(), Some(glyph), title, readable(p.primary, p), p, callback), p)).into_any_element()
 }
 
 pub(super) fn review(model: &Shared, request: Request, cx: &mut App) {

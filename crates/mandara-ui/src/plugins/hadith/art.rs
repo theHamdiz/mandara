@@ -4,6 +4,8 @@
 //! served as a monochrome SVG mask (`art/hadith-headpiece.svg`) and tinted
 //! gold like an icon. Only geometry.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 

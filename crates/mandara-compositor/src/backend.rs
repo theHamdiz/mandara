@@ -27,6 +27,14 @@ pub trait CompositorBackend: Send + Sync {
 
     /// Focus a workspace, or view a single MangoWM tag.
     fn select_primary(&self, monitor: &str, id: u32) -> Result<()>;
+
+    /// Moves window focus to the next (`forward`) or previous window on
+    /// `monitor`'s active workspace, in the compositor's own order. `false` where it has
+    /// no such order: the caller steps through the window list instead.
+    fn focus_window_step(&self, _monitor: &str, _forward: bool) -> Result<bool> {
+        Ok(false)
+    }
+
     /// MangoWM `toggleview` (composite views); focus elsewhere.
     fn toggle_secondary(&self, monitor: &str, id: u32) -> Result<()>;
     fn move_client_to(&self, client_id: Option<u64>, id: u32) -> Result<()>;
@@ -35,6 +43,13 @@ pub trait CompositorBackend: Send + Sync {
     fn cycle_layout(&self, monitor: &str) -> Result<()>;
     fn dispatch_raw(&self, cmd: &str, args: &[&str]) -> Result<()>;
     fn reload_config(&self) -> Result<()>;
+
+    /// Reloads for a change that leaves the monitors alone. Only Hyprland up
+    /// to 0.54 can skip them; everywhere else this is a full reload, so
+    /// callers still keep the live arrangement themselves.
+    fn reload_config_only(&self) -> Result<()> {
+        self.reload_config()
+    }
 
     /// Lets the user pick a window with the pointer and returns its id.
     /// Backends without a picker answer `None`.
@@ -47,6 +62,15 @@ pub trait CompositorBackend: Send + Sync {
     /// requests.
     fn switch_keyboard_layout(&self) -> Result<()> {
         self.dispatch_raw("switch_keyboard_layout", &[])
+    }
+
+    /// Switches to keyboard layout `index` (from 0, in switching order),
+    /// `ahead` switches after the active one; `None` when it isn't known
+    /// which one is active. A compositor without a request for one layout
+    /// is taken there switch by switch.
+    fn select_keyboard_layout(&self, index: usize, ahead: Option<usize>) -> Result<()> {
+        let Some(ahead) = ahead else { anyhow::bail!("layout {index}: the active layout isn't known") };
+        (0..ahead).try_for_each(|_| self.switch_keyboard_layout())
     }
 
     /// The shortcuts the running compositor holds, where its config can't be

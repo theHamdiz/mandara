@@ -36,10 +36,10 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Session** | Power and session menu |
 | **Launcher** | Application launcher (Super+Space) |
 | **Workspaces** | Tags / workspaces with their apps |
-| **Taskbar** | Pinned and running apps in the bar, sharing pins with the dock; click to launch, focus or minimize, or middle-click for a new window. Its settings pick a tray of the dock's classic or liquid glass (with grain), the running mark, how the focused app stands out, app names, one button per app or per window, window counts and coral for apps asking for attention *(opt-in)* |
+| **Taskbar** | Pinned and running apps in the bar, sharing pins with the dock; click to launch, focus or minimize, or middle-click for a new window. Its settings pick a tray of the dock's classic or liquid glass (with grain), the running mark, how the focused app stands out, app names, one button per app or per window, window counts and coral for apps asking for attention, and whether resting the pointer on an app or right-clicking it shows **previews of its windows**, to switch to one or close it *(opt-in)* |
 | **Active window** | Focused window title |
-| **Clock** | Time, date and calendar |
-| **Keyboard layout** | The active keyboard layout; click to switch |
+| **Clock** | Time, date and calendar, with events of your own |
+| **Keyboard layout** | The active keyboard layout; click to switch, right-click to pick one |
 | **Language** | Switch the interface language instantly |
 | **Media** | MPRIS now playing and controls |
 | **Prayer times** | Islamic daily prayer times and countdown *(opt-in)* |
@@ -65,7 +65,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Audio** | Output/input selection, volume and microphone |
 | **Equalizer** | A ten-band equalizer for everything you hear, run by PipeWire: built-in and your own presets, a preset per output, a response curve and automatic clipping protection ([details](#equalizer)) *(opt-in)* |
 | **Quick settings** | Toggles for the sidebar, and an optional brightness chip for the bar |
-| **Screenshot** | Region, window and screen capture, and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
+| **Screenshot** | Region, window and screen capture with drawing tools (pen, highlighter, arrows, shapes, numbered steps, blur), and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
 | **Clipboard** | Clipboard history sorted by kind, with collections |
 | **Main menu** | Right-click empty bar space |
 | **Notifications** | Notification center with history and do-not-disturb |
@@ -79,7 +79,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Picture puzzle** | A jigsaw of an online photo of a subject you like, any picture you choose, your wallpaper or the one that ships with it, in 12 to 300 pieces that snap together, in the bar and on the desktop *(opt-in)* |
 | **Number slide** | Slide numbered tiles into order round one gap, on boards from 3 × 3 to 8 × 8, with a best time and move count for every size, in the bar and on the desktop *(opt-in)* |
 | **Minesweeper** | Clear the field at three levels or a size of your own: the first click always opens an area, and fields that never need a guess are one switch away, in the bar and on the desktop *(opt-in)* |
-| **Date, time & location** | Studio → Date, Time & Location's clock side: the system time zone and network time (with a fix when they disagree with your location), the clock and date formats, and `time`, `time zone`, `time zones`, `time auto`. The clock is essential, so switching it off or removing it changes nothing you see: the formats and time zone keep applying and the clock still redraws when the system time changes. The system clock card is released the moment it goes off, the format rows wait behind the plugin's offer and the time commands are refused; the 24-hour clock, week start, location, weather and calendar events stay on the page, and the bar clock's *Show seconds* (also on the Bar page) and *Date in the bar* stay with the Clock plugin. The format rows waiting are *Leading zero*, the bar and lock screen time and date formats, *Date language*, *Week numbers*, *Weekend*, *Hijri dates in the clock panel* and *Eastern Arabic numerals in the clock panel*; the desktop clocks' *Digits* and *Calendar* stay. The Clock plugin's settings list the bar clock's and its calendar's among them (all but the lock screen formats) while Date, time & location is on. Switched off or removed, its own settings offer it back instead of an empty list. Its details list its access: the system time zone and network time through systemd-timedated (each change asks for your password) and, while Weather is on, a time zone lookup for your location at open-meteo.com |
+| **Date, time & location** | Studio → Date, Time & Location → Clock: the system time zone and network time (with a fix when they disagree with your location), the clock and date formats, and `time`, `time zone`, `time zones`, `time auto`. The clock is essential, so switching it off or removing it changes nothing you see: the formats and time zone keep applying and the clock still redraws when the system time changes. The system clock card is released the moment it goes off, the format rows wait behind the plugin's offer and the time commands are refused; the 24-hour clock, week start, location, weather and calendar events stay on the page, and the bar clock's *Show seconds* (also on the Bar page) and *Date in the bar* stay with the Clock plugin. The format rows waiting are *Leading zero*, the bar and lock screen time and date formats, *Date language*, *Week numbers*, *Weekend*, *Hijri dates in the clock panel* and *Eastern Arabic numerals in the clock panel*; the desktop clocks' *Digits* and *Calendar* stay. The Clock plugin's settings list the bar clock's and its calendar's among them (all but the lock screen formats) while Date, time & location is on. Switched off or removed, its own settings offer it back instead of an empty list. Its details list its access: the system time zone and network time through systemd-timedated (each change asks for your password) and, while Weather is on, a time zone lookup for your location at open-meteo.com |
 | **Weather** | Animated current conditions, hourly and 5-day forecast |
 | **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, System font sync, and the **font library** (Typography → Font library): it browses Google Fonts, Noto and any index you add, and installs families or your own font files into `~/.local/share/fonts/mandara/library`. Switching the plugin off hides the library and stops its downloads, a running `mandara msg fonts install` too; the fonts you installed stay installed and in use. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Automatic font sync pushes nothing more, and a sync already waiting or under way stops before its next group of targets (Fontconfig with browsers and Flatpak apps, then GTK, Qt and KDE): a group it has started finishes, every Flatpak app's drop-in included, and what it already wrote stays; a restore of fonts it set, for sync switched off or a target deselected, runs to its end once it has started and otherwise waits for the next one; `mandara msg fonts sync` still syncs on demand). The settings wait behind the offer, but the page still offers to authorize a Fontconfig folder owned by root, which `fonts sync` sends you there for. If that folder holds a drop-in at Mandara's file name that Mandara didn't write, the page keeps it and asks you to move or rename it instead of offering to authorize |
 | **Motion** | Studio → Motion: animation presets with a live preview, choreography and per-surface speeds, plus `motion presets` / `motion preset`. Motion is essential, so switching it off or removing it changes nothing you see: every spring and speed already chosen keeps applying. The presets, their preview and the tuning rows wait behind the plugin's offer and the preset commands are refused; Follow system preference, Motion intensity, Reduce motion, the dock's animations and the window animation style and speed always stay reachable |
@@ -107,9 +107,9 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Keyboard shortcuts** | Studio → Keyboard Shortcuts: Mandara's own shortcuts (press the keys to set one; chords your compositor already uses are flagged) and the Compositor tab that edits your compositor's native shortcuts with a backup and undo. Not the cheatsheet above. Shortcuts must keep working, so switching it off or removing it never touches a binding: Mandara's stay in its compositor drop-in and your compositor's stay in its config (River's live mappings stay applied; its `init` is never changed). Only the editing stops: the page offers the plugin and the shortcut scan, conflict lists and any unsaved edit are released at once (the undo of a saved edit is kept). A **Save** or **Undo** in the Compositor tab still waiting to write when it goes off, from Studio or the terminal (even off and straight back on), stops and writes nothing of its own; one already writing is published completely or rolled back and keeps its undo. If a file can't be put back, the transaction record is kept and the next save or undo puts it back first, even one the switch-off stops, and the error (with the backup) still reaches you as a notification. A save that applied but couldn't remove that record reports the error and offers no undo |
 | **On-screen displays** | The brief pill for volume, brightness, the keyboard layout, lock keys and more, plus Studio → On-screen displays and `osd`. Switched off or removed, no pill shows, and the shell stops listening for changes and ends its lock-key watcher. `osd …` still answers (`"shown": false`; `osd kinds` lists every kind as off), so a script, hook or skill with a pill step carries on; external plugins get the same answer. Battery alerts set to show only as a pill arrive as notifications instead. Volume and brightness keys and the `brightness` and `volume` commands work as before |
 | **Displays** | Studio → Displays: arrange your screens, with a keep-or-revert countdown, saved profiles that apply when the same monitors connect, and external monitor brightness, plus `display`. Switched off or removed, nothing moves: your screens keep their arrangement and the compositor drop-in stays as written. The shell stops watching for connected monitors and no profile applies by itself (nor does one while a change is being tested, on or off). A change still being tested counts down, and can be kept or undone in Studio or with `display confirm` and `display revert`; `display list` and `display unpersist` work too. Where each part of the shell shows, the brightness keys, the *External brightness* and *Software dimming* settings (on the page and in search) and the night light stay |
-| **Input devices** | Studio → Input: keyboard layouts and their bar labels, key repeat, Num Lock, mouse and touchpad, plus `input layouts`. Switched off or removed, your devices behave exactly as before, with the settings still in Mandara's drop-in; the page offers the plugin and lets go of the layout catalog. The cursor's card stays |
+| **Input devices** | Studio → Input, with a Keyboard, a Mouse and a Touchpad tab: layouts and their bar labels, key repeat, Num Lock and how the pointer behaves, plus `input layouts`. Switched off or removed, your devices behave exactly as before, with the settings still in Mandara's drop-in; the page offers the plugin and lets go of the layout catalog. The cursor's card stays |
 | **Default apps & startup** | Studio → Applications → Defaults and Startup: which app opens each kind of file and link, and what starts at login, plus `apps defaults`, `apps default set` and `apps autostart`. Switched off or removed, your default apps and startup entries stay as they are and still start at login; Studio stops reading them. Installed apps and the terminal, file manager and browser Mandara opens stay |
-| **Automations** | Studio → Power & Idle → hooks: run your own commands when something happens (lock, sleep, wallpaper, Wi-Fi, battery and more) or after app themes are written, plus `hooks`. Switched off or removed, no new hook runs and the shell stops listening for their events. Of a hook already running, the current step finishes within its time limit and the remaining steps of its skill are dropped. Your hooks stay saved for when you switch it back on. Idle commands, locking and Offline mode aren't hooks and carry on |
+| **Automations** | Studio → Power & Idle → Hooks: run your own commands when something happens (lock, sleep, wallpaper, Wi-Fi, battery and more) or after app themes are written, plus `hooks`. Switched off or removed, no new hook runs and the shell stops listening for their events. Of a hook already running, the current step finishes within its time limit and the remaining steps of its skill are dropped. Your hooks stay saved for when you switch it back on. Idle commands, locking and Offline mode aren't hooks and carry on |
 | **Users** | Studio → Users: the people who use this computer, with their accounts, photos, passwords and automatic login. Switched off or removed, no account changes; the page offers the plugin, and Studio forgets the accounts it read and closes its connection to AccountsService |
 | **Task progress** | A bar ring that scripts, long builds and AI agents report progress to (`mandara msg progress set build 40%`) *(opt-in)* |
 | **Eye breaks** | Gentle 20-20-20 reminders that count only active time and wait while a fullscreen app has focus *(opt-in)* |
@@ -142,7 +142,7 @@ The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Desktop productivity** | Your to-dos, a sticky note, the focus timer, a quote and notebook tabs on the desktop; tick tasks and run the timer right there |
 | **Desktop sky** | The sun's arc from sunrise to sunset, tonight's moon and a globe lit where the sun is now |
 | **Desktop shortcuts and you** | A profile card, launch tiles for apps, folders and links, quick toggles, volume and brightness sliders and your theme's palette |
-| **Desktop fun** | A little cat, soap bubbles, a photo frame and stickers on the desktop |
+| **Desktop fun** | A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop |
 | **Desktop info** | A machine card, screen time, the next prayer, a search field, an "at a glance" line, your GitHub year, exchange rates, AI usage and your Steam games (the online ones fetch only once you switch that on) |
 
 See [Connected plugins](integrations.md) for setup, API keys and privacy.
@@ -157,7 +157,8 @@ widgets themselves are in [Your desktop](desktop.md#desktop-widgets).
 Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the Qur'an,
 Hadith, Radio, Feeds, Reddit, Sudoku, 2048, Picture puzzle, Number slide and
 Minesweeper (and any third-party plugin).
-Every one of them is in Studio → Bars → Sidebars → **Tabs** → *Add a widget*,
+Every one of them is in Studio → Bars → Sidebars → **Widget sidebar** →
+*Tabs and widgets* → *Add a widget* (choose *Widget sidebar* for an edge first),
 under *Add to sidebar* on its page in Studio → Plugins, and in
 `mandara msg sidebar tab widget add <tab> <id>`. Placing a card switches its
 plugin on; switching a plugin off hides its card, which stays on its tab
@@ -208,8 +209,9 @@ and every plugin keeps its classic look until you pick another one.
 Chips are content only: the bar's own capsules, tiles and shapes go under
 them, so they fit every bar style, in light and dark. Figures use tabular
 numerals in fixed-width slots, so nothing shifts as values change; graphs
-and figures read left to right in right-to-left languages too. A side bar
-has no room for text, so it keeps each plugin's classic look there.
+and figures read left to right in right-to-left languages too, while the
+chip's parts follow the reading direction like the bar itself. A bar on a
+side edge has no room for text, so it keeps each plugin's classic look there.
 
 They cost nothing while hidden. The Notifications, Network and Bluetooth
 chips redraw only when their service reports a change. The Resources
@@ -297,9 +299,18 @@ controls, including when empty.
   items come back after a restart, and a closed shelf can be reopened with
   `mandara msg stash restore` until the cache limit clears it.
 
+- **It's one shelf with Files.** skwir, Mandara's Files app, has a shelf too,
+  and from the version that shares it the two hold the same files: drop a file
+  on either, or take it off, and it is so on both, and a file you rename or
+  move in Files stays on the shelf under its new name. *Open in Files* in the
+  shelf's menu shows them there. What isn't a file (text, links, pictures the
+  stash keeps itself) stays on Mandara's shelf alone, and Files' *Share the
+  shelf with the desktop* setting keeps the two apart. Other file managers can
+  do the same: [The shelf on the bus](#the-shelf-on-the-bus).
+
 **Summoning a shelf.** Wayland shows an app the pointer only while it is
-over that app's own surfaces, and Mandara never reads your input devices,
-so:
+over that app's own surfaces, and Mandara never reads your keyboard, mouse or
+touchpad behind its back, so:
 
 - **Shake** the pointer quickly from side to side while dragging or holding a
   mouse button over the desktop, the bar, the dock, a panel, the sidebar or a
@@ -310,7 +321,7 @@ so:
   drop lands in it (if the drag goes elsewhere, the empty shelf goes
   away). A strip also takes clicks, so it is only allowed on an edge that
   nothing else uses: Studio names what does (the bar, the sidebar's
-  open-on-hover edge, the launcher or power-menu edge, a side bar, the
+  open-on-hover edge, the launcher or power-menu edge, a regular sidebar, the
   dock) and offers to switch it off or move it first, and later turning on
   something that wants an edge with a catcher asks which one keeps it.
   Catchers leave a gap at hot corners and between displays, and step aside
@@ -335,6 +346,62 @@ stash keeps live in `~/.cache/mandara/stash/`; the shelves themselves in
 `~/.local/state/mandara/stash.json`. The cache limit (1 GiB by default)
 removes what closed shelves kept, oldest first; it never removes items of
 open shelves without asking.
+
+### The shelf on the bus
+
+While Stash is on, Mandara serves the files on its open shelves on the session
+bus, so that a file manager's own shelf can be the same one. The name and the
+interface are `org.mandara.Shelf1`, the object `/org/mandara/Shelf1`; nothing
+is there while Stash is off. Another desktop may serve the same interface.
+
+| Method | In | Out |
+| --- | --- | --- |
+| `List` | | `t` revision, `a(tba(tsb))` shelves |
+| `Add` | `t` shelf, `as` URIs | `t` revision, `t` the shelf they're on |
+| `Remove` | `at` items | `t` revision |
+| `Moved` | `a(ss)` files: the URI each had, and has | `t` revision |
+| signal `Changed` | | `t` revision |
+
+- `List` gives every open shelf, oldest first: its id, whether it is
+  minimized, and its files as id, `file://` URI and whether it is a folder.
+  Anything else on a shelf isn't listed, nor is what the user drops past 5,000
+  files in all.
+- `Add` keeps files by reference, also pictures while *Copy dropped picture
+  files* is on. Shelf `0` is the newest open one, left minimized if it is; where
+  none is open, one opens at the side of the screen. A file already on a shelf,
+  one that isn't there, and one past the 5,000 files shelves share are left
+  out. The answer names the shelf the new files are on, or where none is new
+  the one that has them already (`0`: none has).
+- `Remove` takes items off by id, whatever shelf they're on, and ignores ids
+  that aren't there. The files themselves are never touched.
+- `Moved` puts each item of a moved file at its new place, all at once, closed
+  shelves included. A file that isn't at its new place is left as it was. For a
+  folder that moved, name the items inside it one by one.
+- A call takes at most 500 files to add and 5,000 to remove or move
+  (`LimitsExceeded` past that), and only absolute `file://` URIs of this
+  computer, without `.` or `..` and never `/` itself; one that isn't fails the
+  whole call
+  (`InvalidArgs`), and so does a shelf that isn't open.
+- Calls are done in the order they come, each before the next begins, `List`
+  among them: a list shows everything asked before it, and nothing asked before
+  it happens after it. Where an answer was lost, ask for the list before telling
+  anything again: a second `Moved` could follow another file that has the old
+  name by now.
+- A call that fails isn't done, then or later. Files are looked at for three
+  seconds at most: on a drive that doesn't answer, `Add` and `Moved` then fail
+  (`Failed`), and so does each later one, at once, until the drive answers.
+  `List` and `Remove` look at no files, but wait for the calls before them, each
+  of which may take those three seconds. The rest of Mandara doesn't wait at all.
+- The same `Add` or `Moved` again, while the first still waits and nothing else
+  was to change since, is that one. Up to 16 calls wait; more are refused
+  (`LimitsExceeded`).
+- `Changed` comes once for changes made close together. Revisions grow as long
+  as one program owns the name, and mean nothing across two. Item ids are never
+  given to another item.
+
+A program that follows the shelf shouldn't answer a change with a change:
+compare what `List` says with what it said last, and send only what differs
+because of your own user.
 
 ## Games
 
@@ -625,7 +692,7 @@ effects app.
   default) lowers the level by the curve's highest point, so a boost never clips;
   switch it off to set the preamp yourself. Right-click the bar icon to
   turn the equalizer on or off.
-- **Studio → Audio & Media → Equalizer** holds the same switches, the
+- **Studio → Audio & Media → Devices** holds the same switches, the
   per-output presets and your presets (save, rename, delete, import and
   export). The launcher finds it by name or by words like *bass* and *eq*,
   and offers to switch the plugin on when it's off.
@@ -708,7 +775,7 @@ what plays.
 - **The sidebar card** is a compact player: the station's art, what plays
   with a live dot, a favourite heart, previous / play / next through your
   favourites and the volume in your slider design. Put it on any sidebar tab
-  in Studio → Bars → Sidebars → **Tabs** (or
+  in Studio → Bars → Sidebars → **Widget sidebar** → *Tabs and widgets* (or
   `mandara msg sidebar tab …`).
 - **The directory** (off until you switch it on) searches
   [radio-browser.info](https://www.radio-browser.info) from the *Stations*
@@ -830,8 +897,9 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   right to left in Arabic, with rich controls: text fields, switches,
   sliders, segmented controls, grouped sections, grids, virtual lists,
   images and charts. Rows and grids turn around by themselves in
-  right-to-left languages, so list their children in reading order; on the
-  bar a row stays left to right.
+  right-to-left languages, on the bar too, so list their children in
+  reading order. What always reads left to right, such as a time, goes in
+  one text (`12:34`), not in a row of pieces.
 - **Deeply integrated, on your terms.** Plugins can add tabs to
   Studio's Themes, Bars, Desktop and Wallpaper pages, and up to two whole
   pages of their own (listed under Extend in Studio's sidebar while the

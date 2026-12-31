@@ -40,7 +40,7 @@ use mandara_i18n::{Lang, t, tf, tk, tr};
 use mandara_plugins::{DesktopWidgetType, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use mandara_ui::backdrop::paint::FontNames;
-use mandara_ui::backdrop::widgets::{PreviewLayer, render_image};
+use mandara_ui::backdrop::widgets::{PreviewLayer, pets::Drawn, render_image};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::desktop_plugins::{self as dp, face_label, vis_label};
 use mandara_ui::lock::paint::TextPainter;
@@ -50,7 +50,7 @@ use mandara_ui::widgets::gpu_feed::GpuCaps;
 
 use super::StudioView;
 use super::choice::{ChoiceItem, WIDGET_CHOICE, placed};
-use super::compositor_page::{button, card, tip};
+use super::compositor_page::{button, card, chip, tip};
 use super::font_picker::FontSelect;
 use super::launcher_page::page_section;
 use super::themes_page::section_head;
@@ -113,6 +113,9 @@ struct PageState {
     painter: Option<TextPainter>,
     /// Each gallery kind's tile (by kind key) and the key it was painted for.
     tiles: HashMap<String, (u64, Arc<RenderImage>)>,
+    /// Pets being drawn for a tile of this size (`None`), and drawn ones
+    /// until the tile is painted.
+    pets: HashMap<(String, (u32, u32)), Option<Option<Drawn>>>,
     density: f32,
     /// Each painted widget's picture, by widget id.
     layers: HashMap<String, Layer>,
@@ -204,6 +207,22 @@ fn shape_label(s: DecorShape) -> &'static str {
         DecorShape::Rule => tk("Rule"),
         DecorShape::Frame => tk("Frame"),
         DecorShape::Tape => tk("Washi tape"),
+        DecorShape::Rays => tk("Sunburst"),
+        DecorShape::Rings => tk("Rings"),
+        DecorShape::Orbits => tk("Orbits"),
+        DecorShape::Star => tk("Woven star"),
+        DecorShape::Rosette => tk("Rosette"),
+        DecorShape::Arches => tk("Arches"),
+        DecorShape::Brush => tk("Brush stroke"),
+        DecorShape::Seeds => tk("Sunflower"),
+        DecorShape::Dots => tk("Dot screen"),
+        DecorShape::Grid => tk("Drafting grid"),
+        DecorShape::Tiles => tk("Geometric tiles"),
+        DecorShape::Hills => tk("Hills"),
+        DecorShape::Skyline => tk("Skyline"),
+        DecorShape::Sprig => tk("Sprig"),
+        DecorShape::Constellation => tk("Constellation"),
+        DecorShape::Confetti => tk("Cut paper"),
     }
 }
 
@@ -233,6 +252,8 @@ const FONTS: [(FontRole, &str); 6] =
 const EFFECTS: [(Effect, &str); 3] = [(Effect::None, tk("None")), (Effect::Shadow, tk("Shadow")), (Effect::Glow, tk("Glow"))];
 const ALIGNS: [(Align, &str); 4] = [(Align::Auto, tk("With the anchor")), (Align::Start, tk("Start")), (Align::Center, tk("Centre")), (Align::End, tk("End"))];
 const PLATES: [(Plate, &str); 3] = [(Plate::None, tk("None")), (Plate::Glass, tk("Glass")), (Plate::Solid, tk("Solid"))];
+const PETS: [(dw::PetAnimal, &str); 4] = [(dw::PetAnimal::Cat, tk("Cat")), (dw::PetAnimal::Dog, tk("Dog")), (dw::PetAnimal::Rabbit, tk("Rabbit")), (dw::PetAnimal::Fox, tk("Fox"))];
+
 const SHAPES: [(PlateShape, &str); 9] = [
     (PlateShape::Rect, tk("Rectangle")),
     (PlateShape::Circle, tk("Circle")),
@@ -406,7 +427,7 @@ impl StudioView {
                 continue;
             }
             let text = s.painter.get_or_insert_with(TextPainter::new);
-            text.set_arabic_font(&fonts.arabic);
+            text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
             match mandara_ui::backdrop::widgets::preview_layer(w, frame, &fonts, primary, s.tone.as_ref(), text) {
                 Some((rgba, geom)) => {
                     let image = render_image(rgba);
@@ -534,11 +555,41 @@ impl StudioView {
         if let Some((_, img)) = cx.global::<PageState>().tiles.get(tile).filter(|(old, _)| *old == k) {
             return Some(img.clone());
         }
+        let mut pet = None;
+        if let [widget] = widgets
+            && let Some(draw) = mandara_ui::backdrop::widgets::gallery::pet_for(widget, size)
+        {
+            // Drawn in the background: until then the tile it had, or its icon.
+            let slot = (tile.to_string(), size);
+            let s = cx.global_mut::<PageState>();
+            match s.pets.get(&slot) {
+                Some(Some(Some(_))) => pet = s.pets.remove(&slot).flatten().flatten(),
+                known => {
+                    if known.is_none() {
+                        // One at the size the tile had before is of no use now.
+                        s.pets.retain(|(t, _), _| t != tile);
+                        s.pets.insert(slot.clone(), None);
+                        let drawn = cx.background_executor().spawn(async move { draw() });
+                        cx.spawn(async move |this, cx| {
+                            let drawn = drawn.await;
+                            let _ = this.update(cx, |_, cx| {
+                                if let Some(waiting) = cx.global_mut::<PageState>().pets.get_mut(&slot) {
+                                    *waiting = Some(drawn);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    return cx.global::<PageState>().tiles.get(tile).map(|(_, img)| img.clone());
+                }
+            }
+        }
         let s = cx.global_mut::<PageState>();
         let text = s.painter.get_or_insert_with(TextPainter::new);
-        text.set_arabic_font(&fonts.arabic);
+        text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
         let rgba = if let [widget] = widgets {
-            mandara_ui::backdrop::widgets::gallery::thumbnail(widget, size, &fonts, p, text)?
+            mandara_ui::backdrop::widgets::gallery::thumbnail_of(widget, pet, size, &fonts, p, text)?
         } else {
             let shown: Vec<_> = widgets.iter().enumerate().map(|(i, widget)| {
                 let mut widget = widget.clone();
@@ -845,8 +896,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_12_PX))
             .px(px(SPACE_4_PX))
-            .child(div().flex_none().size(px(DIM_40_PX)).rounded(px(RADIUS_14_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(mandara_ui::icons::icon("sliders", ICON_16_PX, p.primary)))
-            .child(div().flex_1().min_w(px(0.0)).truncate().font_family(display.clone()).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(widget_label(w, cx)));
+                        .child(div().flex_1().min_w(px(0.0)).truncate().font_family(display.clone()).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(widget_label(w, cx)));
         let style = styles.map(|s| section(t("Style"), vec![s], p));
         let cards: Vec<(usize, AnyElement)> = [(t("Place"), place), (t("Look"), look), (t("Shape and frame"), shape), (t("Content"), content), (t("Numbers, dates and language"), text)]
             .into_iter()
@@ -1250,6 +1300,7 @@ impl StudioView {
             }
             WidgetKind::Fetch(x) => {
                 rows.push(choice_row(t("Layout"), &id, "flayout", x.layout, &[(dw::FetchLayout::Terminal, tk("Terminal")), (dw::FetchLayout::Rows, tk("Rows")), (dw::FetchLayout::Grid, tk("Grid"))], fetch_set(|x, v| x.layout = v), p, cx));
+                rows.push(row(p, t("Details"), fetch_lines(&id, &x.rows, p, cx)));
                 rows.push(toggle_row(p, t("Logo"), &id, "flogo", x.logo, fetch_set(|x, v| x.logo = v), cx));
                 rows.push(toggle_row(p, t("Colour row"), &id, "fcolors", x.colors, fetch_set(|x, v| x.colors = v), cx));
             }
@@ -1424,11 +1475,20 @@ impl StudioView {
                 rows.push(toggle_row(p, t("Names and codes"), &id, "plabels", x.labels, palette_set(|x, v| x.labels = v), cx));
             }
             WidgetKind::Pet(x) => {
+                rows.push(choice_row(t("Animal"), &id, "petkind", x.animal, &PETS, pet_set(|x, v| {
+                    if x.animal != v {
+                        x.coat = 1;
+                    }
+                    x.animal = v;
+                }), p, cx));
+                let coats: Vec<(u32, &'static str)> = (1..).zip(x.animal.coats().iter().copied()).collect();
+                let coat = x.coat.clamp(1, coats.len() as u32);
+                rows.push(choice_row(t("Coat"), &id, "petcoat", coat, &coats, pet_set(|x, v| x.coat = v), p, cx));
+                rows.push(row(p, t("Size"), slider(&id, "petsize", x.size, kr::PET_SIZE_PX, 2.0, " px", pet_set(|x, v| x.size = v), p)));
                 let f = self.list_field(format!("dw-petname-{id}"), &x.name, tk("Its name (optional)"), Rc::new(edit_field(&id, |w, v| {
                         if let WidgetKind::Pet(x) = &mut w.kind { x.name = v }
                     })), cx);
                 rows.push(row(p, t("Name"), div().w(px(TRACK_W_PX)).child(f).into_any_element()));
-                rows.push(row(p, t("Size"), slider(&id, "petsize", x.size, kr::PET_SIZE_PX, 2.0, " px", pet_set(|x, v| x.size = v), p)));
                 rows.push(hint(t("It moves only while the desktop shows, a few frames a second."), p));
             }
             WidgetKind::Bubbles(x) => {
@@ -1480,7 +1540,7 @@ impl StudioView {
                 rows.push(row(p, t("Title"), div().w(px(TRACK_W_PX)).child(title).into_any_element()));
             }
             WidgetKind::Decoration(d) => {
-                let shapes: Vec<(DecorShape, &'static str)> = [DecorShape::Text, DecorShape::Disc, DecorShape::Circle, DecorShape::Stripes, DecorShape::Waves, DecorShape::Rule, DecorShape::Frame, DecorShape::Tape].iter().map(|s| (*s, shape_label(*s))).collect();
+                let shapes = DecorShape::ALL.map(|s| (s, shape_label(s)));
                 rows.push(choice_row(t("Shape"), &id, "shape", d.shape, &shapes, Rc::new(|w, v| {
                         if let WidgetKind::Decoration(d) = &mut w.kind { d.shape = v }
                     }), p, cx));
@@ -1508,15 +1568,29 @@ impl StudioView {
                     rows.push(row(p, t("Weight"), slider(&id, "weight", d.weight as f32, (ranges::WEIGHT.0 as f32, ranges::WEIGHT.1 as f32), 100.0, "", set(|d, v| d.weight = v as u16), p)));
                     rows.push(row(p, t("Letter spacing"), slider(&id, "tracking", d.tracking, ranges::TRACKING_EM, 0.01, " em", set(|d, v| d.tracking = v), p)));
                 } else {
-                    rows.push(row(p, t("Width"), slider(&id, "w", d.width, ranges::SHAPE_SIZE_PX, 2.0, " px", set(|d, v| d.width = v), p)));
-                    if matches!(d.shape, DecorShape::Stripes | DecorShape::Waves | DecorShape::Frame | DecorShape::Tape) {
+                    if d.shape.has_height() {
+                        rows.push(toggle_row(p, t("As wide as the display"), &id, "across", d.across, Rc::new(|w, v| {
+                                if let WidgetKind::Decoration(d) = &mut w.kind { d.across = v }
+                            }), cx));
+                    }
+                    if !(d.across && d.shape.has_height()) {
+                        rows.push(row(p, t("Width"), slider(&id, "w", d.width, ranges::SHAPE_SIZE_PX, 2.0, " px", set(|d, v| d.width = v), p)));
+                    }
+                    if d.shape.has_height() {
                         rows.push(row(p, t("Height"), slider(&id, "h", d.height, ranges::SHAPE_SIZE_PX, 2.0, " px", set(|d, v| d.height = v), p)));
                     }
-                    if matches!(d.shape, DecorShape::Stripes | DecorShape::Waves | DecorShape::Tape) {
-                        rows.push(row(p, t("Lines"), slider(&id, "count", d.count as f32, (ranges::REPEAT.0 as f32, ranges::REPEAT.1 as f32), 1.0, "", set(|d, v| d.count = v as u32), p)));
+                    if d.shape.has_count() {
+                        rows.push(row(p, if d.shape.ornament() { t("Number of parts") } else { t("Lines") }, slider(&id, "count", d.count as f32, (ranges::REPEAT.0 as f32, ranges::REPEAT.1 as f32), 1.0, "", set(|d, v| d.count = v as u32), p)));
                     }
-                    if matches!(d.shape, DecorShape::Circle | DecorShape::Waves | DecorShape::Rule | DecorShape::Frame | DecorShape::Tape) {
+                    if d.shape.has_stroke() {
                         rows.push(row(p, t("Line width"), slider(&id, "stroke", d.stroke, ranges::STROKE_PX, 0.5, " px", set(|d, v| d.stroke = v), p)));
+                    }
+                    if d.shape.varies() {
+                        let wid = id.clone();
+                        let next = super::keyboard::key_target(chip(SharedString::from(format!("dw-vary-{id}")), t("Another variation"), false, p), p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            edit(cx, &wid, |w| if let WidgetKind::Decoration(d) = &mut w.kind { d.seed = d.seed.wrapping_add(1) });
+                        }));
+                        rows.push(row(p, t("Drawing"), next.into_any_element()));
                     }
                 }
                 rows.push(row(p, t("Rotation"), slider(&id, "rot", d.rotation, ranges::ANGLE_DEG, 1.0, "°", set(|d, v| d.rotation = v), p)));
@@ -2280,6 +2354,35 @@ fn monitor_rows(id: &str, rows: &[MonitorRow], p: &MandaraPalette, cx: &mut Cont
         .collect();
     let notes = reasons.into_iter().map(|why| hint(&tr(why), p));
     div().flex().flex_col().gap(px(SPACE_6_PX)).child(div().row().flex_wrap().gap(px(SPACE_4_PX)).children(chips)).children(notes).into_any_element()
+}
+
+/// One chip per line of the machine card, switched on or off.
+fn fetch_lines(id: &str, rows: &[dw::FetchRow], p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+    let chips = dw::FetchRow::ALL.into_iter().map(|r| {
+        let (on, wid) = (rows.contains(&r), id.to_string());
+        let label = tr(mandara_ui::backdrop::widgets::info::fetch_label(r)).to_string();
+        let el = div().id(SharedString::from(format!("dw-f-{r:?}-{id}")));
+        let el = super::keyboard::key_target_in(el, if on { p.on_primary } else { p.primary });
+        super::keyboard::switch_role(el, label.clone(), on)
+            .px(px(SPACE_10_PX))
+            .h(px(DIM_28_PX))
+            .rounded_full()
+            .row()
+            .items_center()
+            .text_size(px(TEXT_12_PX))
+            .when(on, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()))
+            .when(!on, |el| el.bg(p.surface_container_high.hsla()).text_color(p.on_surface_variant.hsla()))
+            .child(label)
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                edit(cx, &wid, move |w| {
+                    if let WidgetKind::Fetch(f) = &mut w.kind {
+                        r.toggle_in(&mut f.rows);
+                    }
+                });
+            }))
+    });
+    div().row().flex_wrap().gap(px(SPACE_4_PX)).children(chips).into_any_element()
 }
 
 /// Fit the painter’s visible bounds and render at the display’s pixel density.

@@ -62,6 +62,18 @@ lists them. Like every transition but fade and wipe it plays on the GPU, on
 the default software wallpaper too (through a surface that exists only
 while it plays); reduced motion makes it a fade.
 
+### A still wallpaper on Niri
+
+By default each Niri workspace carries its own copy of the wallpaper, and the
+Overview shows them all over one more. Turn on **Keep the wallpaper still**
+(Studio → Wallpaper → Fit & effects → Desktop, `wallpaper.still_on_niri`) and there is one
+wallpaper per monitor, in place behind see-through workspaces: the desktop
+clock, widgets and windows move and scale with their workspace, the picture
+doesn't. The right-click menu, transitions and video wallpapers work as before.
+The depth effect rests meanwhile, since its subject would move away from the
+picture it belongs to. It needs Mandara's Niri drop-in in your config
+(`mandara msg compositor install-include`).
+
 ### Live wallpapers from plugins
 
 A third-party plugin can play live wallpapers, such as Wallpaper Engine

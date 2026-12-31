@@ -2,6 +2,8 @@
 //! then comments as they arrive, folded and expanded in place. Only rows on
 //! screen are built.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, list, prelude::FluentBuilder as _, px};
@@ -207,7 +209,7 @@ fn comment_row(m: &Model, visible: usize, p: &MandaraPalette, now: i64, mono: &S
             let label: SharedString = if loading { t("Loading…").into() }
                 else if more.children.is_empty() { t("Continue this thread").into() }
                 else { tf("{count} more replies", &[("count", &more.count.max(more.children.len() as u32))]).into() };
-            pill_button(SharedString::from(format!("reddit-more-{index}")), Some(if more.children.is_empty() { "chevron-right" } else { "chevron-down" }), label, readable(p.primary, p), p,
+            pill_button(("reddit-more", index), Some(if more.children.is_empty() { "chevron-right" } else { "chevron-down" }), label, readable(p.primary, p), p,
                 move |_, cx| with_model(cx, |m| m.expand(index))).focusable().tab_index(0).into_any_element()
         }
     };
@@ -221,7 +223,7 @@ fn comment_row(m: &Model, visible: usize, p: &MandaraPalette, now: i64, mono: &S
 fn comment(reader: &Reader, c: &model::CommentRow, index: usize, p: &MandaraPalette, now: i64, mono: &SharedString) -> AnyElement {
     let folded = reader.collapsed.contains(&c.id);
     let id = c.id.clone();
-    let mut head = div().id(SharedString::from(format!("reddit-fold-{index}"))).focusable().tab_index(0).cursor_pointer()
+    let mut head = div().id(("reddit-fold", index)).focusable().tab_index(0).cursor_pointer()
         .row().items_center().gap(px(tokens::XS)).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla())
         .hover(|s| s.opacity(alpha::SECONDARY_TEXT))
         .child(icon(if folded { crate::bidi::dir_icon("chevron-right") } else { "chevron-down" }, crate::kit::metrics::TILE_ICON * alpha::SECONDARY_TEXT, p.on_surface_variant))
@@ -246,7 +248,7 @@ fn comment(reader: &Reader, c: &model::CommentRow, index: usize, p: &MandaraPale
         let rcx = RenderCx { id: SharedString::from(format!("reddit-c-{}", c.id)), on_toggle: None, mono: mono.clone() };
         column = column.child(div().text_size(px(text::BODY_S)).child(crate::markdown::render(c.body.shown(reader.revealed), p, &rcx)));
         if c.body.has_spoilers() && !reader.revealed {
-            column = column.child(pill_button(SharedString::from(format!("reddit-spoiler-{index}")), Some("eye"), t("Reveal spoilers"), readable(p.primary, p), p,
+            column = column.child(pill_button(("reddit-spoiler", index), Some("eye"), t("Reveal spoilers"), readable(p.primary, p), p,
                 |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.revealed = true })).focusable().tab_index(0));
         }
     }

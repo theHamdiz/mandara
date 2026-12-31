@@ -593,17 +593,36 @@ pub fn analog_face(c: &ClockWidget, s: &ClockStrings, k: f32, role: FontRole, al
     marks
 }
 
+/// How far the outline `pts` is from `centre` towards `turn` (no outline: as
+/// far as you like).
+fn reach(pts: &[(f32, f32)], centre: (f32, f32), turn: f32) -> f32 {
+    let (dx, dy) = at((0.0, 0.0), turn, 1.0);
+    let ends = pts.iter().zip(pts.iter().cycle().skip(1));
+    ends.filter_map(|(a, b)| {
+        let ((ax, ay), (ex, ey)) = ((a.0 - centre.0, a.1 - centre.1), (b.0 - a.0, b.1 - a.1));
+        let across = dx * ey - dy * ex;
+        let (far, along) = ((ax * ey - ay * ex) / across, (ax * dy - ay * dx) / across);
+        (across != 0.0 && far > 0.0 && (0.0..=1.0).contains(&along)).then_some(far)
+    })
+    .fold(f32::INFINITY, f32::min)
+}
+
 /// The dial itself (its rim or filled shape) and its marks.
 #[allow(clippy::too_many_arguments)]
 fn dial_marks(c: &ClockWidget, o: &AnalogOptions, s: &ClockStrings, k: f32, centre: (f32, f32), r: f32, role: FontRole, m: &mut dyn Measure) -> Vec<Mark> {
     let px = |v: f32| v * k;
     let mut marks = Vec::new();
+    let mut edge = Vec::new();
     let plain = o.dial == PlateShape::Circle && !o.dial_fill && o.dial_turn == 0.0;
     if plain {
         marks.push(Mark::new(MarkKind::Arc { c: centre, r: r - px(dial::RIM_W) / 2.0, width: px(dial::RIM_W), start: 0.0, sweep: TAU }, InkRole::Fg).dim(dial::RIM_ALPHA));
     } else {
         let shape = shape_of(o.dial, &c.look, k);
         let pts: Vec<(f32, f32)> = shape.outline(2.0 * r, 2.0 * r).into_iter().map(|p| rotate(p, centre, o.dial_turn)).collect();
+        // (Cookies and flowers sit their marks a lobe deeper, all alike.)
+        if !matches!(o.dial, PlateShape::Circle | PlateShape::Cookie | PlateShape::Flower) {
+            edge.clone_from(&pts);
+        }
         if o.dial_fill {
             marks.push(Mark::new(MarkKind::Poly { pts }, InkRole::Plate));
         } else {
@@ -620,10 +639,15 @@ fn dial_marks(c: &ClockWidget, o: &AnalogOptions, s: &ClockStrings, k: f32, cent
         PlateShape::Cookie | PlateShape::Flower => r * c.look.plate_depth(),
         _ => 0.0,
     };
+    // The hour the day covers: it has the day instead of its number.
+    let covered = (c.date && matches!(o.date_style, DateStyle::Bubble | DateStyle::Box)).then_some(if s.rtl { HOURS * 3 / 4 } else { HOURS / 4 });
     for i in 0..HOURS {
         let turn = i as f32 / HOURS as f32;
         let major = i % (HOURS / 4) == 0;
+        let r = r.min(reach(&edge, centre, turn));
         match o.marks {
+            DialMarks::Numbers if covered == Some(i) => {}
+            DialMarks::Ticks if covered == Some(i) && c.dial_numbers => {}
             DialMarks::None => {}
             DialMarks::Dots => {
                 let d = if major { px(dial::DOT_MAJOR) } else { px(dial::DOT_MINOR) };
@@ -707,6 +731,35 @@ mod tests {
     use super::super::layout::tests::{Fixed, strings};
     use super::*;
     use mandara_config::desktop_widgets::ClockFace;
+
+    #[test]
+    fn a_dial_keeps_its_marks_inside_and_clear_of_the_day() {
+        for dial in PlateShape::ALL {
+            for marks in [DialMarks::Ticks, DialMarks::Dots, DialMarks::Numbers] {
+                for (rtl, side) in [(false, "3"), (true, "9")] {
+                    let analog = AnalogOptions { dial, dial_fill: true, marks, date_style: DateStyle::Box, ..Default::default() };
+                    let c = ClockWidget { face: ClockFace::Analog, date: true, dial_numbers: true, analog, ..Default::default() };
+                    let s = ClockStrings { rtl, ..strings() };
+                    let drawn = analog_face(&c, &s, 1.0, FontRole::Ui, 0.5, &mut Fixed);
+                    let texts: Vec<_> = drawn.iter().filter_map(|m| if let MarkKind::Text { text, .. } = &m.kind { Some(text.as_str()) } else { None }).collect();
+                    assert!(!texts.contains(&side), "{dial:?} {marks:?}: {texts:?}");
+                    let centre = (dial::R, dial::R);
+                    let Some(MarkKind::Poly { pts }) = drawn.first().map(|m| &m.kind) else { panic!("{dial:?}") };
+                    for m in dial_marks(&c, &c.analog, &s, 1.0, centre, dial::R, FontRole::Ui, &mut Fixed) {
+                        let end = match m.kind {
+                            MarkKind::Line { b, .. } => b,
+                            MarkKind::Disc { c, .. } => c,
+                            MarkKind::Text { x, y, w, h, .. } => (x + w / 2.0, y + h / 2.0),
+                            _ => continue,
+                        };
+                        let (dx, dy) = (end.0 - centre.0, end.1 - centre.1);
+                        let turn = dx.atan2(-dy) / TAU;
+                        assert!(dx.hypot(dy) <= reach(pts, centre, turn) + 0.5, "{dial:?} {marks:?} at {turn}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn the_chips_of_the_boxes_clock_read_in_the_direction_of_its_language() {

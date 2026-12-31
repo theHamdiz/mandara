@@ -3,6 +3,8 @@
 //! recent apps and opening files with an app. No GPUI state here, so all
 //! of it is unit-tested.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::dock::{AttentionFeedback, DockReveal, IndicatorMotion, ItemMotion, LAUNCHER_PIN, LaunchFeedback, MinimizeFeedback};
 use mandara_config::workflow::{DockConfig, DockPosition};
 use mandara_services::notifications::{Notification, Urgency};
@@ -353,17 +355,36 @@ pub fn reorder<T>(list: &mut Vec<T>, from: usize, to: usize) {
     }
 }
 
-/// Next window to activate on a `FocusCycle` click.
+/// Next (`forward`) or previous window to activate on a `FocusCycle` click
+/// or while scrolling through a workspace's windows.
 ///
 /// `windows` arrives in MRU order, so an unfocused app raises its most
 /// recently used window (`windows[0]`). Once focused, cycling steps in stable
 /// `id` order instead of MRU so activation reordering never ping-pongs between
 /// the first two windows.
-pub fn focus_cycle_target(windows: &[Toplevel]) -> Option<&Toplevel> {
+pub fn focus_cycle_target(windows: &[Toplevel], forward: bool) -> Option<&Toplevel> {
     let Some(active) = windows.iter().find(|w| w.activated) else {
         return windows.first();
     };
-    windows.iter().filter(|w| w.id > active.id).min_by_key(|w| w.id).or_else(|| windows.iter().min_by_key(|w| w.id))
+    if forward {
+        windows.iter().filter(|w| w.id > active.id).min_by_key(|w| w.id).or_else(|| windows.iter().min_by_key(|w| w.id))
+    } else {
+        windows.iter().filter(|w| w.id < active.id).max_by_key(|w| w.id).or_else(|| windows.iter().max_by_key(|w| w.id))
+    }
+}
+
+/// The window a middle click closes: the focused one, else the one used last
+/// (`windows` arrives in MRU order). `None` opens a window instead.
+pub fn middle_click_closes(action: mandara_config::dock::DockMiddleClick, windows: &[Toplevel]) -> Option<u64> {
+    match action {
+        mandara_config::dock::DockMiddleClick::NewWindow => None,
+        mandara_config::dock::DockMiddleClick::CloseWindow => windows.iter().find(|w| w.activated).or(windows.first()).map(|w| w.id),
+    }
+}
+
+/// The icon drawn under `at`, by its rectangle on the surface.
+pub fn icon_at<K: AsRef<str>>(rects: &[(K, (f32, f32, f32, f32))], at: (f32, f32)) -> Option<&str> {
+    rects.iter().find(|(_, r)| at.0 >= r.0 && at.0 < r.0 + r.2 && at.1 >= r.1 && at.1 < r.1 + r.3).map(|(key, _)| key.as_ref())
 }
 
 // ── Curves ───────────────────────────────────────────────────────────────
@@ -653,6 +674,15 @@ pub fn place(pos: DockPosition, surface: (f32, f32), margin: f32, along: f32, cr
 /// never be revealed.)
 pub fn reveal_strip(pos: DockPosition, surface: (f32, f32), along: f32, len: f32, thickness: f32) -> (f32, f32, f32, f32) {
     place(pos, surface, 0.0, along, 0.0, len, thickness)
+}
+
+/// The input region of a dock that is out, `depth` deep from its margin. A
+/// dock that hides (`hides`) keeps the gap to the screen edge too: the
+/// pointer that called it out rests there, and losing it would hide the dock
+/// and call it out again without end.
+pub fn shown_region(pos: DockPosition, surface: (f32, f32), margin: f32, (along, len): (f32, f32), depth: f32, hides: bool) -> (f32, f32, f32, f32) {
+    let gap = if hides { margin.max(0.0) } else { 0.0 };
+    place(pos, surface, margin - gap, along, 0.0, len, depth + gap)
 }
 
 /// Distance of `point` (surface coords) from the dock's screen edge.
@@ -971,6 +1001,98 @@ pub fn exec_with_uri(exec: &str, uri: &str) -> String {
         out.push(quote_str(uri));
     }
     out.join(" ")
+}
+
+/// Extra free width required before leaving fallback mode and returning inline,
+/// logical px (prevents jumping when a clock or counter changes by a few px).
+pub const INLINE_HYSTERESIS_PX: f32 = 16.0;
+
+/// The share of the icons' swelling (0 none, 1 all) that keeps a dock of
+/// `swollen` length, `rest` without any, inside `budget`.
+pub fn swell_share(rest: f32, swollen: f32, budget: f32) -> f32 {
+    if swollen <= budget || swollen <= rest {
+        1.0
+    } else {
+        ((budget - rest) / (swollen - rest)).clamp(0.0, 1.0)
+    }
+}
+
+/// Result of fitting an inline dock symmetrically into the bottom bar's gap.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct InlineFit {
+    /// Resting icon size to draw (scaled down when space is tight).
+    pub icon_size: f32,
+    /// Peak magnification scale that still fits inside the free gap.
+    pub max_magnify: f32,
+    /// True when even `min_icon` does not fit: fall back above the bar.
+    pub fallback: bool,
+}
+
+/// Fits a dock whose resting length is `base * icon_units + fixed_px` (at least
+/// `base + padding * 2.0`) symmetrically into `max_len` logical px.
+///
+/// 1. At `natural_icon` when it fits, capping `max_magnify` so hovering never
+///    pushes the dock into the bar pills.
+/// 2. Proportionally shrinking `icon_size` down to `min_icon` (magnification
+///    off while shrunk) so every open app stays visible.
+/// 3. Falling back above the bar (`fallback: true`) only when even `min_icon`
+///    cannot fit.
+pub fn fit_inline(
+    natural_icon: f32,
+    min_icon: f32,
+    padding: f32,
+    icon_units: f32,
+    fixed_px: f32,
+    max_len: f32,
+    desired_magnify: f32,
+    magnify_spread: f32,
+    was_fallback: bool,
+) -> InlineFit {
+    let budget = if was_fallback {
+        (max_len - INLINE_HYSTERESIS_PX).max(0.0)
+    } else {
+        max_len.max(0.0)
+    };
+    let rest_len = |base: f32| (base * icon_units + fixed_px).max(base + padding * 2.0);
+    let natural_len = rest_len(natural_icon);
+    let desired_mag = desired_magnify.max(1.0);
+
+    if natural_len <= budget {
+        // Estimate the total normalized swell weight across all icons so even
+        // at wide spread settings the magnified dock stays inside `budget`.
+        let half = (icon_units.ceil() as i32).max(4);
+        let weight: f32 = (-half..=half)
+            .map(|k| crate::plugins::dock::magnification(k as f32, 2.0, magnify_spread) - 1.0)
+            .sum();
+        let spare = (budget - natural_len).max(0.0);
+        let max_magnify = if weight > 0.0 && natural_icon > 0.0 {
+            (1.0 + spare / (natural_icon * weight)).clamp(1.0, desired_mag)
+        } else {
+            desired_mag
+        };
+        return InlineFit {
+            icon_size: natural_icon,
+            max_magnify,
+            fallback: false,
+        };
+    }
+
+    // Solve `base * icon_units + fixed_px <= budget` and also check the floor
+    // `base + padding * 2.0 <= budget` (all there is to an empty dock).
+    let scaled = if icon_units > 0.0 { (budget - fixed_px) / icon_units } else { budget - padding * 2.0 };
+    if scaled >= min_icon && rest_len(scaled) <= budget + 0.5 {
+        return InlineFit {
+            icon_size: scaled.min(natural_icon),
+            max_magnify: 1.0,
+            fallback: false,
+        };
+    }
+
+    InlineFit {
+        icon_size: natural_icon,
+        max_magnify: desired_mag,
+        fallback: true,
+    }
 }
 
 #[cfg(test)]
@@ -1318,6 +1440,21 @@ mod tests {
         assert_eq!(edge_distance(DockPosition::Right, (100.0, 800.0), (90.0, 5.0)), 10.0);
     }
 
+    /// The strip that calls a hidden dock out must still belong to it once
+    /// it is out, or a pointer resting on the edge makes it flicker.
+    #[test]
+    fn a_dock_that_is_out_keeps_the_strip_that_called_it() {
+        for pos in [DockPosition::Bottom, DockPosition::Left, DockPosition::Right] {
+            let (surface, margin) = ((1200.0, 900.0), 10.0);
+            let strip = reveal_strip(pos, surface, 300.0, 500.0, 3.0);
+            let holds = |r: (f32, f32, f32, f32)| r.0 <= strip.0 && r.1 <= strip.1 && r.0 + r.2 >= strip.0 + strip.2 && r.1 + r.3 >= strip.1 + strip.3;
+            assert!(holds(shown_region(pos, surface, margin, (300.0, 500.0), 80.0, true)), "{pos:?}");
+            assert!(holds(shown_region(pos, surface, 0.0, (300.0, 500.0), 80.0, true)), "{pos:?} flush");
+            // One that never hides leaves the gap to what is behind it.
+            assert_eq!(shown_region(pos, surface, margin, (300.0, 500.0), 80.0, false), place(pos, surface, margin, 300.0, 0.0, 500.0, 80.0));
+        }
+    }
+
     /// Regression: the hidden dock's reveal strip must lie inside its
     /// surface, flush with the screen edge, or the dock never comes back.
     #[test]
@@ -1524,11 +1661,11 @@ mod tests {
 
     #[test]
     fn focus_cycle_visits_every_window_despite_mru_reordering() {
-        assert!(focus_cycle_target(&[]).is_none());
+        assert!(focus_cycle_target(&[], true).is_none());
 
         // Three windows in MRU order, none focused yet: first click raises MRU[0].
         let mut windows = vec![win(30, "foot"), win(10, "foot"), win(20, "foot")];
-        let first = focus_cycle_target(&windows).unwrap().id;
+        let first = focus_cycle_target(&windows, true).unwrap().id;
         assert_eq!(first, 30);
 
         // Simulate compositor activation moving the newly focused window to MRU front.
@@ -1545,10 +1682,99 @@ mod tests {
         activate(&mut windows, first);
         let mut visited = vec![first];
         for _ in 0..3 {
-            let next = focus_cycle_target(&windows).unwrap().id;
+            let next = focus_cycle_target(&windows, true).unwrap().id;
             activate(&mut windows, next);
             visited.push(next);
         }
         assert_eq!(visited, vec![30, 10, 20, 30], "every window gets a turn in stable id order");
+        let mut back = vec![];
+        for _ in 0..3 {
+            let previous = focus_cycle_target(&windows, false).unwrap().id;
+            activate(&mut windows, previous);
+            back.push(previous);
+        }
+        assert_eq!(back, vec![20, 10, 30], "and the same way back");
+    }
+
+    #[test]
+    fn a_middle_click_opens_a_window_or_closes_the_one_in_front() {
+        use mandara_config::dock::DockMiddleClick::{CloseWindow, NewWindow};
+        let mut windows = vec![win(30, "foot"), win(10, "foot")];
+        assert_eq!(middle_click_closes(NewWindow, &windows), None);
+        assert_eq!(middle_click_closes(CloseWindow, &windows), Some(30), "none focused: the one used last");
+        windows[1].activated = true;
+        assert_eq!(middle_click_closes(CloseWindow, &windows), Some(10));
+        assert_eq!(middle_click_closes(CloseWindow, &[]), None, "nothing to close: the app opens");
+    }
+
+    #[test]
+    fn the_icon_under_the_pointer_is_found_by_its_rectangle() {
+        let rects = vec![("files".to_string(), (10.0, 5.0, 40.0, 40.0)), ("web".to_string(), (54.0, 5.0, 40.0, 40.0))];
+        assert_eq!(icon_at(&rects, (10.0, 5.0)), Some("files"));
+        assert_eq!(icon_at(&rects, (70.0, 44.0)), Some("web"));
+        assert_eq!(icon_at(&rects, (52.0, 20.0)), None, "the gap between two");
+        assert_eq!(icon_at(&rects, (70.0, 45.0)), None, "below the row");
+    }
+
+    #[test]
+    fn icons_swell_only_as_far_as_the_room_goes() {
+        assert_eq!(swell_share(600.0, 700.0, 800.0), 1.0);
+        assert_eq!(swell_share(600.0, 700.0, 650.0), 0.5);
+        assert_eq!(swell_share(600.0, 700.0, 500.0), 0.0);
+        assert_eq!(swell_share(600.0, 600.0, 500.0), 1.0);
+    }
+
+    #[test]
+    fn fit_inline_keeps_size_caps_magnify_shrinks_and_falls_back() {
+        // 10 icons of 56 px, spacing 6 px, padding 8 px => 10*56 + (9*6 + 16) = 630 px.
+        let units = 10.0;
+        let fixed = 9.0 * 6.0 + 16.0;
+
+        // Plenty of room: full size, desired magnification preserved.
+        let roomy = fit_inline(56.0, 24.0, 8.0, units, fixed, 1200.0, 1.55, 2.2, false);
+        assert!(!roomy.fallback);
+        assert_eq!(roomy.icon_size, 56.0);
+        assert_eq!(roomy.max_magnify, 1.55);
+
+        // Tight but fits at rest: full size, magnification capped below desired.
+        let snug = fit_inline(56.0, 24.0, 8.0, units, fixed, 660.0, 1.55, 2.2, false);
+        assert!(!snug.fallback);
+        assert_eq!(snug.icon_size, 56.0);
+        assert!(snug.max_magnify >= 1.0 && snug.max_magnify < 1.55);
+
+        // Narrower than natural resting length: scales icons down, disables magnification.
+        let shrunk = fit_inline(56.0, 24.0, 8.0, units, fixed, 470.0, 1.55, 2.2, false);
+        assert!(!shrunk.fallback);
+        assert!((shrunk.icon_size - 40.0).abs() < 0.01);
+        assert_eq!(shrunk.max_magnify, 1.0);
+
+        // Too narrow even at min icon (10*24 + 70 = 310 px): falls back above the bar.
+        let fallback = fit_inline(56.0, 24.0, 8.0, units, fixed, 290.0, 1.55, 2.2, false);
+        assert!(fallback.fallback);
+        assert_eq!(fallback.icon_size, 56.0);
+
+        // Hysteresis keeps fallback active until budget clears the threshold + hysteresis.
+        let sticky = fit_inline(56.0, 24.0, 8.0, units, fixed, 310.0 + INLINE_HYSTERESIS_PX - 1.0, 1.55, 2.2, true);
+        assert!(sticky.fallback);
+        let recovered = fit_inline(56.0, 24.0, 8.0, units, fixed, 310.0 + INLINE_HYSTERESIS_PX + 1.0, 1.55, 2.2, true);
+        assert!(!recovered.fallback);
+
+        // A dock with nothing in it still is a pill: it shrinks as far.
+        let empty = |budget| fit_inline(56.0, 24.0, 8.0, 0.0, 16.0, budget, 1.55, 2.2, false);
+        assert!(!empty(80.0).fallback && empty(80.0).icon_size == 56.0);
+        assert!(!empty(50.0).fallback && empty(50.0).icon_size == 34.0);
+        assert!(empty(39.0).fallback);
+
+        // Wide spread across 20 icons must never exceed the fitted budget.
+        let units20 = 20.0;
+        let fixed20 = 19.0 * 6.0 + 16.0;
+        let fit20 = fit_inline(56.0, 24.0, 8.0, units20, fixed20, 1400.0, 1.55, 4.0, false);
+        assert!(!fit20.fallback);
+        let settled_len: f32 = (0..20)
+            .map(|i| 56.0 * crate::plugins::dock::magnification(i as f32 - 9.5, fit20.max_magnify, 4.0) + 6.0)
+            .sum::<f32>()
+            - 6.0
+            + 16.0;
+        assert!(settled_len <= 1400.5, "settled magnified width {settled_len} exceeded budget 1400");
     }
 }

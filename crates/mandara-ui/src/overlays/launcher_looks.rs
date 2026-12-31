@@ -546,7 +546,10 @@ impl LauncherView {
                 let selected = i == self.selected;
                 let lead = self.lead(&item, g.icon, &palette, cx);
                 let hover = cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered && !ignore_mouse && this.selected != i {
+                    if this.app_menu_hover(i, *hovered) {
+                        return;
+                    }
+                    if *hovered && !ignore_mouse && !this.app_menu_hold && this.selected != i {
                         this.selected = i;
                         cx.notify();
                     }
@@ -568,7 +571,7 @@ impl LauncherView {
                         .rounded(px(crate::style::radius(TILE_RADIUS)))
                         .cursor_pointer()
                         .when(selected, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
-                        .when(!selected, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
+                        .when(!selected && self.app_menu.is_none(), |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                         .child(lead)
                         .child(
                             div()
@@ -585,7 +588,9 @@ impl LauncherView {
                                 .child(super::result_line(title_of(&item))),
                         )
                         .on_hover(hover)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx))),
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx)))
+                        .when(super::app_menu::app_of(&item).is_some(), |el| el.on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.app_menu_at(i, e.position, window, cx))))
+                        .children(self.app_menu_probe(i)),
                 );
             }
             out.push(row.into_any_element());
@@ -776,6 +781,7 @@ impl LauncherView {
             modes.len(),
             rtl,
             self.output.as_deref(),
+            &crate::bar::gaps::Live::on_any(&cfg, self.output.as_deref(), cx),
         );
         let accent = readable(palette.primary, &palette);
 
@@ -968,7 +974,10 @@ impl LauncherView {
                     }
                     this.wheel_select(e, wheel_row, 1, cx);
                 }))
-                .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, _| this.wheel_hold = false))
+                .on_mouse_move(cx.listener(|this, _: &gpui::MouseMoveEvent, _, _| {
+                    this.wheel_hold = false;
+                    this.app_menu_hold = false;
+                }))
                 .child(
                     div()
                         .absolute()
@@ -1004,12 +1013,13 @@ impl LauncherView {
                     .absolute()
                     .inset_0()
                     .when(dim > 0.0, |el| el.bg(gpui::black().opacity(dim)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx))),
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.press_outside(cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.press_outside(cx))),
             )
             .children(card_el)
             .child(bar_el.occlude())
             .children(buttons)
+            .children(self.app_menu_element(&palette, window, cx))
             .into_any_element()
     }
 

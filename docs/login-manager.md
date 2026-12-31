@@ -2,7 +2,7 @@
 
 Mandara Login is a [greetd](https://sr.ht/~kennylevinsen/greetd/) greeter
 written in pure Rust on GPUI: a full-screen, spring-animated login screen
-with AV1 video backgrounds decoded in pure Rust (no ffmpeg, GStreamer or C
+with AV1 video backgrounds it decodes itself (no ffmpeg, GStreamer or C
 libraries), a Ken Burns slideshow or a generated OKLCH aurora when there are
 no videos, and a complete visual editor in Mandara Studio.
 
@@ -11,7 +11,7 @@ mandara greeter                  # the real greeter (started by greetd)
 mandara greeter --demo           # preview on your running session (safe)
 mandara greeter list             # the active login screen and every choice
 mandara greeter use [NAME]       # switch the login screen (default: Mandara Login)
-mandara greeter restore latest   # undo the last switch (sudo)
+mandara greeter restore latest --apply   # undo the last switch (sudo)
 mandara greeter install          # register it as the login manager (sudo)
 mandara greeter apply-config     # install your Studio draft system-wide (sudo)
 mandara greeter uninstall        # restore the previous setup (sudo)
@@ -83,7 +83,7 @@ mandara greeter list                     # what's active, what's installed
 mandara greeter use tuigreet --dry-run   # print the plan only
 sudo mandara greeter use tuigreet        # write files (backed up) only
 sudo mandara greeter use sddm --apply    # …and switch display-manager.service
-sudo mandara greeter restore latest      # undo the last switch (--apply: units too)
+sudo mandara greeter restore latest --apply  # undo the last switch, services included
 ```
 
 Choices: **Mandara Login** (`mandara`, the default and recommended one) and
@@ -98,6 +98,12 @@ in `/etc/greetd/config.toml` (which greeter it runs, looking through `cage -s
 installed: greetd (unit or binary) plus the greeter binary and `cage` for the
 greetd greeters that run in it; the systemd unit for display managers.
 Missing pieces are named with their package for your distribution.
+
+When greetd's service starts it with another file (`greetd --config …`),
+Mandara reads that one and leaves it alone: change the login screen there. So
+it is on NixOS, where the system's configuration chooses the login screen
+(`programs.mandara.greeter.enable`, see [NixOS](install.md#nixos-module)) and
+Studio only shows which one is active.
 
 `use` always prints its plan first, e.g.:
 
@@ -119,7 +125,7 @@ Login screen — switch plan
     systemctl enable greetd.service
 
   Takes effect at the next boot (or the next time the login screen starts); the running session is not touched.
-  Undo: sudo mandara greeter restore latest
+  Undo: sudo mandara greeter restore latest --apply
 ```
 
 * **greetd greeters**: only the `command` line of `[default_session]`
@@ -761,8 +767,8 @@ ffmpeg -i in.mp4 -vf "scale=-2:1440,fps=30" -c:v libsvtav1 -crf 35 -preset 6 -an
 4K plays where the CPU allows; clips at least twice the screen size are
 converted at half resolution automatically.
 
-How playback works: a decode thread (pure-Rust `rav1d`, the Rust port of
-dav1d, built without assembly) feeds a conversion thread (BT.709 / BT.601 /
+How playback works: a decode thread (`rav1d`, the Rust port of dav1d,
+with its AVX2, AVX-512 and NEON code) feeds a conversion thread (BT.709 / BT.601 /
 BT.2020, limited or full range → BGRA) through a small queue; the UI shows
 the newest frame that is due and drops late ones, so it never waits on the
 decoder. If decoding falls behind for a sustained period the clock pauses
@@ -785,7 +791,7 @@ Real footage is heavier than the synthetic clips; on 4-core machines prefer
 cargo run --release -p mandara-media --example decode_bench -- clip.webm
 ```
 
-Make a synthetic test clip (pure Rust, rav1e):
+Make a synthetic test clip (rav1e):
 
 ```sh
 cargo run -p mandara-media --example make_test_clip -- test.webm 1920x1080 120 24

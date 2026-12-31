@@ -80,6 +80,10 @@ pub struct Metrics {
     /// A left / right bar: geometry is solved along the bar ("bar space",
     /// main axis = x) and transposed onto the screen by [`orient`].
     pub vertical: bool,
+    /// A top or bottom bar in a right-to-left language: its start is on the
+    /// right. Lengths along the bar are solved from its start all the same,
+    /// then mirrored ([`compute`], [`Metrics::slot_rect`]).
+    pub rtl: bool,
     /// Screen frame thickness around a side bar's display (0 = none).
     pub screen_frame: f32,
     /// Hairline: a 1 px accent line along the bar's inner edge.
@@ -102,7 +106,8 @@ pub struct Metrics {
     /// The screen frame of a flush top or bottom edge frame: the thin
     /// border on the edges the bar doesn't cover (0 = none).
     pub frame_strips: f32,
-    /// The corner where a joined, pinned left rail meets a top or bottom
+    /// The corner where a joined, pinned rail on the bar's start side (the
+    /// left; the right in right-to-left languages) meets a top or bottom
     /// bar: a square as wide as the rail (0 = no rail there). The start
     /// zone's first item (the launcher in every preset) sits in its middle
     /// when it fits; the start zone's other items begin clear of the rail.
@@ -110,6 +115,10 @@ pub struct Metrics {
     /// That first item's length along the bar ([`Self::corner_length`]; 0
     /// until it is measured).
     pub corner_item: f32,
+    /// Row mode for horizontal `FloatingPills` pills (`bar.pill_rows`).
+    pub pill_rows: mandara_config::BarPillRows,
+    /// Resolved row count (1 or 2) for each main bar zone (start, center, end).
+    pub zone_rows: [u8; 3],
 }
 
 impl Metrics {
@@ -117,6 +126,25 @@ impl Metrics {
     /// `radius_scale` (the many consumers that mean "the bar").
     pub fn of(cfg: &ShellConfig, radius_scale: f32) -> Self {
         Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join(), radius_scale)
+    }
+
+    /// [`Self::of`] on one output: side bars may join the bar there, though a
+    /// second bar elsewhere keeps them apart.
+    pub fn on_output(cfg: &ShellConfig, output: &str, radius_scale: f32) -> Self {
+        Self::of_bar(cfg, cfg.bar(), cfg.side_bars_join_on(output), radius_scale)
+    }
+
+    /// The rect of an item `w` long that starts `x` into its zone `g` (both
+    /// along the reading direction), `h` across from `y`.
+    pub fn slot_rect(&self, g: &Bounds<Pixels>, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        let x = if self.rtl { x_of(g) + w_of(g) - x - w } else { x_of(g) + x };
+        rect(x, y, w, h)
+    }
+
+    /// The place on screen, left to right, of the item that reads `index`th
+    /// of `count`.
+    pub fn screen_index(&self, index: usize, count: usize) -> usize {
+        if self.rtl { count.saturating_sub(index + 1) } else { index }
     }
 
     /// Resolves one bar's settings. `joined` draws it as the edge frame
@@ -135,6 +163,7 @@ impl Metrics {
             bar.effective_layout()
         };
         let vertical = bar.position.is_vertical();
+        let rtl = !vertical && crate::bidi::rtl();
         let frame = bar.frame_thickness();
         // A side bar frames the display (`screen_frame`); a flush,
         // full-width top or bottom bar draws thin strips on the other
@@ -186,6 +215,7 @@ impl Metrics {
             panel_max_height: cfg.panels.max_height(),
             anchor: cfg.panels.anchor,
             vertical,
+            rtl,
             screen_frame,
             accent_line: layout == BarLayout::Hairline && bar.accent_line,
             notch_width: bar.notch_width(),
@@ -217,12 +247,14 @@ impl Metrics {
                 0.0
             },
             frame_strips,
-            corner: if !vertical && joined && cfg.side_bar_on(false) && cfg.side_bars.left.pinned {
+            corner: if !vertical && joined && cfg.side_bar_on(rtl) && cfg.side_bars.side(rtl).pinned {
                 cfg.side_bars.width()
             } else {
                 0.0
             },
             corner_item: 0.0,
+            pill_rows: bar.pill_rows,
+            zone_rows: [1, 1, 1],
         }
     }
 
@@ -387,9 +419,250 @@ impl Metrics {
         if self.attached() && !self.floating_frame {
             self.height
         } else {
-            self.edge_gap + self.height
+            self.edge_gap + self.pill_height(self.max_zone_rows())
         }
     }
+
+    /// Whether this bar supports two-row pills (horizontal `FloatingPills`).
+    pub fn supports_two_row_pills(&self) -> bool {
+        !self.vertical && self.layout == BarLayout::FloatingPills
+    }
+
+    /// Tallest row count across the three zones of this bar (1 or 2).
+    pub fn max_zone_rows(&self) -> u8 {
+        if self.supports_two_row_pills() {
+            self.zone_rows.iter().copied().max().unwrap_or(1).max(1)
+        } else {
+            1
+        }
+    }
+
+    /// Height of one row of items inside a pill (shared with a single-row bar).
+    pub fn row_height(&self) -> f32 {
+        (self.height - self.pill_inset() * 2.0).max(0.0)
+    }
+
+    /// Height of a pill with `rows` rows.
+    pub fn pill_height(&self, rows: u8) -> f32 {
+        if rows >= 2 && self.supports_two_row_pills() {
+            self.row_height() * 2.0 + ROW_GAP_PX + self.pill_inset() * 2.0
+        } else {
+            self.height
+        }
+    }
+}
+
+/// Gap between the two rows of a pill, logical px.
+pub const ROW_GAP_PX: f32 = 4.0;
+/// `Auto`: a pill on two rows goes back to one only with this much room to
+/// spare, so a length that wavers (a window's title) doesn't flip it.
+const ROW_RETURN_PX: f32 = 24.0;
+/// Rounding slack when testing whether a zone fits its share, px.
+const ROW_SLACK_PX: f32 = 0.5;
+
+/// One value per item of a zone.
+pub type PerItem<T> = smallvec::SmallVec<[T; 16]>;
+
+/// A pill's items on two rows, in reading order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowPlan {
+    /// The row of each slot (`None`: hidden).
+    pub row_of: PerItem<Option<u8>>,
+    /// Each row's content width.
+    pub widths: [f32; 2],
+}
+
+impl RowPlan {
+    /// The width the pill needs: its wider row's.
+    pub fn width(&self) -> f32 {
+        self.widths[0].max(self.widths[1])
+    }
+}
+
+/// Splits a zone's visible items into two rows, the first ones on the first,
+/// so that the wider row is as narrow as it can be. (A single item stays on
+/// the first row.)
+pub fn split_two_rows(slot_widths: &[f32], capsules: &[bool], m: &Metrics) -> RowPlan {
+    let capsule = |i: usize| capsules.get(i).copied().unwrap_or(false);
+    let visible = |&(_, w): &(usize, &f32)| *w >= 1.0;
+    let items = || slot_widths.iter().enumerate().filter(visible).map(|(i, w)| (i, m.chip_length_for(*w, capsule(i))));
+    let total: f32 = items().map(|(_, w)| w).sum();
+    let count = items().count();
+    let row = |sum: f32, n: usize| if n == 0 { 0.0 } else { sum + m.chip_gap * (n - 1) as f32 };
+    let mut widths = [row(total, count), 0.0];
+    let mut on_first = count;
+    let mut sum = 0.0;
+    for (n, (_, w)) in items().enumerate().take(count.saturating_sub(1)) {
+        sum += w;
+        let pair = [row(sum, n + 1), row(total - sum, count - n - 1)];
+        if pair[0].max(pair[1]) < widths[0].max(widths[1]) {
+            widths = pair;
+            on_first = n + 1;
+        }
+    }
+    let mut at = 0;
+    let row_of = slot_widths
+        .iter()
+        .map(|w| {
+            (*w >= 1.0).then(|| {
+                at += 1;
+                u8::from(at > on_first)
+            })
+        })
+        .collect();
+    RowPlan { row_of, widths }
+}
+
+/// Content width of a zone on `rows` rows.
+pub fn zone_width_for_rows(slot_widths: &[f32], capsules: &[bool], m: &Metrics, rows: u8) -> f32 {
+    if rows >= 2 && m.supports_two_row_pills() {
+        split_two_rows(slot_widths, capsules, m).width()
+    } else {
+        zone_width_for(slot_widths, capsules, m)
+    }
+}
+
+/// [`fit_slots_for`] on two rows, each at most `limit` wide: the outer row
+/// takes the items it holds whole, the other one the rest.
+fn fit_rows_for(slot_widths: &[f32], capsules: &[bool], m: &Metrics, limit: f32, from_end: bool) -> PerItem<Option<f32>> {
+    let n = slot_widths.len();
+    let part = |range: std::ops::Range<usize>| (&slot_widths[range.clone()], capsules.get(range).unwrap_or_default());
+    let split = |k: usize| if from_end { (n - k..n, 0..n - k) } else { (0..k, k..n) };
+    // The most items, from the outer edge, that fit on a row (one at least).
+    let mut outer = 1.min(n);
+    for k in 1..=n {
+        let (w, c) = part(split(k).0);
+        if zone_width_for(w, c, m) > limit && w.iter().filter(|w| **w >= 1.0).count() > 1 {
+            break;
+        }
+        outer = k;
+    }
+    let (first, rest) = split(outer);
+    let fit = |range: std::ops::Range<usize>| {
+        let (w, c) = part(range);
+        fit_slots_for(w, c, m, limit, from_end)
+    };
+    let (mut first, mut rest) = (fit(first), fit(rest));
+    if from_end {
+        std::mem::swap(&mut first, &mut rest);
+    }
+    first.extend(rest);
+    first
+}
+
+/// The rows of each zone, and the room of each of its slots.
+pub type ZoneFit = ([u8; 3], [PerItem<Option<f32>>; 3]);
+
+/// Fits the items of a bar `along` px long into it: how many rows each zone
+/// takes (`bar.pill_rows`), and the most content width of each slot (as
+/// [`fit_slots`]). `Auto` gives a pill a second row when it doesn't fit its
+/// share of the bar, or when a `dock` between the pills would have to
+/// shrink; `before` is what it settled on last.
+pub fn fit_zones(m: &Metrics, along: f32, lengths: &[PerItem<f32>; 3], capsules: &[PerItem<bool>; 3], dock: Option<f32>, before: [u8; 3]) -> ZoneFit {
+    let mut rows = resolve_rows(m, along, lengths, capsules, dock, before);
+    let wanted: [f32; 3] = std::array::from_fn(|z| {
+        if z == 0 && rows[0] < 2 {
+            start_zone_width_for(&lengths[z], &capsules[z], m)
+        } else {
+            zone_width_for_rows(&lengths[z], &capsules[z], m, rows[z])
+        }
+    });
+    let limits = zone_limits(m, along, wanted);
+    let fits = std::array::from_fn(|z| {
+        // The corner's extra room comes out of the start zone's share.
+        let limit = if z == 0 { (limits[z] - m.corner_gap()).max(0.0) } else { limits[z] };
+        let from_end = z == Group::Right.index();
+        if rows[z] < 2 {
+            return fit_slots_for(&lengths[z], &capsules[z], m, limit, from_end);
+        }
+        let fit = fit_rows_for(&lengths[z], &capsules[z], m, limit, from_end);
+        // One item left needs no second row.
+        if fit.iter().flatten().count() < 2 {
+            rows[z] = 1;
+        }
+        fit
+    });
+    (rows, fits)
+}
+
+fn resolve_rows(m: &Metrics, along: f32, lengths: &[PerItem<f32>; 3], capsules: &[PerItem<bool>; 3], dock: Option<f32>, before: [u8; 3]) -> [u8; 3] {
+    use mandara_config::BarPillRows;
+    let mut rows = [1u8; 3];
+    if !m.supports_two_row_pills() || m.pill_rows == BarPillRows::Single {
+        return rows;
+    }
+    let several = |z: usize| lengths[z].iter().filter(|w| **w >= 1.0).count() >= 2;
+    if m.pill_rows == BarPillRows::Double {
+        return std::array::from_fn(|z| if several(z) { 2 } else { 1 });
+    }
+    let mut widths: [f32; 3] = std::array::from_fn(|z| {
+        let spare = if before[z] >= 2 && several(z) { ROW_RETURN_PX } else { 0.0 };
+        zone_width_for(&lengths[z], &capsules[z], m) + spare
+    });
+    let widest = |of: &dyn Fn(usize) -> bool, widths: &[f32; 3]| (0..3).filter(|&z| of(z)).max_by(|&a, &b| widths[a].total_cmp(&widths[b]));
+    loop {
+        let limits = zone_limits(m, along, widths);
+        let over = |z: usize| widths[z] > limits[z] + ROW_SLACK_PX;
+        let crowded = (0..3).any(over);
+        // A dock between the pills needs its own length.
+        let squeezed = dock.is_some_and(|dock| widths[1] <= 0.0 && dock > dock_room(m, along, widths) + ROW_SLACK_PX);
+        if !crowded && !squeezed {
+            break;
+        }
+        let free = |z: usize| rows[z] == 1 && several(z);
+        // The pill that doesn't fit, else the widest that can make room.
+        let Some(z) = widest(&|z| free(z) && over(z), &widths).or_else(|| widest(&free, &widths)) else { break };
+        rows[z] = 2;
+        widths[z] = split_two_rows(&lengths[z], &capsules[z], m).width();
+    }
+    rows
+}
+
+/// The room of a dock between the side pills, whose content is `widths`
+/// wide (as [`super::gaps::InlineSpan::budget`] has it once they rest).
+fn dock_room(m: &Metrics, along: f32, widths: [f32; 3]) -> f32 {
+    let gap = mandara_config::dock::defaults::DOCK_INLINE_GAP_PX;
+    let end = |w: f32| if w > 0.0 { m.side_gap + w + m.pill_inset() * 2.0 } else { 0.0 };
+    let (start, end) = (end(widths[0]), end(widths[2]));
+    if start.max(end) > along / 2.0 {
+        0.0
+    } else if start > 0.0 && end > 0.0 {
+        (along - start - end - gap * 2.0).max(0.0)
+    } else {
+        (along - (start.max(end) + gap) * 2.0).max(0.0)
+    }
+}
+
+/// Where the slots of zone `z` sit in its two-row pill `g`: the first row at
+/// the pill's top, the second at its bottom (`flipped`: the other way round,
+/// for bounds that are mirrored onto a bottom edge later), both within the
+/// glass while it grows. Each row keeps to the zone's side of the bar.
+pub fn two_row_slots(m: &Metrics, z: usize, g: &Bounds<Pixels>, extents: &[f32], capsules: &[bool], flipped: bool) -> PerItem<Option<Bounds<Pixels>>> {
+    let plan = split_two_rows(extents, capsules, m);
+    let (inset, height) = (m.pill_inset(), m.row_height());
+    let top = y_of(g) + inset;
+    let mut y = [top, (y_of(g) + h_of(g) - inset - height).max(top)];
+    if flipped {
+        y.swap(0, 1);
+    }
+    let mut x = plan.widths.map(|w| {
+        inset + match z {
+            0 => 0.0,
+            1 => (plan.width() - w) / 2.0,
+            _ => plan.width() - w,
+        }
+    });
+    extents
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let row = usize::from(plan.row_of[i]?);
+            let w = m.chip_length_for(*w, capsules.get(i).copied().unwrap_or(false));
+            let r = m.slot_rect(g, x[row], y[row], w, height);
+            x[row] += w + m.chip_gap;
+            Some(r)
+        })
+        .collect()
 }
 
 /// Rounding slack when testing whether an item fits the rail's corner, px.
@@ -724,8 +997,19 @@ fn center_x(
 }
 
 /// Computes resting geometry. `content` holds each zone's width (see
-/// [`zone_width`]); `surface_width` is the layer surface width.
+/// [`zone_width`]); `surface_width` is the layer surface width. In a
+/// right-to-left language the start zone comes out on the right.
 pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
+    let mut g = solve(m, surface_width, content);
+    if m.rtl {
+        g.pills = g.pills.map(|pill| mirror_x(pill, surface_width));
+        g.backdrop = mirror_x(g.backdrop, surface_width);
+    }
+    g
+}
+
+/// [`compute`] along the reading direction (the bar's start at 0).
+fn solve(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometry {
     let h = m.height;
     let inset_y = m.chip_inset();
     match m.layout {
@@ -762,9 +1046,10 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
                     0.0
                 }
             };
+            let pill_h = |i: usize| m.pill_height(m.zone_rows[i]);
             let y = m.edge_gap;
-            let left = rect(m.side_gap, y, pill_w(0), h);
-            let right = rect(surface_width - m.side_gap - pill_w(2), y, pill_w(2), h);
+            let left = rect(m.side_gap, y, pill_w(0), pill_h(0));
+            let right = rect(surface_width - m.side_gap - pill_w(2), y, pill_w(2), pill_h(2));
             let cx = center_x(
                 m.center,
                 surface_width,
@@ -773,7 +1058,7 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
                 pill_w(1),
                 false,
             );
-            let center = rect(cx, y, pill_w(1), h);
+            let center = rect(cx, y, pill_w(1), pill_h(1));
             BarGeometry {
                 pills: [left, center, right],
                 backdrop: union(&[left, center, right]),
@@ -781,26 +1066,35 @@ pub fn compute(m: &Metrics, surface_width: f32, content: [f32; 3]) -> BarGeometr
                 pill_radius: px(m.radius.min(h / 2.0)),
             }
         }
+        // An island without items is no island.
+        BarLayout::ContiguousIsland | BarLayout::Micro if content.iter().all(|w| *w <= 0.0) => {
+            let none = rect(surface_width / 2.0, m.edge_gap, 0.0, h);
+            BarGeometry {
+                pills: [none; 3],
+                backdrop: none,
+                separate_pills: false,
+                pill_radius: px(m.radius.min(h / 2.0)),
+            }
+        }
         BarLayout::ContiguousIsland | BarLayout::Micro => {
             let y = m.edge_gap;
-            // The micro pill: tighter group gaps; empty groups take none.
+            // The micro pill has tighter group gaps. Empty groups take none,
+            // and neither does an outer group with nothing beside it: what is
+            // left sits in the middle of the island.
             let (gap, inset) = island_spacing(m);
-            let g = |i: usize| {
-                if m.layout == BarLayout::Micro && content[i] <= 0.0 {
-                    0.0
-                } else {
-                    gap
-                }
-            };
-            let total = content.iter().sum::<f32>() + g(0) / 2.0 + g(1) + g(2) / 2.0 + inset * 2.0;
+            let some = |i: usize| content[i] > 0.0;
+            let before = if some(0) && (some(1) || some(2)) { gap / 2.0 } else { 0.0 };
+            let middle = if some(1) { gap } else { 0.0 };
+            let after = if some(2) && (some(0) || some(1)) { gap / 2.0 } else { 0.0 };
+            let total = content.iter().sum::<f32>() + before + middle + after + inset * 2.0;
             let total = total.min(surface_width - m.side_gap * 2.0);
             let x0 = (surface_width - total) / 2.0;
-            let left = rect(x0, y, content[0] + inset + g(0) / 2.0, h);
-            let center = rect(x_of(&left) + w_of(&left), y, content[1] + g(1), h);
+            let left = rect(x0, y, content[0] + inset + before, h);
+            let center = rect(x_of(&left) + w_of(&left), y, content[1] + middle, h);
             let right = rect(
                 x_of(&center) + w_of(&center),
                 y,
-                content[2] + inset + g(2) / 2.0,
+                content[2] + inset + after,
                 h,
             );
             BarGeometry {
@@ -1513,6 +1807,47 @@ mod tests {
     }
 
     #[test]
+    fn a_right_to_left_language_mirrors_every_layout() {
+        use mandara_i18n::{Lang, with_language};
+        let content = [320.0, 180.0, 240.0];
+        for position in [BarPosition::Top, BarPosition::Bottom] {
+            for layout in BarLayout::ALL {
+                let at = |lang| with_language(Some(lang), || Metrics::default_for(layout, position));
+                let (en, ar) = (at(Lang::En), at(Lang::Ar));
+                assert!(!en.rtl && ar.rtl);
+                let (left, right) = (compute(&en, 1920.0, content), compute(&ar, 1920.0, content));
+                assert_eq!(right.pills, left.pills.map(|b| mirror_x(b, 1920.0)), "{layout:?}");
+                assert_eq!(right.backdrop, mirror_x(left.backdrop, 1920.0), "{layout:?}");
+                // An item keeps its distance from the zone's start.
+                for (l, r) in left.pills.iter().zip(&right.pills) {
+                    let (a, b) = (en.slot_rect(l, 12.0, 3.0, 40.0, 22.0), ar.slot_rect(r, 12.0, 3.0, 40.0, 22.0));
+                    assert_eq!(b, mirror_x(a, 1920.0), "{layout:?}");
+                }
+                assert_eq!((en.screen_index(0, 4), ar.screen_index(0, 4), ar.screen_index(3, 4)), (0, 3, 0));
+            }
+        }
+        // A bar down a side of the screen has no reading direction.
+        let side = with_language(Some(Lang::Ar), || Metrics::default_for(BarLayout::MinimalEdge, BarPosition::Left));
+        assert!(!side.rtl);
+    }
+
+    #[test]
+    fn a_rail_on_the_starting_side_gets_the_first_item_in_its_corner() {
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        cfg.side_bars.joined = true;
+        for right in [false, true] {
+            cfg.side_bars.left.enabled = !right;
+            cfg.side_bars.right.enabled = right;
+            for (lang, start) in [(Lang::En, false), (Lang::Ar, true)] {
+                let m = with_language(Some(lang), || Metrics::of(&cfg, 1.0));
+                assert_eq!(m.corner > 0.0, right == start, "{lang:?}, rail on the right: {right}");
+            }
+        }
+    }
+
+    #[test]
     fn defaults_are_slim_edge_frame() {
         let c = edge();
         assert!(c.height <= 32.0, "Mandara bars are slim");
@@ -1539,6 +1874,32 @@ mod tests {
         let r = g.pills[2];
         assert!((x_of(&r) + w_of(&r) - 1912.0).abs() < 0.01);
         assert!(g.separate_pills);
+    }
+
+    /// A bar whose last item was hidden: the pills and the island go, the
+    /// frame along the edge stays.
+    #[test]
+    fn a_group_alone_sits_in_the_middle_of_the_island() {
+        for layout in [BarLayout::ContiguousIsland, BarLayout::Micro] {
+            let m = m(layout);
+            let (gap, inset) = island_spacing(&m);
+            for content in [[180.0, 0.0, 0.0], [0.0, 0.0, 180.0]] {
+                assert_eq!(w_of(&compute(&m, 1920.0, content).backdrop), 180.0 + inset * 2.0, "{layout:?} {content:?}");
+            }
+            let two = compute(&m, 1920.0, [180.0, 0.0, 90.0]);
+            assert_eq!(w_of(&two.backdrop), 270.0 + gap + inset * 2.0, "{layout:?}: one gap between two groups");
+        }
+    }
+
+    #[test]
+    fn a_bar_without_items_has_no_pills_and_no_island() {
+        for layout in [BarLayout::FloatingPills, BarLayout::ContiguousIsland, BarLayout::Micro] {
+            let g = compute(&m(layout), 1920.0, [0.0; 3]);
+            assert!(g.pills.iter().all(|p| w_of(p) == 0.0), "{layout:?}");
+            assert!(g.separate_pills || w_of(&g.backdrop) == 0.0, "{layout:?}");
+        }
+        let c = edge();
+        assert_eq!(w_of(&compute(&c, 1920.0, [0.0; 3]).backdrop), 1920.0);
     }
 
     #[test]
@@ -2773,5 +3134,126 @@ mod tests {
             framed.frame_strips > 0.0 && !framed.floating_frame,
             "the frame wins over floating, as beside a side bar"
         );
+    }
+
+    fn pills(rows: mandara_config::BarPillRows) -> Metrics {
+        Metrics { pill_rows: rows, ..m(BarLayout::FloatingPills) }
+    }
+
+    fn items(widths: [&[f32]; 3]) -> ([PerItem<f32>; 3], [PerItem<bool>; 3]) {
+        (widths.map(|w| w.iter().copied().collect()), widths.map(|w| w.iter().map(|_| false).collect()))
+    }
+
+    #[test]
+    fn two_rows_split_in_order_and_grow_the_pill() {
+        let mut m = pills(mandara_config::BarPillRows::Double);
+        assert_eq!(split_two_rows(&[], &[], &m).width(), 0.0);
+        assert_eq!(split_two_rows(&[40.0], &[], &m).row_of[..], [Some(0)]);
+        let plan = split_two_rows(&[60.0, 0.0, 40.0, 50.0, 50.0], &[], &m);
+        assert_eq!(plan.row_of[..], [Some(0), None, Some(0), Some(1), Some(1)]);
+        assert!(plan.width() < zone_width(&[60.0, 40.0, 50.0, 50.0], &m));
+
+        m.zone_rows = [1, 1, 2];
+        let g = compute(&m, 1920.0, [100.0, 0.0, plan.width()]);
+        assert_eq!(h_of(&g.pills[0]), m.height);
+        let tall = m.row_height() * 2.0 + ROW_GAP_PX + m.pill_inset() * 2.0;
+        assert!((h_of(&g.pills[2]) - tall).abs() < 0.01);
+        assert!((exclusive_zone(&m) - (m.edge_gap + tall)).abs() < 0.01);
+    }
+
+    #[test]
+    fn two_rows_never_run_past_their_share_of_the_bar() {
+        use mandara_config::BarPillRows;
+        for along in [360.0f32, 520.0, 700.0, 1100.0, 1920.0] {
+            for mode in BarPillRows::ALL {
+                for widths in [
+                    [&[300.0, 90.0, 40.0][..], &[120.0][..], &[30.0, 30.0, 200.0, 60.0, 80.0][..]],
+                    [&[700.0][..], &[][..], &[60.0; 9][..]],
+                    [&[60.0; 9][..], &[80.0, 80.0, 300.0][..], &[500.0, 45.0][..]],
+                ] {
+                    let m = pills(mode);
+                    let (lengths, capsules) = items(widths);
+                    let (rows, fits) = fit_zones(&m, along, &lengths, &capsules, None, [1; 3]);
+                    let kept: [PerItem<f32>; 3] = std::array::from_fn(|z| lengths[z].iter().zip(&fits[z]).map(|(w, l)| l.map_or(0.0, |l| w.min(l))).collect());
+                    let shown: [f32; 3] = std::array::from_fn(|z| zone_width_for_rows(&kept[z], &capsules[z], &m, rows[z]));
+                    let g = compute(&Metrics { zone_rows: rows, ..m }, along, shown);
+                    let seen: Vec<_> = g.pills.iter().filter(|p| w_of(p) > 0.0).collect();
+                    for pair in seen.windows(2) {
+                        assert!(x_of(pair[0]) + w_of(pair[0]) <= x_of(pair[1]) + 0.01, "{mode:?} at {along}: {rows:?} {shown:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn auto_wraps_only_the_pill_that_does_not_fit() {
+        use mandara_config::BarPillRows;
+        let m = pills(BarPillRows::Auto);
+        // Room for all: one row.
+        let (l, c) = items([&[100.0, 100.0], &[80.0], &[100.0, 100.0]]);
+        assert_eq!(fit_zones(&m, 1920.0, &l, &c, None, [1; 3]).0, [1; 3]);
+        // The end pill is too long for its side of the centred one, though
+        // the three together would fit the bar.
+        let (l, c) = items([&[100.0], &[80.0], &[120.0; 8]]);
+        let (rows, fits) = fit_zones(&m, 1920.0, &l, &c, None, [1; 3]);
+        assert_eq!(rows, [1, 1, 2]);
+        assert!(fits[2].iter().all(Option::is_some), "nothing is left out");
+        // One long item has nothing to wrap.
+        let (l, c) = items([&[3000.0], &[], &[]]);
+        assert_eq!(fit_zones(&m, 1920.0, &l, &c, None, [1; 3]).0, [1; 3]);
+        // A length that wavers around the limit doesn't flip the rows back.
+        let single = |n: f32| items([&[n, 60.0], &[], &[]]);
+        let limit = zone_limits(&m, 600.0, [600.0, 0.0, 0.0])[0];
+        let own = zone_width(&[0.0 + 100.0, 60.0], &m) - 100.0;
+        let (l, c) = single(limit - own + 2.0);
+        assert_eq!(fit_zones(&m, 600.0, &l, &c, None, [1; 3]).0[0], 2);
+        let (l, c) = single(limit - own - 4.0);
+        assert_eq!(fit_zones(&m, 600.0, &l, &c, None, [2, 1, 1]).0[0], 2);
+        assert_eq!(fit_zones(&m, 600.0, &l, &c, None, [1; 3]).0[0], 1);
+    }
+
+    #[test]
+    fn auto_makes_room_for_a_dock_between_the_pills() {
+        use mandara_config::BarPillRows;
+        let mut m = pills(BarPillRows::Auto);
+        m.position = BarPosition::Bottom;
+        let (l, c) = items([&[150.0; 4], &[], &[90.0, 90.0]]);
+        let room = |rows: [u8; 3]| dock_room(&m, 1920.0, std::array::from_fn(|z| zone_width_for_rows(&l[z], &c[z], &m, rows[z])));
+        assert_eq!(fit_zones(&m, 1920.0, &l, &c, Some(room([1; 3]) - 1.0), [1; 3]).0, [1; 3]);
+        // The longer pill gives way first, then the other one.
+        assert_eq!(fit_zones(&m, 1920.0, &l, &c, Some(room([1; 3]) + 5.0), [1; 3]).0, [2, 1, 1]);
+        assert_eq!(fit_zones(&m, 1920.0, &l, &c, Some(room([2, 1, 1]) + 5.0), [1; 3]).0, [2, 1, 2]);
+        // The same room as the dock is told it has.
+        let widths: [f32; 3] = std::array::from_fn(|z| zone_width_for(&l[z], &c[z], &m));
+        let g = compute(&m, 1920.0, widths);
+        let span = crate::bar::gaps::compute_inline_span(g.pills, 1920.0, m.position, m.layout, true, false).unwrap();
+        assert!((span.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX) - room([1; 3])).abs() < 0.01);
+    }
+
+    #[test]
+    fn two_rows_stay_in_the_glass_and_on_their_side() {
+        let m = pills(mandara_config::BarPillRows::Double);
+        let extents = [60.0, 40.0, 30.0];
+        let plan = split_two_rows(&extents, &[], &m);
+        for (h, flipped) in [(m.height, false), (m.pill_height(2), false), (m.pill_height(2), true)] {
+            let g = rect(500.0, 8.0, plan.width() + m.pill_inset() * 2.0, h);
+            for z in 0..3 {
+                let slots = two_row_slots(&m, z, &g, &extents, &[], flipped);
+                for r in slots.iter().flatten() {
+                    assert!(x_of(r) >= x_of(&g) - 0.01 && x_of(r) + w_of(r) <= x_of(&g) + w_of(&g) + 0.01);
+                    assert!(y_of(r) >= y_of(&g) - 0.01 && y_of(r) + h_of(r) <= y_of(&g) + h_of(&g) + 0.01);
+                }
+                let (first, last) = (slots[0].unwrap(), slots[2].unwrap());
+                if h > m.height {
+                    assert_eq!(y_of(&first) < y_of(&last), !flipped, "reading order");
+                }
+                // The end pill's rows both end at the bar's end.
+                if z == 2 {
+                    let end = |row: u8| (0..3).filter(|&i| plan.row_of[i] == Some(row)).map(|i| x_of(&slots[i].unwrap()) + w_of(&slots[i].unwrap())).fold(0.0, f32::max);
+                    assert!((end(0) - end(1)).abs() < 0.01);
+                }
+            }
+        }
     }
 }

@@ -1,6 +1,8 @@
 //! Argument parsing for the `wallgen` commands: pure functions from words
 //! to typed requests, so every flag is unit-tested without a shell.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::wallgen::{WallgenFormat, WallgenSize};
 use mandara_i18n::tf;
 use mandara_wallgen_model::{PaletteSpec, Recipe, Resolution, Style};

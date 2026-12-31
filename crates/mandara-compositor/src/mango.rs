@@ -549,6 +549,11 @@ impl crate::backend::CompositorBackend for MangoDriver {
     fn reload_config(&self) -> Result<()> {
         self.dispatch("reload_config", &[])
     }
+
+    /// MangoWM counts layouts from 1.
+    fn select_keyboard_layout(&self, index: usize, _ahead: Option<usize>) -> Result<()> {
+        self.dispatch("switch_keyboard_layout", &[&(index + 1).to_string()])
+    }
 }
 
 /// Parses `{"layout":"English (US)"}` (`get` / `watch keyboardlayout`).

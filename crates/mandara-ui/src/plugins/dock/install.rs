@@ -19,6 +19,8 @@
 //! bounce); failures shake their placeholder and show the error as its
 //! tooltip until it is dismissed (click) or [`FAILED_FOR`] passes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -114,7 +116,7 @@ fn job_view(j: &crate::plugins::app_installer::Job) -> InstallJob {
 fn recorded(id: &str) -> bool {
     let data = dirs::data_dir().unwrap_or_default();
     let id = mandara_config::dock::pin_id(id);
-    mandara_services::app_install::registry::installed(&data).iter().any(|e| e.desktop_id.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(&id)) || e.flatpak.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(&id)))
+    mandara_services::app_install::registry::find(&data, |e| e.desktop_id.as_deref().is_some_and(|d| d.eq_ignore_ascii_case(&id)) || e.flatpak.as_deref().is_some_and(|f| f.eq_ignore_ascii_case(&id))).is_some()
 }
 
 /// Connects the dock to the app installer plugin.

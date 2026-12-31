@@ -1,5 +1,7 @@
 //! One renderer preparation runs at a time; superseded selections never reach the filesystem.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

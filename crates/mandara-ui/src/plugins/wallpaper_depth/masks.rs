@@ -11,6 +11,8 @@
 //! `<hash>.model-<split>.png`, the cut at the chosen split). A wallpaper a
 //! mode declines is remembered in `<hash>.none` / `<hash>.model.none`.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

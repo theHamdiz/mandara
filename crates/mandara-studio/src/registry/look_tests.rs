@@ -55,6 +55,7 @@ fn another_value(setting: &Setting, current: &Value) -> Option<Value> {
         Control::Text { .. } | Control::OptionalText { .. } if setting.path.ends_with("color") => Value::from("#123456"),
         Control::Text { .. } | Control::OptionalText { .. } if setting.path.contains("/variants/") => Value::from("~/Pictures/Wallpapers/test.jpg"),
         Control::Text { .. } | Control::OptionalText { .. } | Control::Font { .. } => Value::from("Mandara Test"),
+        Control::List { .. } => Value::from(vec!["Pretendard", "IBM Plex Sans JP"]),
         Control::Command { .. } => return None,
         _ => return None,
     })
@@ -243,6 +244,9 @@ fn wallpaper_controls_choose_what_the_desktop_shows() {
     assert_eq!(pick(&cfg, true), Some(PathBuf::from(WALLPAPER)));
 
     // A fill color must be a color.
+    let own = by_path("/calendar/my_events_color").unwrap();
+    assert!(set(&cfg, own, Value::from("blue")).is_err());
+    assert_eq!(set(&cfg, own, Value::from("")).unwrap().calendar.my_events_color, "", "the theme's accent");
     let fill = by_path("/wallpaper/fill_color").unwrap();
     assert!(set(&cfg, fill, Value::from("red")).is_err());
     assert_eq!(set(&cfg, fill, Value::from("#1e1e2e")).unwrap().wallpaper.fill_color, "#1e1e2e");

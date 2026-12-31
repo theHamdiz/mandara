@@ -37,6 +37,26 @@
 //! `install_dir`, `path_shims`, `confirm_rootless`, `flatpak_scope`,
 //! `allow_native`, `after_install`, `notify`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -428,16 +448,21 @@ fn inspect(id: u64, path: PathBuf, cx: &mut App) {
     let settings = settings(cx);
     let task = cx.background_spawn(async move {
         let env = InstallEnv::current(&settings);
-        engine::plan(&path, &settings, &env, &SystemRunner)
+        let result = engine::plan(&path, &settings, &env, &SystemRunner);
+        // A package without a picture of its own shows its installed icon;
+        // the search reads icon themes, so it stays off the UI thread.
+        let icon = result.as_ref().ok().filter(|plan| plan.inspection.icon_file.is_none()).and_then(|plan| plan.desktop_id.as_deref().and_then(crate::apps::find_icon));
+        (result, icon)
     });
     cx.spawn(async move |cx| {
-        let result = task.await;
-        cx.update(|cx| on_planned(id, result, cx));
+        let (result, icon) = task.await;
+        cx.update(|cx| on_planned(id, result, icon, cx));
     })
     .detach();
 }
 
-fn on_planned(id: u64, result: Result<Plan, String>, cx: &mut App) {
+/// `icon` is the installed icon of a plan that brings none.
+fn on_planned(id: u64, result: Result<Plan, String>, icon: Option<PathBuf>, cx: &mut App) {
     let q = queue(cx);
     let Some(job) = q.read(cx).job(id).cloned().filter(|j| !j.cancel.load(Ordering::Relaxed)) else {
         // Cancelled (or gone) while inspecting: its previews aren't needed.
@@ -459,7 +484,7 @@ fn on_planned(id: u64, result: Result<Plan, String>, cx: &mut App) {
             j.name = plan.inspection.name.clone();
             j.app_id = Some(plan.inspection.id.clone());
             j.desktop_id = plan.desktop_id.clone();
-            j.icon = plan.inspection.icon_file.clone().or_else(|| plan.desktop_id.as_deref().and_then(crate::apps::find_icon));
+            j.icon = plan.inspection.icon_file.clone().or_else(|| icon.clone());
             j.badge = plan.badge();
             j.choices = Choices { path_shim: plan.default_choices.path_shim && !j.options.no_path_shim && plan.shim.as_ref().is_some_and(|s| s.conflict.is_none()), dry_run: j.options.dry_run, ..plan.default_choices.clone() };
             j.plan = Some(plan.clone());

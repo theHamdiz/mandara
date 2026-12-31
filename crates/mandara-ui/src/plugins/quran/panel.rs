@@ -7,9 +7,11 @@
 //! and the juz grid; Surahs and Search are virtualized lists (search runs
 //! off the UI thread); the reader is in [`super::reader`].
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gpui::{
     AnyElement, App, AppContext as _, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, Size, StatefulInteractiveElement, Styled, Window,
@@ -26,11 +28,11 @@ use mandara_services::quran::{Ref, Revelation};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
-use super::super::fn_view;
+use super::super::model_view;
 use super::super::jannah::art as jart;
 use super::super::jannah::panel::{ARCH_ALPHA, ARCH_INNER_SHARE, ARCH_INSET, DAWN_GLOW, DAWN_H, DAWN_TOP_SHARE, DAWN_W, HERO_ANGLE_DEG, HERO_DARK, HERO_LIGHT, HERO_PRIMARY_SHARE, LATTICE_ALPHA, tone};
 use super::super::reading;
-use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash};
+use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash};
 use super::reader::Reader;
 use super::{ARABIC_LINE_EM, Book, Data, Open, Shared, arabic_ui, ayah_mark, book, changed, continue_at, copy_text, digits, ensure, gold, model, play, play_from, settings, toggle_bookmark};
 use crate::bidi::Bidi as _;
@@ -129,6 +131,8 @@ pub(super) struct Ui {
     pub reader: Reader,
     /// The surah list's filter.
     revelation: Option<Revelation>,
+    /// The surahs the filter and what was typed leave.
+    surahs: Option<Surahs>,
     /// The last search: its query and results (`None` while it runs).
     searched: Option<(String, Option<Rc<Hits>>)>,
     search_gen: u64,
@@ -139,6 +143,15 @@ pub(super) struct Ui {
     /// after your place.
     day_peek: i64,
     next_peek: i64,
+}
+
+/// The surah list for one query and filter, gathered again only when they
+/// (or the book) change.
+struct Surahs {
+    query: String,
+    revelation: Option<Revelation>,
+    book: Weak<Book>,
+    list: Rc<[u16]>,
 }
 
 struct View {
@@ -171,9 +184,9 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
     let surah_field = field(tk("Find a surah by name or number…"), cx);
     let search_field = field(tk("Search Arabic or meaning…"), cx);
     let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(CHROME_H + BODY_GUESS))));
-    let ui = Rc::new(RefCell::new(Ui { tab: Tab::Home, reader: Reader::new(), revelation: None, searched: None, search_gen: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), day_peek: 0, next_peek: 0 }));
+    let ui = Rc::new(RefCell::new(Ui { tab: Tab::Home, reader: Reader::new(), revelation: None, surahs: None, searched: None, search_gen: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), day_peek: 0, next_peek: 0 }));
     let view = View { p, surah_field, search_field, ui, size: size_cell.clone() };
-    PanelSpec { view: fn_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
+    PanelSpec { view: model_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
 }
 
 /// Re-renders every Qur'an view (the panel among them).
@@ -365,17 +378,12 @@ impl View {
         let palette = c.palette;
         let query = self.surah_field.read(cx).value.clone();
         let rev = self.ui.borrow().revelation;
-        let fq = mandara_services::jannah::search::fold(query.trim()).replace('-', " ");
-        let found = (!fq.is_empty()).then(|| c.book.q.find_surah(&query)).flatten();
-        let matches = |n: u16| {
-            let Some(s) = c.book.q.surah(n) else { return false };
-            let text_ok = fq.is_empty()
-                || n.to_string() == fq
-                || [s.transliteration.as_str(), s.meaning.as_str(), s.short_name()].iter().any(|k| mandara_services::jannah::search::fold(k).replace('-', " ").contains(&fq))
-                || found == Some(n);
-            text_ok && rev.is_none_or(|r| s.revelation == r)
-        };
-        let list: Rc<[u16]> = (1..=SURAHS).filter(|n| matches(*n)).collect();
+        let known = self.ui.borrow().surahs.as_ref().filter(|k| k.query == query && k.revelation == rev && std::ptr::eq(k.book.as_ptr(), Arc::as_ptr(&c.book))).map(|k| k.list.clone());
+        let list = known.unwrap_or_else(|| {
+            let list = matching_surahs(&c.book, &query, rev);
+            self.ui.borrow_mut().surahs = Some(Surahs { query: query.clone(), revelation: rev, book: Arc::downgrade(&c.book), list: list.clone() });
+            list
+        });
         let chip = |id: &'static str, label: &'static str, which: Option<Revelation>| {
             let (ui, shared) = (c.ui.clone(), c.shared.clone());
             filter_chip(id, t(label), rev == which, palette, move |cx| {
@@ -488,6 +496,22 @@ impl View {
         .detach();
         None
     }
+}
+
+/// The surahs of `rev` that `query` (a name, a meaning or a number) finds.
+fn matching_surahs(book: &Book, query: &str, rev: Option<Revelation>) -> Rc<[u16]> {
+    let fold = |s: &str| mandara_services::jannah::search::fold(s).replace('-', " ");
+    let fq = fold(query.trim());
+    let found = (!fq.is_empty()).then(|| book.q.find_surah(query)).flatten();
+    let matches = |n: u16| {
+        let Some(s) = book.q.surah(n) else { return false };
+        let text_ok = fq.is_empty()
+            || n.to_string() == fq
+            || [s.transliteration.as_str(), s.meaning.as_str(), s.short_name()].iter().any(|k| fold(k).contains(&fq))
+            || found == Some(n);
+        text_ok && rev.is_none_or(|r| s.revelation == r)
+    };
+    (1..=SURAHS).filter(|n| matches(*n)).collect()
 }
 
 /// The header's second line: what is being recited, else the source.
@@ -676,6 +700,7 @@ fn download_card(shared: &Shared, palette: &MandaraPalette, radius: f32) -> AnyE
 // ── Home ─────────────────────────────────────────────────────────────────
 
 fn home(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
+    super::redraw_at_midnight(window, cx);
     let day_peek = c.ui.borrow().day_peek;
     let hero = continue_hero(c, window, cx);
     let today = today_card(c, window, cx).map(|card| {
@@ -705,7 +730,6 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) ->
     let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui());
     let reference = c.book.reference(g);
     let page = reading::page("quran-next-text", &reference, window, cx);
-    let ground = glass_card_top(palette);
     let words = div()
         .flex()
         .flex_col()
@@ -732,7 +756,7 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) ->
             .flex_col()
             .gap(px(tokens::XS))
             .child(caption(reference, palette).font_features(tabular_nums()))
-            .child(reading::view("quran-next-text", &page, NEXT_TEXT_MAX, (ground, ground), palette, words))
+            .child(reading::view("quran-next-text", &page, NEXT_TEXT_MAX, palette, words))
             .into_any_element(),
     )
 }
@@ -915,7 +939,7 @@ fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> 
         .flex_col()
         .gap(px(BLOCK_GAP))
         .child(kicker(heading, palette).text_center())
-        .child(reading::view("quran-today-text", &page, TODAY_TEXT_MAX, share_ground(palette), palette, words))
+        .child(reading::view("quran-today-text", &page, TODAY_TEXT_MAX, palette, words))
         .child(actions);
     Some(
         div()

@@ -14,6 +14,8 @@
 //! label and grade above it and the reference and actions below it stay in
 //! sight.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::time::Duration;
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, svg};
@@ -264,7 +266,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
         .flex_col()
         .gap(px(BLOCK_GAP))
         .child(top)
-        .child(reading::view(view_id, &page, view_max, (a, b), palette, div().flex().flex_col().gap(px(BLOCK_GAP)).child(headpiece).child(body)))
+        .child(reading::view(view_id, &page, view_max, palette, div().flex().flex_col().gap(px(BLOCK_GAP)).child(headpiece).child(body)))
         .child(actions(c, s, &mode));
     div()
         .relative()

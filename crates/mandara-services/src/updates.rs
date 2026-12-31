@@ -675,7 +675,7 @@ fn aur_web_updates() -> Result<Vec<Package>, String> {
     crate::offline::check()?;
     let (code, out, err) = run("pacman", &["-Qm"], CHECK_TIMEOUT)?;
     let installed = foreign_packages(code, &out, &err)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_install::http::config_builder()
         .timeout_global(Some(CHECK_TIMEOUT))
         .build()
         .into();
@@ -1093,7 +1093,7 @@ fn cargo_check_path(path: &Path) -> Result<CargoCheck, String> {
             failed += chunk.len();
             continue;
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let agent: ureq::Agent = mandara_install::http::config_builder()
             .timeout_global(Some(remaining))
             .build()
             .into();
@@ -1491,7 +1491,7 @@ pub fn terminal_script(command: &str, prompt: &str) -> String {
 /// argv that runs `script` with `sh -c` in `terminal` (`ghostty`, a path,
 /// or a command with its own flags such as `kitty --single-instance`).
 pub fn terminal_argv(terminal: &str, script: &str) -> Vec<String> {
-    let mut argv: Vec<String> = terminal.split_whitespace().map(str::to_string).collect();
+    let mut argv = mandara_config::apps::command_words(terminal);
     let base = argv
         .first()
         .map(|p| {
@@ -1643,7 +1643,7 @@ pub fn parse_rss(xml: &str) -> Vec<NewsItem> {
 /// Fetches the Arch Linux news feed (blocking).
 pub fn fetch_news() -> Result<Vec<NewsItem>, String> {
     crate::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_install::http::config_builder()
         .timeout_global(Some(NEWS_TIMEOUT))
         .build()
         .into();

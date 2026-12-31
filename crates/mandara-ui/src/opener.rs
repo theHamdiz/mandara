@@ -22,7 +22,14 @@ use crate::state::config;
 enum Job {
     Path(PathBuf),
     Trash,
+    /// The shelf, in a Files app that shows Mandara's.
+    Shelf,
 }
+
+/// The Files app whose own shelf is Mandara's (`mandara_services::shelf`),
+/// by its program, and that shelf's address there.
+const SHELF_APP: &str = "skwir";
+const SHELF_ADDRESS: &str = "shelf:";
 
 /// Why opening failed: what (a file name, or "Trash") and why.
 #[derive(Debug, PartialEq)]
@@ -56,6 +63,26 @@ pub fn open_trash(cx: &mut App) {
     start(cx, |file_manager, options| run(&Job::Trash, file_manager, options));
 }
 
+/// Opens the shelf in the Files app ([`files_has_shelf`]).
+pub fn open_shelf(cx: &mut App) {
+    start(cx, |file_manager, options| run(&Job::Shelf, file_manager, options));
+}
+
+/// Whether folders open in a Files app that shows Mandara's shelf (it reads
+/// the app lists off the UI thread).
+pub fn files_has_shelf(cx: &mut App) -> gpui::Task<bool> {
+    let file_manager = config(cx).read(cx).get().apps.file_manager.clone();
+    cx.background_executor().spawn(async move { plan_shelf(&OpenEnv::system(crate::apps::application_dirs()), &file_manager).is_ok() })
+}
+
+fn plan_shelf(env: &OpenEnv, file_manager: &str) -> Result<OpenPlan, OpenError> {
+    let plan = open::plan_path(env, Path::new("/"), file_manager, crate::apps::on_path)?;
+    if plan.handler.program() != SHELF_APP {
+        return Err(OpenError::NoFileManager);
+    }
+    Ok(OpenPlan { target: OpenTarget::Uri(SHELF_ADDRESS.into()), ..plan })
+}
+
 /// Runs `open` off the UI thread with the file manager and the launch
 /// options set, and posts its failure.
 fn start(cx: &mut App, open: impl FnOnce(&str, &LaunchOptions) -> Result<(), Failure> + Send + 'static) {
@@ -84,11 +111,12 @@ fn run(job: &Job, file_manager: &str, options: &LaunchOptions) -> Result<(), Fai
     let (what, plan) = match job {
         Job::Path(path) => (name_of(path), open::plan_path(&env, path, file_manager, crate::apps::on_path)),
         Job::Trash => (t("Trash").to_string(), open::plan_trash(&env, file_manager, crate::apps::on_path, &open::trash_files_dir())),
+        Job::Shelf => (t("Files").to_string(), plan_shelf(&env, file_manager)),
     };
     let fail = |why: String| Failure { what: what.clone(), why };
     let file = match job {
         Job::Path(path) => Some(path.as_path()),
-        Job::Trash => None,
+        Job::Trash | Job::Shelf => None,
     };
     let plan = plan.map_err(|e| fail(reason(&e, file)))?;
     if let (Job::Trash, OpenTarget::Path(files)) = (job, &plan.target) {
@@ -175,6 +203,20 @@ mod tests {
         let options = LaunchOptions { terminal: "foot".into(), ..LaunchOptions::default() };
         let app = app_for(&tui);
         assert_eq!(crate::apps::launch_argv(&app.exec, app.terminal, &options), ["foot", "-e", "yazi", "file:///tmp"]);
+    }
+
+    #[test]
+    fn the_shelf_opens_only_in_a_files_app_that_shows_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = OpenEnv { mimeapps: vec![], app_dirs: vec![dir.path().to_path_buf()], mime_dirs: vec![] };
+        for (id, exec) in [("org.skwir.skwir.desktop", "/usr/bin/skwir %f"), ("nautilus.desktop", "nautilus --new-window %U")] {
+            let entry = format!("[Desktop Entry]\nType=Application\nName=Files\nExec={exec}\nMimeType=inode/directory;\n");
+            std::fs::write(dir.path().join(id), entry).unwrap();
+        }
+        let shelf = plan_shelf(&env, "org.skwir.skwir").unwrap();
+        let app = app_for(&shelf);
+        assert_eq!(crate::apps::launch_argv(&app.exec, app.terminal, &LaunchOptions::default()), ["/usr/bin/skwir", "shelf:"]);
+        assert!(plan_shelf(&env, "nautilus").is_err());
     }
 
     #[test]

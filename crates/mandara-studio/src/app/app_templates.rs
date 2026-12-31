@@ -20,7 +20,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
@@ -36,6 +36,57 @@ fn button(id: impl Into<SharedString>, icon: &'static str, label: impl Into<Shar
         .focusable()
         .tab_index(0)
         .focus(move |style| style.border_2().border_color(focus))
+}
+
+fn parse_shell_export(
+    response: Result<serde_json::Value, crate::perf::QueryError>,
+    nested_result: bool,
+) -> Result<Option<Arc<mandara_services::app_themes::apply::Report>>, String> {
+    match response {
+        Ok(value) => {
+            let payload = if nested_result {
+                value.get("result").cloned().unwrap_or(value)
+            } else {
+                value
+            };
+            let report: mandara_services::app_themes::apply::Report =
+                serde_json::from_value(payload).map_err(|error| error.to_string())?;
+            Ok(Some(Arc::new(report)))
+        }
+        Err(crate::perf::QueryError::Unavailable(_)) => Ok(None),
+        Err(crate::perf::QueryError::Failed(error)) => Err(error),
+    }
+}
+
+fn format_report_errors(report: &mandara_services::app_themes::apply::Report) -> Option<String> {
+    (!report.errors.is_empty()).then(|| {
+        report
+            .errors
+            .iter()
+            .map(|(id, error)| format!("{id}: {error}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
+}
+
+pub(super) async fn request_shell_export(
+    query: Option<crate::perf::ShellQuery>,
+    arguments: Vec<String>,
+    nested_result: bool,
+) -> Result<Option<Arc<mandara_services::app_themes::apply::Report>>, String> {
+    let Some(query) = query else {
+        return Ok(None);
+    };
+    let response = mandara_services::runtime::unblock(move || (query.0)(arguments)).await;
+    parse_shell_export(response, nested_result)
+}
+
+/// Waits for the edits made just now to reach the running shell, which
+/// applies its own settings. `None` once it has turned one down: Studio
+/// then exports with the settings it has, as it does when no shell runs.
+pub(super) async fn shell_with_edits(query: Option<crate::perf::ShellQuery>, cx: &mut gpui::AsyncApp) -> Option<crate::perf::ShellQuery> {
+    let taken = cx.update(mandara_ui::state::edits_delivered).await;
+    query.filter(|_| taken)
 }
 
 struct Job {
@@ -228,8 +279,8 @@ impl super::page_tabs::PageTab for TemplatesPanel {
     fn slug(self) -> &'static str {
         TemplatesPanel::slug(self)
     }
-    fn label(self) -> String {
-        tr(self.title())
+    fn label(self) -> &'static str {
+        t(self.title())
     }
     fn icon(self) -> &'static str {
         match self {
@@ -505,25 +556,31 @@ impl StudioView {
                         if this.app_templates.busy {
                             return;
                         }
-                        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-                        let report = mandara_ui::state::export_app_themes_report(palette, cx);
+                        let query = cx.try_global::<crate::perf::ShellQuery>().cloned();
                         let cancel = Arc::new(AtomicBool::new(false));
                         let token = cancel.clone();
                         this.app_templates.busy = true;
                         let task = cx.spawn(async move |view, cx| {
-                            let report = report.await;
+                            let query = shell_with_edits(query, cx).await;
+                            let remote = request_shell_export(
+                                query,
+                                vec!["theme".into(), "export".into()],
+                                false,
+                            )
+                            .await;
+                            let error = match remote {
+                                Ok(Some(report)) => format_report_errors(&report),
+                                Ok(None) => {
+                                    let report = cx.update(mandara_ui::state::refresh_app_themes).await;
+                                    format_report_errors(&report)
+                                }
+                                Err(error) => Some(error),
+                            };
                             let _ = view.update(cx, |this, cx| {
                                 if token.load(Ordering::Acquire) {
                                     return;
                                 }
-                                this.app_templates.error = (!report.errors.is_empty()).then(|| {
-                                    report
-                                        .errors
-                                        .iter()
-                                        .map(|(id, error)| format!("{id}: {error}"))
-                                        .collect::<Vec<_>>()
-                                        .join("\n")
-                                });
+                                this.app_templates.error = error;
                                 this.app_templates.busy = false;
                                 cx.notify();
                             });
@@ -1299,5 +1356,48 @@ mod tests {
         page = Templates::default();
         assert!(rows.upgrade().is_none() && shown.upgrade().is_none() && entry.upgrade().is_none());
         assert!(page.rows.is_empty() && page.shown.is_none() && page.grid_top.get().is_none() && !page.loaded);
+    }
+
+    #[test]
+    fn shell_export_reply_parses_reports_and_falls_back_when_unavailable() {
+        let direct = serde_json::json!({
+            "files": ["/tmp/a.css"],
+            "errors": {},
+            "skipped": []
+        });
+        let report = parse_shell_export(Ok(direct), false).unwrap().unwrap();
+        assert_eq!(report.files, [std::path::PathBuf::from("/tmp/a.css")]);
+        assert!(format_report_errors(&report).is_none());
+
+        let nested = serde_json::json!({
+            "id": "community:bat",
+            "result": {
+                "files": [],
+                "errors": { "community:bat/bat": "failed" },
+                "skipped": []
+            }
+        });
+        let report = parse_shell_export(Ok(nested), true).unwrap().unwrap();
+        assert_eq!(
+            format_report_errors(&report).as_deref(),
+            Some("community:bat/bat: failed")
+        );
+
+        assert!(
+            parse_shell_export(
+                Err(crate::perf::QueryError::Unavailable("not running".into())),
+                true
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(
+            parse_shell_export(
+                Err(crate::perf::QueryError::Failed("App templates is off".into())),
+                true
+            )
+            .unwrap_err(),
+            "App templates is off"
+        );
     }
 }

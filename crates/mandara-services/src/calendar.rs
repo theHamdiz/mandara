@@ -4,6 +4,8 @@
 //! yearly, `INTERVAL`, `COUNT`, `UNTIL`, `EXDATE`, `RECURRENCE-ID`
 //! overrides) and loading from `https://` / `webcal://` subscriptions or
 //! local `.ics` files (fetched subscriptions are cached for offline use).
+//! Contacts files (`.vcf`) give the birthdays in them ([`contacts`]), and
+//! the person's own events are kept in a file of Mandara's ([`own`]).
 //!
 //! Not supported (rare in practice): `BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`,
 //! hourly / minutely frequencies, `RDATE`, `VTODO`.
@@ -13,6 +15,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
+
+mod contacts;
+pub mod own;
+
+/// The source of the person's own events ([`own`]), which are no configured
+/// calendar and so have no index.
+pub const OWN: usize = usize::MAX;
 
 /// Hard cap on expanded instances per event (guards absurd rules).
 const MAX_INSTANCES: usize = 5000;
@@ -40,7 +49,7 @@ impl When {
     pub fn local(self) -> DateTime<Local> {
         match self {
             When::Instant(t) => t.with_timezone(&Local),
-            When::Date(d) => local_midnight(d),
+            When::Date(d) => day_start(d),
         }
     }
 
@@ -51,14 +60,27 @@ impl When {
             When::Instant(t) => {
                 let local = t.with_timezone(&Local).naive_local();
                 let next = NaiveDateTime::new(by.apply_date(local.date())?, local.time());
-                When::Instant(Local.from_local_datetime(&next).earliest()?.with_timezone(&Utc))
+                When::Instant(on_the_clock(next).with_timezone(&Utc))
             }
         })
     }
 }
 
-fn local_midnight(d: NaiveDate) -> DateTime<Local> {
-    Local.from_local_datetime(&d.and_time(NaiveTime::MIN)).earliest().unwrap_or_else(|| Utc.from_utc_datetime(&d.and_time(NaiveTime::MIN)).with_timezone(&Local))
+/// The moment a local clock shows `at`: the first of two when the clocks go
+/// back over it, and as much later as they jump when they skip it (RFC 5545,
+/// 3.3.5), so an event never vanishes on the day they change.
+fn on_the_clock(at: NaiveDateTime) -> DateTime<Local> {
+    Local.from_local_datetime(&at).earliest().unwrap_or_else(|| {
+        // The offset from before the jump.
+        let before = Local.offset_from_local_datetime(&(at - chrono::Duration::days(1))).earliest().unwrap_or_else(|| Local.offset_from_utc_datetime(&at));
+        Utc.from_utc_datetime(&(at - chrono::Duration::seconds(i64::from(before.local_minus_utc())))).with_timezone(&Local)
+    })
+}
+
+/// When `d` starts here: midnight, or just after it on a day whose first
+/// hour the clocks skip.
+pub fn day_start(d: NaiveDate) -> DateTime<Local> {
+    on_the_clock(d.and_time(NaiveTime::MIN))
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -95,6 +117,9 @@ pub struct RRule {
     pub by_day: Vec<Weekday>,
     /// Monthly `BYMONTHDAY` (positive days only).
     pub by_month_day: Vec<u32>,
+    /// Yearly from 29 February: on the 28th in the years without one (a
+    /// birthday) instead of skipping them.
+    pub every_year: bool,
 }
 
 /// One parsed `VEVENT`.
@@ -124,7 +149,7 @@ pub struct Occurrence {
     pub end: DateTime<Local>,
     pub all_day: bool,
     pub alarms: Vec<Duration>,
-    /// Index of the calendar source it came from.
+    /// Index of the calendar source it came from, or [`OWN`].
     pub source: usize,
 }
 
@@ -213,7 +238,7 @@ fn parse_when(value: &str, value_type: Option<&str>, tzid: Option<&str>) -> Opti
         return tz.from_local_datetime(&naive).earliest().map(|t| When::Instant(t.with_timezone(&Utc)));
     }
     // Floating time (or an unknown TZID): the viewer's local time.
-    Local.from_local_datetime(&naive).earliest().map(|t| When::Instant(t.with_timezone(&Utc)))
+    Some(When::Instant(on_the_clock(naive).with_timezone(&Utc)))
 }
 
 /// Parses an RFC 5545 DURATION (`-PT15M`, `P1D`, `PT1H30M`, `P2W`) in seconds.
@@ -263,7 +288,7 @@ fn parse_weekday(s: &str) -> Option<Weekday> {
 }
 
 fn parse_rrule(value: &str) -> Option<RRule> {
-    let mut rule = RRule { freq: Freq::Daily, interval: 1, count: None, until: None, by_day: Vec::new(), by_month_day: Vec::new() };
+    let mut rule = RRule { freq: Freq::Daily, interval: 1, count: None, until: None, by_day: Vec::new(), by_month_day: Vec::new(), every_year: false };
     let mut freq = None;
     for part in value.split(';') {
         let (k, v) = part.split_once('=')?;
@@ -289,8 +314,16 @@ fn parse_rrule(value: &str) -> Option<RRule> {
     Some(rule)
 }
 
+/// The events of a calendar and the birthdays of a contacts file, whichever
+/// `text` holds (a folder's text holds both).
+pub fn parse(text: &str) -> Vec<Event> {
+    let mut events = parse_ics(text);
+    events.extend(contacts::birthdays(text));
+    events
+}
+
 /// Parses every non-cancelled `VEVENT` of an iCalendar document.
-pub fn parse_ics(text: &str) -> Vec<Event> {
+fn parse_ics(text: &str) -> Vec<Event> {
     let mut events = Vec::new();
     let mut current: Option<EventBuilder> = None;
     let mut in_alarm = false;
@@ -391,6 +424,15 @@ fn duration_between(a: When, b: When) -> chrono::Duration {
     b.local().signed_duration_since(a.local())
 }
 
+/// When the repeat of `event` that starts at `start` ends. All-day events
+/// last whole calendar days, whatever the clocks do on them.
+fn end_of(event: &Event, start: When) -> DateTime<Local> {
+    match (event.start, event.end, start) {
+        (When::Date(first), When::Date(last), When::Date(day)) => day_start(day + (last - first)),
+        _ => start.local() + duration_between(event.start, event.end),
+    }
+}
+
 /// Start times of `event` (recurring or not) before `to`, in order.
 fn instances(event: &Event, to: DateTime<Local>) -> Vec<When> {
     let Some(rule) = &event.rrule else { return vec![event.start] };
@@ -472,7 +514,7 @@ fn instances(event: &Event, to: DateTime<Local>) -> Vec<When> {
                 // Monthly / yearly from the original start (31st → skip
                 // short months rather than drift).
                 let Some(w) = event.start.shift(step) else { break };
-                let drifted = matches!(freq, Freq::Monthly | Freq::Yearly) && w.local().day() != event.start.local().day();
+                let drifted = !rule.every_year && matches!(freq, Freq::Monthly | Freq::Yearly) && w.local().day() != event.start.local().day();
                 if !drifted && !push(w, &mut out) {
                     break;
                 }
@@ -492,7 +534,6 @@ pub fn occurrences(events: &[(usize, Event)], from: DateTime<Local>, to: DateTim
     let overridden: HashSet<(String, DateTime<Local>)> = events.iter().filter_map(|(_, e)| e.recurrence_id.map(|r| (e.uid.clone(), r.local()))).collect();
     let mut out = Vec::new();
     for (source, event) in events {
-        let length = duration_between(event.start, event.end);
         for start in instances(event, to) {
             let local = start.local();
             if event.recurrence_id.is_none() && (event.exdates.iter().any(|x| x.local() == local) || overridden.contains(&(event.uid.clone(), local))) {
@@ -501,7 +542,7 @@ pub fn occurrences(events: &[(usize, Event)], from: DateTime<Local>, to: DateTim
             if event.summary.is_empty() && event.recurrence_id.is_some() {
                 continue; // a cancelled instance
             }
-            let end = local + length;
+            let end = end_of(event, start);
             if end <= from && local < from || local >= to {
                 continue;
             }
@@ -533,7 +574,8 @@ impl Occurrence {
             "start": self.start.to_rfc3339(),
             "end": self.end.to_rfc3339(),
             "all_day": self.all_day,
-            "source": self.source,
+            "source": (self.source != OWN).then_some(self.source),
+            "own": self.source == OWN,
         })
     }
 }
@@ -608,18 +650,32 @@ pub fn load_cached(location: &str) -> Option<String> {
     std::fs::read_to_string(cache_path(&url)).ok()
 }
 
+/// What was read of one calendar.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    pub text: String,
+    /// The files of a folder that couldn't be read, each with its reason.
+    pub unread: Vec<String>,
+}
+
+impl From<String> for Loaded {
+    fn from(text: String) -> Self {
+        Self { text, unread: Vec::new() }
+    }
+}
+
 /// Reads one calendar: downloads a subscription (falling back to the last
 /// cached copy when offline) or reads a local file (a folder is read as a
-/// vdir: every `.ics` inside).
-pub fn load(location: &str) -> Result<String, String> {
+/// vdir: every `.ics` and `.vcf` inside).
+pub fn load(location: &str) -> Result<Loaded, String> {
     let location = location.trim();
     if is_remote(location) {
         let url = if let Some(rest) = location.strip_prefix("webcals://").or_else(|| location.strip_prefix("webcal://")) { format!("https://{rest}") } else { location.to_string() };
         let cache = cache_path(&url);
         if crate::offline::is_offline() {
-            return std::fs::read_to_string(&cache).map_err(|_| crate::offline::blocked());
+            return std::fs::read_to_string(&cache).map(Loaded::from).map_err(|_| crate::offline::blocked());
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
+        let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
         let fetched = agent.get(&url).call().map_err(|e| e.to_string()).and_then(|mut r| r.body_mut().with_config().limit(MAX_ICS_BYTES).read_to_string().map_err(|e| e.to_string()));
         return match fetched {
             Ok(text) => {
@@ -627,25 +683,30 @@ pub fn load(location: &str) -> Result<String, String> {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 let _ = std::fs::write(&cache, &text);
-                Ok(text)
+                Ok(text.into())
             }
-            Err(err) => std::fs::read_to_string(&cache).map_err(|_| format!("{url}: {err}")),
+            Err(err) => std::fs::read_to_string(&cache).map(Loaded::from).map_err(|_| format!("{url}: {err}")),
         };
     }
     let path = expand(location);
     if path.is_dir() {
-        let mut text = String::new();
+        let mut loaded = Loaded::default();
         let entries = std::fs::read_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics")) {
-                text.push_str(&std::fs::read_to_string(&p).unwrap_or_default());
-                text.push('\n');
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ics") || e.eq_ignore_ascii_case("vcf")) {
+                match std::fs::read_to_string(&p) {
+                    Ok(text) => {
+                        loaded.text.push_str(&text);
+                        loaded.text.push('\n');
+                    }
+                    Err(err) => loaded.unread.push(format!("{}: {err}", p.display())),
+                }
             }
         }
-        return Ok(text);
+        return Ok(loaded);
     }
-    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    std::fs::read_to_string(&path).map(Loaded::from).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -734,7 +795,7 @@ mod tests {
         std::fs::write(dir.path().join("a.ics"), "BEGIN:VEVENT\nUID:a\nDTSTART:20260101T100000Z\nEND:VEVENT\n").unwrap();
         std::fs::write(dir.path().join("b.ics"), "BEGIN:VEVENT\nUID:b\nDTSTART:20260102T100000Z\nEND:VEVENT\n").unwrap();
         let text = load(dir.path().to_str().unwrap()).unwrap();
-        assert_eq!(parse_ics(&text).len(), 2, "a folder is read as a vdir");
+        assert_eq!(parse_ics(&text.text).len(), 2, "a folder is read as a vdir");
         assert!(load("/nonexistent/x.ics").is_err());
     }
 }

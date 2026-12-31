@@ -195,6 +195,22 @@ fn restoring_keeps_the_keep_components_choice() {
     );
 }
 
+/// What you put away in the galleries stays put away when you pick a look,
+/// restore your setup or apply a saved profile.
+#[test]
+fn hidden_looks_and_themes_stay_hidden() {
+    let mine = ShellConfig::default();
+    let before = before_snapshot(&mine, "2026-12-28 12:00").expect("own setup is snapshotted");
+    let mut look = find("night-frame").unwrap().apply(&mine, LookOptions::default());
+    look.looks.hidden = vec!["evening".into()];
+    look.looks.hidden_themes = vec!["my-theme".into()];
+    let kept = |c: &ShellConfig| assert_eq!((c.looks.hidden.as_slice(), c.looks.hidden_themes.as_slice()), (["evening".to_string()].as_slice(), ["my-theme".to_string()].as_slice()));
+    kept(&find("zen").unwrap().apply(&look, LookOptions::default()));
+    kept(&restore(&look, &before).unwrap());
+    kept(&crate::profiles::apply(&look, &before).unwrap());
+    assert_eq!(crate::user_looks::owned_print(&look), crate::user_looks::owned_print(&{ let mut c = look.clone(); c.looks.hidden.clear(); c }), "hiding is no change to the look");
+}
+
 /// Which sliders are visualizers is yours: picking a look, restoring your
 /// setup and a look of your own all leave it as it is now.
 #[test]
@@ -1078,4 +1094,31 @@ fn your_own_look_turns_with_the_language_too() {
         assert_eq!(places(&turned), places(if lang == Lang::En { &ar } else { &en }));
         assert_eq!(turned.looks.print, crate::user_looks::owned_print(&turned));
     }
+}
+
+/// Hiding an item is yours: a Look that moves it to its rail keeps it
+/// hidden there, and restoring your setup keeps what you hid or showed
+/// while the Look was on.
+#[test]
+fn looks_and_restore_keep_what_you_hid() {
+    let ws = "workspaces".to_string();
+    let look = LOOKS
+        .iter()
+        .find(|l| {
+            let c = l.apply(&ShellConfig::default(), LookOptions::default());
+            c.side_bar_on(false) && c.side_bars.left.shows_item(&ws)
+        })
+        .expect("a Look with the workspaces on its rail");
+    let mut mine = ShellConfig::default();
+    mine.bar_mut().hidden_items = vec![ws.clone()];
+    let before = before_snapshot(&mine, "2026-12-29").unwrap();
+    let mut on = look.apply(&mine, LookOptions::default());
+    assert!(!on.side_bars.left.shows_item(&ws), "{}: hidden on the rail", look.id);
+    assert!(!restore(&on, &before).unwrap().bar().shows_item(&ws));
+    // Shown while the Look is on, and something else hidden.
+    on.side_bars.left.hidden_items.clear();
+    on.bar_mut().hidden_items = vec!["clock".into()];
+    let back = restore(&on, &before).unwrap();
+    assert!(back.bar().shows_item(&ws));
+    assert!(back.bar().hidden_items.contains(&"clock".to_string()));
 }

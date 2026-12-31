@@ -11,6 +11,8 @@
 //! The icon look follows no samples at all: they are still recorded for the
 //! panel's history, but the bar item doesn't redraw.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -105,6 +107,8 @@ pub(super) struct Chip {
     trails: (Trail, Trail),
     /// The inline chart's longer history.
     charts: (Trail<CHART_TRAIL>, Trail<CHART_TRAIL>),
+    /// The percentages last sampled, as they are written.
+    percents: Option<(i32, i32)>,
 }
 
 impl Chip {
@@ -113,10 +117,11 @@ impl Chip {
             rings: (Readout::new(CHIP_SPRING, CHIP_SNAP_BELOW, PERCENT_STEP), Readout::new(CHIP_SPRING, CHIP_SNAP_BELOW, PERCENT_STEP)),
             trails: (Trail::default(), Trail::default()),
             charts: (Trail::default(), Trail::default()),
+            percents: None,
         }
     }
 
-    /// Records one sample; whether the bar item shows samples at all.
+    /// Records one sample; whether the bar item looks different for it.
     pub fn on_sample(&mut self, live: &RefCell<Live>, (cpu, mem): (f32, f32), look: BarLook) -> bool {
         // History accumulates for the panel whatever the bar shows.
         live.borrow_mut().record(cpu, mem);
@@ -124,7 +129,16 @@ impl Chip {
         self.trails.1.push(mem);
         self.charts.0.push(cpu);
         self.charts.1.push(mem);
-        look.style.live()
+        let percent = |value: f32| (value / PERCENT_STEP).round() as i32;
+        let percents = Some((percent(cpu), percent(mem)));
+        let moved = std::mem::replace(&mut self.percents, percents) != percents;
+        match look.style {
+            ResourcesBar::Icon => false,
+            ResourcesBar::Rings => moved,
+            // A graph moves on with every sample, and drawing is how these
+            // ask for their own cadence.
+            ResourcesBar::Numbers | ResourcesBar::Sparkline | ResourcesBar::Chart => true,
+        }
     }
 }
 
@@ -230,7 +244,7 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
             let track = palette.on_surface.with_alpha(SPARK_TRACK_ALPHA);
             let (cpu_trail, mem_trail) = chip.borrow().trails;
             let graph = |trail: Trail, color: Color, value: f32, ink: Color| {
-                // Graphs read left to right in every language.
+                // The figure stays beside the newest reading, which charts draw on the right.
                 div().ltr_row().items_center().gap(px(bar_chip::GLYPH_GAP_PX)).child(bar_chip::sparkline(trail, color, track)).child(figure(value, ink))
             };
             let hot = |v: f32, at: f32, c: Color| if v >= at { readable(palette.warning_amber, palette) } else { readable(c, palette) };
@@ -252,7 +266,7 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
                 (Some(c), m) => (Some(c), m),
                 (None, m) => (m, None),
             };
-            // Charts and their figures read left to right in every language.
+            // The figures stay beside the newest reading, as above.
             div()
                 .ltr_row()
                 .items_center()
@@ -272,7 +286,7 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
 pub(super) fn bar_view(live: Rc<RefCell<Live>>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
     let chip = Rc::new(RefCell::new(Chip::new()));
     let drawn = chip.clone();
-    let bar = super::super::fn_view(None, move |palette, window, cx| render(&drawn, palette, window, cx), window, cx);
+    let bar = super::super::model_view(None, move |palette, window, cx| render(&drawn, palette, window, cx), window, cx);
     let samples = crate::hub::resources_entity(cx);
     super::super::follow_with(
         &bar,
@@ -331,7 +345,12 @@ mod tests {
         assert_eq!(live.borrow().cpu.len(), 1);
         assert_eq!(chip.trails.1.values(), &[0.4]);
         assert!(chip.on_sample(&live, (0.3, 0.5), BarLook { style: ResourcesBar::Numbers, ..icon }));
-        assert_eq!(chip.trails.0.len(), 2);
-        assert_eq!(chip.charts.1.values(), &[0.4, 0.5], "the chart keeps its own, longer history");
+        let rings = BarLook { style: ResourcesBar::Rings, ..icon };
+        assert!(!chip.on_sample(&live, (0.3, 0.5), rings), "the same percentages look the same");
+        assert!(!chip.on_sample(&live, (0.302, 0.498), rings));
+        assert!(chip.on_sample(&live, (0.31, 0.5), rings));
+        let (cpu, mem) = (chip.trails.0.len(), chip.charts.1.values().len());
+        assert_eq!((cpu, mem), (5, 5), "every sample is kept, drawn or not");
+        assert_eq!(chip.charts.1.values()[..2], [0.4, 0.5], "the chart keeps its own, longer history");
     }
 }

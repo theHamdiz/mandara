@@ -108,7 +108,7 @@ makes that surface's transitions instant; 1 keeps the global speed; 2 doubles
 it. These controls cover surface opening, closing and movement. Plugin content
 keeps its own animation settings and still respects global reduced motion.
 The dock's own animations have their styles under **Dock** below, and
-**Studio → Dock** still switches the launch and attention feedback off;
+**Studio → Dock → Behaviour** still switches the launch and attention feedback off;
 wallpaper depth is controlled by the **Wallpaper depth** plugin.
 
 Mandara's springs can change target halfway through a transition while keeping
@@ -160,7 +160,7 @@ config, and only for compositors whose own checker accepted them:
 
 Older Hyprland setups (hyprlang) get none, since no Hyprland that reads that
 format was available to check them; Studio says so. Sway, River, labwc,
-Pinnacle and dwl have no window animations, COSMIC, Plasma, DriftWM and Jay set their
+Pinnacle and dwl have no window animations, COSMIC, Plasma, DriftWM, Jay and Zoolander set their
 own, and Mandara can't set them on Umbriel, Aqueous or scroll yet: on those the
 controls stay visible with the reason instead. With *Compositor → Effects →
 Animations* off, nothing is written. MangoWM picks the edge a window slides from itself, and Niri has no

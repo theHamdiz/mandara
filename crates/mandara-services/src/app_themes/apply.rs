@@ -12,6 +12,7 @@ use mandara_theme::templates::custom::{
 use mandara_theme::templates::{Ledger, install_gtk_stylesheet};
 use mandara_theme::{Color, MandaraPalette};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use super::{catalog, manifest::Manifest, paths::Locations, process};
 
@@ -21,9 +22,12 @@ pub struct Theme {
     pub other: MandaraPalette,
     pub font_family: String,
     pub image: PathBuf,
+    /// Run every template again, also those with nothing changed: asked for
+    /// by hand, when an app or what a setup command wrote may be gone.
+    pub refresh: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Undo {
     directory: PathBuf,
     command: Option<Command>,
@@ -32,6 +36,9 @@ struct Undo {
     #[serde(default)]
     browser: bool,
     environment: Vec<(String, String)>,
+    /// What the last finished update was made from ([`entry_signature`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signature: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -82,22 +89,81 @@ fn renderer(
     Ok(render)
 }
 
-fn run(
-    source: &str,
-    render: &Renderer,
+fn hash_bytes(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_le_bytes());
+    hash.update(bytes);
+}
+
+fn hash_command(hash: &mut Sha256, command: Option<&Command>) {
+    match command {
+        Some(command) => {
+            hash.update([1u8]);
+            hash_bytes(hash, command.shell.as_bytes());
+            hash.update((command.environment.len() as u64).to_le_bytes());
+            for (key, value) in &command.environment {
+                hash_bytes(hash, key.as_bytes());
+                hash_bytes(hash, value.as_bytes());
+            }
+        }
+        None => hash.update([0u8]),
+    }
+}
+
+/// What setup commands may depend on without naming it: the whole theme they
+/// can ask for, and this run of the shell, since what some of them set (X
+/// resources, colors sent to running apps) is gone after a new login.
+fn hook_context(process: &str, theme: &Theme, colors: &BTreeMap<String, CustomColor>) -> String {
+    let mut hash = Sha256::new();
+    hash_bytes(&mut hash, process.as_bytes());
+    hash_bytes(&mut hash, format!("{:?}", (&theme.palette, &theme.other, colors)).as_bytes());
+    hash_bytes(&mut hash, theme.font_family.as_bytes());
+    hash_bytes(&mut hash, theme.image.as_os_str().as_encoded_bytes());
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// This process, unlike any earlier one with its number.
+static PROCESS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{} {:?}", std::process::id(), std::time::SystemTime::now()));
+
+fn entry_signature(
+    context: &str,
+    base: &Path,
+    category: &str,
+    gtk_extension: Option<&str>,
+    outputs: &[PathBuf],
+    body: &str,
+    post_action: &str,
+    hooks: bool,
+    pre_hook: Option<&Command>,
+    post_hook: Option<&Command>,
+    undo_hook: Option<&Command>,
+) -> String {
+    let mut hash = Sha256::new();
+    if pre_hook.is_some() || post_hook.is_some() {
+        hash_bytes(&mut hash, context.as_bytes());
+    }
+    hash_bytes(&mut hash, base.as_os_str().as_encoded_bytes());
+    hash_bytes(&mut hash, category.as_bytes());
+    hash_bytes(&mut hash, gtk_extension.unwrap_or_default().as_bytes());
+    hash.update((outputs.len() as u64).to_le_bytes());
+    for path in outputs {
+        hash_bytes(&mut hash, path.as_os_str().as_encoded_bytes());
+    }
+    hash_bytes(&mut hash, body.as_bytes());
+    hash_bytes(&mut hash, post_action.as_bytes());
+    hash.update([u8::from(hooks)]);
+    hash_command(&mut hash, pre_hook);
+    hash_command(&mut hash, post_hook);
+    hash_command(&mut hash, undo_hook);
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn run_command(
+    command: &Command,
     base: &Path,
     environment: &[(String, String)],
     cancel: &AtomicBool,
 ) -> Result<()> {
-    if !source.is_empty() {
-        process::run(
-            &render.render_command(source)?,
-            base,
-            environment,
-            cancel,
-            process::TIMEOUT,
-        )?;
-    }
+    process::run(command, base, environment, cancel, process::TIMEOUT)?;
     Ok(())
 }
 
@@ -191,6 +257,17 @@ pub fn sync(
     cancel: &AtomicBool,
     superseded: &dyn Fn() -> bool,
 ) -> Result<Report> {
+    sync_as(&PROCESS, config, theme, locations, cancel, superseded)
+}
+
+fn sync_as(
+    process: &str,
+    config: &AppThemesConfig,
+    theme: &Theme,
+    locations: &Locations,
+    cancel: &AtomicBool,
+    superseded: &dyn Fn() -> bool,
+) -> Result<Report> {
     config.validate()?;
     // With every imported entry off, startup has nothing to load or write.
     if !config.any_enabled() && !super::file_io::present(&locations.applied())? {
@@ -200,6 +277,8 @@ pub fn sync(
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
     let mut applied = read_applied(locations)?;
+    let mut pending_signatures = BTreeMap::new();
+    let mut applied_dirty = false;
     let enabled = enabled_packages(config);
     let retired = applied
         .entries
@@ -218,6 +297,8 @@ pub fn sync(
         report: &mut report,
         applied: &mut applied,
         post_hooks: &mut post_hooks,
+        pending_signatures: &mut pending_signatures,
+        applied_dirty: &mut applied_dirty,
     }
     .retire(retired, superseded);
     // Load one package at a time. Bodies for the rest of the catalog stay on disk.
@@ -266,7 +347,9 @@ pub fn sync(
             ledger: &mut ledger,
             report: &mut report,
             applied: &mut applied,
-        post_hooks: &mut post_hooks,
+            post_hooks: &mut post_hooks,
+            pending_signatures: &mut pending_signatures,
+            applied_dirty: &mut applied_dirty,
         }
         .retire(retired, superseded);
         let mut colors = package.manifest.config.custom_colors.clone();
@@ -282,6 +365,10 @@ pub fn sync(
         };
         let mut entries: Vec<_> = package.manifest.templates.iter().collect();
         entries.sort_by_key(|(_, entry)| entry.index);
+        let context = hook_context(process, theme, &colors);
+        // The first step of this package that ran: the setup commands of the
+        // steps ordered after it may read what it wrote.
+        let mut ran: Option<i32> = None;
         for (id, spec) in entries {
             if cancel.load(Ordering::Acquire) || superseded() {
                 break;
@@ -298,7 +385,9 @@ pub fn sync(
                         ledger: &mut ledger,
                         report: &mut report,
                         applied: &mut applied,
-                post_hooks: &mut post_hooks,
+                        post_hooks: &mut post_hooks,
+                        pending_signatures: &mut pending_signatures,
+                        applied_dirty: &mut applied_dirty,
                     }
                     .entry(
                         &owner,
@@ -309,21 +398,36 @@ pub fn sync(
                         gated,
                         package._lease.clone(),
                         package_id != "user",
+                        &context,
+                        theme.refresh || ran.is_some_and(|first| first < spec.index),
                     )
                 });
             ledger.store(&locations.ledger())?;
             match result {
-                Ok(true) => {}
-                Ok(false) => report.skipped.push(owner),
+                Ok(Step::Unchanged) => {}
+                Ok(Step::Applied) => ran = ran.or(Some(spec.index)),
+                Ok(Step::Skipped) => report.skipped.push(owner),
                 Err(error) => {
+                    ran = ran.or(Some(spec.index));
                     report.errors.insert(owner, format!("{error:#}"));
                 }
             }
         }
     }
     post_hooks.barrier(&mut report);
+    for (owner, signature) in pending_signatures {
+        if !report.errors.contains_key(&owner)
+            && let Some(entry) = applied.entries.get_mut(&owner)
+            && entry.signature.as_deref() != Some(signature.as_str())
+        {
+            entry.signature = Some(signature);
+            applied_dirty = true;
+        }
+    }
     ledger.store(&locations.ledger())?;
-    store_applied(&locations.applied(), &applied)?;
+    if applied_dirty {
+        store_applied(&locations.applied(), &applied)?;
+    }
     report.errors.extend(ledger.take_errors());
     report.files.sort();
     report.files.dedup();
@@ -367,6 +471,8 @@ pub fn retire_disabled(
     }
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
+    let mut pending_signatures = BTreeMap::new();
+    let mut applied_dirty = false;
     ApplyContext {
         locations,
         hooks: config.run_hooks,
@@ -375,11 +481,15 @@ pub fn retire_disabled(
         report: &mut report,
         applied: &mut applied,
         post_hooks: &mut post_hooks,
+        pending_signatures: &mut pending_signatures,
+        applied_dirty: &mut applied_dirty,
     }
     .retire(retired, superseded);
     post_hooks.barrier(&mut report);
     ledger.store(&locations.ledger())?;
-    store_applied(&locations.applied(), &applied)?;
+    if applied_dirty {
+        store_applied(&locations.applied(), &applied)?;
+    }
     report.errors.extend(ledger.take_errors());
     report.files.sort();
     report.files.dedup();
@@ -434,13 +544,41 @@ pub fn may_have_applied(locations: &Locations) -> bool {
     !matches!(std::fs::symlink_metadata(locations.applied()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The undo records of what is applied (none yet: empty).
-fn read_applied(locations: &Locations) -> Result<Applied> {
-    match read_text(&locations.applied()) {
+/// The undo records of what is applied at `path` (none yet: empty).
+fn read_applied_at(path: &Path) -> Result<Applied> {
+    match read_text(path) {
         Ok(text) => serde_json::from_str(&text).context("reading applied app themes"),
-        Err(error) if super::file_io::absent(&locations.applied(), &error) => Ok(Applied::default()),
+        Err(error) if super::file_io::absent(path, &error) => Ok(Applied::default()),
         Err(error) => Err(error),
     }
+}
+
+/// The undo records of what is applied (none yet: empty).
+fn read_applied(locations: &Locations) -> Result<Applied> {
+    read_applied_at(&locations.applied())
+}
+
+/// Read-only summary of one entry in `custom-app-themes.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedOwner {
+    /// Owner id (`"user/<id>"` or `"<source>:<app>/<template>"`).
+    pub owner: String,
+    /// Whether the template committed a completion signature after running.
+    pub completed: bool,
+}
+
+/// Read-only inspection of `custom-app-themes.json`: returns the owners
+/// recorded in the file along with whether each committed a completion
+/// signature, or an error when the record is damaged or a dangling symlink.
+pub fn inspect_applied_owners(path: &Path) -> Result<Vec<AppliedOwner>> {
+    Ok(read_applied_at(path)?
+        .entries
+        .into_iter()
+        .map(|(owner, entry)| AppliedOwner {
+            owner,
+            completed: entry.signature.is_some(),
+        })
+        .collect())
 }
 
 /// The enabled packages: catalog ids, and `user` while one of your own
@@ -461,6 +599,17 @@ struct ApplyContext<'a, 'cancel> {
     report: &'a mut Report,
     applied: &'a mut Applied,
     post_hooks: &'a mut super::post_hooks::Hooks<'cancel>,
+    pending_signatures: &'a mut BTreeMap<String, String>,
+    applied_dirty: &'a mut bool,
+}
+
+/// What became of one template.
+enum Step {
+    Applied,
+    /// As the last update left it: nothing ran.
+    Unchanged,
+    /// Its app isn't installed, or it has nothing to do.
+    Skipped,
 }
 
 fn multiple_clients(
@@ -487,6 +636,15 @@ fn multiple_clients(
     Ok(roots.len() > 1)
 }
 
+/// Before an undo runs: one that stops halfway leaves nothing that counts as
+/// set up, so switching the template on again sets it up again.
+fn forget_signature(owner: &str, applied: &mut Applied, locations: &Locations) -> Result<()> {
+    if applied.entries.get_mut(owner).is_some_and(|entry| entry.signature.take().is_some()) {
+        store_applied(&locations.applied(), applied)?;
+    }
+    Ok(())
+}
+
 impl ApplyContext<'_, '_> {
     fn retire(&mut self, ids: Vec<String>, superseded: &dyn Fn() -> bool) {
         let Self {
@@ -497,11 +655,17 @@ impl ApplyContext<'_, '_> {
             report,
             applied,
             post_hooks,
+            applied_dirty,
+            ..
         } = self;
         if !ids.is_empty() { post_hooks.barrier(report); }
         for id in ids {
             if cancel.load(Ordering::Acquire) || superseded() {
                 break;
+            }
+            if let Err(error) = forget_signature(&id, applied, locations) {
+                report.errors.insert(id, format!("undo: {error:#}"));
+                continue;
             }
             let undo = &applied.entries[&id];
             if let Some(target) = undo.compositor
@@ -560,6 +724,7 @@ impl ApplyContext<'_, '_> {
                 continue;
             }
             applied.entries.remove(&id);
+            **applied_dirty = true;
         }
     }
 
@@ -573,7 +738,9 @@ impl ApplyContext<'_, '_> {
         gated: bool,
         lease: Option<std::sync::Arc<std::fs::File>>,
         reviewed: bool,
-    ) -> Result<bool> {
+        context: &str,
+        again: bool,
+    ) -> Result<Step> {
         let Self {
             locations,
             hooks,
@@ -582,6 +749,8 @@ impl ApplyContext<'_, '_> {
             report,
             applied,
             post_hooks,
+            pending_signatures,
+            applied_dirty,
         } = self;
         let hooks = *hooks;
         let directory = spec
@@ -602,7 +771,11 @@ impl ApplyContext<'_, '_> {
         if let Some(required) = &spec.requires_path
             && !locations.resolve(base, required)?.exists()
         {
-            return Ok(false);
+            // Set up afresh once the app is back.
+            if let Some(entry) = applied.entries.get_mut(owner) {
+                **applied_dirty |= entry.signature.take().is_some();
+            }
+            return Ok(Step::Skipped);
         }
         render.set("closest_color", closest(spec, render)?);
         let mode = render.render("{{ mode }}")?;
@@ -642,7 +815,7 @@ impl ApplyContext<'_, '_> {
         }
         let hook_only = outputs.is_empty() && spec.gtk_extension.is_none();
         if hook_only && spec.pre_hook.is_empty() && spec.post_hook.is_empty() {
-            return Ok(false);
+            return Ok(Step::Skipped);
         }
         let body = if hook_only {
             String::new()
@@ -653,42 +826,90 @@ impl ApplyContext<'_, '_> {
             }
         };
         let environment = locations.environment();
+        let pre_command = (hooks && !spec.pre_hook.is_empty())
+            .then(|| render.render_command(&spec.pre_hook))
+            .transpose()?;
+        let post_command = (hooks && !spec.post_hook.is_empty())
+            .then(|| render.render_command(&spec.post_hook))
+            .transpose()?;
         let command = (hooks
             && (spec.post_action.is_empty() || owner.starts_with("user/"))
             && !spec.undo_hook.is_empty())
         .then(|| render.render_command(&spec.undo_hook))
         .transpose()?;
+        let signature = entry_signature(
+            context,
+            base,
+            category,
+            spec.gtk_extension.as_deref(),
+            &outputs,
+            &body,
+            &spec.post_action,
+            hooks,
+            pre_command.as_ref(),
+            post_command.as_ref(),
+            command.as_ref(),
+        );
+        let previously_synced = !again && applied.entries.get(owner).is_some_and(|previous| {
+            previous.signature.as_deref() == Some(signature.as_str())
+                && previous.environment == environment
+        });
+        let unchanged = category != "compositor"
+            && spec.gtk_extension.is_none()
+            && spec.post_action.is_empty()
+            && previously_synced
+            && outputs
+                .iter()
+                .all(|path| ledger.file_matches(owner, path, &body))
+            && !ledger.has_extra_files(owner, &outputs);
+        if unchanged {
+            report.files.extend(outputs);
+            return Ok(Step::Unchanged);
+        }
         if hooks && let Some(previous) = applied.entries.get(owner) {
             let changed = previous.directory != base
                 || previous.command != command;
-            if changed && let Some(command) = &previous.command {
+            if changed && previous.command.is_some() {
+                forget_signature(owner, applied, locations)?;
+            }
+            if changed && let Some(previous) = applied.entries.get(owner) && let Some(command) = &previous.command {
                 post_hooks.barrier(report);
                 process::run(command,&previous.directory,&previous.environment,cancel,process::TIMEOUT)
                     .context("undoing the previous template setup before an update")?;
             }
         }
+        let next_undo = Undo {
+            directory: base.to_path_buf(),
+            command,
+            compositor: (category == "compositor")
+                .then(|| super::compositor::target(owner))
+                .transpose()?,
+            browser: spec.post_action == "firefox-theme",
+            environment: environment.clone(),
+            signature: None,
+        };
         if hooks || !applied.entries.contains_key(owner) {
-            applied.entries.insert(
-                owner.into(),
-                Undo {
-                    directory: base.to_path_buf(),
-                    command,
-                    environment: environment.clone(),
-                    compositor: (category == "compositor")
-                        .then(|| super::compositor::target(owner))
-                        .transpose()?,
-                    browser: spec.post_action == "firefox-theme",
-                },
-            );
+            if applied.entries.get(owner) != Some(&next_undo) {
+                applied.entries.insert(owner.into(), next_undo);
+                **applied_dirty = true;
+            }
+        } else if let Some(entry) = applied.entries.get_mut(owner) {
+            **applied_dirty |= entry.signature.take().is_some();
         }
-        store_applied(&locations.applied(), applied)?;
+        // Before anything runs, with the undos already done: a shell that
+        // stops here neither forgets this one nor repeats those.
+        if **applied_dirty {
+            store_applied(&locations.applied(), applied)?;
+            **applied_dirty = false;
+        }
         ledger.store(&locations.ledger())?;
-        if hooks {
-            run(&spec.pre_hook, render, base, &environment, cancel)?;
+        if let Some(pre) = &pre_command {
+            run_command(pre, base, &environment, cancel)?;
         }
         let mut keep = outputs.clone();
         if category == "compositor" {
-            let files = super::compositor::apply(owner, &body, locations,ledger)?;
+            let files =
+                super::compositor::apply(owner, &body, locations, ledger, previously_synced)?;
             keep.extend(files.iter().cloned());
             report.files.extend(files);
         } else if let Some(extension) = &spec.gtk_extension {
@@ -726,18 +947,21 @@ impl ApplyContext<'_, '_> {
         } else {
             super::post_action::run(&spec.post_action, owner, &outputs, locations)?;
         }
-        if hooks && !spec.post_hook.is_empty() {
+        if let Some(post) = post_command {
             if spec.hook_async {
-                post_hooks.post(owner,render.render_command(&spec.post_hook)?,base,&environment,lease,report);
+                post_hooks.post(owner, post, base, &environment, lease, report);
             } else {
                 post_hooks.barrier(report);
-                run(&spec.post_hook, render, base, &environment, cancel)?;
+                run_command(&post, base, &environment, cancel)?;
             }
         }
         let retired = ledger.take_back_except_checked(owner, &keep);
         report.files.extend(retired.files);
         ensure!(retired.errors.is_empty(), "old app theme destinations could not be restored: {:?}", retired.errors);
-        Ok(true)
+        if spec.gtk_extension.is_none() && spec.post_action.is_empty() {
+            pending_signatures.insert(owner.into(), signature);
+        }
+        Ok(Step::Applied)
     }
 }
 
@@ -761,6 +985,7 @@ pub(super) mod tests {
             other: mandara_theme::engine::default_palette(false),
             font_family: "Test font".into(),
             image: "/images/a 'b' $(false).png".into(),
+            refresh: false,
         }
     }
 
@@ -1075,6 +1300,297 @@ pub(super) mod tests {
         assert!(!dir.path().join("hook").exists() && !dir.path().join("dynamic.css").exists());
         assert!(!locations.config.join("gtk-3.0/gtk.css").exists());
     }
+
+    #[test]
+    fn unchanged_templates_skip_hooks_until_inputs_files_or_hook_state_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let output = locations.home.join("app.css");
+        let counter = locations.home.join("runs");
+        let mut config = AppThemesConfig {
+            run_hooks: false,
+            user: BTreeMap::from([(
+                "icons".into(),
+                Template {
+                    enabled: true,
+                    content: Some("color={{ colors.primary.default.hex }}".into()),
+                    output_path: Paths::One(output.clone()),
+                    post_hook: "printf x >> \"$HOME/runs\"".into(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let current = theme();
+        assert!(sync(&config, &current, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert!(!counter.exists());
+
+        config.run_hooks = true;
+        assert!(sync(&config, &current, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
+
+        let report = sync(&config, &current, &locations, &cancel, &|| false).unwrap();
+        assert!(report.errors.is_empty() && report.files.contains(&output));
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "x");
+
+        std::fs::remove_file(&output).unwrap();
+        assert!(sync(&config, &current, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "xx");
+
+        let mut other = theme();
+        other.palette = mandara_theme::engine::default_palette(false);
+        assert!(sync(&config, &other, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "xxx");
+
+        config.user.get_mut("icons").unwrap().post_hook = "printf y >> \"$HOME/runs\"".into();
+        assert!(sync(&config, &other, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&counter).unwrap(), "xxxy");
+    }
+
+    #[test]
+    fn failed_async_post_hook_is_retried_on_next_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let output = locations.home.join("app.css");
+        let gate = locations.home.join("ready");
+        let done = locations.home.join("done");
+        let config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([(
+                "flaky".into(),
+                Template {
+                    enabled: true,
+                    hook_async: true,
+                    content: Some("theme".into()),
+                    output_path: Paths::One(output),
+                    post_hook: "test -f \"$HOME/ready\" && printf ok > \"$HOME/done\"".into(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let current = theme();
+        let first = sync(&config, &current, &locations, &cancel, &|| false).unwrap();
+        assert!(first.errors.contains_key("user/flaky"));
+        assert!(!done.exists());
+
+        std::fs::write(&gate, "go").unwrap();
+        let second = sync(&config, &current, &locations, &cancel, &|| false).unwrap();
+        assert!(second.errors.is_empty(), "{:?}", second.errors);
+        assert_eq!(std::fs::read_to_string(&done).unwrap(), "ok");
+    }
+
+    #[test]
+    fn compositor_templates_record_signatures_and_clear_them_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let current = theme();
+        let hex = current.palette.primary.to_hex();
+        let primary = locations.config.join("labwc/themerc-override");
+        std::fs::create_dir_all(primary.parent().unwrap()).unwrap();
+        std::fs::write(&primary, format!("window.active.border.color: {hex}\n")).unwrap();
+
+        let owner = "community:labwc/labwc";
+        let cancel = AtomicBool::new(false);
+        let mut ledger = Ledger::default();
+        let mut applied = Applied::default();
+
+        let run_once = |content: &str, ledger: &mut Ledger, applied: &mut Applied| -> (Result<Step>, Option<String>) {
+            let mut render = renderer(&current, &BTreeMap::new(), dir.path()).unwrap();
+            let mut report = Report::default();
+            let mut post_hooks = super::super::post_hooks::Hooks::new(&cancel);
+            let mut pending_signatures = BTreeMap::new();
+            let mut applied_dirty = false;
+            let spec = Template {
+                enabled: true,
+                content: Some(content.into()),
+                ..Default::default()
+            };
+            let outcome = ApplyContext {
+                locations: &locations,
+                hooks: false,
+                cancel: &cancel,
+                ledger,
+                report: &mut report,
+                applied,
+                post_hooks: &mut post_hooks,
+                pending_signatures: &mut pending_signatures,
+                applied_dirty: &mut applied_dirty,
+            }
+            .entry(owner, &spec, &mut render, dir.path(), "compositor", false, None, true, "", false);
+            let recorded = pending_signatures.remove(owner);
+            if outcome.is_ok()
+                && let Some(sig) = &recorded
+                && let Some(entry) = applied.entries.get_mut(owner)
+            {
+                entry.signature = Some(sig.clone());
+            }
+            (outcome, recorded)
+        };
+
+        let valid = "window.active.border.color: {{ colors.primary.default.hex }}\n";
+        let (first, first_sig) = run_once(valid, &mut ledger, &mut applied);
+        assert!(matches!(first, Ok(Step::Applied)));
+        assert!(first_sig.is_some());
+        assert_eq!(applied.entries[owner].signature, first_sig);
+
+        let (second, second_sig) = run_once(valid, &mut ledger, &mut applied);
+        assert!(matches!(second, Ok(Step::Applied)));
+        assert_eq!(second_sig, first_sig);
+
+        let (failed, failed_sig) = run_once("window.active.border.color: not-a-color\n", &mut ledger, &mut applied);
+        assert!(failed.is_err());
+        assert!(failed_sig.is_none());
+        assert!(applied.entries[owner].signature.is_none());
+    }
+
+    /// One of the person's own templates, which writes `runs` as it is set up.
+    fn counted(content: &str, output: &Path, letter: &str) -> Template {
+        Template {
+            enabled: true,
+            content: Some(content.into()),
+            output_path: Paths::One(output.into()),
+            post_hook: format!("printf {letter} >> \"$HOME/runs\""),
+            hook_async: false,
+            ..Default::default()
+        }
+    }
+
+    fn run_as(process: &str, config: &AppThemesConfig, theme: &Theme, locations: &Locations) -> String {
+        let report = sync_as(process, config, theme, locations, &AtomicBool::new(false), &|| false).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        std::fs::read_to_string(locations.home.join("runs")).unwrap_or_default()
+    }
+
+    #[test]
+    fn setup_commands_run_again_after_a_restart_for_a_new_theme_and_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([("app".into(), counted("no colors here", &locations.home.join("app.conf"), "x"))]),
+            ..Default::default()
+        };
+        assert_eq!(run_as("first", &config, &theme(), &locations), "x");
+        assert_eq!(run_as("first", &config, &theme(), &locations), "x");
+        // What the command set for the session went with it.
+        assert_eq!(run_as("second", &config, &theme(), &locations), "xx");
+        assert_eq!(run_as("second", &config, &theme(), &locations), "xx");
+        // The command may ask for colors its file doesn't name.
+        let mut light = theme();
+        std::mem::swap(&mut light.palette, &mut light.other);
+        assert_eq!(run_as("second", &config, &light, &locations), "xxx");
+        light.image = "/images/another.png".into();
+        assert_eq!(run_as("second", &config, &light, &locations), "xxxx");
+        assert_eq!(run_as("second", &config, &light, &locations), "xxxx");
+        light.refresh = true;
+        assert_eq!(run_as("second", &config, &light, &locations), "xxxxx");
+    }
+
+    #[test]
+    fn steps_ordered_after_one_that_ran_run_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let first = counted("one", &locations.home.join("first.conf"), "a");
+        // Only a command, which reads what the first step wrote.
+        let last = Template { content: None, output_path: Paths::default(), index: 1, ..counted("", Path::new(""), "z") };
+        let mut config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([("first".into(), first), ("last".into(), last), ("other".into(), counted("other", &locations.home.join("other.conf"), "o"))]),
+            ..Default::default()
+        };
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "aoz");
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "aoz");
+        config.user.get_mut("first").unwrap().content = Some("two".into());
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "aozaz", "the unrelated one is left alone");
+    }
+
+    #[test]
+    fn a_template_is_set_up_again_once_its_app_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let app = locations.home.join("app");
+        std::fs::create_dir(&app).unwrap();
+        let spec = Template { requires_path: Some(app.clone()), ..counted("theme", &locations.home.join("app.conf"), "x") };
+        let config = AppThemesConfig { run_hooks: true, user: BTreeMap::from([("app".into(), spec)]), ..Default::default() };
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "x");
+        std::fs::remove_dir(&app).unwrap();
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "x");
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(run_as("shell", &config, &theme(), &locations), "xx");
+    }
+
+    #[test]
+    fn a_template_whose_undo_stopped_halfway_is_set_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let spec = Template {
+            content: None,
+            output_path: Paths::default(),
+            undo_hook: "rm -f \"$HOME/setup\"; false".into(),
+            post_hook: "touch \"$HOME/setup\"".into(),
+            ..counted("", Path::new(""), "x")
+        };
+        let mut config = AppThemesConfig { run_hooks: true, user: BTreeMap::from([("app".into(), spec)]), ..Default::default() };
+        let sync = |config: &AppThemesConfig| sync_as("shell", config, &theme(), &locations, &AtomicBool::new(false), &|| false).unwrap();
+        let setup = locations.home.join("setup");
+        assert!(sync(&config).errors.is_empty() && setup.exists());
+        config.user.get_mut("app").unwrap().enabled = false;
+        assert!(sync(&config).errors.contains_key("user/app") && !setup.exists());
+        config.user.get_mut("app").unwrap().enabled = true;
+        assert!(sync(&config).errors.is_empty() && setup.exists());
+    }
+
+    /// The next template's record is as it was after a failure, so nothing of
+    /// its own needs storing before its command runs.
+    #[test]
+    fn a_finished_undo_is_stored_before_the_next_command_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let locations = locations(dir.path());
+        let mut next = counted("next", &locations.home.join("next.conf"), "n");
+        next.post_hook = format!("cp '{}' \"$HOME/seen\" && test -f \"$HOME/ready\"", locations.applied().display());
+        let mut config = AppThemesConfig {
+            run_hooks: true,
+            user: BTreeMap::from([("gone".into(), counted("gone", &locations.home.join("gone.conf"), "g")), ("next".into(), next)]),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.contains_key("user/next"));
+        config.user.get_mut("gone").unwrap().enabled = false;
+        std::fs::write(locations.home.join("ready"), "").unwrap();
+        assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        let seen: Applied = serde_json::from_str(&std::fs::read_to_string(locations.home.join("seen")).unwrap()).unwrap();
+        assert_eq!(seen.entries.keys().collect::<Vec<_>>(), ["user/next"]);
+    }
+
+    #[test]
+    fn inspect_applied_owners_handles_missing_valid_damaged_and_dangling_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("custom-app-themes.json");
+        assert!(inspect_applied_owners(&path).unwrap().is_empty());
+
+        std::fs::write(
+            &path,
+            r#"{"entries":{"user/hook-done":{"directory":"/tmp","command":null,"environment":[],"signature":"abc"},"user/hook-failed":{"directory":"/tmp","command":null,"environment":[]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            inspect_applied_owners(&path).unwrap(),
+            [
+                AppliedOwner { owner: "user/hook-done".into(), completed: true },
+                AppliedOwner { owner: "user/hook-failed".into(), completed: false },
+            ]
+        );
+
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(inspect_applied_owners(&path).is_err());
+
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("missing"), &path).unwrap();
+        assert!(inspect_applied_owners(&path).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1092,11 +1608,13 @@ mod retirement_tests {
         }})).unwrap();
         let owner = "user/example";
         let mut applied = Applied::default();
-        applied.entries.insert(owner.into(), Undo { directory: root.path().into(), command:None, compositor:None,browser:false,environment:Vec::new() });
+        applied.entries.insert(owner.into(), Undo { directory: root.path().into(), command:None, compositor:None,browser:false,environment:Vec::new(), signature: None });
         let mut report = Report::default();
         let cancel = AtomicBool::new(false);
         let mut post_hooks = super::super::post_hooks::Hooks::new(&cancel);
-        ApplyContext { locations:&locations,hooks:false,cancel:&cancel,ledger:&mut ledger,report:&mut report,applied:&mut applied,post_hooks:&mut post_hooks }.retire(vec![owner.into()], &|| false);
+        let mut pending_signatures = BTreeMap::new();
+        let mut applied_dirty = false;
+        ApplyContext { locations:&locations,hooks:false,cancel:&cancel,ledger:&mut ledger,report:&mut report,applied:&mut applied,post_hooks:&mut post_hooks,pending_signatures:&mut pending_signatures,applied_dirty:&mut applied_dirty }.retire(vec![owner.into()], &|| false);
         assert!(!report.errors.is_empty());
         assert!(applied.entries.contains_key(owner));
         assert_eq!(std::fs::read_to_string(path).unwrap(), "newer personal edit");

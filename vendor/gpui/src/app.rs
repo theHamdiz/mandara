@@ -2051,6 +2051,13 @@ impl App {
         self.platform.reveal_path(path)
     }
 
+    /// Mandara patch 38: a token that lets another app raise its window for the
+    /// latest press in this one (Wayland's `xdg_activation_v1`), to hand over
+    /// with the request. `None` without such a press or protocol.
+    pub fn activation_token(&self) -> Option<oneshot::Receiver<String>> {
+        self.platform.activation_token()
+    }
+
     /// Opens the specified path with the system's default application.
     pub fn open_with_system(&self, path: &Path) {
         self.platform.open_with_system(path)
@@ -3767,6 +3774,7 @@ impl<'a, T> Drop for GpuiBorrow<'a, T> {
 
 #[cfg(test)]
 mod test {
+    use crate::Entity;
     use std::{
         cell::{Cell, RefCell},
         ffi::OsString,
@@ -3858,6 +3866,58 @@ mod test {
             cx.notify(id);
             assert!(!cx.window_invalidators_by_entity.contains_key(&id));
         });
+    }
+
+    // Mandara patch 40.
+    #[gpui::test]
+    fn a_source_a_window_observes_itself_leaves_its_frame_alone(cx: &mut TestAppContext) {
+        struct Reader {
+            source: Entity<usize>,
+            renders: Rc<Cell<usize>>,
+        }
+        impl Render for Reader {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let _ = self.source.read(cx);
+                self.renders.set(self.renders.get() + 1);
+                Empty
+            }
+        }
+        let source = cx.new(|_| 0usize);
+        for itself in [false, true] {
+            let renders = Rc::new(Cell::new(0));
+            let heard = Rc::new(Cell::new(0));
+            let window = cx.add_window(|window, cx| {
+                if itself {
+                    window.observes_itself(source.entity_id());
+                }
+                let heard = heard.clone();
+                cx.observe(&source, move |_: &mut Reader, source, cx| {
+                    heard.set(heard.get() + 1);
+                    if *source.read(cx) % 2 == 0 {
+                        cx.notify();
+                    }
+                })
+                .detach();
+                Reader { source: source.clone(), renders: renders.clone() }
+            });
+            cx.run_until_parked();
+            let before = renders.get();
+            source.update(cx, |value, cx| {
+                *value = 1;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(heard.get(), 1);
+            assert_eq!(renders.get() - before, usize::from(!itself));
+            source.update(cx, |value, cx| {
+                *value = 2;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(renders.get() - before, if itself { 1 } else { 2 });
+            window.update(cx, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+        }
     }
 
     #[gpui::test]

@@ -7,9 +7,10 @@
 //! handler of its own would act twice. Sliders have no click to reuse; they
 //! step with the arrow keys ([`slider_key`]).
 
-use gpui::{BoxShadow, Div, ElementId, InteractiveElement, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, point, px};
+use gpui::{App, BoxShadow, Div, ElementId, Entity, InteractiveElement, MouseDownEvent, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, point, px};
 use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::text_field::TextField;
 
 /// The keyboard focus ring's width, px.
 const RING_PX: f32 = 2.0;
@@ -49,6 +50,13 @@ pub(super) fn key_target_in<E: InteractiveElement>(el: E, color: Color) -> E {
 /// negative margin, so the layout around it doesn't move.
 pub(super) fn key_row<E: InteractiveElement + Styled>(el: E, p: &MandaraPalette) -> E {
     key_target(el, p).p(px(RING_ROOM_PX)).m(px(-RING_ROOM_PX))
+}
+
+/// For the box drawn around a text field (its icon, its padding): a press
+/// anywhere on it types into `field`.
+pub(super) fn focus_field(field: &Entity<TextField>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let field = field.clone();
+    move |_, window, cx| field.update(cx, |field, cx| field.focus(window, cx))
 }
 
 /// Marks `el` as a switch in state `on`, named `label` (what it switches,

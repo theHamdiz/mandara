@@ -9,6 +9,8 @@
 //! rows (text, direction, length) so a frame never clones the lyrics; the
 //! rows are freed again when the panel closes ([`LyricsPane::release`]).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -39,6 +41,8 @@ const LEAD: Duration = Duration::from_millis(150);
 const SCROLL: SpringConfig = SpringConfig::new(150.0, 21.0, 1.0);
 /// A failed fetch is retried after this long.
 const RETRY: Duration = Duration::from_secs(60);
+/// Just past it, so the redraw that retries finds it due.
+const RETRY_SLACK: Duration = Duration::from_millis(20);
 /// The scroll spring rests once within this many rows of its target.
 const SCROLL_REST_ROWS: f32 = 0.002;
 
@@ -266,8 +270,9 @@ impl LyricsPane {
         pane_height(self.rows)
     }
 
-    /// The pane for this frame and whether it is animating.
-    pub fn element(&mut self, state: &MediaState, accent: (Color, Color), palette: &MandaraPalette, ui: &SharedString, arabic: &SharedString, width: f32) -> (AnyElement, bool) {
+    /// The pane for this frame and how soon it looks different: at once
+    /// while it scrolls, `None` while it stands still.
+    pub fn element(&mut self, state: &MediaState, accent: (Color, Color), palette: &MandaraPalette, ui: &SharedString, arabic: &SharedString, width: f32, scale: f32) -> (AnyElement, Option<Duration>) {
         let full_h = self.height();
         // Notes fill the whole pane, centred: a finished lookup changes
         // what the pane says, never how tall it is.
@@ -287,10 +292,10 @@ impl LyricsPane {
         let half = self.rows as f32 / 2.0;
         let (row_window, row_cutoff, fade_from) = (half + ROW_WINDOW_EXTRA, half + ROW_CUTOFF_EXTRA, half - FADE_INSET_ROWS);
         let sheet = match &self.state {
-            State::Idle | State::Loading => return (note("search", t("Looking for lyrics…")), false),
-            State::Failed(_) => return (note("cloud", t("Couldn't reach lrclib.net")), false),
-            State::Ready(Outcome::NotFound) => return (note("music", t("No lyrics found")), false),
-            State::Ready(Outcome::Instrumental) => return (note("music", t("Instrumental")), false),
+            State::Idle | State::Loading => return (note("search", t("Looking for lyrics…")), None),
+            State::Failed(at) => return (note("cloud", t("Couldn't reach lrclib.net")), Some(RETRY.saturating_sub(at.elapsed()) + RETRY_SLACK)),
+            State::Ready(Outcome::NotFound) => return (note("music", t("No lyrics found")), None),
+            State::Ready(Outcome::Instrumental) => return (note("music", t("Instrumental")), None),
             State::Ready(Outcome::Sheet(sheet)) => sheet,
         };
         let now = Instant::now();
@@ -298,6 +303,9 @@ impl LyricsPane {
         let pos = state.position_now(now) + LEAD;
         let mut current: Option<usize> = None;
         let mut sweep = 0.0;
+        // When the current line has filled up, or the first one starts.
+        let mut next_line = None;
+        let mut sweep_span = Duration::ZERO;
         let target = match &sheet.times {
             Some(times) => {
                 current = times.partition_point(|t| *t <= pos).checked_sub(1);
@@ -306,7 +314,9 @@ impl LyricsPane {
                     let end = times.get(i + 1).copied().unwrap_or(start + LAST_LINE_SPAN);
                     let span = end.saturating_sub(start).as_secs_f32().max(MIN_LINE_SPAN_S);
                     sweep = (pos.saturating_sub(start).as_secs_f32() / span).clamp(0.0, 1.0);
+                    sweep_span = Duration::from_secs_f32(span);
                 }
+                next_line = times.get(current.map_or(0, |i| i + 1)).map(|at| at.saturating_sub(pos));
                 current.map_or(0.0, |i| i as f32)
             }
             // Unsynced: drift through the text with the track's progress.
@@ -328,6 +338,7 @@ impl LyricsPane {
         let (alpha_top, alpha_step, alpha_floor) = if synced { SYNCED_ALPHA } else { PLAIN_ALPHA };
         let lo = (s - row_window).floor().max(0.0) as usize;
         let hi = ((s + row_window).ceil().max(0.0) as usize).min(sheet.rows.len());
+        let mut sweep_step = None;
         let mut rows: SmallVec<[gpui::Div; MAX_ROWS as usize + 1]> = SmallVec::new();
         for (i, row_data) in sheet.rows.iter().enumerate().take(hi).skip(lo) {
             let d = i as f32 - s;
@@ -361,6 +372,8 @@ impl LyricsPane {
                 // Karaoke: the accent sweeps across the line as it is sung,
                 // over a soft glow sized to the text.
                 let est = (row_data.chars as f32 * size * if rtl { ADVANCE_RTL } else { ADVANCE_LTR }).min(width);
+                // It moves by a pixel of the screen at a time.
+                sweep_step = (sweep < 1.0).then(|| sweep_span.div_f32((est * scale).max(1.0)));
                 let glow_box = div()
                     .absolute()
                     .top(px(SLOT * GLOW_TOP_FRAC))
@@ -388,7 +401,14 @@ impl LyricsPane {
             rows.push(row);
         }
         let el = div().relative().h(px(full_h)).w(px(width)).overflow_hidden().children(rows).into_any_element();
-        (el, moving || (synced && playing))
+        let moves_in = if moving {
+            Some(Duration::ZERO)
+        } else if synced && playing {
+            sweep_step.into_iter().chain(next_line).min()
+        } else {
+            None
+        };
+        (el, moves_in)
     }
 }
 

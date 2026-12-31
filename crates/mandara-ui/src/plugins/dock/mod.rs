@@ -27,12 +27,33 @@
 //!   its popovers is open (a stack, the Applications grid, a menu, the app
 //!   picker) the dock stays out under it ([`model::Reveal`]).
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 pub mod applications;
 pub mod atlas;
 pub mod install;
 pub mod menu;
 pub mod model;
 pub mod picker;
+pub mod previews;
 pub mod sheet;
 pub mod stacks;
 mod smart_watch;
@@ -49,6 +70,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::dock::{AttentionFeedback, HoverMotion, IndicatorMotion, ItemMotion, LaunchFeedback, MinimizeFeedback, SeparatorStyle, TooltipStyle};
+use mandara_config::BarPosition;
 use mandara_config::workflow::{DockAlignment, DockAutoHide, DockConfig, DockIndicator, DockPosition};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
@@ -60,7 +82,7 @@ use crate::apps::App as DesktopApp;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::text;
-use crate::plugins::panel_fx::{glow, readable, rim};
+use crate::plugins::panel_fx::{EXPIRY_MARGIN, glow, readable, redraw_in, rim};
 use crate::state::{config, shell, update_config};
 use crate::windows::Windows;
 
@@ -424,7 +446,14 @@ fn track_windows(cx: &mut App) {
     });
     update(cx);
     let on_windows = update.clone();
-    cx.observe(&windows, move |_, cx| on_windows(cx)).detach();
+    let mut seen = windows.read(cx).arrangement();
+    cx.observe(&windows, move |windows, cx| {
+        let now = windows.read(cx).arrangement();
+        if now != std::mem::replace(&mut seen, now) {
+            on_windows(cx);
+        }
+    })
+    .detach();
     let on_catalog = update.clone();
     cx.observe(&catalog, move |catalog, cx| {
         *apps.borrow_mut() = catalog.read(cx).apps.clone();
@@ -526,7 +555,7 @@ fn axis_centre(pos: DockPosition, r: (f32, f32, f32, f32)) -> f32 {
 // ── View ─────────────────────────────────────────────────────────────────
 
 struct Drag {
-    key: String,
+    key: SharedString,
     start: (f32, f32),
     at: (f32, f32),
     active: bool,
@@ -649,8 +678,10 @@ pub struct DockView {
     /// Per-slot springs and feedback clocks (keyed, capped at [`MAX_DOCK_ITEMS`]).
     /// Remapped only when slots appear or leave — never reallocates on a tick.
     slots: Vec<(SharedString, SlotMotion)>,
-    /// Element ids (`dock-<key>`) aligned with [`Self::list`], rebuilt with it.
+    /// Element ids (`dock-<key>`) and the keys themselves, aligned with
+    /// [`Self::list`] and rebuilt with it.
     element_ids: Vec<SharedString>,
+    slot_keys: Vec<SharedString>,
     /// Slots that left and shrink out (bounded by [`MAX_LEAVING`]), with
     /// when they left; they stay in `list` until they are gone.
     leaving: Vec<(SharedString, Instant)>,
@@ -668,7 +699,7 @@ pub struct DockView {
     clock: FrameClock,
     /// Pointer position along the dock axis (surface coords), when inside.
     pointer: Option<f32>,
-    hovered: Option<String>,
+    hovered: Option<SharedString>,
     /// When the pointer came onto the icons (`dock.tooltip_delay_ms`
     /// counts from here; moving between icons keeps the label up), and the
     /// one wake-up that shows a delayed label.
@@ -690,8 +721,10 @@ pub struct DockView {
     poof: Option<Poof>,
     /// A dragged file is an installable app (the "Drop to install" glow).
     install_hover: bool,
-    /// Item rectangles last frame (surface coords) by key.
-    rects: Vec<(String, (f32, f32, f32, f32))>,
+    /// Item rectangles last frame (surface coords) by key, and the buffer the
+    /// next frame fills.
+    rects: Vec<(SharedString, (f32, f32, f32, f32))>,
+    spare_rects: Vec<(SharedString, (f32, f32, f32, f32))>,
     region: Vec<(i32, i32, i32, i32)>,
     /// Launcher customizations seen (a change rescans the apps).
     cfg_launcher_overrides: usize,
@@ -700,8 +733,15 @@ pub struct DockView {
     surface: (f32, f32),
     /// The media chip's album art, decoded at the dock's icon size.
     media_cover: Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>,
-    /// Last seen [`atlas::generation`] — redraw when a background bake finishes.
-    atlas_gen: u64,
+    /// Whether this dock fell back above the bar because the inline gap was too narrow.
+    inline_fallback: bool,
+    /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
+    /// deferring a closure on every frame when unchanged).
+    last_natural_width: Option<f32>,
+    /// App key whose preview was dismissed by clicking its dock icon. Stays set
+    /// until the pointer moves to a different item or leaves the dock so the
+    /// preview does not immediately reopen under the cursor.
+    preview_dismissed: Option<String>,
 }
 
 impl DockView {
@@ -717,7 +757,7 @@ impl DockView {
             this.dirty = true;
             cx.notify();
         };
-        cx.observe(&windows, move |this, _, cx| mark(this, cx)).detach();
+        crate::windows::observe_arrangement(&windows, cx, mark).detach();
         cx.observe(&config(cx), |this: &mut Self, store, cx| {
             let (overrides, unknown) = {
                 let next = store.read(cx).get();
@@ -750,18 +790,21 @@ impl DockView {
         }).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
         // The launcher floats above the dock: keep the dock out meanwhile.
-        cx.observe(&shell(cx), |_, _, cx| cx.notify()).detach();
+        let state = shell(cx);
+        let mut launcher = state.read(cx).launcher_open;
+        cx.observe(&state, move |_, state, cx| {
+            let open = state.read(cx).launcher_open;
+            if open != std::mem::replace(&mut launcher, open) {
+                cx.notify();
+            }
+        })
+        .detach();
         // Background atlas bakes finish while the dock may be idle (`clock.idle`);
         // a subscriber wakes us so freestanding squircles appear without another event.
         let atlas_rx = atlas::subscribe();
         cx.spawn(async move |this, cx| {
             while atlas_rx.recv().await.is_ok() {
-                let alive = this.update(cx, |this, cx| {
-                    this.atlas_gen = atlas::generation();
-                    cx.notify();
-                    true
-                });
-                if !alive.unwrap_or(false) {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
@@ -770,6 +813,7 @@ impl DockView {
         let cfg = config(cx).read(cx).get();
         let overrides = cfg.launcher.overrides.len();
         let dock = cfg.dock_sanitized();
+        let initial_fallback = is_inline_fallback(&monitor, cx);
         Self {
             monitor,
             origin,
@@ -783,6 +827,7 @@ impl DockView {
             generation: 0,
             slots: Vec::with_capacity(MAX_DOCK_ITEMS),
             element_ids: Vec::with_capacity(MAX_DOCK_ITEMS),
+            slot_keys: Vec::with_capacity(MAX_DOCK_ITEMS),
             leaving: Vec::with_capacity(MAX_LEAVING),
             reflow: false,
             born: Instant::now(),
@@ -806,12 +851,15 @@ impl DockView {
             poof: None,
             install_hover: false,
             rects: Vec::with_capacity(MAX_DOCK_ITEMS),
+            spare_rects: Vec::with_capacity(MAX_DOCK_ITEMS),
             region: Vec::with_capacity(1),
             cfg_launcher_overrides: overrides,
             glass: (0.0, 0.0, 0.0, 0.0),
             surface: (0.0, 0.0),
             media_cover: Rc::default(),
-            atlas_gen: atlas::generation(),
+            inline_fallback: initial_fallback,
+            last_natural_width: None,
+            preview_dismissed: None,
         }
     }
 
@@ -928,6 +976,8 @@ impl DockView {
             self.hovered = None;
             self.hover_since = None;
             self.tip_task = None;
+            self.preview_dismissed = None;
+            previews::schedule_close_on(&self.monitor, cx);
         }
         self.sync_timers(cx);
         cx.notify();
@@ -976,8 +1026,15 @@ impl DockView {
                 self.reveal.unpin();
                 // A full hide delay from now, not from an older leave.
                 self.hide_task = None;
-                self.pointer = None;
-                self.hovered = None;
+                // Keep hover / zoom intact when the pointer is still on the dock
+                // (e.g. moved from a previewed icon to an adjacent closed app).
+                if !window.is_window_hovered() {
+                    self.pointer = None;
+                    self.hovered = None;
+                } else {
+                    self.reveal.pointer(true);
+                    self.hide_task = None;
+                }
             }
             self.sync_timers(cx);
         }
@@ -1000,10 +1057,20 @@ impl DockView {
         let (ow, oh) = output_size(&self.monitor, cx);
         let thick = surface_thickness(&self.cfg);
         match self.cfg.position {
-            DockPosition::Bottom => (r.0, oh - thick + r.1, r.2, r.3),
+            DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) + r.1, r.2, r.3),
             DockPosition::Left => r,
             DockPosition::Right => (ow - thick + r.0, r.1, r.2, r.3),
         }
+    }
+
+    /// How far a bar at the bottom edge keeps the surface off it.
+    fn off_edge(&self, cx: &App) -> f32 {
+        let cfg = config(cx).read(cx).get();
+        if inline_active_for(cfg, &self.monitor, cx) {
+            return 0.0;
+        }
+        let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
+        crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(BarPosition::Bottom, cfg, &live)
     }
 
     fn rect(&self, key: &str) -> Option<(f32, f32, f32, f32)> {
@@ -1044,7 +1111,10 @@ impl DockView {
                 shared(cx).generation += 1;
                 cx.notify();
             }
-            Kind::App => match item.windows.as_slice() {
+            Kind::App => {
+                previews::close(cx);
+                self.preview_dismissed = Some(key.to_string());
+                match item.windows.as_slice() {
                 [] => launch_item(&item, None, cx),
                 list => match self.cfg.click_behavior {
                     mandara_config::dock::DockClickBehavior::MinimizeRestore => {
@@ -1075,7 +1145,7 @@ impl DockView {
                             self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(only.id, true));
                         }
                         list => {
-                            if let Some(target) = model::focus_cycle_target(list) {
+                            if let Some(target) = model::focus_cycle_target(list, true) {
                                 if target.minimized {
                                     self.windows.read(cx).send(mandara_services::toplevels::ToplevelCommand::SetMinimized(target.id, false));
                                 }
@@ -1084,7 +1154,8 @@ impl DockView {
                         }
                     },
                 },
-            },
+            }
+            }
         }
     }
 
@@ -1116,11 +1187,14 @@ impl DockView {
                 // until a drag frame measures it, even when the button is
                 // released before the next render.
                 let home = self.rect(key).map(|r| axis_centre(self.cfg.position, r));
-                self.drag = Some(Drag { key: key.to_string(), start: at, at, active: false, remove: false, movable, home });
+                self.drag = Some(Drag { key: SharedString::from(key), start: at, at, active: false, remove: false, movable, home });
             }
             MouseButton::Middle => {
                 if let Some(item) = self.item(key).filter(|i| i.is_app()) {
-                    launch_item(&item, None, cx);
+                    match model::middle_click_closes(self.cfg.middle_click, &item.windows) {
+                        Some(id) => crate::windows::close(id, cx),
+                        None => launch_item(&item, None, cx),
+                    }
                 }
             }
             MouseButton::Right => self.open_menu_for(Some(key), e.modifiers.alt, at, cx),
@@ -1130,7 +1204,20 @@ impl DockView {
 
     fn on_move(&mut self, at: (f32, f32), surface: (f32, f32), cx: &mut Context<Self>) {
         let pos = self.cfg.position;
-        self.pointer = Some(model::along(pos, at));
+        let along = model::along(pos, at);
+        let moved = self.pointer.replace(along) != Some(along);
+        let mut shows = self.drag.is_some() || self.install_hover || (moved && self.cfg.magnification);
+        // Back on the icon it left the dock from: GPUI still counts that one
+        // as hovered and tells nobody (see its `on_hover`).
+        if self.drag.is_none()
+            && self.hovered.is_none()
+            && let Some(key) = model::icon_at(&self.rects, at)
+            && self.item(key).is_some_and(|i| i.kind != Kind::Separator)
+        {
+            self.hovered = Some(SharedString::from(key));
+            self.hover_since.get_or_insert_with(Instant::now);
+            shows = true;
+        }
         let band = self.cfg.margin + self.cfg.icon_size + self.cfg.padding * 2.0;
         if let Some(d) = self.drag.as_mut() {
             d.at = at;
@@ -1140,7 +1227,11 @@ impl DockView {
             let removable = self.list.iter().any(|i| i.key == d.key && (i.pinned || matches!(i.kind, Kind::Stack(_))));
             d.remove = d.active && removable && model::edge_distance(pos, surface, at) > band + REMOVE_LIFT_PX;
         }
-        cx.notify();
+        // Without magnification nothing follows the pointer over an icon. A
+        // preview about to close stays when the pointer is back on its icon.
+        if shows || previews::has_close_task(cx) {
+            cx.notify();
+        }
     }
 
     fn on_up(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
@@ -1262,12 +1353,6 @@ impl DockView {
 impl Render for DockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
-        // Background atlas bakes bump a generation; redraw when one finishes.
-        let atlas_gen = atlas::generation();
-        if atlas_gen != self.atlas_gen {
-            self.atlas_gen = atlas_gen;
-            cx.notify();
-        }
         self.refresh(cx);
         self.prune_leaving(Instant::now());
         self.sync_smart_watch(cx);
@@ -1283,12 +1368,96 @@ impl Render for DockView {
         let extent = if horizontal { surface.0 } else { surface.1 };
         // Everything drawn lands on the device pixel grid.
         let scale = window.scale_factor();
-        let base = cfg.icon_size.max(MIN_ICON_PX);
+        let list = self.list.clone();
+        let inline_span = (horizontal && cfg.share_bar_edge)
+            .then(|| {
+                let shell_cfg = config(cx).read(cx).get();
+                shell_cfg
+                    .dock_can_share_bar_edge(Some(&self.monitor))
+                    .then(|| crate::bar::gaps::inline_span(&self.monitor, cx))
+                    .flatten()
+                    .filter(|s| s.center_empty)
+            })
+            .flatten();
+        let inline_budget = inline_span.map(|s| s.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX));
+        let (base, effective_magnify, inline_active, inline_center) = if let Some(span) = inline_span {
+            let mut icon_units = 0.0f32;
+            let mut fixed_px = cfg.padding * 2.0 - cfg.spacing;
+            for it in list.iter() {
+                match it.kind {
+                    Kind::Separator => fixed_px += cfg.spacing * 2.0 + SEPARATOR_PX,
+                    Kind::Media => {
+                        icon_units += MEDIA_CHIP_SLOTS;
+                        fixed_px += cfg.spacing;
+                    }
+                    _ => {
+                        icon_units += 1.0;
+                        fixed_px += cfg.spacing;
+                    }
+                }
+            }
+            let natural = cfg.icon_size.max(MIN_ICON_PX);
+            let natural_len = (natural * icon_units + fixed_px).max(natural + cfg.padding * 2.0);
+            if self.last_natural_width.is_none_or(|old| (old - natural_len).abs() > 0.5) {
+                self.last_natural_width = Some(natural_len);
+                let monitor_pub = self.monitor.clone();
+                cx.defer(move |cx| {
+                    if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, Some(natural_len), cx)
+                        && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
+                    {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
+            let max_len = inline_budget.unwrap_or_default();
+            let fit = model::fit_inline(
+                natural,
+                mandara_config::dock::ranges::ICON_SIZE.min.max(MIN_ICON_PX),
+                cfg.padding,
+                icon_units,
+                fixed_px,
+                max_len,
+                if cfg.magnification { cfg.magnify } else { 1.0 },
+                cfg.magnify_spread,
+                self.inline_fallback,
+            );
+            if fit.fallback != self.inline_fallback {
+                self.inline_fallback = fit.fallback;
+                let monitor = self.monitor.clone();
+                let fallback = fit.fallback;
+                cx.defer(move |cx| {
+                    set_inline_fallback(&monitor, fallback, cx);
+                    reconcile(cx);
+                });
+            }
+            (fit.icon_size.max(MIN_ICON_PX), fit.max_magnify, !fit.fallback, (!fit.fallback).then_some(span.center_x()))
+        } else {
+            if self.last_natural_width.take().is_some() {
+                let monitor_pub = self.monitor.clone();
+                cx.defer(move |cx| {
+                    if crate::bar::gaps::publish_dock_natural_width(&monitor_pub, None, cx)
+                        && let Some(view) = crate::floating::shell_view(&monitor_pub, cx)
+                    {
+                        view.update(cx, |_, cx| cx.notify());
+                    }
+                });
+            }
+            if self.inline_fallback {
+                self.inline_fallback = false;
+                let monitor = self.monitor.clone();
+                cx.defer(move |cx| {
+                    set_inline_fallback(&monitor, false, cx);
+                    reconcile(cx);
+                });
+            }
+            (cfg.icon_size.max(MIN_ICON_PX), if cfg.magnification { cfg.magnify } else { 1.0 }, false, None)
+        };
         // App icons decode once at the largest size magnification reaches
         // (crate::icon_raster): a size that springs never waits on a decode.
-        let decode_px = base * if cfg.magnification { cfg.magnify.max(1.0) } else { 1.0 };
+        // The size set, not the one that fits between the bar's pills: that
+        // follows the pills' lengths.
+        let decode_px = cfg.icon_size.max(MIN_ICON_PX) * if cfg.magnification { cfg.magnify.max(1.0) } else { 1.0 };
         let thickness = base + cfg.padding * 2.0;
-        let list = self.list.clone();
         if !cx.has_active_drag() {
             self.install_hover = false;
         }
@@ -1427,10 +1596,14 @@ impl Render for DockView {
             _ => base + cfg.spacing,
         };
         let rest_len: f32 = (list.iter().zip(&frames).map(|(i, f)| slot(&i.kind) * f.slot).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
-        let rest_start = match cfg.alignment {
-            DockAlignment::Start => cfg.margin.max(cfg.padding),
-            DockAlignment::Center => (extent - rest_len) / 2.0,
-            DockAlignment::End => extent - rest_len - cfg.margin.max(cfg.padding),
+        let rest_start = if inline_active {
+            inline_center.map_or((extent - rest_len) / 2.0, |cx| cx - rest_len / 2.0)
+        } else {
+            match cfg.alignment {
+                DockAlignment::Start => cfg.margin.max(cfg.padding),
+                DockAlignment::Center => (extent - rest_len) / 2.0,
+                DockAlignment::End => extent - rest_len - cfg.margin.max(cfg.padding),
+            }
         };
         // Pointer distance is measured against resting centres (so icons
         // don't chase the pointer as they grow).
@@ -1445,8 +1618,8 @@ impl Render for DockView {
         let dragging = self.drag.as_ref().filter(|d| d.active).map(|d| d.key.clone());
         let hovered_key = self.hovered.clone();
         let pointer = self.pointer;
-        let magnify_on = cfg.magnification;
-        let (magnify, magnify_spread) = (cfg.magnify, cfg.magnify_spread);
+        let magnify_on = cfg.magnification && effective_magnify > 1.0;
+        let (magnify, magnify_spread) = (effective_magnify, cfg.magnify_spread);
         for ((it, c), f) in list.iter().zip(&centres).zip(frames.iter_mut()) {
             let target = match (pointer, magnify_on, &it.kind) {
                 (Some(p), true, k) if !matches!(k, Kind::Separator | Kind::Media) && dragging.is_none() => magnification((p - c) / base, magnify, magnify_spread),
@@ -1458,7 +1631,13 @@ impl Render for DockView {
                 spring.set_instant(reduce || feel.instant());
                 spring.set_target(target);
                 moving |= spring.step(dt);
-                f.scale = if it.kind == Kind::Separator { 1.0 } else { spring.value().max(1.0) };
+                f.scale = if it.kind == Kind::Separator {
+                    1.0
+                } else if inline_active {
+                    spring.value().clamp(1.0, effective_magnify.max(1.0))
+                } else {
+                    spring.value().max(1.0)
+                };
                 // The hover lift / highlight follows the icon under the
                 // pointer (never a dragged or leaving one).
                 let hovered = motion.hover != HoverMotion::None && dragging.is_none() && !f.leaving && !matches!(it.kind, Kind::Separator | Kind::Media) && hovered_key.as_deref() == Some(it.key.as_str());
@@ -1472,12 +1651,39 @@ impl Render for DockView {
         if self.slots.len() > list.len() {
             self.slots.retain(|(k, _)| list.iter().any(|i| i.key == k.as_ref()));
         }
-        let len: f32 = (list.iter().zip(&frames).map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * f.scale + cfg.spacing }).sum::<f32>() - cfg.spacing + cfg.padding * 2.0).max(thickness);
+        let drawn = |frames: &[Frame], swell: bool| {
+            (list
+                .iter()
+                .zip(frames)
+                .map(|(i, f)| f.slot * if matches!(i.kind, Kind::Separator | Kind::Media) { slot(&i.kind) } else { base * if swell { f.scale } else { 1.0 } + cfg.spacing })
+                .sum::<f32>()
+                - cfg.spacing
+                + cfg.padding * 2.0)
+                .max(thickness)
+        };
+        let mut len = drawn(&frames, true);
+        // Between the bar's pills the icons swell only as far as the room
+        // goes, whatever their springs are still doing: an icon arriving a
+        // little over its size, or swollen from before the room got less.
+        if let Some(budget) = inline_budget.filter(|b| inline_active && len > *b) {
+            for f in &mut frames {
+                f.slot = f.slot.min(1.0);
+            }
+            let share = model::swell_share(drawn(&frames, false), drawn(&frames, true), budget);
+            for f in &mut frames {
+                f.scale = 1.0 + (f.scale - 1.0) * share;
+            }
+            len = drawn(&frames, true);
+        }
         // Grow symmetrically around the resting centre (start-aligned docks grow away from the start).
-        let start = match cfg.alignment {
-            DockAlignment::Start => rest_start,
-            DockAlignment::Center => (extent - len) / 2.0,
-            DockAlignment::End => rest_start + rest_len - len,
+        let start = if inline_active {
+            inline_center.map_or((extent - len) / 2.0, |cx| cx - len / 2.0)
+        } else {
+            match cfg.alignment {
+                DockAlignment::Start => rest_start,
+                DockAlignment::Center => (extent - len) / 2.0,
+                DockAlignment::End => rest_start + rest_len - len,
+            }
         };
 
         // Visibility.
@@ -1496,8 +1702,9 @@ impl Render for DockView {
         self.hide.set_instant(reduce || feel.instant());
         self.hide.set_target(if visible { 0.0 } else { 1.0 });
         moving |= self.hide.step(dt);
-        if held_out {
-            window.request_animation_frame();
+        if let Some(until) = self.shown_until.filter(|_| held_out) {
+            // Drawn again when that time is over, not on every frame until then.
+            redraw_in(until.saturating_duration_since(now) + EXPIRY_MARGIN, window, cx);
         }
         // Showing / hiding: a slide, a fade or a scale out of the screen
         // edge (`[dock.motion] reveal`), all exactly in place at rest.
@@ -1516,13 +1723,13 @@ impl Render for DockView {
 
         let accent = readable(palette.primary, &palette);
         let mut children: Vec<gpui::AnyElement> = Vec::with_capacity(list.len() * 2 + 4);
-        let mut rects = Vec::with_capacity(list.len());
+        let mut rects = std::mem::take(&mut self.spare_rects);
+        rects.clear();
         let mut along = start + cfg.padding;
         let mut max_cross = thickness;
-        let launcher_icon = config(cx).read(cx).get().appearance.launcher_icon.clone();
         // Freestanding icons: no per-icon plate (shape kept for minimized tiles).
         let shape = crate::icon_shape::current(cx);
-        let trash_full = cfg.trash && stacks::trash_count(cx) > 0;
+        let trash_full = cfg.trash && stacks::trash_full(cx);
         let media_cover = self.media_cover.clone();
         // A new order slides every icon over from where it was drawn.
         let reflow = std::mem::take(&mut self.reflow) && !instant_items;
@@ -1588,8 +1795,9 @@ impl Render for DockView {
                 }
             }
             let rect = snap(z(rect), scale);
+            let key = self.slot_keys.get(idx).cloned().unwrap_or_else(|| SharedString::from(it.key.as_str()));
             if !f.leaving {
-                rects.push((it.key.clone(), rect));
+                rects.push((key.clone(), rect));
             }
             max_cross = max_cross.max(cfg.padding + drawn.max(sized) + lift);
             let running = it.running();
@@ -1616,7 +1824,7 @@ impl Render for DockView {
             let tile_px = rect.2.min(rect.3);
             let tile: gpui::AnyElement = match &it.kind {
                 // The launcher button wears the bar's launcher icon (Studio → Launcher).
-                Kind::Launcher => launcher_tile(&launcher_icon, tile_px, &palette, accent),
+                Kind::Launcher => launcher_tile(&config(cx).read(cx).get().appearance.launcher_icon, tile_px, &palette, accent),
                 Kind::Applications => applications::folder_tile(tile_px, &palette),
                 Kind::Trash => trash_tile(trash_full, tile_px, &palette),
                 Kind::Stack(i) => match cfg.stacks.get(*i) {
@@ -1644,10 +1852,8 @@ impl Render for DockView {
                 // Shrinking out: drawn, never clicked.
                 children.push(el.into_any_element());
             } else {
-                let key_down = it.key.clone();
-                let key_up = it.key.clone();
-                let key_hover = it.key.clone();
-                let key_drop = it.key.clone();
+                let (key_down, key_up, key_hover, key_drop) = (key.clone(), key.clone(), key.clone(), key.clone());
+                let (key_middle, key_right) = (key.clone(), key);
                 let drop_target = matches!(it.kind, Kind::App | Kind::Trash | Kind::Applications);
                 let drop_tint = accent.with_alpha(DROP_ALPHA).hsla();
                 // The Applications folder glows for installable apps ("Drop to install").
@@ -1668,17 +1874,11 @@ impl Render for DockView {
                             cx.notify();
                         }))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| this.on_down(e, &key_down, cx)))
-                        .on_mouse_down(MouseButton::Middle, {
-                            let key = it.key.clone();
-                            cx.listener(move |this, e: &MouseDownEvent, _, cx| this.on_down(e, &key, cx))
-                        })
-                        .on_mouse_down(MouseButton::Right, {
-                            let key = it.key.clone();
-                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.on_down(e, &key, cx);
-                            })
-                        })
+                        .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e: &MouseDownEvent, _, cx| this.on_down(e, &key_middle, cx)))
+                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.on_down(e, &key_right, cx);
+                        }))
                         .on_mouse_up(MouseButton::Left, cx.listener(move |this, _: &MouseUpEvent, _, cx| this.on_up(Some(&key_up), cx)))
                         .when(drop_target, |el| {
                             el.drag_over::<ExternalPaths>(move |style, paths, _, cx| match &install_glow {
@@ -1864,7 +2064,97 @@ impl Render for DockView {
             }));
         }
         let cfg = &self.cfg;
-        let tip_key = removing.clone().or_else(|| self.hovered.clone().filter(|_| dragging.is_none() && !self.reveal.pinned && shown > 0.5 && cfg.tooltips && tip_ready));
+        if self.hovered.as_deref() != self.preview_dismissed.as_deref() {
+            self.preview_dismissed = None;
+        }
+        // Anchor for hover window previews: extends to the icon's maximum
+        // magnified crest so zooming never covers or bounces the thumbnails.
+        let preview_anchor = |r: (f32, f32, f32, f32), cx: &App| -> (f32, f32, f32, f32) {
+            let (ow, oh) = output_size(&self.monitor, cx);
+            let max_grow = if cfg.magnification {
+                cfg.icon_size * (cfg.magnify.max(1.0) - 1.0)
+            } else {
+                0.0
+            };
+            let rest_band = cfg.margin + cfg.padding * 2.0 + cfg.icon_size + max_grow;
+            match cfg.position {
+                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - rest_band, r.2, rest_band),
+                DockPosition::Left => (0.0, r.1, rest_band, r.3),
+                DockPosition::Right => (ow - rest_band, r.1, rest_band, r.3),
+            }
+        };
+        let preview_open = previews::is_open_on(&self.monitor, cx);
+        let preview_item = self
+            .hovered
+            .as_deref()
+            .filter(|h| {
+                cfg.window_previews
+                    && removing.is_none()
+                    && dragging.is_none()
+                    && (!self.reveal.pinned || preview_open)
+                    && shown > 0.5
+                    && tip_ready
+                    && self.preview_dismissed.as_deref() != Some(*h)
+            })
+            .and_then(|h| {
+                let item = list.iter().find(|i| i.key == h)?;
+                if !item.is_app() || item.windows.is_empty() {
+                    return None;
+                }
+                let (_, r) = rects.iter().find(|(k, _)| k == h)?;
+                Some((item, *r))
+            });
+        if let Some((item, r)) = preview_item {
+            if previews::matches_target(
+                &self.monitor,
+                &item.key,
+                item.windows.iter().map(|w| w.id),
+                cx,
+            ) {
+                if previews::has_close_task(cx) {
+                    cx.defer(previews::cancel_close);
+                }
+            } else {
+                let key = item.key.clone();
+                let window_ids: Vec<u64> = item.windows.iter().map(|w| w.id).collect();
+                let anchor = preview_anchor(r, cx);
+                let monitor = self.monitor.clone();
+                cx.defer(move |cx| {
+                    previews::show(
+                        previews::Target {
+                            key,
+                            window_ids,
+                            anchor,
+                            monitor,
+                        },
+                        cx,
+                    );
+                });
+            }
+        } else if preview_open && removing.is_none() && !previews::has_close_task(cx) {
+            let monitor = self.monitor.clone();
+            cx.defer(move |cx| previews::schedule_close_on(&monitor, cx));
+        }
+
+        let showing_preview_for = |h: &str| {
+            cfg.window_previews
+                && list
+                    .iter()
+                    .find(|i| i.key == h)
+                    .is_some_and(|i| i.is_app() && !i.windows.is_empty())
+        };
+        let tip_key = removing.clone().or_else(|| {
+            self.hovered
+                .clone()
+                .filter(|h| {
+                    dragging.is_none()
+                        && !self.reveal.pinned
+                        && shown > 0.5
+                        && cfg.tooltips
+                        && tip_ready
+                        && !showing_preview_for(h)
+                })
+        });
         if let Some(h) = tip_key
             && let Some((_, r)) = rects.iter().find(|(k, _)| *k == h)
             && let Some(item) = list.iter().find(|i| i.key == h)
@@ -1899,7 +2189,7 @@ impl Render for DockView {
             let tip = match cfg.tooltip_style {
                 TooltipStyle::Pill => tip.rounded_full().bg(crate::shell::frame_color(&palette).hsla()).shadow(rim(&palette)),
                 // The dock's own glass and texture, on a pill.
-                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material::dock(cfg), h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
+                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material { border: None, ..crate::components::materials::Material::dock(cfg) }, h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
             };
             children.push(tip.child(label).into_any_element());
         }
@@ -1933,7 +2223,7 @@ impl Render for DockView {
                     .into_any_element(),
             );
         }
-        self.rects = rects;
+        self.spare_rects = std::mem::replace(&mut self.rects, rects);
 
         // Input region: the dock (with magnified icons and the tooltip) when
         // shown, the whole surface while dragging, a thin strip flush with
@@ -1944,7 +2234,7 @@ impl Render for DockView {
             // Tooltip / label headroom only while something is hovered or a tip is up,
             // so transparent magnification room never blocks clicks when idle.
             let tip_room = if self.hovered.is_some() { TOOLTIP_SPACE } else { 0.0 };
-            model::place(cfg.position, surface, cfg.margin, start, 0.0, len, max_cross.max(thickness) + tip_room)
+            model::shown_region(cfg.position, surface, cfg.margin, (start, len), max_cross.max(thickness) + tip_room, cfg.auto_hide != DockAutoHide::Never)
         } else {
             model::reveal_strip(cfg.position, surface, rest_start, rest_len, REVEAL_STRIP_PX)
         };
@@ -2070,6 +2360,8 @@ impl DockView {
         }
         self.element_ids.clear();
         self.element_ids.reserve(self.list.len());
+        self.slot_keys.clear();
+        self.slot_keys.extend(self.list.iter().map(|it| SharedString::from(it.key.as_str())));
         for it in self.list.iter() {
             self.element_ids.push(SharedString::from(format!("dock-{}", it.key)));
         }
@@ -2198,11 +2490,15 @@ fn install_tile(job: Option<&model::InstallSlot>, size_px: f32, palette: &Mandar
 /// chip toggles playback.
 fn media_chip(cover: &Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>, w: f32, h: f32, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     use crate::plugins::media::{ArtTheme, CoverSlot, art};
-    let state = crate::hub::hub(cx).read(cx).media.clone().unwrap_or_default();
-    let image = CoverSlot::get(cover, state.art_path.as_deref(), h, window, cx);
-    let m = ArtTheme::of(&state, palette);
+    let (m, playing, title, artist, art_path) = {
+        let hub = crate::hub::hub(cx);
+        let nothing = mandara_services::MediaState::default();
+        let state = hub.read(cx).media.as_ref().unwrap_or(&nothing);
+        let playing = state.status == mandara_services::PlaybackStatus::Playing;
+        (ArtTheme::of(state, palette), playing, SharedString::from(&state.title), SharedString::from(&state.artist), state.art_path.clone())
+    };
+    let image = CoverSlot::get(cover, art_path.as_deref(), h, window, cx);
     let radius = crate::style::radius(h * TILE_RADIUS_FRAC);
-    let playing = state.status == mandara_services::PlaybackStatus::Playing;
     let glyph = if playing { "pause" } else { "play" };
     if w <= h + 1.0 {
         return div()
@@ -2226,8 +2522,8 @@ fn media_chip(cover: &Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>, 
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(MEDIA_TITLE_PX)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(SharedString::from(state.title.clone())))
-                .child(div().text_size(px(MEDIA_ARTIST_PX)).text_color(m.a.hsla()).truncate().child(SharedString::from(state.artist.clone()))),
+                .child(div().text_size(px(MEDIA_TITLE_PX)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(title))
+                .child(div().text_size(px(MEDIA_ARTIST_PX)).text_color(m.a.hsla()).truncate().child(artist)),
         )
         .child(
             div()
@@ -2286,12 +2582,38 @@ fn outputs(cx: &App) -> Vec<mandara_core::OutputGeometry> {
 }
 
 pub(crate) fn output_size(monitor: &str, cx: &App) -> (f32, f32) {
-    let all = outputs(cx);
-    all.iter().find(|o| o.name == monitor).or(all.first()).map(|o| (o.width as f32, o.height as f32)).unwrap_or_else(|| crate::overlays::primary_output_size(cx))
+    crate::outputs::with_geometries(cx, |all| all.iter().find(|o| o.name == monitor).or(all.first()).map(|o| (o.width as f32, o.height as f32)))
+        .unwrap_or_else(|| crate::overlays::primary_output_size(cx))
 }
 
 pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
     crate::outputs::display_for(monitor, cx)
+}
+
+/// How a dock surface stands at its edge: its exclusive zone, and its margin
+/// to the bottom edge, the only one it can have in common with a bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Seat {
+    zone: i32,
+    margin: i32,
+}
+
+impl Seat {
+    /// The seat of a dock in `room`. Which of two surfaces reserving the same
+    /// edge gets the outer place is up to the compositor, often the one
+    /// opened last: where a bar is on the dock's edge, the bar's strip keeps
+    /// the dock's room too, and the dock steps back into it.
+    fn of(d: &DockConfig, room: DockRoom, between_pills: bool) -> Self {
+        let band = d.reserved().map_or(0, |zone| zone as i32);
+        if between_pills {
+            Self { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: 0 }
+        } else if room == DockRoom::Own {
+            Self { zone: band, margin: 0 }
+        } else {
+            Self { zone: 0, margin: -band }
+        }
+    }
+
 }
 
 /// What a dock surface was opened with (a change reopens it).
@@ -2299,7 +2621,7 @@ pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
 struct SurfaceKey {
     position: DockPosition,
     overlay: bool,
-    exclusive: Option<i32>,
+    seat: Seat,
     thickness: i32,
     /// Output display handle and logical surface span `(w, h)` so a
     /// re-added `wl_output` or mode/scale change reopens the surface.
@@ -2317,7 +2639,7 @@ fn surface_layout(d: &DockConfig, output: &mandara_core::OutputGeometry, thickne
 
 fn surface_key(
     d: &DockConfig,
-    exclusive: Option<i32>,
+    seat: Seat,
     thickness: f32,
     output: &mandara_core::OutputGeometry,
     display: Option<gpui::DisplayId>,
@@ -2326,7 +2648,7 @@ fn surface_key(
     let key = SurfaceKey {
         position: d.position,
         overlay: d.overlay,
-        exclusive,
+        seat,
         thickness: thickness as i32,
         display,
         size: (sz.0.round() as i32, sz.1.round() as i32),
@@ -2345,7 +2667,7 @@ fn classify_existing_surface(
     current_key: &SurfaceKey,
     target: Option<(&mandara_core::OutputGeometry, Option<gpui::DisplayId>)>,
     d: &DockConfig,
-    exclusive: Option<i32>,
+    seat: Seat,
     thickness: f32,
 ) -> Option<ExistingSurfaceAction> {
     if !alive {
@@ -2354,11 +2676,118 @@ fn classify_existing_surface(
     let Some((output, display)) = target.filter(|(o, _)| o.has_size()) else {
         return Some(ExistingSurfaceAction::Close);
     };
-    let (_, _, want_key) = surface_key(d, exclusive, thickness, output, display);
+    let (_, _, want_key) = surface_key(d, seat, thickness, output, display);
     if want_key == *current_key {
         Some(ExistingSurfaceAction::Keep { origin: (output.x as f32, output.y as f32) })
     } else {
         Some(ExistingSurfaceAction::Close)
+    }
+}
+
+/// Where a dock that shares the bar's edge stands: those who keep its room
+/// follow this.
+#[derive(Default)]
+struct InlineFallbacks {
+    /// Outputs where it found too little room, and stands above the bar.
+    fell_back: std::collections::BTreeSet<String>,
+    /// Outputs whose bar has nothing between its pills any more.
+    clear: std::collections::BTreeSet<String>,
+}
+impl Global for InlineFallbacks {}
+
+/// Who keeps windows clear of the dock on one output.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DockRoom {
+    /// The dock itself; also where there is none.
+    #[default]
+    Own,
+    /// The strip of the bar whose pills it sits between.
+    BetweenPills,
+    /// The strip of the bar on its edge: the dock comes after the bar.
+    AfterBar,
+}
+
+/// Who keeps the dock's room on `monitor`.
+pub(crate) fn room_on(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> DockRoom {
+    if !cfg.dock_enabled() || !crate::outputs::with_geometries(cx, |all| all.iter().position(|o| o.name == monitor)).is_some_and(|index| cfg.dock_on_output(monitor, index)) {
+        return DockRoom::Own;
+    }
+    room_for(cfg, monitor, inline_active_for(cfg, monitor, cx))
+}
+
+/// [`room_on`] an output the dock shows on; `between_pills`: it sits there,
+/// not just may ([`inline_active_for`]). Until then it stands above the bar,
+/// with its room.
+fn room_for(cfg: &mandara_config::ShellConfig, monitor: &str, between_pills: bool) -> DockRoom {
+    if between_pills {
+        return DockRoom::BetweenPills;
+    }
+    let reserves = cfg.dock.reserve_space && cfg.dock.auto_hide == DockAutoHide::Never;
+    // A hidden bar counts: hiding it then only moves the dock.
+    let bar = || cfg.bars_on_output(monitor).any(|(_, bar)| bar.position == BarPosition::Bottom);
+    if reserves && cfg.dock_position() == DockPosition::Bottom && bar() { DockRoom::AfterBar } else { DockRoom::Own }
+}
+
+/// Calls `f` when a dock moves above the bar, back between its pills, or to
+/// another output because one came or went.
+pub(crate) fn observe_inline_fallback<V: 'static>(cx: &mut Context<V>, f: impl Fn(&mut V, &mut Context<V>) + Clone + 'static) -> gpui::Subscription {
+    let moved = f.clone();
+    gpui::Subscription::join(
+        cx.observe_global::<InlineFallbacks>(move |view, cx| moved(view, cx)),
+        cx.observe_global::<crate::overlays::Outputs>(move |view, cx| f(view, cx)),
+    )
+}
+
+/// [`observe_inline_fallback`] for the whole app.
+pub(crate) fn on_inline_fallback(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> gpui::Subscription {
+    cx.observe_global::<InlineFallbacks>(f)
+}
+
+pub(crate) fn is_inline_fallback(monitor: &str, cx: &App) -> bool {
+    cx.try_global::<InlineFallbacks>().is_some_and(|f| f.fell_back.contains(monitor))
+}
+
+fn set_inline_fallback(monitor: &str, fallback: bool, cx: &mut App) {
+    if is_inline_fallback(monitor, cx) == fallback {
+        return;
+    }
+    let set = &mut cx.default_global::<InlineFallbacks>().fell_back;
+    if fallback {
+        set.insert(monitor.to_string());
+    } else {
+        set.remove(monitor);
+    }
+}
+
+fn inline_active_for(cfg: &mandara_config::ShellConfig, monitor: &str, cx: &App) -> bool {
+    cfg.dock_can_share_bar_edge(Some(monitor))
+        && crate::bar::gaps::inline_span(monitor, cx).is_some_and(|s| s.center_empty)
+        && !is_inline_fallback(monitor, cx)
+}
+
+/// Called by the bar when an output's pill gap changes so the dock re-fits or
+/// reopens between the pills without waiting for another event.
+pub fn notify_inline_span(monitor: &str, cx: &mut App) {
+    // The strip, cards and panels hear of it once the dock may move in, or
+    // has to move out, not of every step of a pill.
+    let clear = crate::bar::gaps::inline_span(monitor, cx).is_some_and(|s| s.center_empty);
+    let moves = clear != cx.try_global::<InlineFallbacks>().is_some_and(|f| f.clear.contains(monitor));
+    if moves {
+        let set = &mut cx.default_global::<InlineFallbacks>().clear;
+        if clear {
+            set.insert(monitor.to_string());
+        } else {
+            set.remove(monitor);
+        }
+    }
+    if let Some(docks) = cx.try_global::<Docks>() {
+        let handles: smallvec::SmallVec<[_; 2]> = docks.0.iter().filter(|(n, ..)| n == monitor).map(|(_, _, h)| *h).collect();
+        for h in handles {
+            let _ = h.update(cx, |_, _, cx| cx.notify());
+        }
+    }
+    if moves {
+        reconcile(cx);
     }
 }
 
@@ -2392,13 +2821,13 @@ fn reconcile(cx: &mut App) {
     }
     let d = cfg.dock_sanitized();
     let thickness = surface_thickness(&d);
-    let exclusive = d.reserved().map(|zone| zone as i32);
     let all: Vec<_> = outputs(cx).into_iter().filter(|o| o.has_size()).collect();
     let names: Vec<String> = all.iter().map(|o| o.name.clone()).collect();
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);
     docks.retain(|(name, k, h)| {
         let target = all.iter().find(|o| o.name == *name).map(|o| (o, crate::outputs::display_for(&o.name, cx)));
-        match classify_existing_surface(alive(h, cx), k, target, &d, exclusive, thickness) {
+        let seat = Seat::of(&d, room_on(&cfg, name, cx), inline_active_for(&cfg, name, cx));
+        match classify_existing_surface(alive(h, cx), k, target, &d, seat, thickness) {
             Some(ExistingSurfaceAction::Keep { origin }) => {
                 let _ = h.update(cx, |v, _, cx| {
                     if v.origin != origin {
@@ -2409,6 +2838,7 @@ fn reconcile(cx: &mut App) {
                 true
             }
             Some(ExistingSurfaceAction::Close) => {
+                previews::close_on(name, cx);
                 let _ = h.update(cx, |_, window, _| window.remove_window());
                 false
             }
@@ -2420,6 +2850,7 @@ fn reconcile(cx: &mut App) {
     docks.retain(|(name, _, h)| {
         let close = to_close.contains(name);
         if close {
+            previews::close_on(name, cx);
             let _ = h.update(cx, |_, window, _| window.remove_window());
         }
         !close
@@ -2427,10 +2858,15 @@ fn reconcile(cx: &mut App) {
     for name in to_open {
         let Some(o) = all.iter().find(|o| o.name == name) else { continue };
         let display = crate::outputs::display_for(&o.name, cx);
-        let (anchor, sz, key) = surface_key(&d, exclusive, thickness, o, display);
+        let seat = Seat::of(&d, room_on(&cfg, &o.name, cx), inline_active_for(&cfg, &o.name, cx));
+        let (anchor, sz, key) = surface_key(&d, seat, thickness, o, display);
         let layer = if d.overlay { Layer::Overlay } else { Layer::Top };
-        // A zone of 0 keeps clear of other surfaces' zones (a bottom bar).
-        let options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(exclusive.map(|z| z as f32).unwrap_or(0.0)), KeyboardInteractivity::None, display);
+        // Sharing the bottom bar's row ignores its exclusion strip (-1); otherwise
+        // a zone of 0 keeps clear of other surfaces' zones (a bottom bar).
+        let mut options = layer_options(SurfaceRole::Dock, layer, anchor, sz, Some(seat.zone as f32), KeyboardInteractivity::None, display);
+        if let WindowKind::LayerShell(shell) = &mut options.kind {
+            shell.margin = Some((px(0.0), px(0.0), px(seat.margin as f32), px(0.0)));
+        }
         let n = o.name.clone();
         let origin = (o.x as f32, o.y as f32);
         match cx.open_window(options, move |_, cx| cx.new(|cx| DockView::new(n, origin, true, cx))) {
@@ -2441,7 +2877,17 @@ fn reconcile(cx: &mut App) {
             Err(err) => tracing::error!("dock surface: {err:#}"),
         }
     }
+    if docks.is_empty() {
+        stacks::release(cx);
+    }
+    // The bars make no more room for a dock that is gone.
+    let gone = crate::bar::gaps::drop_dock_widths(|monitor| docks.iter().any(|(name, ..)| name == monitor), cx);
     cx.set_global(Docks(docks));
+    for monitor in gone {
+        if let Some(view) = crate::floating::shell_view(&monitor, cx) {
+            view.update(cx, |_, cx| cx.notify());
+        }
+    }
 }
 
 /// Starts the dock (when enabled) and follows the config and outputs.
@@ -2475,7 +2921,7 @@ pub fn init(cx: &mut App) {
     let mut last = config(cx).read(cx).snapshot();
     cx.observe(&config(cx), move |store, cx| {
         let next = store.read(cx).snapshot();
-        if next.dock != last.dock || next.plugins != last.plugins || next.displays != last.displays {
+        if next.dock != last.dock || next.plugins != last.plugins || next.displays != last.displays || next.bars != last.bars || next.side_bars != last.side_bars {
             if cx.global::<PluginRegistry>().is_enabled(ID, &next.plugins) {
                 ensure_tracking(cx);
             }
@@ -2556,6 +3002,7 @@ fn status_json(cx: &mut App) -> serde_json::Value {
         "magnify": cfg.magnify,
         "spring_feel": cfg.spring_feel,
         "click_behavior": cfg.click_behavior,
+        "middle_click": cfg.middle_click,
         "auto_squircle": cfg.auto_squircle,
         "pinned": cfg.pinned,
         "items": list.iter().filter(|i| i.is_app()).map(|i| json!({ "app": i.key, "name": i.name, "pinned": i.pinned, "recent": i.recent, "windows": i.windows.iter().map(|w| w.id).collect::<Vec<_>>() })).collect::<Vec<_>>(),
@@ -2708,17 +3155,23 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("dock trash", tk("The Trash: count its items, or empty it (asks for --yes)"), |a, cx| {
+        CommandSpec::new_output("dock trash", tk("The Trash: count its items, or empty it (asks for --yes)"), |a, cx| {
             let action = a.get(0).unwrap_or("status");
             if action == "empty" {
                 if a.get(1) != Some("--yes") {
                     return Err(tf("Emptying the Trash deletes {n} items for good; run `mandara msg dock trash empty --yes` to confirm", &[("n", &stacks::trash_count(cx))]));
                 }
-                let n = stacks::empty_trash_confirmed(true, cx)?.unwrap_or(0);
-                refresh_all(cx);
-                return Ok(json!({ "emptied": n }));
+                let emptied = stacks::empty_trash(cx);
+                let (tx, rx) = async_channel::bounded(1);
+                cx.spawn(async move |_| {
+                    if let Ok(result) = emptied.recv().await {
+                        let _ = tx.try_send(result.map(|n| json!({ "emptied": n }).to_string()));
+                    }
+                })
+                .detach();
+                return Ok(rx.into());
             }
-            Ok(json!({ "items": stacks::trash_count(cx), "path": stacks::trash_dir() }))
+            Ok(json!({ "items": stacks::trash_count(cx), "path": stacks::trash_dir() }).into())
         })
         .arg(ArgSpec::optional("action", ArgKind::Enum, tk("status or empty")).choices(&["status", "empty"]))
         .arg(ArgSpec::optional("confirm", ArgKind::String, tk("--yes to really empty it")))
@@ -2969,48 +3422,106 @@ mod tests {
         assert!((slot.hover.value() - 1.0).abs() <= HOVER_EPSILON);
     }
 
+    /// Whichever of the two opens last, the dock stands after the bar: one
+    /// strip reserves both, and the dock steps back by its own part of it.
+    #[test]
+    fn a_dock_on_the_bars_edge_stands_after_the_bar() {
+        use mandara_config::{BarLayout, ShellConfig};
+        let mut cfg = ShellConfig::default();
+        cfg.dock.position = DockPosition::Bottom;
+        cfg.dock.reserve_space = true;
+        cfg.dock.auto_hide = DockAutoHide::Never;
+        cfg.bar_mut().position = BarPosition::Top;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::Own, "another edge");
+        cfg.bar_mut().position = BarPosition::Bottom;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
+
+        let band = cfg.dock_sanitized().reserved().unwrap();
+        let seat = |room, between| Seat::of(&cfg.dock_sanitized(), room, between);
+        assert_eq!(seat(DockRoom::Own, false), Seat { zone: band as i32, margin: 0 });
+        let after = seat(DockRoom::AfterBar, false);
+        assert_eq!(after, Seat { zone: 0, margin: -(band as i32) });
+
+        let zone = |cfg: &ShellConfig, dock| {
+            let mut live = crate::bar::gaps::Live::default();
+            live.dock = dock;
+            crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, "DP-1", &live)
+        };
+        let bar = zone(&cfg, DockRoom::Own);
+        assert!(bar > 0.0);
+        assert_eq!(zone(&cfg, DockRoom::AfterBar), bar + band);
+        assert_eq!(zone(&cfg, DockRoom::BetweenPills), bar.max(band));
+
+        // A dock moved here because a bar took its own edge.
+        cfg.dock.position = DockPosition::Left;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::Own);
+        let mut side = cfg.bar().clone();
+        side.position = BarPosition::Left;
+        cfg.bars.add(side, None);
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
+        cfg.dock.position = DockPosition::Bottom;
+
+        // Between the pills once it sits there. While the last pill leaves, or
+        // with too little room, it stands above the bar with its own room.
+        cfg.bar_mut().layout = BarLayout::FloatingPills;
+        cfg.bar_mut().center.clear();
+        cfg.dock.share_bar_edge = true;
+        assert_eq!(room_for(&cfg, "DP-1", true), DockRoom::BetweenPills);
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::AfterBar);
+
+        // Windows go under it: it reserves nothing anywhere.
+        cfg.dock.reserve_space = false;
+        assert_eq!(room_for(&cfg, "DP-1", false), DockRoom::Own);
+    }
+
     #[test]
     fn surface_key_and_reconcile_handle_hotplug_dpms_and_origin_shifts() {
         let d = DockConfig::default();
         let thickness = surface_thickness(&d);
-        let exclusive = None;
-        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080 };
-        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152 };
+        let own = Seat::of(&d, DockRoom::Own, false);
+        let hdmi1 = mandara_core::OutputGeometry { name: "HDMI-A-1".into(), x: 0, y: 0, width: 1920, height: 1080, mode: None };
+        let hdmi2 = mandara_core::OutputGeometry { name: "HDMI-A-2".into(), x: 1920, y: 0, width: 2048, height: 1152, mode: None };
 
-        let (_, _, key_hdmi1) = surface_key(&d, exclusive, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
-        let (_, _, key_hdmi2) = surface_key(&d, exclusive, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
+        let (_, _, key_hdmi1) = surface_key(&d, own, thickness, &hdmi1, Some(gpui::DisplayId::new(1)));
+        let (_, _, key_hdmi2) = surface_key(&d, own, thickness, &hdmi2, Some(gpui::DisplayId::new(2)));
         assert_ne!(key_hdmi1, key_hdmi2);
 
         // Kept output whose global origin shifted keeps the surface and returns the new origin.
         let shifted_hdmi2 = mandara_core::OutputGeometry { x: 0, ..hdmi2.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi2, Some((&shifted_hdmi2, Some(gpui::DisplayId::new(2)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
+        );
+
+        // Toggling inline mode reopens the surface with the new exclusive zone.
+        assert_eq!(
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(1)))), &d, Seat::of(&d, DockRoom::BetweenPills, true), thickness),
+            Some(ExistingSurfaceAction::Close),
         );
 
         // Recreated wl_output (new DisplayId) with identical geometry forces a reopen even before Closed lands.
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(9)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Logical size / fractional scale change on the bottom edge forces a reopen; height-only does not.
         let taller_hdmi1 = mandara_core::OutputGeometry { height: 1200, ..hdmi1.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&taller_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
         let wider_hdmi1 = mandara_core::OutputGeometry { width: 2560, ..hdmi1.clone() };
         assert_eq!(
-            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness),
+            classify_existing_surface(true, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness),
             Some(ExistingSurfaceAction::Close),
         );
 
         // Disconnected or zero-sized output closes cleanly; already-closed window is dropped without remove_window.
         let zero_hdmi1 = mandara_core::OutputGeometry { width: 0, height: 0, ..hdmi1 };
-        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, exclusive, thickness), Some(ExistingSurfaceAction::Close));
-        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness), Some(ExistingSurfaceAction::Close));
-        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, exclusive, thickness), None);
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, None, &d, own, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(true, &key_hdmi1, Some((&zero_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness), Some(ExistingSurfaceAction::Close));
+        assert_eq!(classify_existing_surface(false, &key_hdmi1, Some((&wider_hdmi1, Some(gpui::DisplayId::new(1)))), &d, own, thickness), None);
 
         // Multi-output delayed arrival + DPMS cycle planning.
         let cfg = mandara_config::ShellConfig::default();

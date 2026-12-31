@@ -27,6 +27,8 @@ pub struct Inputs {
     pub integrations: IntegrationsConfig,
     pub font_family: String,
     pub image: PathBuf,
+    /// Asked for by hand: templates with nothing changed run again too.
+    pub refresh: bool,
     /// Only undo these templates (`source:app`, as `theme apps disable`
     /// takes them) if they are switched off ([`apply::retire_disabled`]),
     /// and write nothing else. [`Worker::stop_exports`] never stops it.
@@ -41,7 +43,7 @@ pub struct Inputs {
 impl Inputs {
     /// An undo of the templates this export was to retire, and nothing else.
     fn retiring(&self) -> Self {
-        Self { undo_only: Some(self.retire.clone()), retire: Vec::new(), ..self.clone() }
+        Self { undo_only: Some(self.retire.clone()), refresh: false, retire: Vec::new(), ..self.clone() }
     }
 
     /// `self` as it may run once submitted: an export while App templates
@@ -62,10 +64,11 @@ impl Inputs {
 
     /// Whether `self` writes what `other` writes, whatever templates each
     /// retires: the debounced export a `theme apps disable` triggers joins
-    /// the disable's own.
+    /// the disable's own. One that refreshes does a plain one's work, not
+    /// the other way round.
     fn same_export(&self, other: &Self) -> bool {
-        let Self { palette, source, adjustments, integrations, font_family, image, undo_only, retire: _ } = self;
-        *palette == other.palette && *source == other.source && *adjustments == other.adjustments && *integrations == other.integrations && *font_family == other.font_family && *image == other.image && *undo_only == other.undo_only
+        let Self { palette, source, adjustments, integrations, font_family, image, refresh, undo_only, retire: _ } = self;
+        *palette == other.palette && *source == other.source && *adjustments == other.adjustments && *integrations == other.integrations && *font_family == other.font_family && *image == other.image && (*refresh || !other.refresh) && *undo_only == other.undo_only
     }
 
     /// Whether running `self` does all `other` asks: the same export, and
@@ -93,6 +96,7 @@ pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
     (
         Targets {
             ghostty: i.ghostty,
+            con: i.con,
             gtk: i.gtk4,
             qt6: i.qt6,
             zed: i.zed,
@@ -681,6 +685,7 @@ fn export_with(
         other,
         font_family: inputs.font_family.clone(),
         image: inputs.image.clone(),
+        refresh: inputs.refresh,
     };
     let mut report = apply::sync(custom, &theme, locations, cancel, superseded)?;
     report.files.extend(native.files);
@@ -762,6 +767,7 @@ mod tests {
             integrations: Default::default(),
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
+            refresh: false,
             undo_only: None,
             retire: Vec::new(),
         }
@@ -1451,6 +1457,13 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_does_the_work_of_a_plain_export_and_not_the_other_way_round() {
+        let refresh = Inputs { refresh: true, ..inputs() };
+        assert!(refresh.covers(&inputs()) && refresh.covers(&refresh) && inputs().covers(&inputs()));
+        assert!(!inputs().covers(&refresh));
+    }
+
+    #[test]
     fn every_palette_role_and_template_context_participates_in_invalidation() {
         let original = Inputs {
             palette: mandara_theme::engine::default_palette(true),
@@ -1459,6 +1472,7 @@ mod tests {
             integrations: Default::default(),
             font_family: "Inter".into(),
             image: "wallpaper.webp".into(),
+            refresh: false,
             undo_only: None,
             retire: Vec::new(),
         };

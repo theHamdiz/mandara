@@ -465,6 +465,13 @@ pub trait Platform: 'static {
     fn reveal_path(&self, path: &Path);
     fn open_with_system(&self, path: &Path);
 
+    /// Mandara patch 38: asks the compositor for a token that lets another app
+    /// raise its window for the latest press in this one. `None` when there was
+    /// no such press or the platform has no such tokens.
+    fn activation_token(&self) -> Option<oneshot::Receiver<String>> {
+        None
+    }
+
     fn on_quit(&self, callback: Box<dyn FnMut() -> bool>);
     fn on_reopen(&self, callback: Box<dyn FnMut()>);
     /// Registers the callback invoked when the system is about to sleep.
@@ -1373,6 +1380,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     // Mandara patch 13: data drops and layer-surface moves.
     fn set_accepts_data_drops(&self, _accept: bool) {}
     fn set_layer_margin(&self, _margin: (Pixels, Pixels, Pixels, Pixels)) {}
+    // Mandara patch 36: change keyboard focus policy on a mapped layer surface.
+    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
+    fn set_layer_keyboard_interactivity(&self, _mode: layer_shell::KeyboardInteractivity) {}
     // Mandara patch 10: and on FreeBSD.
     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "wayland"))]
     fn set_exclusive_edge(&self, _edge: layer_shell::Anchor) {}

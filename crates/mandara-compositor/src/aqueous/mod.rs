@@ -190,8 +190,15 @@ fn request(shared: &Shared, slot: &mut Option<Conn>, op: &str, params: impl serd
     result
 }
 
+/// A fresh snapshot. The compositor may close a kept connection just after
+/// [`request`] checked it; a snapshot changes nothing, so it is then asked
+/// for once more, on a new connection.
 fn fetch_snapshot(shared: &Shared, slot: &mut Option<Conn>) -> Result<Model> {
-    let reply = request(shared, slot, "snapshot", Empty {})?;
+    let kept = slot.is_some();
+    let reply = match request(shared, slot, "snapshot", Empty {}) {
+        Err(err) if kept && conn::was_closed(&err) => request(shared, slot, "snapshot", Empty {})?,
+        reply => reply?,
+    };
     let batch = reply.batch.ok_or_else(|| anyhow!("aqueous: snapshot without a batch"))?;
     let session = slot.as_ref().map(|c| c.session.as_str()).unwrap_or_default();
     let mut model = Model::new(session);

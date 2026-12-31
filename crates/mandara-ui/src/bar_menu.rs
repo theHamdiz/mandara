@@ -214,7 +214,8 @@ fn label_of(item: &BarMenuItem) -> String {
     }
 }
 
-fn glyph_of(item: &BarMenuItem) -> &'static str {
+/// The icon of `item`, its own if it names one.
+pub fn glyph(item: &BarMenuItem) -> &'static str {
     if !item.icon.trim().is_empty() {
         return crate::desktop_menu::icon_named(item.icon.trim());
     }
@@ -428,7 +429,7 @@ fn card(
                     this.pick(i, window, cx)
                 }))
                 .child(icon(
-                    glyph_of(item),
+                    glyph(item),
                     ICON,
                     if on { p.primary } else { p.on_surface_variant },
                 ))
@@ -468,7 +469,7 @@ mod tests {
     #[test]
     fn every_shortcut_has_an_icon_that_exists() {
         for item in BarMenuConfig::default().items() {
-            let glyph = glyph_of(&item);
+            let glyph = glyph(&item);
             assert!(crate::icons::ICON_NAMES.contains(&glyph), "{glyph}");
         }
     }

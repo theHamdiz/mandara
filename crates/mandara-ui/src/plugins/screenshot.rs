@@ -2,6 +2,26 @@
 //! region capture); panel with region / window / screen capture, a timer,
 //! and copy / save toggles.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -9,7 +29,8 @@ use gpui::{App, FontWeight, IntoElement, ParentElement, Styled, div, px, size};
 use mandara_core::ToGpui;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
-use super::fn_view_observing;
+use super::domain_view_observing;
+use crate::hub::Domains;
 use crate::bidi::Bidi as _;
 use crate::kit::{metrics, reveal, text, toggle_tile, tokens};
 use crate::recorder::Source;
@@ -18,6 +39,13 @@ use crate::state::{config, shell, update_config};
 mod record;
 
 pub const ID: &str = "screenshot";
+
+/// Whether the plugin is on in `plugins`, readable where the registry
+/// isn't. It ships switched on, so only switching it off or removing it
+/// turns it off.
+pub fn on(plugins: &mandara_config::PluginsConfig) -> bool {
+    !plugins.disabled.iter().any(|d| d == ID) && !plugins.is_removed(ID)
+}
 
 /// Capture-timer choices the timer tile cycles through, in seconds.
 const DELAY_STEPS_S: [u64; 3] = [3, 5, 10];
@@ -124,8 +152,8 @@ fn parse_delay(words: &[String], countdown: u64) -> Result<Option<u64>, String> 
 /// cancels) and nothing of it is in the frame.
 pub(crate) fn start_delayed(mode: &str, delay: Option<u64>, cx: &mut App) -> Result<Option<async_channel::Receiver<Result<String, String>>>, String> {
     // The panel (this one, from its Region button) goes at once, not
-    // folding back over the screen being captured.
-    let panel_was_open = shell(cx).update(cx, |s, cx| s.close_panel_now(cx));
+    // folding back over the screen being captured. A pinned one stays.
+    let panel_was_open = shell(cx).update(cx, |s, cx| s.close_panel_for_shot(ID, cx));
     if !matches!(mode, "region" | "pick-window" | "window" | "screen" | "all") {
         return Err(format!("unknown mode {mode:?}"));
     }
@@ -235,18 +263,23 @@ fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<St
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Screenshot"), mandara_i18n::tk("Region, window and screen capture, and screen recording"),Some(Zone::Right)), |window, cx, panel_cx| {
-        // The recorder's clock wakes only this chip and the panel.
-        let watch_clock = |cx: &mut gpui::Context<super::FnView>| {
-            let clock = crate::recorder::recorder(cx)?.read(cx).clock.clone();
-            Some(cx.observe(&clock, |_, _, cx| cx.notify()))
+        // The recorder and its clock wake this chip and the panel.
+        let watch_recorder = |cx: &mut gpui::Context<super::FnView>| {
+            let recorder = crate::recorder::recorder(cx)?;
+            let clock = recorder.read(cx).clock.clone();
+            Some(gpui::Subscription::join(
+                cx.observe(&clock, |_, _, cx| cx.notify()),
+                cx.observe(&recorder, |_, _, cx| cx.notify()),
+            ))
         };
-        let bar = fn_view_observing(None, watch_clock, |palette, _, cx| record::bar_chip(palette, cx), window, cx);
+        let bar = domain_view_observing(Domains::NONE, None, watch_recorder, |palette, _, cx| record::bar_chip(palette, cx), window, cx);
         let p = panel_cx.clone();
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W_PX), px(PANEL_BASE_H_PX))));
         let cell = size_cell.clone();
-        let panel = fn_view_observing(
+        let panel = domain_view_observing(
+            Domains::NONE,
             None,
-            watch_clock,
+            watch_recorder,
             move |palette, _, cx| {
                 let o = options(cx);
                 let modes = div()
@@ -474,5 +507,18 @@ mod tests {
         assert_eq!(parse_delay(&words("--delay 999"), 3), Ok(Some(MAX_DELAY_S)));
         assert!(parse_delay(&words("--delay=soon"), 3).is_err());
         assert!(parse_delay(&words("now"), 3).is_err());
+    }
+
+    #[test]
+    fn on_until_switched_off_or_removed() {
+        let mut r = PluginRegistry::default();
+        super::super::register_builtin(&mut r);
+        let mut plugins = mandara_config::PluginsConfig::default();
+        assert!(on(&plugins) && r.is_enabled(ID, &plugins));
+        plugins.disabled.push(ID.into());
+        assert!(!on(&plugins) && !r.is_enabled(ID, &plugins));
+        plugins.disabled.clear();
+        plugins.removed.push(ID.into());
+        assert!(!on(&plugins) && !r.is_enabled(ID, &plugins));
     }
 }

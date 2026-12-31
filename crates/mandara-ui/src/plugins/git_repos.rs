@@ -14,6 +14,26 @@
 //! missing ones are skipped) and `depth`. Commands: `git list`,
 //! `git fetch <repo>`, `git refresh`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -32,9 +52,9 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::{Flash, toast};
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, redraw_in,
+    ANGLE_DIAGONAL_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, scroll_list,
     rim,
 };
 use crate::bidi::Bidi as _;
@@ -97,7 +117,6 @@ const PATH_TEXT_PX: f32 = 10.5;
 /// Rows visible before the list scrolls.
 const VISIBLE_ROWS: f32 = 6.5;
 const LIST_MAX_H: f32 = VISIBLE_ROWS * (ROW_H + ROW_GAP);
-const LIST_FADE_PX: f32 = 22.0;
 const EMPTY_H: f32 = 180.0;
 const REFRESH_BTN_PX: f32 = 30.0;
 /// Bar chip.
@@ -112,8 +131,6 @@ const SIZE_EPSILON_PX: f32 = 0.5;
 const SCAN_EVERY: Duration = Duration::from_secs(300);
 /// The poller stops once no view rendered for this long past a cycle.
 const IDLE_GRACE: Duration = Duration::from_secs(5);
-/// While a scan or fetch runs, the "Scanning…" line is redrawn this often.
-const BUSY_TICK: Duration = Duration::from_millis(500);
 
 // ── Settings ─────────────────────────────────────────────────────────────
 
@@ -344,7 +361,7 @@ fn keep_alive(m: &Shared, window: &Window, cx: &mut App) {
 /// The user's terminal (Studio → Applications), started in `dir`.
 fn open_terminal(dir: &Path, cx: &App) -> Result<(), String> {
     let cmd = crate::state::config(cx).read(cx).get().apps.terminal_command().ok_or_else(|| t("No terminal found — choose one in Studio → Applications").to_string())?;
-    let argv: Vec<&str> = cmd.split_whitespace().collect();
+    let argv = crate::apps::command_words(&cmd);
     let (program, args) = argv.split_first().ok_or_else(|| t("No terminal found — choose one in Studio → Applications").to_string())?;
     use std::os::unix::process::CommandExt as _;
     let mut c = std::process::Command::new(program);
@@ -628,7 +645,7 @@ impl View {
             }
         }
         let flash = m.borrow().flash.current(window, cx);
-        let (scanning, scanned, count, dirty, unpushed, roots, selected, busy) = {
+        let (scanning, scanned, count, dirty, unpushed, roots, selected) = {
             let mb = m.borrow();
             (
                 mb.scanning,
@@ -638,12 +655,8 @@ impl View {
                 mb.repos.iter().filter(|r| r.status.ahead > 0).count(),
                 mb.roots,
                 mb.selected.is_some(),
-                !mb.fetching.is_empty(),
             )
         };
-        if scanning || busy {
-            redraw_in(BUSY_TICK, window, cx);
-        }
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
         let row_r = (card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX);
@@ -671,14 +684,7 @@ impl View {
             }
             .into_any_element()
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = content_h > LIST_MAX_H + SIZE_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("git-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element()
+            scroll_list("git-list", list_h, ROW_GAP, rows)
         };
         let height = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
@@ -729,10 +735,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Git repositories"), tk("Your local repositories at a glance: branch, uncommitted changes, unpushed commits"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let m = model();
         let bar_model = m.clone();
-        let bar = fn_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
+        let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, size_cell: size_cell.clone() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(

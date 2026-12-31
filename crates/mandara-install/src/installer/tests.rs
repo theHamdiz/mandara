@@ -190,6 +190,11 @@ struct FakeProbe {
     outdated: bool,
     keyring: Option<String>,
     power_rule: Option<Result<Option<String>, String>>,
+    /// The desktop's settings can't be put back.
+    stuck: Option<String>,
+    /// What the user has to look at themselves.
+    look: Option<String>,
+    restored: std::cell::Cell<u32>,
 }
 
 impl LoginProbe for FakeProbe {
@@ -211,6 +216,11 @@ impl LoginProbe for FakeProbe {
 
     fn power_rule_plan(&self) -> Result<Option<String>, String> {
         self.power_rule.clone().unwrap_or(Ok(None))
+    }
+
+    fn restore_desktop(&self) -> Result<Option<String>, String> {
+        self.restored.set(self.restored.get() + 1);
+        self.stuck.clone().map_or(Ok(self.look.clone()), Err)
     }
 }
 
@@ -354,7 +364,7 @@ fn from_source_adds_build_tools_and_gentoo_uses_atoms() {
     let args = dry(InstallArgs { from_source: true, no_greeter: true, ..Default::default() });
     run(&mut host, &FakeProbe::default(), f.facts(Family::Gentoo), args).unwrap();
     let text = host.text();
-    assert!(text.contains("would run: sudo emerge --noreplace x11-libs/libxkbcommon dev-libs/wayland media-libs/vulkan-loader media-libs/mesa media-libs/fontconfig media-libs/freetype dev-vcs/git net-misc/curl virtual/pkgconfig dev-build/cmake\n"), "{text}");
+    assert!(text.contains("would run: sudo emerge --noreplace x11-libs/libxkbcommon dev-libs/wayland media-libs/vulkan-loader media-libs/mesa media-libs/fontconfig media-libs/freetype dev-vcs/git net-misc/curl virtual/pkgconfig dev-build/cmake dev-lang/nasm\n"), "{text}");
     assert!(text.contains("would run: sudo emerge --noreplace gui-libs/xdg-desktop-portal-hyprland\n"));
     assert!(text.contains(&format!("would ensure Rust ≥ {MIN_RUST}")));
     assert!(text.contains("clone of https://github.com/theHamdiz/mandara.git"));
@@ -410,11 +420,11 @@ fn interactive_setup_chooses_the_compositor_then_the_rest_is_not_asked() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Setup → Compositor row, compositor list → Niri, Setup → Install (last row).
-    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 6];
+    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 7];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let (prompt, rows) = &host.shown[0];
     assert_eq!(prompt, "Setup");
-    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Icons (Colloid)", "Install"]);
+    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Terminal app (con)", "Icons (Colloid)", "Install"]);
     assert_eq!(host.shown[1].0, "Compositor");
     let labels: Vec<&str> = compositors::SUPPORTED.iter().filter(|c| c.id != "kwin").map(|c| c.label).collect();
     assert_eq!(host.shown[1].1, labels);
@@ -434,8 +444,8 @@ fn an_untouched_compositor_row_leaves_detection_to_setup() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Straight to Install: Compositor, autostart, login screen, Files app,
-    // Music app, icons, Install.
-    host.menus = vec![6];
+    // Music app, Terminal app, icons, Install.
+    host.menus = vec![7];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let bin = f.home().join(".local/bin/mandara");
     let ran = host.ran();
@@ -462,11 +472,12 @@ fn choices_given_on_the_command_line_are_not_offered() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo", "systemctl"]);
     host.tty = true;
-    // Rows left: autostart, login screen, Files app, Music app, icons, Install.
-    host.menus = vec![5];
+    // Rows left: autostart, login screen, Files app, Music app, Terminal app,
+    // icons, Install.
+    host.menus = vec![6];
     let args = InstallArgs { compositor: Some("niri".into()), ..Default::default() };
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
-    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Icons (Colloid)", "Install"]);
+    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Music app (Playhead)", "Terminal app (con)", "Icons (Colloid)", "Install"]);
     assert!(host.ran().iter().any(|c| c.ends_with("setup --compositor niri --autostart")), "{:?}", host.ran());
 }
 
@@ -683,7 +694,13 @@ fn conflicts_are_retired_when_accepted() {
 /// naming `target` as the kernel would (symlinks resolved).
 #[cfg(not(target_os = "freebsd"))]
 fn running_shell(f: &Fixture, target: &Path) {
-    let dir = f.root().join("proc/4242");
+    running_as(f, 4242, target);
+}
+
+/// The same, as process `pid`.
+#[cfg(not(target_os = "freebsd"))]
+fn running_as(f: &Fixture, pid: u32, target: &Path) {
+    let dir = f.root().join(format!("proc/{pid}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("comm"), "mandara\n").unwrap();
     std::os::unix::fs::symlink(target, dir.join("exe")).unwrap();
@@ -742,6 +759,73 @@ fn no_restart_without_a_running_shell_of_this_installation() {
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, ..Default::default() }).unwrap();
     assert!(!restarted(&host, &f.home().join(".local/bin/mandara")), "{:#?}", host.ran());
+}
+
+/// The fixture's own copy in `/usr/local`, whatever this machine has there.
+#[cfg(not(target_os = "freebsd"))]
+fn old_copy(f: &Fixture) -> PathBuf {
+    let old = f.root().canonicalize().unwrap().join("usr/local/bin/mandara");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, b"old").unwrap();
+    old
+}
+
+#[cfg(not(target_os = "freebsd"))]
+#[test]
+fn a_replaced_program_keeps_its_path_byte_for_byte() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()));
+    assert_eq!(undeleted(path(b"/usr/local/b\xffn/mandara (deleted)")), path(b"/usr/local/b\xffn/mandara"));
+    assert_eq!(undeleted(path(b"/usr/local/bin/mandara")), path(b"/usr/local/bin/mandara"));
+}
+
+/// The desktop runs a copy in `/usr/local`, which this install can't
+/// change: the installer says so and how to make it use the new one.
+#[cfg(not(target_os = "freebsd"))]
+#[test]
+fn a_shell_running_from_usr_local_is_pointed_out() {
+    let f = Fixture::new();
+    let old = old_copy(&f);
+    running_shell(&f, &old);
+    let said = |old: &Path| format!("your desktop still runs another copy, {}", old.display());
+    let args = || InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, ..Default::default() };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    let bin = f.home().join(".local/bin/mandara");
+    let text = host.text();
+    assert!(text.contains(&said(&old)), "{text}");
+    assert!(text.contains(&format!("sudo ln -sf {} {}", registry::shell_word(&bin), registry::shell_word(&old))), "{text}");
+    assert!(!restarted(&host, &bin), "restarting that shell would only start the old copy again");
+
+    // Studio open from this installation doesn't hide the old desktop.
+    let f = Fixture::new();
+    let old = old_copy(&f);
+    running_as(&f, 4242, &old);
+    running_as(&f, 4243, &f.home().join(".local/bin/mandara"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(host.text().contains(&said(&old)), "{}", host.text());
+
+    // The home copy was a link to the old one: the install puts a file in its
+    // place, and the desktop is left with the old copy.
+    let f = Fixture::new();
+    let old = old_copy(&f);
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&old, &bin).unwrap();
+    running_shell(&f, &old);
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(!bin.is_symlink());
+    assert!(host.text().contains(&said(&old)), "{}", host.text());
+    assert!(!restarted(&host, &bin), "{:#?}", host.ran());
+
+    // This installation's own shell running: nothing to point out.
+    let f = Fixture::new();
+    running_shell(&f, &f.home().join(".local/bin/mandara"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(!host.text().contains("another copy"), "{}", host.text());
 }
 
 #[test]
@@ -2222,13 +2306,24 @@ fn uninstall_removes_files_and_empties_dropins() {
     std::fs::write(home.join(".config/mandara/config.toml"), "kept").unwrap();
     // A dry run lists, changes nothing.
     let mut host = FakeHost::default();
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { uninstall: true, dry_run: true, ..Default::default() }).unwrap();
+    let probe = FakeProbe::default();
+    run(&mut host, &probe, f.facts(Family::Arch), InstallArgs { uninstall: true, dry_run: true, ..Default::default() }).unwrap();
+    assert_eq!(probe.restored.get(), 0);
     assert!(host.text().contains(&format!("would remove {}", bin.display())) && host.text().contains("would empty"));
     assert!(bin.is_file() && host.ran.is_empty());
+    // The desktop's settings can't be put back: Mandara stays to try again,
+    // whichever of the two commands asked.
+    let stuck = FakeProbe { stuck: Some("plasmarc: read-only".into()), ..Default::default() };
+    let err = run(&mut FakeHost::default(), &stuck, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }).unwrap_err();
+    assert!(err.contains("plasmarc") && bin.is_file() && desktop.is_file(), "{err}");
     // For real.
     let mut host = FakeHost::default();
-    let probe = FakeProbe { active: true, ..Default::default() };
+    let probe = FakeProbe { active: true, look: Some("look at plasmarc".into()), ..Default::default() };
     Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
+    assert_eq!(probe.restored.get(), 1);
+    assert!(host.out.contains(&(Level::Warn, "look at plasmarc".into())));
+    // The login screen's undo switches its service back too.
+    assert!(host.text().contains("greeter restore latest --apply"), "{}", host.text());
     assert!(!bin.exists() && !desktop.exists());
     assert!(std::fs::read_to_string(generated.join("niri.kdl")).unwrap().starts_with("// Mandara Shell was uninstalled"));
     assert_eq!(std::fs::read_to_string(home.join(".config/mandara/config.toml")).unwrap(), "kept");
@@ -2289,8 +2384,8 @@ fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
     assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
     assert!(host.text().contains("Using the skwir already installed"));
-    // On 64-bit Arm the Music app's row is still there.
-    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 5), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 4)] {
+    // On 64-bit Arm the Music app's and Terminal app's rows are still there.
+    for (facts, install) in [(Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, 6), (Facts { libc: "musl", ..f.facts(Family::Arch) }, 4)] {
         let mut host = FakeHost::with(&["pacman", "sudo"]);
         host.tty = true;
         host.menus = vec![install];
@@ -2396,7 +2491,7 @@ fn playhead_is_installed_and_removed_like_skwir() {
     // The setup screen's Music app row, then Install.
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
-    host.menus = vec![4, 6];
+    host.menus = vec![4, 7];
     assert!(!ran(&mut host, f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }));
     // Uninstall asks about it, by name.
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
@@ -2423,6 +2518,51 @@ fn playhead_is_installed_and_removed_like_skwir() {
     let mut host = FakeHost { answers: Some(true), ..Default::default() };
     assert!(ran(&mut host, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }));
     assert!(host.text().contains("Also remove Playhead") && host.ran().contains(&format!("{} update playhead remove", bin.display())), "{:?}", host.ran());
+}
+
+#[test]
+fn con_is_installed_only_when_asked_for() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let apply = format!("{} update con apply", bin.display());
+    let ran = |host: &mut FakeHost, args: InstallArgs| {
+        run(host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
+        host.ran().contains(&apply)
+    };
+    let args = || InstallArgs { yes: true, no_deps: true, ..Default::default() };
+    // Not by itself, and nothing is said about it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    assert!(!ran(&mut host, args()) && !host.text().contains("Terminal app"), "{}", host.text());
+    assert!(ran(&mut FakeHost::with(&["pacman", "sudo"]), InstallArgs { con: true, ..args() }), "--con");
+    // On 64-bit Arm too; not where con has no build.
+    for (facts, wanted) in [
+        (Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, true),
+        (Facts { arch: "riscv64".into(), ..f.facts(Family::Arch) }, false),
+        (Facts { libc: "musl", ..f.facts(Family::Arch) }, false),
+    ] {
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        run(&mut host, &FakeProbe::default(), facts, InstallArgs { con: true, ..args() }).unwrap();
+        assert_eq!(host.ran().contains(&apply), wanted);
+    }
+    // Its row starts at no: Install leaves it out, one press adds it.
+    for (menus, wanted) in [(vec![7], false), (vec![5, 7], true)] {
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        host.tty = true;
+        host.menus = menus;
+        assert_eq!(ran(&mut host, InstallArgs { no_deps: true, ..Default::default() }), wanted, "{:?}", host.shown);
+    }
+    // A failed download says where Studio offers it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.failing.insert(apply.clone());
+    assert!(ran(&mut host, InstallArgs { con: true, ..args() }));
+    assert!(host.text().contains("con wasn't installed. Install it later from Studio → Applications, or with `mandara update con apply`."), "{}", host.text());
+    // Yours is used; the copy Mandara set up is kept up to date.
+    let mut host = FakeHost::with(&["pacman", "sudo", "con"]);
+    assert!(!ran(&mut host, InstallArgs { con: true, ..args() }) && host.text().contains("Using the con already installed"));
+    let copy = f.home().join(".local/share/mandara/apps/con");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join(files::CON_SOURCE_FILE), "nowledge-co/con-terminal\nv0.1.0-beta.248\n").unwrap();
+    assert!(ran(&mut FakeHost::with(&["pacman", "sudo"]), args()));
 }
 
 #[test]

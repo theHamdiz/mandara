@@ -170,7 +170,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Notifications,
-            POPUPS,
+            TIMEOUTS,
             "/notifications/progress_bar",
             tk("Countdown line"),
             tk("A thin line along a popup's edge shows the time left"),
@@ -178,7 +178,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Notifications,
-            POPUPS,
+            TIMEOUTS,
             "/notifications/pause_on_hover",
             tk("Pause on hover"),
             tk("A popup under the pointer doesn't time out"),
@@ -347,7 +347,7 @@ pub fn entries() -> Vec<Setting> {
         ),
         s(
             Notifications,
-            HISTORY,
+            POPUPS,
             "/notifications/min_urgency",
             tk("Pop up for"),
             tk("Below this, notifications go straight to the history"),
@@ -409,6 +409,14 @@ pub fn entries() -> Vec<Setting> {
             "/general/osd",
             tk("Show on-screen displays"),
             tk("A brief pill when volume, brightness, keyboard layout and more change"),
+            Toggle,
+        ),
+        s(
+            Osd,
+            OSD_LOOK,
+            "/osd/hide_plasma",
+            tk("Hide Plasma's own pills"),
+            tk("Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back"),
             Toggle,
         ),
         s(

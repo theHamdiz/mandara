@@ -30,6 +30,7 @@ use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 use mandara_ui::theme_names::{ThemeName as _, localized_description};
 
+use super::own_group::{Count, Gallery};
 use super::{StudioView, apps_page, grid, swatch_list};
 use crate::registry;
 use crate::tokens::*;
@@ -97,7 +98,7 @@ const MOCK_TIME: &str = "12:45";
 /// The preview's height per unit of its width.
 const HERO_MOCK_ASPECT: f32 = 0.6;
 /// Beside each other from this column width (else the info stacks under).
-const HERO_SPLIT_MIN_W_PX: f32 = 760.0;
+pub(super) const HERO_SPLIT_MIN_W_PX: f32 = 760.0;
 /// Share of the row the preview takes when side by side.
 const HERO_MOCK_GROW: f32 = 3.0;
 const HERO_INFO_GROW: f32 = 2.0;
@@ -173,12 +174,12 @@ pub(super) fn apply_theme(id: String, cx: &mut App) {
 
 /// A palette's signature colors, for strips (accents only: surfaces would
 /// vanish into the card they sit on).
-fn strip_colors(tp: &MandaraPalette) -> [Color; 5] {
+pub(super) fn strip_colors(tp: &MandaraPalette) -> [Color; 5] {
     [tp.primary, tp.accent_gradient_end, tp.secondary, tp.tertiary, tp.primary_container]
 }
 
 /// A rounded strip of equal color segments.
-fn palette_strip(colors: &[Color], h: f32, radius: f32) -> gpui::Div {
+pub(super) fn palette_strip(colors: &[Color], h: f32, radius: f32) -> gpui::Div {
     div().h(px(h)).w_full().rounded(px(radius)).overflow_hidden().ltr_row().children(colors.iter().map(|c| div().flex_1().h_full().bg(c.hsla())))
 }
 
@@ -469,20 +470,33 @@ impl StudioView {
             .gap(px(SPACE_10_PX))
             .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(tf("{count} themes · add your own in {folder}", &[("count", &count), ("folder", &folder)])))
             .child(toggle);
+        let of_yours = |def: &catalog::ThemeDef| matches!(def.origin, catalog::ThemeOrigin::User { .. });
+        let yours = Count::of(Gallery::Themes, cfg, gallery.themes.iter().filter(|(def, ..)| of_yours(def)).map(|(def, ..)| def.id.as_str()));
+        let listed: Vec<_> = gallery.themes.iter().filter(|(def, ..)| !of_yours(def) || Gallery::Themes.listed(cfg, &def.id, cx)).collect();
+        // Yours, then the ones that come with Mandara.
+        let grouped = |cards: Vec<(bool, AnyElement)>| {
+            let (own, builtin): (Vec<_>, Vec<_>) = cards.into_iter().partition(|(own, _)| *own);
+            let cards = |list: Vec<(bool, AnyElement)>| list.into_iter().map(|(_, card)| card).collect::<Vec<_>>();
+            (cards(own), cards(builtin))
+        };
         if !previews {
-            let rows: Vec<AnyElement> = gallery
-                .themes
+            let rows = listed
                 .iter()
                 .map(|(def, tp, _)| {
                     let id = def.id.clone();
                     let tip_palette = tp.clone();
-                    swatch_list::row(SharedString::from(format!("theme-row-{}", def.id)), tp, def.localized_name().into(), Some(fonts.display.clone()), localized_description(def), active.as_deref() == Some(def.id.as_str()), p)
+                    let own = of_yours(def);
+                    let row = swatch_list::row(SharedString::from(format!("theme-row-{}", def.id)), tp, def.localized_name().into(), Some(fonts.display.clone()), localized_description(def), active.as_deref() == Some(def.id.as_str()), p)
                         .tooltip(swatch_list::preview_tip(p, move || shell_mock(&tip_palette, None, swatch_list::TIP_MOCK_W_PX, swatch_list::TIP_MOCK_H_PX, RADIUS_12_PX, false).into_any_element()))
                         .on_click(move |_: &ClickEvent, _, cx| apply_theme(id.clone(), cx))
-                        .into_any_element()
+                        .when(own, |el| el.child(Gallery::Themes.hide_button(cfg, &def.id, p)))
+                        .into_any_element();
+                    (own, row)
                 })
                 .collect();
-            let list = grid::fit(self.page.column_w, swatch_list::SWATCH_GRID).balanced(rows.len()).render(rows);
+            let (own, builtin) = grouped(rows);
+            let fit = grid::fit(self.page.column_w, swatch_list::SWATCH_GRID).balanced(builtin.len());
+            let list = self.own_groups(Gallery::Themes, yours, own, builtin, fit, p, cx);
             return div().row().flex_col().gap(px(SPACE_14_PX)).child(head).child(list).into_any_element();
         }
         let fit = grid::fit(self.page.column_w, THEME_GRID);
@@ -490,7 +504,8 @@ impl StudioView {
         let preview_h = fit.aspect_h(THEME_PREVIEW_ASPECT, SPACE_8_PX + BORDER_2_PX);
         let inset_w = (preview_w * INSET_SHARE).floor();
         let inset_h = (inset_w * preview_h / preview_w.max(1.0)).floor();
-        let cards = gallery.themes.iter().map(|(def, tp, other)| {
+        let cards = listed.iter().map(|(def, tp, other)| {
+            let own = of_yours(def);
             let is_active = active.as_deref() == Some(def.id.as_str());
             let id = def.id.clone();
             let inset = div()
@@ -502,7 +517,7 @@ impl StudioView {
                 .bg(tp.surface_base.hsla())
                 .child(shell_mock(other, None, inset_w, inset_h, RADIUS_8_PX, false))
                 .child(div().absolute().top(px(SPACE_4_PX)).inset_start(px(SPACE_4_PX)).size(px(DIM_16_PX)).rounded_full().bg(other.surface_base.hsla()).row().items_center().justify_center().child(icon(if dark { "sun" } else { "moon" }, ICON_10_PX, other.primary)));
-            div()
+            let card = div()
                 .id(SharedString::from(format!("theme-{}", def.id)))
                 .flex_1()
                 .p(px(SPACE_8_PX))
@@ -546,13 +561,24 @@ impl StudioView {
                         .row()
                         .flex_col()
                         .gap(px(SPACE_8_PX))
-                        .child(div().truncate().text_start().font_family(fonts.display.clone()).text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).text_color(tp.on_surface.hsla()).child(def.localized_name()))
+                        .child(
+                            div()
+                                .row()
+                                .items_center()
+                                .gap(px(SPACE_8_PX))
+                                .child(div().flex_1().min_w(px(0.0)).truncate().text_start().font_family(fonts.display.clone()).text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).text_color(tp.on_surface.hsla()).child(def.localized_name()))
+                                .when(own, |el| el.child(Gallery::Themes.hide_button(cfg, &def.id, tp))),
+                        )
                         .child(palette_strip(&strip_colors(tp), CARD_STRIP_H_PX, RADIUS_4_PX))
                         .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(tp.on_surface_variant.hsla()).clamp_text(2).child(mandara_ui::bidi::paragraph(localized_description(def)))),
                 )
                 .on_click(move |_: &ClickEvent, _, cx| apply_theme(id.clone(), cx))
+                .into_any_element();
+            (own, card)
         });
-        div().row().flex_col().gap(px(SPACE_14_PX)).child(head).child(fit.render(cards)).into_any_element()
+        let (own, builtin) = grouped(cards.collect());
+        let cards = self.own_groups(Gallery::Themes, yours, own, builtin, fit, p, cx);
+        div().row().flex_col().gap(px(SPACE_14_PX)).child(head).child(cards).into_any_element()
     }
 
     /// Material You from the wallpaper: on / off, the thumbnail, the seed

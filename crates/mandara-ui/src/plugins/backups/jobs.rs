@@ -1,5 +1,7 @@
 //! One explicit operation, with a replaceable progress value and no idle poller.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 use gpui::App;

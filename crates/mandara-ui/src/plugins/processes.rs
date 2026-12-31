@@ -13,6 +13,26 @@
 //! tick baseline) is freed once the panel has closed; the last list height
 //! is kept so a reopen shows a same-size placeholder instead of reflowing.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash as _, Hasher as _};
@@ -26,14 +46,14 @@ use gpui::{
 };
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf, tk, tr};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry};
+use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::processes::{self, Process, Sampler, SortBy};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{
-    ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card,
+    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, scroll_list,
     glow, header, meter, partner, percent_text, readable, redraw_in, sparkline,
 };
 use super::resources::demo;
@@ -80,8 +100,6 @@ const HISTORY_GAP: Duration = Duration::from_millis(1200);
 const ARM: Duration = Duration::from_secs(3);
 /// After SIGTERM, offer force kill if the process is still alive by then.
 const GRACE: Duration = Duration::from_millis(1500);
-/// Redraw cadence while an End button is armed or a SIGTERM is pending.
-const TRANSIENT_TICK: Duration = Duration::from_millis(500);
 /// App names whose icons were pre-resolved off-thread (bounded).
 const WARMED_CAP: usize = 1024;
 /// Processes returned by `processes list`.
@@ -227,10 +245,6 @@ const COLUMNS_GAP_PX: f32 = 4.0;
 const GROUP_TOGGLE_HOVER_ALPHA: f32 = 0.1;
 const GROUP_TOGGLE_OFF_ALPHA: f32 = 0.06;
 
-// List chrome.
-const LIST_FADE_PX: f32 = 22.0;
-/// The list counts as clipped within this of its maximum height.
-const CLIP_EPSILON_PX: f32 = 0.5;
 /// Size changes smaller than this don't resize the panel.
 const RESIZE_EPSILON_PX: f32 = 0.5;
 /// The footer line is this much shorter than its slot.
@@ -484,10 +498,13 @@ impl Hunter {
     /// Re-derives the list only when the sample, query, sort or grouping
     /// changed (never per frame).
     fn ensure_list(&mut self, query: &str, grouping: bool) {
-        let key = ListKey { generation: self.generation, query: query.to_string(), sort: self.sort, grouping };
-        if self.list.key.as_ref() == Some(&key) {
+        if let Some(key) = &self.list.key
+            && (key.generation, key.sort, key.grouping) == (self.generation, self.sort, grouping)
+            && key.query == query
+        {
             return;
         }
+        let key = ListKey { generation: self.generation, query: query.to_string(), sort: self.sort, grouping };
         let results = processes::search(&self.procs, query, self.sort);
         let groups = if grouping { group(&results, self.sort, !query.is_empty()) } else { Vec::new() };
         let max_cpu = if grouping { groups.iter().map(|g| g.cpu).fold(CPU_SCALE_FLOOR, f32::max) } else { results.iter().map(|p| p.cpu).fold(CPU_SCALE_FLOOR, f32::max) };
@@ -511,6 +528,14 @@ impl Hunter {
 
     fn armed(&self, key: &Key) -> bool {
         self.armed.get(key).is_some_and(|t| t.elapsed() < ARM)
+    }
+
+    /// When the next armed press lapses, or a process that was asked to quit
+    /// has had its time and "Force kill" shows. Nothing moves in between.
+    fn next_change(&self) -> Option<Duration> {
+        let armed = self.armed.values().filter_map(|at| ARM.checked_sub(at.elapsed()));
+        let asked = self.terminated.values().filter_map(|at| GRACE.checked_sub(at.elapsed()));
+        armed.chain(asked).min()
     }
 
     /// Signals `targets` (`(pid, name)`), recording the outcome as a toast.
@@ -603,6 +628,25 @@ fn refresh(h: &Shared, force: bool, cx: &mut App) {
                 .detach();
         }
         views.notify_async(cx);
+    })
+    .detach();
+}
+
+/// Samples again and again while `panel` is open; each landing draws it.
+/// `sampling` marks the running loop.
+fn keep_sampling(h: &Shared, panel: &PanelCx, sampling: &Rc<Cell<bool>>, cx: &mut App) {
+    if sampling.replace(true) {
+        return;
+    }
+    let (h, panel, sampling) = (Rc::downgrade(h), panel.downgrade(), sampling.clone());
+    cx.spawn(async move |cx| {
+        loop {
+            let every = cx.update(|cx| sample_every(cx));
+            cx.background_executor().timer(every).await;
+            let Some(h) = h.upgrade().filter(|_| panel.progress().is_some_and(|p| p > 0.0)) else { break };
+            cx.update(|cx| refresh(&h, false, cx));
+        }
+        sampling.set(false);
     })
     .detach();
 }
@@ -1115,6 +1159,8 @@ struct View {
     h: Shared,
     field: Entity<TextField>,
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
+    /// The timed sampling of this panel runs.
+    sampling: Rc<Cell<bool>>,
 }
 
 impl View {
@@ -1123,7 +1169,7 @@ impl View {
         h.borrow().views.track(window);
         if self.p.progress() > 0.0 {
             refresh(h, false, cx);
-            redraw_in(sample_every(cx), window, cx);
+            keep_sampling(h, &self.p, &self.sampling, cx);
             let watch = h.borrow().close_watch.clone();
             if !watch.get() {
                 let freed = h.clone();
@@ -1140,7 +1186,11 @@ impl View {
 
         // Transient states (arming, grace, toast) and the live strip's
         // sparklines (the hub's smoothed system CPU / memory).
-        let sys = crate::hub::resources_entity(cx).read(cx).clone();
+        let (cpu, mem) = {
+            let resources = crate::hub::resources_entity(cx);
+            let sys = resources.read(cx);
+            (sys.cpu, sys.mem)
+        };
         let status = {
             let mut hb = h.borrow_mut();
             let grouping = hb.grouped && !pid_query;
@@ -1149,12 +1199,12 @@ impl View {
             if hb.status.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= toast_for) {
                 hb.status = None;
             }
-            if !hb.armed.is_empty() || !hb.terminated.is_empty() {
-                redraw_in(TRANSIENT_TICK, window, cx);
+            if let Some(left) = hb.next_change() {
+                redraw_in(left + EXPIRY_MARGIN, window, cx);
             }
             let now = Instant::now();
-            hb.cpu.push_every(sys.cpu, HISTORY_GAP, now);
-            hb.mem.push_every(sys.mem, HISTORY_GAP, now);
+            hb.cpu.push_every(cpu, HISTORY_GAP, now);
+            hb.mem.push_every(mem, HISTORY_GAP, now);
             hb.status.clone()
         };
         if let Some((_, _, at)) = &status {
@@ -1260,8 +1310,8 @@ impl View {
         let strip = div()
             .row()
             .gap(px(TILE_GAP_PX))
-            .child(tile("cpu", t("CPU"), percent_text(sys.cpu), cpu_detail, &hb.cpu, pair(palette.primary), card_r, palette))
-            .child(tile("memory", t("Memory"), percent_text(sys.mem), mem_detail, &hb.mem, pair(palette.tertiary), card_r, palette));
+            .child(tile("cpu", t("CPU"), percent_text(cpu), cpu_detail, &hb.cpu, pair(palette.primary), card_r, palette))
+            .child(tile("memory", t("Memory"), percent_text(mem), mem_detail, &hb.mem, pair(palette.tertiary), card_r, palette));
         let views = hb.views.clone();
         drop(hb);
         if primed {
@@ -1291,17 +1341,7 @@ impl View {
                 empty_state("search", tf("No process matches \u{201c}{query}\u{201d}", &[("query", &q)]), t("Try a name, part of a command line or a PID"), EMPTY_H, palette).into_any_element()
             }
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = list_h >= LIST_MAX_H - CLIP_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("proc-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                // Soft fade where the list scrolls under the panel edge.
-                .when(clipped, |el| {
-                    el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill)))
-                })
-                .into_any_element()
+            scroll_list("proc-list", list_h, ROW_GAP, rows)
         };
 
         let p = &self.p;
@@ -1352,21 +1392,31 @@ pub fn register(r: &mut PluginRegistry) {
         // Typing re-renders only this panel, not every window.
         let views = hunter.borrow().views.clone();
         let field = cx.new(|cx| TextField::new(String::new(), t("Name, command or PID…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
-        let bar = fn_view(None, |palette, _, _| icon("crosshair", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element(), window, cx);
+        let bar = model_view(None, |palette, _, _| icon("crosshair", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface).into_any_element(), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_H))));
-        let view = View { p: panel_cx.clone(), h: hunter, field, size_cell: size_cell.clone() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let view = View { p: panel_cx.clone(), h: hunter, field, size_cell: size_cell.clone(), sampling: Rc::default() };
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
         ID,
-        CommandSpec::new("processes list", tk("Running processes matching a name, command or PID (CPU order)"), |a, _| {
-            let mut s = Sampler::new();
-            s.sample();
-            // CPU needs two tables; the command is synchronous by contract.
-            std::thread::sleep(BASELINE_GAP);
-            let procs = s.sample();
-            Ok(json!(processes::search(&procs, &a.rest(0), SortBy::Cpu).into_iter().take(CLI_LIST_MAX).collect::<Vec<_>>()))
+        CommandSpec::new_output("processes list", tk("Running processes matching a name, command or PID (CPU order)"), |a, cx| {
+            let query = a.rest(0);
+            // CPU needs two tables a gap apart: never on the UI thread.
+            let (tx, rx) = async_channel::bounded(1);
+            cx.spawn(async move |_| {
+                let list = mandara_services::runtime::unblock(move || {
+                    let mut s = Sampler::new();
+                    s.sample();
+                    std::thread::sleep(BASELINE_GAP);
+                    let procs = s.sample();
+                    json!(processes::search(&procs, &query, SortBy::Cpu).into_iter().take(CLI_LIST_MAX).collect::<Vec<_>>()).to_string()
+                })
+                .await;
+                let _ = tx.send(Ok(list)).await;
+            })
+            .detach();
+            Ok(Output::Pending(rx))
         })
         .arg(ArgSpec::optional("query", ArgKind::String, tk("name, command line or PID")))
         .example("processes list firefox"),
@@ -1444,6 +1494,22 @@ mod tests {
         h.ensure_list("qqalpha", true);
         assert!(h.list.results.is_empty(), "a new sample re-derives the list");
         assert!(h.list.max_cpu >= CPU_SCALE_FLOOR);
+    }
+
+    #[test]
+    fn redraws_end_with_the_last_armed_press_or_grace() {
+        let mut h = Hunter::default();
+        assert_eq!(h.next_change(), None);
+        h.armed.insert(Key::Pid(1), Instant::now());
+        assert!(h.next_change().is_some_and(|left| left > GRACE && left <= ARM));
+        h.terminated.insert(2, Instant::now());
+        assert!(h.next_change().is_some_and(|left| left <= GRACE), "the nearer one");
+        if let Some(long_ago) = Instant::now().checked_sub(ARM * 2) {
+            // A process that never quits asks for no more redraws.
+            h.armed.insert(Key::Pid(1), long_ago);
+            h.terminated.insert(2, long_ago);
+            assert_eq!(h.next_change(), None);
+        }
     }
 
     #[test]

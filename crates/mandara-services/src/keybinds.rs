@@ -250,6 +250,7 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
         | Target::Cosmic
         | Target::Drift
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => {
             BindText::one(squash(body), None)
         }

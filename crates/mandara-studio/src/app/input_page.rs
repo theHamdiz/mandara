@@ -27,8 +27,7 @@ use mandara_ui::state::update_config;
 use super::StudioView;
 use super::compositor_page::{badge, card, chip, group_title, heading, target_name, tip};
 use super::form;
-use crate::registry::system_settings::{FOCUS, KEYBOARD, MOUSE, TOUCHPAD};
-use crate::registry::{self, Section, Setting};
+use crate::registry::Section;
 use crate::tokens::*;
 
 /// Layout search results shown at once.
@@ -138,7 +137,7 @@ impl StudioView {
             let cursor = self.input_cursor_link(cfg, p, cx);
             return div().row().flex_col().gap(px(SPACE_26_PX)).child(gate).child(cursor).into_any_element();
         }
-        let group = |g: &str| -> Vec<&'static Setting> { registry::in_section(Section::Input).filter(|s| s.group == g).collect() };
+        let tab = self.section_tab_of(Section::Input);
         let live = running();
         let status = match (live, live.and_then(mandara_config::compositor::Target::settings_elsewhere)) {
             (_, Some(note)) => tr(note).to_string(),
@@ -151,25 +150,17 @@ impl StudioView {
         // Said once, above everything it locks.
         let elsewhere = live.and_then(Target::settings_elsewhere);
         self.said = elsewhere;
-        let layouts = elsewhere.is_none().then(|| self.input_layouts(cfg, p, cx));
-        let keyboard = self.rows(group(KEYBOARD), cfg, p, cx);
-        let mouse = self.rows(group(MOUSE), cfg, p, cx);
-        let touchpad = self.rows(group(TOUCHPAD), cfg, p, cx);
-        let cursor = self.input_cursor_link(cfg, p, cx);
-        let focus_rows = self.rows(group(FOCUS), cfg, p, cx);
+        let mut body: Vec<AnyElement> = vec![div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(status)).into_any_element()];
+        if tab.slug == "keyboard" && elsewhere.is_none() {
+            let layouts = self.input_layouts(cfg, p, cx);
+            body.push(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Keyboard layouts"), p)).child(layouts).into_any_element());
+        }
+        body.push(self.tab_rows(tab, cfg, p, cx));
+        if tab.slug == "mouse" {
+            body.push(self.input_cursor_link(cfg, p, cx));
+        }
         self.said = None;
-        let section = |title: String, body: Vec<AnyElement>| div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(title, p)).children(body);
-        div()
-            .row()
-            .flex_col()
-            .gap(px(SPACE_26_PX))
-            .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(status)))
-            .children(layouts.map(|layouts| section(t("Keyboard layouts").into(), vec![layouts])))
-            .child(keyboard)
-            .child(super::grid::pair(self.page.column_w, DIM_320_PX, SPACE_14_PX, div().flex_1().child(mouse), div().flex_1().child(touchpad)))
-            .child(cursor)
-            .child(focus_rows)
-            .into_any_element()
+        self.section_page("input-tabs", tab, body, p, window, cx)
     }
 
     fn input_layouts(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -202,6 +193,7 @@ impl StudioView {
                 }),
                 cx,
             );
+            label.update(cx, |f, _| f.set_min_width(LABEL_FIELD_W_PX));
             let mover = |id: String, glyph: &'static str, to: Option<usize>, cx: &mut Context<Self>| {
                 div()
                     .id(SharedString::from(id))
@@ -336,7 +328,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .child(div().size(px(DIM_34_PX)).rounded(px(RADIUS_11_PX)).row().items_center().justify_center().flex_none().bg(p.surface_container_high.hsla()).child(icon("pointer", ICON_16_PX, p.primary)))
+                    .child(crate::app::grouped::mark("pointer", p.on_surface_variant))
                     .child(div().flex_1().min_w(px(0.0)).child(heading(t("Cursor theme, size and hiding are in Themes → Cursor"), now, p)))
                     .child(super::compositor_page::button("input-cursor-open", "arrow", t("Open"), true, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_cursor_section(cx)))),
             )
@@ -347,6 +339,7 @@ impl StudioView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::registry::{self, system_settings::{FOCUS, KEYBOARD, MOUSE, TOUCHPAD}};
 
     #[test]
     fn every_input_group_has_rows() {

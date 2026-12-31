@@ -24,7 +24,7 @@ use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
 use super::plugin_modal::{ModalView, has_settings};
-use super::plugin_pool::{Menu, MenuFor, zone_title};
+use super::plugin_pool::{Menu, MenuFor};
 use super::{StudioView, plugin_icon, plugin_tile};
 use crate::tokens::*;
 
@@ -55,6 +55,11 @@ impl PresetSelection {
             style: bar.style,
             items: [bar.left.clone(), bar.center.clone(), bar.right.clone()],
         });
+    }
+
+    /// The name of the preset the bar looks like now, if it is one's.
+    pub(super) fn name(&mut self, config: &ShellConfig) -> Option<&'static str> {
+        self.active(config).and_then(|at| PRESETS.get(at)).map(|preset| preset.name)
     }
 
     fn active(&mut self, config: &ShellConfig) -> Option<usize> {
@@ -114,6 +119,44 @@ impl Lane {
             Lane::Sidebar => c.sidebar.tabs.first_mut().map(|t| &mut t.cards),
             Lane::Tab(i) => c.sidebar.tabs.get_mut(i).map(|t| &mut t.cards),
             Lane::Tray => None,
+        }
+    }
+
+    /// The hidden items of the bar this zone is on; `None` off the bars.
+    fn hidden(self, c: &mut ShellConfig) -> Option<&mut Vec<String>> {
+        match self {
+            Lane::Left | Lane::Center | Lane::Right => Some(&mut c.bar_mut().hidden_items),
+            Lane::Side(right, _) => Some(&mut c.side_bars.side_mut(right).hidden_items),
+            Lane::Sidebar | Lane::Tab(_) | Lane::Tray => None,
+        }
+    }
+
+    /// Whether `id` is hidden on this zone's bar.
+    pub(super) fn hides(self, c: &ShellConfig, id: &str) -> bool {
+        let hidden = match self {
+            Lane::Left | Lane::Center | Lane::Right => &c.bar().hidden_items,
+            Lane::Side(right, _) => &c.side_bars.side(right).hidden_items,
+            Lane::Sidebar | Lane::Tab(_) | Lane::Tray => return false,
+        };
+        hidden.iter().any(|x| x == id)
+    }
+
+    /// Whether items of this zone can be hidden (the bars' can).
+    pub(super) fn can_hide(self) -> bool {
+        matches!(self, Lane::Left | Lane::Center | Lane::Right | Lane::Side(..))
+    }
+}
+
+/// Hides `id` on `lane`'s bar, or shows it again where it was.
+pub(super) fn set_hidden(id: &str, lane: Lane, hide: bool, cx: &mut App) {
+    update_config(cx, |c| with_selected_bar(c, |c| set_hidden_in(c, id, lane, hide)));
+}
+
+fn set_hidden_in(c: &mut ShellConfig, id: &str, lane: Lane, hide: bool) {
+    if let Some(hidden) = lane.hidden(c) {
+        hidden.retain(|x| x != id);
+        if hide {
+            hidden.push(id.to_string());
         }
     }
 }
@@ -192,6 +235,10 @@ pub(crate) fn place_in(c: &mut ShellConfig, id: &str, from: Lane, to: Lane, inde
     {
         *i -= 1;
     }
+    // A hidden item stays hidden where you move it; one you add shows.
+    let hidden = from.hides(c, id);
+    set_hidden_in(c, id, from, false);
+    set_hidden_in(c, id, to, hidden);
     if from == Lane::Sidebar && to == Lane::Tray {
         for tab in &mut c.sidebar.tabs {
             tab.cards.retain(|x| x != id);
@@ -272,8 +319,6 @@ const LANE_MIN_H_TALL_PX: f32 = 120.0;
 /// A zone item's height and artwork.
 const ZONE_ITEM_H_PX: f32 = DIM_34_PX;
 const ZONE_TILE_PX: f32 = DIM_20_PX;
-/// The bar's three zones sit side by side while each gets this much.
-const ZONE_MIN_W_PX: f32 = DIM_200_PX;
 /// A preset's tiny bar drawing marks each item of a zone with a dot this
 /// big, this far apart (a busy zone draws longer).
 const MOCK_ITEM_PX: f32 = 4.0;
@@ -613,9 +658,10 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
             .collect::<Vec<_>>()
     };
     // The items you added yourself, before anything moves: they stay.
-    let (mine, shown_before) = (
+    let (mine, shown_before, hidden) = (
         mandara_config::bar_items::yours(c),
         mandara_config::bar_items::showing(c),
+        mandara_config::bar_items::hidden(c),
     );
     match p.style {
         // A style sets the layout, edge and height with its look (and,
@@ -646,6 +692,7 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
             rail: p.style.and_then(BarStyle::rail).map(|r| r.map(pick)),
         };
         let placed = mandara_config::bar_items::lay_out(c, &layout, shown_before, &mine);
+        hidden.keep(c);
         match p.style {
             Some(style) => style.switch_on_placed(c, &placed),
             // Placing a plugin turns it on, as dropping it in does.
@@ -720,23 +767,22 @@ const SIDE_STYLE_NAMES: [&str; 4] = [
 
 impl StudioView {
     /// One item of a zone: grip, artwork, name, "off" while the plugin is
-    /// off, a way to its settings if it has any, and × to take it off. Drag to reorder or move it (dropping on
-    /// an item inserts before it); click for the plugin menu.
+    /// off, a way to its settings if it has any, an eye to hide it for now
+    /// and × to take it off. Drag to reorder or move it (dropping on an
+    /// item inserts before it); click for the plugin menu.
     fn zone_item(
         &self,
         id: &str,
         lane: Lane,
         index: usize,
         len: usize,
+        cfg: &ShellConfig,
         scale: f32,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let registry = cx.global::<PluginRegistry>();
-        let enabled = {
-            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
-            registry.is_enabled(id, &cfg.plugins)
-        };
+        let (enabled, hidden) = (registry.is_enabled(id, &cfg.plugins), lane.hides(cfg, id));
         let manifest = registry.manifest(id);
         let name = manifest.map_or_else(|| id.to_string(), |m| m.display_name());
         let ic = plugin_icon(id);
@@ -773,8 +819,32 @@ impl StudioView {
                     this.open_plugin(&id, ModalView::Settings, window, cx);
                 }))
         });
+        let eye = lane.can_hide().then(|| {
+            let id = id.to_string();
+            let label = if hidden { t("Show") } else { t("Hide") };
+            let named = if hidden { tf("Show {name}", &[("name", &name)]) } else { tf("Hide {name}", &[("name", &name)]) };
+            super::keyboard::key_target(div().id(SharedString::from(format!("zone-hide-{lane:?}-{id}"))), p)
+                .size(px(DIM_22_PX))
+                .flex_none()
+                .rounded_full()
+                .row()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(!hidden, |el| el.opacity(ALPHA_45).group_hover("zone-item", |s| s.opacity(1.0)))
+                .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_10).hsla()))
+                .role(gpui::Role::Button)
+                .aria_label(named)
+                .tooltip(super::compositor_page::tip(label, p))
+                .child(icon(if hidden { "eye-off" } else { "eye" }, ICON_12_PX, p.on_surface_variant))
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    set_hidden(&id, lane, !hidden, cx);
+                })
+        });
+        let shows = enabled && !hidden;
         let tile = match manifest {
-            Some(m) => plugin_tile(m, ZONE_TILE_PX, enabled, scale, p),
+            Some(m) => plugin_tile(m, ZONE_TILE_PX, shows, scale, p),
             None => div()
                 .size(px(ZONE_TILE_PX))
                 .flex_none()
@@ -797,18 +867,11 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_8_PX))
             .cursor_grab()
-            .bg(p.surface_base.hsla())
-            .border_1()
-            .border_color(p.on_surface.with_alpha(ALPHA_8).hsla())
-            .shadow(mandara_core::glass_rim(
-                p.specular_rim_light,
-                p.specular_rim_shadow,
-            ))
-            .hover(|s| s.border_color(p.primary.with_alpha(ALPHA_60).hsla()))
+            .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
             .child(
                 div()
                     .flex_none()
-                    .opacity(ALPHA_50)
+                    .opacity(ALPHA_25)
                     .group_hover("zone-item", |s| s.opacity(1.0))
                     .child(icon("grid", ICON_11_PX, p.on_surface_variant)),
             )
@@ -820,7 +883,7 @@ impl StudioView {
                     .truncate()
                     .text_size(px(TEXT_12_5_PX))
                     .font_weight(FontWeight::MEDIUM)
-                    .when(!enabled, |el| el.text_color(p.on_surface_variant.hsla()))
+                    .when(!shows, |el| el.text_color(p.on_surface_variant.hsla()))
                     .child(name),
             )
             .when(!enabled, |el| {
@@ -836,6 +899,7 @@ impl StudioView {
                 )
             })
             .children(gear)
+            .children(eye)
             .child(
                 div()
                     .id(SharedString::from(format!("zone-rm-{lane:?}-{id}")))
@@ -879,14 +943,15 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// A zone (a bar zone, a side bar group, a sidebar tab): its title and
-    /// count, then its items stacked top to bottom in order. Dropping on
+    /// A zone (a bar zone, a side bar group, a sidebar tab), a part of the
+    /// card it is on: its title and count, then its items stacked top to bottom in order. Dropping on
     /// the zone's free space appends.
     pub(super) fn lane(
         &self,
         lane: Lane,
         title: &'static str,
         ids: &[String],
+        cfg: &ShellConfig,
         tall: bool,
         scale: f32,
         p: &MandaraPalette,
@@ -896,7 +961,7 @@ impl StudioView {
         let items: Vec<AnyElement> = ids
             .iter()
             .enumerate()
-            .map(|(i, id)| self.zone_item(id, lane, i, len, scale, p, cx))
+            .map(|(i, id)| self.zone_item(id, lane, i, len, cfg, scale, p, cx))
             .collect();
         div()
             .id(SharedString::from(format!("lane-{lane:?}")))
@@ -911,8 +976,7 @@ impl StudioView {
             .pb(px(SPACE_12_PX))
             .rounded(px(RADIUS_16_PX))
             .border_1()
-            .border_color(p.on_surface.with_alpha(ALPHA_6).hsla())
-            .bg(p.on_surface.with_alpha(ALPHA_3).hsla())
+            .border_color(gpui::transparent_black())
             .row()
             .flex_col()
             .gap(px(SPACE_4_PX))
@@ -981,45 +1045,25 @@ impl StudioView {
                 .min_w(px(0.0))
                 .row()
                 .flex_col()
-                .gap(px(SPACE_6_PX))
+                .gap(px(SPACE_10_PX))
                 .child(
                     div()
-                        .text_size(px(TEXT_12_PX))
+                        .px(px(SPACE_4_PX))
+                        .text_size(px(TEXT_15_PX))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.primary.hsla())
                         .child(tr(title)),
                 )
                 .child(side_style_row(cfg, right, p))
-                .child(self.lane(
-                    Lane::Side(right, SideZone::Top),
-                    tk("Top"),
-                    &settings.top,
+                .child(super::grouped::group(
+                    [(SideZone::Top, tk("Top"), &settings.top), (SideZone::Middle, tk("Middle"), &settings.middle), (SideZone::Bottom, tk("Bottom"), &settings.bottom)]
+                        .map(|(zone, title, ids)| div().p(px(SPACE_8_PX)).child(self.lane(Lane::Side(right, zone), title, ids, cfg, false, scale, p, cx)).into_any_element())
+                        .into(),
                     false,
-                    scale,
                     p,
-                    cx,
-                ))
-                .child(self.lane(
-                    Lane::Side(right, SideZone::Middle),
-                    tk("Middle"),
-                    &settings.middle,
-                    false,
-                    scale,
-                    p,
-                    cx,
-                ))
-                .child(self.lane(
-                    Lane::Side(right, SideZone::Bottom),
-                    tk("Bottom"),
-                    &settings.bottom,
-                    false,
-                    scale,
-                    p,
-                    cx,
                 ))
         };
-        let left = show_left.then(|| side(false, tk("Left side bar")));
-        let right = show_right.then(|| side(true, tk("Right side bar")));
+        let left = show_left.then(|| side(false, tk("Left regular sidebar")));
+        let right = show_right.then(|| side(true, tk("Right regular sidebar")));
         let lanes = div()
             .ltr_row()
             .when(self.stack_rows, |el| el.flex_col())
@@ -1038,15 +1082,13 @@ impl StudioView {
             .into_any_element()
     }
 
-    pub(super) fn bar_designer(
+    /// Studio → Bars → Presets: a card per ready-made bar.
+    pub(super) fn bar_presets(
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = window.scale_factor();
-        let vertical = cfg.bar().position.is_vertical();
         let replace_items = self.designer.replace_items;
         let selected = self.designer.preset_selection.active(cfg);
 
@@ -1054,14 +1096,14 @@ impl StudioView {
         let mut presets: Vec<AnyElement> = Vec::with_capacity(PRESETS.len());
         for (i, preset) in PRESETS.iter().enumerate() {
             let active = selected == Some(i);
-            // A tiny drawing of the preset's bar (physical sides: never mirrored).
+            // A tiny drawing of the preset's bar, mirrored as the bar is.
             // A zone: a dot per item, on a glass pill of its own when the
             // groups float, or on its soft capsule inside the bar
             // (`bar.capsules`: Notch, Productive).
             let pill = |items: &[&str], floating: bool| {
                 div()
                     .flex_none()
-                    .ltr_row()
+                    .row()
                     .items_center()
                     .gap(px(MOCK_ITEM_GAP_PX))
                     .when(floating, |el| {
@@ -1137,7 +1179,7 @@ impl StudioView {
                             .rounded(px(RADIUS_4_PX))
                             .bg(p.surface_container_high.hsla())
                             .px(px(SPACE_4_PX))
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(pill(preset.left, false))
@@ -1150,7 +1192,7 @@ impl StudioView {
                             .rounded_b(px(RADIUS_6_PX))
                             .bg(p.surface_container_high.hsla())
                             .px(px(SPACE_4_PX))
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(pill(preset.left, false))
@@ -1158,7 +1200,7 @@ impl StudioView {
                             .child(pill(preset.right, false)),
                         BarLayout::FloatingPills => div()
                             .h(px(DIM_12_PX))
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .justify_between()
                             .child(pill(preset.left, true))
@@ -1213,84 +1255,16 @@ impl StudioView {
         let presets = super::grid::fit(self.page.column_w, BAR_PRESET_GRID)
             .balanced(presets.len())
             .render(presets);
-
-        // The bar's zones as columns, items stacked in order. Left / Center
-        // / Right are screen sides, not reading order (Top / Middle /
-        // Bottom on a bar standing on a side edge); they stack on narrow
-        // pages.
-        let side_by_side =
-            self.page.column_w - 2.0 * SPACE_10_PX - 2.0 * SPACE_8_PX >= 3.0 * ZONE_MIN_W_PX;
-        let bar = div()
-            .rounded(px(RADIUS_20_PX))
-            .p(px(SPACE_10_PX))
-            .bg(p.surface_container.hsla())
-            .ltr_row()
-            .when(!side_by_side, |el| el.flex_col())
-            .gap(px(SPACE_8_PX))
-            .child(self.lane(
-                Lane::Left,
-                zone_title(Lane::Left, vertical),
-                &cfg.bar().left,
-                false,
-                scale,
-                p,
-                cx,
-            ))
-            .child(self.lane(
-                Lane::Center,
-                zone_title(Lane::Center, vertical),
-                &cfg.bar().center,
-                false,
-                scale,
-                p,
-                cx,
-            ))
-            .child(self.lane(
-                Lane::Right,
-                zone_title(Lane::Right, vertical),
-                &cfg.bar().right,
-                false,
-                scale,
-                p,
-                cx,
-            ));
-        let bar = bar.into_any_element();
-        let pool = self.plugin_pool(cfg, p, window, cx);
-        let menu = self.plugin_menu(cfg, p, window, cx);
-        let header = |title: &'static str, sub: &'static str| {
-            div()
-                .px(px(SPACE_6_PX))
-                .row()
-                .flex_col()
-                .gap(px(SPACE_3_PX))
-                .child(
-                    div()
-                        .text_size(px(TEXT_12_PX))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.primary.hsla())
-                        .child(t(title)),
-                )
-                .child(
-                    div()
-                        .text_size(px(TEXT_11_5_PX))
-                        .text_color(p.on_surface_variant.hsla())
-                        .child(mandara_ui::bidi::paragraph(t(sub))),
-                )
-        };
         div()
             .row()
             .flex_col()
             .gap(px(SPACE_12_PX))
-            .child(header(tk("Presets"), tk("Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.")))
+            .child(super::grouped::header(t("Presets"), Some(t("Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.").into()), Vec::new(), p))
             .child(super::compositor_page::chip("bar-preset-replace-items", t("Use the preset's items"), replace_items, p).self_start().on_click(cx.listener(|this, _, _, cx| {
                 this.designer.replace_items = !this.designer.replace_items;
                 cx.notify();
             })))
             .child(presets)
-            .child(header(tk("Layout designer"), tk("Drag items to reorder them or move them between zones; click one for more")))
-            .child(bar)
-            .child(pool)
-            .children(menu)
             .into_any_element()
     }
 }
@@ -1393,6 +1367,31 @@ mod tests {
         assert_eq!(c.bar().right, ["audio", "clock", "session"]);
         place_in(&mut c, "clock", Lane::Right, Lane::Tray, None);
         assert_eq!(c.bar().right, ["audio", "session"]);
+    }
+
+    #[test]
+    fn a_hidden_item_keeps_its_place_and_follows_its_moves() {
+        let mut c = bar();
+        set_hidden_in(&mut c, "workspaces", Lane::Left, true);
+        set_hidden_in(&mut c, "workspaces", Lane::Left, true);
+        assert_eq!(c.bar().left, ["launcher", "workspaces", "active-window"]);
+        assert_eq!(c.bar().hidden_items, ["workspaces"], "once");
+        assert!(Lane::Left.hides(&c, "workspaces") && !c.bar().shows_item("workspaces"));
+        // Moved, it stays hidden, also from one bar to another.
+        place_in(&mut c, "workspaces", Lane::Left, Lane::Right, Some(0));
+        assert!(Lane::Right.hides(&c, "workspaces"));
+        let side = Lane::Side(true, SideZone::Top);
+        place_in(&mut c, "workspaces", Lane::Right, side, None);
+        assert!(side.hides(&c, "workspaces") && c.bar().hidden_items.is_empty());
+        set_hidden_in(&mut c, "workspaces", side, false);
+        assert!(c.side_bars.side(true).shows_item("workspaces"));
+        // Taken off and added again, it shows.
+        set_hidden_in(&mut c, "clock", Lane::Center, true);
+        place_in(&mut c, "clock", Lane::Center, Lane::Tray, None);
+        assert!(c.bar().hidden_items.is_empty());
+        place_in(&mut c, "clock", Lane::Tray, Lane::Center, None);
+        assert!(c.bar().shows_item("clock"));
+        assert!(!Lane::Tab(0).can_hide() && !Lane::Tray.can_hide());
     }
 
     #[test]

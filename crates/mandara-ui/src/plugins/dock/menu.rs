@@ -14,6 +14,8 @@
 //! switches and Dock settings. The launcher button's own menu opens the
 //! launcher, adds apps or removes the button.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -223,9 +225,11 @@ pub fn rows(item: &Item, options: bool, facts: &Facts) -> Vec<Row> {
 }
 
 /// A desktop action that duplicates the built-in "New Window" row.
-fn is_new_window(a: &crate::apps::DesktopAction) -> bool {
+pub(crate) fn is_new_window(a: &crate::apps::DesktopAction) -> bool {
     let name = a.name.trim();
-    a.id.eq_ignore_ascii_case("new-window") || name.eq_ignore_ascii_case("New Window") || name == t("New Window")
+    // `new-window`, `NewWindow`, `new_window`: the name may be translated.
+    let id = a.id.bytes().filter(u8::is_ascii_alphanumeric).map(|b| b.to_ascii_lowercase());
+    id.eq(*b"newwindow") || name.eq_ignore_ascii_case("New Window") || name == t("New Window")
 }
 
 /// The menu of empty dock space.
@@ -473,16 +477,13 @@ impl DockMenu {
             MenuAction::EmptyTrash => {
                 // Two clicks: the first arms (the row turns into the
                 // confirmation), the second empties.
-                match super::stacks::empty_trash_confirmed(false, cx) {
-                    Ok(None) => {
-                        self.facts.trash_items = super::stacks::trash_count(cx);
-                        self.confirming = true;
-                        cx.notify();
-                        return;
-                    }
-                    Ok(Some(n)) => tracing::info!("dock: emptied the Trash ({n} items)"),
-                    Err(err) => tracing::warn!("dock: {err}"),
+                if !super::stacks::confirm_empty_trash(cx) {
+                    self.facts.trash_items = super::stacks::trash_count(cx);
+                    self.confirming = true;
+                    cx.notify();
+                    return;
                 }
+                super::stacks::empty_trash(cx);
             }
             MenuAction::Restore(id) => {
                 windows.read(cx).send(ToplevelCommand::SetMinimized(id, false));
@@ -642,11 +643,21 @@ impl Global for Menu {}
 
 /// Opens `item`'s menu (or the dock menu when `space`) over `anchor` in
 /// output coordinates.
-pub fn open(item: Item, space: bool, force: bool, monitor: String, anchor: (f32, f32, f32, f32), cx: &mut App) {
+pub fn open(mut item: Item, space: bool, force: bool, monitor: String, anchor: (f32, f32, f32, f32), cx: &mut App) {
     let cfg = config(cx).read(cx).get().dock.clone();
     if let Some(h) = cx.try_global::<Menu>().and_then(|m| m.0) {
         let _ = h.update(cx, |_, window, _| window.remove_window());
         super::popover_closed(h.into(), cx);
+    }
+    // The dock leaves its items as they are while windows only change
+    // their titles; the menu lists them by their latest.
+    if let Some(windows) = crate::windows::windows(cx) {
+        let list = windows.read(cx).list();
+        for w in &mut item.windows {
+            if let Some(now) = list.iter().find(|now| now.id == w.id) {
+                w.title.clone_from(&now.title);
+            }
+        }
     }
     let desktop_id = item.desktop.as_ref().map(|d| d.id.clone());
     let facts = Facts {
@@ -679,6 +690,13 @@ pub fn open(item: Item, space: bool, force: bool, monitor: String, anchor: (f32,
 mod tests {
     use super::*;
     use mandara_services::toplevels::Toplevel;
+
+    #[test]
+    fn a_new_window_action_is_known_by_its_id_in_any_language() {
+        let is = |id: &str, name: &str| is_new_window(&crate::apps::DesktopAction { id: id.into(), name: name.into(), exec: String::new() });
+        assert!(is("new-window", "Neues Fenster") && is("NewWindow", "Neues Fenster") && is("open", "New Window"));
+        assert!(!is("new-private-window", "New Private Window") && !is("window", "Window"));
+    }
 
     fn item(pinned: bool, windows: usize) -> Item {
         let desktop = crate::apps::App { id: "org.demo.beta".into(), name: "Beta".into(), exec: "beta %U".into(), actions: vec![crate::apps::DesktopAction { id: "private".into(), name: "New Private Window".into(), exec: "beta --private".into() }], ..Default::default() };

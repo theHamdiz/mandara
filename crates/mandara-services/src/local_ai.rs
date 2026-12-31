@@ -231,7 +231,7 @@ pub fn base(url: &str) -> String {
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+    mandara_install::http::config_builder()
         .timeout_connect(Some(CONNECT_TIMEOUT))
         .timeout_global(Some(timeout))
         .max_redirects(0)

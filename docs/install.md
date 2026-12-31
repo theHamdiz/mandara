@@ -127,8 +127,9 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-greeter` | Keep your login screen |
 | `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
 | `--no-playhead` | Don't install [Playhead](#music-app-playhead), Mandara's Music app |
+| `--con` | Also install [con](#terminal-app-con), a terminal |
 | `--no-icons` | Don't install [Colloid](#icons-colloid), Mandara's icon set |
-| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
+| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl\|zoolander` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
@@ -139,7 +140,7 @@ With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
 (the cursor suggests one you already have; the row stays on *detect
 automatically* until you choose) and switches autostart and the login screen
-on or off, as well as the Files and Music apps, before anything is installed. Every choice there is also a
+on or off, as well as the Files, Music and Terminal apps (con starts at *no*), before anything is installed. Every choice there is also a
 flag: one you pass is left out of the menu, and `--yes`, `--dry-run` or a
 run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
@@ -147,7 +148,7 @@ or Ctrl-C leaves it without changing anything.
 
 `mandara uninstall` removes the binary, its companions and the desktop entry
 and empties the compositor drop-ins; your settings are kept. If Mandara
-installed skwir or Playhead, it asks about each whether to remove that too
+installed skwir, Playhead or con, it asks about each whether to remove that too
 (the answer is no unless you say yes).
 
 The on-device AI agent is an optional [companion](command-agent.md#companions),
@@ -183,6 +184,27 @@ plain file: a link finds its companions beside its target, so there (and
 when you asked for the agent with `--companion agent`) building the
 matching `mandara-agent` is the only way on.
 
+### Studio still shows the old version
+
+If you updated in a terminal and Studio → About keeps showing the older
+version, your desktop starts another copy of Mandara, usually one put in
+`/usr/local/bin`. Only root can change that one, so it can't update itself.
+Make its path lead to the copy you installed, then log in again. `mandara
+install` prints this command with the right path when it finds another copy;
+if you installed with `--prefix`, yours is `<prefix>/bin/mandara`:
+
+```sh
+target="$HOME/.local/bin/mandara"
+test -x "$target" && sudo ln -sf "$target" /usr/local/bin/mandara
+```
+
+Do this only on a computer nobody else uses: from then on, `sudo mandara`
+runs the file in your home. On a shared computer, remove the old copy instead
+(`sudo rm /usr/local/bin/mandara`) and have your desktop start
+`~/.local/bin/mandara run`.
+
+`type -a mandara` lists every copy you have.
+
 ### Updating from 0.55 or earlier
 
 Up to 0.55, the AI Shell Agent, the wallpaper generator and Boot look were
@@ -210,7 +232,7 @@ they stay in step with Mandara.
 
 ### Files app (skwir)
 
-[skwir](https://github.com/skwir-org/skwir) is Mandara's Files app. On a
+<img src="../assets/apps/skwir.svg" width="20" height="20" alt=""> [skwir](https://github.com/skwir-org/skwir) is Mandara's Files app. On a
 home-folder install for 64-bit Intel and AMD Linux with glibc (the one
 build skwir publishes for Linux), `mandara install` downloads skwir's latest
 release (never a pre-release), checks it against the release's
@@ -264,7 +286,7 @@ would leave Flatpak and Snap apps without an Open or Save dialog.
 
 ### Music app (Playhead)
 
-[Playhead](https://github.com/edinabazi/playhead) is Mandara's Music app: a
+<img src="../assets/apps/playhead.png" width="20" height="20" alt=""> [Playhead](https://github.com/edinabazi/playhead) is Mandara's Music app: a
 player for the music files on your computer. On a home-folder install for
 64-bit Intel, AMD or Arm Linux with glibc, `mandara install` downloads
 Playhead's latest release (never a pre-release), checks it against the
@@ -286,8 +308,9 @@ updates itself, so you're told about each version only once.
   remove it in Studio → About, or with `mandara update playhead remove`.
 - **Your music stays yours.** Your music files, library and Playhead's
   settings are never touched, also when you remove the copy.
-- **Usage data:** whether Playhead shares anonymous usage is Playhead's own
-  setting, in its Settings → General → *Share anonymous usage*.
+- **Usage data:** the copy Mandara installs shares no anonymous usage unless
+  you turn it on in Playhead's Settings → General → *Share anonymous usage*.
+  Settings you already had in Playhead stay as they are.
 - **Already have Playhead?** If your system installed it, or you run its
   AppImage or a copy of your own, Mandara leaves it to you and never installs
   a second one.
@@ -295,6 +318,36 @@ updates itself, so you're told about each version only once.
   Playhead; get it from Playhead's own releases.
 - **In a terminal:** `mandara update playhead` shows what's installed and the
   latest release, `mandara update playhead apply` installs or updates it.
+
+### Terminal app (con)
+
+<img src="../assets/apps/con.png" width="20" height="20" alt=""> [con](https://github.com/nowledge-co/con-terminal) is a terminal built with the
+same toolkit as Mandara. It's yours to add; Mandara never installs it by
+itself, and your terminal stays the one you chose. For 64-bit Intel, AMD and
+Arm Linux with glibc, on a home-folder install:
+
+- **Add it:** the Terminal app row of the setup screen, `mandara install --con`,
+  **Install** in Studio → Applications → Mandara apps, or
+  `mandara update con apply`.
+- **Make it your terminal:** **Use as my terminal** in the same row, or choose
+  it in Studio → Applications → Defaults.
+- **What it installs:** con's latest release, checked against its
+  `SHA256SUMS-linux.txt`, in `~/.local/share/mandara/apps/con`, with its desktop
+  entry and icon in `~/.local/share`. con's releases are betas for now.
+- **How it starts:** as a plain terminal, with con's AI panel closed until you
+  open it, and in *CaskaydiaCove Nerd Font Mono*, Mandara's own monospace font,
+  if it's installed. A font you chose in con wins, and Mandara never writes con's
+  settings.
+- **Your colors:** switch con on in Studio → Templates → Mandara apps, then
+  choose *mandara* once in con's settings, under Appearance. Open windows follow
+  your theme from con 0.1.0-beta.249; older versions after a restart.
+- **Updates:** with Mandara's other checks, from Studio → About or
+  `mandara update con apply`. `mandara msg apps con off` (`[apps] con = false`)
+  stops them. This copy never updates itself.
+- **Remove it:** in the same row, or with `mandara update con remove`. con's
+  settings stay.
+- **Already have con?** Mandara leaves it to you and never installs a second
+  one.
 
 ### Icons: Colloid
 
@@ -338,14 +391,14 @@ The setup screen's *Compositor* row covers this in a terminal: leave it on
 back to this numbered list. It still needs an interactive terminal for your
 answer, but it does not need arrow keys or the setup screen.
 
-When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl is
+When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl or Zoolander is
 installed, the installer
 lists the ones your distribution's own repositories carry and asks which
 to install, with the first one as the recommended default:
 
 ```text
 ==> Installing a compositor
-    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl).
+    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl, Zoolander).
       1) MangoWM (recommended) · mangowm
       2) Niri · niri
       3) Hyprland · hyprland
@@ -436,6 +489,12 @@ fresh clone always builds the newest release. Every
 [release](https://github.com/theHamdiz/mandara/releases) also attaches a
 ready `PKGBUILD` for `mandara-shell-bin`: download it into an empty folder
 and run `makepkg -si`.
+
+`mandara-shell-bin` follows the processor in your `makepkg.conf`: with
+`-march=x86-64-v3` or `-march=x86-64-v4`, or with `-march=native` on a
+processor that has AVX2, it packages the x86-64-v3 build, and the plain one
+otherwise. The two source recipes use your `RUSTFLAGS`
+(`/etc/makepkg.conf.d/rust.conf`).
 
 The package installs the `mandara` binary, the Studio desktop entry and
 icon, and the lock screen's PAM file (`/etc/pam.d/mandara-lock`). Then hook
@@ -673,9 +732,10 @@ Or install it into your profile with
 After every release, prebuilt Mandara goes to the binary cache
 `https://mandara.cachix.org`, built against the current `nixos-26.05`,
 `nixos-unstable` and `nixos-25.11` channels and against Mandara's own lock
-file. When your Nixpkgs revision matches one of those and that build has
-finished uploading, Nix downloads Mandara instead of compiling it; otherwise
-it builds from source as before.
+file. The upload takes a few hours after a version appears. When your Nixpkgs
+revision matches one of those builds and it has finished uploading, Nix
+downloads Mandara instead of compiling it; otherwise it builds from source,
+which needs about 16 GB of memory (RAM and swap together).
 
 - `nix run` and `nix profile install` ask whether to use the cache. Nix only
   honours the answer for
@@ -694,6 +754,42 @@ it builds from source as before.
   then restart the Nix daemon with your service manager
   (`sudo systemctl restart nix-daemon` on systemd). A single-user install
   has no daemon and reads the file on its next run.
+
+#### Always download, never compile
+
+On a laptop or any machine you'd rather not compile on, follow the
+`nix-cached` branch and use Mandara's own build of itself. The branch moves
+to a new version only once that version is ready to download, and the package
+doesn't depend on your Nixpkgs revision:
+
+```nix
+# flake.nix: no `follows` line for Mandara here
+inputs.mandara.url = "github:theHamdiz/mandara/nix-cached";
+```
+
+```nix
+# your NixOS configuration
+nix.settings.extra-substituters = [ "https://mandara.cachix.org" ];
+nix.settings.extra-trusted-public-keys = [
+  "mandara.cachix.org-1:oOp26vScHzVwCDKAGScpvgPFE8r06UQpDyCdA5u1gh8="
+];
+```
+
+Rebuild once with only the cache added, so that Nix knows about it, then turn
+Mandara on:
+
+```nix
+programs.mandara = {
+  enable = true;
+  package = inputs.mandara.packages.${pkgs.stdenv.hostPlatform.system}.mandara;
+};
+```
+
+(`inputs` must reach your modules, for example with
+`specialArgs = { inherit inputs; };`.) To look before you build, run
+`nix build --dry-run github:theHamdiz/mandara/nix-cached`: it should say the
+paths "will be fetched", with no `mandara-….drv` to build. The cache holds
+64-bit Intel and AMD builds.
 
 ### NixOS module
 
@@ -841,7 +937,7 @@ nothing in the read-only config; it prints the line to add instead.
 
 ## Compositors
 
-Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll and dwl** (River 0.3, `river-classic`; see below).
+Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl and Zoolander** (River 0.3, `river-classic`; see below).
 `mandara setup` (run by the installer) hooks Mandara into your compositor
 with **one include line** in your own config, writes everything else to
 `~/.config/mandara/generated/`, starts Mandara at login with an absolute
@@ -849,7 +945,7 @@ path, and checks the result with the compositor's own validator
 (`mango -p`, `niri validate`, `Hyprland --verify-config`,
 `umbriel config validate`, `sway --validate`, `scroll --validate`), rolling
 back if it objects
-(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle and dwl do not use include lines.** River’s
+(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, dwl and Zoolander do not use include lines.** River’s
 `init` is a program, not a config file, so there is no include line and
 no checker. Mandara never edits `init`; it sends River's settings over
 `river-control` while it runs, and you add the one autostart line
@@ -862,7 +958,9 @@ COSMIC Settings ([labwc](#labwc), [COSMIC](#cosmic)). Jay is followed over
 Wayland protocols and Pinnacle over its own socket; their settings stay in
 Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
 [Pinnacle](#pinnacle)). dwl's settings are in the `config.h` it is built from,
-and it tells Mandara about its tags when it starts it ([dwl](#dwl)).
+and it tells Mandara about its tags when it starts it ([dwl](#dwl)). Zoolander
+is followed over its control socket; its settings are a Lua program of your own
+([Zoolander](#zoolander)).
 
 | | Include line in your config | Autostart |
 |---|---|---|
@@ -882,6 +980,7 @@ and it tells Mandara about its tags when it starts it ([dwl](#dwl)).
 | **Jay** | none: its settings stay in `~/.config/jay/config.toml`; an opt-in template can set its colours | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
 | **Pinnacle** | none: its settings are your own program in `~/.config/pinnacle` | one line you add to that program ([see below](#pinnacle)) |
 | **dwl** | none: its settings are in the `config.h` it is built from | start dwl with `dwl -s mandara` ([see below](#dwl)) |
+| **Zoolander** | none: its settings are your own Lua program in `~/.config/zoolander` | one line you add to `init.lua` ([see below](#zoolander)) |
 
 The setup picker offers KWin only when `kwin_wayland` is installed, and
 the installer warns when Plasma’s login session is missing
@@ -977,7 +1076,7 @@ Accepting loads `i2c-dev` when needed, records it for future boots, and
 adds your user to the device group if necessary. Log in again after a group
 change, and enable DDC/CI in your monitor's own menu. Existing access in the
 current boot does not skip the startup-module check. Studio → Displays →
-External brightness shows module and permission diagnostics.
+Brightness shows module and permission diagnostics.
 
 NVIDIA's driver doesn't say which of the card's buses belongs to which
 monitor. Mandara then reads each monitor's identity (its EDID) on those buses
@@ -1027,15 +1126,29 @@ Disable Mandara’s **Compositor → Integration → Start at login** setting to
 can't add its own. To open the launcher with a key:
 
 1. Open **System Settings → Keyboard → Shortcuts**.
-2. Choose **Add New → Command or Script** and enter
-   `mandara msg launcher toggle`.
-3. Give it a key. If Plasma says the key is taken, such as **Meta** for its
-   own application launcher, let Mandara have it or pick another.
+2. Choose **Add New → Application** and pick **Mandara Studio**.
+3. Give a key to **Open the launcher**, **Power menu**, **Take a screenshot**
+   or **Lock the screen**. If Plasma says the key is taken, such as **Meta**
+   for its own application launcher, let Mandara have it or pick another.
 
-Nothing happens when you press it? Plasma may not find `mandara`: use the full
-path that `command -v mandara` prints in a terminal. Other commands work the
-same way, for example `mandara msg session menu toggle`; `mandara commands` lists
-them all ([Commands](commands.md)).
+These start Mandara by its full path, so they work wherever it is installed.
+For any other command, choose **Add New → Command or Script** and enter it
+with the full path that `command -v mandara` prints in a terminal, for example
+`/home/you/.local/bin/mandara msg sidebar toggle`: Plasma does not look in
+`~/.local/bin` for a plain `mandara`. `mandara commands` lists them all
+([Commands](commands.md)).
+
+**Two volume pills on Plasma.** Plasma shows its own volume and brightness
+pills next to Mandara's. Turn on **Studio → On-Screen Displays →
+Appearance → Hide Plasma's own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
+under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
+turn it off, turn Mandara's pills off or uninstall Mandara.
+
+**Plasma takes long to appear after you log in.** Mandara Login hands over as
+soon as your password is accepted. If the wait comes after that, try
+**System Settings → Colors & Themes → Splash Screen → None**: Plasma's splash
+screen is known to hold up some Wayland sessions. If it stays slow, open an
+issue with the output of `journalctl --user -b`.
 
 Keep resolution, scaling, arrangement, input, window rules, effects and
 shortcuts in **Plasma System Settings**. Studio explains these limits; its
@@ -1412,6 +1525,44 @@ To open Mandara with a key, add one to `config.h` that runs a command such as
 `mandara msg launcher toggle`, then build dwl again. The Overview action,
 switching the keyboard layout and reloading the config aren't available on dwl.
 
+### Zoolander
+
+[Zoolander](https://docs.otter-shell.org/zoolander/) is recognised by the
+program that owns your display, by `XDG_CURRENT_DESKTOP=Zoolander` and by its
+control socket. Mandara's driver follows Zoolander's published protocol and was
+tested against a stand-in for that socket, not yet with a running Zoolander;
+please [report](https://github.com/theHamdiz/mandara/issues) what you see on
+yours. Its login session appears in Mandara Login like any other.
+
+Zoolander's config is a Lua program of your own, so Mandara writes nothing
+there. To start Mandara with Zoolander, add one line to
+`~/.config/zoolander/init.lua`:
+
+```lua
+zl.on("startup", function() zl.exec_command("mandara") end)
+```
+
+It starts Mandara once, and not again when you reload your config.
+`mandara setup --compositor zoolander` prints the line with Mandara's full
+path.
+
+Mandara follows Zoolander's outputs, workspaces and windows over its control
+socket on one background connection:
+
+- **Click** a workspace to show it on the monitor whose bar you clicked. Two
+  monitors may each have a workspace of the same name.
+- The **layout pill** names the workspace's layout, and a click takes the next
+  one in your config's cycle.
+- Windows can be moved between workspaces, and **Reload compositor** works.
+- Windows on a scratchpad are marked as such, and scratchpads stay out of the
+  bar's workspaces.
+- The shortcut sheet lists the shortcuts of the running config, with the
+  descriptions you gave them.
+
+The bar shows the active keyboard layout, but Zoolander has no request for
+switching it: use the shortcut in your keyboard options. The Config doctor
+never runs your config; Zoolander checks it each time it loads it.
+
 ## Coming from another setup
 
 Mandara never rewrites your compositor config; it only adds one include
@@ -1548,7 +1699,7 @@ attestations:
 | Alpine, Void musl, Chimera (musl tarball) | ✓ | | ✓ |
 | Debian, Ubuntu, Mint, Pop!_OS (`.deb`) | ✓ | | ✓ |
 | Fedora, openSUSE, RHEL family (`.rpm`) | ✓ | | ✓ |
-| Arch, Manjaro, EndeavourOS, CachyOS (`PKGBUILD`) | ✓ | | ✓ |
+| Arch, Manjaro, EndeavourOS, CachyOS (`PKGBUILD`) | ✓ | ✓ | ✓ |
 | FreeBSD 14.4 and newer, 15 included (tarball) | ✓ (amd64) | | |
 
 Plus the bundled plugins, a build manifest per binary (source fingerprint,
@@ -1557,7 +1708,8 @@ releases for [smart updates](apps-and-updates.md#updates-by-binary-patch), one l
 pack per language (`mandara-<v>-<code>.mlang`, and the compressed
 `.mlang.zst` the shell downloads), `update.json` and `SHA256SUMS`. Every
 package and tarball ships all language packs. The installer picks the right build for your system (glibc,
-musl or FreeBSD, x86-64-v3 when your CPU supports it); Gentoo, Solus and other glibc
+musl or FreeBSD, x86-64-v3 when your CPU supports it), and an update moves a
+plain build to the x86-64-v3 one on such a CPU; Gentoo, Solus and other glibc
 systems use the tarball. NixOS builds from source with the
 [flake](#nixos).
 
@@ -1565,7 +1717,7 @@ From a clone, `cargo xtask build && target/release/mandara install`
 installs that checkout (or `mandara install --from-source` builds it).
 
 **Requirements:** Linux or [FreeBSD](#freebsd) with a Wayland compositor (MangoWM, Niri,
-Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll or dwl; the installer can install one), a Vulkan-capable
+Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl or Zoolander; the installer can install one), a Vulkan-capable
 GPU, and PipeWire or PulseAudio for sound features.
 
 ## Versioning

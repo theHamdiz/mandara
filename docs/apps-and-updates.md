@@ -47,6 +47,10 @@ plugin, so you can switch it off or remove it like any other.
 - **Clean removal:** Mandara records every file it installs, so dragging the
   app off the dock or choosing **Uninstall…** removes exactly those files,
   with the same optional leftover cleanup as the uninstaller below.
+- **One list with Skwir:** the Files app installs apps into the same place and
+  the same list (`~/.local/share/mandara/apps/registry.toml`), so each shows and
+  removes what the other installed. Apps it installed before there was a Mandara
+  are read from its own list and carry a *Skwir* badge.
 - **Safe by design:** a dropped file is never run during installation,
   installs are staged and rolled back if anything fails, and a package built
   for another distribution gets a clear explanation instead of a workaround.
@@ -60,7 +64,8 @@ installed|mandara|defaults|startup|launching`):
   DNF / Zypper, XBPS, APK, Portage, eopkg, Nix, Flatpak, Snap, AppImage or a
   local entry), and open, hide, rename or uninstall it.
 - **Mandara apps**: the apps that come along with Mandara, skwir for files and
-  Playhead for music. Open, install or remove each here. Opening the tab asks
+  Playhead for music, and con, a terminal you can add
+  ([details](install.md#terminal-app-con)). Open, install or remove each here. Opening the tab asks
   nothing of the network: press **Check for updates** to see and install a
   newer version of just these apps.
 - **Defaults**, **Startup** (apps at login) and **Launching** (wrapper,
@@ -275,7 +280,9 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   before it, so skipping a few updates still takes the small download. If a
   patch can't be used for any reason (or your version is older than that),
   Mandara falls back to the full download, verified the same way;
-  `mandara update rollback` restores the previous version. The
+  `mandara update rollback` restores the previous version. A plain x86-64
+  install on a processor with AVX2 moves to the x86-64-v3 build with its next
+  update, which is a full download that one time. The
   [companions](command-agent.md#companions) you have follow the same way: a
   patch each, or nothing at all when one didn't change. Full downloads are
   zstd archives, about a quarter smaller than before. Before the
@@ -316,6 +323,9 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   same way: its latest release that carries a `SHA256SUMS` is downloaded,
   checked against it and swapped in as one folder
   ([details](install.md#music-app-playhead)).
+- **And con, if you added it.** The terminal has a row there once it is
+  installed, checked against its `SHA256SUMS-linux.txt`
+  ([details](install.md#terminal-app-con)).
 - **Polite.** Each new version is announced once, background checks respect
   offline mode, and installs owned by a package manager (pacman, apt, dnf)
   are left to it.

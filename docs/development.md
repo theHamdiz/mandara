@@ -152,6 +152,21 @@ truly right, put it on that one item with its reason:
 #[expect(clippy::large_enum_variant, reason = "one per frame; boxing would allocate per frame")]
 ```
 
+## Checks on every pull request
+
+These run by themselves on every pull request and every merge into `main`:
+
+| Workflow | What it checks |
+|---|---|
+| `ci.yml` | Builds, tests and Clippy on x86_64 and ARM64, Alpine, FreeBSD, Nix, the plugins, the website, compositor configs |
+| `lint.yml` | The workflows (actionlint, zizmor), `install.sh` (ShellCheck), and the update tool and example plugin, which are outside the workspace |
+| `codeql.yml` | Security mistakes in the Rust code and the workflows (CodeQL, also weekly) |
+| `audit.yml` | Known vulnerabilities in the dependencies, when a lockfile changes (also weekly) |
+
+Actions are pinned to a commit, with the version in a comment; Dependabot
+updates both. Something zizmor reports that is meant to be so goes into
+`.github/zizmor.yml` with its reason.
+
 ## Nix builds on hosted runners
 
 CI and the Nix cache keep the normal fat-LTO release profile and run one
@@ -222,7 +237,7 @@ runs under a Wayland compositor such as Sway. GPUI draws through Vulkan:
 the GPU's Mesa driver, or lavapipe (`mesa-dri`) in a VM without one.
 
 ```sh
-pkg install rust pkgconf cmake-core gmake wayland wayland-protocols libxkbcommon \
+pkg install rust pkgconf cmake-core gmake nasm wayland wayland-protocols libxkbcommon \
   fontconfig freetype2 vulkan-loader mesa-dri mesa-libs
 cargo build --locked --release -p mandara-app
 ```
@@ -230,8 +245,8 @@ cargo build --locked --release -p mandara-app
 The binary links only FreeBSD's libc, libthr, libm and libgcc_s; Wayland,
 xkbcommon and Vulkan are loaded at run time, and nothing links X11
 (`ldd target/release/mandara | grep -i x11` prints nothing). A release
-build (fat LTO, one codegen unit) needs 13 GiB or more of memory for its
-final link.
+build (fat LTO, one codegen unit) needs about 15 GiB of memory for its
+final link, or 13 GiB and swap.
 
 ## Local checks and cold builds
 

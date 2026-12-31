@@ -19,6 +19,8 @@
 //! icons it decoded are evicted when it closes (except the ones the dock
 //! itself shows), so opening it leaves nothing behind.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -123,6 +125,14 @@ pub fn group_of(categories: &str) -> &'static str {
     GROUPS.iter().find(|(_, keys)| cats.iter().any(|c| keys.iter().any(|k| k.eq_ignore_ascii_case(c)))).map(|(name, _)| *name).unwrap_or(OTHER)
 }
 
+/// The display groups that `apps` fall in, in the groups' order.
+fn groups_in(apps: &[DesktopApp]) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = apps.iter().map(|a| group_of(&a.categories)).collect();
+    out.sort_by_key(|g| group_rank(g));
+    out.dedup();
+    out
+}
+
 /// Where a display group (from [`group_of`]) sorts: the groups' order,
 /// Other last.
 pub fn group_rank(group: &str) -> usize {
@@ -186,6 +196,8 @@ pub struct AppsGrid {
     anchor: (f32, f32, f32, f32),
     position: DockPosition,
     apps: Rc<[DesktopApp]>,
+    /// The categories `apps` fall in (the chips).
+    present: Vec<&'static str>,
     usage: HashMap<String, f64>,
     new_ids: Vec<String>,
     query: String,
@@ -224,6 +236,7 @@ impl AppsGrid {
             let fresh: Rc<[DesktopApp]> = super::picker::installed_apps(cx).into();
             if fresh.len() != this.apps.len() {
                 this.apps = fresh;
+                this.present = groups_in(&this.apps);
                 this.new_ids = new_apps(&this.apps, cx);
                 this.rebuild(cx);
             }
@@ -234,6 +247,7 @@ impl AppsGrid {
             position: dock.position,
             usage: usage_map(cx),
             new_ids: new_apps(&apps, cx),
+            present: groups_in(&apps),
             apps,
             query: String::new(),
             group: None,
@@ -433,7 +447,6 @@ impl AppsGrid {
                 // App icons sit on the shared app-icon shape, like the launcher's.
                 let shape = crate::icon_shape::current(cx);
                 let shaped = |side: f32| crate::icon_shape::plate(shape, side, crate::icon_shape::plate_color(palette), crate::plugins::workspaces::app_icon(&icon_id, crate::icon_shape::inner(shape, side), palette.on_surface, false, palette));
-                let app_icon = shaped(icon_px);
                 let mut tile = div()
                     .id(SharedString::from(format!("apps-{}", a.id)))
                     .relative()
@@ -470,7 +483,7 @@ impl AppsGrid {
                         .pt(px(TILE_PAD_TOP))
                         .pb(px(TILE_PAD_BOTTOM))
                         .gap(px(NAME_GAP))
-                        .child(app_icon)
+                        .child(shaped(icon_px))
                         .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(a.name.clone())))
                         .when_some(badge, |el, b| el.child(div().absolute().top(px(CHIP_GAP)).inset_end(px(CHIP_GAP)).child(b)));
                 }
@@ -568,10 +581,6 @@ impl Render for AppsGrid {
         let fill = sheet::glass(&palette, &dock);
 
         // Category chips (the groups present).
-        let mut present: Vec<&'static str> = GROUPS.iter().map(|(g, _)| *g).filter(|g| self.apps.iter().any(|a| group_of(&a.categories) == *g)).collect();
-        if self.apps.iter().any(|a| group_of(&a.categories) == OTHER) {
-            present.push(OTHER);
-        }
         let chip = |id: SharedString, label: SharedString, on: bool| {
             div()
                 .id(id)
@@ -596,7 +605,7 @@ impl Render for AppsGrid {
             this.group = None;
             this.rebuild(cx);
         })));
-        for g in present {
+        for &g in &self.present {
             chips = chips.child(chip(SharedString::from(format!("apps-chip-{g}")), t(g).into(), self.group == Some(g)).on_click(cx.listener(move |this, _, _, cx| {
                 if this.chips.dragged() {
                     return;

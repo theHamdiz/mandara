@@ -74,6 +74,8 @@ pub struct Market {
     repo_by_id: Rc<HashMap<String, String>>,
     /// The query of the last search (empty = the whole marketplace).
     searched: String,
+    /// Every plugin there is, read with each search.
+    count: Option<u64>,
     /// Releases that failed the compliance check (repository → flag), read
     /// with `installed`.
     pub(super) flags: Rc<BTreeMap<String, Flag>>,
@@ -88,6 +90,8 @@ pub struct Market {
     pub(super) message: Option<(bool, String)>,
     /// Debounced search after typing.
     search_task: Option<gpui::Task<()>>,
+    /// Asks again once the list has aged ([`StudioView::market_stay_fresh`]).
+    fresh_task: Option<gpui::Task<()>>,
 }
 
 impl Market {
@@ -114,6 +118,20 @@ impl Market {
         // next search waited on the cancelled worker before it could begin.
         self.requests.abort();
         self.search_task = None;
+    }
+
+    /// Keeps what the last search found, and how many there are in all.
+    fn keep(&mut self, catalog: Arc<Catalog>, count: Option<u64>) {
+        const CACHED_QUERIES: usize = 4;
+        self.count = count.or(self.count);
+        if self.cached.len() >= CACHED_QUERIES && !self.cached.contains_key(&self.searched)
+            && let Some(old) = self.cached.keys().find(|key| !key.is_empty() && **key != self.searched).cloned() { self.cached.remove(&old); }
+        self.cached.insert(self.searched.clone(), catalog);
+    }
+
+    /// The size of the whole marketplace, whatever is searched for now.
+    fn total(&self) -> Option<usize> {
+        self.count.and_then(|count| usize::try_from(count).ok())
     }
 
     fn reopen(&mut self) {
@@ -202,7 +220,7 @@ impl StudioView {
     fn market_search_next(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.market.requests.begin() else { return; };
         let query = request.key.clone();
-        let mut previous = self.market.cached.get(&query).cloned().unwrap_or_default();
+        let previous = self.market.cached.get(&query).cloned().unwrap_or_default();
         let revision = self.market.local_revision;
         let cancelled = Arc::new(AtomicBool::new(false));
         self.market.cancelled = Some(cancelled.clone());
@@ -214,13 +232,7 @@ impl StudioView {
                 let flags = marketplace::flags();
                 let mut local = Some((installed, flags));
                 match marketplace::search_while(&query, || !cancelled.load(Ordering::Relaxed)) {
-                    Ok(mut found) => {
-                        let closed = std::cell::Cell::new(false);
-                        marketplace::catalog::enrich(&mut found, || !cancelled.load(Ordering::Relaxed) && !closed.get(), |found| {
-                            previous = Arc::new(previous.merge(found.clone()));
-                            if tx.send_blocking((Ok(previous.clone()), local.take())).is_err() { closed.set(true); }
-                        });
-                    }
+                    Ok((found, count)) => { let _ = tx.send_blocking((Ok((Arc::new(previous.merge(found)), count)), local.take())); }
                     // Superseded: do not flash a cancel error on the Community tab.
                     Err(_) if cancelled.load(Ordering::Relaxed) => {}
                     Err(error) => { let _ = tx.send_blocking((Err(error), local.take())); }
@@ -232,12 +244,11 @@ impl StudioView {
                 if this.update(cx, |this, cx| {
                     if !this.market.requests.is_current(&request) { return; }
                     if let Some((installed, flags)) = local { this.market.apply_local(revision, installed, flags); }
-                    this.market.results = Some(result.inspect(|catalog| {
-                        const CACHED_QUERIES: usize = 4;
-                        if this.market.cached.len() >= CACHED_QUERIES && !this.market.cached.contains_key(&this.market.searched)
-                            && let Some(old) = this.market.cached.keys().find(|key| !key.is_empty() && **key != this.market.searched).cloned() { this.market.cached.remove(&old); }
-                        this.market.cached.insert(this.market.searched.clone(), catalog.clone());
+                    this.market.results = Some(result.map(|(catalog, count)| {
+                        this.market.keep(catalog.clone(), count);
+                        catalog
                     }));
+                    this.market_stay_fresh(cx);
                     cx.notify();
                 }).is_err() { break; }
             }
@@ -408,6 +419,22 @@ impl StudioView {
         }
     }
 
+    /// Asks for the list again once it is old, for as long as the Plugins
+    /// page stays open. Left meanwhile, the next visit asks.
+    fn market_stay_fresh(&mut self, cx: &mut Context<Self>) {
+        self.market.fresh_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(marketplace::list_wait()).await;
+            let _ = this.update(cx, |studio, cx| {
+                if studio.section == crate::registry::Section::Plugins && !studio.market.hidden {
+                    let query = studio.market.searched.clone();
+                    studio.market_search(query, cx);
+                } else {
+                    studio.market.primed = false;
+                }
+            });
+        }));
+    }
+
     /// Searches the marketplace for the store query: after a typing pause
     /// (`debounce`), or now when the shown results are for another query.
     pub(super) fn market_follow_query(&mut self, query: String, debounce: bool, cx: &mut Context<Self>) {
@@ -428,6 +455,12 @@ impl StudioView {
             Some(Ok(found)) if self.market.searched.is_empty() => Some(found),
             _ => None,
         }
+    }
+
+    /// How many community plugins there are on GitHub, once known: the last
+    /// count stays while a newer one is on its way, and while a search shows.
+    pub(super) fn community_total(&self) -> Option<usize> {
+        self.market.total()
     }
 
     /// Up to `n` community plugins, most recently updated first.
@@ -525,7 +558,7 @@ impl StudioView {
             .gap(px(SPACE_6_PX))
             .child(link("source", "git-branch", t("Source code"), repo_url.clone()))
             .child(link("issues", "bug", t("Report an issue"), format!("{repo_url}/issues")));
-        let (name, description) = l.plugin.as_ref().map(|m| m.text(mandara_i18n::language().code())).unwrap_or((&l.name, l.description.as_deref().unwrap_or_default()));
+        let (name, description) = (l.title(), l.description.as_deref().unwrap_or_default());
         let initial = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
         div()
             .id(SharedString::from(format!("market-card-{key}")))
@@ -564,7 +597,7 @@ impl StudioView {
                     .row()
                     .flex_col()
                     .gap(px(SPACE_4_PX))
-                    .child(div().id(SharedString::from(format!("mk-name-{key}"))).text_size(px(TEXT_14_5_PX)).font_weight(FontWeight::SEMIBOLD).child(name.to_owned()))
+                    .child(div().id(SharedString::from(format!("mk-name-{key}"))).text_size(px(TEXT_14_5_PX)).font_weight(FontWeight::SEMIBOLD).child(name))
                     .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).truncate().child(tf("by {author} · {stars} stars", &[("author", &mandara_ui::bidi::ltr_isolate(&l.owner.login)), ("stars", &l.stargazers_count)])))
                     // A flagged release's warning takes the pitch's place (same height).
                     .child(
@@ -624,7 +657,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_16_PX))
             .bg(mandara_core::oklab_gradient(HERO_GRADIENT_DEG, p.primary.with_alpha(ALPHA_20), p.tertiary.with_alpha(ALPHA_12)))
-            .child(div().flex_none().size(px(DIM_52_PX)).rounded(px(RADIUS_16_PX)).row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_18).hsla()).child(icon("globe", ICON_22_PX, p.primary)))
+            .child(crate::app::grouped::mark_large("globe", p.on_surface_variant))
             .child(
                 div()
                     .flex_1()
@@ -911,6 +944,26 @@ mod tests {
         assert!(!market.primed);
         assert!(Arc::ptr_eq(market.results.as_ref().unwrap().as_ref().unwrap(), &catalog));
         assert!(!market.requests.finish(old));
+    }
+
+    #[test]
+    fn the_total_is_the_whole_marketplace_and_outlasts_a_search_and_a_refresh() {
+        let of = |total| Arc::new(Catalog::default().merge(marketplace::Results { items: Vec::new(), total }));
+        let mut market = Market::default();
+        assert_eq!(market.total(), None);
+        // The first search may be for something: it knows how many there are.
+        market.searched = "weather".into();
+        market.keep(of(3), Some(42));
+        assert_eq!(market.total(), Some(42));
+        market.reopen();
+        assert_eq!(market.total(), Some(42));
+        // Read again while you search, and once without an answer.
+        market.keep(of(3), Some(43));
+        market.keep(of(3), None);
+        assert_eq!(market.total(), Some(43));
+        market.searched = String::new();
+        market.keep(of(44), Some(44));
+        assert_eq!(market.total(), Some(44));
     }
 
     #[test]

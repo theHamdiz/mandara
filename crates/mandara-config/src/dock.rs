@@ -32,9 +32,15 @@ pub mod defaults {
     pub const DOCK_RADIUS_PX: f32 = 22.0;
     /// Gap between the dock and the screen edge, logical px.
     pub const DOCK_MARGIN_PX: f32 = 8.0;
+    /// Horizontal breathing room kept between an inline dock and the bar pills
+    /// on either side, logical px.
+    pub const DOCK_INLINE_GAP_PX: f32 = 12.0;
     pub const DOCK_OPACITY: f32 = 1.0;
     /// Accent mixed into the glass (0 = the plain frame colour).
     pub const DOCK_TINT: f32 = 0.0;
+    pub const DOCK_BORDER_PX: f32 = 0.0;
+    pub const DOCK_BORDER_CUSTOM: &str = "#ffffff";
+    pub const DOCK_BORDER_OPACITY: f32 = 1.0;
     /// Peak scale of the icon under the pointer.
     pub const DOCK_MAGNIFY: f32 = 1.55;
     /// Icons on each side of the pointer that grow with it.
@@ -81,6 +87,9 @@ pub mod ranges {
     pub const OPACITY: Span = Span::new(0.0, 1.0, 0.05);
     /// Accent tint of the glass, 0–0.5.
     pub const TINT: Span = Span::new(0.0, 0.5, 0.01);
+    /// The border's width (0 = none) and opacity.
+    pub const BORDER_WIDTH: Span = Span::new(0.0, 6.0, 0.5);
+    pub const BORDER_OPACITY: Span = Span::new(0.05, 1.0, 0.05);
     pub const INACTIVE_OPACITY: Span = Span::new(0.3, 1.0, 0.05);
     /// Peak magnification, × the icon size.
     pub const MAGNIFY: Span = Span::new(1.0, 2.5, 0.05);
@@ -193,6 +202,23 @@ pub enum SeparatorStyle {
 
 impl SeparatorStyle {
     pub const ALL: [Self; 2] = [Self::Line, Self::Space];
+}
+
+/// The color of the border around the dock (`dock.border_color`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockBorderColor {
+    /// The theme's accent.
+    #[default]
+    Accent,
+    /// The theme's text color.
+    Neutral,
+    /// `dock.border_custom`.
+    Custom,
+}
+
+impl DockBorderColor {
+    pub const ALL: [Self; 3] = [Self::Accent, Self::Neutral, Self::Custom];
 }
 
 /// What the name label on hover is made of (`dock.tooltip_style`).
@@ -409,6 +435,22 @@ impl DockClickBehavior {
     pub const ALL: [Self; 2] = [Self::FocusCycle, Self::MinimizeRestore];
 }
 
+/// What a middle-click on a running app does (`dock.middle_click`). An app
+/// without windows opens either way.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockMiddleClick {
+    /// Open another window.
+    #[default]
+    NewWindow,
+    /// Close the app's focused window, or its first one.
+    CloseWindow,
+}
+
+impl DockMiddleClick {
+    pub const ALL: [Self; 2] = [Self::NewWindow, Self::CloseWindow];
+}
+
 /// How the dock shows and hides, auto-hide included (`[dock.motion] reveal`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -586,6 +628,10 @@ pub struct DockConfig {
     // ── Layout ──
     pub position: DockPosition,
     pub alignment: DockAlignment,
+    /// Sit between the start and end pills of a bottom `FloatingPills` bar
+    /// when its center zone is empty, shrinking icons as needed and falling
+    /// back above the bar if there is not enough room.
+    pub share_bar_edge: bool,
     pub displays: DockDisplays,
     /// Output names for [`DockDisplays::Listed`].
     pub monitors: Vec<String>,
@@ -663,6 +709,12 @@ pub struct DockConfig {
     pub motion: DockMotion,
     /// App names above the icons on hover.
     pub tooltips: bool,
+    /// Show window thumbnail previews above running apps on hover.
+    pub window_previews: bool,
+    /// Width of each window preview card, logical px.
+    pub preview_width: f32,
+    /// Most window preview cards shown side by side before scrolling.
+    pub preview_count: u32,
     /// What the name label is made of.
     pub tooltip_style: TooltipStyle,
     /// Pointer rest on an icon before its name shows, ms.
@@ -677,6 +729,8 @@ pub struct DockConfig {
     pub spring_feel: DockSpringFeel,
     /// Left-click on a running app: focus/cycle or minimize/restore.
     pub click_behavior: DockClickBehavior,
+    /// Middle-click on a running app: another window, or close one.
+    pub middle_click: DockMiddleClick,
     /// Bake irregular theme icons into freestanding squircles (disk-cached).
     pub auto_squircle: bool,
 
@@ -713,6 +767,13 @@ pub struct DockConfig {
     pub tint: f32,
     /// 1 px specular rim on the glass.
     pub rim: bool,
+    /// A line around the glass, logical px (0 = none).
+    pub border_width: f32,
+    pub border_color: DockBorderColor,
+    /// `#rrggbb` for [`DockBorderColor::Custom`].
+    pub border_custom: String,
+    /// The border's opacity (0–1).
+    pub border_opacity: f32,
     pub shadow: bool,
     /// Opacity of pinned apps that aren't running.
     pub inactive_opacity: f32,
@@ -723,6 +784,7 @@ impl Default for DockConfig {
         Self {
             position: DockPosition::Bottom,
             alignment: DockAlignment::Center,
+            share_bar_edge: false,
             displays: DockDisplays::All,
             monitors: Vec::new(),
             isolate_displays: false,
@@ -763,6 +825,9 @@ impl Default for DockConfig {
             bounce_only_music: false,
             motion: DockMotion::default(),
             tooltips: true,
+            window_previews: false,
+            preview_width: crate::taskbar::defaults::PREVIEW_WIDTH_PX,
+            preview_count: crate::taskbar::defaults::PREVIEW_COUNT as u32,
             tooltip_style: TooltipStyle::Pill,
             tooltip_delay_ms: defaults::DOCK_TOOLTIP_DELAY_MS,
             hover_lift: defaults::DOCK_HOVER_LIFT_PX,
@@ -771,6 +836,7 @@ impl Default for DockConfig {
             magnify_spread: defaults::DOCK_MAGNIFY_SPREAD,
             spring_feel: DockSpringFeel::default(),
             click_behavior: DockClickBehavior::default(),
+            middle_click: DockMiddleClick::default(),
             auto_squircle: true,
             stacks: vec![DockStack::default()],
             stack_items: defaults::DOCK_STACK_ITEMS,
@@ -789,6 +855,10 @@ impl Default for DockConfig {
             opacity: defaults::DOCK_OPACITY,
             tint: defaults::DOCK_TINT,
             rim: true,
+            border_width: defaults::DOCK_BORDER_PX,
+            border_color: DockBorderColor::default(),
+            border_custom: defaults::DOCK_BORDER_CUSTOM.into(),
+            border_opacity: defaults::DOCK_BORDER_OPACITY,
             shadow: true,
             inactive_opacity: defaults::DOCK_INACTIVE_OPACITY,
         }
@@ -849,6 +919,17 @@ impl DockConfig {
         (self.reserve_space && self.auto_hide == DockAutoHide::Never).then(|| self.band().round())
     }
 
+    /// [`Self::reserved`] of [`Self::sanitized`], without the copy: for what
+    /// runs every frame.
+    pub fn sanitized_reserved(&self) -> Option<f32> {
+        let (margin, icon, padding) = (
+            ranges::MARGIN.clamp(self.margin, defaults::DOCK_MARGIN_PX),
+            ranges::ICON_SIZE.clamp(self.icon_size, defaults::DOCK_ICON_PX),
+            ranges::PADDING.clamp(self.padding, defaults::DOCK_PADDING_PX),
+        );
+        (self.reserve_space && self.auto_hide == DockAutoHide::Never).then(|| (margin + icon + padding * 2.0).round())
+    }
+
     /// Launch feedback, or [`LaunchFeedback::None`] while `bounce_on_launch`
     /// is off.
     pub fn launch_feedback(&self) -> LaunchFeedback {
@@ -892,6 +973,8 @@ impl DockConfig {
             margin: ranges::MARGIN.clamp(self.margin, d.margin),
             opacity: ranges::OPACITY.clamp(self.opacity, d.opacity),
             tint: ranges::TINT.clamp(self.tint, d.tint),
+            border_width: ranges::BORDER_WIDTH.clamp(self.border_width, d.border_width),
+            border_opacity: ranges::BORDER_OPACITY.clamp(self.border_opacity, d.border_opacity),
             inactive_opacity: ranges::INACTIVE_OPACITY
                 .clamp(self.inactive_opacity, d.inactive_opacity),
             magnify: ranges::MAGNIFY.clamp(self.magnify, d.magnify),
@@ -901,6 +984,8 @@ impl DockConfig {
             refraction: ranges::REFRACTION.clamp(self.refraction, d.refraction),
             grain: self.grain.sanitized(),
             hover_lift: ranges::HOVER_LIFT.clamp(self.hover_lift, d.hover_lift),
+            preview_width: crate::taskbar::ranges::PREVIEW_WIDTH.clamp(self.preview_width, d.preview_width),
+            preview_count: count(self.preview_count, crate::taskbar::ranges::PREVIEW_COUNT),
             tooltip_delay_ms: ms(self.tooltip_delay_ms, ranges::TOOLTIP_DELAY_MS),
             show_delay_ms: ms(self.show_delay_ms, ranges::SHOW_DELAY_MS),
             hide_delay_ms: ms(self.hide_delay_ms, ranges::HIDE_DELAY_MS),
@@ -1087,6 +1172,17 @@ impl DockConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_kept_every_frame_is_the_sanitized_one() {
+        for (margin, icon_size, padding) in [(8.0, 48.0, 8.0), (-5.0, 900.0, 0.0), (f32::NAN, f32::INFINITY, f32::NAN)] {
+            let mut d = DockConfig { margin, icon_size, padding, ..DockConfig::default() };
+            assert!(d.sanitized_reserved().is_some());
+            assert_eq!(d.sanitized_reserved(), d.sanitized().reserved());
+            d.reserve_space = false;
+            assert_eq!(d.sanitized_reserved(), None);
+        }
+    }
 
     #[test]
     fn pin_unpin_toggle() {
@@ -1413,6 +1509,7 @@ mod tests {
             ids(&DockClickBehavior::ALL),
             ["focus-cycle", "minimize-restore"]
         );
+        assert_eq!(ids(&DockMiddleClick::ALL), ["new-window", "close-window"]);
     }
 
     #[test]
@@ -1420,6 +1517,7 @@ mod tests {
         let old: DockConfig = toml::from_str("icon_size = 48\nmagnification = true\n").unwrap();
         assert_eq!(old.spring_feel, DockSpringFeel::Crisp);
         assert_eq!(old.click_behavior, DockClickBehavior::FocusCycle);
+        assert_eq!(old.middle_click, DockMiddleClick::NewWindow);
         assert!(old.auto_squircle);
         assert_eq!(DockConfig::default().icon_size, defaults::DOCK_ICON_PX);
         assert_eq!(DockSpringFeel::Crisp.magnify(), (1900.0, 74.0));
@@ -1498,5 +1596,26 @@ mod tests {
         d.displays = DockDisplays::Listed;
         d.monitors = vec!["HDMI-A-1".into()];
         assert!(d.shows_on("HDMI-A-1", 1) && !d.shows_on("DP-1", 0));
+    }
+
+    #[test]
+    fn window_previews_defaults_clamping_and_round_trip() {
+        let d = DockConfig::default();
+        assert!(!d.window_previews);
+        assert_eq!(d.preview_width, crate::taskbar::defaults::PREVIEW_WIDTH_PX);
+        assert_eq!(d.preview_count, crate::taskbar::defaults::PREVIEW_COUNT as u32);
+
+        let wild = DockConfig {
+            window_previews: true,
+            preview_width: 999.0,
+            preview_count: 99,
+            ..d
+        };
+        let s = wild.sanitized();
+        assert!(s.window_previews);
+        assert_eq!(s.preview_width, crate::taskbar::ranges::PREVIEW_WIDTH.max);
+        assert_eq!(s.preview_count, crate::taskbar::ranges::PREVIEW_COUNT.max as u32);
+        let rt: DockConfig = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!((rt.window_previews, rt.preview_width, rt.preview_count), (true, s.preview_width, s.preview_count));
     }
 }

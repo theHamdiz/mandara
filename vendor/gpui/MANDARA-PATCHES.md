@@ -90,7 +90,8 @@ GIF, BMP and SVG (wallpapers, avatars, album art, icons, thumbnails), so the
 DDS, EXR, farbfeld, HDR, QOI and TGA decoders are dropped. `img()` still
 decodes every format `ImageFormat` names, so a clipboard or notification image
 in one of them keeps its preview; a file in a dropped format fails to load like
-any other unsupported file. Together with `vendor/pure-onnx-ocr`'s patch 1
+any other unsupported file. The `rayon` feature is off too: nothing here uses
+`image`'s parallel iterators. Together with `vendor/pure-onnx-ocr`'s patch 1
 (which stops the OCR engine turning on all of the `image` crate's default
 formats) this takes `exr`, `qoi`, `pulp`, `zune-inflate`, `lebe`, `bit_field`
 and their helpers out of the build.
@@ -122,8 +123,12 @@ Rust 1.99 deprecation warnings without suppressing the lint.
 A view can remove its window while drawing its final fade frame. The frame
 callback now returns after that draw, before updating or waking the removed
 window again. This avoids a spurious `window not found` error when leaving
-the screenshot overlay. The regression test closes a view during a real
-platform frame callback and checks that no further frame wake is sent.
+the screenshot overlay. The same goes for every other step: a window closed
+by a next-frame callback, directly or through an observer (a panel whose fade
+ended), or one whose last frame request was still on its way, ends the frame
+without an error. The regression tests close a view during a real platform
+frame callback and from a next-frame callback, and check that nothing is
+logged and no further frame wake is sent.
 
 ## 7. Transition primitive (`scene.rs`, `window.rs`)
 
@@ -324,7 +329,7 @@ replay.
 checks actual painted scene quads at 1×, 1.25×, 1.5× and 2×: precise bounds,
 unchanged legacy snapping, rounded clipping, opacity, radii and border widths.
 
-The library suite passes 533 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
+The library suite passes 540 tests with two existing ignores. Like `gpui_wgpu`, some tests `include_bytes!` Zed's
 `assets/`, so run them from a copy laid out like Zed's tree (the vendored
 renderer's `[patch]` points at `../gpui`, so copy both):
 
@@ -598,22 +603,28 @@ is different. Test: `bidi::paragraph::tests::kept_rows_are_reused_only_for_the_v
 in `mandara-ui`, and `text_system::tests::added_fonts_change_the_generation`
 here.
 
-## 25. Quads that move between two draws (`window/live.rs`, `window.rs`)
+## 25. Shapes that move between two draws (`window/live.rs`, `window.rs`, `scene.rs`)
 
 A meter that follows the sound needs a frame for every refresh of the screen.
 Upstream the only way there is to notify its view, which lays out and paints
 every view above it again: 2 to 4 ms for a dozen rounded bars.
-`Window::paint_live(bounds, every, paint)` paints quads in a layer of their own
-and keeps the closure. On the next frames, while the window isn't dirty, only
-that closure runs, and its quads replace the last ones in the finished scene:
+`Window::paint_live(bounds, every, paint)` paints quads, drop shadows, tinted
+icons and pictures in a layer of their own and keeps the closure. On the next frames,
+while the window isn't dirty, only that closure runs, and its shapes replace the
+last ones in the finished scene:
 in the sorted list the renderer draws, and in the paint operations a cached
 view is replayed from. The scene is then presented like any other.
 
 * They share one draw order (`push_layer`), so the sort in `Scene::finish`
-  keeps them together; `Frame::place_live` finds where before it runs.
+  keeps them together; `Frame::place_live` finds where before it runs. A
+  closure that opens layers of its own (`paint_layer`) gets one run of shapes
+  for each kind and layer, and paints the same runs again every time.
+* A picture must stay in the atlas between two draws: its image is held by the
+  view, and the scene keeps the textures it used.
 * `reuse_paint` copies them with the view they belong to (`replay_live`).
-* Content mask and opacity are the ones of the last draw. The closure may
-  paint quads only, and no more than then; fewer leave empty ones behind.
+* Content mask, opacity and text guard are the ones of the last draw. The closure may
+  paint these four kinds only, and no more of each than then; fewer leave empty
+  ones behind.
 * They are painted on every refresh, or every second, third and so on,
   whichever comes closest to `every` at the screen's measured rate. So the
   motion is even on any screen: at 60 a second, 144 Hz gives 72 and 100 Hz
@@ -822,6 +833,116 @@ guard: a cached view is painted again when the opacity changes. Tests:
 
 `Window::with_element_opacity` is public, so an element that paints several
 pictures (the weather's sky) can fade each.
+
+## 36. Keyboard focus on a mapped layer surface (`window.rs`, `platform.rs`)
+
+`Window::set_layer_keyboard_interactivity` lets the shell temporarily request
+the keyboard for a panel opened by a shortcut. The platform hook defaults to
+a no-op. See patch 13 in `gpui_linux` for the Wayland implementation.
+
+## 37. Scroll edge fades (`color.rs`, `scene.rs`, `view.rs`, `window.rs`, `window/live.rs`, `elements/div.rs`, `elements/list.rs`, `elements/uniform_list.rs`)
+
+Painting a scrollable list's fade-out cue as a gradient quad in the panel's
+background colour breaks on translucent glass surfaces: the opaque fill draws
+a solid strip over the blurred backdrop. Instead, the renderer attenuates each
+clipped primitive's own alpha along scrolled viewport edges through a
+per-frame, parent-linked fade table (`gpui_wgpu` patch 31 is the GPU half).
+
+* **Zero bytes added per primitive.** `ContentMask<P>` stays 32 bytes
+  (`bounds`, `corner_radii`), and every scene primitive keeps its exact size
+  (`Quad` 176 B, `Shadow` / `MonochromeSprite` / `SubpixelSprite` 128 B,
+  `Underline` 80 B, `PolychromeSprite` 168 B, `PathRasterizationVertex`
+  136 B). Instead of widening primitives, `EdgeFadeId` (`u32`,
+  `EdgeFadeId::NONE = 0`) is packed into each primitive's existing alignment
+  padding slot: `Quad.background.pad` (`Background::set_edge_fade_id` /
+  `edge_fade_id`, ignored by `Background`'s `PartialEq`), `Path.edge_fade_id`
+  (CPU-only, stamped into `PathRasterizationVertex.color.pad` on upload),
+  `Underline.pad`, `Shadow.pad`, `MonochromeSprite.tile.padding`,
+  `SubpixelSprite.tile.padding` (matching `MonochromeSprite` so the fallback to
+  the monochrome pipeline reads the same slot) and `PolychromeSprite.pad`.
+* **Per-frame parent-linked table.** `Scene::edge_fades` stores deduplicated
+  `EdgeFadeEntry` nodes (`#[repr(C)]`, 32 bytes: `[start_pos, start_len,
+  end_pos, end_len]` in device pixels with positive lengths for vertical / `y`
+  fades and negative lengths for horizontal / `x` fades, plus `meta[0]`
+  holding the parent `EdgeFadeId`). Capacity is `MAX_EDGE_FADES = 64` (slot 0
+  reserved for `NONE`, leaving 63 entries), and nothing is allocated when a
+  frame has no active fades. `Scene::intern_edge_fade_entry` /
+  `intern_edge_fade_chain` deduplicate `(band, parent)` pairs and saturate
+  gracefully at capacity; `Scene::replay` remaps fade chains into the new
+  scene's table (`remap_edge_fade_id`), and `clear` / `shrink_to_fit` reset
+  and release it.
+* **Window stack, pruning, caching and deferred draws.** `Window` tracks
+  `edge_fade_stack` (`EdgeFadeChain<Pixels>`, inline storage for up to 2
+  absolute-coordinate `EdgeFadeBand`s) with a lazily cached
+  `current_scene_edge_fade: Option<EdgeFadeId>`. `with_content_mask` prunes
+  bands that do not overlap tighter child clips (`prune_to_bounds`), dropping
+  unaffected primitives in the clear middle back to `EdgeFadeId::NONE`.
+  `with_edge_fade` and `with_content_mask_and_edge_fade` compose nested
+  same-axis and cross-axis fades (as well as 2D `overflow_scroll()`) without
+  dropping outer bands. `ViewElementCacheKey` carries `edge_fade` so cached
+  views replay when unchanged and invalidate when the fade changes, and
+  `DeferredDraw` captures and restores `edge_fade` alongside `content_mask`.
+  `Window::paint_live` / `move_live` (`window/live.rs`) likewise capture the
+  active `edge_fade` chain and remap quad fade ids into `rendered_frame.scene`
+  so live meters inside a scrolled edge keep their fade across refreshes.
+* **Scrollable divs and lists.** `StatefulInteractiveElement::scroll_fade`
+  (`Div`) and `List::scroll_fade` share `EdgeFadeBand::from_scroll`, ramping
+  each edge smoothly from `0` (past `SCROLL_FADE_EPSILON_PX` = 0.5 px) up to
+  `min(fade, viewport / 4)` according to how much content is hidden past that
+  edge—handling top/middle/end, 2D `overflow_scroll()`, exact item boundaries,
+  unmeasured leading items (after `scroll_to_end()` or width-resize
+  invalidation) and `ListAlignment::Bottom`. Both `prepaint` and `paint` push
+  the identical mask and fade bands.
+* **Uniform lists settle a scroll request first.** `scrolled_to_item` answers a
+  `UniformListScrollHandle` request before the container's own prepaint, so the
+  fades match where the items go. The container's content size includes the
+  list's borders, so the last item is never cut; a `Bottom` request keeps its
+  offset free below the item, and a request past the end of a flipped list
+  goes to the visual bottom.
+* Tests: `scene::tests::edge_fade_table_interns_deduplicates_chains_and_saturates`,
+  `scene::tests::scene_replay_remaps_edge_fade_ids_across_scenes`,
+  `window::mandara_rounded_mask_tests::edge_fade_chain_prunes_outside_fade_bands_and_preserves_nested_fades`,
+  `elements::div::tests::div_scroll_fade_top_middle_end_short_and_2d`,
+  `elements::div::tests::cached_view_replays_and_invalidates_when_edge_fade_changes`,
+  `elements::list::test::list_scroll_fade_top_middle_end_boundary_unmeasured_and_bottom_alignment`
+  `elements::uniform_list::test::a_scroll_request_settles_before_the_edge_fade`,
+  `elements::uniform_list::test::a_scroll_request_keeps_to_its_edge_and_its_offset`,
+  `elements::uniform_list::test::the_last_item_clears_the_border`
+  and `window::live::tests::live_quads_keep_scroll_edge_fade_across_refreshes`.
+
+## 38. Activation tokens for other apps (`app.rs`, `platform.rs`)
+
+`App::activation_token` asks the compositor for an `xdg_activation_v1` token
+for the latest press. A tray app gets it before `Activate`, so the window it
+opens may take the focus. Other platforms return `None`. See patch 15 in
+`gpui_linux`.
+
+## 39. An inner area keeps the scroll (`window.rs`, `elements/div.rs`, `elements/list.rs`)
+
+Upstream moves every scrolling area under the pointer at once, so a list in a
+page dragged the page along. `Window::scroll_taken` notes, for each scroll
+event, the directions an inner area moved by; the areas around it leave those
+alone. An area at its end takes nothing, so the next one out goes on. A wheel
+turned sideways by a horizontal strip still scrolls the page too, as before.
+`on_scroll` listeners hear every event as they did. An area kept to one
+direction (`restrict_scroll_to_axis`) judges the gesture by its whole movement,
+before what was taken is left out.
+
+* Tests: `elements::div::tests::an_inner_area_keeps_the_scroll_until_it_reaches_its_end`,
+  `elements::div::tests::a_direction_left_over_never_locks_the_area_around`,
+  `elements::div::tests::a_slanted_gesture_goes_on_past_the_inner_areas_end`,
+  `elements::list::test::a_list_at_its_end_leaves_the_scroll_to_the_page` and
+  `elements::list::test::a_provisional_list_that_moves_keeps_the_scroll`.
+
+## 40. Sources a window follows itself (`window.rs`)
+
+A window is redrawn whenever an entity it read while drawing notifies. The
+shell's hub carries a dozen services, and a bar shows only a few of them, so a
+window title or a clipboard entry redrew every bar and open panel.
+`Window::observes_itself` leaves one entity out of that list for one window:
+its views observe the entity and notify themselves when what they show changed.
+
+* Test: `app::test::a_source_a_window_observes_itself_leaves_its_frame_alone`.
 
 ## Packaging changes
 

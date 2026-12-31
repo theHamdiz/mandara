@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 description = "Mandara dev and release tooling: versioning, fingerprinted builds, packaging, checksums, resource budget, headless demo sandbox"
-version = "0.63.0"
+version = "0.74.0"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -11,6 +11,9 @@ mandara-version.workspace = true
 # `cargo xtask langpacks` / `dist` / `sandbox`: compiles the language packs.
 mandara-i18n.workspace = true
 sha2.workspace = true
+# `cargo xtask build`: the order of the shell's functions (`link_order`).
+object = { version = "0.40", default-features = false, features = ["elf", "read_core", "std"] }
+rustc-demangle = "0.1"
 tar.workspace = true
 flate2.workspace = true
 # `cargo xtask art`: plugin artwork pipeline (embedding, cover composition, checks).
@@ -42,6 +45,7 @@ mandara-delta = { workspace = true, features = ["create", "sign"] }
 # so `verify` decodes with ruzstd too (the same version: one copy in the
 # lock tree).
 ureq.workspace = true
+rustls.workspace = true
 zstd = { version = "0.14", default-features = false }
 ruzstd = "0.9"
 # The shell's own template-manifest reader (`mandara-services`'
@@ -68,9 +72,11 @@ zbus.workspace = true
 # contract tests read YAML with it too.
 serde_yaml_ng = "0.10"
 
+# `cargo xtask link-order record`: breakpoints in the program it runs.
+libc.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
-libc.workspace = true
 
 [lints]
 workspace = true

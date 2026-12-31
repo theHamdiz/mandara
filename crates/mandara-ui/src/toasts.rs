@@ -38,7 +38,7 @@ use mandara_core::{
 use mandara_services::{Notification, NotificationCommand};
 use smallvec::SmallVec;
 
-use crate::bidi::Bidi as _;
+use crate::bar::gaps::Live;
 use crate::plugins::notifications::{CardStyle, notification_card_styled};
 use crate::plugins::panel_fx::{partner, readable};
 use crate::state::config;
@@ -161,13 +161,13 @@ struct PopupOutput {
 }
 
 /// The output popups show on: the one they're assigned to, else the
-/// focused window's (the compositor's pick).
+/// display you're on (the compositor's pick).
 fn popup_output(cx: &App) -> Option<PopupOutput> {
     let outputs = &cx.try_global::<crate::overlays::Outputs>()?.0;
     let displays = &config(cx).read(cx).get().displays;
     let o = crate::outputs::pick_output(
         outputs,
-        focused_window_monitor(cx).as_deref(),
+        crate::outputs::focused_monitor(cx).as_deref(),
         displays,
         SurfaceKind::Notifications,
     )?;
@@ -204,7 +204,7 @@ fn surface_display<T>(
 
 /// The joined drawer on `output` with the bar slid `slid` px (`None`:
 /// joining is off, or there is nothing to join there).
-fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> Option<Drawer> {
+fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32, live: &Live) -> Option<Drawer> {
     let ncfg = &cfg.notifications;
     if !ncfg.joined {
         return None;
@@ -235,7 +235,7 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
         crate::plugins::notifications::TOAST_SCALE.0,
         crate::plugins::notifications::TOAST_SCALE.1,
     );
-    let bar = crate::bar::layout::Metrics::of(cfg, crate::style::radius_scale());
+    let bar = live.main_metrics(cfg, crate::style::radius_scale());
     // A side bar's (or a pinned flush sidebar's) fillet where it meets the
     // popups' edge.
     let fillet = |right: bool| {
@@ -269,16 +269,6 @@ fn joined_drawer(cfg: &ShellConfig, output: Option<&PopupOutput>, slid: f32) -> 
             * scale,
         side_fillets: (fillet(false), fillet(true)),
     })
-}
-
-/// The focused window's monitor: cheap enough for every hub update (the
-/// surface key is rebuilt on each one while toasts are up).
-fn focused_window_monitor(cx: &App) -> Option<String> {
-    crate::hub::hub(cx)
-        .read(cx)
-        .focused
-        .as_ref()
-        .map(|c| c.monitor.clone())
 }
 
 /// What the surface was opened with; one it doesn't hold reopens it
@@ -333,7 +323,8 @@ impl SurfaceKey {
             crate::plugins::notifications::TOAST_SCALE.1,
         );
         let card_w = cfg.width * scale;
-        let joined = joined_drawer(shell, output, 0.0);
+        let live = Live::on_any(shell, output.map(|o| o.name.as_str()), cx);
+        let joined = joined_drawer(shell, output, 0.0, &live);
         // Capped by the popups' own display, joined or not; the first
         // output only when it isn't known.
         let first_h = || {
@@ -351,7 +342,7 @@ impl SurfaceKey {
             || {
                 crate::outputs::transient_display(
                     SurfaceKind::Notifications,
-                    focused_window_monitor,
+                    crate::outputs::focused_monitor,
                     cx,
                 )
             },
@@ -366,8 +357,8 @@ impl SurfaceKey {
                     BarPosition::Top
                 };
                 let monitor = output.map_or("", |o| o.name.as_str());
-                let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor);
-                let m = crate::bar::layout::Metrics::of(shell, crate::style::radius_scale());
+                let pull = crate::shell::ExclusionView::zone_for(edge, shell, monitor, &live);
+                let m = live.main_metrics(shell, crate::style::radius_scale());
                 let reach = pull.max(m.bar_far_edge() + m.screen_frame);
                 let w = toast_drawer::surface_width(&d, card_w + DRAWER_PAD_PX * scale * 2.0);
                 (
@@ -688,21 +679,16 @@ impl Item {
     }
     /// Countdown progress `0..=1` at `now` (`None` for sticky toasts).
     fn elapsed_fraction(&self, now: Instant) -> Option<f32> {
-        if self.n.display_ms == 0 {
-            return None;
-        }
-        let paused = self.paused
-            + self
-                .hovered_since
-                .map_or(Duration::ZERO, |h| now.saturating_duration_since(h));
-        let elapsed = now
-            .saturating_duration_since(self.first_shown)
-            .saturating_sub(paused);
-        Some(
-            (elapsed.as_secs_f32()
-                / Duration::from_millis(u64::from(self.n.display_ms)).as_secs_f32())
-            .clamp(0.0, 1.0),
-        )
+        self.countdown().map(|c| c.fraction(now))
+    }
+
+    /// `None` for sticky toasts.
+    fn countdown(&self) -> Option<Countdown> {
+        (self.n.display_ms > 0).then(|| Countdown {
+            since: self.first_shown + self.paused,
+            lasts: Duration::from_millis(u64::from(self.n.display_ms)),
+            held: self.hovered_since,
+        })
     }
 
     fn due(&self, now: Instant) -> Option<Instant> {
@@ -718,6 +704,48 @@ impl Item {
             .saturating_duration_since(self.first_shown)
             .saturating_sub(self.paused);
         Some(now + Duration::from_millis(u64::from(self.n.display_ms)).saturating_sub(elapsed))
+    }
+}
+
+/// A toast's time on screen, kept apart from the toast so its line can be
+/// painted while the popups themselves stand still.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Countdown {
+    /// When it was shown, later by the time it was held.
+    since: Instant,
+    lasts: Duration,
+    /// Held by the pointer since then.
+    held: Option<Instant>,
+}
+
+impl Countdown {
+    /// How much of it is over at `now`, `0..=1`.
+    fn fraction(self, now: Instant) -> f32 {
+        let over = self.held.unwrap_or(now).saturating_duration_since(self.since);
+        (over.as_secs_f32() / self.lasts.as_secs_f32()).clamp(0.0, 1.0)
+    }
+
+    /// The line that shrinks towards the reading start, on its own.
+    fn line(self, ink: gpui::Background, rtl: bool) -> gpui::Canvas<()> {
+        canvas(|_, _, _| {}, move |bounds, _, window, cx| {
+            // It moves by a pixel of the screen at a time.
+            let steps = (f32::from(bounds.size.width) * window.scale_factor()).max(1.0);
+            let paint = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut App| {
+                let left = 1.0 - self.fraction(Instant::now());
+                let mut bar = bounds;
+                bar.size.width = bounds.size.width * left;
+                if rtl {
+                    bar.origin.x = bounds.right() - bar.size.width;
+                }
+                window.paint_quad(gpui::fill(bar, ink).corner_radii(bar.size.height / 2.0));
+                left > 0.0
+            };
+            if self.held.is_some() {
+                paint(bounds, window, cx);
+            } else {
+                window.paint_live(bounds, self.lasts.div_f32(steps), Rc::new(paint), cx);
+            }
+        })
     }
 }
 
@@ -855,7 +883,7 @@ impl Render for ToastView {
                 .try_global::<GlobalToasts>()
                 .and_then(|g| g.0.read(cx).output.clone());
             let slid = bar_slid(output.as_ref().map(|o| o.name.as_str()), cx);
-            joined_drawer(&cfg, output.as_ref(), slid)
+            joined_drawer(&cfg, output.as_ref(), slid, &Live::on_any(&cfg, output.as_ref().map(|o| o.name.as_str()), cx))
         } else {
             None
         };
@@ -913,9 +941,7 @@ impl Render for ToastView {
         }
         self.items
             .retain(|i| !(i.leaving && i.presence.value() <= GONE && !i.presence.is_animating()));
-        let any_timed =
-            ncfg.progress_bar && self.items.iter().any(|i| !i.leaving && i.n.display_ms > 0);
-        if animating || any_timed {
+        if animating {
             window.request_animation_frame();
         } else {
             self.clock.idle();
@@ -1037,10 +1063,7 @@ impl Render for ToastView {
             };
             let measured = self.heights.clone();
             let entity = cx.entity().clone();
-            let progress = ncfg
-                .progress_bar
-                .then(|| item.elapsed_fraction(now))
-                .flatten();
+            let countdown = ncfg.progress_bar.then(|| item.countdown()).flatten();
             let card = mandara_core::legible(fill, None, notification_card_styled(&item.n, &palette, &style));
             let hover_view = this.clone();
             let press_view = this.clone();
@@ -1177,25 +1200,22 @@ impl Render for ToastView {
                         }
                     })
                     .children(tail)
-                    .when_some(progress, |el, f| {
+                    .when_some(countdown, |el, countdown| {
                         el.child(
-                            div()
+                            countdown
+                                .line(
+                                    oklab_gradient(
+                                        if rtl { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG },
+                                        accent.with_alpha(PROGRESS_ALPHA),
+                                        partner(accent).with_alpha(PROGRESS_ALPHA),
+                                    ),
+                                    rtl,
+                                )
                                 .absolute()
                                 .bottom(px(0.0))
                                 .left(px(PROGRESS_INSET_PX * scale))
                                 .right(px(PROGRESS_INSET_PX * scale))
-                                .h(px(PROGRESS_H_PX))
-                                // It shrinks towards the reading start.
-                                .row()
-                                .child(
-                                    div().h_full().w(gpui::relative(1.0 - f)).rounded_full().bg(
-                                        oklab_gradient(
-                                            if rtl { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG },
-                                            accent.with_alpha(PROGRESS_ALPHA),
-                                            partner(accent).with_alpha(PROGRESS_ALPHA),
-                                        ),
-                                    ),
-                                ),
+                                .h(px(PROGRESS_H_PX)),
                         )
                     })
                     // Measure the laid-out height for the stack.
@@ -1594,6 +1614,7 @@ mod tests {
             display: "Display font".into(),
             arabic: "Arabic font".into(),
             mono: "Mono font".into(),
+            fallbacks: Vec::new(),
             bar: "Bar font".into(),
             panels: "Popup font".into(),
             studio: "Studio font".into(),
@@ -1726,8 +1747,8 @@ mod tests {
         cfg.dock.position = DockPosition::Bottom;
         cfg.notifications.joined = true;
         cfg.notifications.position = ToastPosition::BottomRight;
-        assert!(joined_drawer(&cfg, Some(&output("DP-2", 1)), 0.0).is_some());
-        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_none());
+        assert!(joined_drawer(&cfg, Some(&output("DP-2", 1)), 0.0, &Live::default()).is_some());
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_none());
     }
 
     #[test]
@@ -1754,8 +1775,8 @@ mod tests {
             width: 320.0,
             ..output("DP-1", 0)
         };
-        assert!(joined_drawer(&cfg, Some(&narrow), 0.0).is_none());
-        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
+        assert!(joined_drawer(&cfg, Some(&narrow), 0.0, &Live::default()).is_none());
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_some());
     }
 
     #[test]
@@ -1765,7 +1786,7 @@ mod tests {
         cfg.notifications.position = ToastPosition::TopRight;
         cfg.bar_mut().position = mandara_config::BarPosition::Bottom;
         // Only the primary (bottom) — top edge is free: joining is allowed.
-        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_some());
+        assert!(joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_some());
         cfg.bars
             .add(
                 mandara_config::BarConfig {
@@ -1776,7 +1797,7 @@ mod tests {
             )
             .expect("extra top bar");
         assert!(
-            joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0).is_none(),
+            joined_drawer(&cfg, Some(&output("DP-1", 0)), 0.0, &Live::default()).is_none(),
             "a secondary on the toast edge must not join"
         );
     }

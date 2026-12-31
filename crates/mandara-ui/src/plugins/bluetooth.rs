@@ -4,6 +4,26 @@
 //! device reports it), then paired and nearby devices with connect /
 //! disconnect actions.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,7 +46,7 @@ use super::panel_fx::{
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::bidi::Bidi as _;
 use crate::hub::Domains;
-use super::{domain_view, json};
+use super::{domain_view, domain_view_observing, json, on_panel_shown};
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::{icon, ring};
@@ -240,6 +260,43 @@ fn device_row(key: &'static str, i: usize, d: &BluetoothDevice, palette: &Mandar
         .into_any_element()
 }
 
+/// Whether opening the panel starts a search by itself: only with nothing
+/// connected, because searching makes a connected headset stutter.
+fn searches_on_open(s: &BluetoothState) -> bool {
+    s.powered && !s.discovering && !s.devices.iter().any(|d| d.connected)
+}
+
+/// Whether the search running was started by a panel, which ends it as it
+/// closes; another program's, or one started by a command, goes on. One
+/// answer for the panels of every bar, kept while a bar is rebuilt.
+#[derive(Default)]
+struct PanelSearch(bool);
+
+impl gpui::Global for PanelSearch {}
+
+/// The panel opened or closed.
+fn panel_shown(open: bool, cx: &mut App) {
+    let searching = cx.default_global::<PanelSearch>().0;
+    if let Some(on) = search_change(open, searching, &hub(cx).read(cx).bluetooth) {
+        search(on, cx);
+    }
+}
+
+/// Whether a panel that opened (`open`) or closed starts or stops a search.
+fn search_change(open: bool, searching: bool, s: &BluetoothState) -> Option<bool> {
+    match (open, searching) {
+        (true, false) => searches_on_open(s).then_some(true),
+        (false, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// Starts or stops a search from the panel.
+fn search(on: bool, cx: &mut App) {
+    cx.set_global(PanelSearch(on));
+    send(cx, BluetoothCommand::SetDiscovery(on));
+}
+
 fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     move |palette, _, cx| {
         let shape = PanelShape::of(cx);
@@ -261,7 +318,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                 let fill = s.discovering.then(|| accent.with_alpha(SCANNING_FILL_ALPHA));
                 el.child(icon_button("bt-scan", "refresh", SCAN_BUTTON_PX, if s.discovering { accent } else { palette.on_surface_variant }, fill, {
                     let on = s.discovering;
-                    move |_, cx| send(cx, BluetoothCommand::SetDiscovery(!on))
+                    move |_, cx| search(!on, cx)
                 }))
             })
             .when(s.available, |el| {
@@ -293,7 +350,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             h += GAP + EMPTY_H;
             let mut block = div().flex().flex_col().items_center().child(empty_state("bluetooth", t("No devices yet"), t("Put a device in pairing mode, then search"), EMPTY_H - EMPTY_ACTION_H, palette));
             if !s.discovering {
-                block = block.child(pill_button("bt-search", Some("search"), t("Search"), accent, palette, |_, cx| send(cx, BluetoothCommand::SetDiscovery(true))));
+                block = block.child(pill_button("bt-search", Some("search"), t("Search"), accent, palette, move |_, cx| search(true, cx)));
             }
             col = col.child(div().h(px(GAP))).child(reveal(&p, 1, block));
         } else {
@@ -427,10 +484,9 @@ fn bar_view(text_slot: &RefCell<BarText>, palette: &MandaraPalette, cx: &App) ->
                 .when_some(battery, |el, b| {
                     let color = if b <= critical { palette.urgent_coral } else if b <= warn { palette.warning_amber } else { palette.success_emerald };
                     let frac = f32::from(b) / PERCENT;
-                    // Ring and figure read left to right in every language.
                     el.child(
                         div()
-                            .ltr_row()
+                            .row()
                             .items_center()
                             .gap(px(BAR_BATTERY_GAP_PX))
                             .flex_none()
@@ -448,7 +504,7 @@ pub fn register(r: &mut PluginRegistry) {
         let text_slot = RefCell::new(BarText::default());
         let bar = domain_view(Domains::BLUETOOTH, None, move |palette, _, cx| bar_view(&text_slot, palette, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
-        let panel = domain_view(Domains::BLUETOOTH, None, panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
+        let panel = domain_view_observing(Domains::BLUETOOTH, None, move |cx| on_panel_shown(ID, cx, panel_shown), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),
@@ -469,7 +525,12 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("bluetooth scan", tk("Start or stop discovery"), |a, cx| request(cx, BluetoothCommand::SetDiscovery(a.bool(0)?)))
+        CommandSpec::new_output("bluetooth scan", tk("Start or stop discovery"), |a, cx| {
+            let on = a.bool(0)?;
+            // The command's search now, which no closing panel ends.
+            cx.set_global(PanelSearch(false));
+            request(cx, BluetoothCommand::SetDiscovery(on))
+        })
             .arg(ArgSpec::required("state", ArgKind::Bool, tk("on / off"))),
     );
     r.command(
@@ -514,6 +575,19 @@ mod tests {
         s.devices.push(device("Mouse", true));
         s.devices.push(device("Pad", true));
         assert_eq!(shown(&s), Shown::Several(3));
+    }
+
+    /// Every bar's panel hears of an opening and a closing; one search
+    /// starts, and only the panel's own is stopped.
+    #[test]
+    fn panels_start_one_search_and_stop_only_their_own() {
+        let s = BluetoothState { available: true, powered: true, ..Default::default() };
+        assert_eq!(search_change(true, false, &s), Some(true));
+        assert_eq!(search_change(true, true, &s), None, "a second bar's panel");
+        assert_eq!(search_change(false, true, &s), Some(false));
+        assert_eq!(search_change(false, false, &s), None, "a command's search goes on");
+        assert_eq!(search_change(true, false, &BluetoothState { discovering: true, ..s.clone() }), None);
+        assert_eq!(search_change(true, false, &BluetoothState { powered: false, ..s }), None);
     }
 
     #[test]

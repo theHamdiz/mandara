@@ -1,0 +1,72 @@
+# The guide's and the site's desk pets: a cat, a dog, a rabbit and a fox.
+# `cargo xtask sandbox up --config xtask/src/sandbox/setups/desk-pets.toml --size 2880x1620 --scale 3`,
+# then the wallpaper and the shots as in `widgets-music.toml`, with
+# `--palette mandara-corniche --seed 0x51`.
+
+[appearance]
+icon_theme = "Colloid"
+icons_offered = true
+
+[bar]
+layout = "floating-pills"
+
+[desktop.widgets]
+migrated = true
+
+[[desktop.widgets.items]]
+id = "pet-cat"
+kind = "pet"
+animal = "cat"
+size = 130.0
+
+[desktop.widgets.items.place]
+anchor = "bottom"
+x = -0.225
+y = -0.13
+depth = "front"
+
+[[desktop.widgets.items]]
+id = "pet-dog"
+kind = "pet"
+animal = "dog"
+size = 130.0
+
+[desktop.widgets.items.place]
+anchor = "bottom"
+x = -0.078
+y = -0.13
+depth = "front"
+
+[[desktop.widgets.items]]
+id = "pet-rabbit"
+kind = "pet"
+animal = "rabbit"
+size = 130.0
+
+[desktop.widgets.items.place]
+anchor = "bottom"
+x = 0.072
+y = -0.13
+depth = "front"
+
+[[desktop.widgets.items]]
+id = "pet-fox"
+kind = "pet"
+animal = "fox"
+size = 130.0
+
+[desktop.widgets.items.place]
+anchor = "bottom"
+x = 0.222
+y = -0.13
+depth = "front"
+
+[dock]
+pinned = ["org.mandara.demo.files", "org.mandara.demo.browser", "org.mandara.demo.terminal", "org.mandara.demo.music", "org.mandara.demo.photos"]
+
+[plugins]
+defaults_version = 1
+enabled = ["dock", "desktop-clocks", "desktop-now-playing", "desktop-visualizers", "desktop-fun", "wallpaper-generator"]
+
+[wallpaper]
+path = "/home/demo/Pictures/Wallpapers/Generated/mesh-000051-2880x1620.png"

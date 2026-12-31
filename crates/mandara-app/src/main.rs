@@ -27,6 +27,8 @@ mod companion_cli;
 mod icons_cli;
 mod config_mirror;
 mod ipc;
+#[cfg(target_os = "linux")]
+mod residency;
 mod plugin_relay;
 mod journal;
 mod logging;
@@ -142,7 +144,7 @@ enum Cmd {
         /// Also start Mandara with the compositor (from the drop-in).
         #[arg(long)]
         autostart: bool,
-        /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: the
+        /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: the
         /// running one, else every compositor that has a config file).
         #[arg(long)]
         compositor: Option<String>,
@@ -549,6 +551,12 @@ fn run_shell() -> Result<()> {
     // (including third-party discovery) is built here too, before the GPUI
     // app starts, so the UI thread's first callback isn't held up by it.
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
+    // Before the config is read, which then follows the ids that changed.
+    match mandara_config::user_looks::tidy() {
+        Ok(moved) if moved.is_empty() => {}
+        Ok(moved) => tracing::info!("looks: {} of your looks have plain names now; the files as they were are in looks/before-cleanup", moved.len()),
+        Err(err) => tracing::warn!("looks: giving your looks plain names failed: {err:#}"),
+    }
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
     // Announced once: a value kept in the file is met on every start, and a
@@ -557,15 +565,21 @@ fn run_shell() -> Result<()> {
     alloc::start_upkeep();
     tracing::info!("open-file limit: {:?} → {:?}", files.from, files.to);
     mandara_services::fd_limit::watch();
-    // A new Studio icon reaches installs the updater only swapped the binary of.
+    // A new Studio icon and menu entry reach installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return;
             };
-        let icon = mandara_install::files::Paths::new(None, &home, |k| std::env::var(k).ok()).icon();
+        let installed = mandara_install::files::Paths::new(None, &home, |k| std::env::var(k).ok());
+        let (icon, entry) = (installed.icon(), installed.desktop_entry());
         match mandara_install::files::refresh_installed_icon(&icon) {
             Ok(true) => tracing::info!("updated the Studio icon at {}", icon.display()),
             Ok(false) => {}
             Err(e) => tracing::debug!("Studio icon at {}: {e}", icon.display()),
+        }
+        match mandara_install::files::refresh_installed_entry(&entry) {
+            Ok(true) => tracing::info!("updated the Studio menu entry at {}", entry.display()),
+            Ok(false) => {}
+            Err(e) => tracing::debug!("Studio menu entry at {}: {e}", entry.display()),
         }
     });
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;

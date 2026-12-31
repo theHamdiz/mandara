@@ -9,6 +9,8 @@
 //!   `pkexec mandara greeter use <id> --apply` (argv only, no shell).
 //!   With `MANDARA_GREETER_DRY_RUN=1` the switch runs `--dry-run` instead
 //!   (sandboxes, screenshots): nothing is ever changed.
+//! * Where the system's own configuration chooses the login screen (NixOS,
+//!   [`Detection::fixed`]) the card shows it, with no button to change it.
 //! * Nothing is started or stopped: the switch shows at the next boot.
 
 use std::ffi::OsString;
@@ -198,12 +200,17 @@ impl GreeterPage {
             rows.push(self.option_row(p, &d, o, cx));
         }
         out.push(Self::card(p, t("Available login screens").to_string(), rows));
+        let note = if d.fixed(Kind::GreetdGreeter) {
+            t("Your system's own configuration chooses the login screen. Change it there.")
+        } else {
+            t("Takes effect the next time you log in or restart. Your current session isn't touched.")
+        };
         out.push(
             div()
                 .px(px(SPACE_6_PX))
                 .text_size(px(TEXT_12_PX))
                 .text_color(p.on_surface_variant.hsla())
-                .child(mandara_ui::bidi::paragraph(t("Takes effect the next time you log in or restart. Your current session isn't touched.")))
+                .child(mandara_ui::bidi::paragraph(note))
                 .into_any_element(),
         );
         out
@@ -218,7 +225,7 @@ impl GreeterPage {
             .row()
             .items_center()
             .gap(px(SPACE_12_PX))
-            .child(div().size(px(DIM_32_PX)).flex_none().rounded(px(RADIUS_10_PX)).bg(p.surface_container_high.hsla()).row().items_center().justify_center().child(icon(ic, ICON_15_PX, p.primary)))
+            .child(crate::app::grouped::mark(ic, p.on_surface_variant))
             .child(
                 div()
                     .flex_1()
@@ -236,7 +243,7 @@ impl GreeterPage {
                                 el.child(div().px(px(SPACE_7_PX)).py(px(SPACE_3_PX)).rounded(px(RADIUS_8_PX)).text_size(px(TEXT_11_PX)).bg(p.primary.with_alpha(ALPHA_16).hsla()).text_color(p.primary.hsla()).child(b))
                             }),
                     )
-                    .when(!sub.is_empty(), |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(sub))),
+                    .when(!sub.is_empty(), |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(sub)))),
             )
             .child(control)
             .into_any_element()
@@ -248,7 +255,8 @@ impl GreeterPage {
         let is_active = d.active == Some(id);
         let badge = m.is_mandara().then(|| t("Recommended · default").to_string());
         let mut sub = kind_label(m).to_string();
-        if !o.available() {
+        let fixed = d.fixed(m.kind);
+        if !o.available() && !fixed {
             sub = o.missing.iter().map(missing_label).collect::<Vec<_>>().join(" · ");
         }
         let busy = self.manager.busy == Some(id);
@@ -265,6 +273,8 @@ impl GreeterPage {
                 .child(icon("check", ICON_14_PX, p.success_emerald))
                 .child(t("Active"))
                 .into_any_element()
+        } else if fixed {
+            div().into_any_element()
         } else if o.available() {
             Self::button(p, id, if busy { t("Preparing the plan…").to_string() } else { t("Use").to_string() }, "arrow", m.is_mandara())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.plan_switch(id, false, cx)))

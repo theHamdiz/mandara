@@ -68,6 +68,9 @@ const SHA256_SUFFIX: &str = ".sha256";
 const MAX_RUSTUP_BYTES: u64 = 64 << 20;
 /// Exit text marking a deleted executable in `/proc/<pid>/exe`.
 const DELETED_SUFFIX: &str = " (deleted)";
+/// The administrator's own folder: a Mandara put there by hand can't update
+/// itself, and starts before the one in your home.
+const ADMIN_PREFIX: &str = "/usr/local";
 /// Lines of `mandara setup --fix-conflicts` worth showing.
 const FIX_CONFLICT_WORDS: &[&str] = &["retired", "rejected", "restored"];
 /// Mode of a staged binary.
@@ -95,15 +98,18 @@ enum Bundled {
     Skwir,
     /// Playhead, the Music app.
     Playhead,
+    /// con, a terminal: only when you ask for it.
+    Con,
 }
 
 impl Bundled {
-    const ALL: [Bundled; 2] = [Bundled::Skwir, Bundled::Playhead];
+    const ALL: [Bundled; 3] = [Bundled::Skwir, Bundled::Playhead, Bundled::Con];
 
     fn name(self) -> &'static str {
         match self {
             Bundled::Skwir => "skwir",
             Bundled::Playhead => "Playhead",
+            Bundled::Con => "con",
         }
     }
 
@@ -113,6 +119,7 @@ impl Bundled {
         match self {
             Bundled::Skwir => "skwir",
             Bundled::Playhead => "playhead",
+            Bundled::Con => "con",
         }
     }
 
@@ -121,6 +128,7 @@ impl Bundled {
         match self {
             Bundled::Skwir => t("Files app"),
             Bundled::Playhead => t("Music app"),
+            Bundled::Con => t("Terminal app"),
         }
     }
 
@@ -128,12 +136,12 @@ impl Bundled {
     fn arches(self) -> &'static [&'static str] {
         match self {
             Bundled::Skwir => &["x86_64"],
-            Bundled::Playhead => &["x86_64", "aarch64"],
+            Bundled::Playhead | Bundled::Con => &["x86_64", "aarch64"],
         }
     }
 }
 
-/// The C library both apps are built against.
+/// The C library the apps are built against.
 const BUNDLED_LIBC: &str = "gnu";
 /// The quiet log level for the setup commands the installer runs.
 const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
@@ -161,6 +169,10 @@ pub trait LoginProbe {
     /// FreeBSD: what `greeter power-rule --apply` would change, when
     /// anything (`Err`: why it can't, such as polkit missing).
     fn power_rule_plan(&self) -> Result<Option<String>, String>;
+    /// Puts back what Mandara changed in the desktop it ran on (Plasma's own
+    /// pills), once the shell, asked to quit, is gone. Nothing when it
+    /// changed nothing; `Some` is what the user should look at themselves.
+    fn restore_desktop(&self) -> Result<Option<String>, String>;
 }
 
 /// What was detected about the system.
@@ -372,6 +384,7 @@ struct SetupChoices {
     skwir: bool,
     icons: bool,
     playhead: bool,
+    con: bool,
 }
 
 impl SetupChoices {
@@ -379,6 +392,7 @@ impl SetupChoices {
         match app {
             Bundled::Skwir => self.skwir,
             Bundled::Playhead => self.playhead,
+            Bundled::Con => self.con,
         }
     }
 }
@@ -589,8 +603,18 @@ impl<'a> Installer<'a> {
         // Checked before the binary is replaced: afterwards the path names
         // the new file, not the one the running shell was started from.
         let bin = self.paths.binary();
-        let running = self.shell_runs(&bin);
+        let shells = self.running_shells();
+        let own = canonical(&bin).into_owned();
+        let running = shells.contains(&own);
         self.install_files(&stage, installed.as_deref())?;
+        // A link at `bin` that led to an administrator's copy is a file of
+        // its own now, and the desktop may well start that copy itself.
+        let admin = self.facts.sys(ADMIN_PREFIX);
+        let left = own.starts_with(&admin) && *canonical(&bin) != *own;
+        let running = running && !left;
+        // Said even when this installation runs too: Studio can be open
+        // from it while the desktop is still the other copy.
+        let other = shells.into_iter().find(|exe| (left || *exe != own) && exe.starts_with(&admin));
         self.compositor();
         self.admin_helper(&bin);
         self.greeter(&bin);
@@ -603,6 +627,9 @@ impl<'a> Installer<'a> {
         self.image_packages();
         if running {
             self.restart(&bin);
+        }
+        if let Some(other) = other {
+            self.other_copy(&other, &bin);
         }
         self.completion();
         Ok(())
@@ -1795,7 +1822,7 @@ impl<'a> Installer<'a> {
         let mut compositor: Option<String> = self.args.compositor.clone();
         let mut autostart = !self.args.no_autostart;
         let mut greeter = !self.args.no_greeter;
-        let mut bundled = Bundled::ALL.map(|app| self.bundled_offered(app));
+        let mut bundled = Bundled::ALL.map(|app| self.bundled_offered(app) && self.bundled_wanted(app));
         let mut icons = !self.args.no_icons;
         loop {
             let (mut rows, mut choices) = (Vec::new(), Vec::new());
@@ -1846,7 +1873,7 @@ impl<'a> Installer<'a> {
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
-        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize], icons });
+        self.setup = Some(SetupChoices { autostart, greeter, skwir: bundled[Bundled::Skwir as usize], playhead: bundled[Bundled::Playhead as usize], con: bundled[Bundled::Con as usize], icons });
         Ok(true)
     }
 
@@ -2041,7 +2068,7 @@ impl<'a> Installer<'a> {
             return;
         }
         if self.as_root(use_mandara(&exe_s)) {
-            self.say(Level::Ok, "Mandara Login is your login screen from the next boot (undo: sudo mandara greeter restore latest)");
+            self.say(Level::Ok, "Mandara Login is your login screen from the next boot (undo: sudo mandara greeter restore latest --apply)");
             self.freebsd_greeter_power(exe);
             self.keyring_unlock(exe);
         } else {
@@ -2242,7 +2269,7 @@ impl<'a> Installer<'a> {
         }
     }
 
-    // ── The Files and Music apps ────────────────────────────────────────
+    // ── The Files, Music and Terminal apps ────────────────────────────────────
 
     /// Offered where the app has a build, unless `--no-skwir` or
     /// `--no-playhead` leaves it out.
@@ -2254,7 +2281,15 @@ impl<'a> Installer<'a> {
         match app {
             Bundled::Skwir => self.args.no_skwir,
             Bundled::Playhead => self.args.no_playhead,
+            Bundled::Con => false,
         }
+    }
+
+    /// Whether `app` is installed unless you say otherwise. con is only
+    /// added when you ask (`--con`, or its row), and updated once it is
+    /// there.
+    fn bundled_wanted(&self, app: Bundled) -> bool {
+        app != Bundled::Con || self.args.con || self.bundled_place(app).1.is_file()
     }
 
     fn bundled_builds(&self, app: Bundled) -> bool {
@@ -2267,22 +2302,25 @@ impl<'a> Installer<'a> {
         let (dir, source) = match app {
             Bundled::Skwir => (self.paths.skwir(), files::SKWIR_SOURCE_FILE),
             Bundled::Playhead => (self.paths.playhead(), files::PLAYHEAD_SOURCE_FILE),
+            Bundled::Con => (self.paths.con(), files::CON_SOURCE_FILE),
         };
         let source = dir.join(source);
         (dir, source)
     }
 
-    /// skwir, Mandara's Files app, or Playhead, its Music app: the installed
-    /// binary downloads its latest release, checks it against its
+    /// skwir, Mandara's Files app, Playhead, its Music app, or con, a
+    /// terminal you asked for: the installed binary downloads its latest release, checks it against its
     /// SHA256SUMS and installs it in the data folder (`mandara update skwir
     /// apply`, the same code Studio's Update now runs). A copy your system
     /// installed is used as it is. Never fails the install.
     fn bundled(&mut self, app: Bundled, bin: &Path) {
-        if !self.bundled_builds(app) {
+        let wanted = self.setup.map_or_else(|| self.bundled_wanted(app), |s| s.bundled(app));
+        // Leaving con out is the usual thing, so it goes without a word.
+        if !self.bundled_builds(app) || (app == Bundled::Con && !wanted) {
             return;
         }
         let name = app.name();
-        if self.bundled_declined(app) || self.setup.is_some_and(|s| !s.bundled(app)) {
+        if self.bundled_declined(app) || !wanted {
             self.say(Level::Detail, tf("{role}: skipped. Install {app} later from Studio → About.", &[("role", &app.role()), ("app", &name)]));
             return;
         }
@@ -2309,7 +2347,9 @@ impl<'a> Installer<'a> {
             }
         } else {
             let command = format!("mandara update {} apply", app.program());
-            self.say(Level::Warn, tf("{app} wasn't installed. Install it later from Studio → About, or with `{command}`.", &[("app", &name), ("command", &command)]));
+            let args: [(&str, &dyn std::fmt::Display); 2] = [("app", &name), ("command", &command)];
+            // Studio offers con in Applications only.
+            self.say(Level::Warn, if app == Bundled::Con { tf("{app} wasn't installed. Install it later from Studio → Applications, or with `{command}`.", &args) } else { tf("{app} wasn't installed. Install it later from Studio → About, or with `{command}`.", &args) });
         }
     }
 
@@ -2340,7 +2380,15 @@ impl<'a> Installer<'a> {
         }
     }
 
-    /// Restarts the running shell (one [`Self::shell_runs`] found running
+    /// The desktop runs the copy at `other`, which this install left as it
+    /// was: says so, and how to make that path lead to the new one.
+    fn other_copy(&mut self, other: &Path, bin: &Path) {
+        self.say(Level::Warn, format!("your desktop still runs another copy, {}, which this install doesn't update", other.display()));
+        self.say(Level::Info, format!("  make it use the new one: sudo ln -sf {} {} (then log in again)", registry::shell_word(bin), registry::shell_word(other)));
+        self.say(Level::Info, "  only on a computer nobody else uses: `sudo mandara` then runs the file in your home. On a shared one, remove the other copy and start yours from your own desktop's settings");
+    }
+
+    /// Restarts the running shell (one of [`Self::running_shells`] that runs
     /// this installation) on the new binary.
     fn restart(&mut self, bin: &Path) {
         if self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "msg", "restart"]).io(Io::Quiet)).is_some_and(|o| o.success) {
@@ -2348,28 +2396,31 @@ impl<'a> Installer<'a> {
         }
     }
 
-    /// Whether a running `mandara` process runs `bin` (procfs). The kernel
-    /// names the binary with every symlink resolved, so `bin` is too.
+    /// The binaries the running `mandara` processes run, this installer
+    /// aside (procfs). The kernel names them with every symlink resolved.
     #[cfg(not(target_os = "freebsd"))]
-    fn shell_runs(&mut self, bin: &Path) -> bool {
-        let Ok(procs) = std::fs::read_dir(self.facts.sys("/proc")) else { return false };
-        let bin = canonical(bin);
-        procs.flatten().any(|e| {
-            let dir = e.path();
-            e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit())
-                && std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == files::BINARY)
-                && std::fs::read_link(dir.join("exe")).is_ok_and(|target| canonical(Path::new(target.to_string_lossy().trim_end_matches(DELETED_SUFFIX))) == bin)
-        })
+    fn running_shells(&mut self) -> Vec<PathBuf> {
+        let Ok(procs) = std::fs::read_dir(self.facts.sys("/proc")) else { return Vec::new() };
+        let own = std::process::id();
+        procs
+            .flatten()
+            .filter(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()).is_some_and(|pid| pid != own))
+            .map(|e| e.path())
+            .filter(|dir| std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == files::BINARY))
+            .filter_map(|dir| std::fs::read_link(dir.join("exe")).ok())
+            .map(|target| canonical(&undeleted(target)).into_owned())
+            .collect()
     }
 
-    /// Whether a running `mandara` process runs `bin`. FreeBSD has no
-    /// procfs: `pgrep` finds the processes and the kernel names each one's
-    /// binary (`kern.proc.pathname`), with symlinks resolved.
+    /// The binaries the running `mandara` processes run, this installer
+    /// aside. FreeBSD has no procfs: `pgrep` finds the processes and the
+    /// kernel names each one's binary (`kern.proc.pathname`), with symlinks
+    /// resolved.
     #[cfg(target_os = "freebsd")]
-    fn shell_runs(&mut self, bin: &Path) -> bool {
+    fn running_shells(&mut self) -> Vec<PathBuf> {
         let pids = self.run(Cmd::new(&["pgrep", "-x", files::BINARY]).io(Io::Capture)).map(|o| o.stdout).unwrap_or_default();
-        let bin = canonical(bin);
-        pids.split_whitespace().filter_map(|p| p.parse::<i32>().ok()).any(|pid| freebsd_exe(pid).is_some_and(|exe| canonical(&exe) == bin))
+        let own = std::process::id() as i32;
+        pids.split_whitespace().filter_map(|p| p.parse::<i32>().ok()).filter(|pid| *pid != own).filter_map(freebsd_exe).map(|exe| canonical(&exe).into_owned()).collect()
     }
 
     // ── Uninstall ───────────────────────────────────────────────────────
@@ -2386,22 +2437,22 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, "dry run: nothing will be changed");
         }
         if self.probe.active() {
-            let hint = self.root_hint(&["mandara", "greeter", "restore", "latest"]);
+            let hint = self.root_hint(&["mandara", "greeter", "restore", "latest", "--apply"]);
             self.say(Level::Warn, format!("Mandara Login stays your login screen (its own copy keeps working); to switch back first run: {hint}"));
         }
         let bin = self.paths.binary();
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
-        // Mandara's copies of skwir and Playhead are removed only when you
+        // Mandara's copies of the apps are removed only when you
         // say so, asked before the lock is taken: a question never holds up
         // an update.
         let mut remove = Vec::new();
         for app in Bundled::ALL {
             let (dir, source) = self.bundled_place(app);
-            // A folder without Playhead's marker isn't Mandara's to remove
+            // A folder without the app's marker isn't Mandara's to remove
             // (the first skwir copies had to do without theirs).
             let there = match app {
                 Bundled::Skwir => dir.is_dir(),
-                Bundled::Playhead => source.is_file(),
+                Bundled::Playhead | Bundled::Con => source.is_file(),
             };
             if there && bin.is_file() && self.ask(&tf("Also remove {app}, the app Mandara installed in {path}?", &[("app", &app.name()), ("path", &dir.display())]), false) {
                 remove.push((app, dir));
@@ -2428,6 +2479,13 @@ impl<'a> Installer<'a> {
             } else {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
+        }
+        // While Mandara is still here to try again: one that can't be put
+        // back stops the uninstall.
+        if !self.dry()
+            && let Some(look) = self.probe.restore_desktop()?
+        {
+            self.say(Level::Warn, look);
         }
         // Companions first, each with its rollback copy: one that can't be
         // removed stops here, with the shell still in place to run the
@@ -2567,6 +2625,18 @@ fn entries_starting(folder: &Path, dir: &Path) -> Vec<PathBuf> {
 /// `path` with its symlinks resolved, or as it is when it doesn't exist.
 fn canonical(path: &Path) -> Cow<'_, Path> {
     std::fs::canonicalize(path).map_or(Cow::Borrowed(path), Cow::Owned)
+}
+
+/// The path the kernel names a running program by, without the mark it adds
+/// once the file is gone or replaced.
+#[cfg(not(target_os = "freebsd"))]
+fn undeleted(target: PathBuf) -> PathBuf {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let mut path = target.as_os_str().as_bytes();
+    while let Some(rest) = path.strip_suffix(DELETED_SUFFIX.as_bytes()) {
+        path = rest;
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(path.to_vec()))
 }
 
 /// The binary process `pid` runs (`kern.proc.pathname`).

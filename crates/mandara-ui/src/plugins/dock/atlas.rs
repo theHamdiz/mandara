@@ -6,10 +6,11 @@
 //! Bakes never run on the UI thread: [`peek_or_queue`] only returns a ready
 //! tile, and schedules a background bake on miss.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use sha2::{Digest, Sha256};
@@ -68,14 +69,6 @@ static WAKERS: LazyLock<Mutex<Vec<async_channel::Sender<()>>>> = LazyLock::new(|
 /// Optional cache root (tests); production uses the XDG cache.
 static CACHE_ROOT: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
 
-/// Bumped when a background bake finishes so the dock can redraw.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-
-/// Current bake generation (dock compares against its last seen value).
-pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
-}
-
 /// Stream of bake completions — idle docks await this then `cx.notify()`.
 pub fn subscribe() -> async_channel::Receiver<()> {
     let (tx, rx) = async_channel::unbounded();
@@ -120,7 +113,10 @@ pub fn cache_path(source: &Path, edge: u32, shape: Shape) -> PathBuf {
     let mut h = Sha256::new();
     h.update([BAKE_VERSION]);
     h.update(source.to_string_lossy().as_bytes());
-    if let Ok(meta) = fs::metadata(source) {
+    if let Some(bytes) = crate::launcher_art::partner_asset(source) {
+        // Carried in the program: its content stands in for a file's date.
+        h.update(bytes);
+    } else if let Ok(meta) = fs::metadata(source) {
         h.update(meta.len().to_le_bytes());
         if let Ok(modified) = meta.modified()
             && let Ok(d) = modified.duration_since(std::time::UNIX_EPOCH)
@@ -189,7 +185,6 @@ pub fn peek_or_queue(path: &Arc<Path>, edge: u32, shape: Shape) -> Option<Arc<Pa
             if let Ok(mut pending) = PENDING.lock() {
                 pending.remove(&bake_key);
             }
-            GENERATION.fetch_add(1, Ordering::Relaxed);
             announce();
         });
     if spawned.is_err()
@@ -389,7 +384,10 @@ pub fn normalize_file(path: &Path, edge: u32, shape: Shape) -> Option<image::Rgb
     if let Some(hit) = load_cached(&cache, edge) {
         return Some(hit);
     }
-    let bytes = mandara_theme::file::read_regular(path, ICON_MAX_BYTES).ok()?;
+    let bytes = match crate::launcher_art::partner_asset(path) {
+        Some(bytes) => std::borrow::Cow::Borrowed(bytes),
+        None => std::borrow::Cow::Owned(mandara_theme::file::read_regular(path, ICON_MAX_BYTES).ok()?),
+    };
     let is_svg = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
     let mut rgba = if is_svg { render_svg(&bytes, edge)? } else { decode_raster(&bytes, edge)? };
     let tile = match shape {

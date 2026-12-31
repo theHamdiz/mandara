@@ -69,7 +69,7 @@ pub struct Updates {
     pub(super) plugin_message: Option<(bool, String)>,
     plugin_apply_revision: u64,
     failed_during_check: Vec<String>,
-    /// skwir and Playhead, in [`Bundled::ALL`]'s order ([`super::bundled_row`]).
+    /// The bundled apps, in [`Bundled::ALL`]'s order ([`super::bundled_row`]).
     pub(super) bundled: [super::bundled_row::BundledCard; Bundled::ALL.len()],
     /// Applications → Mandara apps: its own check is running, and one was
     /// asked for since Studio started.
@@ -477,7 +477,8 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_16_PX))
-            .child(div().flex_none().size(px(DIM_48_PX)).rounded_full().bg(tone.with_alpha(ALPHA_15).hsla()).row().items_center().justify_center().child(fill::check_badge(&visual, p).unwrap_or_else(|| icon(glyph, ICON_22_PX, tone).into_any_element())))
+            // The tick takes the icon's place, not less of it.
+            .child(div().size(px(ICON_26_PX)).flex_none().row().items_center().justify_center().child(fill::check_badge(&visual, p).unwrap_or_else(|| super::grouped::mark_large(glyph, tone).into_any_element())))
             .child(
                 div()
                     .flex_1()
@@ -486,7 +487,7 @@ impl StudioView {
                     .flex_col()
                     .gap(px(SPACE_4_PX))
                     .child(div().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(subtitle))
+                    .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(subtitle)))
                     .children(size_line.map(|s| div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).text_color(p.primary.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(s)))
                     .children(change_line.map(|s| div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(s))),
             );

@@ -167,8 +167,24 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= cfg.dock.upgrade_launcher_button();
     changed |= crate::bar_styles::upgrade(cfg);
     changed |= upgrade_motion(cfg);
+    changed |= upgrade_look_id(cfg, crate::user_looks::renamed);
     changed |= upgrade_look_font(cfg, crate::user_looks::find);
     changed |= crate::looks::upgrade_direction(cfg);
+    changed
+}
+
+/// Follows a Look of yours that got a plain name ([`crate::user_looks::tidy_in`]):
+/// the active one, and those you put away. `renamed` finds an old id's new one.
+pub(crate) fn upgrade_look_id(cfg: &mut ShellConfig, renamed: impl Fn(&str) -> Option<String>) -> bool {
+    let looks = &mut cfg.looks;
+    let ids = std::iter::once(&mut looks.active).chain(&mut looks.hidden).filter(|id| !id.is_empty());
+    let mut changed = false;
+    for id in ids {
+        if let Some(now) = renamed(id) {
+            *id = now;
+            changed = true;
+        }
+    }
     changed
 }
 
@@ -332,7 +348,7 @@ fn upgrade_plugins(cfg: &mut ShellConfig) -> bool {
 
 /// The 0.1 `[integrations]` defaults.
 fn integrations_v0() -> crate::IntegrationsConfig {
-    crate::IntegrationsConfig { version: 0, kvantum_apply: false, firefox: false, cava: false, tmux: false, zellij: false, spicetify: false, ..crate::IntegrationsConfig::all(true) }
+    crate::IntegrationsConfig { version: 0, con: false, kvantum_apply: false, firefox: false, cava: false, tmux: false, zellij: false, spicetify: false, ..crate::IntegrationsConfig::all(true) }
 }
 
 /// Records apps that were only themed because 0.1 did so by default as off.
@@ -759,6 +775,18 @@ disabled = ["notes"]
 
     /// A Look of your own on top of one of the two takes their font along,
     /// unless it has its own.
+    #[test]
+    fn a_look_that_got_a_plain_name_stays_on_and_stays_hidden() {
+        let now = |id: &str| (id == "mine-custom-custom").then(|| "mine-2".to_string());
+        let mut cfg = ShellConfig::default();
+        assert!(!upgrade_look_id(&mut cfg, now), "no look of yours is on");
+        cfg.looks.active = "mine-custom-custom".into();
+        cfg.looks.hidden = vec!["evening".into(), "mine-custom-custom".into()];
+        assert!(upgrade_look_id(&mut cfg, now));
+        assert_eq!((cfg.looks.active.as_str(), cfg.looks.hidden.as_slice()), ("mine-2", ["evening".to_string(), "mine-2".into()].as_slice()));
+        assert!(!upgrade_look_id(&mut cfg, now));
+    }
+
     #[test]
     fn a_font_your_own_look_took_from_its_parent_moves_too() {
         let child = |settings: &str| {

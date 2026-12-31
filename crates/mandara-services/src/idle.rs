@@ -12,6 +12,8 @@
 //! * **`wlr-output-power-management-unstable-v1`** — turns outputs off and
 //!   on (DPMS). When the compositor lacks it, [`IdleEvent::Screens`]
 //!   reports `ok: false` and the caller falls back to compositor IPC.
+//! * **Game controllers** aren't input to a compositor, so on Linux they are
+//!   watched here while it says nobody is there (see `idle/controllers.rs`).
 //!
 //! Setting new timers replaces every notification (each one's clock
 //! restarts from "now", which is exactly what an inhibitor ending or a
@@ -19,6 +21,8 @@
 
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 use serde::Serialize;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -27,6 +31,16 @@ use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle, WEnum};
 use wayland_protocols::ext::idle_notify::v1::client::{ext_idle_notification_v1, ext_idle_notifier_v1};
 use wayland_protocols_wlr::output_power_management::v1::client::{zwlr_output_power_manager_v1, zwlr_output_power_v1};
 
+#[cfg(target_os = "linux")]
+mod controllers;
+#[cfg(target_os = "linux")]
+use controllers::{Controllers, Seen};
+
+/// How long controllers that only drift are left alone before they are read
+/// again: a stick may send hundreds of events a second, and the kernel keeps
+/// 64, so a press among them isn't lost.
+#[cfg(target_os = "linux")]
+const DRIFT_REST: Duration = Duration::from_millis(100);
 /// `ext_idle_notifier_v1` version with `get_input_idle_notification`.
 const INPUT_IDLE_VERSION: u32 = 2;
 /// Events buffered for the consumer.
@@ -125,6 +139,10 @@ struct State {
     power: Option<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1>,
     outputs: Vec<Output>,
     notifications: Vec<ext_idle_notification_v1::ExtIdleNotificationV1>,
+    /// What the notifications were made from, to start them again.
+    timers: Vec<IdleTimer>,
+    /// The timers that ran out since the last input.
+    idled: Vec<u32>,
     events: async_channel::Sender<IdleEvent>,
 }
 
@@ -133,12 +151,18 @@ impl State {
         let _ = self.events.try_send(event);
     }
 
-    fn set_timers(&mut self, timers: &[IdleTimer], qh: &QueueHandle<Self>) {
+    fn set_timers(&mut self, timers: Vec<IdleTimer>, qh: &QueueHandle<Self>) {
+        self.timers = timers;
+        self.start_timers(qh);
+    }
+
+    fn start_timers(&mut self, qh: &QueueHandle<Self>) {
+        self.idled.clear();
         for n in self.notifications.drain(..) {
             n.destroy();
         }
         let (Some(notifier), Some(seat)) = (&self.notifier, &self.seat) else { return };
-        for t in timers {
+        for t in &self.timers {
             let ms = u32::try_from(t.timeout.as_millis()).unwrap_or(u32::MAX).max(1);
             let n = if t.ignore_inhibitors && notifier.version() >= INPUT_IDLE_VERSION {
                 notifier.get_input_idle_notification(ms, seat, qh, t.id)
@@ -147,6 +171,16 @@ impl State {
             };
             self.notifications.push(n);
         }
+    }
+
+    /// Input the compositor doesn't know about: what ran out has resumed, and
+    /// every timer starts over.
+    #[cfg(target_os = "linux")]
+    fn active(&mut self, qh: &QueueHandle<Self>) {
+        for id in std::mem::take(&mut self.idled) {
+            self.emit(IdleEvent::Resumed(id));
+        }
+        self.start_timers(qh);
     }
 
     fn set_screens(&mut self, on: bool, qh: &QueueHandle<Self>) -> bool {
@@ -195,7 +229,7 @@ fn run(events: async_channel::Sender<IdleEvent>, commands: async_channel::Receiv
     let conn = Connection::connect_to_env().context("connecting to the Wayland compositor")?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn).context("reading Wayland globals")?;
     let qh = queue.handle();
-    let mut state = State { seat: None, notifier: None, power: None, outputs: Vec::new(), notifications: Vec::new(), events };
+    let mut state = State { seat: None, notifier: None, power: None, outputs: Vec::new(), notifications: Vec::new(), timers: Vec::new(), idled: Vec::new(), events };
     state.notifier = globals.bind(&qh, 1..=INPUT_IDLE_VERSION, ()).ok();
     state.power = globals.bind(&qh, 1..=1, ()).ok();
     state.seat = globals.bind(&qh, 1..=7, ()).ok();
@@ -215,13 +249,15 @@ fn run(events: async_channel::Sender<IdleEvent>, commands: async_channel::Receiv
     if !caps.idle_notify {
         tracing::warn!("idle: the compositor has no ext-idle-notify-v1; idle stages are unavailable");
     }
+    #[cfg(target_os = "linux")]
+    let (mut pads, mut pads_rest): (Option<Controllers>, Option<Instant>) = (None, None);
     loop {
         // Commands first (the eventfd only says "something arrived").
         let mut buf = [0u8; 8];
         let _ = rustix::io::read(wake.as_fd(), &mut buf);
         loop {
             match commands.try_recv() {
-                Ok(Command::Timers(timers)) => state.set_timers(&timers, &qh),
+                Ok(Command::Timers(timers)) => state.set_timers(timers, &qh),
                 Ok(Command::Screens(on)) => {
                     let ok = state.set_screens(on, &qh);
                     state.emit(IdleEvent::Screens { on, ok });
@@ -237,11 +273,39 @@ fn run(events: async_channel::Sender<IdleEvent>, commands: async_channel::Receiv
             }
         }
         queue.dispatch_pending(&mut state).context("Wayland dispatch")?;
+        #[cfg(target_os = "linux")]
+        {
+            // Only while nobody is there.
+            if state.idled.is_empty() {
+                (pads, pads_rest) = (None, None);
+            } else if pads.is_none() {
+                pads = Controllers::open(controllers::DEVICES.as_ref()).inspect_err(|e| tracing::debug!("idle: controllers: {e}")).ok();
+            }
+        }
         conn.flush().context("Wayland flush")?;
         let Some(guard) = queue.prepare_read() else { continue };
         let fd = guard.connection_fd();
-        let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN), rustix::event::PollFd::new(wake, rustix::event::PollFlags::IN)];
-        match rustix::event::poll(&mut fds, None) {
+        let mut fds = [
+            rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN),
+            rustix::event::PollFd::new(wake, rustix::event::PollFlags::IN),
+            // Taken by the controllers when there are any to listen to.
+            rustix::event::PollFd::new(wake, rustix::event::PollFlags::empty()),
+        ];
+        #[cfg(target_os = "linux")]
+        let rest = pads_rest.map(|until| until.saturating_duration_since(Instant::now())).filter(|rest| !rest.is_zero());
+        #[cfg(target_os = "linux")]
+        if rest.is_none()
+            && let Some(pads) = &pads
+        {
+            fds[2] = rustix::event::PollFd::new(pads, rustix::event::PollFlags::IN);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let rest: Option<Duration> = None;
+        let timeout = rest.and_then(|rest| rustix::time::Timespec::try_from(rest).ok());
+        let polled = rustix::event::poll(&mut fds, timeout.as_ref());
+        #[cfg(target_os = "linux")]
+        let pads_ready = fds[2].revents().contains(rustix::event::PollFlags::IN);
+        match polled {
             Ok(_) if fds[0].revents().contains(rustix::event::PollFlags::IN) => {
                 if let Err(err) = guard.read()
                     && !matches!(err, wayland_client::backend::WaylandError::Io(ref e) if e.kind() == std::io::ErrorKind::WouldBlock)
@@ -254,6 +318,15 @@ fn run(events: async_channel::Sender<IdleEvent>, commands: async_channel::Receiv
             Err(err) => return Err(err).context("poll"),
         }
         queue.dispatch_pending(&mut state).context("Wayland dispatch")?;
+        #[cfg(target_os = "linux")]
+        if pads_ready
+            && let Some(pads) = &mut pads
+        {
+            match pads.read() {
+                Seen::Activity => state.active(&qh),
+                Seen::Noise => pads_rest = Some(Instant::now() + DRIFT_REST),
+            }
+        }
     }
 }
 
@@ -280,8 +353,14 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
 impl Dispatch<ext_idle_notification_v1::ExtIdleNotificationV1, u32> for State {
     fn event(state: &mut Self, _: &ext_idle_notification_v1::ExtIdleNotificationV1, event: ext_idle_notification_v1::Event, id: &u32, _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            ext_idle_notification_v1::Event::Idled => state.emit(IdleEvent::Idled(*id)),
-            ext_idle_notification_v1::Event::Resumed => state.emit(IdleEvent::Resumed(*id)),
+            ext_idle_notification_v1::Event::Idled => {
+                state.idled.push(*id);
+                state.emit(IdleEvent::Idled(*id));
+            }
+            ext_idle_notification_v1::Event::Resumed => {
+                state.idled.retain(|idled| idled != id);
+                state.emit(IdleEvent::Resumed(*id));
+            }
             _ => {}
         }
     }

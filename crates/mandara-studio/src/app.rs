@@ -5,6 +5,7 @@
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, InteractiveElement,
@@ -46,6 +47,7 @@ mod font_library;
 mod font_picker;
 mod greeter_page;
 mod keyrings_card;
+mod lock_pam_card;
 mod page_tabs;
 mod plugin_credentials;
 mod plugin_pool;
@@ -91,8 +93,10 @@ mod keyboard;
 mod launcher_data;
 mod launcher_page;
 mod launcher_placement;
+mod look_maker_page;
 pub mod looks_page;
 mod looks_yours;
+mod own_group;
 mod native_shortcuts;
 mod network_page;
 pub use native_shortcuts::ShortcutsTab;
@@ -111,6 +115,7 @@ pub(crate) mod power_page;
 mod profiles_page;
 #[cfg(test)]
 mod settings_audit;
+mod section_pages;
 mod sheet_header;
 mod shell_declined;
 mod sounds_page;
@@ -172,8 +177,16 @@ pub struct StudioView {
     /// `(plugin id, page id)` (`[[studio-pages]]`, listed in Extend).
     plugin_page: Option<(String, String)>,
     bars_tab: registry::bars::BarsTab,
+    /// The tab shown on a page whose tabs are data (Dock, Launcher…).
+    section_tab: Option<&'static registry::section_tabs::SectionTab>,
+    /// The window can be seen: only then is anything kept up to date
+    /// ([`Self::watching`]).
+    on_screen: bool,
     /// The bar the Bars page edits (`None`: the primary).
     selected_bar: Option<String>,
+    /// The config with that bar in front, the snapshot it was made from and
+    /// the bar ([`Self::bar_view`]).
+    bar_view: Option<(Arc<ShellConfig>, String, Arc<ShellConfig>)>,
     /// The bar the Displays page's Bar row edits (`None`: the primary),
     /// set by the Bars page's "Choose displays" link.
     displays_bar: Option<String>,
@@ -208,7 +221,8 @@ pub struct StudioView {
     launcher_data: launcher_data::LauncherData,
     /// Studio → Bars → Sidebar editor state.
     sidebar_tabs: sidebar_tabs_page::TabsEditor,
-    /// Studio → Bars → Bar: the plugin pool's search and menu.
+    sidebars: bars_page::sidebars::SidebarsView,
+    /// Studio → Bars → Items: the plugin pool's search and menu.
     designer: plugin_pool::Designer,
     /// Responsive breakpoints, recomputed from the window width each frame.
     rail: bool,
@@ -299,6 +313,7 @@ pub struct StudioView {
     /// The Themes page's tab.
     themes_tab: looks_page::ThemesTab,
     studio_looks: studio_looks::Gallery,
+    look_maker: look_maker_page::Maker,
     /// The Desktop page's tab (Widgets when entering the page).
     desktop_tab: desktop_page::DesktopTab,
     /// Stash's edge catchers: the edge being resolved, and a change waiting
@@ -409,6 +424,7 @@ impl StudioView {
             section: Section::Home,
             plugin_page: None,
             bars_tab: Default::default(),
+            section_tab: None,
             selected_bar: None,
             displays_bar: None,
             recorder_row: recorder_row::RecorderRow::default(),
@@ -434,6 +450,7 @@ impl StudioView {
             icon_matches: None,
             launcher_data: Default::default(),
             sidebar_tabs: Default::default(),
+            sidebars: Default::default(),
             designer: Default::default(),
             rail: false,
             stack_rows: false,
@@ -461,6 +478,8 @@ impl StudioView {
             market: Default::default(),
             local: Default::default(),
             content_scroll: Default::default(),
+            on_screen: true,
+            bar_view: None,
             nav_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
             blur: mandara_core::BlurRegistry::new(),
@@ -482,6 +501,7 @@ impl StudioView {
             components: Default::default(),
             themes_tab: Default::default(),
             studio_looks: Default::default(),
+            look_maker: Default::default(),
             desktop_tab: Default::default(),
             stash_edges: Default::default(),
             times_held: None,
@@ -508,6 +528,9 @@ impl StudioView {
         self.auth_tab = tab;
         if section == Section::Bars {
             self.bars_tab = Default::default();
+        }
+        if section != self.section {
+            self.section_tab = registry::section_tabs::of(section).first();
         }
         if section == Section::Themes && self.section != Section::Themes {
             self.themes_tab = Default::default();
@@ -540,6 +563,7 @@ impl StudioView {
                 self.enter_templates(cx);
             }
             self.studio_looks.release();
+            self.look_maker.release(cx);
             self.native_shortcuts.release();
             self.leave_fonts(section, cx);
             keybind_conflicts::release(cx);
@@ -556,14 +580,7 @@ impl StudioView {
             if self.section == Section::About {
                 self.about_links = Default::default();
                 self.updates.changelog = None;
-                self.contributors.started = false;
-                self.contributors.loading = false;
-                self.contributors.generation = self.contributors.generation.wrapping_add(1);
-                self.contributors.people.clear();
-                self.contributors.error = None;
-                self.contributors.query.clear();
-                self.contributors.show_all = false;
-                self.contributors.search = None;
+                self.contributors.leave();
             }
             if self.section == crate::registry::Section::GpuiUniverse {
                 // The catalog, its search text and the card focus go with
@@ -615,6 +632,10 @@ impl StudioView {
                 // Freed pages go back to the system, off the UI thread.
                 mandara_services::memory::request_trim();
             });
+        }
+        if self.section == Section::Power {
+            // The restart targets are read again on the next visit.
+            power_page::forget_boot(cx);
         }
         self.set_section(section);
         self.query.clear();
@@ -698,6 +719,8 @@ impl StudioView {
     /// Only Bars-page edits are redirected. Everywhere else `/bar/...`
     /// keeps meaning the first bar in `order` (the primary), so a bar left
     /// selected never redirects a quick-setting or another page's write.
+    ///
+    /// Drawing uses [`Self::bar_view`], which keeps the copy.
     fn view_config(&self, cfg: &ShellConfig) -> ShellConfig {
         let mut view = cfg.clone();
         if self.section == Section::Bars
@@ -706,6 +729,29 @@ impl StudioView {
             view.bars.make_primary(id);
         }
         view
+    }
+
+    /// [`Self::view_config`] of the snapshot being drawn while the Bars page
+    /// edits another bar than the primary: made (and turned into JSON) once
+    /// per change of the config or the bar, not for every group and row.
+    fn bar_view(&mut self, snap: &Arc<ShellConfig>) -> Option<Arc<ShellConfig>> {
+        let id = self.selected_bar.as_deref().filter(|_| rotates_bar(self.section, self.selected_bar.as_deref(), &snap.bars.order));
+        let Some(id) = id else {
+            if self.bar_view.take().is_some() {
+                registry::prime_bar(None);
+            }
+            return None;
+        };
+        if let Some((of, bar, view)) = &self.bar_view
+            && Arc::ptr_eq(of, snap)
+            && bar == id
+        {
+            return Some(view.clone());
+        }
+        let view = Arc::new(self.view_config(snap));
+        registry::prime_bar(Some(&view));
+        self.bar_view = Some((snap.clone(), id.to_string(), view.clone()));
+        Some(view)
     }
 
     fn apply(&mut self, setting: &Setting, value: Value, cx: &mut Context<Self>) {
@@ -1173,25 +1219,16 @@ impl StudioView {
         groups
     }
 
-    /// A group's "Reset", shown once a setting in it differs from the
-    /// defaults.
+    /// A group's "Reset", for a group with a setting that differs from its
+    /// default.
     fn group_reset(
         &mut self,
         title: &'static str,
         list: &[&Setting],
-        cfg: &ShellConfig,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let resettable: Vec<Setting> = list
-            .iter()
-            .filter(|s| s.control.has_value())
-            .map(|s| (*s).clone())
-            .collect();
-        let changed = resettable
-            .iter()
-            .any(|s| registry::get(cfg, s) != registry::default_value(s));
-        changed.then(|| {
+    ) -> AnyElement {
+        let resettable: Vec<Setting> = list.iter().copied().filter(|s| s.control.has_value()).cloned().collect();
             let id = SharedString::from(format!("reset-{}-{title}", resettable.first().map_or("", |s| s.path)));
             keyboard::key_target(div().id(id), p)
                 .px(px(SPACE_10_PX))
@@ -1209,7 +1246,6 @@ impl StudioView {
                     this.reset_group(&resettable, cx)
                 }))
                 .into_any_element()
-        })
     }
 
     /// A registry choice's options, each with why it can't be picked right
@@ -1222,14 +1258,11 @@ impl StudioView {
         current: &str,
         cfg: &ShellConfig,
     ) -> Vec<recorder_row::ChipOption> {
-        choices
-            .iter()
-            // Choices the running compositor can't do stay hidden (unless already saved).
-            .filter(|(raw, _)| *raw == current || !registry::choice_hidden(setting.path, raw))
+        offered(setting, choices, current)
             .map(|(raw, label)| recorder_row::ChipOption {
                 value: registry::choice_value(raw),
-                raw: raw.to_string(),
-                label: tr(label),
+                raw: (*raw).into(),
+                label: t(label).into(),
                 locked: registry::choice_locked(setting, raw, cfg),
             })
             .collect()
@@ -1244,12 +1277,10 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> Option<Vec<SharedString>> {
         let options = match setting.control {
-            Control::Choice(choices) => self.choice_options(
-                setting,
-                choices,
-                &choice_current(&registry::get(cfg, setting)),
-                cfg,
-            ),
+            Control::Choice(choices) => {
+                let current = choice_current(&registry::get(cfg, setting));
+                return Some(offered(setting, choices, &current).map(|(_, label)| t(label).into()).collect());
+            }
             Control::Device { input } => self.recorder_device_options(setting, input, cfg, cx)?,
             Control::Display => self.recorder_display_options(setting, cfg, cx),
             _ => return None,
@@ -1257,7 +1288,7 @@ impl StudioView {
         Some(
             options
                 .into_iter()
-                .map(|o| SharedString::from(o.label))
+                .map(|o| o.label)
                 .collect(),
         )
     }
@@ -1364,7 +1395,7 @@ impl StudioView {
                                 div()
                                     .text_size(px(TEXT_13_5_PX))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(bundled_row::with_skwir(bundled_row::names_skwir(s.label) || bundled_row::names_skwir(s.help), mandara_ui::bidi::paragraph(tr(s.label)))),
+                                    .child(bundled_row::label_with_apps(bundled_row::named_app_icons(s.label).or_else(|| bundled_row::named_app_icons(s.help)), mandara_ui::bidi::paragraph(tr(s.label)))),
                             )
                             .when(!help.is_empty(), |el| {
                                 el.child(
@@ -1389,9 +1420,9 @@ impl StudioView {
     /// page the folds sit in two columns, balanced by how many settings
     /// each holds (not by whether it's open, so a fold never jumps columns
     /// when it opens).
-    fn rows<'a>(
+    fn rows(
         &mut self,
-        settings: impl IntoIterator<Item = &'a Setting>,
+        settings: impl IntoIterator<Item = &'static Setting>,
         cfg: &ShellConfig,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
@@ -1401,9 +1432,9 @@ impl StudioView {
 
     /// [`Self::rows`], or with `one_card` every group's fold in a single
     /// card, divided by hairlines (one section of a page that has others).
-    fn rows_as<'a>(
+    fn rows_as(
         &mut self,
-        settings: impl IntoIterator<Item = &'a Setting>,
+        settings: impl IntoIterator<Item = &'static Setting>,
         one_card: bool,
         cfg: &ShellConfig,
         p: &MandaraPalette,
@@ -1433,13 +1464,7 @@ impl StudioView {
                 .gap(px(SPACE_12_PX)),
         ];
         for (n, (title, list)) in groups.into_iter().enumerate() {
-            let changed = list
-                .iter()
-                .filter(|s| {
-                    s.control.has_value() && registry::get(cfg, s) != registry::default_value(s)
-                })
-                .count();
-            let preview = fold::preview_of(list.iter().map(|s| s.label));
+            let changed = registry::changed(cfg, &list);
             let badge = Some(if changed > 0 {
                 tf(
                     "{changed} of {count} changed",
@@ -1449,7 +1474,7 @@ impl StudioView {
                 list.len().to_string()
             });
             // The Reset button lives in the header, so it works while closed.
-            let reset = self.group_reset(title, &list, cfg, p, cx);
+            let reset = (changed > 0).then(|| self.group_reset(title, &list, p, cx));
             let first = list[0];
             let tab = (first.section == Section::Bars)
                 .then(|| registry::bars::BarsTab::for_path(first.path))
@@ -1458,39 +1483,28 @@ impl StudioView {
                 Some(tab) => format!("Bars/{}/{title}", tab.slug()),
                 None => format!("{:?}/{title}", first.section),
             };
-            let heading = if self.query.is_empty() {
-                tr(title)
-            } else if let Some(tab) = tab {
-                format!(
-                    "{} · {} · {}",
-                    first.section.label(),
-                    tr(tab.title()),
-                    tr(title)
-                )
+            let heading: SharedString = if self.query.is_empty() {
+                t(title).into()
             } else {
-                format!("{} · {}", first.section.label(), tr(title))
+                // Where it is: page, tab (unless the group has its name), group.
+                let tab = registry::section_tabs::title_for(first).filter(|tab| *tab != title);
+                let place = [Some(first.section.label()), tab.map(tr), Some(tr(title))];
+                place.into_iter().flatten().collect::<Vec<_>>().join(" · ").into()
             };
             let head = fold::FoldHead {
-                title: heading.into(),
-                preview,
+                title: heading,
+                // Only a closed group says what's inside.
+                preview: if self.fold_opens(&key, false) { String::new() } else { fold::preview_of(list.iter().map(|s| s.label)) },
                 badge,
                 trailing: reset,
                 closed: false,
             };
-            let list: Vec<Setting> = list.into_iter().cloned().collect();
             let body = move |this: &mut Self, cx: &mut Context<Self>| {
-                let refs: Vec<&Setting> = list.iter().collect();
                 let snap = config(cx).read(cx).snapshot();
-                if rotates_bar(this.section, this.selected_bar.as_deref(), &snap.bars.order) {
-                    let cfg = this.view_config(&snap);
-                    this.group_card(&refs, card_w, &cfg, p, cx)
-                        .into_any_element()
-                } else {
-                    // Reuse the primed Arc<ShellConfig> address so registry::json_of
-                    // hits the cache instead of re-serializing every row every frame.
-                    this.group_card(&refs, card_w, &snap, p, cx)
-                        .into_any_element()
-                }
+                // A primed snapshot either way: its address is what the
+                // JSON of every row is found by.
+                let cfg = this.bar_view(&snap).unwrap_or(snap);
+                this.group_card(&list, card_w, &cfg, p, cx).into_any_element()
             };
             let fold = if one_card {
                 self.fold_row(key, head, p, cx, body)
@@ -1549,7 +1563,7 @@ impl StudioView {
         let groups = self.visible_groups(settings, cfg, cx);
         let mut col = div().row().flex_col().gap(px(SPACE_26_PX));
         for (title, list) in groups {
-            let reset = self.group_reset(title, &list, cfg, p, cx);
+            let reset = (registry::changed(cfg, &list) > 0).then(|| self.group_reset(title, &list, p, cx));
             let card = self.group_card(&list, width - 2.0 * SPACE_6_PX, cfg, p, cx);
             col = col.child(
                 div()
@@ -2667,7 +2681,6 @@ impl StudioView {
         let vram_hist: Vec<f32> = m.performance_history().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
         let tile =
             |label: &'static str,
-             icon_name: &'static str,
              value: String,
              detail: String,
              hist: &[f32],
@@ -2684,19 +2697,7 @@ impl StudioView {
                     .row()
                     .flex_col()
                     .gap(px(SPACE_6_PX))
-                    .child(
-                        div()
-                            .row()
-                            .items_center()
-                            .gap(px(SPACE_8_PX))
-                            .child(icon(icon_name, ICON_15_PX, color))
-                            .child(
-                                div()
-                                    .text_size(px(TEXT_12_PX))
-                                    .text_color(p.on_surface_variant.hsla())
-                                    .child(label),
-                            ),
-                    )
+                    .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(label))
                     .child(
                         div()
                             .text_size(px(TEXT_26_PX))
@@ -2752,7 +2753,6 @@ impl StudioView {
                         [
                             tile(
                                 t("CPU"),
-                                "cpu",
                                 format!("{:.1}%", now.cpu),
                                 tf(
                                     "of one core · avg {average}% · {cores} cores",
@@ -2767,7 +2767,6 @@ impl StudioView {
                             ),
                             tile(
                                 t("Memory"),
-                                "memory",
                                 format!("{:.0} MB", now.rss_mib),
                                 tf(
                                     "resident · peak {peak} MB",
@@ -2782,7 +2781,6 @@ impl StudioView {
                         .chain(now.vram_mib.map(|v| {
                             tile(
                                 t("Video memory"),
-                                "monitor",
                                 format!("{v:.0} MB"),
                                 tf(
                                     "on the GPU · peak {peak} MB",
@@ -2932,7 +2930,8 @@ impl Render for StudioView {
                 .then(|| self.selected_bar.clone())
                 .flatten(),
         );
-        self.market_visibility(window.is_visible());
+        self.on_screen = window.is_visible();
+        self.market_visibility(self.on_screen);
         if self.section != Section::Plugins || !self.query.is_empty() {
             self.market_pause();
             self.local.pause();
@@ -2946,26 +2945,22 @@ impl Render for StudioView {
         registry::set_blur_support(window.supports_background_blur());
         self.blur.begin();
         registry::prime(&cfg);
+        // Made now, or let go of on leaving the Bars page.
+        let bar_view = self.bar_view(&cfg);
         self.launcher_follow(&cfg, window, cx);
         if !self.query.is_empty() || !window.is_visible() {
             self.agent_page = None;
             self.motion_preview = None;
             self.app_templates = Default::default();
             self.studio_looks.release();
+            self.look_maker.release(cx);
             self.native_shortcuts.release();
             self.hide_font_library(cx);
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;
             if self.contributors.started || !self.contributors.people.is_empty() {
-                self.contributors.started = false;
-                self.contributors.loading = false;
-                self.contributors.generation = self.contributors.generation.wrapping_add(1);
-                self.contributors.people.clear();
-                self.contributors.error = None;
-                self.contributors.query.clear();
-                self.contributors.show_all = false;
-                self.contributors.search = None;
+                self.contributors.leave();
                 cx.defer(contributors::release);
             }
             self.universe_reset(cx);
@@ -3072,17 +3067,18 @@ impl Render for StudioView {
                     }
                 }
                 Section::Compositor => self.compositor_page(&cfg, &p, window, cx),
-                Section::Audio => self.audio_page(&cfg, &p, cx),
-                Section::Notifications => self.notifications_page(&cfg, &p, cx),
+                Section::Audio => self.audio_page(&cfg, &p, window, cx),
+                Section::Notifications => self.notifications_page(&cfg, &p, window, cx),
                 Section::Privacy => self.privacy_page(&cfg, &p, window, cx),
-                Section::Network => self.network_page(&cfg, &p, cx),
+                Section::Network => self.network_page(&cfg, &p, window, cx),
                 Section::Input => self.input_page(&cfg, &p, window, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
                 Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
-                Section::Power => self.power_page(&cfg, &p, cx),
+                Section::Power => self.power_page(&cfg, &p, window, cx),
                 Section::Displays => self.displays_page(&cfg, &p, window, cx),
                 // Off, no pill shows and nothing listens for one: the offer.
                 Section::Osd if !is_on(mandara_ui::osd::ID, cx) => self.plugin_gate(mandara_ui::osd::ID, &OSD_GATE, &p, window, cx),
+                Section::Osd => self.osd_page(&cfg, &p, window, cx),
                 Section::Maintenance => self.maintenance(&p, window, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
                 // Off, the accounts read before were let go of (`plugin_release`).
@@ -3114,31 +3110,10 @@ impl Render for StudioView {
                         .into_any_element()
                 }
                 Section::Shortcuts => self.shortcuts_page(&cfg, &p, window, cx),
-                // The ready-made looks first, then the sections in setup
-                // order (launcher_page.rs).
-                Section::Launcher => self.launcher_page(&cfg, &p, cx),
+                // Looks first, then its other tabs (launcher_page.rs).
+                Section::Launcher => self.launcher_page(&cfg, &p, window, cx),
                 Section::Dock => self.dock_page(&cfg, &p, window, cx),
-                Section::DateTime => {
-                    // The system clock first: time zone, network time and
-                    // the mismatch warning (time_card.rs). Off, the Date,
-                    // time & location plugin's offer takes its place (the
-                    // card and its zone list were released when it went
-                    // off, `plugin_release`) and only the rows other
-                    // features own stay below.
-                    let clock = if date_time_on(&cfg, cx) {
-                        time_card::element(cx)
-                    } else {
-                        self.plugin_gate(mandara_ui::plugins::date_time::ID, &DATE_TIME_GATE, &p, window, cx)
-                    };
-                    let rows = self.rows(registry::in_section(Section::DateTime), &cfg, &p, cx);
-                    div()
-                        .row()
-                        .flex_col()
-                        .gap(px(GROUP_SECTION_GAP_PX))
-                        .child(clock)
-                        .child(rows)
-                        .into_any_element()
-                }
+                Section::DateTime => self.date_time_page(&cfg, &p, window, cx),
                 // Widgets, cards & visualizers, the context menu: three tabs
                 // (desktop_page.rs).
                 Section::Desktop => self.desktop_page(&cfg, &p, window, cx),
@@ -3147,7 +3122,6 @@ impl Render for StudioView {
                 // (wallpaper_page.rs).
                 Section::Wallpaper => self.wallpaper_page(&cfg, &p, window, cx),
                 Section::Typography => self.typography_page(&cfg, &p, window, cx),
-                section => self.rows(registry::in_section(section), &cfg, &p, cx),
             };
             (self.section.label(), body)
         };
@@ -3296,10 +3270,7 @@ impl Render for StudioView {
             );
 
         // Over Bars, it shows the selected bar, the one its edits change.
-        // Only that needs a copy of the config (the bar moved to the
-        // front); otherwise the modal reads the config as it is.
-        let rotated = (self.modal_open() && rotates_bar(self.section, self.selected_bar.as_deref(), &cfg.bars.order)).then(|| self.view_config(&cfg));
-        let modal = self.plugin_modal_layer(rotated.as_ref().unwrap_or(&cfg), &p, window, cx);
+        let modal = self.plugin_modal_layer(bar_view.as_ref().unwrap_or(&cfg), &p, window, cx);
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
@@ -3414,6 +3385,12 @@ fn slider_text(v: f64, step: f64, unit: &str) -> String {
 }
 
 /// A choice setting's current value as its raw option.
+/// The choices of a setting on offer. Those the running compositor can't do
+/// stay hidden, unless one is already saved.
+fn offered<'a>(setting: &'a Setting, choices: &'static [(&'static str, &'static str)], current: &'a str) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    choices.iter().filter(move |(raw, _)| *raw == current || !registry::choice_hidden(setting.path, raw))
+}
+
 fn choice_current(value: &Value) -> String {
     match value {
         Value::String(s) => s.clone(),
@@ -3455,15 +3432,18 @@ fn group_order(section: Section) -> Option<&'static [&'static str]> {
     use registry::side_bar_settings::{
         SIDE_BAR_ITEMS, SIDE_BAR_MATERIAL, SIDE_BAR_SHAPE, SIDE_BARS,
     };
-    use registry::surface_settings::{APPEARANCE, PANEL_MOTION, PANELS};
+    use registry::surface_settings::{APPEARANCE, BAR_EDGE, BAR_TEXT, PANEL_MOTION, PANELS};
     Some(match section {
         Section::Bars => &[
             "Layout",
             "Spacing",
-            "Shape",
-            APPEARANCE,
             "Screen frame",
-            "Behaviour",
+            APPEARANCE,
+            BAR_EDGE,
+            BAR_TEXT,
+            "Capsules",
+            "Auto-hide",
+            "Mouse",
             "Clock",
             SIDE_BARS,
             SIDE_BAR_SHAPE,
@@ -3702,7 +3682,7 @@ mod group_order_tests {
             .iter()
             .filter(|(title, _)| *title == "Layout")
             .collect();
-        assert_eq!(layouts.len(), 2);
+        assert_eq!(layouts.len(), 2, "the bar's and the sidebar's");
         for (_, settings) in groups {
             let tab = registry::bars::BarsTab::for_path(settings[0].path);
             assert!(

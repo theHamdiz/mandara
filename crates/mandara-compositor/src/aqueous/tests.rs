@@ -149,6 +149,38 @@ fn a_request_connection_the_compositor_closed_is_reopened_before_a_command() {
     server.join().unwrap();
 }
 
+/// The compositor may close the connection just after it was checked. The
+/// snapshot a command starts with changes nothing, so it is asked for again.
+#[test]
+fn a_connection_closed_during_the_snapshot_does_not_lose_the_command() {
+    let (_dir, path, listener) = listen();
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let mut p = Peer::accept(&listener);
+        p.hello();
+        p.expect("2", "snapshot", json!({}));
+        p.reply("2", json!({"batch": snapshot_value("1")}));
+        p.expect("3", "snapshot", json!({}));
+        drop(p);
+        let mut p = Peer::accept(&listener);
+        p.hello();
+        p.expect("2", "snapshot", json!({}));
+        p.reply("2", json!({"batch": snapshot_value("2")}));
+        p.expect("3", "command", json!({"action":"workspace.activate","fields":{"id":"12"}}));
+        // A command is never sent twice, answered or not.
+        drop(p);
+        done_tx.send(()).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(listener.accept().is_err(), "nothing is sent again");
+    });
+    let driver = AqueousDriver::at(path, Duration::from_millis(10));
+    assert_eq!(driver.get_monitors().unwrap().len(), 2);
+    driver.select_primary("HDMI-A-1", 3).unwrap();
+    done.recv_timeout(WAIT).expect("the command was sent on a new connection");
+    server.join().unwrap();
+}
+
 fn collect(rx: &async_channel::Receiver<CompositorEvent>, until: impl Fn(&[CompositorEvent]) -> bool) -> Vec<CompositorEvent> {
     let deadline = Instant::now() + WAIT;
     let mut got = Vec::new();

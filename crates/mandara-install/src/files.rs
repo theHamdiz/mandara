@@ -31,14 +31,30 @@ pub const PLAYHEAD_DIR: &str = "mandara/apps/playhead";
 /// In [`PLAYHEAD_DIR`]: which release Mandara installed there, written
 /// last, so a copy without it isn't one.
 pub const PLAYHEAD_SOURCE_FILE: &str = ".mandara-source";
+/// con, a terminal you can add, below the data folder: Mandara's own copy
+/// on a home-folder install (`mandara update con`).
+pub const CON_DIR: &str = "mandara/apps/con";
+/// In [`CON_DIR`]: which release Mandara installed there, written last, so
+/// a copy without it isn't one.
+pub const CON_SOURCE_FILE: &str = ".mandara-source";
 /// Plasma's XDG autostart entry, distinct from Studio's launcher.
 pub const KWIN_AUTOSTART_FILE: &str = "org.mandara.shell.desktop";
 /// Ownership contract shared with the KWin setup writer.
 pub const KWIN_AUTOSTART_MARKER: &str = "X-Mandara-KWin=true";
 /// Mode of the installed binary.
 const MODE_EXECUTABLE: u32 = 0o755;
+/// How much of a program is written at once ([`write_program`]).
+const PROGRAM_PIECE: usize = 64 * 1024;
 /// The `Exec=` value the packaged desktop entry starts with.
 const EXEC_PREFIX: &str = "Exec=mandara";
+
+/// Writes a program that is about to run, in small pieces. The kernel keeps
+/// a file in memory in blocks as large as the writes that made it, and maps
+/// a whole block for each bit of code that runs: written at once, the shell
+/// started right after an update held nearly twice the code it ran.
+pub fn write_program(out: &mut impl std::io::Write, program: &[u8]) -> std::io::Result<()> {
+    program.chunks(PROGRAM_PIECE).try_for_each(|piece| out.write_all(piece))
+}
 
 /// Where an installation lives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,12 +107,36 @@ impl Paths {
     pub fn playhead(&self) -> PathBuf {
         self.data_dir.join(PLAYHEAD_DIR)
     }
+
+    /// Mandara's own copy of con.
+    pub fn con(&self) -> PathBuf {
+        self.data_dir.join(CON_DIR)
+    }
+}
+
+/// Quotes a path for `Exec=` (desktop entry spec: double quotes, with `"`,
+/// `` ` ``, `$` and `\` escaped) when it needs it.
+pub fn quote_exec_arg(arg: &str) -> String {
+    const RESERVED: &[char] = &[' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`'];
+    if !arg.contains(RESERVED) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    for c in arg.chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    // A desktop-file string value escapes backslashes once more.
+    out.replace('\\', "\\\\")
 }
 
 /// The desktop entry with `Exec=mandara…` pointing at the installed binary
 /// (the prefix need not be on `$PATH`).
 pub fn desktop_entry(template: &str, binary: &Path) -> String {
-    let exec = format!("Exec={}", binary.display());
+    let exec = format!("Exec={}", quote_exec_arg(&binary.to_string_lossy()));
     let mut out: String = template.lines().map(|l| if let Some(rest) = l.strip_prefix(EXEC_PREFIX) { format!("{exec}{rest}\n") } else { format!("{l}\n") }).collect();
     if !template.ends_with('\n') {
         out.pop();
@@ -811,9 +851,96 @@ pub fn refresh_installed_icon(icon: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// SHA-256 of every desktop entry earlier releases installed, with its
+/// `Exec=` as packaged. Only these are replaced; one the user edited stays.
+const SHIPPED_ENTRIES: &[&str] = &["06fa335da07915bcc45aea9141fc9fd9d123f6f6608c7f1edfc6965f3efd637d"];
+
+/// Replaces the Studio desktop entry an earlier `mandara install` put at
+/// `entry` with this build's, for the binary it starts, so self-updated
+/// installs get the actions too: the updater only swaps the binary. As with
+/// [`refresh_installed_icon`], a missing or edited entry is left alone.
+pub fn refresh_installed_entry(entry: &Path) -> std::io::Result<bool> {
+    let old = match std::fs::read_to_string(entry) {
+        Ok(old) => old,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    // The path as earlier releases wrote it: whole, never quoted.
+    let Some(binary) = old.lines().find_map(|l| l.strip_prefix("Exec=")?.strip_suffix(" studio")) else { return Ok(false) };
+    let packaged = old.replacen(&format!("Exec={binary} studio"), &format!("{EXEC_PREFIX} studio"), 1);
+    // One program, spaces in its path included, not a command around it.
+    let program = Path::new(binary);
+    let ours = program.is_absolute() && program.file_name().is_some_and(|name| name == BINARY) && program.is_file();
+    if !ours || !SHIPPED_ENTRIES.contains(&mandara_delta::sha256_hex(packaged.as_bytes()).as_str()) {
+        return Ok(false);
+    }
+    let tmp = entry.with_extension(format!("desktop.{}.new", std::process::id()));
+    std::fs::write(&tmp, desktop_entry(DESKTOP_ENTRY, program))?;
+    // Edited since it was read: the edit stays.
+    if std::fs::read_to_string(entry).ok().as_ref() != Some(&old) {
+        std::fs::remove_file(&tmp)?;
+        return Ok(false);
+    }
+    std::fs::rename(&tmp, entry)?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_earlier_releases_menu_entry_gets_the_actions() {
+        let shipped = include_str!("../tests/fixtures/studio-entry-first.desktop");
+        assert!(SHIPPED_ENTRIES.contains(&mandara_delta::sha256_hex(shipped.as_bytes()).as_str()));
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join(DESKTOP_FILE);
+        assert!(!refresh_installed_entry(&entry).unwrap() && !entry.exists());
+        for prefix in [".local", "My Apps"] {
+            let bin = dir.path().join(prefix).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join(BINARY), "").unwrap();
+            let binary = bin.join(BINARY).display().to_string();
+            // A command around it, or a program that isn't there: stays.
+            for exec in [format!("/usr/bin/env QT_QPA_PLATFORM=wayland {binary}"), "/nowhere/mandara".into()] {
+                let edited = shipped.replace(EXEC_PREFIX, &format!("Exec={exec}"));
+                std::fs::write(&entry, &edited).unwrap();
+                assert!(!refresh_installed_entry(&entry).unwrap(), "{exec}");
+                assert_eq!(std::fs::read_to_string(&entry).unwrap(), edited);
+            }
+            let old = shipped.replace(EXEC_PREFIX, &format!("Exec={binary}"));
+            // Edited by hand: stays.
+            let edited = format!("{old}NoDisplay=true\n");
+            std::fs::write(&entry, &edited).unwrap();
+            assert!(!refresh_installed_entry(&entry).unwrap());
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), edited);
+            std::fs::write(&entry, old).unwrap();
+            assert!(refresh_installed_entry(&entry).unwrap());
+            assert_eq!(std::fs::read_to_string(&entry).unwrap(), desktop_entry(DESKTOP_ENTRY, Path::new(&binary)));
+            assert!(!refresh_installed_entry(&entry).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_program_is_written_whole_in_small_pieces() {
+        #[derive(Default)]
+        struct Pieces(Vec<Vec<u8>>);
+        impl std::io::Write for Pieces {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.push(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let program: Vec<u8> = (0..PROGRAM_PIECE * 2 + 7).map(|n| (n % 251) as u8).collect();
+        let mut out = Pieces::default();
+        write_program(&mut out, &program).unwrap();
+        assert_eq!(out.0.iter().map(Vec::len).collect::<Vec<_>>(), [PROGRAM_PIECE, PROGRAM_PIECE, 7]);
+        assert_eq!(out.0.concat(), program);
+        write_program(&mut Pieces::default(), &[]).unwrap();
+    }
 
     #[test]
     fn paths_follow_prefix_and_xdg() {
@@ -839,6 +966,11 @@ mod tests {
         let out = desktop_entry(DESKTOP_ENTRY, Path::new("/home/u/.local/bin/mandara"));
         assert!(out.contains("\nExec=/home/u/.local/bin/mandara studio\n"), "{out}");
         assert!(!out.contains("Exec=mandara"));
+        // The actions other desktops bind keys to start the same binary.
+        assert!(out.contains("\nExec=/home/u/.local/bin/mandara msg launcher toggle\n"), "{out}");
+        let spaced = desktop_entry(DESKTOP_ENTRY, Path::new("/home/u/My Apps/bin/mandara"));
+        assert!(spaced.contains("\nExec=\"/home/u/My Apps/bin/mandara\" studio\n"), "{spaced}");
+        assert!(spaced.contains("\nExec=\"/home/u/My Apps/bin/mandara\" msg lock\n"), "{spaced}");
         assert_eq!(out.lines().count(), DESKTOP_ENTRY.lines().count());
         assert!(out.contains("Name[ar]=ستوديو المندرة"));
         assert!(out.starts_with("[Desktop Entry]\n"));

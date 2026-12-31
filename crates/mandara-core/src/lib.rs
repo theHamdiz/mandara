@@ -9,6 +9,7 @@ pub mod drm_usage;
 pub mod finger;
 pub mod frame;
 pub mod input_mask;
+pub mod keymap;
 pub mod layer;
 pub mod legible;
 pub mod liquid;
@@ -25,13 +26,13 @@ pub mod spring;
 pub mod theme;
 
 pub use blur_region::{BlurLayer, BlurRegistry, Outline};
-pub use frame::{DrawerEnd, Edge, FlareCenter, FrameShape, PanelShape, concave_flare, concave_flare_overlapping, edge_drawer, edge_drawer_ends, edge_drawer_snapped, snap, snap_rect};
+pub use frame::{DrawerEnd, DrawerFill, Edge, FlareCenter, FrameShape, PanelShape, concave_flare, concave_flare_overlapping, edge_drawer, edge_drawer_ends, edge_drawer_snapped, snap, snap_rect};
 pub use input_mask::InputMaskRegistry;
 pub use legible::legible;
 pub use layer::{EXCLUSION_STRIP_THICKNESS_PX, LayerSurfaceSpec, SHELL_APP_ID, STUDIO_APP_ID, SurfaceRole};
 pub use material::{ToGpui, glass_fill, glass_rim, glass_rim_width, grain_overlay, oklab_gradient};
 pub use motion::FrameClock;
-pub use outputs::{DisplayKey, OutputGeometry, output_uuid, pair_displays, query_outputs};
+pub use outputs::{DisplayKey, OutputGeometry, OutputMode, output_uuid, pair_displays, query_outputs};
 pub use spring::{SpringConfig, SpringValue, Springable};
 pub use theme::{GlobalTheme, frame_palette, init_theme, set_presentation_theme, settled_palette, theme_entity};
 

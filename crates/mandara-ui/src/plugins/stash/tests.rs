@@ -1,3 +1,5 @@
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use super::*;
 
 #[test]
@@ -20,12 +22,12 @@ fn listing_reports_shelves_items_and_closed_ones() {
     let id = s.take_id();
     let mut shelf = Shelf::new(id, 0, Some("DP-1".into()), (1.0, 2.0), (320.0, 380.0), ShelfView::List);
     let item = s.take_id();
-    shelf.items.push(Item { id: item, added: 0, kind: ItemKind::Url { url: "https://example.org/a".into(), title: Some("A page".into()), icon: None } });
+    shelf.items.push(Item { id: item, added: 0, moved: 0, kind: ItemKind::Url { url: "https://example.org/a".into(), title: Some("A page".into()), icon: None } });
     s.shelves.push(shelf);
     let closed = s.take_id();
     let mut c = Shelf::new(closed, 0, None, (0.0, 0.0), (320.0, 380.0), ShelfView::Grid);
     let other = s.take_id();
-    c.items.push(Item { id: other, added: 0, kind: ItemKind::Text { blob: "t.txt".into(), preview: "hello".into(), chars: 5, html: None } });
+    c.items.push(Item { id: other, added: 0, moved: 0, kind: ItemKind::Text { blob: "t.txt".into(), preview: "hello".into(), chars: 5, html: None } });
     s.shelves.push(c);
     s.close(closed, false, 42);
     let j = list_json(&s);
@@ -55,15 +57,15 @@ fn staged_restore_prevents_duplicates_handles_cancel_and_partial_failures() {
     let blob_ok = store::write_blob(&from_a, "good", "txt", b"hello").unwrap();
 
     let mut sh_a = Shelf::new(closed_a, 1, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
-    sh_a.items.push(Item { id: item_ok, added: 1, kind: ItemKind::Text { blob: blob_ok, preview: "hello".into(), chars: 5, html: None } });
-    sh_a.items.push(Item { id: item_bad, added: 2, kind: ItemKind::Text { blob: "missing.txt".into(), preview: "bad".into(), chars: 3, html: None } });
+    sh_a.items.push(Item { id: item_ok, added: 1, moved: 0, kind: ItemKind::Text { blob: blob_ok, preview: "hello".into(), chars: 5, html: None } });
+    sh_a.items.push(Item { id: item_bad, added: 2, moved: 0, kind: ItemKind::Text { blob: "missing.txt".into(), preview: "bad".into(), chars: 3, html: None } });
     s.shelves.push(sh_a);
     s.close(closed_a, false, 10);
 
     let mut sh_b = Shelf::new(closed_b, 2, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
     let from_b = dir.path().join(closed_b.to_string());
     let blob_b = store::write_blob(&from_b, "staged", "txt", b"cancel-me").unwrap();
-    sh_b.items.push(Item { id: item_b, added: 3, kind: ItemKind::Text { blob: blob_b.clone(), preview: "cancel-me".into(), chars: 9, html: None } });
+    sh_b.items.push(Item { id: item_b, added: 3, moved: 0, kind: ItemKind::Text { blob: blob_b.clone(), preview: "cancel-me".into(), chars: 9, html: None } });
     s.shelves.push(sh_b);
     s.close(closed_b, false, 20);
 
@@ -107,6 +109,7 @@ fn restoring_specific_shelf_minimizes_others_and_filters_icon_updates() {
     sh1.items.push(Item {
         id: item1,
         added: 1,
+        moved: 0,
         kind: ItemKind::File { path: PathBuf::from("/tmp/a"), dir: false, mime: "text/plain".into() },
     });
     let mut sh2 = Shelf::new(second, 2, None, (10.0, 10.0), (320.0, 380.0), ShelfView::List);
@@ -114,6 +117,7 @@ fn restoring_specific_shelf_minimizes_others_and_filters_icon_updates() {
     sh2.items.push(Item {
         id: item2,
         added: 2,
+        moved: 0,
         kind: ItemKind::File { path: PathBuf::from("/tmp/b"), dir: false, mime: "text/plain".into() },
     });
     s.shelves.push(sh1);
@@ -130,13 +134,42 @@ fn restoring_specific_shelf_minimizes_others_and_filters_icon_updates() {
         &mut icons,
         &s,
         vec![
-            (item1, Some(PathBuf::from("/icons/a.svg"))),
-            (item2, Some(PathBuf::from("/icons/b.svg"))),
+            ((item1, 0), Some(PathBuf::from("/icons/a.svg"))),
+            ((item2, 0), Some(PathBuf::from("/icons/b.svg"))),
         ],
     );
     assert!(changed);
     assert!(icons.contains_key(&item1));
     assert!(!icons.contains_key(&item2), "minimized shelf icon result dropped");
+
+    // Its file moved: the icon asked for before that comes last and is dropped.
+    s.shelves[0].items[0].moved += 1;
+    let icon = |moved, path: &str| vec![((item1, moved), Some(PathBuf::from(path)))];
+    assert!(retain_shown_icons(&mut icons, &s, icon(1, "/icons/new.svg")));
+    assert!(!retain_shown_icons(&mut icons, &s, icon(0, "/icons/old.svg")));
+    assert_eq!(icons[&item1], Some(PathBuf::from("/icons/new.svg")));
+}
+
+/// A file that moves while its closed shelf is being restored is at its new
+/// place on the restored one.
+#[test]
+fn a_restored_shelf_has_files_where_they_moved_meanwhile() {
+    let mut s = StashState::default();
+    let (primary, closed) = (s.take_id(), s.take_id());
+    let shelf = |id| Shelf::new(id, 1, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
+    let mut old = shelf(closed);
+    let file = |path: &str, mime: &str| ItemKind::File { path: path.into(), dir: false, mime: mime.into() };
+    old.items = ["/a.txt", "/b.txt"].map(|path| Item { id: s.take_id(), added: 1, moved: 0, kind: file(path, "text/plain") }).into();
+    s.shelves = vec![shelf(primary), old];
+    s.close(closed, false, 10);
+
+    let dir = tempfile::tempdir().unwrap();
+    let reloc = store::stage_item_blobs(&dir.path().join("from"), &dir.path().join("to"), &s.closed[0].shelf.items);
+    s.closed[0].shelf.items[0].kind = file("/new.png", "image/png");
+    let out = apply_staged_restore(&mut s, closed, primary, dir.path(), reloc);
+    assert!(matches!(out, RestoreOutcome::Merged { ref added_ids, .. } if added_ids.len() == 2));
+    assert!(s.closed.is_empty());
+    assert_eq!(s.shelves[0].items.iter().map(|i| i.kind.clone()).collect::<Vec<_>>(), [file("/new.png", "image/png"), file("/b.txt", "text/plain")]);
 }
 
 #[test]
@@ -147,7 +180,7 @@ fn close_preserving_and_protected_ids_keep_restoring_and_inflight_shelves() {
         let id = s.take_id();
         let item = s.take_id();
         let mut sh = Shelf::new(id, i as u64, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
-        sh.items.push(Item { id: item, added: i as u64, kind: ItemKind::Url { url: format!("https://e.org/{i}"), title: None, icon: None } });
+        sh.items.push(Item { id: item, added: i as u64, moved: 0, kind: ItemKind::Url { url: format!("https://e.org/{i}"), title: None, icon: None } });
         s.shelves.push(sh);
         let protected = closed_ids.first().copied().into_iter().collect::<Vec<_>>();
         let (_, gone) = s.close_preserving(id, false, i as u64 + 1, &protected).unwrap();
@@ -177,6 +210,7 @@ fn close_preserving_keeps_newly_closed_shelf_when_all_older_closed_shelves_are_p
         sh.items.push(Item {
             id: item,
             added: i as u64,
+            moved: 0,
             kind: ItemKind::Url { url: format!("https://e.org/old/{i}"), title: None, icon: None },
         });
         s.shelves.push(sh);
@@ -190,7 +224,7 @@ fn close_preserving_keeps_newly_closed_shelf_when_all_older_closed_shelves_are_p
     let newest = s.take_id();
     let item = s.take_id();
     let mut sh = Shelf::new(newest, 99, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
-    sh.items.push(Item { id: item, added: 99, kind: ItemKind::Url { url: "https://e.org/newest".into(), title: None, icon: None } });
+    sh.items.push(Item { id: item, added: 99, moved: 0, kind: ItemKind::Url { url: "https://e.org/newest".into(), title: None, icon: None } });
     s.shelves.push(sh);
     let (_, gone) = s.close_preserving(newest, false, 100, &older_ids).unwrap();
     assert!(gone.is_empty());
@@ -237,6 +271,14 @@ fn stash_session_save_and_scan_guards_reject_stale_completions() {
     assert!(!rt.saving && rt.dirty && rt.active_save.is_none());
     assert_eq!(rt.pending_cleanups, cleanup_new);
 
+    // A state that can't be written as text waits for the next change, not for the clock.
+    let mut rt = Stash { running: true, session_id: 10, saving: true, active_save: Some((10, 43)), ..Default::default() };
+    let unwritable = serde_json::to_string(&HashMap::from([((), ())])).unwrap_err();
+    let (cont, retry, _) = finish_save_completion(&mut rt, 10, 43, Err((unwritable.into(), cleanup_new.clone())));
+    assert!((cont, retry) == (true, false));
+    assert!(!rt.saving && !rt.dirty);
+    assert_eq!(rt.pending_cleanups, cleanup_new);
+
     // 2b) Successful save completion that trims overflowed closed shelves queues folder
     //     removals via `pending_cleanups` and marks `dirty = true` rather than deleting early.
     let mut overflow = StashState::default();
@@ -245,7 +287,7 @@ fn stash_session_save_and_scan_guards_reject_stale_completions() {
         let id = overflow.take_id();
         let item = overflow.take_id();
         let mut sh = Shelf::new(id, i as u64, None, (0.0, 0.0), (320.0, 380.0), ShelfView::List);
-        sh.items.push(Item { id: item, added: i as u64, kind: ItemKind::Url { url: format!("https://e.org/t/{i}"), title: None, icon: None } });
+        sh.items.push(Item { id: item, added: i as u64, moved: 0, kind: ItemKind::Url { url: format!("https://e.org/t/{i}"), title: None, icon: None } });
         overflow.closed.push(model::ClosedShelf { shelf: sh, closed: i as u64 + 1 });
         trimmed_ids.push(id);
     }
@@ -293,6 +335,7 @@ fn can_open_on_outputs_waits_for_sized_outputs() {
         y: 0,
         width: 0,
         height: 1080,
+        mode: None,
     }])));
     assert!(can_open_on_outputs(Some(&[mandara_core::OutputGeometry {
         name: "HDMI-A-1".into(),
@@ -300,6 +343,7 @@ fn can_open_on_outputs_waits_for_sized_outputs() {
         y: 0,
         width: 1920,
         height: 1080,
+        mode: None,
     }])));
 }
 

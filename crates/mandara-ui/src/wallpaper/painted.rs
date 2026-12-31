@@ -120,7 +120,7 @@ impl Host {
             keep
         });
         let text = self.painter.get_or_insert_with(TextPainter::new);
-        text.set_arabic_font(&fonts.arabic);
+        text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
         for w in &on_output {
             let tick = layer_tick(w, &scene, minute, second, anim_frame, sample_gen, spectrum);
             let k = cache_key((

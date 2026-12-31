@@ -1,5 +1,7 @@
 //! Default devices in the sound panel and sidebar, backed by the shared mixer tap.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,6 +16,7 @@ use mandara_services::audio::{self, Device};
 use mandara_theme::MandaraPalette;
 
 use super::apps::Snapshot;
+use super::super::panel_fx::ViewSet;
 use crate::bidi::Bidi as _;
 use crate::kit::{text, tokens};
 
@@ -63,6 +66,14 @@ pub(super) struct State {
     busy: bool,
     error: Option<String>,
     generation: u64,
+    /// The view that shows this picker.
+    views: ViewSet,
+}
+
+/// Draws the view that shows the picker again.
+fn changed(state: &Rc<RefCell<State>>, cx: &mut App) {
+    let views = state.borrow().views.clone();
+    views.notify(cx);
 }
 
 impl State {
@@ -146,7 +157,7 @@ fn select(state: &Rc<RefCell<State>>, kind: Kind, name: String, cx: &mut App) {
             .await;
         cx.update(|cx| {
             state.borrow_mut().finish(kind, generation, result);
-            cx.refresh_windows();
+            changed(&state, cx);
         });
     })
     .detach();
@@ -174,6 +185,7 @@ pub(super) fn controls(
     let name = if can_switch || open {
         let click = state.clone();
         let keys = state.clone();
+        let views = state.borrow().views.clone();
         div()
             .id(id)
             .role(gpui::Role::Button)
@@ -196,15 +208,17 @@ pub(super) fn controls(
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
                     if open { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 },
                 )))))
-            .on_click(move |_, window, _| {
+            // The view being drawn is known only while it is drawn.
+            .child(gpui::canvas(move |_, window, _| views.track(window), |_, (), _, _| {}).absolute().size(px(0.0)))
+            .on_click(move |_, _, cx| {
                 click.borrow_mut().toggle(kind);
-                window.refresh();
+                changed(&click, cx);
             })
-            .on_key_down(move |event, window, cx| {
+            .on_key_down(move |event, _, cx| {
                 if event.keystroke.key != "escape" { return; }
                 keys.borrow_mut().close();
                 cx.stop_propagation();
-                window.refresh();
+                changed(&keys, cx);
             })
             .into_any_element()
     } else {
@@ -277,11 +291,11 @@ pub(super) fn controls(
                 ))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .on_click(move |_, _, cx| select(&click, kind, click_name.clone(), cx))
-                .on_key_down(move |event, window, cx| {
+                .on_key_down(move |event, _, cx| {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
                         keys.borrow_mut().close();
-                        window.refresh();
+                        changed(&keys, cx);
                     }
                 }),
         );

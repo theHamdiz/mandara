@@ -74,8 +74,12 @@ fn apps_tab_target(target: &str) -> Option<app::apps_page::AppsTab> {
 /// A Wallpaper tab to show: `wallpaper/<wallpaper|slideshow|effects|generator|online>`,
 /// as passed by `mandara studio wallpaper --tab slideshow`. Without one the
 /// page opens on the Wallpaper tab.
-/// A Themes tab to open: `themes/components` (or `themes/colors`).
+/// A Themes tab to open: `themes/components` (or `themes/looks`, or its
+/// former page name, `looks`).
 fn themes_tab_target(target: &str) -> Option<app::looks_page::ThemesTab> {
+    if target.trim().eq_ignore_ascii_case("looks") {
+        return Some(app::looks_page::ThemesTab::Looks);
+    }
     let (section, tab) = target.split_once('/')?;
     (resolve_section(section) == Some(registry::Section::Themes)).then_some(())?;
     app::looks_page::ThemesTab::parse(tab.split('/').next()?)
@@ -131,7 +135,7 @@ fn former_bars_tab(name: &str) -> Option<registry::bars::BarsTab> {
     let name = name.to_lowercase().replace('-', " ");
     let name = name.trim();
     if name.is_empty() { return None; }
-    if "bar".starts_with(name) || name == mandara_i18n::t("Bar").to_lowercase().replace('-', " ") { Some(BarsTab::Bar) }
+    if "bar".starts_with(name) || name == mandara_i18n::t("Bar").to_lowercase().replace('-', " ") { Some(BarsTab::Items) }
     else if "sidebars & hover".starts_with(name) || matches!(name, "sidebar" | "sidebars") || name == mandara_i18n::t("Sidebars & hover").to_lowercase().replace('-', " ") { Some(BarsTab::Sidebars) }
     else { None }
 }
@@ -144,6 +148,13 @@ fn bars_tab_target(target: &str) -> Option<registry::bars::BarsTab> {
     let section = parts.next()?;
     (resolve_section(section) == Some(registry::Section::Bars)).then_some(())?;
     parts.next().and_then(registry::bars::BarsTab::parse).or_else(|| former_bars_tab(section)).or(Some(Default::default()))
+}
+
+/// A tab of a page whose tabs are data ([`registry::section_tabs`]):
+/// `dock/appearance`, `launcher/search`, `notifications/history`…
+fn section_tab_target(target: &str) -> Option<&'static registry::section_tabs::SectionTab> {
+    let (section, tab) = target.split_once('/')?;
+    registry::section_tabs::parse(resolve_section(section)?, tab.split('/').next()?)
 }
 
 /// The section of Sidebars a route scrolls to: `bars/sidebars/<side-bar|
@@ -191,6 +202,8 @@ const FORMER_SECTIONS: &[(&str, registry::Section)] = &[
     // Desktop widgets became Desktop (its Widgets tab).
     ("desktop-widgets", registry::Section::Desktop),
     ("desktop widgets", registry::Section::Desktop),
+    ("switcher", registry::Section::WindowSwitcher),
+    ("osd", registry::Section::Osd),
 ];
 
 /// Whether a command-line target opens Themes on its Cursors tab
@@ -249,6 +262,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let wallpaper_tab = section.and_then(wallpaper_tab_target);
     let themes_tab = section.and_then(themes_tab_target);
     let bars_tab = section.and_then(bars_tab_target);
+    let section_tab = section.and_then(section_tab_target);
     let bars_part = section.and_then(bars_part_target);
     let sidebar_tab = section.and_then(sidebar_tab_target);
     let desktop_widget = section.and_then(desktop_widget_target);
@@ -256,7 +270,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let shortcuts_tab = section.and_then(shortcuts_tab_target);
     let typography_tab = section.and_then(typography_tab_target);
     let auth_tab = section.and_then(auth_tab_target);
-    // `power/<part>` scrolls the Power & idle page to that part.
+    // `power/<part>` scrolls the Idle tab to that part.
     let power_part = section.and_then(|t| t.strip_prefix("power/")).map(str::to_string);
     let cursor = section.is_some_and(cursor_target);
     let icon_themes = section.is_some_and(icons_target);
@@ -287,6 +301,9 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
         }
         if let Some(tab) = bars_tab {
             view.show_bars_tab(tab, cx);
+        }
+        if let Some(tab) = section_tab {
+            view.show_section_tab(tab, cx);
         }
         if let Some(tab) = desktop_tab {
             view.show_desktop_tab(tab, cx);
@@ -388,6 +405,7 @@ pub(crate) fn client_controls(decorations: gpui::Decorations, compositor: Option
 /// Lets go of what only a window that is seen needs.
 pub(crate) fn follow_visibility(window: &mut gpui::Window, cx: &mut gpui::Context<StudioView>) {
     cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
+        view.on_screen(window.is_visible());
         view.market_visibility(window.is_visible());
         if !window.is_visible() {
             // Nothing draws a hidden window, so no page can do it.
@@ -552,6 +570,9 @@ mod tests {
         assert_eq!(themes_tab_target("Themes/presets"), Some(ThemesTab::Components));
         assert_eq!(themes_tab_target("appearance/components"), Some(ThemesTab::Components), "a former page name still leads there");
         assert_eq!(themes_tab_target("themes/colors"), Some(ThemesTab::Colors));
+        for target in ["looks", "themes/looks", "Themes/look-maker"] {
+            assert_eq!(themes_tab_target(target), Some(ThemesTab::Looks));
+        }
         assert_eq!(themes_tab_target("themes/boot"), Some(ThemesTab::Boot));
         assert_eq!(themes_tab_target("themes/plymouth"), Some(ThemesTab::Boot));
         assert_eq!(themes_tab_target("themes/grub"), Some(ThemesTab::Boot));
@@ -582,8 +603,8 @@ mod tests {
         for target in ["bar", "Bar", "sidebar", "sidebars", "sidebars & hover", "sidebars-&-hover"] {
             assert_eq!(resolve_section(target), Some(Section::Bars), "{target}");
         }
-        assert_eq!(bars_tab_target("bars"), Some(BarsTab::Bar));
-        assert_eq!(bars_tab_target("bar"), Some(BarsTab::Bar));
+        assert_eq!(bars_tab_target("bars"), Some(BarsTab::Items));
+        assert_eq!(bars_tab_target("bar"), Some(BarsTab::Items));
         assert_eq!(bars_tab_target("sidebar"), Some(BarsTab::Sidebars));
         assert_eq!(bars_tab_target("Sidebar/hover"), Some(BarsTab::Edges));
         assert_eq!(bars_tab_target("bar/side-bars"), Some(BarsTab::Sidebars));
@@ -596,6 +617,25 @@ mod tests {
                 assert_eq!(bars_tab_target(name), Some(BarsTab::Sidebars));
             });
         }
+    }
+
+    #[test]
+    fn tabs_of_the_desktop_pages_have_links() {
+        use registry::section_tabs::SECTION_TABS;
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+            for tab in &SECTION_TABS {
+                assert_eq!(section_tab_target(&format!("{}/{}", tab.section.label(), tab.slug)), Some(tab));
+            }
+            let slug = |target| section_tab_target(target).map(|t| t.slug);
+            assert_eq!(slug("dock/look"), Some("appearance"));
+            assert_eq!(slug("window-switcher/screen-time"), Some("screen-time"));
+            assert_eq!(slug("switcher/windows"), Some("switcher"));
+            assert_eq!(slug("osd/indicators"), Some("indicators"));
+            assert_eq!(slug("notifications/dnd"), Some("do-not-disturb"));
+            for other in ["dock", "dock/unknown", "bars/items", "themes/looks"] {
+                assert_eq!(slug(other), None, "{other}");
+            }
+        });
     }
 
     #[test]
@@ -684,7 +724,7 @@ mod tests {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
             for prefix in ["b", "ba", "bar"] {
                 assert_eq!(resolve_section(prefix), Some(Section::Bars));
-                assert_eq!(bars_tab_target(prefix), Some(BarsTab::Bar));
+                assert_eq!(bars_tab_target(prefix), Some(BarsTab::Items));
             }
             for prefix in ["s", "si", "side", "sidebar", "sidebars & h"] {
                 assert_eq!(resolve_section(prefix), Some(Section::Bars));
@@ -767,7 +807,13 @@ mod tests {
     fn power_deep_links_open_the_power_page_only() {
         assert_eq!(resolve_section("power/hooks"), Some(Section::Power));
         assert!(plugin_target("power/hooks").is_none(), "power parts aren't plugin ids");
-        assert!(app::power_page::PARTS.contains(&"hooks"));
+        // The names from before the page had tabs: a tab, or a part of Idle.
+        for (name, tab) in [("status", "idle"), ("timeouts", "idle"), ("idle", "idle"), ("commands", "idle"), ("battery", "battery"), ("menu", "session-menu"), ("hooks", "hooks")] {
+            assert_eq!(section_tab_target(&format!("power/{name}")).map(|t| t.slug), Some(tab), "{name}");
+        }
+        for part in app::power_page::PARTS {
+            assert_eq!(section_tab_target(&format!("power/{part}")).map(|t| t.slug), Some("idle"), "{part}");
+        }
     }
 
     #[test]

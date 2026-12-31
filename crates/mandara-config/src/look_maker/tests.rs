@@ -1,0 +1,583 @@
+use super::*;
+use crate::user_looks as ul;
+use std::collections::HashSet;
+
+const MOODS: [Option<Mood>; 7] =
+    [None, Some(Mood::Calm), Some(Mood::Lively), Some(Mood::Focused), Some(Mood::Elegant), Some(Mood::Playful), Some(Mood::Retro)];
+
+fn seeds(n: u64) -> impl Iterator<Item = u64> {
+    (0..n).map(|i| variation(7, i))
+}
+
+/// Wishes drawn at random too, so odd combinations are tried.
+fn some_wishes(seed: u64) -> Wishes {
+    let mut d = Dice::new(seed, "test wishes");
+    let mut w = Wishes { mood: d.pick(&MOODS), ..Wishes::default() };
+    w.dark = d.pick(&[None, Some(true), Some(false)]);
+    w.colors = d.pick(&[None, Some(Colors::Blues), Some(Colors::Golds), Some(Colors::Grays), Some(Colors::Wallpaper)]);
+    w.wallpaper = Some((0.1, 200.0));
+    w.place = d.pick(&[None, Some(Place::Top), Some(Place::Bottom), Some(Place::Side), Some(Place::Hidden)]);
+    w.amount = d.pick(&[None, Some(Amount::Nothing), Some(Amount::Clock), Some(Amount::Few), Some(Amount::Everything)]);
+    w.corners = d.pick(&[None, Some(Corners::Sharp), Some(Corners::Round)]);
+    w.feel = d.pick(&[None, Some(Feel::Quick), Some(Feel::Bouncy)]);
+    if d.chance(0.4) {
+        w.own.bar = Some(d.pick(&Bar::ALL));
+        w.own.position = d.pick(&[None, Some(BarPosition::Bottom), Some(BarPosition::Right)]);
+        w.own.chroma = Some(d.within((0.0, CHROMA_MAX)));
+        w.own.visualizer = d.pick(&[None, Some(LookVisualizer::Wave), Some(LookVisualizer::Framed)]);
+        w.own.monitor = d.pick(&[None, Some(true)]);
+    }
+    w
+}
+
+#[test]
+fn a_seed_always_gives_the_same_look_and_every_seed_another() {
+    let open = Wishes::default();
+    let mut all = HashSet::new();
+    for seed in seeds(2000) {
+        let made = make(seed, &open);
+        assert_eq!(made, make(seed, &open));
+        all.insert(format!("{:?}", made.def));
+    }
+    assert_eq!(all.len(), 2000, "no two seeds share a look");
+}
+
+#[test]
+fn answers_are_kept_and_leave_the_rest_alone() {
+    for seed in seeds(300) {
+        for mood in MOODS {
+            let open = Wishes { mood, ..Wishes::default() };
+            let free = make(seed, &open).def;
+            let mut w = open;
+            w.answer_colors(Some(Colors::Blues));
+            let blue = make(seed, &w).def;
+            assert!((195.0..=262.0).contains(&blue.seed.2));
+            assert!(!matches!(blue.variant, SchemeVariant::Expressive | SchemeVariant::FruitSalad), "these turn the hue away");
+            assert_eq!((blue.bar, blue.clock, blue.components, blue.motion, blue.dark), (free.bar, free.clock, free.components, free.motion, free.dark));
+
+            let mut w = open;
+            w.answer_place(Some(Place::Side));
+            assert!(make(seed, &w).def.position().is_vertical());
+            w.answer_place(Some(Place::Bottom));
+            assert_eq!(make(seed, &w).def.position(), BarPosition::Bottom);
+            w.answer_place(Some(Place::Hidden));
+            assert!(make(seed, &w).def.auto_hide.is_some());
+            w.answer_place(Some(Place::Top));
+            let top = make(seed, &w).def;
+            assert_eq!((top.position(), top.auto_hide), (BarPosition::Top, None));
+
+            let mut w = open;
+            w.answer_amount(Some(Amount::Nothing));
+            let bare = make(seed, &w).def;
+            assert_eq!((bare.clock, bare.now_playing, bare.calendar, bare.monitor, bare.visualizer), (None, None, None, None, LookVisualizer::None));
+            w.dark = Some(false);
+            assert!(!make(seed, &w).def.dark);
+        }
+    }
+}
+
+#[test]
+fn what_you_set_wins_over_the_answers_before_it() {
+    let mut w = Wishes::default();
+    w.answer_colors(Some(Colors::Reds));
+    w.answer_corners(Some(Corners::Round));
+    w.answer_place(Some(Place::Top));
+    w.own = Own {
+        hue: Some(200.0),
+        chroma: Some(0.12),
+        bar: Some(Bar::Plain(BarLayout::Notch)),
+        position: Some(BarPosition::Bottom),
+        radius: Some(0.0),
+        components: Some(ComponentPreset::Glass),
+        motion: Some(Motion::Tide),
+        clock: Some(Some(ClockFace::Arabic)),
+        display_font: Some("Inter"),
+        music: Some(true),
+        calendar: Some(false),
+        monitor: Some(false),
+        visualizer: Some(LookVisualizer::None),
+        ..Own::default()
+    };
+    for seed in seeds(50) {
+        let l = make(seed, &w).def;
+        assert_eq!((l.seed.1, l.seed.2, l.variant), (0.12, 200.0, SchemeVariant::Fidelity));
+        assert_eq!((l.layout(), l.position()), (BarLayout::Notch, BarPosition::Bottom));
+        assert_eq!((l.radius_scale, l.components, l.motion), (0.0, ComponentPreset::Glass, Some(Motion::Tide)));
+        assert_eq!((l.clock.map(|c| c.0), l.display_font), (Some(ClockFace::Arabic), "Inter"));
+        assert!(l.now_playing.is_some() && l.calendar.is_none());
+    }
+    // Answering again takes them back.
+    w.answer_corners(Some(Corners::Round));
+    assert_eq!((w.own.radius, w.own.components), (None, None));
+    assert!(make(1, &w).def.radius_scale > 1.2);
+}
+
+#[test]
+fn parts_of_the_desktop_never_cover_each_other() {
+    for seed in seeds(3000) {
+        for mood in MOODS {
+            let w = Wishes { mood, ..Wishes::default() };
+            let desk = draw_desk(seed, &w, Art::draw(seed, &w));
+            let at = arrange(&desk, false);
+            assert!(at.fits(&desk), "{desk:?} → {at:?}");
+            assert_eq!((at.clock.is_some(), at.music.is_some(), at.calendar.is_some(), at.monitor.is_some()), (desk.clock.is_some(), desk.music, desk.calendar, desk.monitor));
+        }
+    }
+    // Every combination you can set by hand has a place for each part too.
+    for face in clock_faces().map(Some).chain([None]) {
+        for n in 0..8u8 {
+            for visualizer in [LookVisualizer::None, LookVisualizer::Wave, LookVisualizer::Mirrored, LookVisualizer::Framed] {
+                let desk = Desk { clock: face, music: n & 1 > 0, calendar: n & 2 > 0, monitor: n & 4 > 0, visualizer };
+                for centred in [false, true] {
+                    let at = arrange(&desk, centred);
+                    assert!(at.fits(&desk), "{desk:?} → {at:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_made_look_passes_every_check_and_shows_what_was_made() {
+    for seed in seeds(120) {
+        let made = make(seed, &some_wishes(seed));
+        let mut look = made.look(&made.name, false, "2026-12-28");
+        look.id = "made".into();
+        let text = look.to_text().unwrap();
+        let read = ul::parse(&text).unwrap_or_else(|e| panic!("{made:?}: {e:#}\n{text}"));
+        assert_eq!(read, look, "nothing is lost in the file");
+
+        // On a setup with choices of its own.
+        let mut mine = ShellConfig::default();
+        mine.motion.damping = 99.0;
+        mine.bar_mut().height = 61.0;
+        let c = read.apply(&mine, LookOptions::default()).unwrap();
+        let l = &made.def;
+        assert_eq!((c.bar().layout, c.bar().position), (l.layout(), l.position()), "{made:?}");
+        // As a file holds it: a color in eight bits a channel.
+        let written = |source: &mandara_theme::ThemeSource| toml::Value::try_from(source).unwrap();
+        assert_eq!(written(&c.theme.source), written(&l.theme_source(&mine, LookOptions::default())));
+        assert_eq!(c.theme.mode.is_dark(), l.dark);
+        assert_eq!((c.typography.display_font.as_str(), c.style.radius_scale), (l.display_font, l.radius_scale));
+        let motion = l.motion.unwrap().values();
+        assert_eq!((c.motion.stiffness, c.motion.damping, c.motion.mass, c.motion.speed), (motion.stiffness, motion.damping, motion.mass, motion.speed), "{made:?}");
+        let kinds = |c: &[crate::desktop_widgets::DesktopWidget]| c.iter().map(|w| format!("{:?} {:?}", w.kind.id(), w.place.anchor)).collect::<Vec<_>>();
+        let look_ids: Vec<&str> = c.looks.widgets.iter().map(|w| w.id.as_str()).collect();
+        let placed: Vec<_> = c.desktop.widgets.items.iter().filter(|w| look_ids.contains(&w.id.as_str())).cloned().collect();
+        let mut want = made.widgets.clone();
+        if mine.general.locale.is_rtl() {
+            want.iter_mut().for_each(looks::mirror);
+        }
+        assert_eq!(kinds(&placed), kinds(&want), "{made:?}");
+        // The items made for it are on the bar, their plugins on.
+        assert_eq!([&c.bar().left, &c.bar().center, &c.bar().right].map(|z| z.iter().map(String::as_str).collect::<Vec<_>>()), made.items, "{made:?}");
+        for id in made.items.iter().flatten().filter(|id| looks::OPT_IN_ITEMS.contains(id)) {
+            assert!(c.plugins.enabled.iter().any(|e| e == id) && !c.plugins.disabled.iter().any(|d| d == id), "{id}: {made:?}");
+        }
+    }
+}
+
+/// Other items leave the rest of the Look alone, and the ones you placed on
+/// the bar yourself stay with whatever a made Look brings.
+#[test]
+fn the_bars_items_change_alone_and_yours_stay() {
+    let mut mine = ShellConfig::default();
+    mine.bar_mut().right.insert(0, "my-own-plugin".into());
+    let mut changed = 0;
+    for seed in seeds(60) {
+        let made = make(seed, &Wishes::default());
+        let other = make(seed, &Wishes { own: Own { items: 7, ..Own::default() }, ..Wishes::default() });
+        assert_eq!((&made.def, made.bar, &made.name), (&other.def, other.bar, &other.name));
+        changed += usize::from(made.items != other.items);
+        let mut look = made.look("Mine", false, "2026-12-28");
+        look.id = "mine".into();
+        let c = look.apply(&mine, LookOptions::default()).unwrap();
+        let zones = [&c.bar().left, &c.bar().center, &c.bar().right];
+        assert_eq!(zones.iter().flat_map(|z| z.iter()).filter(|id| *id == "my-own-plugin").count(), 1, "{made:?}");
+    }
+    assert!(changed > 50, "only {changed} of 60");
+}
+
+#[test]
+fn your_own_component_designs_can_stay() {
+    let made = make(3, &Wishes { corners: Some(Corners::Sharp), ..Wishes::default() });
+    let mut mine = ShellConfig::default();
+    mine.looks.keep_components = true;
+    ComponentPreset::Playful.apply(&mut mine.style);
+    let c = made.look("", true, "").apply(&mine, LookOptions::default()).unwrap();
+    assert_eq!(c.style.button_design, mine.style.button_design);
+    assert!(c.looks.keep_components);
+}
+
+#[test]
+fn trying_one_on_saves_nothing_and_goes_back() {
+    let night = looks::find("night-frame").unwrap();
+    let before = night.apply(&ShellConfig::default(), LookOptions::default());
+    let first = make(1, &Wishes::default());
+    let on = try_on(&first.look("First", false, ""), &before).unwrap();
+    assert_eq!(on.looks.active, TRIAL_ID);
+    assert!(!ul::valid_id(TRIAL_ID), "no file can have this id");
+    assert_eq!(trying(&on).map(|t| (t.back.as_str(), t.name.as_str())), Some(("night-frame", "First")));
+
+    // Whatever changes meanwhile is not kept, by the watcher or a switch.
+    let mut changed = on.clone();
+    changed.style.radius_scale = 1.9;
+    assert_eq!(ul::customized(&changed, None), ul::Customized::No);
+    let dir = std::env::temp_dir().join(format!("mandara-look-maker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(ul::keep_changes_in(&dir, &changed, "").unwrap(), None);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing was written");
+    std::fs::remove_dir(&dir).unwrap();
+
+    // Another one after it still goes back to what was there first.
+    let second = try_on(&make(2, &Wishes::default()).look("Second", false, ""), &changed).unwrap();
+    assert_eq!(trying(&second).unwrap().back, "night-frame");
+    let back = put_back(&second).unwrap();
+    assert_eq!((back.looks.active.as_str(), back.looks.trial.is_some()), ("night-frame", false));
+    assert_eq!(ul::customized(&back, None), ul::Customized::No);
+    assert_eq!((&back.theme.source, back.style.radius_scale, back.bar().position), (&before.theme.source, before.style.radius_scale, before.bar().position));
+
+    // A Look you pick yourself ends it, and the file keeps it.
+    assert_eq!(night.apply(&second, LookOptions::default()).looks.trial, None);
+    let text = toml::to_string(&second).unwrap();
+    let read: ShellConfig = toml::from_str(&text).unwrap();
+    // (A color is written as the hex it shows.)
+    let said = |t: &Option<Trial>| toml::to_string(t.as_ref().unwrap()).unwrap();
+    assert_eq!(said(&read.looks.trial), said(&second.looks.trial));
+    assert!(put_back(&before).is_err());
+}
+
+/// Whatever the Look you had held, or you changed on it, is back, though
+/// its file is gone; the trial says all of it, so a restart in between
+/// changes nothing.
+#[test]
+fn putting_it_back_brings_back_the_very_setup() {
+    let mut before = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    before.style.radius_scale = 1.9;
+    before.motion.speed = 1.3;
+    before.motion.choreography.stagger = 0.4;
+    before.hot_corners.enabled = true;
+    before.wallpaper.path = Some("/tmp/a.png".into());
+    before.theme.source = ThemeSource::Wallpaper { path: "/tmp/a.png".into(), variant: SchemeVariant::Monochrome, seed: 2 };
+    for active in ["night-frame", "a-look-deleted-meanwhile"] {
+        before.looks.active = active.into();
+        let made = make(5, &Wishes { own: Own { motion: Some(Motion::Bouncy), ..Own::default() }, ..Wishes::default() });
+        let on = try_on(&made.look("Tried", false, ""), &before).unwrap();
+        assert_ne!(ul::projection(&on), ul::projection(&before));
+        let on: ShellConfig = toml::from_str(&toml::to_string(&on).unwrap()).unwrap();
+        let back = put_back(&on).unwrap();
+        assert_eq!(ul::projection(&back), ul::projection(&before));
+        assert_eq!(back.theme.source, before.theme.source);
+        assert_eq!(back.looks.active, if active == "night-frame" { active } else { "" });
+        assert_eq!(ul::customized(&back, None), ul::Customized::No);
+    }
+}
+
+/// A widget kept to one display is on that display again, not on all.
+#[test]
+fn putting_it_back_leaves_widgets_on_their_displays() {
+    let mut before = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    let count = ul::portable_widgets(&mut before).count();
+    assert!(count > 0);
+    let shown = |cfg: &ShellConfig| cfg.desktop.widgets.items.iter().map(|w| w.place.displays.clone()).collect::<Vec<_>>();
+    let there_and_back = |before: &ShellConfig| {
+        let on = try_on(&make(5, &Wishes::default()).look("Tried", false, ""), before).unwrap();
+        assert!(on.desktop.widgets.items.iter().all(|w| w.place.displays.is_empty()));
+        put_back(&toml::from_str(&toml::to_string(&on).unwrap()).unwrap()).unwrap()
+    };
+    assert_eq!(shown(&there_and_back(&before)), shown(&before));
+    ul::portable_widgets(&mut before).last().unwrap().place.displays = vec!["DP-1".into()];
+    let back = there_and_back(&before);
+    assert_eq!(shown(&back), shown(&before));
+    assert_eq!(ul::customized(&back, None), ul::Customized::No);
+}
+
+/// A preset is its spring and how things enter: a made Look brings both.
+#[test]
+fn a_look_brings_all_of_its_motion() {
+    for motion in Motion::ALL {
+        let made = make(3, &Wishes { own: Own { motion: Some(motion), ..Own::default() }, ..Wishes::default() });
+        let look = made.look("Moves", false, "");
+        let c = ul::parse(&look_text(&look)).unwrap().apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+        assert_eq!(c.motion.preset(), Some(motion));
+        assert_eq!(c.motion.choreography, motion.values().choreography);
+    }
+}
+
+fn look_text(look: &UserLook) -> String {
+    UserLook { id: "moves".into(), ..look.clone() }.to_text().unwrap()
+}
+
+#[test]
+fn names_are_plain() {
+    let made = make(9, &Wishes { colors: Some(Colors::Golds), ..Wishes::default() });
+    assert_eq!(made.name.split(' ').count(), 2, "{}", made.name);
+    assert_eq!(made.look("  My\u{7} evening ", false, "").name, "My evening");
+    assert_eq!(made.look("   ", false, "").name, made.name);
+    assert_eq!(made.look(&"x".repeat(200), false, "").name.chars().count(), ul::MAX_NAME_CHARS);
+}
+
+#[test]
+fn a_look_of_yours_gives_your_motion_and_dock_back() {
+    let mut mine = ShellConfig::default();
+    (mine.motion.stiffness, mine.motion.speed) = (333.0, 1.4);
+    let before = looks::before_snapshot(&mine, "").unwrap();
+    for seed in seeds(40) {
+        let made = make(seed, &Wishes::default());
+        let on = made.look(&made.name, false, "").apply(&mine, LookOptions::default()).unwrap();
+        assert_ne!(on.motion, mine.motion);
+        let back = looks::restore(&on, &before).unwrap();
+        assert_eq!((&back.motion, &back.launcher.look, &back.hot_corners), (&mine.motion, &mine.launcher.look, &mine.hot_corners), "{made:?}");
+        // A look with no motion of its own leaves yours.
+        let plain = looks::LOOKS.iter().find(|l| l.motion.is_none()).unwrap().apply(&on, LookOptions::default());
+        assert_eq!(plain.motion, mine.motion);
+    }
+}
+
+#[test]
+fn a_look_is_named_after_the_color_it_shows() {
+    let green = Wishes { own: Own { hue: Some(145.0), chroma: Some(0.16), variant: Some(SchemeVariant::Expressive), ..Own::default() }, ..Wishes::default() };
+    let gray = Wishes { own: Own { hue: Some(250.0), variant: Some(SchemeVariant::Monochrome), ..Own::default() }, ..Wishes::default() };
+    // About three names in five start with the color.
+    let named = |w: &Wishes, words: &[&str]| seeds(60).filter(|&seed| words.contains(&make(seed, w).name.split(' ').next().unwrap())).count();
+    assert_eq!(named(&green, &["Fern", "Mint", "Emerald", "Basil", "Clover"]), 0, "Expressive turns green away");
+    assert!(named(&gray, &["Slate", "Charcoal", "Basalt", "Graphite", "Pewter", "Chalk", "Pearl", "Limestone", "Ivory", "Silver"]) > 20);
+}
+
+#[test]
+fn names_are_two_different_words_and_rarely_the_same() {
+    let accent = |hue: f32| Color::oklch(0.7, 0.14, hue);
+    let mut seen = std::collections::HashSet::new();
+    for roll in 1..=600 {
+        let name = two_words(roll, accent(roll as f32 % 360.0), roll % 2 == 0);
+        let words: Vec<&str> = name.split(' ').collect();
+        assert!(words.len() == 2 && words[0] != words[1], "{name}");
+        assert!(name.chars().count() <= ul::MAX_NAME_CHARS);
+        seen.insert(name);
+    }
+    assert!(seen.len() > 540, "{} of 600", seen.len());
+    // Every word once: a color or a tone is never also a thing.
+    let all: Vec<&str> = THINGS.iter().chain(&DARK_TONES).chain(&LIGHT_TONES).copied().chain((0..36).flat_map(|h| color_words(accent(h as f32 * 10.0), true)).copied().collect::<std::collections::BTreeSet<_>>()).collect();
+    assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), all.len());
+}
+
+#[test]
+fn a_taken_name_gives_way_to_another() {
+    let made = make(5, &Wishes::default());
+    let mut taken = vec![made.name.to_uppercase()];
+    for _ in 0..20 {
+        let name = made.another_name(5, &taken);
+        assert!(!taken.iter().any(|t| t.eq_ignore_ascii_case(&name)), "{name}");
+        assert_eq!(name.split(' ').count(), 2);
+        taken.push(name);
+    }
+}
+
+/// What the Look before it, or you, put on the desktop is out of the way
+/// while a made Look is on, and back after it.
+#[test]
+fn nothing_of_the_desktop_before_stays_on_it() {
+    use crate::desktop_widgets::{NoteWidget, PhotoWidget, WeatherWidget, WidgetKind};
+    let mut mine = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    for kind in [WidgetKind::Weather(WeatherWidget::default()), WidgetKind::Note(NoteWidget::default()), WidgetKind::Photo(PhotoWidget::default())] {
+        mine.desktop.widgets.add(DesktopWidget { kind, ..DesktopWidget::default() });
+    }
+    let kinds = |c: &ShellConfig| c.desktop.widgets.items.iter().map(|w| w.kind.id().to_string()).collect::<Vec<_>>();
+    let yours = |c: &ShellConfig| kinds(c).into_iter().filter(|k| ["weather", "note", "photo"].contains(&k.as_str())).count();
+    assert_eq!(yours(&mine), 3);
+    let on = try_on(&make(1, &Wishes::default()).look("First", false, ""), &mine).unwrap();
+    let made = make(2, &Wishes::default());
+    let on = try_on(&made.look("Second", false, ""), &on).unwrap();
+    assert_eq!(on.desktop.widgets.items.len(), made.widgets.len(), "only its own: {:?}", kinds(&on));
+    // Also after a restart in between.
+    let on: ShellConfig = toml::from_str(&toml::to_string(&on).unwrap()).unwrap();
+    let back = put_back(&on).unwrap();
+    assert_eq!(kinds(&back), kinds(&mine));
+    // And when another Look follows instead.
+    let next = looks::LOOKS[0].apply(&on, LookOptions::default());
+    assert_eq!(yours(&next), 3, "{:?}", kinds(&next));
+}
+
+/// A look of yours is deleted while another is tried on: what you had put on
+/// its desktop is yours, and there when you go back.
+#[test]
+fn a_note_of_a_deleted_look_is_back_too() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind};
+    let mut mine = make(3, &Wishes::default()).look("Mine", false, "").apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+    mine.looks.active = "a-look-of-mine".into();
+    mine.desktop.widgets.add(DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() });
+    let notes = |c: &ShellConfig| c.desktop.widgets.items.iter().filter(|w| w.kind.id() == "note").count();
+    let mut on = try_on(&make(4, &Wishes::default()).look("Other", false, ""), &mine).unwrap();
+    assert_eq!(notes(&on), 0);
+    looks::aside::forget(&mut on, "a-look-of-mine");
+    let back = put_back(&on).unwrap();
+    assert_eq!((notes(&back), back.looks.active.as_str(), back.looks.whole_desktop), (1, "", false));
+    // Deleted while a ready-made look is on: there at once, and that look
+    // stays on.
+    let mut plain = looks::LOOKS[0].apply(&mine, LookOptions::default());
+    assert_eq!(notes(&plain), 0);
+    looks::aside::forget(&mut plain, "a-look-of-mine");
+    assert_eq!((notes(&plain), plain.looks.active.as_str()), (1, looks::LOOKS[0].id));
+}
+
+/// The bar's details and a dock between its pills arrive as they were drawn,
+/// whatever your own bar and dock are like.
+#[test]
+fn a_made_bar_arrives_as_it_was_drawn() {
+    use crate::schema::BarPillRows;
+    let mut odd = ShellConfig::default();
+    let bar = odd.bar_mut();
+    (bar.pill_rows, bar.shadow, bar.tint, bar.rim_width, bar.item_capsules, bar.floating_frame) = (BarPillRows::Double, !bar.shadow, 0.33, 3.0, !bar.item_capsules, !bar.floating_frame);
+    let mut dockless = ShellConfig::default();
+    dockless.plugins.enabled.push(crate::dock::DOCK_PLUGIN_ID.into());
+    let details = |c: &ShellConfig| {
+        let t = crate::profiles::to_table(c).unwrap();
+        looks::WHOLE_BAR_PATHS.iter().map(|p| crate::profiles::get_path(&t, &crate::profiles::bar_path(c, p)).cloned().unwrap()).collect::<Vec<_>>()
+    };
+    let (mut rows, mut docks) = (0, 0);
+    let pills = Wishes { own: Own { bar: Some(Bar::Plain(BarLayout::FloatingPills)), ..Own::default() }, ..Wishes::default() };
+    for wishes in [Wishes::default(), pills] {
+        for seed in seeds(120) {
+            let made = make(seed, &wishes);
+            let look = ul::parse(&look_text(&made.look("Drawn", false, ""))).unwrap();
+            let [fresh, over, with_dock] = [&ShellConfig::default(), &odd, &dockless].map(|c| look.apply(c, LookOptions::default()).unwrap());
+            assert_eq!(details(&fresh), details(&over), "{made:?}");
+            rows += usize::from(fresh.bar().pill_rows != BarPillRows::Single);
+            assert_eq!(fresh.dock.share_bar_edge, made.shares_edge() && fresh.dock_inline_blocker(None).is_none());
+            for c in [&fresh, &over, &with_dock] {
+                if c.dock.share_bar_edge {
+                    docks += 1;
+                    assert!(c.dock_enabled(), "{made:?}");
+                    assert_eq!(c.dock_inline_blocker(None), None, "{made:?}");
+                }
+            }
+        }
+    }
+    assert!(rows > 20 && docks > 20, "{rows} {docks}");
+}
+
+/// Every surface it dresses is as you had it once it is off, though you
+/// changed one meanwhile.
+#[test]
+fn every_surface_comes_back() {
+    let mut mine = ShellConfig::default();
+    (mine.dock.opacity, mine.panels.opacity, mine.sidebar.look.radius) = (0.45, 0.9, 7.0);
+    mine.lock.clock_scale = 1.4;
+    let before = looks::before_snapshot(&mine, "").unwrap();
+    let dressed = || looks::WHOLE_PATHS.iter().chain(looks::WHOLE_BAR_PATHS);
+    let whole = |c: &ShellConfig| {
+        let t = crate::profiles::to_table(c).unwrap();
+        dressed().map(|p| crate::profiles::get_path(&t, &crate::profiles::bar_path(c, p)).cloned()).collect::<Vec<_>>()
+    };
+    for seed in seeds(60) {
+        let mut on = make(seed, &Wishes::default()).look("On", false, "").apply(&mine, LookOptions::default()).unwrap();
+        assert_ne!(whole(&on), whole(&mine));
+        on.panels.opacity = 0.77;
+        (on.bar_mut().pill_rows, on.bar_mut().tint) = (crate::schema::BarPillRows::Auto, 0.41);
+        for ((path, back), was) in dressed().zip(whole(&looks::restore(&on, &before).unwrap())).zip(whole(&mine)) {
+            assert_eq!(back, was, "{path}");
+        }
+        let (after, straight) = (looks::LOOKS[0].apply(&on, LookOptions::default()), looks::LOOKS[0].apply(&mine, LookOptions::default()));
+        for ((path, after), straight) in dressed().zip(whole(&after)).zip(whole(&straight)) {
+            assert_eq!(after, straight, "{path}");
+        }
+    }
+}
+
+/// What your corners do and where notifications pop up stay yours, also over
+/// a parent that sets them, and no made Look carries them.
+#[test]
+fn your_corners_and_notifications_stay() {
+    use crate::{alerts::ToastPosition, desktop::CornerAction};
+    let mut mine = ShellConfig::default();
+    mine.hot_corners.enabled = true;
+    mine.hot_corners.top_left.action = CornerAction::Overview;
+    mine.notifications.position = ToastPosition::BottomLeft;
+    let hidden = Wishes { place: Some(Place::Hidden), ..Wishes::default() };
+    let dressed = |c: &ShellConfig| {
+        let t = crate::profiles::to_table(c).unwrap();
+        looks::WHOLE_PATHS.iter().map(|p| crate::profiles::get_path(&t, p).cloned()).collect::<Vec<_>>()
+    };
+    let (mut parents, mut styled) = (std::collections::HashSet::new(), 0);
+    for wishes in [hidden, Wishes::default()] {
+        for seed in seeds(120) {
+            let made = make(seed, &wishes);
+            let look = made.look("Mine", false, "");
+            parents.insert(look.parent.clone());
+            assert!(!look.sets("hot_corners") && !look.sets("notifications.position"));
+            let on = look.apply(&mine, LookOptions::default()).unwrap();
+            assert_eq!((&on.hot_corners, on.notifications.position), (&mine.hot_corners, mine.notifications.position), "{}", look.parent);
+            // Every surface is as it was drawn, notifications too.
+            let mut drawn = made.def.apply(&ShellConfig::default(), LookOptions::default());
+            art::finish(&mut drawn, &made.def, made.art, made.seed);
+            drawn.dock.share_bar_edge = on.dock.share_bar_edge;
+            styled += usize::from(on.notifications.opacity != mine.notifications.opacity || on.notifications.compact != mine.notifications.compact);
+            for ((path, on), drawn) in looks::WHOLE_PATHS.iter().zip(dressed(&on)).zip(dressed(&drawn)) {
+                assert_eq!(on, drawn, "{path}");
+            }
+        }
+    }
+    assert!(styled > 60, "{styled}");
+    assert!(parents.contains("zen") && parents.contains("antoniadis-garden"), "{parents:?}");
+}
+
+/// A Look has its own widgets however many of yours come back with it; what
+/// finds no room waits aside.
+#[test]
+fn a_full_desktop_leaves_room_for_the_next_looks_widgets() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind, ranges::MAX_WIDGETS};
+    let note = || DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() };
+    let with_clock = looks::find("night-frame").unwrap();
+    let mut mine = with_clock.apply(&ShellConfig::default(), LookOptions::default());
+    let placed = mine.desktop.widgets.items.len();
+    assert!(placed > 0);
+    while mine.desktop.widgets.items.len() < MAX_WIDGETS {
+        mine.desktop.widgets.add(note());
+    }
+    let mut on = try_on(&make(1, &Wishes::default()).look("First", false, ""), &mine).unwrap();
+    on.desktop.widgets.add(note());
+    let next = with_clock.apply(&on, LookOptions::default());
+    let (looks, notes): (Vec<_>, Vec<_>) = next.desktop.widgets.items.iter().partition(|w| ul::portable_kind(&w.kind));
+    assert_eq!((looks.len(), notes.len()), (placed, MAX_WIDGETS - placed));
+    assert_eq!(next.desktop.widgets.aside.iter().map(|a| a.widgets.len()).sum::<usize>(), 1);
+    // Going back to the full desktop: each widget is there once, the new
+    // note aside.
+    let before = looks::before_snapshot(&ShellConfig { looks: Default::default(), ..mine.clone() }, "").unwrap();
+    let back = looks::restore(&on, &before).unwrap().desktop.widgets;
+    let ids = |list: &[DesktopWidget]| list.iter().map(|w| w.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&back.items), ids(&mine.desktop.widgets.items));
+    let new = on.desktop.widgets.items.last().unwrap().id.clone();
+    assert_eq!(back.aside.iter().flat_map(|a| ids(&a.widgets)).collect::<Vec<_>>(), [new]);
+}
+
+/// Every direction is reached, stays itself and keeps to what it may hold.
+#[test]
+fn every_direction_makes_desktops_of_its_own() {
+    let mut met = std::collections::HashSet::new();
+    let mut different = std::collections::HashSet::new();
+    for seed in seeds(4000) {
+        let made = make(seed, &Wishes::default());
+        met.insert(made.art);
+        let l = &made.def;
+        different.insert(format!("{:?}", (made.art, made.bar, l.position(), l.clock, l.components, l.motion, l.launcher, made.widgets.iter().map(|w| format!("{w:?}")).collect::<Vec<_>>())));
+        let mut area = 0.0;
+        for w in &made.widgets {
+            let crate::desktop_widgets::WidgetKind::Decoration(d) = &w.kind else { continue };
+            area += if d.across { 1920.0 } else { d.width } * if d.shape.round() { d.width } else if d.shape.has_height() { d.height } else { d.stroke };
+        }
+        assert!(area <= ORNAMENT_AREA, "{area}: {:?}", made.widgets);
+        assert!(made.widgets.len() <= 8, "{made:?}");
+        assert_ne!(l.clock.map(|c| c.0), Some(ClockFace::Arabic));
+    }
+    assert_eq!(met.len(), Art::ALL.len());
+    assert!(different.len() > 3900, "{} of 4000", different.len());
+    for art in Art::ALL {
+        let w = Wishes { own: Own { art: Some(art), ..Own::default() }, ..Wishes::default() };
+        let of_one: std::collections::HashSet<_> = seeds(300).map(|seed| make(seed, &w)).map(|m| { assert_eq!(m.art, art); format!("{:?}{:?}{:?}", m.widgets, m.bar, m.def.seed) }).collect();
+        assert!(of_one.len() > 290, "{art:?}: {} of 300", of_one.len());
+        let bare = Wishes { own: Own { ornament: Some(false), ..w.own }, ..w };
+        assert!(seeds(40).all(|seed| !make(seed, &bare).widgets.iter().any(|w| matches!(w.kind, crate::desktop_widgets::WidgetKind::Decoration(_)))));
+    }
+    let nothing = Wishes { amount: Some(Amount::Nothing), ..Wishes::default() };
+    assert!(seeds(200).all(|seed| make(seed, &nothing).widgets.is_empty()));
+}

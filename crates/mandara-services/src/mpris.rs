@@ -711,7 +711,11 @@ impl Metadata {
             .map(|p| p.to_string())
             .or_else(|| string("mpris:trackid"));
         Self {
-            title: string("xesam:title").unwrap_or_default(),
+            // Many videos carry no title: they go by their file's name.
+            title: string("xesam:title")
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| name_from_url(&string("xesam:url")?))
+                .unwrap_or_default(),
             artist,
             album: string("xesam:album").unwrap_or_default(),
             art_url: string("mpris:artUrl").filter(|u| !u.is_empty()),
@@ -719,6 +723,25 @@ impl Metadata {
             track_id,
         }
     }
+}
+
+/// What to call untitled media at `url`: a local file's name without its
+/// extension, or a web address's site (never its path or query, which can
+/// hold a private link).
+fn name_from_url(url: &str) -> Option<String> {
+    let name = match url.split_once("://") {
+        None | Some(("file", _)) => {
+            let path = percent_decode(url.strip_prefix("file://").unwrap_or(url));
+            std::path::Path::new(&path).file_stem()?.to_string_lossy().into_owned()
+        }
+        Some(("http" | "https" | "rtsp" | "rtmp" | "mms", rest)) => {
+            let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+            let host = if host.starts_with('[') { host } else { host.split(':').next()? };
+            host.strip_prefix("www.").unwrap_or(host).to_owned()
+        }
+        Some(_) => return None,
+    };
+    (!name.trim().is_empty()).then_some(name)
 }
 
 /// Decodes `%XX` escapes in a `file://` URL path.
@@ -805,7 +828,7 @@ fn fetch_art(url: &str) -> Option<PathBuf> {
     }
     let result = (|| -> Result<PathBuf> {
         std::fs::create_dir_all(&dir)?;
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(ART_TIMEOUT)).build().into();
+        let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(ART_TIMEOUT)).build().into();
         let bytes = agent.get(url).call()?.body_mut().with_config().limit(ART_MAX_BYTES).read_to_vec()?;
         // Validate the header (format + size) without decoding the pixels.
         let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
@@ -978,6 +1001,25 @@ mod tests {
         assert_eq!(m.length, Some(Duration::from_secs(5)));
         assert_eq!(m.title, "");
         assert!(m.art_url.is_none());
+    }
+
+    #[test]
+    fn an_untitled_video_goes_by_its_file_or_site_name() {
+        let title = |title: Option<&str>, url: &str| {
+            let mut map = HashMap::from([("xesam:url".to_string(), ov(Value::from(url)))]);
+            if let Some(title) = title {
+                map.insert("xesam:title".into(), ov(Value::from(title)));
+            }
+            Metadata::parse(&map).title
+        };
+        assert_eq!(title(None, "file:///home/u/Videos/Montaza%20at%20dusk.mkv"), "Montaza at dusk");
+        assert_eq!(title(Some(" "), "/home/u/Videos/ميناء.webm"), "ميناء");
+        assert_eq!(title(None, "https://www.example.org/watch?v=1&token=secret"), "example.org");
+        assert_eq!(title(None, "http://user:pw@example.org:8080/live"), "example.org");
+        assert_eq!(title(Some("The sea"), "file:///tmp/a.mkv"), "The sea");
+        for nothing in ["", "file:///", "https://", "fd://3"] {
+            assert_eq!(title(None, nothing), "", "{nothing:?}");
+        }
     }
 
     #[test]

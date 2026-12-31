@@ -16,7 +16,7 @@ How Mandara looks and feels, and how much of it you can shape.
 - **Bar, your way:** edge frame (flush or floating), glass pills, island, a
   24 px **hairline** dense with live stats, a single **micro pill**, a
   **notch** that hangs from the top edge on curved shoulders, or a slim
-  **side bar** on the left or right edge with an optional screen frame
+  **bar on the left or right edge** with an optional screen frame
   (panels open sideways from it). Each style has its own radius, item padding
   and spacing, separators, group or item capsules (soft, card-toned or
   accent, with an optional outline), center-group alignment, accent tint,
@@ -26,7 +26,7 @@ How Mandara looks and feels, and how much of it you can shape.
   bar space do (main menu or desktop menu; any hot-corner action;
   workspaces or volume). `mandara msg bar hide` / `show` / `toggle` puts
   the bar away until you want it back.
-- **Bars that look nothing alike.** Studio → Bars → Bar offers 20 bar presets,
+- **Bars that look nothing alike.** Studio → Bars → Presets offers 20 bar presets,
   including ten named styles that reshape the whole bar: **Expressive** (a tall bottom bar inside a frame
   round the screen, joined to a rail on the left: round accent buttons,
   tonal tiles for the widgets and scalloped badges down the rail),
@@ -60,7 +60,7 @@ How Mandara looks and feels, and how much of it you can shape.
   the accent or tertiary tone; the items' inset from the bar's edges; and
   a screen frame round a top or bottom bar too. Panels still pour out of
   the bar and morph back into the item they came from.
-  `mandara msg bar style expressive` scripts it. Each side bar can take a
+  `mandara msg bar style expressive` scripts it. Each regular sidebar can take a
   style of its own too (Studio → Bars → Sidebars, or
   `mandara msg side-bar style right tile-dock`), so a rail of squircle
   tiles can sit beside a bar of connected groups.
@@ -72,22 +72,22 @@ How Mandara looks and feels, and how much of it you can shape.
   groups never overlap: a group gets the room up to its neighbour, a long
   window title ends in an ellipsis there, and on a very narrow bar the
   items nearest the middle make way first.
-- **Side bars of icons and pills:** choose *Side bar* for the left or
+- **Regular sidebars of icons and pills:** choose *Regular sidebar* for the left or
   right edge (Studio → Bars → Sidebars) and fill its top, middle and
   bottom groups with any plugins; their panels pour out sideways. By
-  default the top bar and both side bars join into one frame with curved
+  default the top bar and both regular sidebars join into one frame with curved
   corners; or let them float apart as glass pills, an island or a slab with
   their own opacity, accent tint, frosted glass, rim light and shadow. Pin
   each side so windows tile beside it, or let it slide away until your
   pointer rests on its edge. Width, item size, padding, spacing and style,
   corners, curves, the middle group's place and an accent colour per side
-  are all yours. Each edge holds a side bar, the sidebar or nothing, and
-  the same tab sets up both.
-  [Details](configuration.md#side-bars-side_bars)
+  are all yours. Each edge holds a regular sidebar, the widget sidebar or
+  nothing, and the same tab sets up both.
+  [Details](configuration.md#regular-sidebars-side_bars)
 - **Sidebars fit like puzzle pieces:** a flush sidebar takes the bar's
   material and meets it with the same concave curves: it hangs from the
   edge frame, turns the hairline's accent line down its edge, merges into
-  the notch, and continues a side bar's strip. Beside floating styles it
+  the notch, and continues the strip of a bar on a side edge. Beside floating styles it
   floats too.
 - **Panels you can shape:** drop-down panels get width, maximum height,
   padding, gap to the bar, anchoring, opacity, shadow, an open animation
@@ -128,7 +128,7 @@ mashrabiya lattice rising from its foot and fading out on its way up.
 On a split bar (glass pills, island, micro pill, notch, *Segmented*, *Tile
 dock*) the gaps between the pieces are the desktop, so right-clicking them
 opens the desktop's menu. Turn on **Main menu in the bar's gaps** (Studio →
-Bars → Bar → Behaviour) and a right-click anywhere in the bar's strip opens
+Bars → Behaviour) and a right-click anywhere in the bar's strip opens
 the main menu instead. Studio locks that switch until a right-click on
 empty bar space opens the main menu: first set **Right-click on empty bar
 space** to *The bar's main menu* and turn **Click through empty space**
@@ -151,11 +151,10 @@ names stay as you wrote them.
     <img src="screenshots/looks-light.webp" alt="Six of the Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (a wide clock and vertical Arabic type over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
-  <sub>Six of the 20 Looks, one click each in Studio → Themes.</sub>
+  <sub>Six of the 20 Looks, one click each in Studio → Themes → Looks.</sub>
 </p>
 
-- **Looks:** 20 one-click desktop looks in Studio → Themes, right under
-  the live preview of your current theme:
+- **Looks:** 20 one-click desktop looks in Studio → Themes → Looks:
   *Corniche Dusk*, *Pharos Ink*, *Montaza Crimson*, *Qaitbay Forest*,
   *Anfushi Wave*, *Night Frame*, *Redmond*, *Cupertino*, *Corniche Frame*,
   *Raml Line*, *Lighthouse Rail*, *Phosphor*, *Pharos Lantern*,
@@ -167,6 +166,10 @@ names stay as you wrote them.
   look turned on (never ones you had on). Looks never change your wallpaper;
   *Use my wallpaper's colors* keeps its palette.
   `mandara msg look list|apply|restore` scripts them.
+- **New Looks, made for you:** *Make a new look* on the same tab draws as
+  many as you like, from a few friendly questions or from the style you set
+  yourself. Try one on, put your desktop back with one click, and press
+  *Save* to keep it; nothing is saved before that.
 - **Cursor themes** (opt-in plugin, `cursors`): switched off, Mandara
   leaves your cursor configuration alone entirely and Studio → Themes →
   Cursors shows what it does with one button to turn it on. Switched on,
@@ -245,7 +248,7 @@ existing widgets. Eligible kinds can also be added to
 <table>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-desk-light.webp"/><img src="screenshots/widgets-desk.webp" alt="A cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/></picture><br/><sub><b>Productivity</b>: a to-do list you tick, a sticky note, the focus timer, calendars</sub></td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-music-light.webp"/><img src="screenshots/widgets-music.webp" alt="A turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/></picture><br/><sub><b>Now playing</b>, an LED meter and the desk cat</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-music-light.webp"/><img src="screenshots/widgets-music.webp" alt="A turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and a ginger cat sitting by them" width="100%"/></picture><br/><sub><b>Now playing</b>, an LED meter and a desk pet</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/widgets-sky-light.webp"/><img src="screenshots/widgets-sky.webp" alt="The sun's arc over the sea at golden hour, a clock, a weather disc, an hourly temperature curve, the moon and a day-and-night globe" width="100%"/></picture><br/><sub><b>Sky and weather</b>: the sun's arc, the moon, a globe, a disc and an hourly curve</sub></td>
@@ -283,7 +286,8 @@ existing widgets. Eligible kinds can also be added to
   arc, the moon's phase, a day-and-night globe, the weather as a sentence,
   a disc or an hourly chart, a profile card, app and folder shortcuts,
   quick toggles whose tiles change shape when switched, volume and
-  brightness sliders, the theme's palette, a desk cat, bubbles, a photo
+  brightness sliders, the theme's palette, a [desk pet](#a-pet-on-your-desk),
+  bubbles, a photo
   frame, stickers, what plays on a turning record, a pocket player, a
   shaped or halftone cover, a side pill or as lyrics, an LED meter,
   system meters, bars and thermals, a machine card, screen time, prayer
@@ -292,7 +296,7 @@ existing widgets. Eligible kinds can also be added to
   Clicks work on the desktop itself (tick, toggle, start, open, copy,
   play), and `mandara msg desktop widgets press <id> <action>` does the
   same from a script. Clocks and calendars redraw once a minute; only the
-  cat, the bubbles, a playing record and a seconds hand animate, and only
+  pets, the bubbles, a playing record and a seconds hand animate, and only
   while the desktop is in sight — Desktop → Widgets → *Animate while
   covered* keeps them moving behind windows instead. GitHub and exchange
   rates go online only
@@ -367,7 +371,7 @@ existing widgets. Eligible kinds can also be added to
   (a few widgets from every desktop widget plugin that's on: clocks, day
   progress, the system monitor or gauges, a decoration, a visualizer, the
   record player, a machine card, a search field, an "at a glance" line, the
-  sun's arc, a profile card, shortcuts, quick toggles, the desk cat, a
+  sun's arc, a profile card, shortcuts, quick toggles, a desk pet, a
   photo frame, weather, a world clock, a to-do list, a sticky note, the
   focus timer, a quote, a countdown, the now-playing and calendar cards and
   any third-party plugin's widgets; Studio has the rest), show / hide widgets, change or skip the wallpaper, Themes & looks,
@@ -412,6 +416,29 @@ existing widgets. Eligible kinds can also be added to
   are in Studio → Desktop → Widgets, with a live preview; tiles already on the
   desktop are ticked, and *Remove duplicates* clears exact copies.
 - A now-playing chip can also ride at the end of the dock.
+
+### A pet on your desk
+
+Right-click the desktop and choose *Add widget*, or open Studio → Desktop →
+Widgets, and pick a **cat**, a **dog**, a **rabbit** or a **fox**.
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/desk-pets-light.webp"/><img src="screenshots/desk-pets.webp" alt="Four desk pets side by side on the desktop: a ginger tabby cat, a red dog with a curled tail, a brown rabbit and a red fox, each drawn hair by hair" width="100%"/></picture>
+  <br/>
+  <sub>The cat, the dog, the rabbit and the fox, each in its first coat.</sub>
+</p>
+
+- **They live there.** They breathe, blink, look around and swing their tails.
+  They sway while music plays, and from midnight to six they sleep curled up.
+- **Click one** and it closes its eyes, leans in and shows you some hearts. The
+  dog wags.
+- **Make it yours.** Studio has its animal, its coat (four each, three for the
+  fox), its size from 40 to 400 pixels, and a name it shows when you click it.
+  Add as many as you like, on any monitor.
+- **It stays light.** A pet is drawn hair by hair once, in the background, at
+  the size you chose. After that Mandara only places those pictures, 12 times a
+  second while you can see the desktop, 4 while the pet sleeps, and not at all
+  while windows cover it.
 
 ## Every value is a setting
 
@@ -510,7 +537,7 @@ only real media and control states.
 The bar preset thumbnails show each centered layout’s actual proportions.
 Micro pill uses a shorter bar, tighter spacing and no empty side-group gaps;
 Dynamic island keeps a taller shared island with roomier groups. Both remain
-available in **Studio → Bars → Bar → Presets**.
+available in **Studio → Bars → Presets**.
 
 With weather enabled, a desktop weather widget keeps its forecast active
 without a weather item in the bar or sidebar. Weather cards follow the

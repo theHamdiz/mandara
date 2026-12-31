@@ -300,8 +300,13 @@ fn recorded(dir: &Path) -> Result<BTreeMap<String, String>> {
     Ok(sources.catalog.into_iter().map(|catalog| (catalog.id, catalog.commit)).collect())
 }
 
+#[expect(deprecated, reason = "as in `mandara_install::http::crypto`")]
 fn agent() -> ureq::Agent {
+    use ureq::tls::TlsConfig;
+    // `ureq` has no encryption library of its own; see `mandara_install::http`.
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
     ureq::Agent::config_builder()
+        .tls_config(TlsConfig::builder().unversioned_rustls_crypto_provider(provider).build())
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(TIMEOUT_SECONDS)))
         .build()

@@ -10,6 +10,8 @@
 //! it. Scrolling keeps the last-read place; previous / next surah sit in
 //! the head and at the end.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -224,11 +226,11 @@ impl Reader {
 
     pub(super) fn render(c: &Ctx, height: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         let study = c.shared.borrow().state.study;
-        let (playback, glow_at) = {
+        let (reciting, paused, glow_at) = {
             let m = c.shared.borrow();
-            (m.playback.clone(), m.glow)
+            // Nothing is current while it is stopped.
+            (m.playback.current(), m.playback.status == Status::Paused, m.glow)
         };
-        let reciting = playback.current().filter(|_| playback.status != Status::Stopped);
         let (list_state, selected, surah) = {
             let mut ui = c.ui.borrow_mut();
             let r = &mut ui.reader;
@@ -292,14 +294,13 @@ impl Reader {
             arabic_px: c.arabic_px,
             radius: c.radius,
             reciting,
-            paused: playback.status == Status::Paused,
+            paused,
             prev,
             k,
             selected,
             rows: c.ui.borrow().reader.rows.clone(),
             laid: c.ui.borrow().reader.laid.clone(),
         });
-        let cue = list_state.clone();
         let here = {
             let ui = c.ui.borrow();
             let r = &ui.reader;
@@ -322,10 +323,10 @@ impl Reader {
             let lang = mandara_i18n::language();
             move |ix, window, cx| mandara_i18n::with_language(Some(lang), || row(&rc, ix, window, cx))
         })
-        .size_full();
-        // The panel around the text, for the fade over what is out of sight.
-        let ground = crate::shell::frame_color(c.palette);
-        let body = div().relative().w_full().flex_1().min_h(px(0.0)).child(body).child(super::super::reading::list_cue(&cue, ground));
+        .w_full()
+        .flex_1()
+        .min_h(px(0.0))
+        .scroll_fade(px(super::super::reading::FADE_PX));
         div()
             .relative()
             .h(px(height))

@@ -37,6 +37,8 @@
 //! but no answer came back in time, the plugin gets [`OUTCOME_UNKNOWN`]:
 //! the change may or may not have landed, and Studio doesn't commit it.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::sync::Arc;
 

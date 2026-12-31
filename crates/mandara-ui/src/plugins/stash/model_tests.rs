@@ -1,7 +1,9 @@
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use super::*;
 
 fn item(id: u64, kind: ItemKind) -> Item {
-    Item { id, added: 0, kind }
+    Item { id, added: 0, moved: 0, kind }
 }
 
 fn blob_dir(name: &str) -> PathBuf {
@@ -219,4 +221,20 @@ fn item_titles_and_blobs() {
     assert_eq!(extension_for("image/jpeg"), "jpg");
     assert_eq!(extension_for("text/plain;charset=utf-8"), "txt");
     assert_eq!(extension_for("application/x-thing"), "bin");
+}
+
+/// A name that isn't UTF-8 is written so that it is read back as it was, and
+/// one that is, as older versions wrote and read it.
+#[test]
+fn any_file_name_is_saved_and_read_back() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let file = |path: PathBuf| ItemKind::File { path, dir: false, mime: String::new() };
+    let odd = PathBuf::from(std::ffi::OsString::from_vec(b"/music/caf\xe9 100%.mp3".to_vec()));
+    let mut shelf = Shelf::new(1, 0, None, (0.0, 0.0), (320.0, 380.0), ShelfView::Grid);
+    shelf.items = vec![item(2, file("/a/it's 100% %41 قائمة.txt".into())), item(3, file(odd.clone()))];
+    let state = StashState { next_id: 4, shelves: vec![shelf.clone()], closed: vec![ClosedShelf { shelf, closed: 1 }], ..Default::default() };
+    let json = serde_json::to_string(&state).unwrap();
+    assert!(json.contains(r#""path":"/a/it's 100% %41 قائمة.txt""#), "{json}");
+    assert!(json.contains(r#""path":"file:///music/caf%E9%20100%25.mp3""#), "{json}");
+    assert_eq!(serde_json::from_str::<StashState>(&json).unwrap(), state);
 }

@@ -104,6 +104,21 @@ pub(super) struct ExtraBar {
 }
 
 impl ExtraBar {
+    /// Each group's item lengths, and which wear a capsule of their own.
+    fn items(&self, m: &Metrics) -> ([layout::PerItem<f32>; 3], [layout::PerItem<bool>; 3]) {
+        let room = m.height - m.chip_inset() * 2.0;
+        (
+            std::array::from_fn(|g| self.zones[g].iter().map(|s| content_length(s, m.vertical, room)).collect()),
+            std::array::from_fn(|g| self.zones[g].iter().map(|s| m.capsule_min > 0.0 && self.bar.item_has_capsule(&s.id)).collect()),
+        )
+    }
+
+    /// [`layout::fit_zones`] of its items as metrics `m` have them.
+    fn fit(&self, m: &Metrics, along: f32, dock: Option<f32>) -> layout::ZoneFit {
+        let (lengths, capsules) = self.items(m);
+        layout::fit_zones(m, along, &lengths, &capsules, dock, self.metrics.zone_rows)
+    }
+
     fn new(id: &str, bar: mandara_config::BarConfig) -> Self {
         let m = Metrics::default_for(bar.effective_layout(), bar.position);
         Self {
@@ -330,7 +345,7 @@ impl ShellView {
                 bar.shown.snap_to(0.0);
                 continue;
             }
-            let m = side::metrics(cfg, right, scale);
+            let m = side::metrics_on(cfg, right, &self.monitor, scale);
             let chip = cfg.side_bars.items(right, cfg.bar()).chip_size;
             bar.on = true;
             bar.metrics = m;
@@ -418,13 +433,13 @@ impl ShellView {
     }
 
     /// Chip rects of every visible slot in side bar zone `z`.
-    pub(super) fn side_slot_rects(&self, z: usize) -> Vec<Option<Bounds<Pixels>>> {
+    pub(super) fn side_slot_rects(&self, z: usize) -> SlotRects {
         let Some(Zone::Side(s, g)) = zone_kind(z, self.extras.len()) else {
-            return Vec::new();
+            return SlotRects::new();
         };
         let bar = &self.sides[s];
         if !bar.on {
-            return vec![None; bar.zones[g].len()];
+            return bar.zones[g].iter().map(|_| None).collect();
         }
         let extents: smallvec::SmallVec<[f32; 16]> = bar.zones[g]
             .iter()
@@ -451,7 +466,7 @@ impl ShellView {
             return None;
         };
         let bar = &self.sides[s];
-        let chip = self.side_slot_rects(z).get(i).copied().flatten()?;
+        let chip = self.panel_chip((z, i))?;
         Some(side::panel_rects(
             &bar.metrics,
             s == 1,
@@ -854,7 +869,7 @@ impl ShellView {
         for extra in &mut self.extras {
             let vertical = extra.bar.position.is_vertical();
             let wanted: [Vec<String>; 3] = [&extra.bar.left, &extra.bar.center, &extra.bar.right]
-                .map(|ids| ids.iter().filter(|id| enabled(id)).cloned().collect());
+                .map(|ids| extra.bar.shown(ids).filter(|id| enabled(id)).cloned().collect());
             let same = (0..3).all(|g| {
                 extra.zones[g].len() == wanted[g].len()
                     && extra.zones[g]
@@ -888,7 +903,10 @@ impl ShellView {
 
     /// Lays out the extra bars: their stack depth on each edge, their
     /// per-edge span and their resting geometry.
-    pub(super) fn update_extras(&mut self, cfg: &ShellConfig) {
+    /// `dock`: the length of a dock between a bar's pills, and which extra
+    /// bar that is (`None`: the main one).
+    pub(super) fn update_extras(&mut self, cfg: &ShellConfig, dock: Option<(Option<usize>, f32)>) {
+        let dock_on = |extra: usize| dock.filter(|(bar, _)| *bar == Some(extra)).map(|(_, dock)| dock);
         let scale = crate::style::radius_scale();
         let depth = |m: &Metrics, bar: &mandara_config::BarConfig| {
             layout::exclusive_zone(m) + bar.window_gap()
@@ -924,10 +942,19 @@ impl ShellView {
         if main_on {
             total[main_edge] += depth(&self.metrics, cfg.bar());
         }
-        let metrics: Vec<Metrics> = self
+        // (With the rows of a horizontal one's pills: they make its depth.)
+        let surface_w = self.surface.0;
+        let metrics: smallvec::SmallVec<[Metrics; 2]> = self
             .extras
             .iter()
-            .map(|e| Metrics::of_bar(cfg, &e.bar, false, scale))
+            .enumerate()
+            .map(|(index, extra)| {
+                let mut m = Metrics::of_bar(cfg, &extra.bar, false, scale);
+                if m.supports_two_row_pills() {
+                    m.zone_rows = extra.fit(&m, surface_w, dock_on(index)).0;
+                }
+                m
+            })
             .collect();
         for (extra, m) in self.extras.iter().zip(&metrics) {
             if crate::bar::autohide::reserves(&extra.bar) {
@@ -958,6 +985,7 @@ impl ShellView {
         let primary_peek = self.autohide.peek_until();
         for (index, (extra, m)) in self.extras.iter_mut().zip(metrics).enumerate() {
             let e = edge(extra.bar.position);
+            let rows_before = extra.metrics.zone_rows;
             extra.metrics = m;
             extra.autohide.sync_coverage(covered, fullscreen);
             // Share the primary's workspace-switch deadline with extras that
@@ -982,54 +1010,30 @@ impl ShellView {
             extra.along_offset = if vertical { total[0] } else { 0.0 };
             extra.panel_clear = (total[e] - (extra.offset + depth(&m, &extra.bar))).max(0.0);
             // Fit the groups (the primary's `fit_zones` for this bar).
-            let lengths: [smallvec::SmallVec<[f32; 16]>; 3] = std::array::from_fn(|g| {
-                extra.zones[g]
-                    .iter()
-                    .map(|s| content_length(s, vertical, m.height - m.chip_inset() * 2.0))
-                    .collect()
-            });
-            let capsules: [smallvec::SmallVec<[bool; 16]>; 3] = std::array::from_fn(|g| {
-                extra.zones[g]
-                    .iter()
-                    .map(|s| m.capsule_min > 0.0 && extra.bar.item_has_capsule(&s.id))
-                    .collect()
-            });
+            let (lengths, capsules) = extra.items(&m);
             if m.notch() {
                 // The notch grows to hold its items: a copy, not the config.
-                let mut grown = m;
-                grown.notch_fit = layout::notch_fit_for(
-                    &grown,
+                extra.metrics.notch_fit = layout::notch_fit_for(
+                    &m,
                     [&lengths[0], &lengths[1], &lengths[2]],
                     [&capsules[0], &capsules[1], &capsules[2]],
                 );
-                extra.metrics = grown;
             }
+            // (Its rows are settled: fitting it again leaves them.)
+            let (rows, fits) = layout::fit_zones(&extra.metrics, extra.along, &lengths, &capsules, dock_on(index), rows_before);
+            extra.metrics.zone_rows = rows;
             let m = &extra.metrics;
-            let wanted: [f32; 3] = std::array::from_fn(|g| {
-                if g == 0 {
-                    layout::start_zone_width_for(&lengths[g], &capsules[g], m)
-                } else {
-                    layout::zone_width_for(&lengths[g], &capsules[g], m)
-                }
-            });
-            let limits = layout::zone_limits(m, extra.along, wanted);
             let mut widths = [0.0f32; 3];
-            for g in 0..3 {
-                let limit = if g == 0 {
-                    (limits[g] - m.corner_gap()).max(0.0)
-                } else {
-                    limits[g]
-                };
-                let fit = layout::fit_slots_for(&lengths[g], &capsules[g], m, limit, g == 2);
-                let mut kept: smallvec::SmallVec<[f32; 16]> = smallvec::SmallVec::new();
+            for (g, fit) in fits.into_iter().enumerate() {
+                let mut kept: layout::PerItem<f32> = smallvec::SmallVec::new();
                 for ((slot, lim), len) in extra.zones[g].iter().zip(fit).zip(&lengths[g]) {
                     slot.limit.set(lim);
                     kept.push(lim.map_or(0.0, |l| len.min(l)));
                 }
-                widths[g] = if g == 0 {
+                widths[g] = if g == 0 && rows[g] < 2 {
                     layout::start_zone_width_for(&kept, &capsules[g], m)
                 } else {
-                    layout::zone_width_for(&kept, &capsules[g], m)
+                    layout::zone_width_for_rows(&kept, &capsules[g], m, rows[g])
                 };
             }
             extra.geometry = layout::compute(m, extra.along, widths);
@@ -1074,12 +1078,23 @@ impl ShellView {
     }
 
     /// Chip rects of every visible slot in extra bar `e`, group `g`.
-    pub(super) fn extra_slot_rects(&self, e: usize, g: usize) -> Vec<Option<Bounds<Pixels>>> {
+    pub(super) fn extra_slot_rects(&self, e: usize, g: usize) -> SlotRects {
         let Some(bar) = self.extras.get(e) else {
-            return Vec::new();
+            return SlotRects::new();
         };
         let m = &bar.metrics;
         let gb = bar.geometry.pills[g];
+        if m.zone_rows[g] >= 2 {
+            let (lengths, capsules) = bar.items(m);
+            let extents: layout::PerItem<f32> =
+                bar.zones[g].iter().zip(&lengths[g]).map(|(s, w)| s.limit.get().map_or(0.0, |l| w.min(l))).collect();
+            // (Bar space: a bottom bar's rows are mirrored with it.)
+            let flipped = m.position == mandara_config::BarPosition::Bottom;
+            return layout::two_row_slots(m, g, &gb, &extents, &capsules[g], flipped)
+                .into_iter()
+                .map(|r| r.map(|r| self.extra_rect(bar, r)))
+                .collect();
+        }
         let (y, h) = if m.attached() {
             (f32::from(gb.origin.y), f32::from(gb.size.height))
         } else {
@@ -1088,8 +1103,8 @@ impl ShellView {
                 f32::from(gb.size.height) - m.pill_inset() * 2.0,
             )
         };
-        let mut x = f32::from(gb.origin.x) + if m.attached() { 0.0 } else { m.pill_inset() };
-        let mut out = Vec::with_capacity(bar.zones[g].len());
+        let mut x = if m.attached() { 0.0 } else { m.pill_inset() };
+        let mut out = SlotRects::with_capacity(bar.zones[g].len());
         for slot in &bar.zones[g] {
             let w = slot.limit.get().map_or(0.0, |l| {
                 content_length(slot, m.vertical, m.height - m.chip_inset() * 2.0).min(l)
@@ -1102,10 +1117,7 @@ impl ShellView {
                 w,
                 m.capsule_min > 0.0 && bar.bar.item_has_capsule(&slot.id),
             );
-            let r = Bounds {
-                origin: point(px(x), px(y)),
-                size: size(px(chip_w), px(h)),
-            };
+            let r = m.slot_rect(&gb, x, y, chip_w, h);
             x += chip_w + m.chip_gap;
             out.push(Some(self.extra_rect(bar, r)));
         }

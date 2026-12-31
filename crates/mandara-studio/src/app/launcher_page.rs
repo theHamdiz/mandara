@@ -1,16 +1,15 @@
-//! Studio → Launcher. The page reads top to bottom as the launcher is set
-//! up: the ready-made looks (Classic, Grid, Beacon; a card each with a
-//! miniature, all the same size), where it opens (a small screen diagram of
-//! the seven placements), the bar's launcher button, search & results,
-//! behaviour, your apps (your own names and icons, `[launcher.overrides]`),
-//! and slash commands and skills. A glance at what the ranking has learnt
-//! (frecency from `launcher-usage.toml`) closes Search & results.
+//! Studio → Launcher, in tabs: Looks (the ready-made looks, a card each
+//! with a miniature, and the bar's launcher button), Placement (a small
+//! screen diagram of the seven placements), Search (one row per kind of
+//! result, the ranking and a glance at what it has learnt: frecency from
+//! `launcher-usage.toml`), Results, Apps (your own names and icons,
+//! `[launcher.overrides]`, slash commands and skills) and Behaviour.
 
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::style::ClipRounded as _;
 use std::rc::Rc;
 
-use gpui::{AnyElement, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
 use mandara_config::workflow::{LAUNCHER_LOOKS, LauncherLookPreset};
@@ -19,28 +18,21 @@ use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
-use super::StudioView;
+use super::{StudioView, grouped};
 use super::launcher_data::USAGE_ROWS;
 use super::compositor_page::{badge, button, card, heading, tip};
 use super::themes_page::section_head;
 use crate::registry::{self, Section};
-use crate::registry::workflow_settings::{APPS, BEACON, GENERAL, GRID, LAUNCHING, LOOK, PROVIDERS, RANKING, RESULTS};
+use crate::registry::workflow_settings::{FILE_SEARCH, PROVIDERS, RANKING};
 use crate::text_field::TextField;
 use crate::tokens::*;
+
+/// The narrow field a search prefix (one or two characters) needs.
+const PREFIX_FIELD_W_PX: f32 = DIM_56_PX;
 
 /// Usage bar height.
 const USAGE_BAR_PX: f32 = 6.0;
 
-/// The registry groups of each page section, in page order. Every group of
-/// the Launcher section is in exactly one of them (a unit test checks), so
-/// no setting is ever left off the page.
-const PLACEMENT_GROUPS: &[&str] = &[LOOK];
-const BUTTON_GROUPS: &[&str] = &[BUTTON];
-const RESULTS_GROUPS: &[&str] = &[RESULTS, GRID, BEACON, PROVIDERS, RANKING];
-const BEHAVIOUR_GROUPS: &[&str] = &[GENERAL, LAUNCHING];
-const APPS_GROUPS: &[&str] = &[APPS];
-/// The launcher button's group (the icon picker).
-const BUTTON: &str = mandara_i18n::tk("Button");
 /// Config path of the placement (drawn as the screen diagram instead of a
 /// choice row).
 pub(super) const LAUNCHER_POSITION_PATH: &str = "/launcher/look/position";
@@ -180,6 +172,19 @@ pub(super) fn shell_ipc(cx: &gpui::App, args: &[&str]) {
     }
 }
 
+/// The search providers' settings by provider: its switch, its prefix and
+/// whether plain searches include it.
+fn providers<'a>(settings: &[&'a registry::Setting]) -> Vec<(&'a registry::Setting, &'a registry::Setting, &'a registry::Setting)> {
+    let find = |path: String| settings.iter().copied().find(|s| s.path == path);
+    settings
+        .iter()
+        .filter_map(|switch| {
+            let at = switch.path.strip_suffix("/enabled")?;
+            Some((*switch, find(format!("{at}/prefix"))?, find(format!("{at}/global"))?))
+        })
+        .collect()
+}
+
 /// The label of a results layout (List, Grid).
 fn layout_label(layout: mandara_config::workflow::LauncherLayout) -> String {
     let id = serde_json::to_value(layout).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
@@ -192,42 +197,57 @@ pub(super) fn page_section(head: AnyElement, body: impl IntoIterator<Item = AnyE
 }
 
 impl StudioView {
-    /// Studio → Launcher: every section in order.
-    pub(super) fn launcher_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let display = mandara_ui::fonts::fonts(cx).display.clone();
-        let in_groups = |groups: &'static [&'static str]| registry::in_section(Section::Launcher).filter(move |s| groups.contains(&s.group) && s.path != LAUNCHER_POSITION_PATH);
-
-        let looks = self.launcher_looks(cfg, p, cx);
-        let placement_card = self.launcher_placement(cfg, p, cx);
-        let placement_rows = self.rows(in_groups(PLACEMENT_GROUPS), cfg, p, cx);
-        let placement = page_section(
-            section_head(t("Placement"), t("Choose where the launcher opens. Attached positions follow the bar on that edge."), vec![], display.clone(), p),
-            [placement_card, placement_rows],
-        );
-
-        let button_list: Vec<&'static registry::Setting> = in_groups(BUTTON_GROUPS).collect();
-        let button_rows = self.group_card(&button_list, self.page.column_w - 2.0 * SPACE_6_PX, cfg, p, cx);
-        let launcher_button = page_section(
-            section_head(t("Launcher button"), t("The icon on the bar's launcher button"), vec![], display.clone(), p),
-            [div().rounded(px(RADIUS_20_PX)).bg(p.surface_container.hsla()).p(px(SPACE_6_PX)).child(button_rows).into_any_element()],
-        );
-
-        let results_rows = self.rows(in_groups(RESULTS_GROUPS), cfg, p, cx);
-        let learnt = self.launcher_learnt(cfg, p);
-        let results = page_section(section_head(t("Search & results"), t("What the launcher searches, how results look and how they are ranked"), vec![], display.clone(), p), [results_rows, learnt]);
-
-        let behaviour_rows = self.rows(in_groups(BEHAVIOUR_GROUPS), cfg, p, cx);
-        let behaviour = page_section(section_head(t("Behaviour"), t("Turning the launcher on, dimming the screen, the keyboard and how apps start"), vec![], display.clone(), p), [behaviour_rows]);
-
-        let apps_rows = self.rows(in_groups(APPS_GROUPS), cfg, p, cx);
-        let names = self.launcher_names(cfg, p, cx);
-        let apps = page_section(section_head(t("Apps"), t("Pin, hide, rename or re-icon apps in the launcher"), vec![], display.clone(), p), [apps_rows, names]);
-
-        let editor = self.launcher_editor(cfg, p, cx);
-        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(looks).child(placement).child(launcher_button).child(results).child(behaviour).child(apps).child(editor).into_any_element()
+    /// Studio → Launcher: the chosen tab.
+    pub(super) fn launcher_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let tab = self.section_tab_of(Section::Launcher);
+        let settings = || super::section_pages::settings_of(tab).filter(|s| s.path != LAUNCHER_POSITION_PATH);
+        let body = match tab.slug {
+            "looks" => vec![self.launcher_looks(cfg, p, cx), self.rows(settings(), cfg, p, cx)],
+            "placement" => vec![self.launcher_placement(cfg, p, cx), self.rows(settings(), cfg, p, cx)],
+            "search" => {
+                let providers = self.launcher_providers(cfg, p, cx);
+                let rows = self.rows(settings().filter(|s| s.group == FILE_SEARCH || s.group == RANKING), cfg, p, cx);
+                vec![providers, rows, self.launcher_learnt(cfg, p)]
+            }
+            "apps" => vec![self.rows(settings(), cfg, p, cx), self.launcher_names(cfg, p, cx), self.launcher_editor(cfg, p, cx)],
+            _ => vec![self.rows(settings(), cfg, p, cx)],
+        };
+        self.section_page("launcher-tabs", tab, body, p, window, cx)
     }
 
-    /// Studio → Launcher → Launcher looks: a card per ready-made look with
+    /// Studio → Launcher → Search: a row per kind of result with its
+    /// prefix, whether plain searches include it, and its switch.
+    fn launcher_providers(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        // A kind that comes from a plugin shows only while the plugin is on.
+        let plugins = cx.try_global::<mandara_plugins::PluginRegistry>();
+        let settings: Vec<&'static registry::Setting> =
+            registry::in_section(Section::Launcher).filter(|s| s.group == PROVIDERS && super::shown(s, cfg, plugins)).collect();
+        let reset = (registry::changed(cfg, &settings) > 0).then(|| self.group_reset(PROVIDERS, &settings, p, cx));
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        let mut rows = Vec::new();
+        for (switch, prefix, plain) in providers(&settings) {
+            let on = registry::get(cfg, switch).as_bool().unwrap_or(false);
+            let mut row = grouped::row(None, tr(switch.label)).caption(tr(switch.help)).wrap();
+            if on {
+                let mixed = registry::get(cfg, plain).as_bool().unwrap_or(false);
+                let text = registry::get(cfg, prefix).as_str().unwrap_or_default().to_string();
+                let placeholder = if let registry::Control::Text { placeholder } = prefix.control { placeholder } else { "" };
+                let field = self.field(prefix, text, placeholder, cx);
+                field.update(cx, |f, _| f.set_min_width(PREFIX_FIELD_W_PX));
+                let chip = super::compositor_page::chip(plain.path, t("In plain searches"), mixed, p);
+                let chip = super::keyboard::key_target(chip, p).aria_label(tr(plain.label));
+                row = row
+                    .trailing(div().w(px(PREFIX_FIELD_W_PX)).flex_none().child(field))
+                    .trailing(chip.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.apply(plain, serde_json::Value::Bool(!mixed), cx))));
+            }
+            let toggle = self.control(switch, super::choice::Room::beside(PREFIX_FIELD_W_PX), cfg, p, cx);
+            rows.push(row.trailing(toggle).render(self.stack_rows, mono.clone(), p));
+        }
+        let head = grouped::header(tr(PROVIDERS), Some(t("Type a kind's prefix first to search only that kind.").into()), reset.into_iter().collect(), p);
+        grouped::section(head, grouped::group(rows, false, p)).into_any_element()
+    }
+
+    /// Studio → Launcher → Looks: a card per ready-made look with
     /// a miniature of it; a click applies it (live, while the launcher is
     /// open too). Each setting it changes stays editable below.
     ///
@@ -327,14 +347,14 @@ impl StudioView {
                 .rounded(px(RADIUS_16_PX))
                 .bg(p.surface_container.hsla())
                 .child(icon("sliders", ICON_14_PX, p.primary))
-                .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Customized: your own mix of the settings below. Pick a look to start over from it."))))
+                .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Customized: your own mix of settings. Pick a look to start over from it."))))
         });
         let preview = button("launcher-look-preview", "eye", t("Preview"), false, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| shell_ipc(cx, &["launcher", "open"])));
         div()
             .row()
             .flex_col()
             .gap(px(SPACE_14_PX))
-            .child(section_head(t("Launcher looks"), t("Each sets the launcher's style, layout and placement together; change any setting below afterwards."), vec![preview.into_any_element()], fonts.display.clone(), p))
+            .child(section_head(t("Launcher looks"), t("Each sets the launcher's style, layout and placement together; the other tabs change any part of it."), vec![preview.into_any_element()], fonts.display.clone(), p))
             .child(fit.render(cards))
             .children(custom)
             .into_any_element()
@@ -392,7 +412,7 @@ impl StudioView {
                             .row()
                             .items_center()
                             .gap(px(SPACE_10_PX))
-                            .child(div().flex_none().size(px(DIM_36_PX)).rounded(px(RADIUS_12_PX)).bg(p.surface_container_high.hsla()).row().items_center().justify_center().child(mandara_ui::icons::any_icon(if shown_icon.is_empty() { "grid" } else { shown_icon }, ICON_22_PX, p.on_surface_variant)))
+                            .child(div().flex_none().child(mandara_ui::icons::any_icon(if shown_icon.is_empty() { "grid" } else { shown_icon }, ICON_22_PX, p.on_surface_variant)))
                             .child(
                                 div()
                                     .flex_1()
@@ -486,7 +506,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .child(div().flex_none().size(px(DIM_36_PX)).rounded(px(RADIUS_12_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon("clock", ICON_16_PX, p.primary)))
+                    .child(crate::app::grouped::mark("clock", p.on_surface_variant))
                     .child(div().flex_1().min_w(px(0.0)).child(heading(t("What the launcher has learnt"), t("Launches count more when recent; the weight halves every few days (Ranking above)."), p)))
                     .child(badge(tf("Top {n} by frecency", &[("n", &USAGE_ROWS)]), p.primary)),
             )
@@ -499,15 +519,14 @@ impl StudioView {
 mod tests {
     use super::*;
 
-    /// Every group of the Launcher section is drawn in exactly one page
-    /// section, so no setting is ever left off the page.
+    /// Every provider setting is on its provider's row, so none is ever
+    /// left off the page.
     #[test]
-    fn every_launcher_group_has_one_section() {
-        let sections = [PLACEMENT_GROUPS, BUTTON_GROUPS, RESULTS_GROUPS, BEHAVIOUR_GROUPS, APPS_GROUPS];
-        for s in registry::in_section(Section::Launcher).filter(|s| s.path != LAUNCHER_POSITION_PATH) {
-            let n = sections.iter().filter(|g| g.contains(&s.group)).count();
-            assert_eq!(n, 1, "{} ({}) is in {n} page sections", s.path, s.group);
-        }
+    fn every_provider_setting_has_a_place_on_its_row() {
+        let settings: Vec<_> = registry::in_section(Section::Launcher).filter(|s| s.group == PROVIDERS).collect();
+        let rows = providers(&settings);
+        assert!(rows.len() >= 6, "{}", rows.len());
+        assert_eq!(rows.len() * 3, settings.len());
     }
 
     /// The card height is the sum of its fixed slots (no slot grows with

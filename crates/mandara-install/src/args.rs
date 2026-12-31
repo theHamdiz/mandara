@@ -27,6 +27,7 @@ pub const COMPOSITORS: &[&str] = &[
     "pinnacle",
     "scroll",
     "dwl",
+    "zoolander",
 ];
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -64,16 +65,20 @@ pub struct InstallArgs {
     /// install it later).
     #[arg(long, help = mandara_i18n::t("Don't install Playhead, Mandara's Music app (Studio → About can install it later)."))]
     pub no_playhead: bool,
+    /// Also install con, a terminal (Studio → Applications can install it
+    /// later).
+    #[arg(long, help = mandara_i18n::t("Also install con, a terminal (Studio → Applications can install it later)."))]
+    pub con: bool,
     /// Don't install Mandara's icon set, Colloid (Studio → Maintenance can
     /// install it later).
     #[arg(long, help = mandara_i18n::t("Don't install Mandara's icon set, Colloid (Studio → Maintenance can install it later)."))]
     pub no_icons: bool,
-    /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected).
+    /// mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected).
     /// Missing compositors can be installed after asking. KWin requires an
     /// existing Plasma installation.
     #[arg(long, value_name = "NAME", value_parser = clap::builder::PossibleValuesParser::new(COMPOSITORS),
         help = mandara_i18n::t("Compositor (default: detected)"),
-        long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
+        long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
     pub compositor: Option<String>,
     /// GitHub repository releases and sources come from (default
     /// theHamdiz/mandara, or $MANDARA_REPO). $MANDARA_RELEASE_BASE=<url>
@@ -175,6 +180,7 @@ mod tests {
             "--no-greeter",
             "--no-skwir",
             "--no-playhead",
+            "--con",
             "--no-icons",
             "--compositor",
             "niri",
@@ -186,7 +192,7 @@ mod tests {
         .unwrap();
         assert_eq!(a.wanted_version().as_deref(), Some("0.3.1"));
         assert_eq!(a.prefix.as_deref(), Some(std::path::Path::new("/opt/m")));
-        assert!(a.no_deps && a.no_autostart && a.no_greeter && a.no_skwir && a.no_playhead && a.no_icons && a.dry_run && a.yes);
+        assert!(a.no_deps && a.no_autostart && a.no_greeter && a.no_skwir && a.no_playhead && a.con && a.no_icons && a.dry_run && a.yes);
         assert_eq!(a.compositor.as_deref(), Some("niri"));
         assert_eq!(a.repo.as_deref(), Some("me/fork"));
         let a = install(&[
@@ -197,7 +203,7 @@ mod tests {
             "--compositor=hyprland",
         ])
         .unwrap();
-        assert!(a.from_source && a.uninstall && a.yes && !a.no_skwir && !a.no_playhead);
+        assert!(a.from_source && a.uninstall && a.yes && !a.no_skwir && !a.no_playhead && !a.con);
         assert_eq!(a.compositor.as_deref(), Some("hyprland"));
         assert_eq!(install(&[]).unwrap(), InstallArgs::default());
     }

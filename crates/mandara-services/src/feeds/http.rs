@@ -50,7 +50,7 @@ pub struct Body {
 }
 
 pub(super) fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).build().into()
+    mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).build().into()
 }
 
 /// A cached copy's ETag and Last-Modified, with the address that issued them.

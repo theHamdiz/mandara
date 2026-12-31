@@ -10,12 +10,32 @@
 //! Left-click views, right-click toggles into a composite view (MangoWM
 //! `toggleview`), middle-click toggles the focused window onto the tag.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Background, Bounds, ColorSpace, InteractiveElement, IntoElement, MouseButton,
@@ -28,12 +48,14 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_plugins::{
     ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry, Zone,
 };
+use mandara_services::toplevels::Toplevel;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 use smallvec::SmallVec;
 
 use super::domain_view;
 use super::panel_fx::{SMALL_ICON_PX, TINT_FILL, TINT_HOVER, WASH_TRACK, alpha};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::Domains;
 use crate::hub::hub;
@@ -126,6 +148,7 @@ const LIQUID_K_PX: f32 = 14.0;
 const LIQUID_SPACING_PX: f32 = 0.5;
 /// CSS gradient angles that run along a horizontal / vertical strip.
 const ALONG_X_DEG: f32 = 90.0;
+const HALF_TURN_DEG: f32 = 180.0;
 const ALONG_Y_DEG: f32 = 180.0;
 /// Below this length a shape or the gradient run is drawn in one colour
 /// (the gradient's stops would collapse onto each other).
@@ -378,24 +401,27 @@ impl Liquid {
         .color_space(ColorSpace::Oklab)
     }
 
-    /// Paints the shapes with the strip's top-left at `origin`.
+    /// Paints the shapes with the strip's top-left at `origin`. With
+    /// `mirrored`, the strip's length, it runs right to left.
     fn paint(
         &self,
         window: &mut Window,
         origin: Point<Pixels>,
         axis: Axis,
+        mirrored: Option<f32>,
         from: Color,
         to: Color,
     ) {
-        let angle = if axis == Axis::Vertical {
-            ALONG_Y_DEG
-        } else {
-            ALONG_X_DEG
+        let angle = match (axis, mirrored) {
+            (Axis::Vertical, _) => ALONG_Y_DEG,
+            (_, None) => ALONG_X_DEG,
+            (_, Some(_)) => ALONG_X_DEG + HALF_TURN_DEG,
         };
+        let screen = |u: f32| mirrored.map_or(u, |len| len - u);
         let o = [f32::from(origin.x), f32::from(origin.y)];
         let half = self.half;
         let at = |p: [f32; 2]| {
-            let [x, y] = axis.to_xy(o, half, p);
+            let [x, y] = axis.to_xy(o, half, [screen(p[0]), p[1]]);
             point(px(x), px(y))
         };
         for &(a, b) in &self.quads {
@@ -408,7 +434,7 @@ impl Liquid {
             };
             window.paint_quad(
                 fill(
-                    Bounds::new(at([a, -r]), size),
+                    Bounds::new(at([if mirrored.is_some() { b } else { a }, -r]), size),
                     self.fill_between(a, b, from, to, angle),
                 )
                 .corner_radii(px(r)),
@@ -517,6 +543,160 @@ pub fn step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), Stri
     match next {
         Some(id) => dispatch(cx, |b| b.select_primary(monitor, id)),
         None => Ok(()),
+    }
+}
+
+thread_local! {
+    /// Focus steps the compositor hasn't been asked for yet, oldest first;
+    /// `None` while nothing is asking.
+    static FOCUS_STEPS: RefCell<Option<VecDeque<(String, bool)>>> = const { RefCell::new(None) };
+}
+
+/// Focuses the next (`forward`) or previous window on `monitor`'s active
+/// workspace, cycling around at the ends. The compositor is asked off the UI
+/// thread, one step after the other.
+pub fn focus_step(monitor: &str, forward: bool, cx: &mut gpui::App) -> Result<(), String> {
+    let backend = hub(cx).read(cx).compositor.clone().ok_or("no supported compositor is running")?;
+    let step = (monitor.to_string(), forward);
+    let asking = FOCUS_STEPS.with_borrow_mut(|steps| {
+        let asking = steps.is_some();
+        steps.get_or_insert_default().push_back(step);
+        asking
+    });
+    if asking {
+        return Ok(());
+    }
+    cx.spawn(async move |cx| {
+        while let Some((monitor, forward)) = next_focus_step() {
+            let backend = backend.clone();
+            let (stepped, monitor) = cx.background_executor().spawn(async move { (backend.focus_window_step(&monitor, forward), monitor) }).await;
+            match stepped {
+                Ok(true) => {}
+                Ok(false) => {
+                    if let Some(id) = cx.update(|cx| focus_listed(&monitor, forward, cx))
+                        && !focus_arrives(id, cx).await
+                    {
+                        // The window won't take the focus: neither would the
+                        // steps after it lead anywhere.
+                        FOCUS_STEPS.with_borrow_mut(|steps| steps.as_mut().map(VecDeque::clear));
+                    }
+                }
+                Err(err) => tracing::warn!("scrolling through windows: {err:#}"),
+            }
+        }
+    })
+    .detach();
+    Ok(())
+}
+
+/// The oldest step left; with none left, the next one starts asking again.
+fn next_focus_step() -> Option<(String, bool)> {
+    FOCUS_STEPS.with_borrow_mut(|steps| {
+        let step = steps.as_mut()?.pop_front();
+        if step.is_none() {
+            *steps = None;
+        }
+        step
+    })
+}
+
+/// How long a window asked for may take to get the focus.
+const FOCUS_ANSWER: Duration = Duration::from_millis(300);
+
+/// Waits until window `id` has the focus, so the next step goes on from it;
+/// `false` when it doesn't get it in time.
+async fn focus_arrives(id: u64, cx: &mut gpui::AsyncApp) -> bool {
+    let (tx, rx) = async_channel::bounded(1);
+    let late = tx.clone();
+    let _watch = cx.update(|cx| {
+        let windows = crate::windows::windows(cx)?;
+        let focused = move |windows: &crate::windows::Windows| windows.list().iter().any(|w| w.id == id && w.activated);
+        if focused(windows.read(cx)) {
+            let _ = tx.try_send(true);
+        }
+        Some(cx.observe(&windows, move |windows, cx| {
+            if focused(windows.read(cx)) {
+                let _ = tx.try_send(true);
+            }
+        }))
+    });
+    let timer = cx.background_executor().timer(FOCUS_ANSWER);
+    let _late = cx.background_executor().spawn(async move {
+        timer.await;
+        let _ = late.try_send(false);
+    });
+    rx.recv().await.unwrap_or(false)
+}
+
+/// [`focus_step`] by the window list. Returns the window asked for.
+fn focus_listed(monitor: &str, forward: bool, cx: &mut gpui::App) -> Option<u64> {
+    let next = crate::windows::windows(cx).and_then(|windows| {
+        let here = windows_here(windows.read(cx).list(), monitor, hub(cx).read(cx));
+        super::dock::model::focus_cycle_target(&here, forward).filter(|w| !w.activated).map(|w| w.id)
+    });
+    if let Some(id) = next {
+        crate::windows::activate(id, cx);
+    }
+    next
+}
+
+/// The windows on `monitor`'s active workspace, without minimized ones.
+fn windows_here(list: &[Toplevel], monitor: &str, hub: &crate::hub::Hub) -> Vec<Toplevel> {
+    // Windows are known by app and title only: one with a twin on another
+    // workspace may be that twin, so it counts only while it has the focus.
+    let surely_here = |w: &Toplevel| hub.clients.iter().filter(|c| c.app_id == w.app_id && c.title == w.title).all(|c| crate::switcher::client_visible(c, hub));
+    list.iter()
+        .filter(|w| !w.minimized && !crate::windows::is_shell(&w.app_id))
+        .filter(|w| w.outputs.is_empty() || w.outputs.iter().any(|o| o == monitor))
+        .filter(|w| w.activated || surely_here(w))
+        .cloned()
+        .collect()
+}
+
+thread_local! {
+    /// Wheel travel over a pill or title not yet turned into a step, per
+    /// monitor (touchpads send many small scrolls per swipe) and apart for
+    /// workspaces and windows.
+    static PILL_SCROLL: RefCell<HashMap<(String, bool), f32>> = RefCell::new(HashMap::new());
+}
+
+/// The step (`true`: up) that `notches` more over `monitor`'s pills or title
+/// complete, for its `windows` or its workspaces.
+fn pill_step(monitor: &str, windows: bool, notches: f32) -> Option<bool> {
+    PILL_SCROLL.with_borrow_mut(|m| crate::shell::take_scroll_step(m.entry((monitor.to_string(), windows)).or_default(), notches))
+}
+
+/// Wheel travel over a pill. Only Shift reads the sideways axis, where
+/// Shift+wheel arrives on Wayland: a plain sideways swipe is no step.
+fn pill_notches(e: &gpui::ScrollEvent, shift: bool) -> f32 {
+    let notches = crate::shell::scroll_notches(e);
+    if notches != 0.0 || !shift {
+        return notches;
+    }
+    match e.delta {
+        gpui::ScrollDelta::Lines(l) => l.x,
+        gpui::ScrollDelta::Pixels(p) => f32::from(p.x) / crate::plugins::audio::SCROLL_PX_PER_LINE,
+    }
+}
+
+/// Scrolling over a pill or the active window's title: steps workspaces, or
+/// the focus through the `windows` of the workspace. Accumulates through the
+/// same threshold as `bar_scroll`.
+///
+/// Many compositors tell only the focused window that Shift is held, so
+/// Shift+wheel over a pill is the shortcut and the title the way that always
+/// works.
+pub(super) fn wheel(e: &gpui::ScrollEvent, monitor: &str, windows: bool, cx: &mut gpui::App) {
+    let Some(up) = pill_step(monitor, windows, pill_notches(e, e.modifiers.shift)) else {
+        return;
+    };
+    let result = if windows {
+        focus_step(monitor, !up, cx)
+    } else {
+        step(monitor, !up, cx)
+    };
+    if let Err(err) = result {
+        tracing::warn!("scrolling on the bar: {err}");
     }
 }
 
@@ -1043,13 +1223,14 @@ fn overflow(extra: usize, fg: Color) -> AnyElement {
 }
 
 /// A tag's clicks: left views it, right toggles it into the composite
-/// view, middle toggles the focused window onto it.
+/// view, middle toggles the focused window onto it. Scrolling over it
+/// steps workspaces (plain wheel) or window focus (Shift+wheel).
 fn tag_actions(
     el: gpui::Stateful<gpui::Div>,
     monitor: &SharedString,
     id: u32,
 ) -> gpui::Stateful<gpui::Div> {
-    let (m1, m2) = (monitor.clone(), monitor.clone());
+    let (m1, m2, m3) = (monitor.clone(), monitor.clone(), monitor.clone());
     el.on_click(move |_, _, cx| {
         let _ = dispatch(cx, |b| b.select_primary(&m1, id));
     })
@@ -1060,6 +1241,10 @@ fn tag_actions(
     .on_mouse_down(MouseButton::Middle, move |_, _, cx| {
         cx.stop_propagation();
         let _ = dispatch(cx, |b| b.toggle_client_tag(None, id));
+    })
+    .on_scroll(move |e: &gpui::ScrollEvent, _, cx| {
+        cx.stop_propagation();
+        wheel(e, &m3, e.modifiers.shift, cx);
     })
 }
 
@@ -1126,7 +1311,8 @@ fn shaped_strip(
         SHAPED_GAP_PX
     };
     let children = list.iter().enumerate().map(|(i, p)| {
-        let placed = b.place(p.width(), i, count);
+        let at = if !b.look.vertical && crate::bidi::rtl() { count - 1 - i } else { i };
+        let placed = b.place(p.width(), at, count);
         let (fill, fg) = if p.active {
             (palette.primary, palette.on_primary)
         } else if p.urgent {
@@ -1142,7 +1328,7 @@ fn shaped_strip(
             .flex_none()
             .w(placed.bounds.size.width)
             .h(placed.bounds.size.height)
-            .flex()
+            .row()
             .items_center()
             .justify_center()
             .gap(px(ICON_GAP))
@@ -1200,7 +1386,7 @@ fn shaped_strip(
         };
         tag_actions(button, monitor, p.id)
     });
-    gpui::prelude::FluentBuilder::when(div().flex().items_center(), b.look.vertical, |el| {
+    gpui::prelude::FluentBuilder::when(div().row().items_center(), b.look.vertical, |el| {
         el.flex_col()
     })
     .gap(px(gap))
@@ -1279,6 +1465,7 @@ pub fn register(r: &mut PluginRegistry) {
                             } else {
                                 (Axis::Horizontal, PILL_H / 2.0)
                             };
+                            let mirrored = (!vertical && crate::bidi::rtl()).then_some(strip_len);
                             let mut blobs = liquid.borrow_mut();
                             blobs.reconcile(&active, &spans);
                             if blobs.advance(Instant::now()) {
@@ -1292,7 +1479,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 gpui::canvas(
                                     |_, _, _| {},
                                     move |bounds: Bounds<Pixels>, (), window, _| {
-                                        liquid.borrow().paint(window, bounds.origin, axis, from, to)
+                                        liquid.borrow().paint(window, bounds.origin, axis, mirrored, from, to)
                                     },
                                 )
                                 .absolute()
@@ -1321,7 +1508,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .w(px(if vertical { NUMBER_W } else { pw }))
                                     .flex_none()
                                     .rounded_full()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .justify_center()
                                     .gap(px(ICON_GAP))
@@ -1372,7 +1559,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 tag_actions(pill, &monitor, p.id)
                             });
                             gpui::prelude::FluentBuilder::when(
-                                div().relative().flex(),
+                                div().relative().row(),
                                 vertical,
                                 |el| el.flex_col(),
                             )
@@ -1461,11 +1648,14 @@ pub fn register(r: &mut PluginRegistry) {
                         },
                     );
                     let layout_pill = layout_pill
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(LAYOUT_GAP_PX))
                         .text_color(secondary.hsla())
                         .text_size(px(LAYOUT_TEXT_PX))
+                        // As tall as the pill: the text is then centred to
+                        // the nearest pixel.
+                        .line_height(px(PILL_H))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .opacity(LAYOUT_MIN_OPACITY + (1.0 - LAYOUT_MIN_OPACITY) * pop.min(1.0))
                         .child(icon(
@@ -1495,11 +1685,12 @@ pub fn register(r: &mut PluginRegistry) {
                             .bg(palette.tertiary.hsla())
                             .text_color(palette.on_primary.hsla())
                             .text_size(px(KEYMODE_TEXT_PX))
+                            .line_height(px(PILL_H))
                             .font_weight(gpui::FontWeight::BOLD)
                             .child(keymode.to_uppercase())
                     });
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(STRIP_GAP_PX))
                         .child(strip)
@@ -1577,6 +1768,56 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_swipe_steps_once_and_sideways_only_with_shift() {
+        let line = crate::plugins::audio::SCROLL_PX_PER_LINE;
+        let swipe = |x: f32, y: f32| gpui::ScrollEvent { delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(x), gpui::px(y))), ..Default::default() };
+        assert_eq!(pill_notches(&swipe(line, 0.0), false), 0.0);
+        assert_eq!(pill_notches(&swipe(line, 0.0), true), 1.0);
+        assert_eq!(pill_notches(&swipe(0.0, -line), false), -1.0);
+        let steps: Vec<_> = (0..4).filter_map(|_| pill_step("DP-1", false, pill_notches(&swipe(0.0, -line / 4.0), false))).collect();
+        assert_eq!(steps, [false], "four quarter notches are one step");
+        assert_eq!(pill_step("DP-1", true, 0.75), None);
+        assert_eq!(pill_step("DP-1", false, 0.25), None, "travel towards a window is none towards a workspace");
+        assert_eq!(pill_step("DP-1", true, 0.25), Some(true));
+    }
+
+    #[gpui::test]
+    async fn a_step_waits_for_the_window_before_it(cx: &mut gpui::TestAppContext) {
+        let list = [1, 2].map(|id| Toplevel { id, activated: id == 1, ..Default::default() });
+        let windows = cx.update(|cx| crate::windows::init_for_test(list.to_vec(), cx));
+        let waiting = cx.spawn(async |mut cx| focus_arrives(2, &mut cx).await);
+        cx.run_until_parked();
+        assert!(!waiting.is_ready());
+        windows.update(cx, |w, cx| w.focus_for_test(2, cx));
+        assert!(waiting.await);
+        let refused = cx.spawn(async |mut cx| focus_arrives(1, &mut cx).await);
+        cx.executor().advance_clock(FOCUS_ANSWER);
+        assert!(!refused.await);
+    }
+
+    #[test]
+    fn the_wheel_visits_this_workspaces_windows_only() {
+        let window = |id: u64, output: &str| Toplevel { id, app_id: format!("app{id}"), title: format!("{id}"), outputs: vec![output.into()], ..Default::default() };
+        let client = |id: u64, tag: u32| ClientInfo { id, app_id: format!("app{id}"), title: format!("{id}"), monitor: "DP-1".into(), tags: vec![tag], ..Default::default() };
+        let mut hub = crate::hub::Hub::default();
+        hub.clients = vec![client(1, 1), client(2, 2), client(3, 1), client(4, 1)];
+        hub.navigation.insert(
+            "DP-1".into(),
+            NavigationModel::Workspaces { workspaces: [1, 2].map(|id| mandara_compositor::WorkspaceStatus { id, name: id.to_string(), active: id == 1, occupied: true, urgent: false, layout: String::new() }).into() },
+        );
+        let list = [window(4, "DP-1"), window(1, "DP-1"), window(2, "DP-1"), Toplevel { minimized: true, ..window(3, "DP-1") }, window(5, "DP-2")];
+        let here = windows_here(&list, "DP-1", &hub);
+        assert_eq!(here.iter().map(|w| w.id).collect::<Vec<_>>(), [4, 1]);
+
+        // Window 1 and one on the other workspace look the same: either may
+        // be the one there, unless it has the focus.
+        hub.clients.push(ClientInfo { tags: vec![2], ..client(1, 2) });
+        let twins = [window(4, "DP-1"), Toplevel { activated: true, ..window(1, "DP-1") }, window(1, "DP-1")];
+        let here = windows_here(&twins, "DP-1", &hub);
+        assert_eq!(here.iter().map(|w| (w.id, w.activated)).collect::<Vec<_>>(), [(4, false), (1, true)]);
+    }
 
     #[test]
     fn app_icons_are_looked_up_again_after_icons_were_installed() {

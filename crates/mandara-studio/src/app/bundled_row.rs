@@ -1,5 +1,6 @@
 //! The apps Mandara brings along on a home-folder install: skwir, its
-//! Files app (#398), and Playhead, its Music app, as rows of Studio →
+//! Files app (#398), Playhead, its Music app, and con, a terminal you can
+//! add, as rows of Studio →
 //! About → the updates card and as Studio → Applications → Mandara apps.
 //! Each says what Mandara's copy is and offers Install, Update and Remove;
 //! the Applications tab also opens it, and offers a version only after
@@ -16,7 +17,8 @@ use mandara_i18n::{t, tf};
 use mandara_services::self_update::bundled::{Blocked, Bundled, Status, Update};
 use mandara_services::self_update::{self as su};
 use mandara_theme::MandaraPalette;
-use mandara_ui::icons::icon;
+use mandara_ui::icons::partner_icon;
+use mandara_ui::launcher_art::{CON, PARTNER_APPS, PLAYHEAD, SKWIR};
 
 use super::StudioView;
 use super::compositor_page::{button, card};
@@ -69,24 +71,31 @@ impl BundledCard {
     }
 }
 
-/// Whether an English text (a setting's, a release note's) names skwir or
-/// its index, skwird: Studio shows skwir's icon beside it.
-pub(super) fn names_skwir(text: &str) -> bool {
-    text.contains("skwir")
+/// The icons of the apps an English text (a setting's, a release note's)
+/// names.
+pub(super) fn app_icons(text: &str) -> Vec<AnyElement> {
+    PARTNER_APPS.iter().filter(|app| app.named_in(text)).map(|app| partner_icon(app, ICON_17_PX)).collect()
 }
 
-/// A text of several lines, with skwir's icon before it when `named`.
-pub(super) fn skwir_text(named: bool, text: impl IntoElement) -> Div {
-    div().w_full().row().items_start().gap(px(SPACE_8_PX)).children(named.then(|| mandara_ui::icons::skwir_icon(ICON_17_PX))).child(div().flex_1().min_w(px(0.0)).child(text))
+/// [`app_icons`] in a row; `None` when the text names no app.
+pub(super) fn named_app_icons(text: &str) -> Option<Div> {
+    let icons = app_icons(text);
+    (!icons.is_empty()).then(|| div().row().flex_none().gap(px(SPACE_4_PX)).children(icons))
 }
 
-/// A label with skwir's icon after it when `named`.
-pub(super) fn with_skwir(named: bool, text: impl IntoElement) -> Div {
+/// A text of several lines, after the icons of the apps its `english`
+/// wording names.
+pub(super) fn text_with_apps(english: &str, text: impl IntoElement) -> Div {
+    div().w_full().row().items_start().gap(px(SPACE_8_PX)).children(named_app_icons(english)).child(div().flex_1().min_w(px(0.0)).child(text))
+}
+
+/// A label, with `icons` after it.
+pub(super) fn label_with_apps(icons: Option<Div>, text: impl IntoElement) -> Div {
     let line = div().w_full().row();
-    if !named {
-        return line.child(div().flex_1().min_w(px(0.0)).child(text));
+    match icons {
+        Some(icons) => line.items_center().gap(px(SPACE_8_PX)).child(div().min_w(px(0.0)).child(text)).child(icons),
+        None => line.child(div().flex_1().min_w(px(0.0)).child(text)),
     }
-    line.items_center().gap(px(SPACE_8_PX)).child(div().min_w(px(0.0)).child(text)).child(mandara_ui::icons::skwir_icon(ICON_17_PX))
 }
 
 impl StudioView {
@@ -121,8 +130,8 @@ impl StudioView {
         let snapshot = mandara_ui::state::config(cx).read(cx).snapshot();
         let (enabled, interval) = (which.enabled(&snapshot.apps), snapshot.updates.interval());
         let card = &mut self.updates.bundled[which as usize];
-        let update = card.offered(enabled).filter(|u| u.available).cloned();
-        if card.job.is_some() || !enabled || (update.is_none() && !card.installable(enabled)) {
+        let offered = card.offered(enabled).filter(|u| u.available).cloned();
+        if card.job.is_some() || !enabled || (offered.is_none() && !card.installable(enabled)) {
             return;
         }
         let job: JobHandle = Arc::default();
@@ -131,13 +140,13 @@ impl StudioView {
         card.message = None;
         let worker = job.clone();
         std::thread::spawn(move || {
-            // A first install looks up the newest release itself.
-            let update = match update {
-                Some(update) => Ok(update),
-                None => {
-                    let status = which.status(enabled);
-                    which.app().check(&status, true, interval).and_then(|found| found.ok_or_else(|| status.blocked.as_ref().map_or_else(String::new, |blocked| blocked.note(which.app()))))
-                }
+            // The newest release, looked up now: there may be one since the
+            // last check. The one offered counts when nobody answers.
+            let status = which.status(enabled);
+            let newest = which.app().check(&status, true, interval).and_then(|found| found.ok_or_else(|| status.blocked.as_ref().map_or_else(String::new, |blocked| blocked.note(which.app()))));
+            let update = match (newest, offered) {
+                (Err(_), Some(offered)) if status.managed() => Ok(offered),
+                (newest, _) => newest,
             };
             let result = update.and_then(|update| which.apply(&update, &reporter(worker.clone())));
             lock(&worker).result = Some(result);
@@ -217,7 +226,7 @@ impl StudioView {
 
     /// Starts Mandara's copy.
     fn bundled_open(&mut self, which: Bundled, cx: &mut Context<Self>) {
-        let started = Self::apps_start(&[which.place().1.to_string_lossy().into_owned()]);
+        let started = Self::apps_start(&which.open_argv());
         self.updates.bundled[which as usize].message = started.err().map(|e| (false, e));
         cx.notify();
     }
@@ -252,7 +261,7 @@ impl StudioView {
     /// The app's row on the updates card, once its status is known.
     pub(super) fn bundled_banner(&mut self, which: Bundled, enabled: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = self.bundled_row(which, enabled, Place::About, p, cx)?;
-        Some(row.p(px(SPACE_16_PX)).rounded(px(RADIUS_18_PX)).bg(p.surface_container_high.with_alpha(ALPHA_60).hsla()).into_any_element())
+        Some(row.pt(px(SPACE_14_PX)).border_t_1().border_color(super::grouped::hairline(p)).into_any_element())
     }
 
     fn bundled_row(&mut self, which: Bundled, enabled: bool, place: Place, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<Div> {
@@ -269,8 +278,9 @@ impl StudioView {
             let j = lock(j);
             (if j.step.is_empty() { t("Working…").to_string() } else { j.step.clone() }, j.done, j.total)
         });
-        // Nothing to say about an app Mandara never installed and leaves alone.
-        if place == Place::About && installed.is_none() && running.is_none() && card.message.is_none() && matches!(status.blocked, Some(Blocked::Off | Blocked::Unsupported)) {
+        // Nothing to say about an app Mandara never installed and leaves
+        // alone, or one that is yours to add.
+        if place == Place::About && installed.is_none() && running.is_none() && card.message.is_none() && (which.optional() || matches!(status.blocked, Some(Blocked::Off | Blocked::Unsupported))) {
             return None;
         }
         let state = match (&status.blocked, &installed, &update) {
@@ -285,6 +295,7 @@ impl StudioView {
         let (title, [open_id, on_id, apply_id, remove_id]) = match which {
             Bundled::Skwir => (t("{app}, Mandara's Files app"), ["skwir-open", "skwir-on", "skwir-apply", "skwir-remove"]),
             Bundled::Playhead => (t("{app}, Mandara's Music app"), ["playhead-open", "playhead-on", "playhead-apply", "playhead-remove"]),
+            Bundled::Con => (t("{app}, a terminal you can add"), ["con-open", "con-on", "con-apply", "con-remove"]),
         };
         let mut actions = div().row().flex_wrap().items_center().gap(px(SPACE_8_PX));
         if running.is_none() {
@@ -292,11 +303,18 @@ impl StudioView {
                 if installed.is_some() {
                     actions = actions.child(button(open_id, "play", t("Open"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.bundled_open(which, cx))));
                 }
+                if which == Bundled::Con && installed.is_some() && mandara_ui::state::config(cx).read(cx).get().apps.terminal != CON.id {
+                    actions = actions.child(button("con-terminal", "terminal", t("Use as my terminal"), false, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        mandara_ui::state::update_config(cx, |c| c.apps.terminal = CON.id.to_string());
+                        cx.notify();
+                    })));
+                }
                 if !enabled {
                     actions = actions.child(button(on_id, "check", t("Turn on"), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         mandara_ui::state::update_config(cx, move |c| match which {
                             Bundled::Skwir => c.apps.skwir = true,
                             Bundled::Playhead => c.apps.playhead = true,
+                            Bundled::Con => c.apps.con = true,
                         })
                     })));
                 }
@@ -311,11 +329,11 @@ impl StudioView {
         }
         let progress = running.map(|(step, done, total)| div().row().flex_col().gap(px(SPACE_4_PX)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(step)).child(progress_bar(done, total, p)));
         let notes: Vec<_> = card.message.iter().map(|(ok, text)| (text, !ok)).chain(check_error.map(|e| (e, true))).map(|(text, failed)| super::form::note(text, failed, p)).collect();
-        // Its own icon, in a box as wide for both, so the names line up.
         let picture = match which {
-            Bundled::Skwir => mandara_ui::icons::skwir_icon(super::apps_page::APP_ICON_PX),
-            Bundled::Playhead if installed.is_some() => super::apps_page::app_icon("playhead", p),
-            Bundled::Playhead => div().w(px(super::apps_page::APP_ICON_PX)).flex_none().row().justify_center().child(icon("music", ICON_16_PX, p.primary)).into_any_element(),
+            Bundled::Skwir => partner_icon(&SKWIR, super::apps_page::APP_ICON_PX),
+            Bundled::Con => partner_icon(&CON, super::apps_page::APP_ICON_PX),
+            // The icon theme's, if it has one.
+            Bundled::Playhead => super::apps_page::app_icon(PLAYHEAD.id, p),
         };
         Some(
             div()
@@ -332,10 +350,11 @@ impl StudioView {
                         .child(
                             div()
                                 .row()
+                                .min_w_0()
                                 .items_center()
                                 .gap(px(SPACE_8_PX))
                                 .child(picture)
-                                .child(div().row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(mandara_i18n::fill(title, &[("app", &which.app().name)]))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(state))),
+                                .child(div().row().flex_1().min_w_0().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(mandara_i18n::fill(title, &[("app", &which.app().name)]))).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(state))),
                         )
                         .child(actions),
                 )

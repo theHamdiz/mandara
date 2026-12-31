@@ -1,0 +1,84 @@
+# Quick checks of what the workspace's own build and Clippy (ci.yml) don't
+# reach: the workflows, the installer script, and the two crates outside the
+# workspace.
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  scripts:
+    name: Workflows and installer script
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: zizmor@1.34.0
+
+      # Mistakes GitHub only reports once a workflow runs, and ShellCheck on
+      # the commands inside.
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+
+      # Security: actions pinned to a commit, permissions, injections. What
+      # is meant to be as it is stands in .github/zizmor.yml.
+      - name: zizmor
+        if: ${{ !cancelled() }}
+        run: zizmor --offline --min-severity medium .
+
+      # SC1112: the typographic quotes in its messages are meant.
+      - name: ShellCheck (install.sh)
+        if: ${{ !cancelled() }}
+        run: shellcheck --severity=warning --exclude=SC1112 install.sh
+
+  crates:
+    name: Update tool and example plugin
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: clippy
+          targets: wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            tools/mandara-delta
+            plugins/examples/moon-phase
+
+      - name: Update tool, tests
+        working-directory: tools/mandara-delta
+        run: cargo test --locked --all-features
+
+      - name: Update tool, Clippy
+        if: ${{ !cancelled() }}
+        working-directory: tools/mandara-delta
+        run: cargo clippy --locked --all-targets --all-features
+
+      - name: Example plugin, Clippy
+        if: ${{ !cancelled() }}
+        working-directory: plugins/examples/moon-phase
+        run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings

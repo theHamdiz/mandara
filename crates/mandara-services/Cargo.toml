@@ -1,7 +1,7 @@
 [package]
 name = "mandara-services"
 description = "zbus service actors for Mandara Shell: MPRIS2 media with album-art mood extraction, notifications, tray, power, network, polkit"
-version = "0.65.1"
+version = "0.76.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -53,7 +53,6 @@ anyhow.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
 chrono.workspace = true
-cssparser.workspace = true
 dirs.workspace = true
 wayland-client.workspace = true
 # `staging`: ext-idle-notify-v1 (idle.rs).
@@ -80,7 +79,7 @@ pulseaudio.workspace = true
 symphonia.workspace = true
 # Internet radio streams: the TLS stack, roots and response parser `ureq`
 # already links, used directly for long-lived, interruptible ICY streams.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls.workspace = true
 webpki-roots = "1"
 httparse = "1"
 rustfft.workspace = true
@@ -109,7 +108,6 @@ palette.workspace = true
 libc.workspace = true
 # Notification rules; shell event sounds (pure-Rust Vorbis / WAV decoders).
 regex = "1"
-lewton = "0.10"
 hound = "3.5"
 # Self-update (self_update.rs): the delta format's apply side (pure-Rust
 # bipatch + ruzstd), semver ordering (already in the lock tree), and the
@@ -154,7 +152,12 @@ zip = { version = "9.4", default-features = false, features = ["deflate-flate2"]
 # 0.6 decodes with the pure-Rust libbz2-rs-sys by default.
 bzip2 = "0.6"
 
+# Firefox's theme reads its CSS on Linux only (its tests run everywhere).
+[target.'cfg(target_os = "linux")'.dependencies]
+cssparser.workspace = true
+
 [dev-dependencies]
+cssparser.workspace = true
 zbus = { workspace = true, features = ["p2p"] }
 # Tests create real patches (bidiff + zstd) and sign their mock releases,
 # as the release does.

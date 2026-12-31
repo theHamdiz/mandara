@@ -25,7 +25,6 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tr};
 use mandara_services::models;
 use mandara_theme::MandaraPalette;
-use mandara_ui::icons::icon;
 
 use super::{StudioView, grouped};
 use crate::maintenance::{self as m, CheckId, Health};
@@ -223,8 +222,31 @@ impl Maint {
 
     /// Offer bulk repair only when a failing check has an automatic repair path.
     fn can_repair(&self, compositor: bool, missing_models: bool) -> bool {
-        missing_models || self.results.iter().any(|(id, health)| !health.is_ok() && *id != CheckId::Icons && (!matches!(id, CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts) || compositor))
+        missing_models
+            || self
+                .results
+                .iter()
+                .any(|(id, health)| can_auto_repair(*id, health, compositor))
     }
+}
+
+/// Whether a check row offers its action button. A broken `AppThemes` ledger
+/// is left for manual recovery so `theme export` doesn't loop on a refused
+/// ownership record; `Icons` still offers its "Themes" shortcut.
+fn can_fix_row(id: CheckId, health: &Health, compositor: bool) -> bool {
+    !health.is_ok()
+        && !(id == CheckId::AppThemes && matches!(health, Health::Broken(_)))
+        && (!matches!(
+            id,
+            CheckId::CompositorInclude
+                | CheckId::CompositorDropIn
+                | CheckId::CompositorConflicts
+        ) || compositor)
+}
+
+/// Whether "Repair all" can run `id` automatically.
+fn can_auto_repair(id: CheckId, health: &Health, compositor: bool) -> bool {
+    id != CheckId::Icons && can_fix_row(id, health, compositor)
 }
 
 fn run_ipc(cx: &App, commands: Vec<Vec<String>>) {
@@ -405,16 +427,26 @@ impl StudioView {
 
     /// Repair eligible checks; icon-theme choices remain an explicit Themes action.
     fn maint_repair_all(&mut self, cx: &mut Context<Self>) {
-        let broken: Vec<CheckId> = CheckId::ALL.iter().copied().filter(|id| self.maint.results.get(id).is_some_and(|h| !h.is_ok())).collect();
-        // Pointless without a compositor; skip checks that can't be fixed here.
+        let compositor = mandara_compositor::detected().is_some();
+        let broken: Vec<CheckId> = CheckId::ALL
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.maint
+                    .results
+                    .get(id)
+                    .is_some_and(|h| can_auto_repair(*id, h, compositor))
+            })
+            .collect();
         for id in broken {
-            if id == CheckId::Icons { continue; }
-            if matches!(id, CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts) && mandara_compositor::detected().is_none() {
-                continue;
-            }
             self.maint_fix(id, cx);
         }
-        for model in models::MODELS.iter().filter(|m| !m.on_demand && !m.installed()) {
+        let missing_models: Vec<&'static models::Model> = {
+            let screenshot_enabled = screenshot_on(cx);
+            let cfg = mandara_ui::state::config(cx).read(cx).get();
+            required_models(cfg, screenshot_enabled).filter(|m| !m.installed()).collect()
+        };
+        for model in missing_models {
             self.maint_model(model.id, true, cx);
         }
     }
@@ -543,9 +575,14 @@ impl StudioView {
         }
 
         // ── Overview ──────────────────────────────────────────────────────
-        let missing_models = models::MODELS.iter().filter(|m| !m.on_demand && !m.installed()).count();
+        let missing_models = {
+            let screenshot_enabled = screenshot_on(cx);
+            let cfg = mandara_ui::state::config(cx).read(cx).get();
+            required_models(cfg, screenshot_enabled).filter(|m| !m.installed()).count()
+        };
+        let compositor = mandara_compositor::detected().is_some();
         let issues = self.maint.results.values().filter(|h| !h.is_ok()).count() + missing_models;
-        let can_repair = self.maint.can_repair(mandara_compositor::detected().is_some(), missing_models > 0);
+        let can_repair = self.maint.can_repair(compositor, missing_models > 0);
         let all_good = !self.maint.results.is_empty() && issues == 0;
         let tone = if all_good { p.success_emerald } else { p.warning_amber };
         let summary = if self.maint.checking && self.maint.results.is_empty() {
@@ -565,7 +602,7 @@ impl StudioView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(SPACE_16_PX))
-                .child(div().size(px(DIM_48_PX)).rounded(px(RADIUS_14_PX)).row().items_center().justify_center().flex_none().bg(tone.with_alpha(ALPHA_15).hsla()).child(icon(if all_good { "check" } else { "refresh" }, ICON_24_PX, tone)))
+                .child(crate::app::grouped::mark_large(if all_good { "check" } else { "refresh" }, tone))
                 .child(
                     div()
                         .flex_1()
@@ -588,7 +625,7 @@ impl StudioView {
         for id in CheckId::ALL {
             let h = self.maint.results.get(&id).cloned();
             let key = format!("check:{id:?}");
-            let fixable = h.as_ref().is_some_and(|h| !h.is_ok()) && !(matches!(id, CheckId::CompositorInclude | CheckId::CompositorDropIn | CheckId::CompositorConflicts) && mandara_compositor::detected().is_none());
+            let fixable = h.as_ref().is_some_and(|h| can_fix_row(id, h, compositor));
             let row = grouped::row(Some(id.icon()), tr(id.title())).caption(h.as_ref().map(|h| h.detail().to_string()).unwrap_or_default()).wrap().trailing(health(h.as_ref()));
             let row = if fixable { row.trailing(button(format!("fix-{id:?}"), tr(id.fix_label()), Some(&key), ButtonKind::Tonal).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.maint_fix(id, cx)))) } else { row };
             checks.push(row.render(stack, mono.clone(), p));
@@ -686,6 +723,37 @@ impl StudioView {
 fn maintenance_on(cx: &App) -> bool {
     let plugins = &mandara_ui::state::config(cx).read(cx).get().plugins;
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::maintenance::on(plugins), |r| r.is_enabled(mandara_ui::plugins::maintenance::ID, plugins))
+}
+
+/// Whether the Screenshot plugin is on (its registry's word).
+fn screenshot_on(cx: &App) -> bool {
+    let plugins = &mandara_ui::state::config(cx).read(cx).get().plugins;
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::screenshot::on(plugins), |r| r.is_enabled(mandara_ui::plugins::screenshot::ID, plugins))
+}
+
+/// Models Maintenance expects for `cfg` (counted in the overview and
+/// fetched by "Repair all"). OCR models follow the Screenshot plugin's
+/// `ocr_language` choice (and aren't required while Screenshot is off);
+/// any other non-on-demand model stays required.
+fn required_models(
+    cfg: &mandara_config::ShellConfig,
+    screenshot_enabled: bool,
+) -> impl Iterator<Item = &'static models::Model> {
+    use mandara_services::ocr;
+    let script = screenshot_enabled.then(|| {
+        let lang = cfg
+            .plugins
+            .setting_str(mandara_ui::plugins::screenshot::ID, "ocr_language")
+            .unwrap_or("auto");
+        ocr::Script::parse(lang)
+    });
+    models::MODELS.iter().filter(move |m| {
+        if ocr::is_model(m.id) {
+            script.is_some_and(|s| s.needs_model(m.id))
+        } else {
+            !m.on_demand
+        }
+    })
 }
 
 const MAINTENANCE_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
@@ -842,6 +910,7 @@ mod tests {
     #[test]
     fn repair_all_only_appears_when_it_can_do_work() {
         let mut state = Maint { results: HashMap::from([(CheckId::Icons, Health::Warn("missing".into()))]), ..Default::default() };
+        assert!(can_fix_row(CheckId::Icons, &Health::Warn("missing".into()), true));
         assert!(!state.can_repair(true, false));
         assert!(state.can_repair(true, true));
         state.results.insert(CheckId::Fonts, Health::Warn("missing".into()));
@@ -850,5 +919,60 @@ mod tests {
         state.results.insert(CheckId::CompositorConflicts, Health::Warn("unavailable".into()));
         assert!(!state.can_repair(false, false));
         assert!(state.can_repair(true, false));
+        state.results.remove(&CheckId::CompositorConflicts);
+        // A broken app-theme ownership ledger is surfaced honestly without
+        // offering a doomed Re-export or Repair all loop.
+        let broken_ledger = Health::Broken("app-themes.toml: parse error".into());
+        assert!(!can_fix_row(CheckId::AppThemes, &broken_ledger, true));
+        state.results.insert(CheckId::AppThemes, broken_ledger);
+        assert!(!state.can_repair(true, false));
+        let unexported = Health::Warn("Not exported yet".into());
+        assert!(can_fix_row(CheckId::AppThemes, &unexported, true));
+        assert!(can_fix_row(CheckId::AppThemes, &unexported, false));
+        state.results.insert(CheckId::AppThemes, unexported);
+        assert!(state.can_repair(true, false));
+        assert!(state.can_repair(false, false));
+    }
+
+    #[test]
+    fn required_models_follow_screenshot_plugin_and_ocr_language() {
+        let ids = |cfg: &mandara_config::ShellConfig, screenshot_enabled: bool| -> Vec<&'static str> {
+            required_models(cfg, screenshot_enabled).map(|m| m.id).collect()
+        };
+        let with_table = |raw: &str| {
+            let mut cfg = mandara_config::ShellConfig::default();
+            cfg.plugins.settings.insert(
+                mandara_ui::plugins::screenshot::ID.into(),
+                toml::from_str::<toml::Table>(raw).unwrap(),
+            );
+            cfg
+        };
+        let with_lang = |lang: &str| with_table(&format!("ocr_language = {lang:?}"));
+        let non_ocr: Vec<&'static str> = models::MODELS
+            .iter()
+            .filter(|m| !m.on_demand && !mandara_services::ocr::is_model(m.id))
+            .map(|m| m.id)
+            .collect();
+
+        // Default (`auto`) requires detection + both Latin and Arabic recognizers.
+        let default_cfg = mandara_config::ShellConfig::default();
+        assert_eq!(ids(&default_cfg, true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin", "ocr-arabic"]].concat());
+
+        // Single-script settings drop only the unused recognizer symmetrically.
+        assert_eq!(ids(&with_lang("latin"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin"]].concat());
+        assert_eq!(ids(&with_lang("en"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin"]].concat());
+        assert_eq!(ids(&with_lang("arabic"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-arabic"]].concat());
+        assert_eq!(ids(&with_lang("ar"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-arabic"]].concat());
+
+        // Unknown or non-string values match `Script::parse` and fall back to `auto`.
+        assert_eq!(ids(&with_lang("unknown"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin", "ocr-arabic"]].concat());
+        assert_eq!(ids(&with_table("ocr_language = 123"), true), [non_ocr.as_slice(), &["ocr-det", "ocr-latin", "ocr-arabic"]].concat());
+
+        // With the Screenshot plugin off, no OCR models are required.
+        for cfg in [&default_cfg, &with_lang("latin"), &with_lang("arabic")] {
+            let off = ids(cfg, false);
+            assert_eq!(off, non_ocr);
+            assert!(!off.iter().any(|id| mandara_services::ocr::is_model(id)));
+        }
     }
 }

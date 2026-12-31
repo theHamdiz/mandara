@@ -4,10 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::bundled::{PREVIOUS, Update, secure};
+use super::super::tarball::*;
 use super::*;
 
 fn layout(dir: &Path) -> Layout {
-    Layout::under(&dir.join("data"))
+    Layout::under(&PLAYHEAD, &dir.join("data"))
 }
 
 /// A folder as an installed release leaves it.
@@ -15,7 +17,7 @@ fn installed(l: &Layout) {
     std::fs::create_dir_all(&l.dir).unwrap();
     std::fs::write(l.binary(), b"\x7fELF Playhead").unwrap();
     std::fs::write(l.dir.join(TARBALL_ICON), b"png").unwrap();
-    std::fs::write(l.dir.join(APP.source_file), format!("{REPO}\nv1.0.7\n")).unwrap();
+    std::fs::write(l.dir.join(PLAYHEAD.app.source_file), format!("{REPO}\nv1.0.7\n")).unwrap();
 }
 
 #[test]
@@ -42,9 +44,12 @@ fn the_entry_belongs_to_the_copy_it_starts() {
     installed(&l);
     install_entry(&l).unwrap();
     let text = std::fs::read_to_string(l.entry()).unwrap();
-    assert!(text.contains(&format!("\nExec=\"{}\" %U\n", l.binary().display())), "{text}");
+    assert!(text.contains(&format!("\nExec=env PLAYHEAD_BUNDLED=1 \"{}\" %U\n", l.binary().display())), "{text}");
     assert_eq!(starts(&l.entry(), &l.binary()).unwrap(), Starts::Ours);
     assert_eq!(std::fs::read(l.icon()).unwrap(), b"png");
+    // So does the entry Playhead writes over it on its first launch.
+    std::fs::write(l.entry(), text.replace("env PLAYHEAD_BUNDLED=1 ", "")).unwrap();
+    assert_eq!(starts(&l.entry(), &l.binary()).unwrap(), Starts::Ours);
     // Another program whose path only begins the same isn't it.
     std::fs::write(l.dir.join("Play"), b"x").unwrap();
     assert_eq!(starts(&l.entry(), &l.dir.join("Play")).unwrap(), Starts::Another);
@@ -63,6 +68,13 @@ fn the_entry_belongs_to_the_copy_it_starts() {
     remove(&l).unwrap();
     assert_eq!(std::fs::read_to_string(l.entry()).unwrap(), yours, "removing Mandara's copy leaves it");
     assert!(l.icon().is_file() && !l.dir.exists());
+}
+
+#[test]
+fn variables_before_the_program_are_not_the_program() {
+    for (exec, program) in [("env A=1 B= \"/x y/P\" %U", "\"/x y/P\" %U"), ("env /opt/a=b/P", "/opt/a=b/P"), ("\"/x/env A=1\"", "\"/x/env A=1\""), ("env A=1", "A=1"), ("env --split-string=ls \"/x/P\" %U", "--split-string=ls \"/x/P\" %U"), ("env A=/lib/a.so /x/P", "/x/P")] {
+        assert_eq!(without_env(exec), program);
+    }
 }
 
 #[test]
@@ -143,7 +155,7 @@ fn only_mandaras_own_copy_is_replaced_or_removed() {
     std::fs::write(l.dir.join("notes.txt"), b"mine").unwrap();
     for marker in [None, Some("someone/else\nv1.0.7\n")] {
         if let Some(text) = marker {
-            std::fs::write(l.dir.join(APP.source_file), text).unwrap();
+            std::fs::write(l.dir.join(PLAYHEAD.app.source_file), text).unwrap();
         }
         assert!(apply(&offered("1.0.8", None), &l, &|_| {}).unwrap_err().contains("didn't put there"));
         assert!(remove(&l).unwrap_err().contains("hasn't installed"));
@@ -176,12 +188,12 @@ fn a_swap_cut_short_gives_the_copy_back() {
         work
     };
     // Killed between the two renames: back when the next run starts.
-    let work = aside(APP.work_prefixes[0]);
+    let work = aside(PLAYHEAD.app.work_prefixes[0]);
     repair(&l).unwrap();
     assert_eq!(l.installed().as_deref(), Some("1.0.7"));
     assert!(l.binary().is_file() && !work.exists());
     // One you removed stays removed.
-    let work = aside(APP.work_prefixes[2]);
+    let work = aside(PLAYHEAD.app.work_prefixes[2]);
     repair(&l).unwrap();
     assert!(!l.dir.exists() && !work.exists());
 }

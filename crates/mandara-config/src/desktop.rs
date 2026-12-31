@@ -16,6 +16,8 @@ pub use crate::grain::{Grain, GrainStyle, GrainTint};
 pub mod defaults {
     /// Calendar subscriptions are re-fetched this often, minutes.
     pub const CALENDAR_REFRESH_MIN: u32 = 30;
+    /// Colour of the events you add yourself: the warm sand of the coast.
+    pub const MY_EVENTS_COLOR: &str = "#e0a458";
     /// Default reminder lead time before an event, minutes.
     pub const REMINDER_LEAD_MIN: u32 = 10;
     /// Weather refresh interval, minutes.
@@ -171,6 +173,15 @@ impl DateTimeConfig {
         }
     }
 
+    /// [`Self::automatic_time`] without seconds, as the plain text it is.
+    pub fn automatic_minutes(&self, clock_24h: bool) -> &'static str {
+        match (clock_24h, self.leading_zero_12h) {
+            (true, _) => "%H:%M",
+            (false, true) => "%I:%M %p",
+            (false, false) => "%-I:%M %p",
+        }
+    }
+
     /// The pattern implied by the 24-hour / seconds / leading-zero switches.
     pub fn automatic_time(&self, clock_24h: bool, seconds: bool) -> String {
         let hour = if clock_24h { "%H" } else if self.leading_zero_12h { "%I" } else { "%-I" };
@@ -220,7 +231,7 @@ impl Weekend {
 // ── Calendar ─────────────────────────────────────────────────────────────
 
 /// One calendar: an `https://` / `webcal://` ICS subscription or a local
-/// `.ics` file (`~` allowed).
+/// `.ics` file (`~` allowed), or a contacts file (`.vcf`) for its birthdays.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CalendarSource {
@@ -238,6 +249,9 @@ pub struct CalendarSource {
 pub struct CalendarConfig {
     pub enabled: bool,
     pub sources: Vec<CalendarSource>,
+    /// `#rrggbb` colour of the events you add yourself; empty uses the theme
+    /// accent.
+    pub my_events_color: String,
     /// Subscriptions are fetched again after this many minutes.
     pub refresh_minutes: u32,
     /// A notification before each event starts.
@@ -257,6 +271,7 @@ impl Default for CalendarConfig {
         Self {
             enabled: true,
             sources: Vec::new(),
+            my_events_color: defaults::MY_EVENTS_COLOR.into(),
             refresh_minutes: defaults::CALENDAR_REFRESH_MIN,
             reminders: true,
             reminder_minutes: defaults::REMINDER_LEAD_MIN,
@@ -273,8 +288,11 @@ impl Default for CalendarConfig {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LocationMode {
-    /// The coordinates below, as typed (or found by a city search).
+    /// The coordinates below, as typed (or found by a city search). `auto`,
+    /// seen in some files, never named a way to look the place up and always
+    /// meant these; it doesn't switch a lookup on now.
     #[default]
+    #[serde(alias = "auto")]
     Manual,
     /// GeoClue2 (the desktop location service), refreshed at startup.
     Geoclue,
@@ -440,6 +458,36 @@ pub enum LockAvatarShape {
     Scalloped,
 }
 
+/// When the lock screen starts a passwordless PAM check (fingerprint, face,
+/// security key or another non-password PAM module).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LockBiometricTrigger {
+    /// Never start a passwordless check; pressing Enter on an empty field
+    /// does nothing and never calls PAM.
+    #[default]
+    Off,
+    /// Start a passwordless check when pressing Enter on an empty password
+    /// field.
+    OnEnter,
+    /// Automatically run one passwordless check after waking from suspend or
+    /// when displays turn back on, in addition to pressing Enter on an empty
+    /// field.
+    OnWake,
+}
+
+impl LockBiometricTrigger {
+    /// Whether pressing Enter on an empty field starts a passwordless check.
+    pub const fn allows_enter(self) -> bool {
+        matches!(self, Self::OnEnter | Self::OnWake)
+    }
+
+    /// Whether waking from suspend or display-off triggers an automatic check.
+    pub const fn allows_wake(self) -> bool {
+        matches!(self, Self::OnWake)
+    }
+}
+
 /// The lock screen's look (`[lock]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -493,6 +541,9 @@ pub struct LockConfig {
     /// How long each typed shape holds before morphing into a dot in
     /// `shapes-to-dots` mode, ms.
     pub password_shape_ms: u32,
+    /// When the lock screen starts a passwordless PAM check (fingerprint,
+    /// face, security key). Defaults to `off` so existing users see no change.
+    pub biometric_trigger: LockBiometricTrigger,
 }
 
 impl LockConfig {
@@ -551,6 +602,7 @@ impl Default for LockConfig {
             low_battery_percent: defaults::LOCK_LOW_BATTERY_PERCENT,
             password_symbols: PasswordSymbols::ShapesToDots,
             password_shape_ms: defaults::LOCK_SHAPE_HOLD_MS,
+            biometric_trigger: LockBiometricTrigger::Off,
         }
     }
 }
@@ -1601,6 +1653,16 @@ pub fn newest_first(images: &mut [PathBuf]) {
 mod tests {
     use super::*;
 
+    /// `auto` never named a mode: it reads as the typed place, without a
+    /// complaint, and is saved under its own name (issue 530).
+    #[test]
+    fn an_old_automatic_location_is_the_typed_one() {
+        let read = crate::salvage::salvage("[location]\nmode = \"auto\"\nlatitude = 31.2\n", None).unwrap();
+        assert!(read.repairs.is_empty());
+        assert_eq!((read.config.location.mode, read.config.location.latitude), (LocationMode::Manual, 31.2));
+        assert!(toml::to_string(&read.config.location).unwrap().contains("mode = \"manual\""));
+    }
+
     /// A v0.22.0 config has no `slider_design`: it keeps the classic look
     /// with its own handle choice, and every design reads back as written.
     #[test]
@@ -1736,6 +1798,9 @@ mod tests {
         assert_eq!(d.bar_time_pattern(false, false), "%-I:%M %p");
         let zero = DateTimeConfig { leading_zero_12h: true, ..Default::default() };
         assert_eq!(zero.bar_time_pattern(false, true), "%I:%M:%S %p");
+        for (d, on) in [(&d, true), (&d, false), (&zero, true), (&zero, false)] {
+            assert_eq!(d.automatic_minutes(on), d.automatic_time(on, false));
+        }
         let custom = DateTimeConfig { bar_time_format: "%H.%M".into(), ..Default::default() };
         assert_eq!(custom.bar_time_pattern(false, true), "%H.%M");
         assert_eq!(d.lock_time_pattern(false), "%-I:%M");
@@ -1929,5 +1994,32 @@ mod tests {
         assert!(c.enabled && !c.over_fullscreen);
         assert_eq!(c.delay_ms, 200);
         assert_eq!(c.top_left.action, CornerAction::Launcher);
+    }
+
+    #[test]
+    fn lock_biometric_trigger_defaults_to_off_and_round_trips() {
+        let def = LockConfig::default();
+        assert_eq!(def.biometric_trigger, LockBiometricTrigger::Off);
+        assert!(!def.biometric_trigger.allows_enter());
+        assert!(!def.biometric_trigger.allows_wake());
+
+        // Existing `[lock]` configs without `biometric_trigger` keep `Off`.
+        let legacy: LockConfig = toml::from_str("blur = 8.0\n").unwrap();
+        assert_eq!(legacy.biometric_trigger, LockBiometricTrigger::Off);
+
+        for (raw, expected, enter, wake) in [
+            ("off", LockBiometricTrigger::Off, false, false),
+            ("on-enter", LockBiometricTrigger::OnEnter, true, false),
+            ("on-wake", LockBiometricTrigger::OnWake, true, true),
+        ] {
+            let parsed: LockConfig = toml::from_str(&format!("biometric_trigger = \"{raw}\"\n")).unwrap();
+            assert_eq!(parsed.biometric_trigger, expected);
+            assert_eq!(parsed.biometric_trigger.allows_enter(), enter);
+            assert_eq!(parsed.biometric_trigger.allows_wake(), wake);
+            let serialized = toml::to_string(&parsed).unwrap();
+            assert!(serialized.contains(&format!("biometric_trigger = \"{raw}\"")), "{serialized}");
+            let again: LockConfig = toml::from_str(&serialized).unwrap();
+            assert_eq!(again.biometric_trigger, expected);
+        }
     }
 }

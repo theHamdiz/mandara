@@ -109,7 +109,7 @@ const LOCATION_MODE: &[(&str, &str)] = &[("manual", tk("Manual")), ("geoclue", t
 const WIND: &[(&str, &str)] = &[("auto", tk("Follow units")), ("meters-per-second", tk("m/s")), ("knots", tk("Knots"))];
 /// The digits and dates of the clocks on the desktop, next to the clock
 /// panel's own.
-const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
+pub(crate) const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
 const DESKTOP_NUMERALS: &[(&str, &str)] = &[("auto", tk("From the language")), ("western", tk("Western (123)")), ("eastern-arabic", tk("Eastern Arabic (١٢٣)"))];
 const DESKTOP_CALENDAR: &[(&str, &str)] = &[("auto", tk("From the language")), ("gregorian", tk("Gregorian")), ("hijri", tk("Hijri")), ("both", tk("Both"))];
 const LOCK_CLOCK: &[(&str, &str)] = &[("classic", tk("Classic")), ("stacked", tk("Stacked")), ("compact", tk("Compact"))];
@@ -118,6 +118,7 @@ const LOCK_BG: &[(&str, &str)] = &[("wallpaper", tk("Wallpaper")), ("image", tk(
 const LOCK_SYMBOLS: &[(&str, &str)] = &[("shapes-to-dots", tk("Shapes → Dots")), ("shapes", tk("Shapes")), ("dots", tk("Dots"))];
 const LOCK_FIELD_STYLE: &[(&str, &str)] = &[("glass", tk("Glass pill")), ("solid", tk("Solid pill")), ("outlined", tk("Outlined")), ("underline", tk("Underline"))];
 const LOCK_AVATAR_SHAPE: &[(&str, &str)] = &[("circle", tk("Circle")), ("squircle", tk("Squircle")), ("rounded-square", tk("Rounded square")), ("scalloped", tk("Scalloped"))];
+const LOCK_BIOMETRIC_TRIGGER: &[(&str, &str)] = &[("off", tk("Off")), ("on-enter", tk("On Enter")), ("on-wake", tk("On wake"))];
 const LOCK_DESIGN: &[(&str, &str)] = &mandara_config::auth_design::CHOICES;
 /// Steps for lock-screen customization sliders.
 const LOCK_CLOCK_SCALE_STEP: f64 = 0.05;
@@ -152,25 +153,25 @@ pub(super) fn entries() -> Vec<Setting> {
     let slider = |min: f64, max: f64, step: f64, unit: &'static str| Slider { min, max, step, unit };
     vec![
         // Bar behaviour
-        s(Bars, tk("Behaviour"), "/bar/auto_hide/mode", tk("Auto-hide"), tk("Slide the bar away; touch its edge to bring it back"), Choice(AUTO_HIDE)),
-        s(Bars, tk("Behaviour"), "/bar/auto_hide/delay_ms", tk("Hide delay"), tk("How long the bar stays after the pointer leaves"), slider(0.0, 3000.0, 50.0, " ms")),
-        s(Bars, tk("Behaviour"), "/bar/auto_hide/reveal_on_workspace_switch", tk("Peek on workspace switch"), tk("Show the hidden bar briefly when you change workspace or tag"), Toggle),
-        s(Bars, tk("Behaviour"), "/bar/click_through", tk("Click through empty space"), tk("Clicks between bar items reach the window below (no main menu on right-click there)"), Toggle),
-        s(Bars, tk("Behaviour"), "/bar/right_click", tk("Right-click on empty bar space"), tk("What opens when you right-click the bar between and around its items"), Choice(BAR_RIGHT_CLICK)),
+        s(Bars, tk("Auto-hide"), "/bar/auto_hide/mode", tk("Auto-hide"), tk("Slide the bar away; touch its edge to bring it back"), Choice(AUTO_HIDE)),
+        s(Bars, tk("Auto-hide"), "/bar/auto_hide/delay_ms", tk("Hide delay"), tk("How long the bar stays after the pointer leaves"), slider(0.0, 3000.0, 50.0, " ms")),
+        s(Bars, tk("Auto-hide"), "/bar/auto_hide/reveal_on_workspace_switch", tk("Peek on workspace switch"), tk("Show the hidden bar briefly when you change workspace or tag"), Toggle),
+        s(Bars, tk("Mouse"), "/bar/right_click", tk("Right-click on empty bar space"), tk("What opens when you right-click the bar between and around its items"), Choice(BAR_RIGHT_CLICK)),
         s(
             Bars,
-            tk("Behaviour"),
+            tk("Mouse"),
             "/bar/right_click_gaps",
             tk("Main menu in the bar's gaps"),
             tk("Right-clicking between a split bar's pieces opens the main menu; the rest of the desktop, and Main menu → Apps & tools → Desktop menu, still open the desktop's menu"),
             Toggle,
         ),
-        s(Bars, tk("Behaviour"), "/bar/middle_click/action", tk("Middle-click on empty bar space"), tk("What a middle click between and around the bar's items does"), Choice(CORNER)),
-        s(Bars, tk("Behaviour"), "/bar/middle_click/command", tk("Middle-click command"), tk("Run with sh -c when the action is Command"), Text { placeholder: "ghostty" }),
-        s(Bars, tk("Behaviour"), "/bar/scroll", tk("Scroll on empty bar space"), tk("Scrolling between and around the bar's items switches workspace or changes the volume"), Choice(BAR_SCROLL)),
+        s(Bars, tk("Mouse"), "/bar/middle_click/action", tk("Middle-click on empty bar space"), tk("What a middle click between and around the bar's items does"), Choice(CORNER)),
+        s(Bars, tk("Mouse"), "/bar/middle_click/command", tk("Middle-click command"), tk("Run with sh -c when the action is Command"), Text { placeholder: "ghostty" }),
+        s(Bars, tk("Mouse"), "/bar/scroll", tk("Scroll on empty bar space"), tk("Scrolling between and around the bar's items switches workspace or changes the volume"), Choice(BAR_SCROLL)),
+        s(Bars, tk("Mouse"), "/bar/click_through", tk("Click through empty space"), tk("Clicks between bar items reach the window below (no main menu on right-click there)"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_translucent", tk("Glass menu"), tk("The main menu is see-through glass with solid cards on it"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_opacity", tk("Glass opacity"), tk("How see-through the main menu's glass is"), Control::Slider { min: 0.2, max: 1.0, step: 0.01, unit: "" }),
-        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and glass side bars"), Choice(SURFACE_BLUR)),
+        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and regular glass sidebars"), Choice(SURFACE_BLUR)),
         s(Bars, tk("Main menu"), "/panels/blur_intensity", tk("Blur strength"), tk("Used with a custom blur; at 0 your wallpaper stays sharp"), Control::Slider { min: GLASS_BLUR.min as f64, max: GLASS_BLUR.max as f64, step: GLASS_BLUR.step as f64, unit: " px" }),
         s(Bars, tk("Main menu"), "/panels/menu_rail", tk("Rail"), tk("Every entry's name beside its icon, or a narrow icon-only column"), Choice(MENU_RAIL)),
         s(Bars, tk("Main menu"), "/panels/menu_rail_height", tk("Rail height"), tk("As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it"), Choice(MENU_RAIL_HEIGHT)),
@@ -178,7 +179,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Bars, tk("Main menu"), "/panels/menu_calligraphy", tk("Kufic calligraphy"), tk("The app and tool tiles wear a Kufic word instead of their geometric pattern"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_tile_surface", tk("Tile surface"), tk("Flat fills (the default), raised 3D tiles with a glass rim, or see-through glass"), Choice(MENU_TILE_SURFACE)),
         s(Bars, tk("Main menu"), "/panels/menu_tile_shadow", tk("Tile shadow"), tk("How strong the shadow under Home cards and action tiles is (0 for none)"), Control::Slider { min: 0.0, max: 1.0, step: 0.05, unit: "" }),
-        s(Bars, tk("Behaviour"), "/bar/over_fullscreen", tk("Show over fullscreen windows"), tk("Keeps the bar and its panels above fullscreen apps; applies after a shell restart"), Toggle),
+        s(Bars, tk("Auto-hide"), "/bar/over_fullscreen", tk("Show over fullscreen windows"), tk("Keeps the bar and its panels above fullscreen apps; applies after a shell restart"), Toggle),
         // Wallpaper
         s(Wallpaper, tk("Desktop"), "/wallpaper/fill", tk("Fill mode"), tk("How images that don't match the screen are placed"), Choice(FILL)),
         s(Wallpaper, tk("Desktop"), "/wallpaper/fill_color", tk("Fill color"), tk("Behind Fit and Center (hex)"), Text { placeholder: "#000000" }),
@@ -269,9 +270,10 @@ pub(super) fn entries() -> Vec<Setting> {
         s(DateTime, tk("Calendar"), "/datetime/eastern_numerals", tk("Eastern Arabic numerals in the clock panel"), tk("٠١٢٣ instead of 0123 in the clock panel and its calendar"), Toggle),
         s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_numerals", tk("Digits"), tk("For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it"), Choice(DESKTOP_NUMERALS)),
         s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_calendar", tk("Calendar"), tk("The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu"), Choice(DESKTOP_CALENDAR)),
-        s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Show events"), tk("Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]"), Toggle),
+        s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Show events"), tk("Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays"), Toggle),
         s(DateTime, tk("Calendar"), "/calendar/agenda_days", tk("Agenda length"), tk("Upcoming days listed under the month"), slider(1.0, 31.0, 1.0, " d")),
         s(DateTime, tk("Calendar"), "/calendar/hide_past", tk("Hide finished events"), tk("Today's events disappear once they end"), Toggle),
+        s(DateTime, tk("Calendar"), "/calendar/my_events_color", tk("My events"), tk("The color of the events you add yourself, like #1e1e2e; empty is the theme's accent"), Text { placeholder: "#e0a458" }),
         s(DateTime, tk("Calendar"), "/calendar/refresh_minutes", tk("Refresh every"), tk("How often subscriptions are downloaded again"), slider(5.0, 720.0, 5.0, " min")),
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Refresh calendars"), tk("Download every subscription again now"), Command { button: tk("Refresh"), args: &["calendar", "refresh"] }),
         s(DateTime, tk("Reminders"), "/calendar/reminders", tk("Event reminders"), tk("A notification before each event"), Toggle),
@@ -316,6 +318,14 @@ pub(super) fn entries() -> Vec<Setting> {
         s(LockScreen, tk("Show"), "/lock/show_weather", tk("Weather"), tk("Current conditions under the date"), Toggle),
         s(LockScreen, tk("Show"), "/lock/show_battery", tk("Battery"), tk("Charge level on laptops"), Toggle),
         s(LockScreen, tk("Preview"), "/lock/clock_style", tk("Preview the lock screen"), tk("Shows it for a few seconds without locking"), Command { button: tk("Preview"), args: &["lock", "--demo"] }),
+        s(
+            LockScreen,
+            tk("Unlock"),
+            "/lock/biometric_trigger",
+            tk("Biometric & passwordless unlock"),
+            tk("Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake"),
+            Choice(LOCK_BIOMETRIC_TRIGGER),
+        ),
         // Hot corners & screen corners
         s(Bars, tk("Hot corners"), "/hot_corners/enabled", tk("Hot corners"), tk("Rest the pointer in a screen corner to run an action; replaces your compositor's own hot corner"), Toggle),
         s(Bars, tk("Hot corners"), "/hot_corners/top_left/action", tk("Top left"), "", Choice(CORNER)),
@@ -341,6 +351,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Templates, tk("App themes"), "/integrations/foot", "foot", tk("~/.cache/mandara/themes/foot.ini (include= it from foot.ini)"), Toggle),
         s(Templates, tk("App themes"), "/integrations/alacritty", "Alacritty", tk("~/.cache/mandara/themes/alacritty.toml (add it to general.import)"), Toggle),
         s(Templates, tk("App themes"), "/integrations/wezterm", "WezTerm", tk("A “Mandara” color scheme in ~/.config/wezterm/colors"), Toggle),
+        s(Templates, tk("App themes"), "/integrations/con", "con", tk("~/.config/con/themes/mandara (choose it once in con's settings, under Appearance)"), Toggle),
         s(Templates, tk("App themes"), "/integrations/helix", "Helix", tk("theme = \"mandara\""), Toggle),
         s(Templates, tk("App themes"), "/integrations/neovim", "Neovim", tk(":colorscheme mandara"), Toggle),
         s(Templates, tk("App themes"), "/integrations/vesktop", tk("Vesktop / Vencord"), tk("Enable “mandara” under Themes"), Toggle),

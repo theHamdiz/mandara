@@ -10,6 +10,26 @@
 //! while nothing shows the feeds, unless you turned on background
 //! refresh: then one coalesced refresh runs at a low, fixed interval.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 mod card;
 mod images;
 mod library;
@@ -511,7 +531,8 @@ fn panel_open(shell_panel: Option<&str>, floating: bool) -> bool {
 /// The panel closed: release its history, article and pictures after the
 /// close animation. Counts stay for the bar.
 fn closed(cx: &mut App) {
-    let hub = hub();
+    // Never a new hub just to find nothing to release (the plugin is off).
+    let Some(hub) = HUB.with(|slot| slot.borrow().clone()) else { return };
     {
         let h = hub.borrow();
         if h.release.is_some() || (h.lib.is_none() && h.ui.reading.is_none() && h.images.borrow().is_empty()) { return; }
@@ -601,6 +622,27 @@ fn with_entry<T>(item: Item, f: impl FnOnce(&library::FeedRow, &mandara_services
     Some(f(row, entry))
 }
 
+/// Shows a short message on the panel: its views redraw to pick it up.
+pub(super) fn say(ok: bool, message: impl Into<gpui::SharedString>, cx: &mut App) {
+    let hub = hub();
+    let views = {
+        let h = hub.borrow();
+        h.flash.show(ok, message);
+        h.views.clone()
+    };
+    views.notify(cx);
+}
+
+/// Until the open panel next has to look for feeds that are due; `None`
+/// while a refresh runs or before the first look (both redraw it).
+pub(super) fn next_look(cx: &mut App) -> Option<Duration> {
+    let refresh = cached_settings(cx).refresh;
+    let hub = hub();
+    let h = hub.borrow();
+    if h.refreshing.is_some() || h.lib.is_none() { return None; }
+    h.due_checked.map(|at| refresh.saturating_sub(at.elapsed()) + super::panel_fx::EXPIRY_MARGIN)
+}
+
 /// Open an article in the browser (only web addresses are handed over).
 pub(super) fn open_in_browser(link: &str) -> Result<(), String> {
     if !mandara_services::feeds::web_url(link) { return Err(t("This article has no web address").into()); }
@@ -622,7 +664,7 @@ pub(super) fn open(item: Item, cx: &mut App) {
     if settings.open_in_browser {
         match open_in_browser(&link) {
             Ok(()) => if !read { set_read(item, true, cx); },
-            Err(error) => hub().borrow().flash.show(false, error),
+            Err(error) => say(false, error, cx),
         }
         return;
     }

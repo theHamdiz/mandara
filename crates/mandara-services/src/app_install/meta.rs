@@ -309,24 +309,7 @@ pub fn split_exec(exec: &str) -> (String, String) {
     (program, exec[end..].trim().to_string())
 }
 
-/// Quotes a path for `Exec=` (desktop entry spec: double quotes, with `"`,
-/// `` ` ``, `$` and `\` escaped) when it needs it.
-pub fn quote_exec_arg(arg: &str) -> String {
-    const RESERVED: &[char] = &[' ', '\t', '\n', '"', '\'', '\\', '>', '<', '~', '|', '&', ';', '$', '*', '?', '#', '(', ')', '`'];
-    if !arg.contains(RESERVED) {
-        return arg.to_string();
-    }
-    let mut out = String::from("\"");
-    for c in arg.chars() {
-        if matches!(c, '"' | '`' | '$' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-    // A desktop-file string value escapes backslashes once more.
-    out.replace('\\', "\\\\")
-}
+pub use mandara_install::files::quote_exec_arg;
 
 /// Rewrites a packaged desktop entry for the installed copy: every `Exec=`
 /// (main entry and actions) runs `program`, `TryExec=` goes, `Icon=` names
@@ -399,8 +382,15 @@ pub fn rewrite_desktop(text: &str, program: &Path, icon: Option<&str>, markers: 
     out
 }
 
+/// `text` as the value of a desktop entry's key: a line break in it would
+/// start a key of its own.
+pub(super) fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 /// A desktop entry for an app that came without one.
 pub fn synthesize_desktop(name: &str, program: &Path, icon: Option<&str>, comment: &str, markers: &[(&str, &str)]) -> String {
+    let (name, comment) = (one_line(name), one_line(comment));
     let mut out = format!("{DESKTOP_GROUP}\nType=Application\nName={name}\nExec={}\n", quote_exec_arg(&program.to_string_lossy()));
     if !comment.is_empty() {
         out.push_str(&format!("Comment={comment}\n"));

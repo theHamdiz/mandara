@@ -90,6 +90,7 @@ pub mod outputs;
 pub mod phone_connect;
 mod pipe;
 pub mod plasma_lock;
+pub mod plasma_osd;
 pub mod plugin_files;
 pub mod plugin_net;
 pub mod polkit;
@@ -113,6 +114,7 @@ pub mod screenshot;
 pub mod self_update;
 pub mod session;
 pub mod share;
+pub mod shelf;
 pub mod shortcuts;
 pub mod sleep;
 pub mod sound_themes;
@@ -146,6 +148,7 @@ pub mod window_capture;
 pub mod world_clock;
 
 pub use actor::ServiceHandle;
+pub use mandara_install::http;
 pub use audio::{AudioCommand, AudioService, AudioState, spawn_audio_service};
 pub use bluetooth::{BluetoothCommand, BluetoothService, BluetoothState, spawn_bluetooth_service};
 pub use clipboard::{

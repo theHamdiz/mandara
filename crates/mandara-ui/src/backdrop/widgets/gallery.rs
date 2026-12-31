@@ -1,8 +1,8 @@
 //! Fitted gallery pictures, rendered at their destination resolution.
 //! Sample data belongs to this preview path; live desktop scenes never use it.
 
-use chrono::Local;
-use mandara_config::desktop_widgets::{Anchor, DesktopWidget, WidgetKind};
+use chrono::{DateTime, Local};
+use mandara_config::desktop_widgets::{Anchor, Depth, DesktopWidget, Insets, WidgetKind};
 use mandara_theme::MandaraPalette;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
@@ -28,11 +28,18 @@ const SAMPLE_LEVEL: f32 = 0.65;
 
 /// Use labelled preview data without reading the user’s accounts or media history.
 fn sample_scene(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32) -> WidgetScene {
+    sample_scene_of(widget, palette, cover_px, None)
+}
+
+/// [`sample_scene`] with a pet already drawn.
+fn sample_scene_of(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32, pet: Option<super::pets::Drawn>) -> WidgetScene {
     let now = Local::now();
     let mut scene = WidgetScene::preview(vec![widget.clone()]);
     scene.on_surface = palette.on_surface;
     scene.surface = palette.surface_container;
     scene.data.palette = super::super::palette_colors(palette);
+    // The scene's own pets are tiny ones.
+    scene.data.pets = pet.map(|drawn| (widget.id.clone(), drawn)).into_iter().collect();
     faith::populate(&mut scene, &widget.kind);
     info::populate(&mut scene, widget, Some(palette), cover_px);
     if let WidgetKind::Toggles(toggles) = &widget.kind {
@@ -86,6 +93,19 @@ fn visible_layout(mut laid: super::Laid) -> super::Laid {
 /// Measure the widget, fit its vector layout, then paint once. Enlarging a
 /// tiny bitmap after painting would enlarge its pixels and glyph edges too.
 pub fn thumbnail(widget: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<image::RgbaImage> {
+    thumbnail_of(widget, None, size, fonts, palette, text)
+}
+
+/// Draws the pet of `widget` for its [`thumbnail_of`] `size`; `None` when
+/// it is something else. Seconds of work: call it off the UI thread.
+pub fn pet_for(widget: &DesktopWidget, size: (u32, u32)) -> Option<impl FnOnce() -> Option<super::pets::Drawn> + Send + 'static> {
+    let WidgetKind::Pet(pet) = &widget.kind else { return None };
+    let pet = pet.clone();
+    Some(move || info::pet(&pet, size.0.max(size.1)))
+}
+
+/// [`thumbnail`] with the drawing [`pet_for`] made.
+pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<image::RgbaImage> {
     let mut widget = widget.clone();
     widget.place.anchor = Anchor::Center;
     widget.place.x = 0.0;
@@ -93,7 +113,7 @@ pub fn thumbnail(widget: &DesktopWidget, size: (u32, u32), fonts: &FontNames, pa
     widget.place.scale = 1.0;
     widget.place.displays.clear();
     info::prepare(&mut widget);
-    let scene = sample_scene(&widget, palette, size.0.max(size.1));
+    let scene = sample_scene_of(&widget, palette, size.0.max(size.1), pet);
     let [r, g, b, _] = palette.surface_dim.to_rgba8();
     let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
     let names: [&str; 0] = [];
@@ -125,9 +145,69 @@ pub fn thumbnail(widget: &DesktopWidget, size: (u32, u32), fonts: &FontNames, pa
     super::straight(canvas)
 }
 
+/// `widget` where it sits on a desktop `size` pixels large in `palette`,
+/// clear of `safe` along its edges, cut to what it paints: the picture and
+/// its top left corner.
+pub fn placed(widget: &DesktopWidget, size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    desktop(std::slice::from_ref(widget), size, safe, fonts, palette, text)
+}
+
+/// [`placed`] for all of a desktop's `widgets` in one picture, those behind
+/// the wallpaper's subject first. The cards among them are drawn live, never
+/// here.
+pub fn desktop(widgets: &[DesktopWidget], size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    desktop_at(&Local::now(), widgets, size, safe, fonts, palette, text)
+}
+
+/// [`desktop`] at `now`.
+fn desktop_at(now: &DateTime<Local>, widgets: &[DesktopWidget], size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    let [r, g, b, _] = palette.surface_dim.to_rgba8();
+    let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
+    let names: [&str; 0] = [];
+    let output = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: Some(&tone), primary: palette.primary, fonts, depth: false, subject: None, safe };
+    let mut canvas = Pixmap::new(size.0, size.1)?;
+    let bands = super::preview_bands();
+    for depth in [Depth::Behind, Depth::Front] {
+        for widget in widgets.iter().filter(|w| w.place.depth == depth && !matches!(w.kind, WidgetKind::Card(_))) {
+            let scene = sample_scene(widget, palette, size.0.max(size.1));
+            super::compose(&mut canvas.as_mut(), widget, &output, &scene, None, text, now, &bands);
+        }
+    }
+    let picture = super::straight(canvas)?;
+    let (mut min, mut max) = ((u32::MAX, u32::MAX), (0, 0));
+    for (x, y, _) in picture.enumerate_pixels().filter(|(.., px)| px.0[3] > 0) {
+        min = (min.0.min(x), min.1.min(y));
+        max = (max.0.max(x + 1), max.1.max(y + 1));
+    }
+    (min.0 < max.0).then(|| (image::imageops::crop_imm(&picture, min.0, min.1, max.0 - min.0, max.1 - min.1).to_image(), min))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_placed_widget_is_cut_to_what_it_paints() {
+        use mandara_config::desktop_widgets::ClockWidget;
+        let clock = |anchor| DesktopWidget {
+            place: mandara_config::desktop_widgets::Placement { anchor, ..Default::default() },
+            kind: WidgetKind::Clock(ClockWidget::default()),
+            ..Default::default()
+        };
+        let palette = mandara_theme::engine::default_palette(true);
+        let fonts = FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono");
+        let mut text = TextPainter::new();
+        let mut at = |anchor, safe| {
+            let (picture, (x, y)) = placed(&clock(anchor), (960, 600), safe, &fonts, &palette, &mut text).unwrap();
+            assert!(picture.width() < 960 && picture.height() < 600);
+            assert!(x + picture.width() <= 960 && y + picture.height() <= 600);
+            (x, y)
+        };
+        let (start, end) = (at(Anchor::TopLeft, Insets::default()), at(Anchor::BottomRight, Insets::default()));
+        assert!(start.0 < end.0 && start.1 < end.1);
+        let bar = at(Anchor::BottomRight, Insets { right: 60.0, ..Insets::default() });
+        assert!(bar.0 < end.0 && bar.1 == end.1, "clear of a bar along the right");
+    }
 
     #[test]
     fn visualizer_gallery_pictures_include_the_shared_frame() {
@@ -229,5 +309,110 @@ mod tests {
         let layout = super::super::identity::palette(&options, &colors, &language, 1.0, &mut Fixed);
         let primary = mandara_i18n::tr_in(mandara_i18n::Lang::Ar, "Primary");
         assert!(layout.marks.iter().any(|mark| matches!(&mark.kind, MarkKind::Text { text, .. } if text == &primary)));
+    }
+}
+
+#[cfg(test)]
+mod made_looks {
+    use super::*;
+    use mandara_config::desktop_cards;
+    use chrono::TimeZone;
+    use mandara_config::desktop_widgets::ClockWidget;
+    use mandara_config::look_maker::{Art, Own, Wishes, clock_size, make};
+
+    /// Where `w` paints on a display `size` reference px large: left, top,
+    /// right, bottom. (Painted small: only the outline counts.)
+    fn stands(now: &DateTime<Local>, w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> (f32, f32, f32, f32) {
+        const SMALL: u32 = 3;
+        let k = SMALL as f32;
+        let (p, (x, y)) = desktop_at(now, std::slice::from_ref(w), (size.0 / SMALL, size.1 / SMALL), Insets::default(), fonts, palette, text).unwrap();
+        (x as f32 * k, y as f32 * k, (x + p.width()) as f32 * k, (y + p.height()) as f32 * k)
+    }
+
+    /// The box `w` is laid out in, whether the display cuts it or not: left,
+    /// top, right, bottom.
+    fn takes(now: &DateTime<Local>, w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> (f32, f32, f32, f32) {
+        let names: [&str; 0] = [];
+        let output = OutputCx { id: 0, names: &names, logical: (size.0 as f32, size.1 as f32), physical: size, scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR, tone: None, primary: palette.primary, fonts, depth: false, subject: None, safe: Insets::default() };
+        let laid = super::super::lay_out(w, &output, &sample_scene(w, palette, size.0), None, now, text).unwrap();
+        (laid.origin.0, laid.origin.1, laid.origin.0 + laid.comp.size.0, laid.origin.1 + laid.comp.size.1)
+    }
+
+    /// Times a face reads long at: a word clock's lines, a greeting, wide digits.
+    const MOMENTS: [(u32, u32); 6] = [(0, 0), (0, 25), (4, 20), (11, 35), (12, 22), (20, 19)];
+
+    /// That time on a day with long names.
+    fn at((hour, minute): (u32, u32)) -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 9, 23, hour, minute, 0).unwrap()
+    }
+
+    /// The generator leaves room by [`clock_size`]: it must be what the
+    /// faces really take, in each of the headings' fonts.
+    #[test]
+    fn clocks_take_the_room_they_are_given() {
+        let palette = mandara_theme::engine::default_palette(true);
+        let mut text = TextPainter::new();
+        let mut over = Vec::new();
+        for display in mandara_config::look_maker::DISPLAY_FONTS {
+            let fonts = FontNames::new("Inter", display, "Alexandria", "JetBrains Mono");
+            for face in mandara_config::look_maker::clock_faces() {
+                let clock = DesktopWidget { kind: WidgetKind::Clock(ClockWidget::with_face(face)), ..Default::default() };
+                let (w, h) = clock_size(face);
+                for now in MOMENTS.map(at) {
+                    let (l, t, r, b) = stands(&now, &clock, (1920, 1080), &fonts, &palette, &mut text);
+                    if r - l > w * 1.05 || b - t > h * 1.05 {
+                        over.push(format!("{face:?} in {display} at {}: {}×{} of {w}×{h}", now.format("%H:%M"), r - l, b - t));
+                    }
+                }
+            }
+        }
+        assert!(over.is_empty(), "{}", over.join("\n"));
+    }
+
+    /// On a usual display nothing you read is covered by anything else.
+    #[test]
+    fn nothing_on_a_made_desktop_covers_another() {
+        let mut text = TextPainter::new();
+        let palette = mandara_theme::engine::default_palette(true);
+        for size in [(1920, 1080), (1920, 1200)] {
+            for (i, art) in Art::ALL.into_iter().enumerate() {
+                for n in 0..6 {
+                    let made = make(n * 1000 + i as u64, &Wishes { own: Own { art: Some(art), ..Own::default() }, ..Wishes::default() });
+                    let fonts = FontNames::new(made.def.ui_font, made.def.display_font, "Alexandria", "JetBrains Mono");
+                    let mut boxes = Vec::new();
+                    for w in &made.widgets {
+                        let at = match &w.kind {
+                            // Drawn behind.
+                            WidgetKind::Decoration(_) | WidgetKind::Visualizer(_) => continue,
+                            WidgetKind::Clock(_) if w.place.opacity < 0.4 => continue,
+                            WidgetKind::Card(c) => {
+                                let (cw, ch) = match c.card.as_str() {
+                                    desktop_cards::CALENDAR => (300.0, 330.0),
+                                    desktop_cards::NOW_PLAYING => (360.0, 200.0),
+                                    _ => continue,
+                                };
+                                let (dw, dh) = (size.0 as f32, size.1 as f32);
+                                let (fx, fy) = w.place.anchor.fraction();
+                                let (x, y) = (fx * (dw - cw) + w.place.x * dw, fy * (dh - ch) + w.place.y * dh);
+                                (x, y, x + cw, y + ch)
+                            }
+                            _ => {
+                                let now = at(MOMENTS[n as usize]);
+                                let (l, t, r, b) = takes(&now, w, size, &fonts, &palette, &mut text);
+                                assert!(l >= -1.0 && t >= -1.0 && r <= size.0 as f32 + 1.0 && b <= size.1 as f32 + 1.0, "{art:?} {n} on {size:?}: {} at {l} {t} {r} {b}", w.kind.id());
+                                stands(&now, w, size, &fonts, &palette, &mut text)
+                            }
+                        };
+                        boxes.push((w.kind.id(), at));
+                    }
+                    for (i, (a, x)) in boxes.iter().enumerate() {
+                        for (b, y) in &boxes[..i] {
+                            let over = (x.2.min(y.2) - x.0.max(y.0)).min(x.3.min(y.3) - x.1.max(y.1));
+                            assert!(over <= 12.0, "{art:?} {n} on {size:?}: {a} {x:?} over {b} {y:?}\n{:?}", made.def);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

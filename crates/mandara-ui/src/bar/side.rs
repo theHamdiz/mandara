@@ -33,10 +33,19 @@ fn edge(right: bool) -> BarPosition {
 /// The left (`right == false`) or right side bar's resolved geometry
 /// settings, radii scaled by `radius_scale`. Panels keep `[panels]`.
 pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
+    metrics_joined(cfg, right, cfg.side_bars_join(), radius_scale)
+}
+
+/// [`metrics`] on one output, where the side bars may join the bar though a
+/// second bar elsewhere keeps them apart.
+pub fn metrics_on(cfg: &ShellConfig, right: bool, output: &str, radius_scale: f32) -> Metrics {
+    metrics_joined(cfg, right, cfg.side_bars_join_on(output), radius_scale)
+}
+
+pub fn metrics_joined(cfg: &ShellConfig, right: bool, joined: bool, radius_scale: f32) -> Metrics {
     let sb = &cfg.side_bars;
-    let joined = cfg.side_bars_join();
     let layout = sb.layout(joined);
-    let base = Metrics::of(cfg, radius_scale);
+    let base = Metrics::of_bar(cfg, cfg.bar(), joined, radius_scale);
     Metrics {
         layout,
         position: edge(right),
@@ -52,6 +61,8 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         floating_frame: !joined && layout == mandara_config::BarLayout::MinimalEdge,
         panel_pad: cfg.panels.padding_for(layout.is_attached(), cfg.style.borders),
         vertical: true,
+        // It runs down the screen in every language.
+        rtl: false,
         screen_frame: 0.0,
         frame_strips: 0.0,
         // Side bars size their items themselves (`side_bars.chip_size`).
@@ -71,6 +82,8 @@ pub fn metrics(cfg: &ShellConfig, right: bool, radius_scale: f32) -> Metrics {
         // The corner belongs to the main bar.
         corner: 0.0,
         corner_item: 0.0,
+        pill_rows: mandara_config::BarPillRows::Single,
+        zone_rows: [1, 1, 1],
         ..base
     }
 }
@@ -119,7 +132,7 @@ pub fn from_screen(right: bool, b: Bounds<Pixels>, surface: (f32, f32), y0: f32)
 /// shows there, none while it slides away or is off.
 pub fn reserved(cfg: &ShellConfig, right: bool, output: &str, radius_scale: f32) -> f32 {
     if cfg.side_bar_on(right) && cfg.side_bars.side(right).pinned && cfg.bar_on_output(output) {
-        layout::exclusive_zone(&metrics(cfg, right, radius_scale)) + cfg.bar().window_gap()
+        layout::exclusive_zone(&metrics_on(cfg, right, output, radius_scale)) + cfg.bar().window_gap()
     } else {
         0.0
     }
@@ -365,6 +378,15 @@ mod tests {
             .flatten()
             .map(|r| to_screen(right, r, SURFACE, y0))
             .collect()
+    }
+
+    #[test]
+    fn a_side_bar_keeps_its_order_in_right_to_left_languages() {
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.side_bars.enabled = true;
+        let stack = |lang| with_language(Some(lang), || chips(&cfg, false, [&[18.0, 40.0], &[18.0], &[18.0, 18.0]]));
+        assert_eq!(stack(Lang::Ar), stack(Lang::En));
     }
 
     #[test]

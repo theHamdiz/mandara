@@ -286,6 +286,12 @@ fn matching_bus<const N: usize>(edid: &[u8; N], buses: &[u32], read: impl Fn(u32
     matches.next().is_none().then_some(bus)
 }
 
+/// Whether `connector` (`eDP-1`) is a laptop's own screen.
+/// Whether a connector is a laptop's own screen (it uses the backlight).
+pub fn is_panel(connector: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|p| connector.starts_with(p))
+}
+
 /// Connected external connectors (`HDMI-A-2`), each with its place under
 /// [`DRM_ROOT`] (`card1-HDMI-A-2`); laptop panels (eDP / LVDS / DSI) use the
 /// backlight instead.
@@ -294,7 +300,7 @@ fn external_connectors() -> Vec<(String, String)> {
     for e in std::fs::read_dir(DRM_ROOT).into_iter().flatten().flatten() {
         let file = e.file_name().to_string_lossy().to_string();
         let Some((card, connector)) = file.split_once('-') else { continue };
-        if !card.starts_with("card") || ["eDP", "LVDS", "DSI", "Writeback"].iter().any(|p| connector.starts_with(p)) {
+        if !card.starts_with("card") || is_panel(connector) || connector.starts_with("Writeback") {
             continue;
         }
         if std::fs::read_to_string(e.path().join("status")).is_ok_and(|s| s.trim() == "connected") {
@@ -337,6 +343,23 @@ fn bus_for(place: &str) -> Option<(u32, u16, u16)> {
 /// brightness. Blocks (≈ 50–150 ms per monitor).
 pub fn monitors() -> Vec<DdcMonitor> {
     external_connectors().into_iter().filter_map(|(connector, place)| bus_for(&place).map(|(bus, brightness, max)| DdcMonitor { connector, place, bus, brightness, max })).collect()
+}
+
+/// The connected external monitor named `connector`, if it answers DDC/CI
+/// and no other graphics card has one of that name. Blocks like
+/// [`monitors`], for that monitor only.
+pub fn monitor(connector: &str) -> Option<DdcMonitor> {
+    let (connector, place) = only_named(external_connectors(), connector)?;
+    let (bus, brightness, max) = bus_for(&place)?;
+    Some(DdcMonitor { connector, place, bus, brightness, max })
+}
+
+/// The connector of that name, unless a second card has one too: which of
+/// them is meant isn't known, even if only one answers.
+fn only_named(connectors: Vec<(String, String)>, name: &str) -> Option<(String, String)> {
+    let mut named = connectors.into_iter().filter(|(connector, _)| connector == name);
+    let one = named.next()?;
+    named.next().is_none().then_some(one)
 }
 
 /// `percent` within `min_percent..=100`. Never panics: a floor above 100
@@ -392,6 +415,15 @@ fn write_percent(bus: u32, max: u16, percent: f64, min_percent: u32) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_on_two_cards_names_no_monitor() {
+        let place = |card: &str, name: &str| (name.to_string(), format!("{card}-{name}"));
+        let cards = vec![place("card0", "DP-1"), place("card1", "DP-1"), place("card1", "DP-2")];
+        assert_eq!(only_named(cards.clone(), "DP-2"), Some(place("card1", "DP-2")));
+        assert_eq!(only_named(cards.clone(), "DP-1"), None);
+        assert_eq!(only_named(cards, "DP-3"), None);
+    }
 
     #[test]
     fn brightness_floor_never_panics() {

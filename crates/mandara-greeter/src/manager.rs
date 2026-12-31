@@ -14,6 +14,11 @@
 //!   (the files it changes plus a manifest); a failed step rolls back, and
 //!   [`RestorePlan`] (`mandara greeter restore latest`) undoes a switch.
 //!
+//! greetd's settings are the file its service starts it with
+//! ([`greetd_config_path`]). NixOS keeps them in the Nix store, and there the
+//! system's own configuration chooses the login screen: Mandara reads what is
+//! set up and changes nothing ([`Detection::fixed`]).
+//!
 //! On FreeBSD ([`SysRoot::freebsd`]) there is no systemd: the enabled
 //! login manager is the one whose `<name>_enable` is `YES` in rc.conf, its
 //! rc script lives in `/usr/local/etc/rc.d` or `/etc/rc.d`, and switching
@@ -323,9 +328,39 @@ impl Availability {
     }
 }
 
-/// greetd's `/etc/greetd/config.toml`.
+/// The settings greetd reads: the file its service names with `--config` (on
+/// NixOS one in the Nix store), else [`GREETD_CONFIG`].
+fn greetd_config_path(root: &SysRoot) -> String {
+    if root.freebsd() {
+        return GREETD_CONFIG.into();
+    }
+    let unit = UNIT_DIRS.iter().find_map(|d| root.read(&format!("{d}/{GREETD_UNIT}"))).unwrap_or_default();
+    let mut changes: Vec<PathBuf> = UNIT_DIRS
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.path(&format!("{d}/{GREETD_UNIT}.d"))).ok())
+        .flat_map(|entries| entries.flatten().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "conf"))
+        .collect();
+    changes.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+    // The last start line counts, as in systemd.
+    let start = |text: &str| {
+        let text = text.replace("\\\n", " ");
+        text.lines().rev().find_map(|l| Some(l.trim().strip_prefix("ExecStart")?.trim_start().strip_prefix('=')?.trim().to_string()).filter(|c| !c.is_empty()))
+    };
+    let command = changes.iter().rev().filter_map(|p| std::fs::read_to_string(p).ok()).find_map(|t| start(&t)).or_else(|| start(&unit));
+    let words = command_words(&command.unwrap_or_default());
+    let named = words.iter().enumerate().find_map(|(i, word)| match word.as_str() {
+        "-c" | "--config" => words.get(i + 1).cloned(),
+        word => word.strip_prefix("--config=").map(str::to_string),
+    });
+    named.filter(|path| path.starts_with('/')).unwrap_or_else(|| GREETD_CONFIG.into())
+}
+
+/// greetd's settings.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct GreetdConfig {
+    /// Where they are ([`greetd_config_path`]).
+    pub path: String,
     pub exists: bool,
     pub command: Option<String>,
     pub user: Option<String>,
@@ -335,14 +370,15 @@ pub struct GreetdConfig {
 
 impl GreetdConfig {
     pub fn read(root: &SysRoot) -> GreetdConfig {
-        let Some(text) = root.read(GREETD_CONFIG) else { return GreetdConfig::default() };
+        let path = greetd_config_path(root);
+        let Some(text) = root.read(&path) else { return GreetdConfig { path, ..GreetdConfig::default() } };
         match toml::from_str::<toml::Table>(&text) {
             Ok(t) => {
                 let session = t.get("default_session");
                 let get = |k: &str| session.and_then(|s| s.get(k)).and_then(|v| v.as_str()).map(str::to_string);
-                GreetdConfig { exists: true, command: get("command"), user: get("user"), error: None }
+                GreetdConfig { path, exists: true, command: get("command"), user: get("user"), error: None }
             }
-            Err(e) => GreetdConfig { exists: true, error: Some(e.to_string().trim().to_string()), ..GreetdConfig::default() },
+            Err(e) => GreetdConfig { path, exists: true, error: Some(e.to_string().trim().to_string()), ..GreetdConfig::default() },
         }
     }
 }
@@ -363,6 +399,13 @@ pub struct Detection {
 }
 
 impl Detection {
+    /// Whether the system's own configuration chooses the login screen, so
+    /// Mandara can't switch it to a `kind`: on NixOS all of it, elsewhere
+    /// greetd's settings when its service names a file of its own.
+    pub fn fixed(&self, kind: Kind) -> bool {
+        self.family == Family::NixOS || (kind == Kind::GreetdGreeter && self.greetd.path != GREETD_CONFIG)
+    }
+
     pub fn option(&self, id: &str) -> Option<&Availability> {
         self.options.iter().find(|o| o.id == id)
     }
@@ -623,6 +666,14 @@ fn greetd_installed(root: &SysRoot) -> bool {
 /// What `m` lacks on `root` (empty: ready to use). Mandara Login is this
 /// binary, so it only needs greetd and its kiosk compositor.
 pub fn missing_for(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Family) -> Vec<Missing> {
+    missing_with(root, m, kiosk, family, GreetdConfig::read(root).command.as_deref())
+}
+
+/// [`missing_for`] with the command greetd runs now: the programs it names
+/// by their full path are there for that greeter, wherever they are.
+fn missing_with(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Family, command: Option<&str>) -> Vec<Missing> {
+    let running = command.filter(|c| greeter_in_command(c) == Some(m.id)).map(command_words).unwrap_or_default();
+    let has = |name: &str| root.has_binary(name) || running.iter().any(|w| w.starts_with('/') && w.rsplit('/').next() == Some(name) && root.path(w).is_file());
     let mut out = Vec::new();
     let miss = |what: &str, package: &str| Missing { what: what.to_string(), package: package.to_string() };
     match m.kind {
@@ -632,12 +683,12 @@ pub fn missing_for(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Famil
                 let package = if family == Family::FreeBSD { String::new() } else { login_package(family, GREETD) };
                 out.push(miss(GREETD, &package));
             }
-            if !m.is_mandara() && !m.binaries.iter().any(|b| root.has_binary(b)) {
+            if !m.is_mandara() && !m.binaries.iter().any(|b| has(b)) {
                 out.push(miss(m.binaries.first().copied().unwrap_or(m.id), m.packages.for_family(family)));
             }
             let wrapper = m.command.split_whitespace().next().unwrap_or_default();
             let kiosk_prog = if m.is_mandara() { kiosk.program() } else { wrapper };
-            if (m.is_mandara() || wrapper == CAGE) && !root.has_binary(kiosk_prog) {
+            if (m.is_mandara() || wrapper == CAGE) && !has(kiosk_prog) {
                 out.push(miss(kiosk_prog, &login_package(family, kiosk_prog)));
             }
         }
@@ -688,8 +739,17 @@ pub fn detect(root: &SysRoot) -> Detection {
         Some(dm) => manager_for_unit(dm).map(|m| m.id),
         None => None,
     };
-    let options = MANAGERS.iter().map(|m| Availability { id: m.id, missing: missing_for(root, m, Kiosk::Cage, family) }).collect();
+    let options = MANAGERS.iter().map(|m| Availability { id: m.id, missing: missing_with(root, m, Kiosk::Cage, family, greetd.command.as_deref()) }).collect();
     Detection { display_manager, greetd, active, options, family }
+}
+
+/// Where to change a login screen the system chooses itself
+/// ([`Detection::fixed`]).
+fn fixed_note(d: &Detection) -> String {
+    if d.family == Family::NixOS {
+        return "NixOS chooses the login screen in its own configuration (Mandara Login: programs.mandara.greeter.enable = true;). Change it there, then rebuild.".into();
+    }
+    format!("greetd is started with its own settings, {}: change the login screen there.", d.greetd.path)
 }
 
 /// `greeter list`: the active login screen and every choice.
@@ -697,7 +757,7 @@ pub fn describe_list(d: &Detection) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "Login screen now: {}", d.active_label());
     if let Some(e) = &d.greetd.error {
-        let _ = writeln!(s, "  warning: {GREETD_CONFIG} doesn't parse: {e}");
+        let _ = writeln!(s, "  warning: {} doesn't parse: {e}", d.greetd.path);
     }
     let _ = writeln!(s);
     for o in &d.options {
@@ -716,6 +776,10 @@ pub fn describe_list(d: &Detection) -> String {
         }
         notes.extend(o.missing.iter().map(Missing::describe));
         let _ = writeln!(s, "  {mark} {:<10} {:<14} {:<16} {}", m.id, m.name, kind, notes.join(" · "));
+    }
+    if d.fixed(Kind::GreetdGreeter) {
+        let _ = writeln!(s, "\n{}", fixed_note(d));
+        return s;
     }
     let _ = writeln!(s, "\nSwitch with: sudo mandara greeter use <id> --apply  (--dry-run shows the plan)");
     s
@@ -1002,6 +1066,9 @@ impl SwitchPlan {
             format!("unknown login manager {id:?} (one of: {})", ids.join(", "))
         })?;
         let detection = detect(root);
+        if detection.fixed(target.kind) {
+            return Ok(Self::fixed(root, target, kiosk, exe, detection));
+        }
         let mut errors: Vec<String> = missing_for(root, target, kiosk, detection.family).iter().map(Missing::describe).collect();
         let mut warnings = Vec::new();
         let mut writes = Vec::new();
@@ -1095,6 +1162,30 @@ impl SwitchPlan {
             errors,
             warnings,
         })
+    }
+
+    /// The plan where the system chooses its login screen itself: nothing to
+    /// do for the active one, refused for any other.
+    fn fixed(root: &SysRoot, target: &'static LoginManager, kiosk: Kiosk, exe: PathBuf, detection: Detection) -> SwitchPlan {
+        let already_active = detection.active == Some(target.id);
+        SwitchPlan {
+            target,
+            kiosk,
+            greeter: crate::install::greeter_exe(root, &exe),
+            exe,
+            greeter_user: detection.greetd.user.clone().unwrap_or_else(|| DEFAULT_GREETER_USER.into()),
+            writes: Vec::new(),
+            install_mandara: false,
+            new_unit: detection.display_manager.as_deref().map(unit_of),
+            commands: Vec::new(),
+            undo: Vec::new(),
+            already_active,
+            console: None,
+            refresh_only: false,
+            errors: if already_active { Vec::new() } else { vec![fixed_note(&detection)] },
+            warnings: Vec::new(),
+            detection,
+        }
     }
 
     /// Narrows the plan to an update's refresh of Mandara Login: no service
@@ -1191,7 +1282,7 @@ impl SwitchPlan {
             if self.refresh_only {
                 let _ = writeln!(s, "  Undo: sudo mandara greeter restore <id> (the id is printed when it is done)");
             } else {
-                let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest");
+                let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest --apply");
             }
         }
         for e in &self.errors {
@@ -1337,7 +1428,9 @@ impl SwitchPlan {
         } else {
             let _ = writeln!(s, "\n{} is now the login screen. {TAKES_EFFECT}", self.target.name);
         }
-        let _ = write!(s, "Undo: sudo mandara greeter restore {}", backup.id);
+        // `--apply` also switches the services back, where any were switched.
+        let services = if apply && !self.commands.is_empty() { " --apply" } else { "" };
+        let _ = write!(s, "Undo: sudo mandara greeter restore {}{services}", backup.id);
         Ok(Applied::Done(s))
     }
 }

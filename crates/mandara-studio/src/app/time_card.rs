@@ -400,7 +400,7 @@ impl TimeCard {
             .row()
             .items_center()
             .gap(px(GROUP_ROW_GAP_PX))
-            .child(super::grouped::tile(ic, ok, p))
+            .child(super::grouped::mark(ic, if ok { p.primary } else { p.on_surface_variant }))
             .child(
                 div()
                     .flex_1()
@@ -409,7 +409,7 @@ impl TimeCard {
                     .flex_col()
                     .gap(px(SPACE_3_PX))
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(p.on_surface.hsla()).child(name))
-                    .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(sub)),
+                    .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(sub))),
             )
             .children(control)
             .into_any_element()

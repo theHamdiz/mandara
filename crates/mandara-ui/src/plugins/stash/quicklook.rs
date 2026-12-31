@@ -3,6 +3,8 @@
 //! the preview's physical size (never full size); text is read up to a
 //! bound. Everything it holds goes when it closes (Space, Escape, a click).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::Arc;
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
@@ -53,8 +55,12 @@ pub fn is_open(cx: &App) -> bool {
 pub fn close(cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
     let Some(Handle(h)) = e.update(cx, |s, cx| {
-        cx.notify();
-        s.quicklook.take()
+        let open = s.quicklook.take();
+        // Asked before every preview opens, too: nothing changed then.
+        if open.is_some() {
+            cx.notify();
+        }
+        open
     }) else {
         return;
     };
@@ -143,10 +149,10 @@ impl QuickLook {
             self.content = Content::Info;
             return;
         };
-        let item = self.item.id;
+        let (item, moved) = (self.item.id, self.item.moved);
         let task = cx.background_executor().spawn(async move {
             match job {
-                Job::Picture(path) => thumbs::decode(&path, thumbs::Key { item, w, h, cover: false }).map(Content::Picture).unwrap_or_else(|| Content::Failed(t("This picture can't be shown").to_string())),
+                Job::Picture(path) => thumbs::decode(&path, thumbs::Key { item, moved, w, h, cover: false }).map(Content::Picture).unwrap_or_else(|| Content::Failed(t("This picture can't be shown").to_string())),
                 Job::Text(path) => match store::read_head(&path, TEXT_MAX) {
                     Ok(bytes) => Content::Text(super::model::decode_text(&bytes).into()),
                     Err(e) => Content::Failed(e.to_string()),

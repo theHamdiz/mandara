@@ -150,11 +150,17 @@ pub fn apply_synonyms(apps: &mut [App], language: mandara_i18n::Lang) {
 }
 
 /// Parses the `[Desktop Action <id>]` groups named in `Actions=`, in that
-/// order (actions without a name or command are skipped).
-pub fn parse_desktop_actions(text: &str) -> Vec<DesktopAction> {
+/// order, named in the language `lang` where the entry translates them
+/// (actions without a name or command are skipped).
+pub fn parse_desktop_actions(text: &str, lang: &str) -> Vec<DesktopAction> {
     let Some(entry) = parse_desktop_entry(text) else { return Vec::new() };
     let ids: Vec<&str> = entry.get("Actions").map(|a| a.split(';').map(str::trim).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-    let mut found: HashMap<String, (Option<String>, Option<String>)> = HashMap::new();
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let translated = format!("Name[{lang}]");
+    // Its name, its translated name and its command.
+    let mut found: HashMap<String, [Option<String>; 3]> = HashMap::new();
     let mut current: Option<String> = None;
     for line in text.lines() {
         let line = line.trim();
@@ -165,15 +171,16 @@ pub fn parse_desktop_actions(text: &str) -> Vec<DesktopAction> {
         let (Some(id), Some((k, v))) = (current.as_ref(), line.split_once('=')) else { continue };
         let slot = found.entry(id.clone()).or_default();
         match k.trim() {
-            "Name" if slot.0.is_none() => slot.0 = Some(v.trim().to_string()),
-            "Exec" if slot.1.is_none() => slot.1 = Some(v.trim().to_string()),
+            "Name" if slot[0].is_none() => slot[0] = Some(v.trim().to_string()),
+            k if k == translated && slot[1].is_none() => slot[1] = Some(v.trim().to_string()),
+            "Exec" if slot[2].is_none() => slot[2] = Some(mandara_config::apps::unescaped(v.trim())),
             _ => {}
         }
     }
     ids.into_iter()
-        .filter_map(|id| match found.get(id) {
-            Some((Some(name), Some(exec))) => Some(DesktopAction { id: id.to_string(), name: name.clone(), exec: exec.clone() }),
-            _ => None,
+        .filter_map(|id| {
+            let [name, translated, exec] = found.get(id)?;
+            Some(DesktopAction { id: id.to_string(), name: translated.as_ref().or(name.as_ref())?.clone(), exec: exec.clone()? })
         })
         .collect()
 }
@@ -290,19 +297,20 @@ pub(crate) fn discover_in_for(roots: &[PathBuf], language: mandara_i18n::Lang, t
             }
             let lang = language.code();
             let (Some(name), Some(exec)) = (localized(&map, "Name", lang), map.get("Exec")) else { continue };
+            let exec = mandara_config::apps::unescaped(exec);
             // English keywords stay searchable next to the translated ones.
             let keywords = [map.get("Keywords"), map.get(&format!("Keywords[{lang}]"))].into_iter().flatten().cloned().collect::<Vec<_>>().join(";");
             apps.push(App {
                 id,
                 name: name.clone(),
                 comment: localized(&map, "Comment", lang).or_else(|| localized(&map, "GenericName", lang)).cloned().unwrap_or_default(),
-                exec: exec.clone(),
+                origin: AppOrigin::of(&path, &exec),
+                exec,
                 icon: map.get("Icon").and_then(|icon| crate::icon_theme::resolve(icon, theme, false).map(|icon| icon.path)),
                 keywords: keywords.replace(';', " "),
                 terminal: flag("Terminal"),
                 wm_class: map.get("StartupWMClass").filter(|c| !c.is_empty()).cloned(),
-                actions: parse_desktop_actions(&text),
-                origin: AppOrigin::of(&path, exec),
+                actions: parse_desktop_actions(&text, lang),
                 categories: map.get("Categories").cloned().unwrap_or_default(),
                 synonyms: Box::default(),
             });
@@ -341,6 +349,21 @@ pub fn icon_for_app_id(app_id: &str, prefer_symbolic: bool) -> Option<crate::ico
     icon_from_index(&entry_index(), &aliased(app_id), None, prefer_symbolic)
 }
 
+/// The icon `name` stands for, else that of the first of `app_ids` with one.
+/// One installed under any of them wins over one Mandara carries.
+pub fn icon_for_name_or_app<'a>(name: &str, app_ids: impl IntoIterator<Item = &'a str>) -> Option<crate::icon_theme::ResolvedIcon> {
+    let mut carried = None;
+    let named = std::iter::once_with(|| crate::icon_theme::resolve(name, None, false));
+    named.chain(app_ids.into_iter().map(|id| icon_for_app_id(id, false))).flatten().find_map(|icon| {
+        if icon.carried() {
+            carried.get_or_insert(icon);
+            return None;
+        }
+        Some(icon)
+    })
+    .or(carried)
+}
+
 pub(crate) fn icon_from_index(index: &EntryIndex, app_id: &str, theme: Option<&str>, prefer_symbolic: bool) -> Option<crate::icon_theme::ResolvedIcon> {
     let key = app_id.to_lowercase();
     // Reverse-DNS ids (`org.mandara.studio`) only match exactly: their last
@@ -351,7 +374,9 @@ pub(crate) fn icon_from_index(index: &EntryIndex, app_id: &str, theme: Option<&s
         .into_iter()
         .flatten()
         .collect();
-    names.iter().find_map(|n| crate::icon_theme::resolve(n, theme, prefer_symbolic)).or_else(|| own_icon(&key))
+    // An icon installed under any of the names wins over one Mandara carries.
+    let found = |carried: bool| names.iter().find_map(|n| crate::icon_theme::resolve(n, theme, prefer_symbolic).filter(|icon| icon.carried() == carried));
+    found(false).or_else(|| found(true)).or_else(|| own_icon(&key))
 }
 
 /// Mandara's own windows show its logo, also where its icon file isn't
@@ -428,52 +453,7 @@ pub(crate) fn build_entry_index() -> EntryIndex {
     EntryIndex { icons, names }
 }
 
-/// Splits an `Exec` value into argv per the Desktop Entry spec: double
-/// quotes group, and inside them `\"`, `\``, `\$` and `\\` escape; field
-/// codes (`%f`, `%U`, …) are dropped and `%%` becomes `%`.
-pub fn parse_exec(exec: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut cur = String::new();
-    let mut in_quotes = false;
-    let mut has_token = false;
-    let mut chars = exec.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                in_quotes = !in_quotes;
-                has_token = true;
-            }
-            '\\' if in_quotes => {
-                if let Some(&n) = chars.peek()
-                    && matches!(n, '"' | '`' | '$' | '\\')
-                {
-                    cur.push(n);
-                    chars.next();
-                } else {
-                    cur.push(c);
-                }
-            }
-            c if c.is_whitespace() && !in_quotes => {
-                if has_token {
-                    args.push(std::mem::take(&mut cur));
-                    has_token = false;
-                }
-            }
-            c => {
-                cur.push(c);
-                has_token = true;
-            }
-        }
-    }
-    if has_token {
-        args.push(cur);
-    }
-    args.into_iter()
-        .filter(|a| !(a.len() == 2 && a.starts_with('%') && a != "%%"))
-        .map(|a| a.replace("%%", "%"))
-        .filter(|a| !a.is_empty())
-        .collect()
-}
+pub use mandara_config::apps::{command_words, exec_words as parse_exec};
 
 /// Terminals tried, in order, for `Terminal=true` apps when neither the
 /// launcher setting nor `$TERMINAL` names one: `(program, flag that runs
@@ -494,18 +474,25 @@ pub fn on_path(program: &str) -> bool {
 pub fn terminal_prefix(configured: &str) -> Vec<String> {
     let configured = configured.trim();
     if !configured.is_empty() {
-        let words = parse_exec(configured);
+        let words = command_words(configured);
         // A bare program name gets its own "run this" flag (`wezterm start
         // --`, `gnome-terminal --`), else the usual `-e`.
         return if words.len() == 1 { with_run_flag(&words[0]) } else { words };
     }
     if let Ok(term) = std::env::var("TERMINAL")
-        && !term.trim().is_empty()
+        && command_words(&term).first().is_some_and(|program| !program.is_empty())
     {
-        return with_run_flag(term.trim());
+        return named_prefix(&term);
     }
     let (program, flag) = TERMINALS.iter().find(|(p, _)| on_path(p)).copied().unwrap_or(TERMINALS[0]);
     std::iter::once(program.to_string()).chain(flag.split_whitespace().map(str::to_string)).collect()
+}
+
+/// [`terminal_prefix`] for a `$TERMINAL`, which may hold options
+/// (`kitty --single-instance`) but no flag that runs a command.
+fn named_prefix(terminal: &str) -> Vec<String> {
+    let words = command_words(&mandara_config::apps::running_a_command(terminal.trim().to_string()));
+    if words.len() == 1 { with_run_flag(&words[0]) } else { words }
 }
 
 /// `program` plus the flag that makes it run a command, from
@@ -807,12 +794,43 @@ mod tests {
     }
 
     #[test]
+    fn an_installed_icon_wins_over_a_carried_one_named_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("installed.png");
+        std::fs::write(&file, b"png").unwrap();
+        // The entry's icon name comes first, and only Mandara has that one.
+        let id = file.to_string_lossy().to_lowercase();
+        let index = EntryIndex { icons: HashMap::from([(id, crate::launcher_art::CON.id.to_string())]), names: HashMap::new() };
+        let icon = icon_from_index(&index, &file.to_string_lossy(), Some("no-such-theme"), false).unwrap();
+        assert!(!icon.carried(), "{}", icon.path.display());
+    }
+
+    #[test]
+    fn a_name_only_mandara_has_an_icon_for_leaves_room_for_the_apps_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("installed.png");
+        std::fs::write(&file, b"png").unwrap();
+        let (con, file) = (crate::launcher_art::CON.id, file.to_string_lossy().into_owned());
+        // An absolute path resolves as itself, like an entry's `Icon=/…`.
+        assert_eq!(icon_for_name_or_app(con, [file.as_str()]).unwrap().path, PathBuf::from(&file));
+        assert_eq!(icon_for_name_or_app(&file, [con]).unwrap().path, PathBuf::from(&file));
+        assert!(icon_for_name_or_app(con, []).is_some());
+        assert!(icon_for_name_or_app("", []).is_none());
+    }
+
+    #[test]
     fn configured_terminals_get_their_run_flag() {
         assert_eq!(terminal_prefix("wezterm"), ["wezterm", "start", "--"]);
         assert_eq!(terminal_prefix("/usr/bin/gnome-terminal"), ["/usr/bin/gnome-terminal", "--"]);
         assert_eq!(terminal_prefix("ghostty"), ["ghostty", "-e"]);
         assert_eq!(terminal_prefix("myterm"), ["myterm", "-e"], "unknown: -e");
         assert_eq!(terminal_prefix("kitty --single-instance -e"), ["kitty", "--single-instance", "-e"], "a full command is used as written");
+        // `$TERMINAL` may hold options too.
+        assert_eq!(named_prefix("foot --app-id 'x'"), ["foot", "--app-id", "'x'", "-e"]);
+        assert_eq!(named_prefix(r#""/a b/kitty" --single-instance"#), ["/a b/kitty", "--single-instance", "-e"]);
+        assert_eq!(named_prefix("wezterm --config-file /a.lua"), ["wezterm", "--config-file", "/a.lua", "start", "--"]);
+        assert_eq!(named_prefix("gnome-terminal"), ["gnome-terminal", "--"]);
+        assert_eq!(named_prefix("xterm -e"), ["xterm", "-e"]);
         let opts = mandara_config::workflow::LaunchOptions { terminal: "wezterm".into(), ..Default::default() };
         assert_eq!(launch_argv("htop", true, &opts), ["wezterm", "start", "--", "htop"]);
     }
@@ -864,13 +882,34 @@ mod tests {
         assert_eq!(strip_field_codes("echo 100%% %f"), "echo 100%");
     }
 
+    /// A path with `$` is escaped twice in an entry: as a desktop entry's
+    /// value, then inside the quotes of its `Exec`.
+    #[test]
+    fn an_apps_command_is_decoded_as_its_entry_wrote_it() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("applications")).unwrap();
+        let text = "[Desktop Entry]\nType=Application\nName=Con\nExec=\"/a \\\\$b/con\" -x %U\nActions=new;\n[Desktop Action new]\nName=New\nExec=\"/a \\\\$b/con\" --new\n";
+        std::fs::write(root.path().join("applications/con.desktop"), text).unwrap();
+        let apps = discover_in(&[root.path().into()]);
+        assert_eq!(parse_exec(&apps[0].exec), ["/a $b/con", "-x"]);
+        assert_eq!(parse_exec(&apps[0].actions[0].exec), ["/a $b/con", "--new"]);
+    }
+
     #[test]
     fn desktop_actions_follow_the_actions_key() {
         let text = "[Desktop Entry]\nName=Fox\nExec=fox %u\nActions=new-window;private;broken;\n[Desktop Action private]\nName=New Private Window\nExec=fox --private\n[Desktop Action new-window]\nName=New Window\nExec=fox --new\n[Desktop Action broken]\nName=Nope\n";
-        let actions = parse_desktop_actions(text);
+        let actions = parse_desktop_actions(text, "en");
         assert_eq!(actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["New Window", "New Private Window"]);
         assert_eq!(actions[1].exec, "fox --private");
-        assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n").is_empty());
+        assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n", "en").is_empty());
+    }
+
+    #[test]
+    fn desktop_actions_are_named_in_mandaras_language() {
+        let text = "[Desktop Entry]\nName=Fox\nName[ar]=ثعلب\nExec=fox\nActions=private;profiles;\n[Desktop Action private]\nName=New Private Window\nName[ar]=نافذة خاصة جديدة\nExec=fox --private\n[Desktop Action profiles]\nName=Open Profile Manager\nExec=fox -P\n";
+        let names = |lang| parse_desktop_actions(text, lang).into_iter().map(|a| a.name).collect::<Vec<_>>();
+        assert_eq!(names("ar"), ["نافذة خاصة جديدة", "Open Profile Manager"], "an untranslated one keeps its own name");
+        assert_eq!(names("en"), ["New Private Window", "Open Profile Manager"]);
     }
 
     /// The pid of this process's child running `sleep <seconds>`, if it runs.

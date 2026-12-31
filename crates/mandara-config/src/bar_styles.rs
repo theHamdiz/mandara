@@ -438,7 +438,9 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     if style.rail().is_some() && !cfg.side_bar_on(false) {
         return false;
     }
+    let hidden = crate::bar_items::hidden(cfg);
     cfg.bar_mut().style_items = style.fit_items(cfg, false);
+    hidden.keep(cfg);
     true
 }
 
@@ -875,8 +877,10 @@ impl BarStyle {
     /// items stay; see [`Self::zones`]). A style set before is cleared
     /// first, so nothing of it lingers.
     pub fn apply(self, cfg: &mut ShellConfig) {
+        let hidden = crate::bar_items::hidden(cfg);
         self.apply_look(cfg);
         cfg.bar_mut().style_items = self.fit_items(cfg, true);
+        hidden.keep(cfg);
     }
 
     /// Applies the style's look like [`Self::apply`] but leaves the items
@@ -1202,6 +1206,7 @@ pub fn clear(cfg: &mut ShellConfig) {
     let Some(style) = cfg.bar_mut().style.take() else {
         return;
     };
+    let hidden = crate::bar_items::hidden(cfg);
     give_back_items(cfg);
     let d = BarConfig::default();
     let bar = cfg.bar_mut();
@@ -1265,6 +1270,8 @@ pub fn clear(cfg: &mut ShellConfig) {
         sb.chip_fill = d.chip_fill;
         sb.right.enabled = d.right.enabled;
     }
+    // Last: the rail is gone by now, so its items are hidden on the bar.
+    hidden.keep(cfg);
     if let Some(colors) = kept {
         colors.restore(cfg.bar_mut());
     }

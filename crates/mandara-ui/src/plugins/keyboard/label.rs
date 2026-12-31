@@ -1,5 +1,7 @@
 //! Keyboard badge labels are resolved only after the reported or custom name changes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::SharedString;
 
 /// Letters kept from an unknown layout's name.

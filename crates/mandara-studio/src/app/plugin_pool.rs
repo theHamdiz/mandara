@@ -1,4 +1,4 @@
-//! Studio → Bars → Bar → Layout designer: the plugin pool under the bar's zones.
+//! Studio → Bars → Items → Layout designer: the plugin pool under the bar's zones.
 //!
 //! Every plugin that can sit on the bar, in equal cells on an aligned grid,
 //! grouped by category (a category rail on wide windows, chips on narrow
@@ -384,7 +384,7 @@ impl StudioView {
         cx.notify();
     }
 
-    /// The plugin pool (Studio → Bars → Bar → Layout designer).
+    /// The plugin pool (Studio → Bars → Items → Layout designer).
     pub(super) fn plugin_pool(
         &mut self,
         cfg: &ShellConfig,
@@ -901,6 +901,7 @@ impl StudioView {
             Nudge(isize),
             To(Lane),
             Remove,
+            Hide(bool),
             Open(ModalView),
         }
         let mut items: Vec<Option<(&'static str, String, Act, bool)>> = Vec::new();
@@ -946,6 +947,15 @@ impl StudioView {
         }
         if !on_tab {
             items.push(None);
+        }
+        if menu.from.can_hide() {
+            let hidden = menu.from.hides(cfg, &menu.id);
+            items.push(Some((
+                if hidden { "eye" } else { "eye-off" },
+                if hidden { t("Show") } else { t("Hide") }.to_string(),
+                Act::Hide(!hidden),
+                false,
+            )));
         }
         if placed && !on_tab {
             items.push(Some((
@@ -1030,6 +1040,7 @@ impl StudioView {
                                 }
                                 Act::To(to) => place(&id, from, to, None, cx),
                                 Act::Remove => place(&id, from, Lane::Tray, None, cx),
+                                Act::Hide(hide) => super::designer::set_hidden(&id, from, hide, cx),
                                 Act::Open(view) => {
                                     this.close_plugin_menu(cx);
                                     this.open_plugin(&id, view, window, cx);
@@ -1129,9 +1140,15 @@ pub(crate) fn zone_of(cfg: &ShellConfig, id: &str) -> Option<Lane> {
     None
 }
 
-/// A zone's name: the bar's ends are its top and bottom when it stands on
-/// a side of the screen.
+/// A zone's name, by the side of the screen it is on: the bar's ends are its
+/// top and bottom when it stands on a side edge, and a right-to-left
+/// language's bar starts on the right.
 pub(crate) fn zone_title(lane: Lane, vertical: bool) -> &'static str {
+    let lane = match lane {
+        Lane::Left if !vertical && mandara_ui::bidi::rtl() => Lane::Right,
+        Lane::Right if !vertical && mandara_ui::bidi::rtl() => Lane::Left,
+        lane => lane,
+    };
     match (lane, vertical) {
         (Lane::Left, false) => tk("Left"),
         (Lane::Center, false) => tk("Center"),
@@ -1139,9 +1156,9 @@ pub(crate) fn zone_title(lane: Lane, vertical: bool) -> &'static str {
         (Lane::Left, true) => tk("Top"),
         (Lane::Center, true) => tk("Middle"),
         (Lane::Right, true) => tk("Bottom"),
-        (Lane::Side(false, _), _) => tk("Left side bar"),
-        (Lane::Side(true, _), _) => tk("Right side bar"),
-        (Lane::Sidebar | Lane::Tab(_), _) => tk("Sidebar"),
+        (Lane::Side(false, _), _) => tk("Left regular sidebar"),
+        (Lane::Side(true, _), _) => tk("Right regular sidebar"),
+        (Lane::Sidebar | Lane::Tab(_), _) => tk("Widget sidebar"),
         (Lane::Tray, _) => tk("Not placed"),
     }
 }
@@ -1165,6 +1182,16 @@ pub(crate) fn nudge_in(c: &mut ShellConfig, lane: Lane, id: &str, delta: isize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zone is named by the side of the screen it is on.
+    #[test]
+    fn a_right_to_left_bar_names_its_zones_by_their_side() {
+        use mandara_i18n::{Lang, with_language};
+        let names = |lang, vertical| with_language(Some(lang), || [Lane::Left, Lane::Center, Lane::Right].map(|lane| zone_title(lane, vertical)));
+        assert_eq!(names(Lang::En, false), ["Left", "Center", "Right"]);
+        assert_eq!(names(Lang::Ar, false), ["Right", "Center", "Left"]);
+        assert_eq!(names(Lang::Ar, true), ["Top", "Middle", "Bottom"]);
+    }
 
     fn index() -> PoolIndex {
         PoolIndex::build(

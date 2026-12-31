@@ -43,17 +43,18 @@ jobs:
           # Ubuntu's mirrors sometimes stop resolving for a few minutes: retry
           # the whole update + install with growing pauses (up to ~5 min).
           for attempt in 1 2 3 4 5 6; do
-            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential pkg-config cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev && break
+            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential nasm pkg-config cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev && break
             [ "$attempt" = 6 ] && exit 1
             echo "apt-get failed (attempt $attempt); retrying in $((attempt * 20)) s"
             sleep $((attempt * 20))
           done
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.arch }}
 
@@ -77,14 +78,10 @@ jobs:
           ./target/debug/mandara-wallgen --companion-info
           ./target/debug/mandara-boot-look --companion-info
 
-      # The default build uses the tuned system allocator (pure Rust); the C
-      # allocators (mimalloc, jemalloc — built with the cc toolchain above)
-      # stay selectable and must keep building.
-      - name: Alternative allocators
-        run: |
-          for f in alloc-mimalloc alloc-mimalloc-v2 alloc-jemalloc alloc-system; do
-            cargo check --locked -p mandara-app --no-default-features --features "$f"
-          done
+      # The default build tunes the system allocator; the untuned one must
+      # keep building for comparisons.
+      - name: Untuned system allocator
+        run: cargo check --locked -p mandara-app --no-default-features
 
       # Warnings are errors ([workspace.lints] in Cargo.toml): any rustc or
       # clippy warning fails the build, so this step gates the PR.
@@ -111,7 +108,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e RUSTFLAGS="-C target-feature=-crt-static" \
             public.ecr.aws/docker/library/rust:1-alpine sh -euc '
-              apk add --no-cache build-base pkgconf cmake perl git \
+              apk add --no-cache build-base nasm pkgconf cmake perl git \
                 wayland-dev libxkbcommon-dev vulkan-loader-dev fontconfig-dev freetype-dev linux-pam-dev
               git config --global --add safe.directory /src
               cargo build --locked -p mandara-app -p mandara-agent -p mandara-wallgen -p mandara-boot-look
@@ -140,18 +137,19 @@ jobs:
           # Ubuntu's mirrors sometimes stop resolving for a few minutes: retry
           # the whole update + install with growing pauses (up to ~5 min).
           for attempt in 1 2 3 4 5 6; do
-            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pkg-config libfontconfig-dev libfreetype-dev && break
+            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends nasm pkg-config libfontconfig-dev libfreetype-dev && break
             [ "$attempt" = 6 ] && exit 1
             echo "apt-get failed (attempt $attempt); retrying in $((attempt * 20)) s"
             sleep $((attempt * 20))
           done
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: x86_64-unknown-freebsd
           components: clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: freebsd
 
@@ -194,7 +192,7 @@ jobs:
           keep-free-gb: "24"
           min-gb: "16"
 
-      - uses: cachix/install-nix-action@v32
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - name: Reserve runner memory
         uses: ./.github/actions/nix-build-limits
@@ -227,10 +225,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: wasm32-wasip2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
@@ -268,7 +267,7 @@ jobs:
             [ -n "$title" ] || bad "$url has no title"
             [ "$(grep -o '<h1' "$page" | wc -l)" = 1 ] || bad "$url needs one headline"
             card="$(first '(?<=<meta property="og:image" content="https://mandara.sh/)[^"]*' "$page")"
-            [ -n "$card" ] && [ -f "_site/$card" ] || bad "$url has no sharing card"
+            { [ -n "$card" ] && [ -f "_site/$card" ]; } || bad "$url has no sharing card"
             perl -0777 -ne 'print "$1\n" while m{<script type="application/ld\+json">(.*?)</script>}sg' "$page" | jq -e . > data.json || bad "$url has broken structured data"
             [ -s data.json ] || bad "$url has no structured data"
           done

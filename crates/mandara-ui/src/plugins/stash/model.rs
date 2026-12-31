@@ -12,7 +12,9 @@
 //! folder until the cache limit evicts it (oldest first); an open shelf's
 //! files are never evicted without asking.
 
-use std::path::{Path, PathBuf};
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
+use std::path::PathBuf;
 
 use mandara_config::stash::ShelfView;
 use serde::{Deserialize, Serialize};
@@ -81,6 +83,10 @@ pub struct Item {
     pub id: u64,
     /// Seconds since the epoch.
     pub added: u64,
+    /// How often its file moved since Stash started: an icon or a picture
+    /// looked up before the last time isn't its any more.
+    #[serde(skip)]
+    pub moved: u32,
     #[serde(flatten)]
     pub kind: ItemKind,
 }
@@ -91,6 +97,7 @@ pub struct Item {
 pub enum ItemKind {
     /// A file or folder, by reference.
     File {
+        #[serde(with = "path_text")]
         path: PathBuf,
         #[serde(default)]
         dir: bool,
@@ -129,6 +136,28 @@ pub enum ItemKind {
     },
     /// Anything else, as raw bytes with its MIME type.
     Data { blob: String, mime: String, bytes: u64 },
+}
+
+/// A path in the state file: as it is, or as a `file://` URI where its name
+/// isn't UTF-8, which JSON has no text for. Items' paths are absolute, so none
+/// begins like a URI by itself.
+mod path_text {
+    use std::path::{Path, PathBuf};
+
+    use mandara_services::shelf::{file_uri, file_uri_path};
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+        match path.to_str() {
+            Some(path) => to.serialize_str(path),
+            None => to.serialize_str(&file_uri(path)),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<PathBuf, D::Error> {
+        let text = String::deserialize(from)?;
+        Ok(file_uri_path(&text).unwrap_or_else(|| text.into()))
+    }
 }
 
 impl ItemKind {
@@ -554,46 +583,7 @@ pub fn extension_for(mime: &str) -> &'static str {
 
 // ── URIs ─────────────────────────────────────────────────────────────────
 
-/// A `file://` URI's path (percent-decoded), or `None` for other URIs.
-pub fn file_uri_path(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    // `file://host/path`: only the local host.
-    let path = if rest.starts_with('/') { rest } else { rest.strip_prefix("localhost").filter(|p| p.starts_with('/'))? };
-    let bytes = percent_decode(path)?;
-    use std::os::unix::ffi::OsStringExt as _;
-    Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
-}
-
-fn percent_decode(s: &str) -> Option<Vec<u8>> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    Some(out)
-}
-
-/// `path` as a `file://` URI (RFC 8089, percent-encoded).
-pub fn file_uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt as _;
-    let mut out = String::from("file://");
-    for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~/!$&'()*+,;=:@".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
+pub use mandara_services::shelf::{file_uri, file_uri_path};
 
 // ── What a drag out offers ───────────────────────────────────────────────
 

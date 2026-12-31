@@ -1,19 +1,13 @@
-//! Studio → Bars → Sidebars: what each side edge holds, then the settings
-//! of what is there. A side bar is a slim bar of items, like the top bar
-//! standing on its side; the sidebar is the slide-out panel of tabs and
-//! cards. The picker at the top gives each edge one of them or nothing
-//! ([`mandara_config::side_edges`] keeps the rules), and the sections below
-//! show only what applies: "Side bar on the left/right" (its settings and
-//! layout designer) and "Sidebar panel" (its tabs, cards and look).
-
-use std::cell::Cell;
-use std::rc::Rc;
-use std::time::Duration;
+//! Studio → Bars → Sidebars: what each side edge holds, then what is there.
+//! A side bar is a slim bar of items, like the top bar standing on its side;
+//! the sidebar is the slide-out panel of tabs and cards. The picker at the
+//! top gives each edge one of them or nothing
+//! ([`mandara_config::side_edges`] keeps the rules). Under it is one of the
+//! two at a time: what it holds, or its settings, so nothing else is built.
 
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, Div, FontWeight, Global, InteractiveElement,
-    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window,
-    canvas, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, ClickEvent, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use mandara_config::side_edges::{EdgeBlock, EdgeUse};
 use mandara_config::{BarPosition, ShellConfig};
@@ -25,6 +19,7 @@ use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
 use super::super::StudioView;
+use super::super::choice::{ChoiceItem, Room, SETTING_CHOICE, segmented};
 use super::super::compositor_page::{button, card, heading};
 use crate::registry::bars::{BarsTab, SidebarsPart};
 use crate::registry::{self, Section, Setting};
@@ -51,37 +46,6 @@ const PREVIEW_INSET_PX: f32 = SPACE_4_PX;
 const PREVIEW_GAP_PX: f32 = SPACE_3_PX;
 /// An option that can't be chosen right now.
 const BLOCKED_ALPHA: f32 = ALPHA_45;
-
-/// Deep links: frames to wait for a section's anchor before scrolling,
-/// the re-check delay meanwhile, when to give up (the section isn't
-/// drawn), and the space kept above it.
-const ANCHOR_FRAMES: u8 = 2;
-const ANCHOR_SETTLE: Duration = Duration::from_millis(32);
-const ANCHOR_GIVE_UP: u8 = 60;
-const SCROLL_MARGIN_PX: f32 = SPACE_12_PX;
-
-/// A deep-linked section to scroll to, and where it was painted. Anchors
-/// are recorded only while a scroll waits.
-#[derive(Default)]
-struct Nav {
-    pending: Option<(SidebarsPart, u8)>,
-    anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
-}
-impl Global for Nav {}
-
-fn nav(cx: &mut gpui::App) -> &mut Nav {
-    cx.default_global::<Nav>()
-}
-
-/// Drops a deep link's scroll that hasn't happened yet: picking a tab by
-/// hand starts it at the top, and a later visit never jumps.
-pub(super) fn forget_scroll(cx: &mut gpui::App) {
-    if cx.has_global::<Nav>() {
-        let nav = cx.global_mut::<Nav>();
-        nav.pending = None;
-        nav.anchor.set(None);
-    }
-}
 
 /// The sidebar's look the power dock (attachment, margin, corners,
 /// opacity) and the cards in panels (radius, padding) share, so it stays
@@ -118,61 +82,27 @@ fn shows(setting: &Setting, part: SidebarsPart, cfg: &ShellConfig) -> bool {
     }
 }
 
-/// The side bar section's title for the edges holding one.
-fn side_bar_title(left: bool, right: bool) -> &'static str {
-    match (left, right) {
-        (true, true) => tk("Side bars on the left and right"),
-        (true, false) => tk("Side bar on the left"),
-        (false, true) => tk("Side bar on the right"),
-        (false, false) => tk("Side bar"),
-    }
+/// What the tab shows under the picker.
+#[derive(Default)]
+pub struct SidebarsView {
+    /// The side bars or the sidebar; `None` until one is picked: whichever
+    /// an edge holds.
+    part: Option<SidebarsPart>,
+    /// Its settings instead of what it holds.
+    settings: bool,
 }
 
 impl StudioView {
-    /// Opens Bars → Sidebars scrolled to `part` (`mandara studio
+    /// Opens Bars → Sidebars on `part` (`mandara studio
     /// bars/sidebars/<side-bar|sidebar>`, and the former tabs' routes).
     pub fn show_sidebars_part(&mut self, part: SidebarsPart, cx: &mut Context<Self>) {
         self.show_bars_tab(BarsTab::Sidebars, cx);
-        let nav = nav(cx);
-        nav.pending = Some((part, 0));
-        nav.anchor.set(None);
+        self.sidebars = SidebarsView { part: Some(part), settings: false };
         cx.notify();
     }
 
-    /// Scrolls to the waiting section once it has been laid out; gives up
-    /// when it never draws.
-    fn sidebars_scroll(&mut self, cx: &mut Context<Self>) {
-        let Some((part, frames)) = nav(cx).pending else {
-            return;
-        };
-        let anchor = nav(cx).anchor.get();
-        let viewport = self.content_scroll.bounds();
-        match anchor {
-            Some(b) if frames >= ANCHOR_FRAMES && viewport.size.height > px(0.0) => {
-                let offset = self.content_scroll.offset();
-                let max = self.content_scroll.max_offset();
-                let y = (offset.y - (b.top() - viewport.top()) + px(SCROLL_MARGIN_PX))
-                    .min(px(0.0))
-                    .max(-max.y);
-                self.content_scroll.set_offset(gpui::point(offset.x, y));
-                nav(cx).pending = None;
-                cx.notify();
-            }
-            _ if frames >= ANCHOR_GIVE_UP || self.bars_tab != BarsTab::Sidebars => {
-                nav(cx).pending = None
-            }
-            _ => {
-                nav(cx).pending = Some((part, frames.saturating_add(1)));
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(ANCHOR_SETTLE).await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
-            }
-        }
-    }
-
-    /// The whole tab: the picker, then each section.
+    /// The whole tab: the picker, then the side bars or the sidebar, one at
+    /// a time, and of it what it holds or its settings.
     pub(super) fn sidebars_tab(
         &mut self,
         cfg: &ShellConfig,
@@ -180,39 +110,68 @@ impl StudioView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.sidebars_scroll(cx);
-        let waiting = nav(cx).pending.map(|(part, _)| part);
-        let anchor = nav(cx).anchor.clone();
-        let anchored = move |part: SidebarsPart, el: AnyElement| -> AnyElement {
-            if waiting != Some(part) {
-                return el;
-            }
-            let anchor = anchor.clone();
-            div()
-                .relative()
-                .child(el)
-                .child(
-                    canvas(
-                        move |bounds, _, _| anchor.set(Some(bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full(),
-                )
-                .into_any_element()
+        let side_bars = cfg.side_bar_on(false) || cfg.side_bar_on(true);
+        let part = self.sidebars.part.unwrap_or(if side_bars && !cfg.sidebar_active() { SidebarsPart::SideBar } else { SidebarsPart::Panel });
+        let held = match part {
+            SidebarsPart::SideBar => side_bars,
+            SidebarsPart::Panel => cfg.sidebar_active(),
         };
+        let settings = !held || self.sidebars.settings;
         let picker = self.edge_picker(cfg, p, cx);
-        let side_bar = self.side_bar_section(cfg, p, window, cx);
-        let panel = self.panel_section(cfg, p, window, cx);
+        let choices = self.sidebars_choices(part, held, settings, p, cx);
+        let body = if settings {
+            let rows = held || part == SidebarsPart::Panel;
+            let rows = rows.then(|| self.rows(registry::in_section(Section::Bars).filter(|s| shows(s, part, cfg)), cfg, p, cx));
+            let why = (!held).then(|| match part {
+                SidebarsPart::SideBar => t("No edge holds a regular sidebar. Choose Regular sidebar for an edge above to set one up."),
+                SidebarsPart::Panel => t("No edge holds the widget sidebar. The settings below also shape the power dock and the cards in panels."),
+            });
+            div().row().flex_col().gap(px(SPACE_14_PX)).children(why.map(|why| note("info", why, p))).children(rows).into_any_element()
+        } else {
+            match part {
+                SidebarsPart::SideBar => self.side_bars_designer(cfg, p, window, cx),
+                SidebarsPart::Panel => self.sidebar_tabs_editor(cfg, p, window, cx),
+            }
+        };
         div()
             .row()
             .flex_col()
-            .gap(px(SPACE_26_PX))
+            .gap(px(SPACE_22_PX))
             .child(picker)
-            .child(anchored(SidebarsPart::SideBar, side_bar))
-            .child(anchored(SidebarsPart::Panel, panel))
+            .child(div().row().flex_col().gap(px(SPACE_16_PX)).child(choices).child(body))
+            .into_any_element()
+    }
+
+    /// Which of the two, and what it holds or its settings.
+    fn sidebars_choices(&mut self, part: SidebarsPart, held: bool, settings: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let room = Room::beside(self.page.column_w);
+        let parts = [(SidebarsPart::Panel, t("Widget sidebar")), (SidebarsPart::SideBar, t("Regular sidebar"))].map(|(to, label)| {
+            ChoiceItem::new(("sidebars-part", to as usize), label, to == part, cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.sidebars.part = Some(to);
+                cx.notify();
+            }))
+        });
+        let holds = match part {
+            SidebarsPart::Panel => t("Tabs and widgets"),
+            SidebarsPart::SideBar => t("Items"),
+        };
+        let views = held.then(|| {
+            let items = [(false, holds), (true, t("Settings"))].map(|(to, label)| {
+                ChoiceItem::new(("sidebars-view", usize::from(to)), label, to == settings, cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.sidebars.settings = to;
+                    cx.notify();
+                }))
+            });
+            segmented(room, &SETTING_CHOICE, items.into(), p)
+        });
+        div()
+            .row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(SPACE_12_PX))
+            .child(segmented(room, &SETTING_CHOICE, parts.into(), p))
+            .children(views)
             .into_any_element()
     }
 
@@ -238,7 +197,7 @@ impl StudioView {
             )
         });
         card(p)
-            .child(heading(t("What each edge holds"), t("A side bar is a slim bar of items, like the top bar standing on its side. The sidebar is the panel that slides out with tabs and cards. Each edge holds one of them, or nothing."), p))
+            .child(heading(t("What each edge holds"), t("The widget sidebar is the panel that slides out with tabs and widgets. A regular sidebar is a slim bar of items, like the top bar standing on its side. Each edge holds one of them, or nothing."), p))
             .child(edges)
             .children(dock)
             .into_any_element()
@@ -262,7 +221,7 @@ impl StudioView {
             let name = super::super::designer::preset_name(style)
                 .map_or_else(|| style.id().to_string(), tr);
             let text = tf(
-                "This side bar is the rail of the {preset} preset. It changes with the preset.",
+                "This regular sidebar is the rail of the {preset} preset. It changes with the preset.",
                 &[("preset", &name)],
             );
             notes.push(self.note_with_link(
@@ -273,12 +232,13 @@ impl StudioView {
                 },
                 text,
                 t("Bar presets").into(),
+                BarsTab::Presets,
                 p,
                 cx,
             ));
         } else if cfg.edge_allows(right, EdgeUse::SideBar) == Err(EdgeBlock::BarHere) {
             let text = t(
-                "The bar itself stands on this edge, so a side bar can't. The sidebar slides out beside it.",
+                "The bar itself stands on this edge, so a regular sidebar can't. The widget sidebar slides out beside it.",
             );
             notes.push(self.note_with_link(
                 if right {
@@ -288,6 +248,7 @@ impl StudioView {
                 },
                 text.into(),
                 t("Bar position").into(),
+                BarsTab::Layout,
                 p,
                 cx,
             ));
@@ -321,12 +282,13 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// A note with a button that opens the Bar tab (presets and position).
+    /// A note with a button that opens the tab of Bars that has the control.
     fn note_with_link(
         &mut self,
         id: &'static str,
         text: String,
         action: SharedString,
+        tab: BarsTab,
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -342,91 +304,9 @@ impl StudioView {
                     .child(note("sidebar", text, p)),
             )
             .child(button(id, "window", action, false, p).on_click(
-                cx.listener(|this, _: &ClickEvent, _, cx| this.show_bars_tab(BarsTab::Bar, cx)),
+                cx.listener(move |this, _: &ClickEvent, _, cx| this.show_bars_tab(tab, cx)),
             ))
             .into_any_element()
-    }
-
-    /// "Side bar on the left/right": its settings and layout designer, or
-    /// how to get one.
-    fn side_bar_section(
-        &mut self,
-        cfg: &ShellConfig,
-        p: &MandaraPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let (left, right) = (cfg.side_bar_on(false), cfg.side_bar_on(true));
-        let title = tr(side_bar_title(left, right));
-        if !left && !right {
-            return section(
-                section_head(
-                    "sidebar",
-                    title,
-                    t("No edge holds a side bar. Choose Side bar for an edge above to set one up."),
-                    p,
-                ),
-                Vec::new(),
-            );
-        }
-        let rows = self.rows(
-            registry::in_section(Section::Bars).filter(|s| shows(s, SidebarsPart::SideBar, cfg)),
-            cfg,
-            p,
-            cx,
-        );
-        let designer = self.side_bars_designer(cfg, p, window, cx);
-        section(
-            section_head(
-                "sidebar",
-                title,
-                t("Its items, shape and look. Drag plugins into its groups below."),
-                p,
-            ),
-            vec![rows, designer],
-        )
-    }
-
-    /// "Sidebar panel": its tabs and cards, how it behaves and looks; with
-    /// it off, the look it shares with the power dock.
-    fn panel_section(
-        &mut self,
-        cfg: &ShellConfig,
-        p: &MandaraPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rows = self.rows(
-            registry::in_section(Section::Bars).filter(|s| shows(s, SidebarsPart::Panel, cfg)),
-            cfg,
-            p,
-            cx,
-        );
-        if !cfg.sidebar_active() {
-            return section(
-                section_head(
-                    "grid",
-                    t("Sidebar panel"),
-                    t(
-                        "No edge holds the sidebar. The settings below also shape the power dock and the cards in panels.",
-                    ),
-                    p,
-                ),
-                vec![rows],
-            );
-        }
-        let line = if cfg.sidebar_on_right() {
-            t(
-                "Slides out from the right edge: its tabs and cards, how it behaves and how it looks.",
-            )
-        } else {
-            t("Slides out from the left edge: its tabs and cards, how it behaves and how it looks.")
-        };
-        let tabs = self.sidebar_tabs_editor(cfg, p, window, cx);
-        section(
-            section_head("grid", t("Sidebar panel"), line, p),
-            vec![tabs, rows],
-        )
     }
 }
 
@@ -450,8 +330,8 @@ fn option(
     };
     let name = match choice {
         EdgeUse::Nothing => tk("Nothing"),
-        EdgeUse::SideBar => tk("Side bar"),
-        EdgeUse::Sidebar => tk("Sidebar"),
+        EdgeUse::SideBar => tk("Regular sidebar"),
+        EdgeUse::Sidebar => tk("Widget sidebar"),
     };
     div()
         .id((
@@ -674,61 +554,6 @@ fn note(glyph: &'static str, text: impl Into<SharedString>, p: &MandaraPalette) 
         .into_any_element()
 }
 
-/// A section's title row: an icon tile, the title and a line under it.
-fn section_head(
-    glyph: &'static str,
-    title: impl Into<SharedString>,
-    line: impl Into<SharedString>,
-    p: &MandaraPalette,
-) -> AnyElement {
-    div()
-        .row()
-        .items_center()
-        .gap(px(SPACE_12_PX))
-        .child(
-            div()
-                .flex_none()
-                .size(px(DIM_34_PX))
-                .rounded(px(RADIUS_12_PX))
-                .bg(p.primary.with_alpha(ALPHA_14).hsla())
-                .row()
-                .items_center()
-                .justify_center()
-                .child(icon(glyph, ICON_16_PX, p.primary)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .row()
-                .flex_col()
-                .gap(px(SPACE_3_PX))
-                .child(
-                    div()
-                        .text_size(px(TEXT_15_PX))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .text_size(px(TEXT_12_PX))
-                        .text_color(p.on_surface_variant.hsla())
-                        .child(mandara_ui::bidi::paragraph(line.into())),
-                ),
-        )
-        .into_any_element()
-}
-
-fn section(head: AnyElement, body: Vec<AnyElement>) -> AnyElement {
-    div()
-        .row()
-        .flex_col()
-        .gap(px(SPACE_14_PX))
-        .child(head)
-        .children(body)
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -805,15 +630,5 @@ mod tests {
                 .any(|part| shows(s, part, &cfg) || shows(s, part, &mirrored));
             assert!(seen, "{} is never shown", s.path);
         }
-    }
-
-    #[test]
-    fn titles_name_the_edges_holding_a_side_bar() {
-        assert_eq!(side_bar_title(true, false), "Side bar on the left");
-        assert_eq!(side_bar_title(false, true), "Side bar on the right");
-        assert_eq!(
-            side_bar_title(true, true),
-            "Side bars on the left and right"
-        );
     }
 }

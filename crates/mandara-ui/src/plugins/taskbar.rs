@@ -16,8 +16,34 @@
 //! names beside the icons, one button per app or per window, window counts
 //! and coral for apps asking for attention. Without the table it looks as
 //! it always did.
+//!
+//! With `previews` on, resting on an app (or right-clicking it) shows
+//! pictures of its windows in the item's panel ([`previews`]).
+
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
+pub(crate) mod previews;
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
 use gpui::{
@@ -26,7 +52,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_config::taskbar::{
-    FocusStyle, TaskbarIndicator, TaskbarLabels, TaskbarMaterial, TaskbarSettings,
+    FocusStyle, TaskbarIndicator, TaskbarLabels, TaskbarMaterial, TaskbarPreviews, TaskbarSettings,
 };
 use mandara_core::ToGpui;
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry, Zone};
@@ -93,8 +119,17 @@ pub struct Slot {
     pub windows: Vec<u64>,
     pub running: bool,
     pub focused: bool,
-    /// The window's title, when the button is one window of an app.
+    /// The button is one window of an app that has a button for each.
+    pub alone: bool,
+    /// That window's title.
     pub title: Option<String>,
+}
+
+impl Slot {
+    /// The one window this button stands for, when each has its own.
+    fn only_window(&self) -> Option<u64> {
+        self.windows.first().copied().filter(|_| self.alone)
+    }
 }
 
 /// The buttons for `pinned` apps and running `windows` (`clients` from the
@@ -131,6 +166,7 @@ pub fn slots(
             windows: mine.iter().map(|w| w.id).collect(),
             running: !mine.is_empty(),
             focused: mine.iter().any(|w| w.activated),
+            alone: false,
             title: None,
         });
     }
@@ -168,6 +204,7 @@ pub fn slots(
             windows: vec![w.id],
             running: true,
             focused: w.activated,
+            alone: false,
             title: None,
         });
     }
@@ -194,6 +231,7 @@ pub fn slots(
                     windows: Vec::new(),
                     running: true,
                     focused: *focused,
+                    alone: false,
                     title: None,
                 });
             }
@@ -226,6 +264,7 @@ pub fn ungroup(slots: Vec<Slot>, windows: &[Toplevel]) -> Vec<Slot> {
             out.push(Slot {
                 windows: vec![id],
                 focused: w.is_some_and(|w| w.activated),
+                alone: true,
                 title: w.map(|w| w.title.clone()).filter(|t| !t.is_empty()),
                 pinned: slot.pinned && i == 0,
                 ..slot.clone()
@@ -265,6 +304,12 @@ pub fn labelled(slot: &Slot, labels: TaskbarLabels) -> bool {
         TaskbarLabels::Focused => slot.focused,
         TaskbarLabels::Running => slot.running,
     }
+}
+
+/// Whether any button can show a window's title (else a new title alone
+/// changes nothing in the bar).
+fn shows_titles(s: &TaskbarSettings) -> bool {
+    s.labels != TaskbarLabels::None && !s.group_windows
 }
 
 /// A button's corner radius in the bar's item shape.
@@ -406,14 +451,25 @@ pub fn register(r: &mut PluginRegistry) {
         |window, cx, _| {
             let windows = crate::windows::init(cx);
             let catalog = crate::apps::changes::init(cx);
-            let follow = windows.clone();
-            let settings = Settings::default();
+            let (followed, installed) = (windows.clone(), catalog.clone());
+            let settings = Rc::new(Settings::default());
+            let looks = settings.clone();
+            let panel = previews::panel(window, cx);
+            // Where each button is drawn, for its panel to come out of.
+            let places: RefCell<Vec<crate::peek::Place>> = RefCell::default();
             let bar = domain_view_observing(
-                Domains::CLIENTS
-                    .union(Domains::FOCUS)
-                    .union(Domains::NAVIGATION),
+                Domains::CLIENTS.union(Domains::NAVIGATION),
                 None,
-                move |cx| Some(cx.observe(&follow, |_, _, cx| cx.notify())),
+                move |cx| {
+                    let mut seen = followed.read(cx).arrangement();
+                    Some(cx.observe(&followed, move |_, windows, cx| {
+                        let now = windows.read(cx).arrangement();
+                        let moved = now != std::mem::replace(&mut seen, now);
+                        if moved || shows_titles(&looks.of(&crate::state::config(cx).read(cx).snapshot())) {
+                            cx.notify();
+                        }
+                    }))
+                },
                 move |palette, window, cx| {
                     let cx_ref: &gpui::App = cx;
                     let list = windows.read(cx_ref).list();
@@ -467,17 +523,25 @@ pub fn register(r: &mut PluginRegistry) {
                     } else {
                         Color::oklch(1.0, 0.0, 0.0).with_alpha(raised_alpha)
                     };
-                    let mut raised_shadow = crate::plugins::panel_fx::rim(palette);
-                    raised_shadow.push(gpui::BoxShadow {
-                        color: crate::plugins::panel_fx::shadow_ink(palette)
-                            .with_alpha(RAISED_SHADOW.0)
-                            .hsla(),
-                        offset: gpui::point(px(0.0), px(RAISED_SHADOW.1)),
-                        blur_radius: px(RAISED_SHADOW.2),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    });
+                    let raised_shadow = || {
+                        let mut shadow = crate::plugins::panel_fx::rim(palette);
+                        shadow.push(gpui::BoxShadow {
+                            color: crate::plugins::panel_fx::shadow_ink(palette)
+                                .with_alpha(RAISED_SHADOW.0)
+                                .hsla(),
+                            offset: gpui::point(px(0.0), px(RAISED_SHADOW.1)),
+                            blur_radius: px(RAISED_SHADOW.2),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        });
+                        shadow
+                    };
+                    places.borrow_mut().resize_with(slots.len(), Default::default);
+                    let shown = previews::shown(cx_ref);
                     let buttons = slots.into_iter().enumerate().map(|(i, slot)| {
+                        let open = shown.as_ref().is_some_and(|about| about.is(&slot));
+                        let preview = (s.previews != TaskbarPreviews::Off && !slot.windows.is_empty()).then(|| (previews::About::of(&slot), places.borrow()[i].clone()));
+                        let hover = preview.clone().filter(|_| s.previews == TaskbarPreviews::Hover);
                         let urgent = !slot.focused
                             && urgent_ids.iter().any(|u| {
                                 crate::windows::same_app(&slot.key, u)
@@ -538,7 +602,7 @@ pub fn register(r: &mut PluginRegistry) {
                             })
                             .when_some(focus_fill, |el, c| el.bg(c.hsla()))
                             .when(slot.focused && s.focus_style == FocusStyle::Raised, |el| {
-                                el.shadow(raised_shadow.clone())
+                                el.shadow(raised_shadow())
                             })
                             .when(urgent, |el| {
                                 el.bg(palette.urgent_coral.with_alpha(URGENT_ALPHA).hsla())
@@ -577,6 +641,28 @@ pub fn register(r: &mut PluginRegistry) {
                                 )
                             })
                             .children(mark)
+                            .when_some(preview, |el, (about, place)| {
+                                el.child(crate::peek::track(&place)).on_mouse_down(MouseButton::Right, move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    let same = previews::shown(cx).as_ref() == Some(&about);
+                                    previews::show(about.clone(), cx);
+                                    crate::peek::toggle(ID, &place, same, window, cx);
+                                })
+                            })
+                            .when_some(hover, |el, (about, place)| {
+                                el.on_hover(move |hovered, window, cx| {
+                                    if !*hovered {
+                                        return crate::peek::left(cx);
+                                    }
+                                    let about = about.clone();
+                                    crate::peek::entered(ID, &place, window, move |cx| {
+                                        previews::show(about, cx);
+                                        true
+                                    }, cx);
+                                })
+                            })
+                            // The app whose windows the panel shows.
+                            .when(open && !slot.focused, |el| el.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))
                             .when_some(count, |el, n| {
                                 // Beside a name it follows the name; on an icon it sits in the corner.
                                 let badge = if labelled {
@@ -606,6 +692,7 @@ pub fn register(r: &mut PluginRegistry) {
                             })
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
+                                crate::peek::end(ID, cx);
                                 let w = windows_click.read(cx);
                                 match click(&slot, w.list()) {
                                     Click::Launch => launch(&key, cx),
@@ -641,6 +728,7 @@ pub fn register(r: &mut PluginRegistry) {
                         tint: d.tint,
                         gloss: d.gloss,
                         refraction: d.refraction,
+                        border: None,
                         rim: mandara_core::material::liquid_glass(),
                         // The bar casts its own shadow.
                         shadow: false,
@@ -661,8 +749,14 @@ pub fn register(r: &mut PluginRegistry) {
                 window,
                 cx,
             );
+            previews::follow(&bar, cx);
+            super::follow(&bar, &installed, cx);
             PluginInstance {
                 bar: Some(bar),
+                panel: Some(panel),
+                // The buttons take the clicks; between them the item opens
+                // the focused app's windows, with previews on.
+                on_click: Some(std::rc::Rc::new(|_, cx| previews::toggle(cx))),
                 ..PluginInstance::empty()
             }
         },
@@ -794,6 +888,7 @@ mod tests {
             windows: many.iter().map(|w| w.id).collect(),
             running: true,
             focused: false,
+            alone: false,
             title: None,
         }];
         for i in 0..MAX_SLOTS as u64 - 1 {
@@ -804,10 +899,20 @@ mod tests {
                 windows: vec![1000 + i],
                 running: true,
                 focused: false,
+                alone: false,
                 title: None,
             });
         }
         assert_eq!(ungroup(slots, &many).len(), MAX_SLOTS);
+    }
+
+    #[test]
+    fn titles_show_only_on_labelled_buttons_of_single_windows() {
+        let with = |labels, group_windows| TaskbarSettings { labels, group_windows, ..TaskbarSettings::default() };
+        assert!(shows_titles(&with(TaskbarLabels::Running, false)));
+        assert!(shows_titles(&with(TaskbarLabels::Focused, false)));
+        assert!(!shows_titles(&with(TaskbarLabels::Running, true)), "an app's button shows its name");
+        assert!(!shows_titles(&with(TaskbarLabels::None, false)));
     }
 
     #[test]

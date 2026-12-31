@@ -11,6 +11,26 @@
 //! last chip / panel goes away; usage figures refresh only while the panel
 //! is open. Commands: `drives list|mount|unmount|eject|unlock|lock|open`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::hash::{Hash as _, Hasher as _};
@@ -28,9 +48,9 @@ use mandara_services::drives::{Drive, DrivesCommand, DrivesService, DrivesState,
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{
-    ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state,
+    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state, scroll_list,
     glass_card, glow, header, icon_chip, partner, percent_text, readable, redraw_in, section,
 };
 use crate::bidi::{Bidi as _, ltr_isolate};
@@ -177,8 +197,6 @@ const TOAST_SIDE_PADS: f32 = 4.0;
 
 // Panel.
 const REFRESH_BUTTON_PX: f32 = 30.0;
-/// Height of the fade over a clipped list's bottom edge.
-const LIST_FADE_PX: f32 = 22.0;
 /// Size changes smaller than this don't resize the panel.
 const RESIZE_EPSILON_PX: f32 = 0.5;
 
@@ -266,6 +284,16 @@ impl Model {
         plugged
     }
 
+    /// [`Self::absorb`], and whether anything on screen changed: the service
+    /// also reports states that read the same.
+    fn take(&mut self, state: DrivesState) -> (Option<String>, bool) {
+        let sheet = self.unlock.is_some();
+        let changed = !self.received || self.state != state;
+        let plugged = self.absorb(state);
+        let changed = changed || plugged.is_some() || sheet != self.unlock.is_some();
+        (plugged, changed)
+    }
+
     fn pulse(&self) -> Option<f32> {
         let e = self.pulse_at?.elapsed();
         (e < PULSE).then(|| {
@@ -299,11 +327,15 @@ fn shared(cx: &mut App) -> Shared {
     cx.spawn(async move |cx| {
         while let Ok(state) = updates.recv().await {
             let Some(m) = weak.upgrade() else { break };
-            let (plugged, views) = {
+            let (plugged, changed, views) = {
                 let mut mb = m.borrow_mut();
-                (mb.absorb(state), mb.views.clone())
+                let (plugged, changed) = mb.take(state);
+                (plugged, changed, mb.views.clone())
             };
             drop(m);
+            if !changed {
+                continue;
+            }
             cx.update(|cx| {
                 if let Some(name) = plugged {
                     announce(&name, cx);
@@ -1120,7 +1152,6 @@ impl View {
             }
             list_h -= SECTION_GAP;
         }
-        let clipped = list_h > LIST_MAX_H;
         let list_h = list_h.min(LIST_MAX_H);
 
         let sheet = mb.unlock.as_ref().map(|s| unlock_card(s, &self.field, m, palette, card_r));
@@ -1131,12 +1162,7 @@ impl View {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
 
-        let fill = crate::shell::frame_color(palette);
-        let list = div()
-            .relative()
-            .h(px(list_h))
-            .child(div().id("drv-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(SECTION_GAP)).children(blocks))
-            .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))));
+        let list = scroll_list("drv-list", list_h, SECTION_GAP, blocks);
 
         let p = &self.p;
         div()
@@ -1204,7 +1230,7 @@ pub fn register(r: &mut PluginRegistry) {
         let m = shared(cx);
         let bar = {
             let m = m.clone();
-            fn_view(None, move |palette, window, cx| chip(&m, palette, window, cx), window, cx)
+            model_view(None, move |palette, window, cx| chip(&m, palette, window, cx), window, cx)
         };
         let (m_submit, m_cancel) = (m.clone(), m.clone());
         let field = cx.new(|cx| {
@@ -1223,7 +1249,7 @@ pub fn register(r: &mut PluginRegistry) {
         });
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0 + GAP))));
         let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), focused_sheet: RefCell::new(None) };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -1285,6 +1311,18 @@ mod tests {
         m.unlock = Some(UnlockSheet { device: "/b/sdb2".into(), name: "vault".into(), error: None, busy: false });
         m.absorb(DrivesState { available: true, ..Default::default() });
         assert!(m.unlock.is_none());
+    }
+
+    #[test]
+    fn an_unchanged_state_draws_nothing() {
+        let mut m = Model::new(spawn_drives_service());
+        assert_eq!(m.take(state(0, "")), (None, true), "the first state ends \"Reading drives…\"");
+        assert_eq!(m.take(state(0, "")), (None, false));
+        assert_eq!(m.take(state(1, "Stick")), (Some("Stick".into()), true));
+        assert_eq!(m.take(state(1, "Stick")), (None, false));
+        // The same state still closes a sheet whose volume is gone.
+        m.unlock = Some(UnlockSheet { device: "/b/sdb2".into(), name: "vault".into(), error: None, busy: false });
+        assert_eq!(m.take(state(1, "Stick")), (None, true));
     }
 
     #[test]

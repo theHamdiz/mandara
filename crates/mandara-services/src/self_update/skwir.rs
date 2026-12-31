@@ -92,7 +92,7 @@ pub const APP: App = App {
 
 /// skwir's newest usable release in a `releases` list.
 pub fn pick_release(body: &[u8]) -> Result<Option<Release>, String> {
-    super::bundled::pick_release(body, archive_name, wanted)
+    super::bundled::pick_release(body, &super::bundled::Rules::finals(archive_name, wanted))
 }
 
 /// `skwir-0.9.3-linux-x86_64.tar.gz`.

@@ -10,6 +10,8 @@
 //! from left to right in every language, like a chart's axis; text rows
 //! follow the reading direction. Numbers use tabular figures.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -326,7 +328,7 @@ fn band(i: usize, gain: f32, from: Color, to: Color, palette: &MandaraPalette) -
         });
         slider_model::next_frame(window)
     });
-    let label = |content: String, color: Color| div().h(px(VALUE_H)).text_size(px(text::CAPTION)).font_features(tabular_nums()).text_color(color.hsla()).child(content);
+    let label = |content: SharedString, color: Color| div().h(px(VALUE_H)).text_size(px(text::CAPTION)).font_features(tabular_nums()).text_color(color.hsla()).child(content);
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -334,9 +336,9 @@ fn band(i: usize, gain: f32, from: Color, to: Color, palette: &MandaraPalette) -
         .flex_col()
         .items_center()
         .gap(px(LABEL_GAP))
-        .child(label(db_text(gain), if held { palette.on_surface } else { palette.on_surface_variant }))
+        .child(label(db_text(gain).into(), if held { palette.on_surface } else { palette.on_surface_variant }))
         .child(fader)
-        .child(label(HZ_LABELS[i].to_string(), palette.on_surface_variant))
+        .child(label(SharedString::new_static(HZ_LABELS[i]), palette.on_surface_variant))
 }
 
 fn preamp_row(s: &EqualizerSettings, preamp: f32, palette: &MandaraPalette) -> impl IntoElement {

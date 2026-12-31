@@ -630,6 +630,17 @@ impl DisplayProfile {
         }
     }
 
+    /// `name` in one line, with a number after it when another of
+    /// `profiles` (than the one with `id`) has it already.
+    pub fn free_name(profiles: &[Self], id: &str, name: &str) -> String {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        let taken = |name: &str| profiles.iter().any(|p| p.id != id && p.name == name);
+        if !taken(&name) {
+            return name;
+        }
+        (2..).map(|n| format!("{name} {n}")).find(|n| !taken(n)).unwrap_or(name)
+    }
+
     /// The set of monitor identities this profile was saved with.
     pub fn identities(&self) -> BTreeSet<String> {
         self.outputs.iter().map(OutputConfig::identity).collect()
@@ -695,14 +706,18 @@ pub enum SurfaceKind {
     /// Surfaces opened on demand over the desktop: the launcher, the window
     /// switcher, the clipboard and the password and pairing prompts.
     Overlays,
+    /// The screen edge that opens the sidebar when the pointer rests on it
+    /// (`sidebar.hover_reveal`); buttons and commands open it anywhere.
+    SidebarHover,
 }
 
 impl SurfaceKind {
-    pub const ALL: [SurfaceKind; 6] = [
+    pub const ALL: [SurfaceKind; 7] = [
         SurfaceKind::Bar,
         SurfaceKind::Dock,
         SurfaceKind::Osd,
         SurfaceKind::Overlays,
+        SurfaceKind::SidebarHover,
         SurfaceKind::Notifications,
         SurfaceKind::Wallpaper,
     ];
@@ -715,6 +730,7 @@ impl SurfaceKind {
             "wallpaper" => Some(Self::Wallpaper),
             "dock" => Some(Self::Dock),
             "overlays" => Some(Self::Overlays),
+            "sidebar-hover" => Some(Self::SidebarHover),
             _ => None,
         }
     }
@@ -727,6 +743,7 @@ impl SurfaceKind {
             Self::Wallpaper => "wallpaper",
             Self::Dock => "dock",
             Self::Overlays => "overlays",
+            Self::SidebarHover => "sidebar-hover",
         }
     }
 }
@@ -747,7 +764,8 @@ pub enum ScreenChoice {
 #[serde(default)]
 pub struct ScreenSet {
     pub show_on: ScreenChoice,
-    /// Connector names (or `make model serial`) for [`ScreenChoice::Selected`].
+    /// Connector names for [`ScreenChoice::Selected`]. The wallpaper takes
+    /// `make model serial` too; every other surface only knows its connector.
     pub outputs: Vec<String>,
 }
 
@@ -766,6 +784,7 @@ pub struct SurfaceAssignment {
     /// The launcher, window switcher and prompts; follows `osd` until set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overlays: Option<ScreenSet>,
+    pub sidebar_hover: ScreenSet,
 }
 
 impl SurfaceAssignment {
@@ -777,6 +796,7 @@ impl SurfaceAssignment {
             SurfaceKind::Wallpaper => &self.wallpaper,
             SurfaceKind::Dock => &self.dock,
             SurfaceKind::Overlays => self.overlays.as_ref().unwrap_or(&self.osd),
+            SurfaceKind::SidebarHover => &self.sidebar_hover,
         }
     }
 
@@ -790,6 +810,7 @@ impl SurfaceAssignment {
             SurfaceKind::Wallpaper => &mut self.wallpaper,
             SurfaceKind::Dock => &mut self.dock,
             SurfaceKind::Overlays => self.overlays.get_or_insert_with(|| self.osd.clone()),
+            SurfaceKind::SidebarHover => &mut self.sidebar_hover,
         }
     }
 }
@@ -803,6 +824,9 @@ pub struct DisplaysConfig {
     /// Apply the matching saved profile when monitors are plugged in.
     pub auto_profiles: bool,
     pub profiles: Vec<DisplayProfile>,
+    /// The `id`s of the profiles saved or applied, the last one first: of
+    /// several for the same monitors, the one used last applies by itself.
+    pub recent_profiles: Vec<String>,
     /// The main output (connector name) for "primary only" surfaces.
     pub primary: Option<String>,
     /// Which outputs show each shell surface.
@@ -827,6 +851,7 @@ impl Default for DisplaysConfig {
             revert_seconds: defaults::REVERT_SECONDS,
             auto_profiles: true,
             profiles: Vec::new(),
+            recent_profiles: Vec::new(),
             primary: None,
             surfaces: SurfaceAssignment::default(),
             brightness: ExternalBrightness::default(),
@@ -836,9 +861,32 @@ impl Default for DisplaysConfig {
 }
 
 impl DisplaysConfig {
-    /// The profile whose monitors are exactly `connected`.
+    /// The profile whose monitors are exactly `connected`: the one used last
+    /// when several are.
     pub fn matching_profile(&self, connected: &BTreeSet<String>) -> Option<&DisplayProfile> {
-        self.profiles.iter().find(|p| p.matches(connected))
+        let used = |p: &DisplayProfile| self.recent_profiles.iter().position(|id| *id == p.id).unwrap_or(usize::MAX);
+        self.profiles.iter().filter(|p| p.matches(connected)).min_by_key(|p| used(p))
+    }
+
+    /// Gives profiles that came by the same name apart (made here and in the
+    /// file `disk` at once) a name each; those in the file keep theirs.
+    pub(crate) fn name_apart(&mut self, disk: &[DisplayProfile]) {
+        for at in 0..self.profiles.len() {
+            let p = &self.profiles[at];
+            if disk.iter().any(|d| d.id == p.id && d.name == p.name) {
+                continue;
+            }
+            let name = DisplayProfile::free_name(&self.profiles, &p.id, &p.name);
+            if name != p.name {
+                self.profiles[at].name = name;
+            }
+        }
+    }
+
+    /// The profile `id` was saved or applied just now.
+    pub fn used_profile(&mut self, id: String) {
+        self.recent_profiles.retain(|r| *r != id && self.profiles.iter().any(|p| p.id == *r));
+        self.recent_profiles.insert(0, id);
     }
 }
 
@@ -1178,6 +1226,7 @@ pub fn emit_outputs(target: Target, outputs: &[OutputConfig], hyprland_lua: bool
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => ("#", String::new()),
     };
     if body.trim().is_empty() {
@@ -1271,6 +1320,7 @@ pub fn parse_output_rules(target: Target, text: &str) -> Vec<String> {
             | Target::Drift
             | Target::Jay
             | Target::Pinnacle
+            | Target::Zoolander
             | Target::Dwl => None,
             // `output NAME …` / `output "NAME" …` (`*` means every output).
             Target::Sway | Target::Scroll => line
@@ -1369,6 +1419,29 @@ mod tests {
             Some("Desk")
         );
         assert!(cfg.matching_profile(&laptop).is_none());
+        // Several for the same monitors: the one used last.
+        let mut cfg = cfg;
+        cfg.profiles.push(DisplayProfile::new("Movies".into(), vec![dell(), laptop_off()]));
+        assert_eq!(cfg.matching_profile(&both).map(|p| p.name.as_str()), Some("Desk"));
+        for name in ["Movies", "Desk"] {
+            cfg.used_profile(cfg.profiles.iter().find(|p| p.name == name).unwrap().id.clone());
+            assert_eq!(cfg.matching_profile(&both).map(|p| p.name.as_str()), Some(name));
+        }
+        // Using another one elsewhere changes nothing here.
+        let (home, work) = (cfg.profiles[1].id.clone(), DisplayProfile::new("Work".into(), vec![laptop_off()]));
+        cfg.used_profile(home.clone());
+        cfg.profiles.push(work.clone());
+        cfg.used_profile(work.id.clone());
+        assert_eq!(cfg.matching_profile(&both).map(|p| p.id.as_str()), Some(home.as_str()));
+        // One that is gone is forgotten.
+        cfg.profiles.retain(|p| p.id != work.id);
+        cfg.used_profile(home.clone());
+        assert_eq!(cfg.recent_profiles, [home, cfg.profiles[0].id.clone()]);
+        // A name is one line, and its own.
+        let id = cfg.profiles[1].id.clone();
+        assert_eq!(DisplayProfile::free_name(&cfg.profiles, &id, " Movie \n night "), "Movie night");
+        assert_eq!(DisplayProfile::free_name(&cfg.profiles, &id, "Movies"), "Movies");
+        assert_eq!(DisplayProfile::free_name(&cfg.profiles, &id, "Desk"), "Desk 2");
     }
 
     #[test]
@@ -1509,7 +1582,7 @@ mod tests {
             ..Default::default()
         };
         let text = niri_blocks(&[dell(), laptop_off(), fs]);
-        kdl::KdlDocument::parse_v1(&text)
+        crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
         for needle in [
             "output \"DP-1\"",
@@ -1587,7 +1660,7 @@ mod tests {
                 .contains("monitor = DP-1, 3840x2160@59.997")
         );
         let niri = emit_niri(&m).text;
-        kdl::KdlDocument::parse_v1(&niri)
+        crate::compositor::niri_document(&niri)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{niri}"));
         assert_eq!(
             niri.matches("output \"DP-1\"").count(),

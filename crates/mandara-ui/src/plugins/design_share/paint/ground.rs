@@ -1,5 +1,7 @@
 //! A reusable background tile with a fixed origin in the complete image.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_i18n::t;
 use tiny_skia::{FillRule, Paint, Path, Pixmap, PixmapMut, Transform};
 

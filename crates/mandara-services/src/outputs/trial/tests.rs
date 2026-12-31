@@ -1095,6 +1095,23 @@ fn a_test_still_ends_when_the_monitors_cannot_be_followed() {
     assert_eq!(rig.on(), is_on("DP-1", 1.5));
 }
 
+/// Whoever keeps the test of a saved profile is told which one it was; the
+/// next test is about something else.
+#[test]
+fn a_kept_test_says_which_profile_it_was() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    let kept = || rig.trials.confirm_and_snapshot().unwrap().and_then(|kept| kept.profile);
+    rig.trials.try_profile(&[scaled("DP-1", 2.0)], "desk".into(), WAIT).unwrap();
+    rig.quiet();
+    assert_eq!(kept().as_deref(), Some("desk"));
+    rig.test(&[scaled("DP-1", 1.5)]);
+    assert_eq!(kept(), None, "edited by hand");
+    rig.trials.try_profile(&[scaled("DP-1", 2.0)], "desk".into(), WAIT).unwrap();
+    rig.quiet();
+    rig.test(&[scaled("DP-1", 1.5)]);
+    assert_eq!(kept(), None, "another test took its place");
+}
+
 /// Keeping it and its time running out race for the same change: one of
 /// them wins, and the screens are as the winner says.
 #[test]
@@ -1841,4 +1858,19 @@ fn a_run(seed: u64) {
 #[test]
 fn whatever_happens_a_display_is_on_and_a_change_nobody_kept_has_a_way_back() {
     (0..1_000).for_each(a_run);
+}
+
+/// Sway answers a reload first, and arranges the monitors as its file says a
+/// moment later, unless it is asked for another arrangement meanwhile.
+#[test]
+fn a_reload_that_changes_the_monitors_only_after_its_answer_is_arranged_again() {
+    let rig = Rig::new(vec![head("DP-1"), off("eDP-1")], Vec::new());
+    let start = rig.now();
+    rig.tries(start);
+    rig.trials.reload_preserving(&[], true, rig.trials.revision(), || Ok(())).unwrap();
+    assert_eq!(rig.tries(start), [0], "the live arrangement is asked for whatever the monitors show");
+    // The saved one too, as the shell starts.
+    let saved = [OutputConfig { scale: Some(1.5), ..head("DP-1").to_config() }];
+    rig.trials.reload_preserving(&saved, false, rig.trials.revision(), || Ok(())).unwrap();
+    assert_eq!(rig.tries(start), [0]);
 }

@@ -1,6 +1,8 @@
-//! Studio → Applications, in four tabs (deep link: `mandara studio
-//! applications --tab <installed|defaults|startup|launching>`; the last
-//! tab is remembered in Studio's UI state):
+//! Studio → Applications, in five tabs (deep link: `mandara studio
+//! applications --tab <installed|mandara|defaults|startup|launching>`; the
+//! last tab is remembered in Studio's UI state). Each reads its own lists
+//! when it opens; only the count beside Startup is read for the others, once
+//! and off the UI thread:
 //!
 //! * **Installed** — every app with a desktop entry: icon, name, where it
 //!   came from (package manager, Flatpak, Snap, AppImage, Nix, local), and
@@ -38,6 +40,7 @@ use mandara_ui::plugins::lifecycle::is_on;
 use super::StudioView;
 use super::compositor_page::{badge, button, card, chip, group_title, heading, tip};
 use super::form::{self, note, switch};
+use super::page_tabs;
 use crate::registry::system_settings::{AUTOSTART, PREFERRED};
 use crate::registry::workflow_settings::LAUNCHING;
 use crate::registry::{self, Section, Setting};
@@ -71,11 +74,6 @@ const DEFAULT_APPS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
     ],
     wont: &[tk("Change your default apps, or stop anything from starting at login, when you switch it off")],
 };
-/// Segmented tab control (matches the Plugins page).
-const SEGMENT_H_PX: f32 = 34.0;
-const SEGMENT_PAD_PX: f32 = 4.0;
-const SEGMENT_PAD_X_PX: f32 = 16.0;
-const COUNT_PILL_H_PX: f32 = 18.0;
 /// How long Studio follows the shell's install jobs.
 const INSTALL_WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 const INSTALL_WATCH_POLLS: usize = 900;
@@ -101,6 +99,18 @@ pub enum AppsTab {
     Defaults,
     Startup,
     Launching,
+}
+
+impl page_tabs::PageTab for AppsTab {
+    fn slug(self) -> &'static str {
+        AppsTab::slug(self)
+    }
+    fn label(self) -> &'static str {
+        AppsTab::label(self)
+    }
+    fn icon(self) -> &'static str {
+        AppsTab::icon(self)
+    }
 }
 
 impl AppsTab {
@@ -173,6 +183,8 @@ struct AppsStudio {
     /// Current default per category id.
     defaults: Option<CategoryDefaults>,
     autostart: Option<Rc<[AutostartEntry]>>,
+    /// The startup entries are being read for the count alone.
+    autostart_counting: bool,
     /// Installed tab: apps with their source (loaded off the UI thread).
     installed: Option<Rc<[InstalledApp]>>,
     installed_loading: bool,
@@ -265,7 +277,7 @@ fn source_color(source: Source, p: &MandaraPalette) -> Color {
         Source::Snap => p.tertiary,
         Source::AppImage => p.warning_amber,
         Source::Local => p.success_emerald,
-        Source::Mandara => p.primary,
+        Source::Mandara | Source::Skwir => p.primary,
         Source::Unknown => p.on_surface_variant,
         _ => p.primary,
     }
@@ -335,29 +347,37 @@ impl StudioView {
         }
     }
 
-    fn apps_load(cx: &mut Context<Self>) {
+    /// Reads what `tab` shows, and nothing for the others: the apps for the
+    /// tabs that pick one, the default apps or the startup entries.
+    fn apps_load(tab: AppsTab, cx: &mut Context<Self>) {
         let on = is_on(default_apps::ID, cx);
         let s = st(cx);
         // Files can change behind Studio's back: re-read now and then. The
         // defaults and startup entries only while their plugin is on.
-        if on && s.loaded_at.is_none_or(|t| t.elapsed() > RELOAD) {
+        if on && matches!(tab, AppsTab::Defaults | AppsTab::Startup) && s.loaded_at.is_none_or(|t| t.elapsed() > RELOAD) {
             s.defaults = None;
             s.autostart = None;
             s.loaded_at = Some(std::time::Instant::now());
         }
-        if s.entries_at.is_none_or(|t| t.elapsed() > APPS_RELOAD) {
-            s.entries = None;
-            s.entries_at = Some(std::time::Instant::now());
-        }
-        if s.entries.is_none() {
-            s.entries = Some(apps::desktop_entries().into());
+        if on && matches!(tab, AppsTab::Defaults | AppsTab::Startup) {
+            if s.entries_at.is_none_or(|t| t.elapsed() > APPS_RELOAD) {
+                s.entries = None;
+                s.entries_at = Some(std::time::Instant::now());
+            }
+            if s.entries.is_none() {
+                s.entries = Some(apps::desktop_entries().into());
+            }
         }
         if !on {
             return;
         }
-        if s.defaults.is_none() {
+        if tab == AppsTab::Defaults && s.defaults.is_none() {
             let file = apps::mimeapps_file();
             s.defaults = Some(APP_CATEGORIES.iter().map(|c| (c.id.to_string(), apps::default_for(&file, c.mime_types[0]))).collect::<Vec<_>>().into());
+        }
+        if tab != AppsTab::Startup {
+            Self::apps_count_startup(cx);
+            return;
         }
         if s.autostart.is_none() {
             s.autostart = Some(apps::autostart_entries().into());
@@ -377,6 +397,28 @@ impl StudioView {
             })
             .detach();
         }
+    }
+
+    /// The number beside Startup, wherever you are: read once, off the UI
+    /// thread, until that tab keeps its list up to date itself.
+    fn apps_count_startup(cx: &mut Context<Self>) {
+        let s = st(cx);
+        if s.autostart.is_some() || s.autostart_counting {
+            return;
+        }
+        s.autostart_counting = true;
+        form::job(
+            cx,
+            || Ok(apps::autostart_entries()),
+            |_, result: Result<Vec<AutostartEntry>, String>, cx| {
+                let on = is_on(default_apps::ID, cx);
+                let s = st(cx);
+                s.autostart_counting = false;
+                if on && s.autostart.is_none() {
+                    s.autostart = Some(result.unwrap_or_default().into());
+                }
+            },
+        );
     }
 
     /// The installed apps (and their sources), loaded in the background.
@@ -423,13 +465,13 @@ impl StudioView {
     }
 
     pub(super) fn apps_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        Self::apps_load(cx);
         let tab = self.apps_tab(cx);
+        Self::apps_load(tab, cx);
         if tab == AppsTab::Installed {
             Self::apps_load_installed(cx);
         }
         let note_el = st(cx).note.clone().map(|(text, error)| note(&text, error, p));
-        let bar = self.apps_tab_bar(tab, p, cx);
+        let bar = self.apps_tab_bar(tab, p, window, cx);
         let body = match tab {
             AppsTab::Installed => self.apps_installed(cfg, p, cx),
             AppsTab::Mandara => self.apps_mandara_tab(cfg, p, cx),
@@ -445,57 +487,21 @@ impl StudioView {
         div().row().flex_col().gap(px(SPACE_22_PX)).child(bar).children(note_el).child(body).children(modal).into_any_element()
     }
 
-    /// The segmented control at the top of the page.
-    fn apps_tab_bar(&mut self, current: AppsTab, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// The page's tabs, with how many apps and startup entries there are.
+    fn apps_tab_bar(&mut self, current: AppsTab, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (installed, startup) = {
             let s = st(cx);
             (s.installed.as_ref().map(|l| l.iter().filter(|a| !a.no_display).count()), s.autostart.as_ref().map(|l| l.iter().filter(|e| e.enabled).count()))
         };
-        let segments = AppsTab::ALL.into_iter().map(|tab| {
-            let active = tab == current;
-            let count = match tab {
+        let count = |tab| {
+            match tab {
                 AppsTab::Installed => installed,
                 AppsTab::Startup => startup,
                 _ => None,
-            };
-            let tint = if active { p.on_primary } else { p.on_surface_variant };
-            div()
-                .id(SharedString::from(format!("apps-tab-{}", tab.slug())))
-                .h(px(SEGMENT_H_PX))
-                .px(px(SEGMENT_PAD_X_PX))
-                .rounded_full()
-                .row()
-                .items_center()
-                .gap(px(SPACE_8_PX))
-                .cursor_pointer()
-                .text_size(px(TEXT_13_PX))
-                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .when(active, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()).shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow)))
-                .when(!active, |el| el.text_color(p.on_surface_variant.hsla()).hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
-                .child(icon(tab.icon(), ICON_14_PX, tint))
-                .child(tab.label())
-                .when_some(count, |el, n| {
-                    el.child(
-                        div()
-                            .min_w(px(COUNT_PILL_H_PX))
-                            .h(px(COUNT_PILL_H_PX))
-                            .px(px(SPACE_6_PX))
-                            .rounded_full()
-                            .row()
-                            .items_center()
-                            .justify_center()
-                            .bg(tint.with_alpha(ALPHA_18).hsla())
-                            .text_size(px(TEXT_11_PX))
-                            .font_features(mandara_ui::fonts::tabular_nums())
-                            .child(n.to_string()),
-                    )
-                })
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_apps_tab(tab, cx)))
-        });
-        div()
-            .row()
-            .child(div().p(px(SEGMENT_PAD_PX)).rounded_full().row().flex_wrap().gap(px(SEGMENT_PAD_PX)).bg(p.surface_container.hsla()).shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow)).children(segments))
-            .into_any_element()
+            }
+            .map(page_tabs::TabCount::of)
+        };
+        page_tabs::bar_with_counts("apps-tabs", &AppsTab::ALL, current, count, p, |view: &mut Self, tab, _, _, cx| view.set_apps_tab(tab, cx), window, cx)
     }
 
     /// A tab's one-line introduction.
@@ -639,7 +645,7 @@ impl StudioView {
             .bg(mandara_core::oklab_gradient(GRADIENT_DEG, p.primary.with_alpha(ALPHA_12), p.tertiary.with_alpha(ALPHA_5)))
             .border_1()
             .border_color(p.primary.with_alpha(ALPHA_25).hsla())
-            .child(div().size(px(DIM_56_PX)).flex_none().rounded_full().row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_15).hsla()).child(icon("download", ICON_26_PX, p.primary)))
+            .child(crate::app::grouped::mark_large("download", p.on_surface_variant))
             .child(
                 div()
                     .flex_1()
@@ -796,7 +802,7 @@ impl StudioView {
             .items_center()
             .py(px(SPACE_30_PX))
             .gap(px(SPACE_10_PX))
-            .child(div().size(px(DIM_48_PX)).rounded_full().row().items_center().justify_center().bg(p.primary.with_alpha(ALPHA_12).hsla()).child(icon(glyph, ICON_22_PX, p.primary)))
+            .child(crate::app::grouped::mark_large(glyph, p.on_surface_variant))
             .child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
             .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(detail.into()))
             .into_any_element()
@@ -816,12 +822,20 @@ impl StudioView {
             let id = a.app.id.clone();
             let options = cfg.launcher.launch.clone();
             icon_button(key("open"), "play", t("Open"), false, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                let entry = st(cx).entries.as_ref().and_then(|l| l.iter().find(|e| e.id == id).cloned());
-                let result = entry.ok_or_else(|| t("This app is gone").to_string()).and_then(|e| Self::apps_launch(&e, &options));
-                if let Err(e) = result {
-                    st(cx).note = Some((e, true));
-                }
-                cx.notify();
+                let (id, options) = (id.clone(), options.clone());
+                form::job(
+                    cx,
+                    // Its entry as it is on disk now.
+                    move || {
+                        let entry = apps::desktop_entries().into_iter().find(|e| e.id == id).ok_or_else(|| t("This app is gone").to_string())?;
+                        Self::apps_launch(&entry, &options)
+                    },
+                    |_, result, cx| {
+                        if let Err(e) = result {
+                            st(cx).note = Some((e, true));
+                        }
+                    },
+                );
             }))
         };
         let hide = {
@@ -1335,7 +1349,7 @@ impl StudioView {
                             .gap(px(SPACE_12_PX))
                             .child(match &shown {
                                 Some((_, icon_name)) => app_icon(icon_name, p),
-                                None => div().size(px(APP_ICON_PX)).flex_none().rounded_full().bg(p.primary.with_alpha(ALPHA_12).hsla()).row().items_center().justify_center().child(icon(c.icon, ICON_14_PX, p.primary)).into_any_element(),
+                                None => crate::app::grouped::mark(c.icon, p.on_surface_variant).into_any_element(),
                             })
                             .child(
                                 div()

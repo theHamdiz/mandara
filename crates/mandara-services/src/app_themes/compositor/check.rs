@@ -123,8 +123,8 @@ mod tests {
             let body = renderer.render(&source).unwrap();
             let mut ledger = Ledger::default();
             let owner = "test/compositor";
-            if extra == Extra::Scroll { scroll::apply(owner,&body,&locations,&mut ledger).unwrap(); }
-            else { keyed::apply(extra,owner,&body,&locations,&mut ledger).unwrap(); }
+            if extra == Extra::Scroll { scroll::apply(owner,&body,&locations,&mut ledger,false).unwrap(); }
+            else { keyed::apply(extra,owner,&body,&locations,&mut ledger,false).unwrap(); }
             assert_ne!(std::fs::read_to_string(&primary).unwrap(),original);
             assert_eq!(std::fs::read_link(&primary).unwrap(),target);
             if extra == Extra::Scroll { scroll::undo(owner,&locations).unwrap(); }

@@ -1,6 +1,8 @@
 //! Stash on disk. Every function here blocks: call them on a background
 //! thread, never on the UI thread.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -349,20 +351,27 @@ fn consolidate_single_shelf_with_seq(state: &mut StashState, save_path: Option<&
     }
 }
 
-/// Removes cached disk thumbnails generated for `item_id`.
-pub fn remove_item_thumbs(item_id: u64) {
-    remove_item_thumbs_in(&thumbs_root(), item_id);
+/// Removes cached disk thumbnails generated for `items`.
+pub fn remove_items_thumbs(items: &std::collections::HashSet<u64>) {
+    remove_items_thumbs_in(&thumbs_root(), items);
 }
 
-pub fn remove_item_thumbs_in(thumbs_dir: &Path, item_id: u64) {
-    let prefix = format!("{item_id}_");
+pub fn remove_items_thumbs_in(thumbs_dir: &Path, items: &std::collections::HashSet<u64>) {
+    if items.is_empty() {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(thumbs_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        if name.to_string_lossy().starts_with(&prefix) {
+        if thumb_item(&name.to_string_lossy()).is_some_and(|id| items.contains(&id)) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// The item a pre-scaled thumbnail is of, by its file's name.
+fn thumb_item(name: &str) -> Option<u64> {
+    name.split('_').next()?.parse().ok()
 }
 
 /// Drops orphaned or over-budget pre-scaled disk thumbnails from `.thumbs/`.
@@ -377,8 +386,7 @@ pub fn purge_stale_thumbs_in(thumbs_dir: &Path, live_items: &std::collections::H
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name();
-        let item_id = name.to_string_lossy().split('_').next().and_then(|s| s.parse::<u64>().ok());
-        if !item_id.is_some_and(|id| live_items.contains(&id)) {
+        if !thumb_item(&name.to_string_lossy()).is_some_and(|id| live_items.contains(&id)) {
             let _ = std::fs::remove_file(&path);
             continue;
         }
@@ -429,6 +437,12 @@ pub fn load_from(path: &Path) -> StashState {
     match serde_json::from_str::<StashState>(&text) {
         Ok(mut state) => {
             state.sanitize();
+            // Earlier versions kept paths as they were given.
+            for item in state.shelves.iter_mut().chain(state.closed.iter_mut().map(|c| &mut c.shelf)).flat_map(|s| &mut s.items) {
+                if let model::ItemKind::File { path, .. } = &mut item.kind {
+                    *path = super::ingest::plain(path);
+                }
+            }
             state
         }
         Err(e) => {
@@ -631,6 +645,11 @@ mod tests {
         let mut back = load_from(&path);
         s.sanitize();
         assert_eq!(back, s);
+        // Saved as it was given once: read as the plain path.
+        let file = |path: &str| model::Item { id: 9, added: 1, moved: 0, kind: model::ItemKind::File { path: path.into(), dir: false, mime: "text/plain".into() } };
+        s.shelves[0].items = vec![file("/nowhere/../all/./report.txt")];
+        save_to(&path, &serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(load_from(&path).shelves[0].items, [file("/all/report.txt")]);
         back.shelves.clear();
         std::fs::write(&path, b"{ not json").unwrap();
         assert_eq!(load_from(&path), StashState::default());
@@ -651,8 +670,8 @@ mod tests {
         let b2 = write_blob(&root.join(id2.to_string()), "note", "txt", b"second").unwrap();
         let i1 = s.take_id();
         let i2 = s.take_id();
-        sh1.items.push(model::Item { id: i1, added: 1, kind: model::ItemKind::Text { blob: b1, preview: "first".into(), chars: 5, html: None } });
-        sh2.items.push(model::Item { id: i2, added: 2, kind: model::ItemKind::Text { blob: b2, preview: "second".into(), chars: 6, html: None } });
+        sh1.items.push(model::Item { id: i1, added: 1, moved: 0, kind: model::ItemKind::Text { blob: b1, preview: "first".into(), chars: 5, html: None } });
+        sh2.items.push(model::Item { id: i2, added: 2, moved: 0, kind: model::ItemKind::Text { blob: b2, preview: "second".into(), chars: 6, html: None } });
         s.shelves.push(sh1);
         s.shelves.push(sh2);
         consolidate_single_shelf_to(&mut s, None, root);
@@ -687,11 +706,13 @@ mod tests {
             model::Item {
                 id: 1,
                 added: 1,
+                moved: 0,
                 kind: model::ItemKind::Text { blob: b_ok.clone(), preview: "from-closed".into(), chars: 11, html: None },
             },
             model::Item {
                 id: 2,
                 added: 2,
+                moved: 0,
                 kind: model::ItemKind::Text { blob: b_partial.clone(), preview: "body".into(), chars: 4, html: Some("missing.html".into()) },
             },
         ];
@@ -727,8 +748,8 @@ mod tests {
         let b_good = write_blob(&root.join(id1.to_string()), "good", "txt", b"good").unwrap();
         let i_good = s.take_id();
         let i_bad = s.take_id();
-        sh1.items.push(model::Item { id: i_good, added: 1, kind: model::ItemKind::Text { blob: b_good, preview: "good".into(), chars: 4, html: None } });
-        sh1.items.push(model::Item { id: i_bad, added: 2, kind: model::ItemKind::Text { blob: "missing.txt".into(), preview: "bad".into(), chars: 3, html: None } });
+        sh1.items.push(model::Item { id: i_good, added: 1, moved: 0, kind: model::ItemKind::Text { blob: b_good, preview: "good".into(), chars: 4, html: None } });
+        sh1.items.push(model::Item { id: i_bad, added: 2, moved: 0, kind: model::ItemKind::Text { blob: "missing.txt".into(), preview: "bad".into(), chars: 3, html: None } });
         s.shelves.push(sh1);
         s.shelves.push(sh2);
 
@@ -770,6 +791,14 @@ mod tests {
         purge_stale_thumbs_in(dir.path(), &live, 64);
         let remaining: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
         assert_eq!(remaining.len(), 1);
+        // Those of items that go, by their whole id.
+        for name in ["1_a.thumb", "10_a.thumb", "3_a.thumb", "other"] {
+            std::fs::write(dir.path().join(name), b"").unwrap();
+        }
+        remove_items_thumbs_in(dir.path(), &[1, 3].into_iter().collect());
+        let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["10_a.thumb", "other"]);
     }
 
     #[test]
@@ -806,16 +835,19 @@ mod tests {
             model::Item {
                 id: 1,
                 added: 1,
+                moved: 0,
                 kind: model::ItemKind::Url { url: "https://mandara.dev".into(), title: None, icon: None },
             },
             model::Item {
                 id: 2,
                 added: 2,
+                moved: 0,
                 kind: model::ItemKind::File { path: PathBuf::from("/tmp/x"), dir: false, mime: "text/plain".into() },
             },
             model::Item {
                 id: 3,
                 added: 3,
+                moved: 0,
                 kind: model::ItemKind::Text { blob, preview: "hello".into(), chars: 5, html: None },
             },
         ];
@@ -876,7 +908,7 @@ mod tests {
         let mut sh_b = model::Shelf::new(b, 2, None, (0.0, 0.0), (320.0, 380.0), mandara_config::stash::ShelfView::List);
         let b_dir = root.join(b.to_string());
         let blob = write_blob(&b_dir, "keep", "txt", b"payload").unwrap();
-        sh_b.items.push(model::Item { id: item, added: 1, kind: model::ItemKind::Text { blob, preview: "payload".into(), chars: 7, html: None } });
+        sh_b.items.push(model::Item { id: item, added: 1, moved: 0, kind: model::ItemKind::Text { blob, preview: "payload".into(), chars: 7, html: None } });
         state.shelves.push(sh_a);
         state.shelves.push(sh_b);
 

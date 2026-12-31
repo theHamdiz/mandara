@@ -2,8 +2,29 @@
 //! the panel shows the current language in its own script and every
 //! supported language to switch to instantly, plus the keyboard layout.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px, size};
 use mandara_config::Locale;
@@ -13,7 +34,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelSpec, PluginInstance, 
 use mandara_theme::MandaraPalette;
 use serde_json::json;
 
-use super::domain_view;
+use super::{domain_view, model_view};
 use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use crate::progress_fill as fill;
@@ -169,7 +190,7 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(
         PluginManifest::builtin(ID, mandara_i18n::tk("Language"), mandara_i18n::tk("Switch the interface language instantly"), Some(Zone::Right)),
         |window, cx, panel_cx| {
-            let bar = domain_view(Domains::KEYBOARD,
+            let bar = model_view(
                 None,
                 |palette, _, cx| {
                     let lang = config(cx).read(cx).get().general.locale.lang();
@@ -248,14 +269,10 @@ pub fn register(r: &mut PluginRegistry) {
                     // Every language, two columns; System first. Each option
                     // shows its pack's download.
                     let reduce = config(cx).read(cx).get().motion.reduced(mandara_core::spring::system_reduced_motion());
-                    let mut wakes = Vec::new();
-                    let status = fills.borrow_mut().frame(reduce, window, |after| wakes.push(after));
-                    for after in wakes {
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(after).await;
-                            cx.update(|cx| cx.refresh_windows());
-                        })
-                        .detach();
+                    let mut wake: Option<Duration> = None;
+                    let status = fills.borrow_mut().frame(reduce, window, |after| wake = Some(wake.map_or(after, |w| w.min(after))));
+                    if let Some(after) = wake {
+                        super::panel_fx::redraw_in(after, window, cx);
                     }
                     let status_of = |lang: Lang| status.get(&lang).cloned().unwrap_or((fill::IDLE, None));
                     let mut options = vec![option(

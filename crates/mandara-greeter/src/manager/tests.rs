@@ -133,6 +133,73 @@ fn detects_each_greetd_greeter() {
     assert_eq!(detect(&f.root()).active_label(), "greetd · custom greeter");
 }
 
+/// The command nix/nixos-module.nix gives greetd.
+const NIX_COMMAND: &str = "/nix/store/a-cage-0.3.1/bin/cage -s -m last -- /nix/store/b-coreutils-9.8/bin/env XDG_DATA_DIRS=/nix/store/c-desktops/share:/run/current-system/sw/share /nix/store/d-mandara-0.68.0/bin/mandara greeter";
+
+/// NixOS: greetd starts with a file in the Nix store, and nothing is in a
+/// standard folder.
+fn nixos(command: &str) -> Fixture {
+    let f = Fixture::new();
+    f.distro("nixos").file("/etc/systemd/system/greetd.service", "[Unit]\n[Service]\nExecStart=/nix/store/e-greetd-0.10.3/bin/greetd --config /nix/store/f-greetd.toml\nType=idle\n");
+    f.file("/nix/store/f-greetd.toml", &format!("[default_session]\ncommand = {}\nuser = \"greeter\"\n[terminal]\nvt = 1\n", toml_string(command)));
+    for program in ["a-cage-0.3.1/bin/cage", "d-mandara-0.68.0/bin/mandara", "g-tuigreet/bin/tuigreet"] {
+        f.file(&format!("/nix/store/{program}"), "");
+    }
+    f.dm("greetd.service");
+    f
+}
+
+/// Issue #494: Studio called Mandara Login on NixOS a custom greeter without
+/// Cage.
+#[test]
+fn mandara_login_on_nixos_is_active_and_available() {
+    let f = nixos(NIX_COMMAND);
+    let d = detect(&f.root());
+    assert_eq!((d.active, d.greetd.path.as_str(), d.greetd.user.as_deref()), (Some(MANDARA), "/nix/store/f-greetd.toml", Some("greeter")));
+    assert_eq!(d.active_label(), "greetd · Mandara Login");
+    assert!(d.option(MANDARA).unwrap().available(), "{:?}", d.option(MANDARA));
+    // Cage there is that command's own: other greeters still lack theirs.
+    assert!(!d.option("regreet").unwrap().available());
+    // Nothing to change, to refresh, or that a switch could change.
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Cage, exe(&f)).unwrap();
+    assert!(plan.already_active && plan.errors.is_empty() && plan.writes.is_empty() && plan.commands.is_empty() && !plan.install_mandara && plan.console.is_none());
+    assert!(!crate::install_probe::outdated_in(&f.root(), &exe(&f), &|_, _| false));
+    for other in ["tuigreet", "sddm"] {
+        let plan = SwitchPlan::build(&f.root(), other, Kiosk::Cage, exe(&f)).unwrap();
+        assert!(plan.writes.is_empty() && plan.commands.is_empty() && plan.errors[0].contains("programs.mandara.greeter"), "{:?}", plan.errors);
+    }
+    assert!(describe_list(&d).contains("NixOS chooses the login screen"));
+    let tui = detect(&nixos("/nix/store/g-tuigreet/bin/tuigreet --time").root());
+    assert!(tui.active == Some("tuigreet") && tui.option("tuigreet").unwrap().available());
+}
+
+#[test]
+fn greetd_settings_are_the_ones_its_service_names() {
+    let unit = "/usr/lib/systemd/system/greetd.service";
+    for (start, want) in [
+        ("ExecStart=greetd", GREETD_CONFIG),
+        ("ExecStart=/usr/bin/greetd -c /etc/greetd/own.toml", "/etc/greetd/own.toml"),
+        ("ExecStart = /usr/bin/greetd --config=/etc/greetd/own.toml", "/etc/greetd/own.toml"),
+        ("ExecStart=/usr/bin/greetd \\\n  --config '/etc/my greetd.toml'", "/etc/my greetd.toml"),
+        ("ExecStart=/usr/bin/greetd --config %E/own.toml", GREETD_CONFIG),
+        ("ExecStartPre=/bin/x --config /a\nExecStart=greetd", GREETD_CONFIG),
+    ] {
+        let f = Fixture::new();
+        f.file(unit, &format!("[Service]\n{start}\n"));
+        assert_eq!(greetd_config_path(&f.root()), want, "{start}");
+    }
+    // A drop-in's start line replaces the unit's.
+    let f = Fixture::new();
+    f.file(unit, "[Service]\nExecStart=greetd\n").file("/etc/systemd/system/greetd.service.d/own.conf", "[Service]\nExecStart=\nExecStart=greetd --config /etc/own.toml\n");
+    assert_eq!(greetd_config_path(&f.root()), "/etc/own.toml");
+    // Outside NixOS only greetd's greeters are chosen in that file.
+    f.units(&["sddm.service"]).dm("greetd.service").file("/etc/own.toml", "[default_session]\ncommand = \"tuigreet\"\n").bins(&["cage", "tuigreet"]);
+    let plan = |id| SwitchPlan::build(&f.root(), id, Kiosk::Cage, exe(&f)).unwrap();
+    assert!(plan(MANDARA).errors[0].contains("/etc/own.toml") && plan(MANDARA).writes.is_empty());
+    assert!(plan("sddm").errors.is_empty() && !plan("sddm").commands.is_empty());
+    assert!(plan("tuigreet").already_active);
+}
+
 #[test]
 fn detects_nothing_enabled_and_broken_config() {
     let f = Fixture::new();
@@ -240,7 +307,7 @@ fn plans_mandara_from_another_display_manager() {
     assert_eq!(plan.writes[0].contents, SDDM_CONFIG.replace("agreety --cmd /bin/sh", &mandara_command()));
     assert_eq!(plan.commands, vec![systemctl("disable", "sddm.service"), systemctl("enable", GREETD_UNIT)]);
     let text = plan.describe();
-    for want in ["Now:    SDDM", "Target: Mandara Login", "- command = \"agreety --cmd /bin/sh\"", "systemctl disable sddm.service", "restore latest", "next boot"] {
+    for want in ["Now:    SDDM", "Target: Mandara Login", "- command = \"agreety --cmd /bin/sh\"", "systemctl disable sddm.service", "restore latest --apply", "next boot"] {
         assert!(text.contains(want), "plan lacks {want:?}:\n{text}");
     }
 }

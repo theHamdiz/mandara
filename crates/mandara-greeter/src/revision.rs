@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 /// desktop, or a security fix in code it shares with the shell (PAM and
 /// greetd, the lock designs in `mandara_ui::lock`, media decoding).
 /// Everyone who uses Mandara Login is then asked for their password once.
-pub const LOGIN_REVISION: u32 = 1;
+pub const LOGIN_REVISION: u32 = 2;
 
 /// The longest a binary may take to say its revision (about 20 ms).
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
@@ -65,7 +65,7 @@ mod tests {
 
     /// The code the login screen runs, as of the last look at
     /// [`LOGIN_REVISION`]. The test below says what to do when it differs.
-    const LOGIN_SOURCES: u64 = 0x79f5_2e9b_395d_d82f;
+    const LOGIN_SOURCES: u64 = 0x320f_4005_ee4f_9bab;
 
     /// The modules greetd's copy runs (tests, installing and refreshing are
     /// the shell's side).

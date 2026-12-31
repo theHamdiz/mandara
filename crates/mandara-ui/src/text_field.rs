@@ -26,6 +26,8 @@ use crate::bidi::ParagraphLayout;
 const BULLET: char = '•';
 /// Caret bar width and selection highlight opacity.
 const CARET_W_PX: f32 = 1.5;
+/// The least a field shrinks to, unless [`TextField::set_min_width`] says less.
+const MIN_W_PX: f32 = 160.0;
 const SELECTION_ALPHA: f32 = 0.3;
 /// Side padding of a field drawn in a non-classic input design (the
 /// classic field's own).
@@ -67,6 +69,7 @@ pub struct TextField {
     /// Editor font family and size (`None`: the surface's).
     font: Option<gpui::SharedString>,
     font_px: Option<f32>,
+    min_w_px: f32,
     dirty: bool,
     /// Some editors own outside-click save/cancel at the parent surface.
     commit_on_click_out: bool,
@@ -113,6 +116,7 @@ impl TextField {
             markdown: false,
             font: None,
             font_px: None,
+            min_w_px: MIN_W_PX,
             dirty: false,
             commit_on_click_out: true,
             embedded: false,
@@ -163,6 +167,12 @@ impl TextField {
         self.font_px = size;
     }
 
+    /// The least width of a field that holds a character or two (a prefix, a
+    /// short label), so it fits the slot it sits in.
+    pub fn set_min_width(&mut self, width: f32) {
+        self.min_w_px = width;
+    }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
@@ -193,6 +203,16 @@ impl TextField {
     pub fn parent_commits(mut self) -> Self {
         self.commit_on_click_out = false;
         self
+    }
+
+    /// Tab reaches the field, in a form that walks its own controls.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus = self.focus.tab_index(0).tab_stop(true);
+        self
+    }
+
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// Shows `•` per character instead of the text (passwords).
@@ -283,6 +303,12 @@ impl TextField {
         self.value = e.text;
         self.caret = e.caret;
         self.anchor = e.anchor;
+    }
+
+    /// Selects the whole text, so typing replaces it (renaming something).
+    pub fn select_all(&mut self) {
+        self.set_caret(self.value.len());
+        self.anchor = (!self.value.is_empty()).then_some(0);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -1071,7 +1097,7 @@ impl Render for TextField {
         let el = div()
             .id("text-field")
             .track_focus(&self.focus)
-            .min_w(px(160.0))
+            .min_w(px(self.min_w_px))
             .when(!multiline, |el| el.h(px(32.0)).flex().items_center())
             .when(multiline, |el| {
                 el.min_h(px(96.0)).py(px(8.0)).line_height(px(19.0))

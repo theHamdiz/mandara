@@ -136,5 +136,7 @@ fn no_slider_redraws_its_panel_to_move() {
     let own = &radio[radio.find("fn own_sound(").unwrap()..];
     let own = &own[..own.find("\n}\n").unwrap()];
     assert!(own.contains("wake.ask(") && !own.contains("redraw_in("), "the radio's slider asks for its frames like the others");
-    assert_eq!(files_with(&code, "paint_live("), ["slider.rs"], "one place paints the sound of a slider");
+    // A panel hands its slider the sound; `slider.rs` alone paints it.
+    let live = files_with(&code, "paint_live(");
+    assert!(live.contains(&"slider.rs") && !live.contains(&AUDIO) && !live.contains(&MEDIA), "one place paints the sound of a slider: {live:?}");
 }

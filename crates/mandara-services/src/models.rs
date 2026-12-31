@@ -46,7 +46,9 @@ pub struct Model {
     /// Icon name in Mandara's icon set.
     pub icon: &'static str,
     /// Downloaded only when its feature asks for it (the depth model):
-    /// left out of "download all" and of Maintenance's missing-model count.
+    /// left out of "download all" and of Maintenance's missing-model count
+    /// (Maintenance also scopes OCR models to Screenshot's enabled state
+    /// and text recognition script).
     pub on_demand: bool,
     pub files: &'static [ModelFile],
 }
@@ -175,7 +177,7 @@ impl Model {
         crate::offline::check()?;
         let dir = self.dir();
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into();
+        let agent: ureq::Agent = mandara_install::http::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into();
         let total = self.download_size();
         let mut done = 0u64;
         for f in self.files {

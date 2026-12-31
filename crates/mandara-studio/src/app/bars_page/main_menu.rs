@@ -149,6 +149,7 @@ impl StudioView {
             "main-menu-command",
             "main-menu-add",
             room,
+            self.stack_rows,
             p,
             cx,
             |c, item| {

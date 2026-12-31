@@ -1,10 +1,12 @@
 //! App styling commands share Studio's catalog and template worker; they
 //! belong to the App templates plugin.
 
-use gpui::App;
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
+use gpui::{App, AsyncApp};
 use mandara_i18n::tk;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
-use mandara_services::app_themes::{jobs, paths::Locations};
+use mandara_services::app_themes::{apply::Report, jobs, paths::Locations};
 use serde_json::{Value, json};
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -17,6 +19,24 @@ fn pending(task: gpui::Task<Result<Value, String>>, cx: &mut App) -> Output {
     })
     .detach();
     Output::Pending(rx)
+}
+
+/// Exports the app themes and saves the settings behind them. The export
+/// starts first, so the one those settings schedule joins it; the reply waits
+/// for the save, since Studio reads them back from disk.
+async fn export_saved(cx: &mut AsyncApp) -> Result<Arc<Report>, String> {
+    let (export, save) = cx.update(|cx| {
+        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        (crate::state::export_app_themes_report(palette, cx), crate::state::save_now(cx))
+    });
+    let report = export.await;
+    save.await.map_err(|error| with_export_errors(error, &report))?;
+    Ok(report)
+}
+
+/// Why the save failed, and what the export couldn't do either.
+fn with_export_errors(error: String, report: &Report) -> String {
+    std::iter::once(error).chain(report.errors.iter().map(|(id, error)| format!("{id}: {error}"))).collect::<Vec<_>>().join("\n")
 }
 
 fn id(words: &[String]) -> Result<(&str, &str), String> {
@@ -87,9 +107,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 });
                 let qualified = arguments.0[0].clone();
                 let task = cx.spawn(async move |cx| {
-                    let report = cx
-                        .update(|cx| crate::state::export_app_themes_report(mandara_core::theme_entity(cx).read(cx).target().clone(), cx))
-                        .await;
+                    let report = export_saved(cx).await?;
                     Ok(json!({"id":qualified,"enabled":true,"result":report}))
                 });
                 return Ok(pending(task, cx));
@@ -107,7 +125,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 next.approve(&qualified, approval).map_err(|error| error.to_string())?;
                 update_config(cx, |config| config.integrations.app_themes = next);
                 let task = cx.spawn(async move |cx| {
-                    let report = cx.update(|cx| crate::state::export_app_themes_report(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)).await;
+                    let report = export_saved(cx).await?;
                     Ok(json!({"id":qualified,"result":report}))
                 });
                 return Ok(pending(task, cx));
@@ -239,5 +257,13 @@ mod tests {
             let example = docs.lines().find(|line| line.starts_with("mandara msg theme apps enable") && line.contains("APPROVAL_TOKEN")).unwrap();
             assert!(std::process::Command::new("sh").args(["-n", "-c", example]).status().unwrap().success());
         }
+    }
+
+    #[test]
+    fn a_failed_save_does_not_hide_what_the_export_reported() {
+        let mut report = Report::default();
+        assert_eq!(with_export_errors("the disk is full".into(), &report), "the disk is full");
+        report.errors.insert("community:bat/bat".into(), "undo: exit status 1".into());
+        assert_eq!(with_export_errors("the disk is full".into(), &report), "the disk is full\ncommunity:bat/bat: undo: exit status 1");
     }
 }

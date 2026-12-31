@@ -83,8 +83,8 @@ impl super::page_tabs::PageTab for DesktopTab {
     fn slug(self) -> &'static str {
         DesktopTab::slug(self)
     }
-    fn label(self) -> String {
-        DesktopTab::label(self).to_string()
+    fn label(self) -> &'static str {
+        DesktopTab::label(self)
     }
     fn icon(self) -> &'static str {
         DesktopTab::icon(self)
@@ -387,7 +387,7 @@ impl StudioView {
                 .when(!on, |el| el.opacity(ALPHA_70))
                 .child(up)
                 .child(down)
-                .child(div().size(px(DIM_30_PX)).flex_none().rounded(px(RADIUS_10_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(icon(glyph, ICON_15_PX, p.primary)))
+                .child(crate::app::grouped::mark(glyph, p.on_surface_variant))
                 .child(
                     div()
                         .flex_1()

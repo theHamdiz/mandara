@@ -68,8 +68,6 @@ const HORIZONTAL_DEG: f32 = 90.0;
 /// "Your sounds" and the event list sit side by side from this width.
 const SPLIT_MIN_W_PX: f32 = 2.0 * DIM_420_PX;
 const PANEL_SHARE: f32 = 0.42;
-/// An event row's icon tile.
-const EVENT_TILE_PX: f32 = DIM_32_PX;
 /// The install progress bar.
 const PROGRESS_H_PX: f32 = DIM_5_PX;
 const PROGRESS_MIN: f32 = 0.03;
@@ -746,7 +744,7 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_12_PX))
                     .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_3_5).hsla()))
-                    .child(div().size(px(EVENT_TILE_PX)).flex_none().rounded(px(RADIUS_10_PX)).bg(p.primary.with_alpha(if on { ALPHA_16 } else { ALPHA_6 }).hsla()).row().items_center().justify_center().child(icon(event_icon(e), ICON_14_PX, if on { p.primary } else { p.on_surface_variant })))
+                    .child(crate::app::grouped::mark(event_icon(e), if on { p.primary } else { p.on_surface_variant }))
                     .child(
                         div()
                             .flex_1()

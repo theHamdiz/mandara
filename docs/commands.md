@@ -32,13 +32,16 @@ mandara update skwir remove      # remove Mandara's copy, its desktop entries, i
 mandara update playhead          # Playhead, Mandara's Music app: what's installed and the latest release (`mandara update playhead check --json`)
 mandara update playhead apply    # install or update it (checked against its SHA256SUMS; --dry-run); up to date, writes its app menu entry again
 mandara update playhead remove   # remove Mandara's copy, its desktop entry and icon (your library stays)
+mandara update con               # con, a terminal you can add: what's installed and the latest release (`mandara update con check --json`)
+mandara update con apply         # install or update it (checked against its SHA256SUMS-linux.txt; --dry-run); up to date, writes its app menu entry again
+mandara update con remove        # remove Mandara's copy, its desktop entry and icon (con's settings stay)
 ```
 
 Studio → About → Update now does the same with one button. Either way, only
 Mandara releases signed by Mandara's release key are installed: one whose
 `SHA256SUMS.sig` is missing or wrong is refused. The apps that come along are
-checked against their own project's `SHA256SUMS`: skwir's is signed,
-Playhead's isn't, so it's only taken over https. Installed
+checked against their own project's checksums: skwir's are signed,
+Playhead's and con's aren't, so they're only taken over https. Installed
 [companions](command-agent.md#companions) update with the shell.
 
 ```bash
@@ -91,7 +94,7 @@ mandara msg look export phosphor            # to ~/Downloads/phosphor.mandara-lo
 mandara msg look import ~/Downloads/x.mandara-look.toml   # checked strictly; nothing in it runs
 mandara msg look rename corniche-dusk-custom Evening      # look duplicate <id>, look delete <id> (yours only)
 mandara msg motion preset tide              # motion presets lists them all with how each feels and the one in use (docs/motion.md)
-mandara msg bar position left               # top|bottom|left|right (left/right = the side bar)
+mandara msg bar position left               # top|bottom|left|right (left/right = a bar on that side edge)
 mandara msg bar layout hairline             # edge-frame|glass-pills|island|hairline|micro|notch|next
 mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
 mandara msg bar hide                        # put the bar away and free its space until bar show (bar toggle flips it; not saved)
@@ -107,11 +110,11 @@ mandara msg bars enable bar-2               # switch it on; bars disable keeps i
 mandara msg bars name bar-2 Status          # rename it in Studio
 mandara msg bars style bar-2 segmented      # a style preset for one bar (none = plain); rail styles stay on the primary
 mandara msg bars primary main               # make it the bar global features and /bar settings use
-mandara msg side-bars on                    # the left and right side bars of plugin chips: on|off|toggle; side-bars status
+mandara msg side-bars on                    # the left and right regular sidebars of plugin chips: on|off|toggle; side-bars status
 mandara msg side-bars join off              # one frame with the top bar, or floating apart: on|off|toggle
 mandara msg side-bar pin right off          # pinned (reserves space) or sliding away until the pointer touches the edge
 mandara msg side-bar show left off          # show or hide one side: on|off|toggle
-mandara msg side-bar style right tile-dock  # one side bar's own item look: expressive|tile-dock|rail|segmented|none
+mandara msg side-bar style right tile-dock  # one regular sidebar's own item look: expressive|tile-dock|rail|segmented|none
 mandara msg desktop edit                    # move, resize, add and remove desktop widgets on the desktop (off|toggle)
 mandara msg desktop widgets hide            # show|hide|toggle every desktop widget at once
 mandara msg desktop widgets press todo-1 todo:3   # what a click on a widget does: todo:<id>, toggle:<wifi|dnd|…>, pomodoro, media:<play-pause|next|previous>, level:volume:0.4, step:brightness:1, copy:<text>, open:<path|url>, launch:<app>, next, refresh, panel:<id>, search, studio:<page>, read:<jannah|quran|hadith>:<ref>
@@ -157,8 +160,8 @@ mandara msg plugins launch moon-phase moon full   # what Enter on a plugin's lau
 mandara msg config get /bar/height         # config set /bar/height 30, show, reload, export, import, reset
 mandara msg studio displays                 # open Studio on a page (docs/studio.md)
 mandara msg studio bars/sidebars            # Bars → Sidebars: what each edge holds, then its settings
-mandara msg studio bars/sidebars/sidebar    # … scrolled to the sidebar panel's tabs and widgets
-mandara msg studio bars/sidebars/side-bar   # … scrolled to the side bar's layout and settings
+mandara msg studio bars/sidebars/sidebar    # … the widget sidebar's tabs and widgets, or its settings while no edge holds it
+mandara msg studio bars/sidebars/side-bar   # … the regular sidebars' items and settings, once an edge holds one
 mandara msg studio desktop/context-menu     # Desktop → Context menu: the right-click ring or list
 mandara msg studio templates                # open Templates: browse, theme native apps and edit templates
 ```
@@ -244,9 +247,10 @@ mandara msg universe open GitComet   # open a project by name or by its https li
 mandara msg launcher placement top-left   # center|top-*|bottom-* (left/center/right); no argument reports it; re-places an open launcher live
 mandara msg launcher look grid       # classic|grid|beacon: a ready-made look (no argument reports it); launcher looks lists them (JSON)
 mandara msg dock on                  # off|show (reveals a hidden dock for 3 s); dock status (works while off)
-mandara msg dock status              # pinned/running items plus spring_feel, click_behavior, auto_squircle
+mandara msg dock status              # pinned/running items plus spring_feel, click_behavior, middle_click, auto_squircle
 mandara msg config set /dock/spring_feel crisp   # fluid|taut|off — live spring feel
 mandara msg config set /dock/click_behavior focus-cycle  # or minimize-restore
+mandara msg config set /dock/middle_click close-window  # or new-window
 mandara msg config set /dock/auto_squircle true  # freestanding squircle atlas
 mandara msg dock pin firefox         # unpin|toggle-pin <app> (desktop id or name; pin also fuzzy-matches)
 mandara msg dock move firefox 0      # reorder a pinned app (0 = first)
@@ -370,7 +374,7 @@ These run directly (not through `msg`); see [login-manager.md](login-manager.md)
 ```bash
 mandara greeter list                       # the active login screen and every choice (Mandara Login is the default)
 mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [--compositor cage|niri|hyprland]; needs sudo to switch; --install first adds what it lacks (greeter, greetd, cage) with your package manager; `use mandara --apply --refresh-only` only updates an active Mandara Login (no login-manager switch, login compositor config kept)
-sudo mandara greeter restore latest        # undo a switch from its backup (--apply: the display manager too)
+sudo mandara greeter restore latest --apply # undo a switch from its backup, the display manager included
 sudo mandara greeter keyring-unlock --apply  # unlock GNOME Keyring / KWallet at a password login (--remove undoes it)
 sudo mandara greeter power-rule --apply     # FreeBSD: the login screen's power buttons through ConsoleKit2, a polkit rule for greetd's user alone (--remove undoes it)
 mandara greeter --demo                     # preview Mandara Login; install, apply-config, uninstall
@@ -554,6 +558,7 @@ mandara msg wallgen schedule on --every 6h --mode variation --keep 30   # off, s
 mandara msg apps default set browser firefox   # apps defaults, autostart list|enable|disable|add|remove (refused while Default apps & startup is off), preferred
 mandara msg apps skwir off           # on | off | toggle: Mandara installs and updates skwir, its Files app (off keeps an installed copy)
 mandara msg apps playhead off        # on | off | toggle: Mandara manages Playhead, its Music app: on lets you install it in Studio → About or with `mandara update playhead apply`, then keeps it up to date (off keeps an installed copy)
+mandara msg apps con off             # on | off | toggle: Mandara updates con, a terminal you can add with `mandara update con apply` (off keeps an installed copy)
 mandara msg apps installed           # every app with its source (pacman, apt, dnf, flatpak, snap, appimage, nix, mandara, local…)
 mandara msg apps installed --by-mandara  # what the app installer installed, with every file it wrote (registry.toml)
 mandara msg apps install ~/Downloads/Obsidian-1.6.7.AppImage  # [--yes] skip the on-screen card, [--no-path-shim], [--dry-run] print the plan
@@ -576,8 +581,13 @@ mandara msg icons remove papirus/dark   # only what Mandara installed; folders a
 mandara msg icons import https://example.org/Some-icons.tar.xz --unverified  # your own: an archive, a folder, or a link (no checksum: needs --unverified)
 mandara msg icons reload             # use the icons on disk now, after installing some outside the shell (works with the plugin off)
 mandara msg calendar add webcal://example.com/holidays.ics Holidays  # calendar [days], sources, remove <n>, refresh
+mandara msg calendar add ~/contacts.vcf Birthdays  # the birthdays in a contacts file (Google Contacts → Export → vCard), every year
 mandara msg calendar open            # open the shell calendar without a calendar source
 mandara msg calendar goto 2026-12     # open the clock panel's calendar there: today, next, prev, +N / -N days, YYYY-MM, YYYY-MM-DD
+mandara msg calendar event add "Dentist" 2027-01-05 09:30 --minutes 45  # an event of your own; no time = all day (--days N), --repeat daily|weekly|monthly|yearly
+mandara msg calendar event list       # your own events with their ids, as JSON
+mandara msg calendar event edit 3f2a91c0 --time 10:00  # --title, --date, --time (or all-day), --minutes, --days, --repeat; an id's first characters are enough, a series changes as a whole
+mandara msg calendar event remove 3f2a91c0  # delete one of your own events (a repeating one: the whole series)
 mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, day of the year and Hijri date
 mandara msg location locate          # geoclue|ip; location search <city>, geocode, set <lat> <lon> [name]
 mandara msg time                     # time zone, network time, and your location's time zone (suggested_timezone when they differ)

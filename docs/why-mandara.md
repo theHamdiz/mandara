@@ -3,7 +3,7 @@
 Mandara is a status bar, dynamic island, dock, launcher, sidebar,
 notification center, wallpaper engine, lock screen, login manager,
 screenshot and recording studio, and settings studio for **MangoWM, Niri,
-Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll and dwl**. All of it ships as one native Rust binary built on
+Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl and Zoolander**. All of it ships as one native Rust binary built on
 [GPUI](https://github.com/zed-industries/zed), the GPU-accelerated UI
 framework behind the Zed editor.
 
@@ -16,7 +16,7 @@ process, rendered on the GPU and animated with real spring physics.
 <tr><td><b>Light</b></td><td>bounded workers, lazy plugin data and explicit cache release; <a href="performance.md">measurements and current resource limits</a></td></tr>
 <tr><td><b>Native</b></td><td>100 % Rust in one binary; the exact line count and hashes of this build are in the <a href="building.md#build-fingerprint">build fingerprint</a></td></tr>
 <tr><td><b>Extensible</b></td><td>111 first-party plugins built in; third-party plugins in sandboxed WebAssembly, from a GitHub marketplace or a folder</td></tr>
-<tr><td><b>Compositors</b></td><td>MangoWM (tags), Niri, Hyprland, Umbriel, Sway, River (tags), KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle (tags), scroll and dwl (tags), all first-class, configured non-destructively</td></tr>
+<tr><td><b>Compositors</b></td><td>MangoWM (tags), Niri, Hyprland, Umbriel, Sway, River (tags), KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle (tags), scroll, dwl (tags) and Zoolander, all first-class, configured non-destructively</td></tr>
 <tr><td><b>Complete</b></td><td>bar, dock, launcher, notifications, sound mixer, lock screen, login manager, wallpaper engine, drag-and-drop app installer and uninstaller, and more</td></tr>
 <tr><td><b>Generative</b></td><td>a built-in <a href="wallpapers.md#wallpaper-generator">wallpaper generator</a>: thirteen styles, up to 8K, the smallest lossless files and seamless video loops, all in pure Rust</td></tr>
 <tr><td><b>Global</b></td><td>21 interface languages, including right-to-left Arabic, Persian and Urdu</td></tr>
@@ -49,13 +49,13 @@ WebAssembly.
 | Color engine | **Material You (HCT) palettes + OKLCH tweening** | Material You | Material You (matugen) | Material You |
 | Plugins | **Rust → sandboxed WebAssembly, hot-reloaded, GitHub marketplace** | Luau | QML | — |
 | Plugin crash isolation | **A trapping plugin is disabled; the shell keeps running** | In-process Luau VM | Shared process | Shared process |
-| Compositors | **MangoWM (tags), Niri, Hyprland, Umbriel, Sway, River (tags), KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle (tags), scroll, dwl (tags), all with native drivers** | Niri, Hyprland, … | Niri, Hyprland, … | Hyprland |
+| Compositors | **MangoWM (tags), Niri, Hyprland, Umbriel, Sway, River (tags), KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle (tags), scroll, dwl (tags), Zoolander, all with native drivers** | Niri, Hyprland, … | Niri, Hyprland, … | Hyprland |
 | Compositor settings GUI | **Gaps, borders, rounding, blur, rules, keybinds; non-destructive drop-ins** | Partial | Yes | — |
 | Bar layouts | **Edge frame, glass pills, dynamic island, hairline, micro pill, notch; any screen edge** | Several | Several | Island |
 | Screen recording | **Built in (native screencopy → AV1/WebM, pure Rust)** | External tools | External tools | External tools |
 | OCR (copy text from screen) | **Built in, offline: English, العربية, Español, Français…** | — | — | — |
 | Interface languages | **21, with RTL Arabic, Persian and Urdu** | Several | Several | English |
-| Settings app | **Mandara Studio: 34 pages in six groups, live preview, drag-and-drop layout designer, maintenance and repair** | Settings panel | Settings app | Config files |
+| Settings app | **Mandara Studio: 34 pages in six groups, live preview, drag-and-drop bar builder, maintenance and repair** | Settings panel | Settings app | Config files |
 
 Desktop and system features:
 
@@ -67,7 +67,7 @@ Desktop and system features:
 | App dock | **Plugin: magnification, smart auto-hide, per display** | Yes | Yes | n/s |
 | Alt-Tab window switcher | **Live previews, MRU, screen time** | Yes | Compositor overview | n/s |
 | Hot corners | **Yes, any action or command** | Yes | Yes | n/s |
-| Calendar events | **ICS / webcal feeds and folders, reminders (no CalDAV yet)** | CalDAV / ICS | Tasks only | n/s |
+| Calendar events | **Your own events, ICS / webcal feeds and folders, reminders (no CalDAV yet)** | CalDAV / ICS | Tasks only | n/s |
 | VPN & hotspot | **VPN switch, WireGuard / OpenVPN import, hotspot with QR** | VPN | VPN + hotspot | n/s |
 | Keyboard, mouse & touchpad | **Written to compositor drop-ins, layout labels** | Layout labels | Yes | n/s |
 | Settings profiles & backup | **Profiles, undo, export / import, support report** | Export, support report | Theme registry | n/s |

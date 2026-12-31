@@ -58,7 +58,7 @@ pub fn downloaded() -> Option<u64> {
 pub fn download(progress: &dyn Fn(u64, u64)) -> Result<PathBuf, String> {
     crate::offline::check()?;
     let failed = |e: &dyn std::fmt::Display| tf("Downloading the adhan: {error}", &[("error", e)]);
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).build().into();
     let mut response = agent.get(URL).header("User-Agent", USER_AGENT).call().map_err(|e| failed(&e))?;
     let total = response.body().content_length().unwrap_or(EXPECTED_BYTES);
     let mut reader = response.body_mut().with_config().limit(MAX_BYTES).reader();

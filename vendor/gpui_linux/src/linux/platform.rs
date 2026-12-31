@@ -905,6 +905,11 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().reveal_path(path.to_owned());
     }
 
+    // Mandara patch 15: a token for another app.
+    fn activation_token(&self) -> Option<oneshot::Receiver<String>> {
+        self.connection.borrow().activation_token()
+    }
+
     fn open_with_system(&self, path: &Path) {
         let path = path.to_owned();
         let environment = self.connection.borrow().graphical_environment();

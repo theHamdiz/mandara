@@ -221,7 +221,7 @@ impl KeyringsCard {
             .row()
             .items_center()
             .gap(px(SPACE_12_PX))
-            .child(div().size(px(DIM_32_PX)).flex_none().rounded(px(RADIUS_10_PX)).bg(p.surface_container_high.hsla()).row().items_center().justify_center().child(icon(ic, ICON_15_PX, if ok { p.success_emerald } else { p.primary })))
+            .child(crate::app::grouped::mark(ic, if ok { p.success_emerald } else { p.primary }))
             .child(
                 div()
                     .flex_1()
@@ -230,7 +230,7 @@ impl KeyringsCard {
                     .flex_col()
                     .gap(px(SPACE_3_PX))
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(p.on_surface.hsla()).child(name))
-                    .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(sub)),
+                    .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(sub))),
             )
             .children(control)
             .into_any_element()

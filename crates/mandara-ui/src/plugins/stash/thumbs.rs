@@ -3,6 +3,8 @@
 //! LRU bounded by bytes. A shelf that is minimized or closed releases its
 //! pictures (CPU and GPU) and the cache gives its room back.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,6 +28,9 @@ const THUMB_JPEG_QUALITY: u8 = 88;
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     pub item: u64,
+    /// [`super::model::Item::moved`]: what was decoded from where the file
+    /// was before lands nowhere.
+    pub moved: u32,
     pub w: u32,
     pub h: u32,
     /// Cover crop (tiles) or fit (quick look).
@@ -135,10 +140,11 @@ impl Thumbs {
         freed
     }
 
-    /// Releases one item's pictures (it was removed).
-    pub fn release_item(&mut self, item: u64, mut drop_image: impl FnMut(Arc<RenderImage>)) {
+    /// Releases the pictures of `items` (they were removed, or their files
+    /// moved).
+    pub fn release_items(&mut self, items: &std::collections::HashSet<u64>, mut drop_image: impl FnMut(Arc<RenderImage>)) {
         self.slots.retain(|k, s| {
-            if k.item != item {
+            if !items.contains(&k.item) {
                 return true;
             }
             if let Thumb::Ready(image) = std::mem::replace(&mut s.thumb, Thumb::Failed) {
@@ -273,7 +279,7 @@ mod tests {
         // 120×120 ×4 = 57.6 KB each: 200 of them exceed the budget.
         for i in 0..200u64 {
             t.frame();
-            let key = Key { item: i, w: 120, h: 120, cover: true };
+            let key = Key { item: i, moved: 0, w: 120, h: 120, cover: true };
             assert!(matches!(t.get(i % 2, key, Path::new("/x")), Some(Thumb::Loading)));
             t.land(key, Some(image(1, 1)), |_| dropped += 1);
             assert!(t.bytes() <= BUDGET_BYTES);
@@ -287,8 +293,17 @@ mod tests {
         assert_eq!((t.len(), t.bytes()), (0, 0));
         // A late result for a released slot is dropped, not cached.
         let mut late = 0;
-        t.land(Key { item: 1, w: 120, h: 120, cover: true }, Some(image(1, 1)), |_| late += 1);
+        t.land(Key { item: 1, moved: 0, w: 120, h: 120, cover: true }, Some(image(1, 1)), |_| late += 1);
         assert_eq!((late, t.len()), (1, 0));
+        // Its file moved: the picture from the old place lands after the new
+        // one was asked for, and is dropped too.
+        let at = |moved| Key { item: 1, moved, w: 120, h: 120, cover: true };
+        t.get(0, at(0), Path::new("/old"));
+        t.release_items(&[1].into(), |_| {});
+        t.get(0, at(1), Path::new("/new"));
+        t.land(at(0), Some(image(1, 1)), |_| late += 1);
+        assert_eq!(late, 2);
+        assert!(matches!(t.get(0, at(1), Path::new("/new")), Some(Thumb::Loading)));
     }
 
     #[test]
@@ -297,7 +312,7 @@ mod tests {
         let cache = dir.path().join("thumbs");
         let path = dir.path().join("big.png");
         image::RgbaImage::from_pixel(640, 320, image::Rgba([10, 20, 30, 255])).save(&path).unwrap();
-        let key = Key { item: 1, w: 96, h: 96, cover: true };
+        let key = Key { item: 1, moved: 0, w: 96, h: 96, cover: true };
         let cover = decode_in(&path, key, Some(&cache)).unwrap();
         assert_eq!((cover.size(0).width.0, cover.size(0).height.0), (96, 96));
         let cached: Vec<_> = std::fs::read_dir(&cache).unwrap().flatten().collect();
@@ -305,7 +320,7 @@ mod tests {
         // Subsequent decode hits the tiny cached thumbnail without touching the full image bytes.
         let again = decode_in(&path, key, Some(&cache)).unwrap();
         assert_eq!((again.size(0).width.0, again.size(0).height.0), (96, 96));
-        let fit = decode_in(&path, Key { item: 1, w: 200, h: 200, cover: false }, Some(&cache)).unwrap();
+        let fit = decode_in(&path, Key { item: 1, moved: 0, w: 200, h: 200, cover: false }, Some(&cache)).unwrap();
         assert_eq!((fit.size(0).width.0, fit.size(0).height.0), (200, 100));
         assert!(decode_in(&dir.path().join("missing.png"), key, Some(&cache)).is_none());
     }

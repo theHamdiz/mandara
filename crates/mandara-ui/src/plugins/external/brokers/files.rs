@@ -1,5 +1,7 @@
 //! Scoped file requests have bounded workers and one running operation per plugin.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 

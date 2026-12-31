@@ -57,6 +57,26 @@ pub fn cpu_supports_x86_64_v3(cpuinfo: &str) -> bool {
     X86_64_V3_FLAGS.iter().all(|f| flags.contains(f))
 }
 
+/// Whether the processor (and the system) this runs on has every x86-64-v3
+/// feature.
+pub fn runs_x86_64_v3() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::is_x86_feature_detected as has;
+        has!("avx2") && has!("bmi1") && has!("bmi2") && has!("fma") && has!("movbe") && has!("f16c") && has!("lzcnt")
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// The release targets an update of the build `target` may install, best
+/// first: the plain glibc build moves to the x86-64-v3 one when the
+/// processor has `v3`; every build can stay what it is.
+pub fn update_targets(target: &str, v3: bool) -> Vec<String> {
+    let tuned = (v3 && target == platform("x86_64", "gnu")).then(|| format!("{target}{V3_SUFFIX}"));
+    tuned.into_iter().chain([target.to_string()]).collect()
+}
+
 /// The release archives to try for `version` on this platform, best first
 /// (file stems, without the archive's suffix): the x86-64-v3 build when the CPU has
 /// it (glibc only), then the baseline.
@@ -98,6 +118,19 @@ mod tests {
         assert_eq!(release_candidates("0.2.0", "x86_64", "musl", true), ["mandara-0.2.0-x86_64-linux-musl"]);
         assert_eq!(release_candidates("0.2.0", "aarch64", "gnu", true), ["mandara-0.2.0-aarch64-linux-gnu"]);
         assert_eq!(release_candidates("0.25.0", "x86_64", FREEBSD, true), ["mandara-0.25.0-x86_64-freebsd"], "one FreeBSD build, no tuned variant");
+    }
+
+    #[test]
+    fn only_a_plain_glibc_build_moves_to_the_tuned_one() {
+        assert_eq!(update_targets("x86_64-linux-gnu", true), ["x86_64-linux-gnu-x86-64-v3", "x86_64-linux-gnu"]);
+        assert_eq!(update_targets("x86_64-linux-gnu", false), ["x86_64-linux-gnu"]);
+        for other in ["x86_64-linux-gnu-x86-64-v3", "x86_64-linux-musl", "x86_64-freebsd", "aarch64-linux-gnu"] {
+            assert_eq!(update_targets(other, true), [other]);
+        }
+        // The processor and `/proc/cpuinfo` say the same.
+        if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+            assert_eq!(runs_x86_64_v3(), cpu_supports_x86_64_v3(&cpuinfo));
+        }
     }
 
     #[test]

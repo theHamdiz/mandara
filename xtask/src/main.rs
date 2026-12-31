@@ -30,6 +30,9 @@
 //!   release build — source fingerprint, binary SHA-256s and lines of code
 //!   in `<out>/mandara-<v>-<target>.build.toml` and the build-info
 //!   block (see [`buildinfo`]).
+//! - `link-order record --out FILE PROGRAM ARGS… | merge FILE PROGRAM`: which
+//!   functions of the shell sit side by side in release builds (see
+//!   [`link_order`]).
 //! - `banners [--check]`: export the README header from `assets/artwork/banner.html`
 //!   (lossless WebP at 2560×800; needs headless Chromium).
 //! - `art [--check | --compose [--only ID] [--out DIR] | --calligraphy]`:
@@ -71,6 +74,7 @@ mod fair_share;
 mod fingerprint;
 mod headless;
 mod langpacks;
+mod link_order;
 mod loc;
 mod mosaic;
 mod nix_runner;
@@ -598,6 +602,9 @@ fn checksums(args: &[String]) -> Result<()> {
 }
 
 fn main() {
+    if let Some(code) = link_order::link() {
+        std::process::exit(code);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
@@ -617,6 +624,7 @@ fn main() {
         Some("apply-delta") => delta::apply_delta(rest),
         Some("update-part") => delta::update_part(rest),
         Some("plugin-delta") => delta::plugin_delta(rest),
+        Some("link-order") => link_order::run(rest),
         Some("langpacks") => langpacks::langpacks(rest),
         Some("resource-check") => resource_check::resource_check(rest),
         Some("nix-runner") => nix_runner::nix_runner(rest),
@@ -627,7 +635,7 @@ fn main() {
         Some("templates") => templates::templates(rest),
         Some("wiki") => wiki::wiki(rest),
         _ => {
-            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | cards [NAME…] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure] | wiki --out DIR>");
+            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | cards [NAME…] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | link-order <record --out FILE PROGRAM ARGS… | merge FILE PROGRAM> | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure] | wiki --out DIR>");
             std::process::exit(EXIT_USAGE);
         }
     };

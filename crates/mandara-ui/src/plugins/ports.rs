@@ -14,6 +14,26 @@
 //! four tables, no process scan). Nothing runs off screen. Commands:
 //! `ports list`, `ports kill <port>`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -24,16 +44,16 @@ use gpui::{
     Styled, Task, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{Lang, t, tf, tk, tr};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::ports::{self as svc, Listener, Proto, Scope};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::{CONTROL_H, Flash, Segment, search_box, segmented, toast};
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable, scroll_list,
     redraw_in,
 };
 use crate::bidi::Bidi as _;
@@ -97,7 +117,6 @@ const ARMED_GLOW: (f32, f32, f32) = (0.3, 8.0, 1.0);
 /// Rows visible before the list scrolls (the cut row hints at more).
 const VISIBLE_ROWS: f32 = 6.5;
 const LIST_MAX_H: f32 = VISIBLE_ROWS * (ROW_H + ROW_GAP);
-const LIST_FADE_PX: f32 = 22.0;
 const EMPTY_H: f32 = 170.0;
 /// Bar chip.
 const CHIP_ICON_PX: f32 = 15.0;
@@ -125,7 +144,6 @@ const IDLE_GRACE: Duration = Duration::from_secs(3);
 const PANEL_SEEN: Duration = Duration::from_secs(4);
 /// An End press arms the button; a second press within this sends SIGTERM.
 const ARM: Duration = Duration::from_secs(3);
-const ARM_TICK: Duration = Duration::from_millis(500);
 /// Process names whose app-icon lookup is remembered (bounded).
 const ICON_CACHE_CAP: usize = 512;
 
@@ -189,6 +207,8 @@ struct Model {
     /// (generation, query, filter) → indices of the shown rows.
     shown: Option<((u64, String, Filter), Vec<usize>)>,
     armed: HashMap<RowKey, Instant>,
+    /// The language the row labels were written in.
+    lang: Option<Lang>,
     flash: Flash,
     seen: Option<Instant>,
     panel_seen: Option<Instant>,
@@ -212,6 +232,7 @@ impl Model {
             filter: Filter::All,
             shown: None,
             armed: HashMap::new(),
+            lang: None,
             flash: Flash::default(),
             seen: None,
             panel_seen: None,
@@ -221,14 +242,35 @@ impl Model {
         }
     }
 
-    fn absorb(&mut self, listeners: Vec<Listener>) {
-        self.tcp_count = Some(listeners.iter().filter(|l| l.proto == Proto::Tcp).map(|l| l.port).collect::<HashSet<_>>().len());
-        self.rows = listeners.iter().map(row_labels).collect();
+    /// Records a full sample; false when it shows nothing new.
+    fn absorb(&mut self, listeners: Vec<Listener>) -> bool {
+        let (first, lang) = (self.full_at.is_none(), mandara_i18n::language());
+        let counted = self.count(tcp_ports(&listeners));
+        self.full_at = self.count_at;
         self.armed.retain(|k, at| at.elapsed() < ARM && listeners.iter().any(|l| RowKey::of(l) == *k));
+        if !counted && !first && self.lang == Some(lang) && self.listeners == listeners {
+            return false;
+        }
+        self.rows = listeners.iter().map(row_labels).collect();
         self.listeners = listeners;
+        self.lang = Some(lang);
         self.generation = self.generation.wrapping_add(1);
-        self.full_at = Some(Instant::now());
-        self.count_at = self.full_at;
+        true
+    }
+
+    /// Records the chip's count; false when it reads the same.
+    fn count(&mut self, tcp: usize) -> bool {
+        self.count_at = Some(Instant::now());
+        self.tcp_count.replace(tcp) != Some(tcp)
+    }
+
+    fn panel_open(&self) -> bool {
+        self.panel_seen.is_some_and(|t| t.elapsed() < PANEL_SEEN)
+    }
+
+    /// When the next armed End press lapses.
+    fn armed_for(&self) -> Option<Duration> {
+        self.armed.values().filter_map(|at| ARM.checked_sub(at.elapsed())).min()
     }
 
     /// Frees what only the panel shows (the panel closed).
@@ -256,6 +298,11 @@ impl Model {
         }
         self.shown.as_ref().map(|(_, v)| v.as_slice()).unwrap_or_default()
     }
+}
+
+/// Distinct listening TCP ports.
+fn tcp_ports(listeners: &[Listener]) -> usize {
+    listeners.iter().filter(|l| l.proto == Proto::Tcp).map(|l| l.port).collect::<HashSet<_>>().len()
 }
 
 /// A query matches the port, the process (name, PID or command) or an
@@ -325,7 +372,8 @@ fn refresh(m: &Shared, full: bool, cx: &mut App) {
         if mb.icons.len() > ICON_CACHE_CAP {
             mb.icons.clear();
         }
-        (if full { std::mem::take(&mut mb.hint) } else { HashMap::new() }, mb.icons.keys().cloned().collect::<HashSet<String>>())
+        // Only a full sample looks for icons.
+        if full { (std::mem::take(&mut mb.hint), mb.icons.keys().cloned().collect::<HashSet<String>>()) } else { Default::default() }
     };
     let m = m.clone();
     cx.spawn(async move |cx| {
@@ -344,29 +392,26 @@ fn refresh(m: &Shared, full: bool, cx: &mut App) {
                 Sample::Full { listeners, hint, icons }
             })
             .await;
-        let views = {
+        let (changed, views) = {
             let mut mb = m.borrow_mut();
             mb.in_flight = false;
-            match sample {
+            let changed = match sample {
                 Sample::Full { listeners, hint, icons } => {
                     mb.hint = hint;
+                    let new_icons = !icons.is_empty();
                     mb.icons.extend(icons);
                     // A panel that closed meanwhile doesn't keep the list.
-                    if mb.panel_seen.is_some_and(|t| t.elapsed() < PANEL_SEEN) {
-                        mb.absorb(listeners);
-                    } else {
-                        mb.tcp_count = Some(listeners.iter().filter(|l| l.proto == Proto::Tcp).map(|l| l.port).collect::<HashSet<_>>().len());
-                        mb.count_at = Some(Instant::now());
-                    }
+                    if mb.panel_open() { mb.absorb(listeners) | new_icons } else { mb.count(tcp_ports(&listeners)) }
                 }
-                Sample::Count(n) => {
-                    mb.tcp_count = Some(n);
-                    mb.count_at = Some(Instant::now());
-                }
-            }
-            mb.views.clone()
+                // A panel that opened during the count asks for its list
+                // when it draws again.
+                Sample::Count(n) => mb.count(n) | mb.panel_open(),
+            };
+            (changed, mb.views.clone())
         };
-        views.notify_async(cx);
+        if changed {
+            views.notify_async(cx);
+        }
     })
     .detach();
 }
@@ -402,6 +447,25 @@ fn keep_alive(m: &Shared, window: &Window, cx: &mut App) {
             m.borrow_mut().poller = None;
         }
     }));
+}
+
+/// Samples the listeners again and again while `panel` is open; only a
+/// changed sample draws it. `sampling` marks the running loop.
+fn keep_sampling(m: &Shared, panel: &PanelCx, sampling: &Rc<Cell<bool>>, cx: &mut App) {
+    if sampling.replace(true) {
+        return;
+    }
+    let (m, panel, sampling) = (Rc::downgrade(m), panel.downgrade(), sampling.clone());
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(PANEL_EVERY).await;
+            let Some(m) = m.upgrade().filter(|_| panel.progress().is_some_and(|p| p > 0.0)) else { break };
+            m.borrow_mut().panel_seen = Some(Instant::now());
+            cx.update(|cx| refresh(&m, true, cx));
+        }
+        sampling.set(false);
+    })
+    .detach();
 }
 
 // ── Pieces ───────────────────────────────────────────────────────────────
@@ -661,6 +725,8 @@ struct View {
     m: Shared,
     field: Entity<TextField>,
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
+    /// The timed sampling of this panel runs.
+    sampling: Rc<Cell<bool>>,
 }
 
 impl View {
@@ -670,7 +736,7 @@ impl View {
         if self.p.progress() > 0.0 {
             m.borrow_mut().panel_seen = Some(Instant::now());
             refresh(m, true, cx);
-            redraw_in(PANEL_EVERY, window, cx);
+            keep_sampling(m, &self.p, &self.sampling, cx);
             let watch = m.borrow().close_watch.clone();
             if !watch.get() {
                 let freed = m.clone();
@@ -682,8 +748,9 @@ impl View {
         let row_r = (card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX);
         let query = self.field.read(cx).value.clone();
         let flash = m.borrow().flash.current(window, cx);
-        if !m.borrow().armed.is_empty() {
-            redraw_in(ARM_TICK, window, cx);
+        let lapses = m.borrow().armed_for();
+        if let Some(left) = lapses {
+            redraw_in(left + EXPIRY_MARGIN, window, cx);
         }
 
         let (sampled, total, tcp, udp, exposed, filter) = {
@@ -750,14 +817,7 @@ impl View {
         } else if rows.is_empty() {
             empty_state("search", tf("No port matches \u{201c}{query}\u{201d}", &[("query", &query.trim())]), t("Try a port number or a process name"), EMPTY_H, palette).into_any_element()
         } else {
-            let fill = crate::shell::frame_color(palette);
-            let clipped = list_h >= LIST_MAX_H - SIZE_EPSILON_PX;
-            div()
-                .relative()
-                .h(px(list_h))
-                .child(div().id("ports-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
-                .into_any_element()
+            scroll_list("ports-list", list_h, ROW_GAP, rows)
         };
 
         let height = PAD * 2.0 + HEADER_H + GAP + STATS_H + GAP + CONTROL_H + GAP + list_h;
@@ -834,10 +894,10 @@ pub fn register(r: &mut PluginRegistry) {
         let views = m.borrow().views.clone();
         let field = cx.new(|cx| TextField::new(String::new(), t("Port or process…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
         let bar_model = m.clone();
-        let bar = fn_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
+        let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + STATS_H + GAP + CONTROL_H + GAP + EMPTY_H))));
-        let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), sampling: Rc::default() };
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -901,6 +961,35 @@ mod tests {
         m.free_panel();
         assert!(m.listeners.is_empty() && m.shown.is_none() && m.full_at.is_none());
         assert_eq!(m.tcp_count, Some(2), "the chip keeps its count");
+    }
+
+    #[test]
+    fn an_unchanged_sample_draws_nothing() {
+        let sample = |port| vec![listener(Proto::Tcp, port, Scope::Localhost, Some(7), Some("vite"))];
+        let mut m = Model::new();
+        assert!(m.absorb(sample(3000)));
+        let generation = m.generation;
+        assert!(!m.absorb(sample(3000)));
+        assert_eq!(m.generation, generation, "the shown rows stay valid");
+        assert!(m.absorb(sample(3001)));
+        // The first sample of a reopened panel always shows.
+        m.free_panel();
+        assert!(m.absorb(Vec::new()));
+        assert!(!m.absorb(Vec::new()));
+        assert!(m.count(2));
+        assert!(!m.count(2));
+    }
+
+    #[test]
+    fn a_lapsed_press_asks_for_no_more_redraws() {
+        let mut m = Model::new();
+        let key = RowKey(Proto::Tcp, 3000, Some(1));
+        m.armed.insert(key.clone(), Instant::now());
+        assert!(m.armed_for().is_some_and(|left| left <= ARM));
+        if let Some(long_ago) = Instant::now().checked_sub(ARM * 2) {
+            m.armed.insert(key, long_ago);
+            assert_eq!(m.armed_for(), None);
+        }
     }
 
     #[test]

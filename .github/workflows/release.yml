@@ -78,10 +78,9 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+# Every job can read; the two that publish something say what they write.
 permissions:
-  contents: write
-  id-token: write
-  attestations: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,6 +95,9 @@ jobs:
     name: Version
     # The bump commit itself must not start another release.
     if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
+    # The release commit and its tags.
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     outputs:
       released: ${{ steps.result.outputs.released }}
@@ -111,8 +113,10 @@ jobs:
           ref: ${{ github.ref_name }}
           fetch-depth: 0
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: xtask
 
@@ -197,17 +201,18 @@ jobs:
           # Ubuntu's mirrors sometimes stop resolving for a few minutes: retry
           # the whole update + install with growing pauses (up to ~5 min).
           for attempt in 1 2 3 4 5 6; do
-            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential pkg-config cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev && break
+            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential nasm pkg-config cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev && break
             [ "$attempt" = 6 ] && exit 1
             echo "apt-get failed (attempt $attempt); retrying in $((attempt * 20)) s"
             sleep $((attempt * 20))
           done
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}-${{ matrix.variant }}
 
@@ -219,6 +224,8 @@ jobs:
       # release and covered by SHA256SUMS).
       - name: Build (release, fat LTO, fingerprinted)
         run: |
+          # Leaves the runner its own memory (a tag from before this has no limit).
+          if [ -n "${LTO_CGROUP:-}" ]; then echo $$ | sudo tee "$LTO_CGROUP/cgroup.procs" >/dev/null; fi
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
           cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} ${{ matrix.variant && format('--variant {0}', matrix.variant) || '' }} --out dist --no-readme
@@ -298,7 +305,7 @@ jobs:
 
       - name: Install packagers
         if: matrix.packages
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-deb,cargo-generate-rpm
 
@@ -343,7 +350,9 @@ jobs:
           ref: ${{ needs.version.outputs.tag }}
 
       # The host toolchain only runs xtask for the delta step below.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
 
       - uses: ./.github/actions/lto-swap
 
@@ -374,11 +383,14 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
-          docker run --rm -v "$PWD:/src" -w /src \
+          # Leaves the runner its own memory (a tag from before this has no limit).
+          limit=()
+          if [ -n "${LTO_MEMORY:-}" ]; then limit=(--memory "$LTO_MEMORY" --memory-swap -1); fi
+          docker run --rm "${limit[@]}" -v "$PWD:/src" -w /src \
             -e SOURCE_DATE_EPOCH -e GITHUB_SHA -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e RUSTFLAGS="-C target-feature=-crt-static" \
             public.ecr.aws/docker/library/rust:1-alpine sh -euc '
-              apk add --no-cache build-base pkgconf cmake perl git \
+              apk add --no-cache build-base nasm pkgconf cmake perl git \
                 wayland-dev libxkbcommon-dev vulkan-loader-dev fontconfig-dev freetype-dev linux-pam-dev
               git config --global --add safe.directory /src
               cargo run --locked --quiet -p xtask -- build --target ${{ matrix.target }} --out dist --no-readme
@@ -471,7 +483,7 @@ jobs:
           # Ubuntu's mirrors sometimes stop resolving for a few minutes: retry
           # the whole update + install with growing pauses (up to ~5 min).
           for attempt in 1 2 3 4 5 6; do
-            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang lld llvm pkg-config xz-utils && break
+            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang lld llvm nasm pkg-config xz-utils && break
             [ "$attempt" = 6 ] && exit 1
             echo "apt-get failed (attempt $attempt); retrying in $((attempt * 20)) s"
             sleep $((attempt * 20))
@@ -479,11 +491,12 @@ jobs:
           clang --version | head -n 1
           ld.lld --version
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: x86_64-unknown-freebsd
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-x86_64-unknown-freebsd
 
@@ -523,6 +536,8 @@ jobs:
 
       - name: Build (release, fat LTO, fingerprinted)
         run: |
+          # Leaves the runner its own memory (a tag from before this has no limit).
+          if [ -n "${LTO_CGROUP:-}" ]; then echo $$ | sudo tee "$LTO_CGROUP/cgroup.procs" >/dev/null; fi
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
           cargo run --locked --quiet -p xtask -- build --target "$TARGET" --out dist --no-readme
@@ -607,10 +622,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.version.outputs.tag }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
+          toolchain: stable
           targets: wasm32-wasip2
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
@@ -625,6 +641,11 @@ jobs:
   publish:
     name: Publish ${{ needs.version.outputs.tag }}
     needs: [version, build, build-musl, build-freebsd, plugins]
+    # The release and its AUR recipes, and the build provenance.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -641,16 +662,18 @@ jobs:
       - name: Arch PKGBUILD
         run: |
           v="${{ needs.version.outputs.version }}"
-          sha() { sha256sum "dist/$1-$v-$2-linux-gnu.tar.zst" | cut -d' ' -f1; }
+          sha() { sha256sum "dist/$1-$v-$2-linux-gnu${3:-}.tar.zst" | cut -d' ' -f1; }
           sed -e "s/@VERSION@/$v/g" -e "s#@REPO@#${{ github.repository }}#g" \
-              -e "s/@SHA_X86_64@/$(sha mandara x86_64)/" -e "s/@SHA_AARCH64@/$(sha mandara aarch64)/" \
-              -e "s/@SHA_AGENT_X86_64@/$(sha mandara-agent x86_64)/" -e "s/@SHA_AGENT_AARCH64@/$(sha mandara-agent aarch64)/" \
-              -e "s/@SHA_WALLGEN_X86_64@/$(sha mandara-wallgen x86_64)/" -e "s/@SHA_WALLGEN_AARCH64@/$(sha mandara-wallgen aarch64)/" \
-              -e "s/@SHA_BOOT_LOOK_X86_64@/$(sha mandara-boot-look x86_64)/" -e "s/@SHA_BOOT_LOOK_AARCH64@/$(sha mandara-boot-look aarch64)/" \
+              -e "s/@SHA_X86_64@/$(sha mandara x86_64)/" -e "s/@SHA_X86_64_V3@/$(sha mandara x86_64 -x86-64-v3)/" -e "s/@SHA_AARCH64@/$(sha mandara aarch64)/" \
+              -e "s/@SHA_AGENT_X86_64@/$(sha mandara-agent x86_64)/" -e "s/@SHA_AGENT_X86_64_V3@/$(sha mandara-agent x86_64 -x86-64-v3)/" -e "s/@SHA_AGENT_AARCH64@/$(sha mandara-agent aarch64)/" \
+              -e "s/@SHA_WALLGEN_X86_64@/$(sha mandara-wallgen x86_64)/" -e "s/@SHA_WALLGEN_X86_64_V3@/$(sha mandara-wallgen x86_64 -x86-64-v3)/" -e "s/@SHA_WALLGEN_AARCH64@/$(sha mandara-wallgen aarch64)/" \
+              -e "s/@SHA_BOOT_LOOK_X86_64@/$(sha mandara-boot-look x86_64)/" -e "s/@SHA_BOOT_LOOK_X86_64_V3@/$(sha mandara-boot-look x86_64 -x86-64-v3)/" -e "s/@SHA_BOOT_LOOK_AARCH64@/$(sha mandara-boot-look aarch64)/" \
               packaging/arch/PKGBUILD.in > dist/PKGBUILD
 
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: xtask
 
@@ -694,7 +717,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
 

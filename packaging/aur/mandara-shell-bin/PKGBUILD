@@ -1,9 +1,9 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.67.0
+pkgver=0.79.0
 pkgrel=1
-pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
+pkgdesc="GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
 url="https://github.com/theHamdiz/mandara"
 license=('GPL-3.0-or-later')
@@ -36,11 +36,28 @@ source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-g
                 "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.zst")
-sha256sums_x86_64=('17d4da70da7689afd4ad5b9d06172cc35fe088fb788178b322d94d775ecae6f5' '901c70ba72ab87923a00733711964cf5cb91e3d38ceda71a07f75d7cd4748d98' 'e07d2fa4c5c6961961e5533ada02eb66220ef565ff62230d288a74f992c59c79' '66dccd816cc87cc108efabbc7f303aa5ca04e4261d4c4cae044d01a0035de990')
-sha256sums_aarch64=('985558b736473962566bd033e3bbb7b11efdc487a3560c4b0ea8a67c15d31052' '2ea97d2d01c125e4f5c80febd274a3f8dc1310f830c86105edff721b9383aecb' 'f3b4c9f500f2ab78d83eabcdb107af1d79f0fbfd7e3801af351bc9a7d769f7d3' 'bf423ee87b75971101d6aac8d5303dd3ead4d9442ddab4503357e94d50a8745f')
+sha256sums_x86_64=('bd6f14164f16f26da419f17eddaafb2af285372096119e2b0816bcd36e1b6344' 'eae28153f045864364ea1b4272a41f31a7c8554e3b2769a1eff80f5e83d7511f' 'bd90db45f97632be6c6402c4ed99827a1746fb0fa40a17af0eb41167a9164245' '3435baefe85e71bdfd97558e9d29e865873793cae24df04cd92de51771f279fc')
+# With `-march=x86-64-v3` or newer in makepkg.conf, or `-march=native` on such
+# a processor, the build made for AVX2 is packaged. A package made for every
+# x86_64 processor (Arch's own default) gets the plain one.
+_tuned=
+if [[ $CARCH == x86_64 ]]; then
+  # The compiler goes by the last one given.
+  _march=" $CFLAGS "
+  case "${_march##* -march=}" in
+    'x86-64-v'[34]' '*) _tuned=-x86-64-v3 ;;
+    'native '*) if /lib/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then _tuned=-x86-64-v3; fi ;;
+  esac
+  unset _march
+fi
+if [[ -n $_tuned ]]; then
+  source_x86_64=("${source_x86_64[@]/%.tar.zst/$_tuned.tar.zst}")
+  sha256sums_x86_64=('97b614278978746dabfcbea818bf3fb273378b87edc51279284aa1ce5ab08946' '15d4e615d539846cc6c165d15f2e40193f35d477a9e6f23a860ef08b3a6be0e8' '01616766d03192a888116d9f1a36d6f3ba79bee233526fcb4bc01d7cf4a29e97' 'b5f9126526a044c2874af243533ec4df6469fbab6a00aead9a5a7362d8523630')
+fi
+sha256sums_aarch64=('2e463f0ff885dc4f5643d82dbf7f3df9760fd589b987dee2c9d46522cee6de13' '081e0f6ab4e3132eb3c31a7fd09c280dd64ebd93c745622206610f8b95b1c1fe' 'a3f1ee23e93c4bff010be291904bc4b3290d9e7e3a0fd00f1a3f8d17ec4d0a25' '9b6adf607efee5e1b8b46f661123cf76002057967f125b822d98ae1b32f85e78')
 
 package() {
-  cd "mandara-$pkgver-$CARCH-linux-gnu"
+  cd "mandara-$pkgver-$CARCH-linux-gnu$_tuned"
   install -Dm755 bin/mandara "$pkgdir/usr/bin/mandara"
   install -Dm644 share/applications/org.mandara.studio.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 share/icons/hicolor/scalable/apps/org.mandara.studio.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
@@ -50,9 +67,9 @@ package() {
   cp -r --no-preserve=ownership share/mandara/locales "$pkgdir/usr/share/mandara/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 LICENSE.md COPYRIGHT.md -t "$pkgdir/usr/share/licenses/$pkgname/"
-  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu"
+  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu$_tuned"
   install -Dm755 bin/mandara-agent "$pkgdir/usr/bin/mandara-agent"
   install -Dm644 licenses/gemma.LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
-  install -Dm755 "$srcdir/mandara-wallgen-$pkgver-$CARCH-linux-gnu/bin/mandara-wallgen" "$pkgdir/usr/bin/mandara-wallgen"
-  install -Dm755 "$srcdir/mandara-boot-look-$pkgver-$CARCH-linux-gnu/bin/mandara-boot-look" "$pkgdir/usr/bin/mandara-boot-look"
+  install -Dm755 "$srcdir/mandara-wallgen-$pkgver-$CARCH-linux-gnu$_tuned/bin/mandara-wallgen" "$pkgdir/usr/bin/mandara-wallgen"
+  install -Dm755 "$srcdir/mandara-boot-look-$pkgver-$CARCH-linux-gnu$_tuned/bin/mandara-boot-look" "$pkgdir/usr/bin/mandara-boot-look"
 }

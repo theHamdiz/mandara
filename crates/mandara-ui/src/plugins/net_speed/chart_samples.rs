@@ -1,5 +1,7 @@
 //! Charts borrow the sampler's history instead of retaining a second copy.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 

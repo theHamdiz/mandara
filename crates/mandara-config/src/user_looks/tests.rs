@@ -164,21 +164,36 @@ fn any_widget_change_is_a_customization_that_records_the_desktop() {
 fn changes_are_kept_before_a_switch() {
     let dir = tmp("keep");
     let look = corniche().apply(&ShellConfig::default(), LookOptions::default());
-    assert_eq!(keep_changes_in(&dir, &look, false, "2026-12-19").unwrap(), None, "untouched");
+    assert_eq!(keep_changes_in(&dir, &look, "2026-12-19").unwrap(), None, "untouched");
     let mut c = look.clone();
     c.desktop.widgets.add(DesktopWidget {
         kind: WidgetKind::Clock(ClockWidget { face: ClockFace::Analog, ..Default::default() }),
         ..Default::default()
     });
-    let kept = keep_changes_in(&dir, &c, false, "2026-12-19").unwrap().expect("kept");
+    let kept = keep_changes_in(&dir, &c, "2026-12-19").unwrap().expect("kept");
     assert_eq!(kept.delta().widgets.map(|w| w.len()), Some(corniche().widgets().len() + 1));
     assert_eq!(list_in(&dir), vec![kept.clone()]);
-    // On a look of yours made this session, the change goes into it.
+    // On a look of yours, every later change goes into it, however long ago
+    // it was made: no copy of it, whatever its name.
     let mut on_it = c.clone();
     on_it.looks.active = kept.id.clone();
     on_it.desktop.widgets.items[0].place.x = 0.4;
-    let again = keep_changes_in(&dir, &on_it, true, "2026-12-19").unwrap().expect("kept");
+    let again = keep_changes_in(&dir, &on_it, "2026-12-19").unwrap().expect("kept");
     assert_eq!(again.id, kept.id);
+    rename_in(&dir, &kept.id, "Evening").unwrap();
+    on_it.style.radius_scale = 0.3;
+    // The palette from the wallpaper is a change like any other.
+    on_it.theme.source = mandara_theme::ThemeSource::Wallpaper { variant: Default::default(), seed: 0, path: PathBuf::from("/tmp/wall.png") };
+    let named = keep_changes_in(&dir, &on_it, "2026-12-28").unwrap().expect("kept");
+    assert_eq!((named.id.as_str(), named.name.as_str(), named.created.as_str()), (kept.id.as_str(), "Evening", "2026-12-19"));
+    assert!(named.wallpaper_colors);
+    assert_eq!(list_in(&dir), vec![named.clone()]);
+    // Only the palette changes back: that is kept too.
+    on_it.looks.print = owned_print(&on_it);
+    assert_eq!(keep_changes_in(&dir, &on_it, "2026-12-28").unwrap(), None);
+    on_it.theme.source = look.theme.source.clone();
+    let back = keep_changes_in(&dir, &on_it, "2026-12-28").unwrap().expect("kept");
+    assert_eq!((back.wallpaper_colors, &back.settings), (false, &named.settings));
     assert_eq!(list_in(&dir).len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -550,6 +565,23 @@ fn a_look_saved_now_keeps_the_spring_you_gave_it() {
 /// A Look from before places were turned keeps the side it was arranged on,
 /// however often and in whichever language it is read again.
 #[test]
+fn a_look_that_only_changes_its_color_reads_back() {
+    use mandara_theme::{Color, ThemeSource};
+    let seeded = looks::LOOKS.iter().find(|l| matches!(l.apply(&ShellConfig::default(), LookOptions::default()).theme.source, ThemeSource::Seed { .. })).unwrap();
+    let mut cfg = seeded.apply(&ShellConfig::default(), LookOptions::default());
+    let ThemeSource::Seed { color, .. } = &mut cfg.theme.source else { unreachable!() };
+    *color = Color::from_rgba8(12, 160, 90, 255);
+    let wanted = cfg.theme.source.clone();
+    let text = UserLook::child(seeded, delta_over(seeded, &cfg), &[], "2026-12-28").to_text().unwrap();
+    let back = parse(&text).unwrap();
+    assert_eq!(back.apply(&ShellConfig::default(), LookOptions::default()).unwrap().theme.source, wanted);
+    // A file that kept the colour alone, as earlier versions wrote it.
+    let short: String = text.lines().filter(|l| !l.starts_with("kind = \"seed\"") && !l.starts_with("variant = ")).map(|l| format!("{l}\n")).collect();
+    assert_ne!(short, text);
+    assert_eq!(parse(&short).unwrap().apply(&ShellConfig::default(), LookOptions::default()).unwrap().theme.source, wanted);
+}
+
+#[test]
 fn an_older_look_is_read_the_same_after_a_change_of_language() {
     use mandara_i18n::{Lang, with_language};
     let dir = tempfile::tempdir().unwrap();
@@ -580,4 +612,89 @@ fn a_new_look_never_replaces_one_that_cannot_be_read() {
     let second = import_in(dir.path(), &text).unwrap();
     assert_ne!(second.id, first.id);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "format = 99\n");
+}
+
+#[test]
+fn two_looks_saved_at_once_get_a_file_each() {
+    let dir = tempfile::tempdir().unwrap();
+    let look = builtin_file(&looks::LOOKS[0], "2026-12-01");
+    let saved: Vec<String> = std::thread::scope(|scope| {
+        let saves: Vec<_> = (0..8)
+            .map(|_| {
+                let (mut look, dir) = (look.clone(), dir.path());
+                scope.spawn(move || save_new_in(dir, &mut look).map(|_| look.id).unwrap())
+            })
+            .collect();
+        saves.into_iter().map(|save| save.join().unwrap()).collect()
+    });
+    let ids: std::collections::BTreeSet<&String> = saved.iter().collect();
+    assert_eq!((ids.len(), list_in(dir.path()).len()), (8, 8), "{saved:?}");
+}
+
+/// A name is cut to its longest before anyone asks whether it is taken.
+#[test]
+fn a_name_too_long_is_still_one_of_its_own() {
+    let taken = vec!["x".repeat(MAX_NAME_CHARS)];
+    let name = free_name(&"x".repeat(MAX_NAME_CHARS + 1), &taken);
+    assert_eq!(name, format!("{} 2", "x".repeat(MAX_NAME_CHARS - 2)));
+    assert_eq!(free_name(" Quiet\u{7} pier ", &taken), "Quiet pier");
+}
+
+#[test]
+fn a_look_brought_in_never_replaces_one_saved_at_the_same_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let look = builtin_file(&looks::LOOKS[0], "2026-12-01");
+    let text = look.to_text().unwrap();
+    let source = import_in(dir.path(), &text).unwrap().id;
+    std::thread::scope(|scope| {
+        for n in 0..9 {
+            let (mut look, dir, text, source) = (look.clone(), dir.path(), &text, &source);
+            scope.spawn(move || match n % 3 {
+                0 => drop(save_new_in(dir, &mut look).unwrap()),
+                1 => drop(import_in(dir, text).unwrap()),
+                _ => drop(duplicate_in(dir, source).unwrap()),
+            });
+        }
+    });
+    assert_eq!(list_in(dir.path()).len(), 10);
+}
+
+/// A Look made of your whole setup holds the motion its parent leaves alone;
+/// another copy saved while it is on holds it too, as it is now.
+#[test]
+fn a_copy_of_a_look_holds_what_its_parent_leaves_alone() {
+    let mut cfg = ShellConfig::default();
+    cfg.motion.speed = 1.3;
+    let first = whole_setup(corniche(), &cfg, &[], "2026-12-01");
+    assert!(first.sets("motion"));
+    cfg.looks.active = first.id.clone();
+    cfg.motion.speed = 1.6;
+    let mut copy = UserLook::child(corniche(), Delta::default(), &[], "2026-12-02");
+    copy.take(delta_with_held(corniche(), &cfg, Some(&first)), &cfg);
+    let speed = crate::profiles::get_path(&copy.delta().settings, "motion.speed").and_then(Value::as_float);
+    assert!(speed.is_some_and(|v| (v - 1.6).abs() < 1e-4), "{speed:?}");
+}
+
+/// A made Look being tried on keeps its motion when it is saved, also when
+/// you had that motion already.
+#[test]
+fn a_look_tried_on_is_saved_with_its_motion() {
+    let mut cfg = ShellConfig::default();
+    cfg.looks.active = corniche().id.into();
+    assert!(!delta_with_held(corniche(), &cfg, None).settings.contains_key("motion"), "nothing changed");
+    cfg.looks.active = crate::look_maker::TRIAL_ID.into();
+    cfg.looks.trial = Some(Default::default());
+    assert!(delta_with_held(corniche(), &cfg, None).settings.contains_key("motion"));
+}
+
+/// A corner that runs a command stays on your desktop: the file, which may
+/// be shared, leaves it out and can be read again.
+#[test]
+fn a_saved_look_leaves_command_corners_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = ShellConfig::default();
+    cfg.hot_corners.top_left.action = toml::Value::from("command").try_into().unwrap();
+    let mut look = whole_setup(corniche(), &cfg, &[], "2026-12-01");
+    save_new_in(dir.path(), &mut look).unwrap();
+    assert_eq!(list_in(dir.path()).len(), 1);
 }

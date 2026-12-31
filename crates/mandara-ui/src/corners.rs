@@ -420,6 +420,7 @@ pub fn overview_dispatch(
         | CompositorKind::DriftWM
         | CompositorKind::Jay
         | CompositorKind::Pinnacle
+        | CompositorKind::Zoolander
         | CompositorKind::Dwl => return None,
     })
 }

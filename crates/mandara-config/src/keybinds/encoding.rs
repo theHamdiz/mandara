@@ -75,12 +75,10 @@ impl Encoding {
             Self::TomlString => toml_edit::Value::from(value).to_string(),
             Self::KdlName => kdl::KdlIdentifier::from(value).to_string(),
             Self::KdlString => {
-                let mut entry = kdl::KdlEntry::new(kdl::KdlValue::String(value.to_owned()));
-                entry.ensure_v1();
-                entry.to_string().trim().to_owned()
+                kdl::KdlEntry::new(kdl::KdlValue::String(value.to_owned())).to_string().trim().to_owned()
             }
             Self::KdlValue => {
-                let document = kdl::KdlDocument::parse_v1(&format!("value {value}\n"))?;
+                let document = crate::compositor::niri_document(&format!("value {value}\n"))?;
                 ensure!(
                     document.nodes().len() == 1
                         && document.nodes()[0].entries().len() == 1

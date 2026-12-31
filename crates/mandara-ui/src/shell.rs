@@ -17,15 +17,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Bounds, ClickEvent, Context, Corners, Entity,
-    EntityId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent,
+    EntityId, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseMoveEvent,
     ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement, Styled, Task,
     Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::surfaces::{BarSeparator, SidebarHeader, TabPosition, ranges};
 use mandara_config::{BarLayout, BarPosition, ConfigStore, ShellConfig};
 use mandara_core::{
-    BlurRegistry, DrawerEnd, Edge, FlareCenter, FrameClock, InputMaskRegistry, SpringConfig, SpringValue, ToGpui,
-    concave_flare, edge_drawer_ends,
+    BlurRegistry, DrawerEnd, DrawerFill, Edge, FlareCenter, FrameClock, InputMaskRegistry,
+    SpringConfig, SpringValue, ToGpui, concave_flare, edge_drawer_ends,
 };
 use mandara_plugins::{ClickHandler, PanelCx, PanelSpec, PluginRegistry};
 use mandara_theme::{Color, MandaraPalette};
@@ -33,6 +33,7 @@ use mandara_theme::{Color, MandaraPalette};
 use crate::bar::layout::{self, BarGeometry, Metrics};
 use crate::fonts::fonts;
 use crate::kit::{reveal, tokens};
+use crate::plugins::dock::DockRoom;
 use crate::state::{ShellState, config, shell};
 
 mod key_navigation;
@@ -120,6 +121,10 @@ pub struct ShellView {
     /// The glass shapes the compositor blurs behind (`bar.blur`).
     blur: BlurRegistry,
     focus: FocusHandle,
+    /// The bar normally receives keys only after a click.
+    keyboard_exclusive: bool,
+    /// Switching back to on-demand can itself cause a keyboard leave.
+    keyboard_release: crate::dismiss::FocusSettle,
     clock: FrameClock,
     surface: (f32, f32),
 
@@ -128,6 +133,8 @@ pub struct ShellView {
     sides: [side_bars::SideBar; 2],
     /// The other visible bars (`[bars]`, after the primary).
     extras: Vec<side_bars::ExtraBar>,
+    /// The rows of the main bar's pills in the last frame.
+    zone_rows: [u8; 3],
     /// Room between the primary bar's inner edge and the innermost bar on
     /// its edge (panels start past all of them).
     main_panel_clear: f32,
@@ -165,6 +172,9 @@ pub struct ShellView {
     pill_radius: SpringValue<Pixels>,
     backdrop: SpringValue<Bounds<Pixels>>,
     applied: Option<LayoutKey>,
+    /// The room each pill has held since it set out for its present size
+    /// ([`crate::bar::gaps::held_extent`]): what the dock keeps clear of.
+    held_pills: [Bounds<Pixels>; 3],
 
     panel: SpringValue<Bounds<Pixels>>,
     /// The panel's size when it set out for its present target.
@@ -195,6 +205,12 @@ pub struct ShellView {
     /// drawn this frame, if they were: part of the panel for leaving it.
     panel_tab_rect: Option<crate::dismiss::Rect>,
     panel_bridge_rect: Option<crate::dismiss::Rect>,
+    /// The part of its bar item the open panel comes out of (one app's
+    /// button in the taskbar).
+    panel_item: Option<Bounds<Pixels>>,
+    /// Closes a panel opened by resting on its item once the pointer has
+    /// left both.
+    peek_task: Option<Task<()>>,
     edge_task: Option<Task<()>>,
     /// A hover menu was opened from this edge. Stay closed after Escape or
     /// an outside click until the pointer leaves the strip.
@@ -213,6 +229,8 @@ pub struct ShellView {
     /// shortly after one (e.g. pressing play makes the player window emit
     /// focus events) must never dismiss the panel being used.
     last_press: Option<Instant>,
+    /// The panel and sidebar shown here when the keys last went to them.
+    keys_for: (Option<String>, bool),
     /// Pending confirmation that keyboard focus really left the surface.
     deactivate_task: Option<Task<()>>,
     /// Progress handle shared with the sidebar cards' staggered reveal.
@@ -251,6 +269,11 @@ pub(crate) struct LayoutKey {
     metrics: Metrics,
     /// Available span along a vertical bar (between top/bottom stacks).
     along: u32,
+}
+
+/// Whether two items of a horizontal bar sit on the same row.
+fn same_row(a: &Bounds<Pixels>, b: &Bounds<Pixels>) -> bool {
+    (f32::from(a.origin.y) - f32::from(b.origin.y)).abs() < 1.0
 }
 
 pub(crate) fn layout_key(
@@ -405,6 +428,7 @@ impl Render for ChipHost {
         let shell = self.shell;
         let vertical = self.vertical;
         let scale = self.icon_scale;
+        let rtl = crate::bidi::rtl();
         crate::bar::icon_scaled(
             scale,
             div().size_full().relative().child(
@@ -418,6 +442,9 @@ impl Render for ChipHost {
                     .when(!vertical, |el| {
                         el.h_full().max_w(gpui::relative(1.0)).flex().items_center()
                     })
+                    // Content that can't shrink loses its end there, which is
+                    // on the left in a right-to-left language.
+                    .when(!vertical && rtl, |el| el.justify_end())
                     .when(vertical, |el| {
                         el.max_h(gpui::relative(1.0))
                             .flex()
@@ -479,10 +506,11 @@ fn edge_hold_ends(
     hold && !menu_open && ((window_hovered && !on_strip) || (!window_hovered && seen_hover))
 }
 
-/// Whether `pointer` is on an enabled hover-menu strip of `surface`.
+/// Whether the pointer is on a hover-menu strip `output` has on `surface`.
 fn pointer_on_menu_strip(
     window: &Window,
     cfg: &mandara_config::ShellConfig,
+    output: &str,
     surface: (f32, f32),
 ) -> bool {
     if !window.is_window_hovered() {
@@ -491,7 +519,7 @@ fn pointer_on_menu_strip(
     let pointer = window.mouse_position();
     let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
     let (sw, sh) = surface;
-    cfg.edges.menus.iter().filter(|menu| menu.enabled).any(|menu| {
+    cfg.edges.menus.iter().filter(|menu| cfg.edge_menu_on(menu, output)).any(|menu| {
         let (left, top, w, h) = match menu.edge {
             mandara_config::bar_menu::EdgeSide::Left => {
                 (0.0, sh * EDGE_TRIGGER_START, EDGE_STRIP, sh * EDGE_TRIGGER_SPAN)
@@ -568,15 +596,16 @@ pub(crate) fn panel_spring(cfg: &ShellConfig) -> (SpringConfig, bool) {
 const PANEL_ENTRANCE_PX: f32 = 18.0;
 const PANEL_PARALLAX_PX: f32 = 22.0;
 
-/// Whether an enabled hover menu owns `edge`.
+/// Whether a hover menu owns `edge` of `output`.
 fn edge_menu_owns(
     cfg: &mandara_config::ShellConfig,
+    output: &str,
     edge: mandara_config::bar_menu::EdgeSide,
 ) -> bool {
     cfg.edges
         .menus
         .iter()
-        .any(|menu| menu.enabled && menu.edge == edge)
+        .any(|menu| menu.edge == edge && cfg.edge_menu_on(menu, output))
         || cfg.hover_panels.values().any(|panel| {
             use mandara_config::bar_menu::EdgeSide;
             use mandara_config::hover_panels::PanelEdge;
@@ -703,7 +732,15 @@ pub(crate) fn step_spring<T: mandara_core::spring::Springable>(
     }
 }
 
+/// Where a zone's chips are, asked for several times a frame.
+type SlotRects = layout::PerItem<Option<Bounds<Pixels>>>;
+
 impl ShellView {
+    /// The output this surface's bars are on.
+    pub(crate) fn monitor(&self) -> &str {
+        &self.monitor
+    }
+
     pub fn new(
         monitor: String,
         surface: (f32, f32),
@@ -732,10 +769,14 @@ impl ShellView {
             {
                 this.panel_capture = None;
             }
-            if s.panel_on(&this.monitor).is_some()
-                || (s.sidebar_open && s.sidebar_visible_on(&this.monitor))
-            {
+            let shows = (s.panel_on(&this.monitor).map(str::to_string), s.sidebar_open && s.sidebar_visible_on(&this.monitor));
+            let same = this.keys_for == shows;
+            // What is typed into in there keeps the focus.
+            if (shows.0.is_some() || shows.1) && !(same && this.focus.contains_focused(window, cx)) {
                 this.focus.focus(window, cx);
+            }
+            if !same {
+                this.keys_for = shows;
             }
             cx.notify();
         })
@@ -747,7 +788,10 @@ impl ShellView {
         // counts once it has lasted a moment.
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             tracing::debug!(target: "mandara::dismiss", "surface active = {}", window.is_window_active());
-            if window.is_window_active() {
+            // The compositor returning the keyboard to the app must not
+            // dismiss a panel that just replaced the one typed into.
+            let release = std::mem::take(&mut this.keyboard_release);
+            if window.is_window_active() || release.remaining(Instant::now()).is_some() {
                 this.deactivate_task = None;
                 return;
             }
@@ -781,8 +825,18 @@ impl ShellView {
         // surface took focus) is never stored, so focus returning to the
         // same window after a click on Mandara is not a change.
         let mut last_window = hub.read(cx).focused.as_ref().map(|c| c.id);
+        // Every chip, panel and card follows the hub's services it shows, so
+        // the others (a window title, a clipboard entry) leave the bar alone.
+        // The bar itself shows the count of unread notifications.
+        window.observes_itself(hub.entity_id());
+        let mut unread = hub.read(cx).notifications.unread();
         // (Notification popups live on their own surface: `crate::toasts`.)
         cx.observe(&hub, move |this: &mut Self, hub, cx| {
+            let now_unread = hub.read(cx).notifications.unread();
+            if now_unread != unread {
+                unread = now_unread;
+                cx.notify();
+            }
             let Some(focus) = hub.read(cx).focused.as_ref().map(|c| c.id) else { return };
             tracing::debug!(target: "mandara::dismiss", "focused client {focus} (last window {last_window:?})");
             if Some(focus) == last_window {
@@ -801,7 +855,13 @@ impl ShellView {
         shell.update(cx, |s, _| s.bar_added(&monitor));
         cx.on_release({
             let monitor = monitor.clone();
-            move |_, cx| crate::state::shell(cx).update(cx, |s, _| s.bar_gone(&monitor))
+            move |_, cx| {
+                crate::state::shell(cx).update(cx, |s, _| s.bar_gone(&monitor));
+                if crate::bar::gaps::publish_inline_span(&monitor, None, cx) {
+                    crate::plugins::dock::notify_inline_span(&monitor, cx);
+                }
+                crate::bar::gaps::publish_rows(&monitor, std::iter::empty(), cx);
+            }
         })
         .detach();
         Self {
@@ -811,6 +871,8 @@ impl ShellView {
             mask: InputMaskRegistry::new(),
             blur: BlurRegistry::new(),
             focus: cx.focus_handle(),
+            keyboard_exclusive: false,
+            keyboard_release: Default::default(),
             clock: FrameClock::new(),
             surface,
             zones: [Vec::new(), Vec::new(), Vec::new()],
@@ -819,6 +881,7 @@ impl ShellView {
                 side_bars::SideBar::new(true),
             ],
             extras: Vec::new(),
+            zone_rows: [1; 3],
             main_panel_clear: 0.0,
             origin: None,
             sidebar_release: None,
@@ -842,6 +905,7 @@ impl ShellView {
             pill_radius: SpringValue::new(px(INITIAL_PILL_RADIUS_PX), spring),
             backdrop: SpringValue::new(zero, spring),
             applied: None,
+            held_pills: [zero; 3],
             panel: SpringValue::new(zero, PANEL_SPRING),
             panel_from: zero.size,
             panel_slot: None,
@@ -859,6 +923,8 @@ impl ShellView {
             sidebar_gap_bounds: None,
             panel_tab_rect: None,
             panel_bridge_rect: None,
+            panel_item: None,
+            peek_task: None,
             edge_task: None,
             edge_menu_hold: false,
             edge_hold_seen: false,
@@ -866,6 +932,7 @@ impl ShellView {
             capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
+            keys_for: (None, false),
             menu_anchor: 0.0,
             sidebar_cx: PanelCx::new(),
             autohide: crate::bar::autohide::AutoHide::new(
@@ -898,7 +965,7 @@ impl ShellView {
         // placement lists.
         let vertical = cfg.bar().position.is_vertical();
         if let Some(placement) = &self.placement
-            && placement.matches(cfg, generation, &self.tabs)
+            && placement.matches(cfg, &self.monitor, generation, &self.tabs)
         {
             // Placement membership is unchanged, but icon scale can still
             // move — refresh retained hosts without rebuilding plugins.
@@ -910,7 +977,7 @@ impl ShellView {
             );
             return;
         }
-        let placement = Placement::new(cfg, generation);
+        let placement = Placement::new(cfg, &self.monitor, generation);
         let registry_ids: Vec<(String, bool)> = {
             let registry = cx.global::<PluginRegistry>();
             registry
@@ -1124,9 +1191,13 @@ impl ShellView {
                 .collect::<smallvec::SmallVec<[bool; 16]>>()
         };
         [
-            layout::start_zone_width_for(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m),
-            layout::zone_width_for(&extents(&self.zones[1]), &capsules(&self.zones[1]), &m),
-            layout::zone_width_for(&extents(&self.zones[2]), &capsules(&self.zones[2]), &m),
+            if m.zone_rows[0] < 2 {
+                layout::start_zone_width_for(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m)
+            } else {
+                layout::zone_width_for_rows(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m, m.zone_rows[0])
+            },
+            layout::zone_width_for_rows(&extents(&self.zones[1]), &capsules(&self.zones[1]), &m, m.zone_rows[1]),
+            layout::zone_width_for_rows(&extents(&self.zones[2]), &capsules(&self.zones[2]), &m, m.zone_rows[2]),
         ]
     }
 
@@ -1135,8 +1206,9 @@ impl ShellView {
     /// ellipsized short of the clock instead of sliding under it (issue
     /// #21). Sets every slot's limit for this frame. The notch first grows
     /// to hold its items ([`layout::notch_fit`]), so they're only squeezed
-    /// once it reaches the edge.
-    fn fit_zones(&mut self) {
+    /// once it reaches the edge. `dock`: the length of a dock between the
+    /// pills, which `bar.pill_rows` makes room for.
+    fn fit_zones(&mut self, dock: Option<f32>) {
         let along = if self.metrics.vertical {
             self.main_along
         } else {
@@ -1171,29 +1243,10 @@ impl ShellView {
                     }
                 });
         }
-        let m = &self.metrics;
-        let wanted: [f32; 3] = std::array::from_fn(|z| {
-            if z == 0 {
-                layout::start_zone_width_for(&lengths[z], &capsules[z], m)
-            } else {
-                layout::zone_width_for(&lengths[z], &capsules[z], m)
-            }
-        });
-        let limits = layout::zone_limits(m, along, wanted);
-        for (z, zone) in self.zones.iter().enumerate() {
-            // The corner's extra room comes out of the start zone's share.
-            let limit = if z == 0 {
-                (limits[z] - m.corner_gap()).max(0.0)
-            } else {
-                limits[z]
-            };
-            let fit = layout::fit_slots_for(
-                &lengths[z],
-                &capsules[z],
-                m,
-                limit,
-                z == layout::Group::Right.index(),
-            );
+        let (rows, fits) = layout::fit_zones(&self.metrics, along, &lengths, &capsules, dock, self.zone_rows);
+        self.metrics.zone_rows = rows;
+        self.zone_rows = rows;
+        for (zone, fit) in self.zones.iter().zip(fits) {
             for (slot, limit) in zone.iter().zip(fit) {
                 slot.limit.set(limit);
             }
@@ -1221,9 +1274,11 @@ impl ShellView {
     }
 
     fn update_targets(&mut self, cfg: &ShellConfig) {
-        self.fit_zones();
         let widths = self.zone_widths();
-        if widths.iter().all(|w| *w <= 0.0) || self.surface.0 < 1.0 {
+        // Items that have no length yet keep the shape that is there; a bar
+        // without any (the last one was hidden) lets it go.
+        let unmeasured = widths.iter().all(|w| *w <= 0.0) && self.zones.iter().any(|zone| !zone.is_empty());
+        if unmeasured || self.surface.0 < 1.0 {
             return;
         }
         let pos = cfg.bar().position;
@@ -1270,19 +1325,53 @@ impl ShellView {
         self.applied = Some(key);
     }
 
+    /// The room between the pills of the bar at the bottom edge, for a dock
+    /// that shares it: none while no dock may.
+    fn inline_span(&mut self, cfg: &ShellConfig) -> Option<crate::bar::gaps::InlineSpan> {
+        for (held, spring) in self.held_pills.iter_mut().zip(&self.groups) {
+            *held = crate::bar::gaps::held_extent(
+                *held,
+                spring.value(),
+                spring.target(),
+                spring.is_animating(),
+            );
+        }
+        if !cfg.dock.share_bar_edge {
+            return None;
+        }
+        let (id, bar) = cfg.bottom_edge_bar(&self.monitor)?;
+        let (pills, layout) = if cfg.bars.primary_id() == Some(id) {
+            (self.held_pills, self.metrics.layout)
+        } else {
+            let extra = self.extras.iter().find(|e| e.id == id)?;
+            (
+                extra.geometry.pills.map(|p| self.extra_rect(extra, p)),
+                extra.metrics.layout,
+            )
+        };
+        crate::bar::gaps::compute_inline_span(
+            pills,
+            self.surface.0,
+            bar.position,
+            layout,
+            bar.center.iter().all(|id| id.trim().is_empty()),
+            !crate::bar::autohide::reserves(bar),
+        )
+    }
+
     /// Chip rects of every visible slot in a zone, from the zone's animated
     /// bounds.
-    fn slot_rects(&self, zone: usize) -> Vec<Option<Bounds<Pixels>>> {
+    fn slot_rects(&self, zone: usize) -> SlotRects {
         match zone_kind(zone, self.extras.len()) {
             Some(Zone::Side(..)) => self.side_slot_rects(zone),
             Some(Zone::Extra(e, g)) => self.extra_slot_rects(e, g),
             Some(Zone::Main(g)) => self.main_slot_rects(g),
-            None => Vec::new(),
+            None => SlotRects::new(),
         }
     }
 
     /// Chip rects of main bar group `zone`.
-    fn main_slot_rects(&self, zone: usize) -> Vec<Option<Bounds<Pixels>>> {
+    fn main_slot_rects(&self, zone: usize) -> SlotRects {
         let m = &self.metrics;
         let g = self.groups[zone].value();
         if m.vertical {
@@ -1321,6 +1410,12 @@ impl ShellView {
         }
         let floating = !m.attached();
         let inset = if floating { m.pill_inset() } else { 0.0 };
+        if m.zone_rows[zone] >= 2 {
+            let extents: layout::PerItem<f32> = self.zones[zone].iter().map(|s| self.slot_extent(s)).collect();
+            let capsules: layout::PerItem<bool> = self.zones[zone].iter().map(|s| self.slot_capsule(s)).collect();
+            let g = Bounds { origin: point(g.origin.x, g.origin.y + px(self.bar_shift)), ..g };
+            return layout::two_row_slots(m, zone, &g, &extents, &capsules, false);
+        }
         let (y, h) = if floating {
             (
                 f32::from(g.origin.y) + m.pill_inset() + self.bar_shift,
@@ -1340,7 +1435,7 @@ impl ShellView {
                 m.height - m.chip_inset() * 2.0,
             )
         };
-        let mut x = f32::from(g.origin.x) + inset;
+        let mut x = inset;
         // The start zone's first item in a joined rail's corner, at its
         // corner length; the rest start clear of the rail.
         let mut corner = zone == 0 && m.corner_holds_item();
@@ -1357,10 +1452,7 @@ impl ShellView {
                 } else {
                     m.chip_length_for(w, self.slot_capsule(slot))
                 };
-                let r = Bounds {
-                    origin: point(px(x), px(y)),
-                    size: size(px(chip_w), px(h)),
-                };
+                let r = m.slot_rect(&g, x, y, chip_w, h);
                 x += chip_w + m.chip_gap + if in_corner { m.corner_gap() } else { 0.0 };
                 Some(r)
             })
@@ -1439,7 +1531,16 @@ impl ShellView {
                 .and_then(|zn| zn.get(i))
                 .is_some_and(|s| s.id == id && s.panel.is_some())
         };
-        self.origin.filter(|o| has_panel(*o)).or_else(|| {
+        // Placed twice: the item the pointer rests on or was clicked in.
+        let at_item = self.panel_item.and_then(|item| {
+            (0..zone_count(self.extras.len())).find_map(|z| {
+                let i = self.slot_rects(z).iter().enumerate().position(|(i, r)| {
+                    has_panel((z, i)) && r.is_some_and(|r| r.contains(&item.center()))
+                })?;
+                Some((z, i))
+            })
+        });
+        at_item.or(self.origin.filter(|o| has_panel(*o))).or_else(|| {
             (0..zone_count(self.extras.len())).find_map(|z| {
                 self.zone(z)?
                     .iter()
@@ -1447,6 +1548,32 @@ impl ShellView {
                     .map(|i| (z, i))
             })
         })
+    }
+
+    /// Where a panel comes out of its bar item: the whole item, or the part
+    /// of it the panel was opened at, as deep as the item.
+    fn panel_chip(&self, (z, i): (usize, usize)) -> Option<Bounds<Pixels>> {
+        let mut chip = self.slot_rects(z).get(i).copied().flatten()?;
+        // A panel hangs from the whole height of a pill with two rows, clear
+        // of the other row.
+        let pill = match zone_kind(z, self.extras.len()) {
+            Some(Zone::Main(g)) if self.metrics.zone_rows[g] >= 2 => {
+                let pill = self.groups[g].value();
+                Some(Bounds { origin: point(pill.origin.x, pill.origin.y + px(self.bar_shift)), ..pill })
+            }
+            Some(Zone::Extra(e, g)) if self.extras[e].metrics.zone_rows[g] >= 2 => {
+                Some(self.extra_rect(&self.extras[e], self.extras[e].geometry.pills[g]))
+            }
+            _ => None,
+        };
+        if let Some(pill) = pill {
+            chip.origin.y = pill.origin.y;
+            chip.size.height = pill.size.height;
+        }
+        let Some(item) = self.panel_item else {
+            return Some(chip);
+        };
+        Some(part_of(chip, item, self.zone_metrics(z).vertical))
     }
 
     /// The metrics of the bar a panel slot opens from.
@@ -1587,10 +1714,11 @@ impl ShellView {
                     px(x - ANCHOR_CHIP_W_PX / 2.0),
                     px(f32::from(m.frame(along).origin.y) + m.chip_inset()),
                 ),
-                size: size(px(ANCHOR_CHIP_W_PX), px(m.height - m.chip_inset() * 2.0)),
+                // As deep as the bar's pills: clear of a second row too.
+                size: size(px(ANCHOR_CHIP_W_PX), px(m.pill_height(m.max_zone_rows()) - m.chip_inset() * 2.0)),
             }
         } else {
-            layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface)
+            layout::unorient(pos, self.panel_chip((z, i))?, surface)
         };
         // Beside a side bar the screen frame takes the far edge. Bars
         // stacked inside this one on the same edge (`main_panel_clear`) take
@@ -1738,7 +1866,7 @@ impl ShellView {
         let (pos, surface) = (m.position, self.surface);
         let along = bar.along;
         let away = if m.vertical { surface.0 } else { surface.1 };
-        let chip = layout::unorient(pos, self.slot_rects(z).get(i).copied().flatten()?, surface);
+        let chip = layout::unorient(pos, self.panel_chip((z, i))?, surface);
         // Past the bars inside this one on the same edge. Capacity always
         // excludes this bar's stack offset (a floating chip already sits at
         // `bar.offset`, but its free height must still leave room below).
@@ -1945,19 +2073,10 @@ impl ShellView {
         if action == BarScrollAction::None {
             return;
         }
-        let notches = match e.delta {
-            gpui::ScrollDelta::Lines(l) => l.y,
-            gpui::ScrollDelta::Pixels(p) => {
-                f32::from(p.y) / crate::plugins::audio::SCROLL_PX_PER_LINE
-            }
-        };
-        self.empty_scroll += notches;
-        if self.empty_scroll.abs() < 1.0 {
-            return;
-        }
         // Up: the previous workspace / louder.
-        let up = self.empty_scroll > 0.0;
-        self.empty_scroll = 0.0;
+        let Some(up) = take_scroll_step(&mut self.empty_scroll, scroll_notches(e)) else {
+            return;
+        };
         match action {
             BarScrollAction::Workspaces => {
                 if let Err(err) = crate::plugins::workspaces::step(&self.monitor, !up, cx) {
@@ -1973,6 +2092,10 @@ impl ShellView {
         let state = self.shell.read(cx);
         if state.snap_open.is_none() {
             self.landed = None;
+        }
+        // (A closing panel keeps folding back into its own part.)
+        if state.panel_on(&self.monitor).is_some() {
+            self.panel_item = state.panel_item();
         }
         let wanted = match state.panel_on(&self.monitor) {
             Some(id) if id == crate::plugins::main_menu::ID && self.menu.is_some() => {
@@ -2104,7 +2227,9 @@ impl ShellView {
         );
         let mut animating = false;
         for s in &mut self.groups {
-            animating |= s.step(dt);
+            // (And the frame after the last: the dock gets the room a pill
+            // leaves once it rests.)
+            animating |= s.is_animating() | s.step(dt);
         }
         for zone in &mut self.zones {
             for slot in zone {
@@ -2224,6 +2349,70 @@ impl ShellView {
         }));
     }
 
+    /// Watches a panel opened by resting the pointer on its bar item: it
+    /// closes once the pointer has been off both for `panels.leave_delay_ms`.
+    /// Runs only while one is open. Nothing covers the screen for it, so a
+    /// click on a window under it reaches that window.
+    fn watch_peek(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = self.shell.read(cx);
+        let open = shell.panel_on(&self.monitor).is_some();
+        if !shell.panel_peeks() || !open {
+            // A shortcut made the peek a panel to type into: the pointer
+            // leaving it no longer closes it.
+            if self.peek_task.take().is_some() && open && shell.panel_types_on(&self.monitor) {
+                self.panel_committed = true;
+                self.cancel_leave();
+            }
+            return;
+        }
+        if self.peek_task.is_some() {
+            return;
+        }
+        let delay = config(cx).read(cx).snapshot().panels.leave_delay();
+        self.peek_task = Some(cx.spawn_in(window, async move |this, cx| {
+            // When the pointer was first seen off both.
+            let mut away: Option<Instant> = None;
+            loop {
+                cx.background_executor().timer(LEAVE_POLL_FLOOR).await;
+                let left = this.update_in(cx, |this, window, cx| {
+                    let shell = this.shell.read(cx);
+                    if !shell.panel_peeks() || shell.panel_on(&this.monitor).is_none() {
+                        LeaveState::Abort
+                    } else if crate::peek::resting(cx) || this.pointer_on_peek(window) {
+                        LeaveState::StillInside
+                    } else {
+                        LeaveState::Left
+                    }
+                });
+                match left {
+                    Ok(LeaveState::StillInside) => away = None,
+                    Ok(LeaveState::Left) if away.get_or_insert_with(Instant::now).elapsed() < delay => {}
+                    Ok(LeaveState::Left) => break,
+                    Ok(LeaveState::Abort) | Err(_) => return,
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                tracing::info!(target: "mandara::dismiss", "pointer left peek");
+                this.shell.update(cx, |s, cx| {
+                    s.dismiss_panel(cx);
+                });
+            });
+        }));
+    }
+
+    /// The pointer is on a peeked panel, on the part of the bar it came out
+    /// of, or between the two.
+    fn pointer_on_peek(&self, window: &Window) -> bool {
+        if self.pointer_on_panel(window) {
+            return true;
+        }
+        let Some(item) = self.panel_item.filter(|_| window.is_window_hovered()) else {
+            return false;
+        };
+        let at = window.mouse_position();
+        item.contains(&at) || between(item, self.panel.value()).contains(&at)
+    }
+
     fn cancel_leave(&mut self) {
         self.leave_task = None;
     }
@@ -2324,6 +2513,14 @@ impl ShellView {
         }));
     }
 
+    /// The open panel was pressed: from now on it stays until it is
+    /// dismissed, whatever opened it.
+    fn commit_panel(&mut self, cx: &mut Context<Self>) {
+        self.panel_committed = true;
+        self.cancel_leave();
+        self.shell.update(cx, |s, cx| s.keep_peek(cx));
+    }
+
     /// A press on the click-outside catcher: closes everything, unless it
     /// landed where the open panel rested a moment ago and the pointer has
     /// not moved away since (the panel shrank out from under it).
@@ -2334,8 +2531,7 @@ impl ShellView {
         {
             tracing::info!(target: "mandara::dismiss", "press ignored: the panel resized under the pointer");
             // Aimed at the panel: it now stays like after a press on it.
-            self.panel_committed = true;
-            self.cancel_leave();
+            self.commit_panel(cx);
             return;
         }
         self.close_all("click outside", cx);
@@ -2397,9 +2593,76 @@ enum EdgeAction {
     Menu(usize),
 }
 
+/// `part` of a bar item `chip`, as deep as the item: along a horizontal bar
+/// its x and width, along a side bar its y and height. A part that no longer
+/// lies in the item (it moved) is brought back inside.
+fn part_of(chip: Bounds<Pixels>, part: Bounds<Pixels>, vertical: bool) -> Bounds<Pixels> {
+    let fit = |start: Pixels, len: Pixels, at: Pixels, want: Pixels| {
+        let want = want.min(len);
+        (at.max(start).min(start + len - want), want)
+    };
+    if vertical {
+        let (y, h) = fit(chip.origin.y, chip.size.height, part.origin.y, part.size.height);
+        Bounds {
+            origin: point(chip.origin.x, y),
+            size: size(chip.size.width, h),
+        }
+    } else {
+        let (x, w) = fit(chip.origin.x, chip.size.width, part.origin.x, part.size.width);
+        Bounds {
+            origin: point(x, chip.origin.y),
+            size: size(w, chip.size.height),
+        }
+    }
+}
+
+/// The gap a pointer crosses from `item` to `panel`: what lies between their
+/// facing edges, as wide as the item.
+fn between(item: Bounds<Pixels>, panel: Bounds<Pixels>) -> Bounds<Pixels> {
+    let (left, right) = if panel.right() <= item.left() {
+        (panel.right(), item.left())
+    } else if panel.left() >= item.right() {
+        (item.right(), panel.left())
+    } else {
+        (item.left(), item.right())
+    };
+    let (top, bottom) = if panel.bottom() <= item.top() {
+        (panel.bottom(), item.top())
+    } else if panel.top() >= item.bottom() {
+        (item.bottom(), panel.top())
+    } else {
+        (item.top(), item.bottom())
+    };
+    Bounds::from_corners(point(left, top), point(right, bottom))
+}
+
 /// Rounds the auto-hide shift to device pixels (no blurry bar edges).
 fn px_snap_shift(shift: f32, scale: f32) -> f32 {
     mandara_core::snap(shift, scale)
+}
+
+/// Wheel travel of a scroll event in notches (lines; pixels divided by
+/// the line height).
+pub(crate) fn scroll_notches(e: &gpui::ScrollEvent) -> f32 {
+    match e.delta {
+        gpui::ScrollDelta::Lines(l) => l.y,
+        gpui::ScrollDelta::Pixels(p) => {
+            f32::from(p.y) / crate::plugins::audio::SCROLL_PX_PER_LINE
+        }
+    }
+}
+
+/// Adds `notches` to `acc`. Returns `Some(up)` only when a whole notch
+/// has accumulated (and resets `acc`); `None` while still short, so a
+/// touchpad's many small steps move one workspace, not ten.
+pub(crate) fn take_scroll_step(acc: &mut f32, notches: f32) -> Option<bool> {
+    *acc += notches;
+    if acc.abs() < 1.0 {
+        return None;
+    }
+    let up = *acc > 0.0;
+    *acc = 0.0;
+    Some(up)
 }
 
 /// A bounds as a [`crate::dismiss::Rect`] (logical pixels).
@@ -2644,7 +2907,7 @@ impl Render for ShellView {
         }
         // Resolved once per frame: geometry, radii (global roundness) and
         // the panel / sidebar springs follow Studio edits immediately.
-        self.metrics = Metrics::of(&cfg, crate::style::radius_scale());
+        self.metrics = Metrics::on_output(&cfg, &self.monitor, crate::style::radius_scale());
         self.capsule_ids.clone_from(&cfg.bar().item_capsule);
         let (panel_spring, panel_custom) = spring_for(PANEL_SPRING, &cfg.panels.spring);
         self.panel.set_config(panel_spring);
@@ -2658,8 +2921,30 @@ impl Render for ShellView {
         self.ensure_detached(window, cx);
         // Stack depths before primary layout: a vertical bar's available
         // span and the LayoutKey depend on the extras above and below it.
-        self.update_extras(&cfg);
+        // (And a horizontal bar's rows before those depths.)
+        let dock = cfg
+            .dock_can_share_bar_edge(Some(&self.monitor))
+            .then(|| crate::bar::gaps::dock_natural_width(&self.monitor, cx))
+            .flatten()
+            .and_then(|dock| {
+                let (id, _) = cfg.bottom_edge_bar(&self.monitor)?;
+                Some((self.extras.iter().position(|e| e.id == id), dock))
+            });
+        if !self.metrics.vertical {
+            self.fit_zones(dock.filter(|(extra, _)| extra.is_none()).map(|(_, dock)| dock));
+        }
+        self.update_extras(&cfg, dock);
+        if self.metrics.vertical {
+            self.fit_zones(None);
+        }
         self.update_targets(&cfg);
+        let span = self.inline_span(&cfg);
+        if crate::bar::gaps::publish_inline_span(&self.monitor, span, cx) {
+            crate::plugins::dock::notify_inline_span(&self.monitor, cx);
+        }
+        let rows = cfg.bars.primary_id().map(|id| (id, self.metrics.zone_rows)).into_iter();
+        let rows = rows.chain(self.extras.iter().map(|e| (e.id.as_str(), e.metrics.zone_rows)));
+        crate::bar::gaps::publish_rows(&self.monitor, rows, cx);
         self.update_sides(&cfg);
         self.soft_dim
             .set_target(crate::soft_brightness::alpha(cx).clamp(0.0, 1.0));
@@ -2677,6 +2962,23 @@ impl Render for ShellView {
             self.sidebar.set_exit_target(0.0);
         }
         self.update_panel(&cfg, cx);
+        // GPUI focus routes keys inside this window. A compositor shortcut
+        // also needs Wayland to send the keys here in the first place.
+        let shell = self.shell.read(cx);
+        let exclusive = shell.panel_types_on(&self.monitor)
+            && shell.panel.as_deref().is_some_and(|id| self.shown_rect(id).is_some());
+        if self.keyboard_exclusive != exclusive {
+            use gpui::layer_shell::KeyboardInteractivity;
+            self.keyboard_exclusive = exclusive;
+            window.set_layer_keyboard_interactivity(if exclusive {
+                KeyboardInteractivity::Exclusive
+            } else {
+                if window.is_window_active() {
+                    self.keyboard_release.changed(Instant::now());
+                }
+                KeyboardInteractivity::OnDemand
+            });
+        }
         // An attached launcher can grow out of its bar button: say where
         // that rests on this output (only while the launcher is open).
         if self.shell.read(cx).launcher_open {
@@ -3034,7 +3336,11 @@ impl Render for ShellView {
         // sees a hover-out, and a click on the already-focused window gives
         // no focus change either — the sidebar would stay open.
         // A pinned panel lets clicks through to your windows.
-        let catcher_active = (panel_open && !panel_pinned)
+        // So does one that only peeks: it leaves with the pointer.
+        self.watch_peek(window, cx);
+        let catcher_active = (panel_open
+            && !panel_pinned
+            && !self.shell.read(cx).panel_peeks())
             || (cfg.sidebar_active()
                 && self.shell.read(cx).sidebar_visible_on(&self.monitor)
                 && !cfg.sidebar.pinned())
@@ -3368,7 +3674,7 @@ impl Render for ShellView {
                         .empty_bar_space(cx)
                         .when(!click_through, |el| el.child(self.mask.region())),
                 );
-        } else if pill_alpha < OPAQUE_ALPHA {
+        } else if pill_alpha < OPAQUE_ALPHA && f32::from(self.backdrop.value().size.width) >= 1.0 {
             if pill_alpha < BLUR_FROM_ALPHA {
                 bar_glass.rounded(shifted(self.backdrop.value()), Corners::all(pill_radius));
             }
@@ -3858,21 +4164,27 @@ impl Render for ShellView {
                 size: size(px(w), px(h)),
             };
             let drawer = if p_attached {
-                // Grows out of its bar's edge, overlapping the bar by the seam.
-                let (edge, x, y, w, h) = if p_vertical && p_right {
-                    (Edge::Right, x, y, w + seam, h)
-                } else if p_vertical {
-                    (Edge::Left, x - seam, y, w + seam, h)
-                } else if p_bottom {
-                    (Edge::Bottom, x, y, w, h + seam)
+                let panel_seam = if panel_fill.a >= OPAQUE_ALPHA && panel_fade >= OPAQUE_ALPHA {
+                    seam
                 } else {
-                    (Edge::Top, x, y - seam, w, h + seam)
+                    0.0
+                };
+                let (edge, x, y, w, h) = if p_vertical && p_right {
+                    (Edge::Right, x, y, w + panel_seam, h)
+                } else if p_vertical {
+                    (Edge::Left, x - panel_seam, y, w + panel_seam, h)
+                } else if p_bottom {
+                    (Edge::Bottom, x, y, w, h + panel_seam)
+                } else {
+                    (Edge::Top, x, y - panel_seam, w, h + panel_seam)
                 };
                 let end = DrawerEnd::flared(panel_radius, pm.flare);
+                let drawer_fill =
+                    attached_panel_drawer_fill(panel_fill, panel_bar_fill.hsla(), menu_glass);
                 self.blur
                     .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
                     .drawer(edge, (x, y, w, h), end, end, scale);
-                edge_drawer_ends(edge, x, y, w, h, end, end, panel_fill, scale)
+                edge_drawer_ends(edge, x, y, w, h, end, end, drawer_fill, scale)
             } else {
                 let radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
                 self.blur
@@ -4208,13 +4520,26 @@ impl Render for ShellView {
                                 && !id.is_some_and(|id| look.bare_ids.iter().any(|b| b == id)),
                         );
                     }
+                    // A pill's second row starts a new run of capsules.
+                    let row_start = if zone_vertical {
+                        0
+                    } else {
+                        visible
+                            .windows(2)
+                            .position(|w| rects[w[0]].zip(rects[w[1]]).is_some_and(|(a, b)| !same_row(&a, &b)))
+                            .map_or(0, |at| at + 1)
+                    };
+                    let (first, second) = on.split_at(row_start);
                     rects
                         .iter()
                         .enumerate()
                         .map(|(i, r)| {
                             let pos = visible.iter().position(|&slot| slot == i)?;
-                            let (index, count) = crate::bar::items::capsule_run(&on, pos)?;
-                            r.map(|r| crate::bar::items::tile(&item_look, r, index, count))
+                            let (index, count) = match pos.checked_sub(row_start) {
+                                Some(pos) => crate::bar::items::capsule_run(second, pos)?,
+                                None => crate::bar::items::capsule_run(first, pos)?,
+                            };
+                            r.map(|r| crate::bar::items::tile(&item_look, r, zm.screen_index(index, count), count))
                         })
                         .collect()
                 } else {
@@ -4240,6 +4565,11 @@ impl Render for ShellView {
                 let mut prev: Option<Bounds<Pixels>> = None;
                 for r in rects.iter().flatten() {
                     if let Some(p) = prev {
+                        // None from the end of one row to the start of the next.
+                        if !zone_vertical && !same_row(&p, r) {
+                            prev = Some(*r);
+                            continue;
+                        }
                         // Centred in the gap along the bar (x, or y beside a side bar).
                         let (gap_mid, mid_y, w, h) = if zone_vertical {
                             let mid_x = f32::from(r.origin.x) + f32::from(r.size.width) / 2.0;
@@ -4255,9 +4585,10 @@ impl Render for ShellView {
                             };
                             (mid_x, gap_y, w, h)
                         } else {
-                            let gap_mid = (f32::from(p.origin.x + p.size.width)
-                                + f32::from(r.origin.x))
-                                / 2.0;
+                            // The gap's two sides, whichever item reads first.
+                            let gap_mid = f32::from(
+                                (p.origin.x + p.size.width).min(r.origin.x + r.size.width) + p.origin.x.max(r.origin.x),
+                            ) / 2.0;
                             let mid_y = f32::from(r.origin.y) + f32::from(r.size.height) / 2.0;
                             let (w, h) = match look.separator {
                                 BarSeparator::Dot => (SEPARATOR_DOT_PX, SEPARATOR_DOT_PX),
@@ -4572,10 +4903,7 @@ impl Render for ShellView {
                     .when(p_attached && !p_vertical && p_bottom, |el| el.rounded_t(px(panel_radius)))
                     .when(!p_attached, |el| el.rounded(px(panel_radius)))
                     .track_focus(&self.focus)
-                    .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| {
-                        this.panel_committed = true;
-                        this.cancel_leave();
-                    }))
+                    .capture_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.commit_panel(cx)))
                     .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                         // GPUI re-tests hover on repaint against the last pointer position, stale once the pointer left the surface.
                         if *hovered && !window.is_window_hovered() {
@@ -4668,7 +4996,12 @@ impl Render for ShellView {
         {
             let pinned = self.shell.read(cx).is_pinned(&id);
             let capture = self.capture_for(&id, cx);
-            let fill = panel_ground;
+            let tab_fill = panel_tab_fill(panel_ground, fill.alpha(), menu_glass);
+            let tab_seam = if tab_fill.alpha() >= OPAQUE_ALPHA && panel_fade >= OPAQUE_ALPHA {
+                seam
+            } else {
+                0.0
+            };
             let controls = if slot == MENU_SLOT { 1.0 } else { 3.0 };
             let len = controls * TAB_BUTTON_PX + (controls - 1.0) * TAB_GAP_PX + 2.0 * TAB_PAD_PX;
             let depth = TAB_BUTTON_PX + 2.0 * TAB_PAD_PX;
@@ -4682,18 +5015,17 @@ impl Render for ShellView {
             );
             self.panel_tab_rect = Some(t.rect);
             let d = depth * tab_p;
-            // The part slid out so far, overlapping the panel by the seam.
             let (dx, dy, dw, dh) = match t.edge {
-                Edge::Top => (t.rect.x, t.rect.y - seam, t.rect.w, d + seam),
-                Edge::Bottom => (t.rect.x, t.rect.y + depth - d, t.rect.w, d + seam),
-                Edge::Left => (t.rect.x - seam, t.rect.y, d + seam, t.rect.h),
-                Edge::Right => (t.rect.x + depth - d, t.rect.y, d + seam, t.rect.h),
+                Edge::Top => (t.rect.x, t.rect.y - tab_seam, t.rect.w, d + tab_seam),
+                Edge::Bottom => (t.rect.x, t.rect.y + depth - d, t.rect.w, d + tab_seam),
+                Edge::Left => (t.rect.x - tab_seam, t.rect.y, d + tab_seam, t.rect.h),
+                Edge::Right => (t.rect.x + depth - d, t.rect.y, d + tab_seam, t.rect.h),
             };
             let end = DrawerEnd::flared(depth / 2.0, TAB_FLARE_PX);
             self.blur
-                .layer(panel_blurred && fill.alpha() < OPAQUE_ALPHA)
+                .layer(panel_blurred && tab_fill.alpha() < OPAQUE_ALPHA)
                 .drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
-            let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, fill.hsla(), scale);
+            let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tab_fill.hsla(), scale);
             let (pin_id, float_id, monitor) = (id.clone(), id.clone(), self.monitor.clone());
             let ink = palette.on_surface_variant;
             root = root
@@ -4708,7 +5040,7 @@ impl Render for ShellView {
                     drawer
                 })
                 .child(
-                    mandara_core::legible(fill.hsla(), None, place(bounds_of(t.rect))
+                    mandara_core::legible(tab_fill.hsla(), None, place(bounds_of(t.rect))
                         .id("panel-tab")
                         .flex()
                         .when(t.vertical, |el| el.flex_col())
@@ -4718,10 +5050,7 @@ impl Render for ShellView {
                         .opacity(smoothstep(TAB_CONTENT_FROM, 1.0, tab_p) * panel_fade)
                         .occlude()
                         .capture_any_mouse_down(cx.listener(
-                            |this, _: &gpui::MouseDownEvent, _, _| {
-                                this.panel_committed = true;
-                                this.cancel_leave();
-                            },
+                            |this, _: &gpui::MouseDownEvent, _, cx| this.commit_panel(cx),
                         ))
                         .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                             // GPUI re-tests hover on repaint against the last pointer position, stale once the pointer left the surface.
@@ -4835,11 +5164,12 @@ impl Render for ShellView {
         // (A side bar on the sidebar's edge owns that edge: open the
         // sidebar from the bar or a keybind instead.)
         if cfg.sidebar_active()
-            && cfg.sidebar.hover_reveal
+            && cfg.sidebar_opens_on_hover(&self.monitor)
             && sidebar_p < 0.5
             && !bar_on_sidebar_edge
             && !edge_menu_owns(
                 &cfg,
+                &self.monitor,
                 if sidebar_right {
                     mandara_config::bar_menu::EdgeSide::Right
                 } else {
@@ -4928,6 +5258,7 @@ impl Render for ShellView {
         if cfg.launcher_hover_enabled()
             && !edge_menu_owns(
                 &cfg,
+                &self.monitor,
                 if bottom {
                     mandara_config::bar_menu::EdgeSide::Top
                 } else {
@@ -4977,6 +5308,7 @@ impl Render for ShellView {
             && !bar_on_session_edge
             && !edge_menu_owns(
                 &cfg,
+                &self.monitor,
                 if sidebar_right {
                     mandara_config::bar_menu::EdgeSide::Left
                 } else {
@@ -5029,7 +5361,7 @@ impl Render for ShellView {
             self.edge_menu_hold,
             menu_open,
             window.is_window_hovered(),
-            pointer_on_menu_strip(window, &cfg, self.surface),
+            pointer_on_menu_strip(window, &cfg, &self.monitor, self.surface),
             self.edge_hold_seen,
         ) {
             self.edge_menu_hold = false;
@@ -5053,7 +5385,7 @@ impl Render for ShellView {
             }
         }
         for (i, menu) in cfg.edges.menus.iter().enumerate() {
-            if !menu.enabled {
+            if !cfg.edge_menu_on(menu, &self.monitor) {
                 continue;
             }
             let (left, top, w, h) = match menu.edge {
@@ -5230,8 +5562,9 @@ pub fn open_exclusion_strips(
         let cfg = config(cx).read(cx).snapshot();
         let sidebar_reserves = sidebar_may_reserve(&cfg);
         let mut state = opened.get();
+        let live = crate::bar::gaps::Live::on(&cfg, &monitor, cx);
         for (i, position) in BarPosition::ALL.into_iter().enumerate() {
-            let zone = ExclusionView::zone_for(position, &cfg, &monitor);
+            let zone = ExclusionView::zone_for(position, &cfg, &monitor, &live);
             if state[i] || zone <= 0.0 {
                 continue;
             }
@@ -5417,6 +5750,8 @@ impl ZoneSettle {
 pub struct ExclusionView {
     config: Entity<ConfigStore>,
     settle: ZoneSettle,
+    /// The dock's room last reserved, and why.
+    dock: (DockRoom, f32),
     /// Looks again once a waiting resize is due.
     recheck: Option<Task<()>>,
     position: BarPosition,
@@ -5431,9 +5766,12 @@ impl ExclusionView {
         // `bar hide` / `bar show` notify the shell state.
         cx.observe(&crate::state::shell(cx), |_, _, cx| cx.notify())
             .detach();
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
+        crate::bar::gaps::observe_rows(cx, |_, cx| cx.notify()).detach();
         Self {
             config,
             settle: ZoneSettle::default(),
+            dock: Default::default(),
             recheck: None,
             position,
             monitor: String::new(),
@@ -5448,8 +5786,9 @@ impl ExclusionView {
     /// The zone this strip should reserve for `cfg` on `monitor`: none when
     /// the bar is hidden there or floats over windows (auto-hide); the bar
     /// plus its gap to windows (`bar.window_gap`) otherwise. A left / right
-    /// strip also reserves a pinned side bar's depth.
-    pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str) -> f32 {
+    /// strip also reserves a pinned side bar's depth, and the bottom one the
+    /// dock's where it sits between the bar's pills.
+    pub fn zone_for(position: BarPosition, cfg: &ShellConfig, monitor: &str, live: &crate::bar::gaps::Live) -> f32 {
         let scale = crate::style::radius_scale();
         let primary = cfg.bars.primary_id();
         let mut zone = 0.0;
@@ -5464,22 +5803,36 @@ impl ExclusionView {
                 continue;
             }
             let joined = primary == Some(id) && cfg.side_bars_join_on(monitor);
-            let m = Metrics::of_bar(cfg, bar, joined, scale);
+            let m = live.metrics_of(cfg, id, bar, joined, scale);
             zone += layout::exclusive_zone(&m) + bar.window_gap();
         }
         if position.is_vertical() {
             zone += crate::bar::side::reserved(cfg, position == BarPosition::Right, monitor, scale);
         }
-        zone
+        let dock = Self::dock_zone(position, cfg, live);
+        // Beside the bar's pills, or after the bar.
+        if live.dock == DockRoom::BetweenPills { zone.max(dock) } else { zone + dock }
+    }
+
+    /// The dock's part of the strip at `position`.
+    pub(crate) fn dock_zone(position: BarPosition, cfg: &ShellConfig, live: &crate::bar::gaps::Live) -> f32 {
+        if live.dock == DockRoom::Own || position != BarPosition::Bottom {
+            return 0.0;
+        }
+        cfg.dock.sanitized_reserved().unwrap_or_default()
     }
 }
 
 impl Render for ExclusionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cfg = self.config.read(cx).snapshot();
-        let zone = Self::zone_for(self.position, &cfg, &self.monitor);
+        let live = crate::bar::gaps::Live::on(&cfg, &self.monitor, cx);
+        let zone = Self::zone_for(self.position, &cfg, &self.monitor, &live);
         let now = Instant::now();
-        if let Some(zone) = self.settle.offer(zone, now) {
+        // The dock has already moved: its room follows at once.
+        let dock = (live.dock, Self::dock_zone(self.position, &cfg, &live));
+        let offered = if std::mem::replace(&mut self.dock, dock) == dock { self.settle.offer(zone, now) } else { self.settle.apply(zone) };
+        if let Some(zone) = offered {
             window.set_exclusive_zone(px(zone));
             window.set_input_region(Some(&[]));
             self.recheck = None;
@@ -5498,9 +5851,56 @@ fn panel_opacity(base: f32, opacity: f32, over_sidebar: bool) -> f32 {
     if over_sidebar { 1.0 } else { base * opacity }
 }
 
+fn attached_panel_drawer_fill(panel_fill: Hsla, bar_fill: Hsla, menu_glass: bool) -> DrawerFill {
+    if menu_glass && panel_fill.a < OPAQUE_ALPHA {
+        DrawerFill::split(panel_fill, bar_fill)
+    } else {
+        DrawerFill::uniform(panel_fill)
+    }
+}
+
+fn panel_tab_fill(panel_ground: Color, frame_alpha: f32, menu_glass: bool) -> Color {
+    if menu_glass && panel_ground.alpha() < OPAQUE_ALPHA {
+        panel_ground.with_alpha(frame_alpha)
+    } else {
+        panel_ground
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
+    }
+
+    #[test]
+    fn a_part_of_an_item_stays_inside_it_and_is_as_deep() {
+        let chip = rect(100.0, 4.0, 200.0, 30.0);
+        assert_eq!(part_of(chip, rect(150.0, 10.0, 24.0, 18.0), false), rect(150.0, 4.0, 24.0, 30.0));
+        // The item moved, or got shorter than the part.
+        assert_eq!(part_of(chip, rect(20.0, 10.0, 24.0, 18.0), false), rect(100.0, 4.0, 24.0, 30.0));
+        assert_eq!(part_of(chip, rect(290.0, 10.0, 24.0, 18.0), false), rect(276.0, 4.0, 24.0, 30.0));
+        assert_eq!(part_of(chip, rect(90.0, 10.0, 400.0, 18.0), false), chip);
+        let side = rect(4.0, 100.0, 30.0, 200.0);
+        assert_eq!(part_of(side, rect(10.0, 290.0, 18.0, 24.0), true), rect(4.0, 276.0, 30.0, 24.0));
+    }
+
+    /// Whichever edge the bar is on, the pointer crosses to the panel without
+    /// leaving both.
+    #[test]
+    fn the_way_from_an_item_to_its_panel_has_no_hole() {
+        let item = rect(500.0, 500.0, 40.0, 30.0);
+        let above = rect(400.0, 200.0, 240.0, 290.0);
+        assert_eq!(between(item, above), rect(500.0, 490.0, 40.0, 10.0));
+        let below = rect(400.0, 545.0, 240.0, 200.0);
+        assert_eq!(between(item, below), rect(500.0, 530.0, 40.0, 15.0));
+        let right = rect(552.0, 400.0, 240.0, 200.0);
+        assert_eq!(between(item, right), rect(540.0, 500.0, 12.0, 30.0));
+        let left = rect(200.0, 400.0, 288.0, 200.0);
+        assert_eq!(between(item, left), rect(488.0, 500.0, 12.0, 30.0));
+    }
 
     #[test]
     fn content_follows_only_the_bounce() {
@@ -5512,6 +5912,25 @@ mod tests {
         assert_eq!(overshoot(400.0, 500.0, 400.0), 0.0);
         assert_eq!(overshoot(500.0, 400.0, 500.0), 0.0);
         assert_eq!(overshoot(500.0, 400.0, 394.0), -6.0);
+    }
+
+    /// A custom sidebar edge kept to one display leaves the others' own
+    /// triggers alone.
+    #[test]
+    fn a_menu_owns_an_edge_only_on_its_displays() {
+        use mandara_config::bar_menu::{EdgeMenu, EdgeOpen, EdgeSide};
+        let mut cfg: ShellConfig = toml::from_str(
+            "[displays.surfaces.sidebar_hover]\nshow_on = \"selected\"\noutputs = [\"DP-2\"]\n",
+        )
+        .unwrap();
+        cfg.edges.menus = vec![EdgeMenu {
+            edge: EdgeSide::Bottom,
+            open: EdgeOpen::Sidebar,
+            ..Default::default()
+        }];
+        assert!(edge_menu_owns(&cfg, "DP-2", EdgeSide::Bottom));
+        assert!(!edge_menu_owns(&cfg, "eDP-1", EdgeSide::Bottom));
+        assert!(!edge_menu_owns(&cfg, "DP-2", EdgeSide::Top));
     }
 
     #[test]
@@ -5540,6 +5959,33 @@ mod tests {
     fn sidebar_overlap_overrides_both_bar_and_panel_opacity() {
         assert_eq!(panel_opacity(0.4, 0.5, true), 1.0);
         assert_eq!(panel_opacity(0.4, 0.5, false), 0.2);
+    }
+
+    #[test]
+    fn frosted_menu_splits_drawer_flares_to_match_host_bar() {
+        let body = gpui::hsla(0.55, 0.3, 0.12, 0.62);
+        let bar = gpui::hsla(0.55, 0.3, 0.12, 1.0);
+        assert_eq!(
+            attached_panel_drawer_fill(body, bar, true),
+            DrawerFill::split(body, bar)
+        );
+        assert_eq!(
+            attached_panel_drawer_fill(body, bar, false),
+            DrawerFill::uniform(body)
+        );
+        assert_eq!(
+            attached_panel_drawer_fill(bar, bar, true),
+            DrawerFill::uniform(bar)
+        );
+    }
+
+    #[test]
+    fn frosted_menu_keeps_hover_tab_opaque() {
+        let translucent = Color::oklcha(0.2, 0.05, 220.0, 0.62);
+        let opaque = Color::oklcha(0.2, 0.05, 220.0, 1.0);
+        assert_eq!(panel_tab_fill(translucent, 1.0, true).alpha(), 1.0);
+        assert_eq!(panel_tab_fill(translucent, 1.0, false).alpha(), 0.62);
+        assert_eq!(panel_tab_fill(opaque, 1.0, true).alpha(), 1.0);
     }
 
     #[test]

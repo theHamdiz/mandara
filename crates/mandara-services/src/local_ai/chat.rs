@@ -147,7 +147,7 @@ pub struct Session {
 
 impl Default for Session {
     fn default() -> Self {
-        let agent = ureq::Agent::config_builder()
+        let agent = mandara_install::http::config_builder()
             .timeout_global(Some(CHAT_TIMEOUT))
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_resolve(Some(CONNECT_TIMEOUT))

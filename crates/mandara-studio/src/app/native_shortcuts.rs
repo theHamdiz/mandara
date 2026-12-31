@@ -68,12 +68,11 @@ impl PageTab for ShortcutsTab {
             Self::Compositor => "compositor",
         }
     }
-    fn label(self) -> String {
+    fn label(self) -> &'static str {
         t(match self {
             Self::Mandara => "Mandara",
             Self::Compositor => "Compositor",
         })
-        .into()
     }
     fn icon(self) -> &'static str {
         match self {

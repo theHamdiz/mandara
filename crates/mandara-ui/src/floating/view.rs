@@ -72,6 +72,8 @@ const HIDDEN_EPSILON: f32 = 0.002;
 /// Frames a docked card stays drawn after the bar took over (the shell
 /// surface needs one to draw the panel underneath).
 const HANDOFF_FRAMES: u8 = 2;
+/// Frames a card opened with the keyboard gets to focus what it types into.
+const TYPING_FRAMES: u32 = 30;
 /// Card fade and controls reveal.
 const APPEAR_SPRING: SpringConfig = SpringConfig::new(320.0, 30.0, 1.0);
 const HOVER_SPRING: SpringConfig = SpringConfig::SNAPPY;
@@ -109,6 +111,9 @@ struct Card {
     /// Focused by presses on the card itself (not on a text field), so the
     /// keyboard bridge knows nothing wants keys.
     focus: FocusHandle,
+    /// What was typed into last, and what it focuses by itself as it opens.
+    typed: Option<gpui::WeakFocusHandle>,
+    first_typed: Option<gpui::WeakFocusHandle>,
     /// The card's rect, animated.
     bounds: SpringValue<Bounds<Pixels>>,
     /// Its resting top-left.
@@ -181,6 +186,10 @@ impl FloatingView {
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
+        // The dock left the bar's pills, or they took a second row: less room
+        // to stand in.
+        crate::plugins::dock::observe_inline_fallback(cx, |_, cx| cx.notify()).detach();
+        crate::bar::gaps::observe_rows(cx, |_, cx| cx.notify()).detach();
         Self {
             output,
             surface,
@@ -217,10 +226,11 @@ impl FloatingView {
         crate::panel_capture::start(&state, card.bounds.value(), self.surface, cx)
     }
 
-    /// Where cards may go: the output less the bar's band.
-    fn area(&self, cfg: &ShellConfig) -> crate::dismiss::Rect {
-        let zone = crate::shell::ExclusionView::zone_for(cfg.bar().position, cfg, &self.output);
-        geom::usable_area(self.surface, cfg.bar().position, zone)
+    /// Where cards may go: the output less what the bars and the dock keep on
+    /// each of its edges.
+    fn area(&self, cfg: &ShellConfig, cx: &App) -> crate::dismiss::Rect {
+        let room = crate::cards::usable_area(cfg, &self.output, self.surface, &crate::bar::gaps::Live::on(cfg, &self.output, cx));
+        crate::dismiss::Rect::new(room.origin.x.into(), room.origin.y.into(), room.size.width.into(), room.size.height.into())
     }
 
     fn card(&self, id: &str) -> Option<&Card> {
@@ -258,7 +268,7 @@ impl FloatingView {
             .panel
             .ok_or_else(|| tf("{plugin} has no panel", &[("plugin", &id)]))?;
         let cfg = config(cx).read(cx).snapshot();
-        let (area, chrome) = (self.area(&cfg), chrome(&cfg));
+        let (area, chrome) = (self.area(&cfg, cx), chrome(&cfg));
         let want = spec.size.get();
         let content = geom::content_size(
             (f32::from(want.width), f32::from(want.height)),
@@ -294,6 +304,8 @@ impl FloatingView {
             spec,
             panel_cx,
             focus: cx.focus_handle(),
+            typed: None,
+            first_typed: None,
             bounds,
             origin,
             content,
@@ -314,7 +326,7 @@ impl FloatingView {
         cx: &mut Context<Self>,
     ) -> Option<(f32, f32)> {
         let cfg = config(cx).read(cx).snapshot();
-        let area = self.area(&cfg);
+        let area = self.area(&cfg, cx);
         let card = self.card_mut(id)?;
         let size = (
             f32::from(card.bounds.target().size.width),
@@ -456,12 +468,44 @@ impl FloatingView {
         let wants = window
             .focused(cx)
             .is_some_and(|f| f != self.root_focus && !self.cards.iter().any(|c| c.focus == f));
+        // Kept as it goes: Esc takes the focus away before typing ends.
+        if wants
+            && let Some(focused) = window.focused(cx)
+            && let Some(card) = self.cards.iter_mut().find(|c| c.focus.contains_focused(window, cx))
+        {
+            card.typed = Some(focused.downgrade());
+            card.first_typed.get_or_insert_with(|| focused.downgrade());
+        }
         if wants != self.keyboard {
             self.keyboard = wants;
             let output = self.output.clone();
             cx.defer(move |cx| super::set_keyboard(&output, wants, cx));
             cx.notify();
         }
+    }
+
+    /// Types into `id`'s card: into what was typed into last if it is still
+    /// there (a name field goes once it is named), else into what the card
+    /// focuses by itself as it opens.
+    pub fn type_into(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let last = self.card(id).and_then(|c| [&c.typed, &c.first_typed].into_iter().flatten().filter_map(|f| f.upgrade()).find(|f| c.focus.contains(f, window)));
+        if let Some(focus) = last {
+            focus.focus(window, cx);
+        }
+        self.typing_starts(id.to_string(), TYPING_FRAMES, window, cx);
+    }
+
+    /// Looks for `frames` frames whether `id`'s card has the focus, and
+    /// opens the bridge once it does.
+    fn typing_starts(&self, id: String, frames: u32, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, move |this, window, cx| {
+            let Some(card) = this.card(&id).filter(|c| c.leaving.is_none()) else { return };
+            if !card.focus.is_focused(window) && card.focus.contains_focused(window, cx) {
+                this.sync_keyboard(window, cx);
+            } else if frames > 0 {
+                this.typing_starts(id, frames - 1, window, cx);
+            }
+        });
     }
 
     /// Stops typing: focus goes back to the surface, the bridge closes.
@@ -525,8 +569,8 @@ impl FloatingView {
 
     /// Moves the dragged card under the pointer's latest position (once
     /// per frame, however many moves arrived).
-    fn apply_drag(&mut self, cfg: &ShellConfig) {
-        let area = self.area(cfg);
+    fn apply_drag(&mut self, cfg: &ShellConfig, cx: &App) {
+        let area = self.area(cfg, cx);
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
@@ -559,7 +603,7 @@ impl FloatingView {
             return;
         }
         let cfg = config(cx).read(cx).snapshot();
-        self.apply_drag(&cfg);
+        self.apply_drag(&cfg, cx);
         let Some(drag) = self.drag.take() else { return };
         cx.notify();
         if !drag.moved {
@@ -575,7 +619,7 @@ impl FloatingView {
     /// Follows plugin sizes and settings, steps the springs, retires the
     /// cards that left. Returns whether another frame is needed.
     fn step(&mut self, cfg: &ShellConfig, dt: f32, cx: &mut Context<Self>) -> bool {
-        let (area, chrome) = (self.area(cfg), chrome(cfg));
+        let (area, chrome) = (self.area(cfg, cx), chrome(cfg));
         let (spring, custom) = crate::shell::panel_spring(cfg);
         let dragged = self.drag.as_ref().map(|d| d.id.clone());
         // A plugin switched off, removed or hot-reloaded takes its card.
@@ -889,7 +933,7 @@ impl Render for FloatingView {
             self.surface = (f32::from(viewport.width), f32::from(viewport.height));
         }
         let dt = self.clock.tick_vsync(now, window.refresh_interval(cx));
-        self.apply_drag(&cfg);
+        self.apply_drag(&cfg, cx);
         if self.step(&cfg, dt, cx) {
             window.request_animation_frame();
         } else {

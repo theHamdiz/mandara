@@ -19,6 +19,7 @@
 //! backup if the compositor rejects the result.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -169,6 +170,89 @@ impl Conflict {
     }
 }
 
+/// `file` as the scanners read it: in Hyprland's Lua config, text inside
+/// block comments is blanked (every line keeps its number).
+fn read_config(target: Target, file: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(file)?;
+    Ok(blanked(&text, &block_comments(target, file, &text)))
+}
+
+/// Where the block comments of `file` are: only Hyprland's Lua config has
+/// any.
+fn block_comments(target: Target, file: &Path, text: &str) -> Vec<Range<usize>> {
+    if text.contains("--[") && lua_root(target, file, text) { lua_block_comments(text) } else { Vec::new() }
+}
+
+/// `text` with `comments` replaced by spaces, line breaks kept.
+fn blanked(text: &str, comments: &[Range<usize>]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for comment in comments {
+        out.push_str(&text[at..comment.start]);
+        out.extend(text[comment.clone()].chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+        at = comment.end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// Every `--[[ … ]]` and `--[=[ … ]=]` comment of `text`, in order. One
+/// written inside a string or after `--` on the same line isn't a comment
+/// block.
+fn lua_block_comments(text: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let comment = rest.strip_prefix("--").map(long_bracket);
+        let len = match (comment, c) {
+            (Some(Some(block)), _) => "--".len() + block,
+            (Some(None), _) => rest.find('\n').unwrap_or(rest.len()),
+            (None, '"' | '\'') => quoted_len(rest, c),
+            (None, _) => long_bracket(rest).unwrap_or(c.len_utf8()),
+        };
+        let at = text.len() - rest.len();
+        if matches!(comment, Some(Some(_))) {
+            out.push(at..at + len);
+        }
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// The length of the Lua long bracket (`[[ … ]]`, `[==[ … ]==]`) `s` starts
+/// with, closing bracket included; one never closed runs to the end.
+fn long_bracket(s: &str) -> Option<usize> {
+    let inner = s.strip_prefix('[')?.trim_start_matches('=');
+    let level = s.len() - 1 - inner.len();
+    let body = inner.strip_prefix('[')?;
+    let close = format!("]{}]", "=".repeat(level));
+    Some(body.find(&close).map_or(s.len(), |at| s.len() - body.len() + at + close.len()))
+}
+
+/// The length of the `quote`d Lua string `s` starts with; it ends at the
+/// line's end when it is never closed. A `\` before a line break and `\z`
+/// (which skips all the space after it) carry it on to the next line.
+fn quoted_len(s: &str, quote: char) -> usize {
+    let mut at = quote.len_utf8();
+    while let Some(c) = s[at..].chars().next() {
+        at += c.len_utf8();
+        match c {
+            '\\' => {
+                let after = &s[at..];
+                at = s.len()
+                    - match after.strip_prefix('z') {
+                        Some(skipped) => skipped.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{b}').len(),
+                        None => after.strip_prefix("\r\n").map_or_else(|| after.len() - after.chars().next().map_or(0, char::len_utf8), str::len),
+                    };
+            }
+            '\n' => return at - c.len_utf8(),
+            _ if c == quote => return at,
+            _ => {}
+        }
+    }
+    s.len()
+}
+
 /// The user's config file and every file it sources / includes (except
 /// Mandara's own generated drop-in), in discovery order.
 pub fn config_files(target: Target) -> Vec<PathBuf> {
@@ -186,7 +270,7 @@ pub fn config_files_from(target: Target, root: &Path) -> Vec<PathBuf> {
         {
             continue;
         }
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let text = read_config(target, &file).unwrap_or_default();
         if file == root {
             lua = lua_root(target, root, &text);
         }
@@ -226,8 +310,67 @@ fn programs_in(command: &str) -> Vec<String> {
                 || c == ','
         })
         .filter(|w| !w.is_empty() && !w.starts_with('-'))
-        .map(|w| w.rsplit('/').next().unwrap_or(w).to_string())
+        .map(|w| base_name(w).to_string())
         .collect()
+}
+
+/// `command` without its environment assignments (`MENU='fuzzel -d' tool`
+/// runs `tool`). Only upper-case names count, so a compositor's own
+/// `bind=…` or `title="…"` stays.
+fn without_env(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    let mut at_word = true;
+    while let Some(c) = rest.chars().next() {
+        if at_word && let Some(value) = env_value(rest) {
+            // A quoted value ends at the same quote, escaped or not.
+            let quote = ["\\\"", "\"", "\\'", "'"].into_iter().find(|q| value.starts_with(q));
+            rest = match quote {
+                Some(q) => value[q.len()..].split_once(q).map_or("", |(_, after)| after),
+                None => &value[value.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '&' | '|')).unwrap_or(value.len())..],
+            };
+            continue;
+        }
+        at_word = !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | '$'));
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// What follows `NAME=` where `s` starts with an environment assignment.
+fn env_value(s: &str) -> Option<&str> {
+    let (name, value) = s.split_once('=')?;
+    let upper = |c: char| c.is_ascii_uppercase() || c == '_';
+    (name.starts_with(upper) && name.chars().all(|c| upper(c) || c.is_ascii_digit())).then_some(value)
+}
+
+/// The launcher among `known` that `bind` opens to start apps: not one that
+/// only shows another tool's choices (`fuzzel --dmenu`) or is being closed.
+fn launcher_in(bind: &str, known: &[&str]) -> Option<String> {
+    const CLOSERS: &[&str] = &["pkill", "killall", "pgrep", "pidof"];
+    without_env(bind).split([';', '&', '|']).find_map(|step| {
+        let words: Vec<&str> = step.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | '(' | ')' | '[' | ']' | '{' | '}' | ',')).filter(|w| !w.is_empty()).collect();
+        // Sway runs several commands from one key: `exec a, exec b`.
+        words.split(|w| *w == "exec").find_map(|words| {
+            let at = words.iter().position(|w| known.contains(&base_name(w)))?;
+            let tool = base_name(words[at]);
+            let args = &words[at + 1..];
+            let chooser = args.iter().enumerate().any(|(i, arg)| match *arg {
+                "--dmenu" | "-dmenu" | "--show=dmenu" | "--from-stdin" => true,
+                // The mode's name, not any text (`--prompt dmenu`).
+                "dmenu" => i > 0 && matches!(args[i - 1], "--show" | "-show" | "-S"),
+                "-d" => matches!(tool, "fuzzel" | "wofi" | "walker"),
+                _ => false,
+            });
+            (!chooser && !words[..at].iter().any(|w| CLOSERS.contains(&base_name(w)))).then(|| tool.to_string())
+        })
+    })
+}
+
+/// A program's name without its folder.
+fn base_name(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
 }
 
 /// The command started by an autostart line, if it is one.
@@ -241,6 +384,7 @@ fn autostart_command(target: Target, line: &str) -> Option<String> {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => None,
         // MangoWM's keyword is `exec_once`; `exec-once` is kept for older configs.
         Target::Mango => ["exec_once=", "exec-once=", "exec="]
@@ -539,14 +683,14 @@ fn replaced_tool(mandara_action: &str, bind: &str) -> Option<String> {
     ];
     const SESSION: &[&str] = &["wlogout", "wleave", "nwg-bar", "nwgbar"];
     const CLIPBOARD: &[&str] = &["cliphist", "clipman"];
-    let words = programs_in(bind);
+    let words = programs_in(&without_env(bind));
     let has = |list: &[&str]| words.iter().find(|w| list.contains(&w.as_str())).cloned();
     if let Some(shell) = has(SHELLS) {
         return Some(shell);
     }
     let a = mandara_action;
     if a.starts_with("launcher") {
-        return has(LAUNCHERS);
+        return launcher_in(bind, LAUNCHERS);
     }
     if a.starts_with("wallpaper") {
         return words
@@ -561,7 +705,7 @@ fn replaced_tool(mandara_action: &str, bind: &str) -> Option<String> {
         return has(SESSION);
     }
     if a.contains("clipboard") {
-        return has(CLIPBOARD).or_else(|| has(LAUNCHERS));
+        return has(CLIPBOARD).or_else(|| launcher_in(bind, LAUNCHERS));
     }
     None
 }
@@ -862,7 +1006,7 @@ pub fn user_binds(
         );
     }
     for file in files.into_iter().filter(|_| !target.speaks_sway()) {
-        let Ok(text) = std::fs::read_to_string(&file) else {
+        let Ok(text) = read_config(target, &file) else {
             continue;
         };
         for b in binds_in_after(target, &file, &text, &earlier) {
@@ -903,7 +1047,7 @@ pub fn scan_files(target: Target, cfg: &CompositorConfig, files: &[PathBuf]) -> 
     let mut out = Vec::new();
     let mut earlier = String::new();
     for file in files {
-        let Ok(text) = std::fs::read_to_string(file) else {
+        let Ok(text) = read_config(target, file) else {
             continue;
         };
         let lines: Vec<&str> = text.lines().collect();
@@ -1182,11 +1326,15 @@ fn retired_text(
 ) -> Result<String> {
     let segments: Vec<&str> = text.split_inclusive('\n').collect();
     let body = |segment: &str| segment.trim_end_matches(['\r', '\n']).len();
+    // What the scan saw of each line: the text without block comments.
+    let comments = block_comments(target, file, text);
+    let scanned = blanked(text, &comments);
+    let scanned: Vec<&str> = scanned.split_inclusive('\n').collect();
     for c in conflicts {
         let seen = c
             .lines
             .first()
-            .and_then(|i| segments.get(*i))
+            .and_then(|i| scanned.get(*i))
             .map(|segment| segment[..body(segment)].trim());
         if seen != Some(c.text.as_str()) {
             anyhow::bail!(
@@ -1218,8 +1366,31 @@ fn retired_text(
         Vec::new()
     };
     let mut new = String::with_capacity(text.len() + 32 * retire_lines.len());
+    let mut next = 0;
     for (i, segment) in segments.iter().enumerate() {
+        let start = next;
+        next += segment.len();
         let (line, ending) = segment.split_at(body(segment));
+        // A block comment running on from the line before, or on to the
+        // next one, keeps its half of the line on a line of its own: a `--`
+        // before it would leave the comment open, or close it early.
+        let (line, open) = if retire_lines.contains(&i) {
+            let end = start + line.len();
+            let code = comments.iter().find(|c| c.start < start && c.end > start).map_or(start, |c| c.end.min(end));
+            let open = comments.iter().find(|c| (code..end).contains(&c.start) && c.end > end).map_or(end, |c| c.start);
+            if text[code..open].trim().is_empty() {
+                new.push_str(segment);
+                continue;
+            }
+            let split = if ending.is_empty() { "\n" } else { ending };
+            if code > start {
+                new.push_str(&text[start..code]);
+                new.push_str(split);
+            }
+            (&text[code..open], (open < end).then(|| (split, &text[open..end])))
+        } else {
+            (line, None)
+        };
         let programs: Vec<&str> = umbriel_programs
             .iter()
             .filter(|(l, _)| *l == i)
@@ -1243,6 +1414,10 @@ fn retired_text(
             }
         } else {
             new.push_str(line);
+        }
+        if let Some((split, comment)) = open {
+            new.push_str(split);
+            new.push_str(comment);
         }
         new.push_str(ending);
     }
@@ -1365,6 +1540,7 @@ pub fn validate_file(target: Target, config: &Path) -> Validation {
         | Target::Drift
         | Target::Jay
         | Target::Pinnacle
+        | Target::Zoolander
         | Target::Dwl => return Validation::Unchecked,
     };
     // Every checker through the doctor's runner: its own private runtime dir,
@@ -1775,6 +1951,39 @@ mod tests {
         std::fs::remove_dir_all(d).ok();
     }
 
+    /// A launcher showing another tool's choices isn't an app launcher, and
+    /// neither is one named in a variable handed to a script (issue 530).
+    #[test]
+    fn a_launcher_that_shows_choices_is_not_a_launcher_key() {
+        let opens = |bind: &str| takeover_action(bind).map(|(tool, _)| tool);
+        for launcher in [
+            "Mod+D { spawn \"fuzzel\"; }",
+            "Mod+D { spawn-sh \"pkill fuzzel || fuzzel --width 40\"; }",
+            "Mod+D hotkey-overlay-title=\"Apps\" { spawn \"/usr/bin/fuzzel\" \"--lines\" \"4\"; }",
+            "bind=SUPER,d,spawn,fuzzel",
+            "bind = SUPER, D, exec, GDK_BACKEND=wayland fuzzel",
+            "bind = SUPER, D, exec, fuzzel --prompt dmenu",
+            "bindsym Mod4+d exec pkill fuzzel, exec fuzzel",
+        ] {
+            assert_eq!(opens(launcher).as_deref(), Some("fuzzel"), "{launcher}");
+        }
+        assert_eq!(opens("bind = SUPER, D, exec, rofi -show drun").as_deref(), Some("rofi"));
+        assert_eq!(opens("bind = SUPER, V, exec, cliphist list | fuzzel -d | cliphist decode | wl-copy").as_deref(), Some("cliphist"));
+        for chooser in [
+            "Mod+Alt+S hotkey-overlay-title=\"Scrolling Screenshot\" {\n    spawn-sh \"WL_LONGSHOT_BIN=$HOME/.local/bin/wl-longshot-accent WL_LONGSHOT_MENU='fuzzel -d --anchor top --lines 4' exec wl-longshot-menu\";\n}",
+            "Mod+S { spawn-sh \"MENU=\\\"fuzzel -d\\\" pick\"; }",
+            "Mod+S { spawn-sh \"MENU=fuzzel pick\"; }",
+            "Mod+S { spawn \"fuzzel\" \"--dmenu\"; }",
+            "bind=SUPER,s,spawn_shell,list | fuzzel -d",
+            "bind = SUPER, S, exec, list | rofi -dmenu",
+            "bind = SUPER, S, exec, list | wofi --show dmenu",
+            "bind = SUPER, S, exec, pkill fuzzel",
+            "bindsym Mod4+s exec pkill fuzzel, exec list | fuzzel -d",
+        ] {
+            assert_eq!(opens(chooser), None, "{chooser}");
+        }
+    }
+
     #[test]
     fn niri_multiline_binds_and_spawns() {
         let d = tmp("niri");
@@ -2001,6 +2210,61 @@ fcitx5 -d
                 .contains("-- mandara-retired: hl.exec_cmd(\"waybar\")")
         );
         std::fs::remove_dir_all(&b).ok();
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// A line that shares block comments with others is retired without
+    /// opening or closing any of them.
+    #[test]
+    fn retiring_a_lua_line_keeps_the_block_comments_around_it() {
+        let d = tmp("hypr-lua-retire-comments");
+        let file = d.join("hyprland.lua");
+        let live = "hl.exec_cmd(\"waybar\")";
+        for (text, retired) in [
+            (format!("{live} --[[ old bar ]]\n"), format!("-- mandara-retired: {live} --[[ old bar ]]\n")),
+            (format!("{live} --[[ old\nbar ]]\nlocal a = 1\n"), format!("-- mandara-retired: {live} \n--[[ old\nbar ]]\nlocal a = 1\n")),
+            (format!("--[[ old\r\nbar ]] {live}\r\n"), format!("--[[ old\r\nbar ]]\r\n -- mandara-retired: {live}\r\n")),
+            (format!("--[[ a\n]] {live} --[[ b\n]]"), format!("--[[ a\n]]\n -- mandara-retired: {live} \n--[[ b\n]]")),
+        ] {
+            std::fs::write(&file, &text).unwrap();
+            let conflicts = scan_files(Target::Hyprland, &cfg(), std::slice::from_ref(&file));
+            assert_eq!(conflicts.len(), 1, "{text}");
+            let backup = retire_into(Target::Hyprland, &conflicts, &d.join("backup")).unwrap();
+            let now = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(now, retired);
+            assert!(scan_files(Target::Hyprland, &cfg(), std::slice::from_ref(&file)).is_empty());
+            restore(&backup).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// Lua's block comments hide what they hold, over any number of lines;
+    /// a `--[[` in a string or behind `--` hides nothing, and later lines
+    /// keep their numbers.
+    #[test]
+    fn lua_block_comments_are_no_conflicts() {
+        let d = tmp("hypr-lua-comments");
+        let file = d.join("hyprland.lua");
+        let found = |text: &str| -> Vec<usize> {
+            std::fs::write(&file, text).unwrap();
+            scan_files(Target::Hyprland, &cfg(), std::slice::from_ref(&file)).iter().flat_map(|c| c.lines.clone()).collect()
+        };
+        let bind = "hl.bind(\"SUPER + SPACE\", hl.dsp.exec_cmd(\"fuzzel\"))";
+        assert_eq!(found(bind), [0], "a live bind is one");
+        assert!(found(&format!("-- {bind}\n--{bind}\n")).is_empty());
+        assert!(found(&format!("--[[ {bind} ]]\n--[[\n{bind}\nhl.exec_cmd(\"waybar\")\n]]\n--[==[ ]]\n{bind}\n]==]\n")).is_empty());
+        assert_eq!(found(&format!("--[[ قديم\n{bind}\n]]\n{bind}\n")), [3], "the bind after the comment is live");
+        assert_eq!(found(&format!("local a = \"--[[\"\n{bind}\n")), [1], "in a string");
+        assert_eq!(found(&format!("local a = 'it\\'s --[['\n{bind}\n")), [1], "behind an escaped quote");
+        assert_eq!(found(&format!("local a = [[ --[[ ]]\n{bind}\n")), [1], "in a long string");
+        assert_eq!(found(&format!("-- --[[\n{bind}\n")), [1], "behind a line comment");
+        assert_eq!(found(&format!("--[ not a block\n{bind}\n")), [1]);
+        assert!(found(&format!("--[[ never closed\n{bind}\n")).is_empty());
+        assert_eq!(found(&format!("local a = \"b\\z\n  --[[ no\"\n{bind}\n")), [2], "in a string `\\z` carries on");
+        assert_eq!(found(&format!("local a = \"b\\\r\n--[[ no\"\r\n{bind}\r\n")), [2], "in a string carried over CRLF");
+        assert_eq!(found(&format!("local a = \"b\\\n--[[ no\"\n{bind}\n")), [2], "in a string carried over LF");
+        assert_eq!(found(&format!("local a = 'never closed\n{bind}\n")), [1], "a string ends with its line");
         std::fs::remove_dir_all(d).ok();
     }
 

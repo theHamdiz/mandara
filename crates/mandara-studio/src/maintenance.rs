@@ -13,6 +13,7 @@ use mandara_i18n::{t, tf, tk};
 use mandara_services::icons::standard;
 use sha2::Digest as _;
 
+mod app_themes;
 mod icons;
 
 /// Check the live selection; Studio may not have flushed it to disk yet.
@@ -339,6 +340,14 @@ impl Roots {
         self.cache.join("themes")
     }
 
+    fn app_themes_ledger(&self) -> PathBuf {
+        self.config.join("generated").join("app-themes.toml")
+    }
+
+    fn app_themes_applied(&self) -> PathBuf {
+        self.config.join("generated").join("custom-app-themes.json")
+    }
+
     fn plugin_dirs(&self) -> [PathBuf; 2] {
         [self.data.join("plugins"), self.data.join("plugins-dev")]
     }
@@ -436,18 +445,7 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                 }
             }
         },
-        CheckId::AppThemes => {
-            let dir = roots.themes();
-            let n = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
-            if n > 0 {
-                Health::Ok(tf(
-                    "{n} theme files in {folder}",
-                    &[("n", &n), ("folder", &dir.display())],
-                ))
-            } else {
-                Health::Warn(t("Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported").into())
-            }
-        }
+        CheckId::AppThemes => app_themes::check(roots),
         CheckId::Fonts => {
             let missing = missing_fonts(installed_fonts);
             if missing.is_empty() {
@@ -697,7 +695,7 @@ pub fn fix_in(
 fn download(url: &str, limit: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
     mandara_services::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_services::http::config_builder()
         .timeout_global(Some(DOWNLOAD_TIMEOUT))
         .build()
         .into();
@@ -1134,11 +1132,13 @@ mod tests {
         fix_in(&roots, CheckId::PluginDirs, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert!(check_in(&roots, CheckId::PluginDirs, &[]).is_ok());
         assert!(roots.data.join("plugins").is_dir() && roots.data.join("plugins-dev").is_dir());
+        assert!(check_in(&roots, CheckId::AppThemes, &[]).is_ok(), "defaults enable no apps");
+        write(&roots.config_file(), "[integrations]\nfoot = true\n");
         assert!(matches!(
             check_in(&roots, CheckId::AppThemes, &[]),
             Health::Warn(_)
         ));
-        write(&roots.themes().join("ghostty"), "x");
+        write(&roots.themes().join("foot.ini"), "x");
         assert!(check_in(&roots, CheckId::AppThemes, &[]).is_ok());
         let (_, followups) = fix_in(&roots, CheckId::AppThemes, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert_eq!(

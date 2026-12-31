@@ -74,6 +74,7 @@ pub const PRESENTATION: &[&str] = &[
     "/typography/display_font",
     "/typography/arabic_font",
     "/typography/mono_font",
+    "/typography/fallback_fonts",
     "/typography/bar_font",
     "/typography/panels_font",
     "/typography/studio_font",
@@ -191,6 +192,10 @@ pub const PRESENTATION: &[&str] = &[
     "/desktop/widgets/hidden",
     "/dock/alignment",
     "/dock/auto_squircle",
+    "/dock/border_width",
+    "/dock/border_color",
+    "/dock/border_custom",
+    "/dock/border_opacity",
     "/dock/fan_items",
     "/dock/gloss",
     "/dock/grain/style",
@@ -802,17 +807,17 @@ fn merge(old: &mut Value, new: Value, at: &str) -> Result<(), String> {
 /// The families font sync hands your other apps ([`mandara_config::FontSyncConfig`]):
 /// with sync on, changing one changes your desktop's fonts, not only the
 /// shell's.
-const SYNCED_FONTS: &[&str] = &["/typography/ui_font", "/typography/display_font", "/typography/arabic_font", "/typography/mono_font"];
+const SYNCED_FONTS: &[&str] = &["/typography/ui_font", "/typography/display_font", "/typography/arabic_font", "/typography/mono_font", "/typography/fallback_fonts"];
 
 /// Text settings that hold a `#rrggbb` colour (anything else would be
 /// drawn black), as Studio checks them.
-const HEX_COLORS: &[&str] = &["/wallpaper/fill_color"];
+const HEX_COLORS: &[&str] = &["/wallpaper/fill_color", "/dock/border_custom"];
 
 /// The `[wallpaper]` keys that mirror the desktop clock widget.
 const DEPTH_CLOCK_KEYS: &[&str] = &["/wallpaper/desktop_clock", "/wallpaper/clock_style", "/wallpaper/clock_x", "/wallpaper/clock_y", "/wallpaper/clock_scale", "/wallpaper/show_date"];
 
 /// The sections [`live_check`] looks at.
-const LIVE_SECTIONS: &[&str] = &["theme", "typography", "wallpaper"];
+const LIVE_SECTIONS: &[&str] = &["theme", "typography", "wallpaper", "dock"];
 
 /// What the live config allows beyond the lists, once a write is merged
 /// into `tree` (`section`'s new values; `changed` names the settings the

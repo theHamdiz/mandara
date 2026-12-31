@@ -83,7 +83,7 @@ builds (`mandara install --from-source`) and the Release workflow both use it.
 ```bash
 cargo xtask build                       # host target, release profile
 RUSTFLAGS="-C target-cpu=x86-64-v3" cargo xtask build --target x86_64-unknown-linux-gnu --variant x86-64-v3 \
-    --profile release --features alloc-jemalloc --no-default-features \
+    --profile release --features alloc-system-tuned --no-default-features \
     --out dist --no-readme              # every option
 ```
 
@@ -145,7 +145,8 @@ Every push and pull request runs:
 - **Nix flake** checks stable NixOS, unstable and 25.11. Hosted runners use
   one derivation and compiler job with the release's adaptive swap setup
   (up to 32 GiB, keeping 24 GiB free on its filesystem before the build); fat LTO and the
-  release profile stay unchanged.
+  release profile stay unchanged. Release builds may use all but 2 GiB of the
+  runner's memory and swap beyond that, so the runner keeps answering GitHub.
 - **Installer**: the installer is the binary (`crates/mandara-install`); its
   unit tests (argument parsing, per-family dry-run plans, package-manager
   argv, SHA-256 checks, desktop entry, uninstall) run with the workspace
@@ -506,11 +507,10 @@ budget](#resource-budget)). Clipboard and media views request `malloc_trim(0)`
 after releasing their cached images; a 30 s fallback also catches other freed
 storage. Requests coalesce and run on a short-lived blocking worker, outside
 the UI and shared service executor threads. No second allocator is loaded.
-The other allocators remain
-selectable (`--no-default-features --features alloc-jemalloc |
-alloc-mimalloc | alloc-mimalloc-v2 | alloc-system`), and CI checks that each
-one builds. mimalloc and jemalloc compile C code with the runner's
-`build-essential` (native x86_64 and aarch64 runners, no cross-compiling).
+mimalloc
+and jemalloc were build options until 0.78; they lost the comparison below and
+nobody shipped them, so their crates are gone. `--no-default-features` still
+builds with glibc malloc untouched.
 
 Thumbnail batches decode sequentially and deliver each result through a bounded
 channel. Page changes wait for the current worker; closing invalidates its
@@ -531,7 +531,7 @@ treat differences under about 30 MB as noise.
 
 | Allocator | Idle RSS | After workload | 60 s later | Peak | Idle CPU | Build p95/p99 | Startup |
 |---|---|---|---|---|---|---|---|
-| glibc (`alloc-system`) | 215 | 241 | 241 | 246 | 0.3 | 0.22 / 0.27 | 416 ms |
+| glibc (untuned) | 215 | 241 | 241 | 246 | 0.3 | 0.22 / 0.27 | 416 ms |
 | glibc tuned (default) | 100 | 101 | **75** | 211 | 0.2–2.4* | 0.19 / 0.24 | 394 ms |
 | glibc tuned (default) | 152 | 170 | 168 | 206 | 0.2* | 0.15 / 0.18 | 377 ms |
 | jemalloc | 160 | 126 | 119 | 258 | 0.2 | 0.16 / 0.20 | 464 ms |
@@ -590,10 +590,11 @@ What made the difference, each measured by switching it off alone:
 * **Vulkan-first wgpu instance** (`vendor/gpui_wgpu`, patch 7): the GL half
   of the instance initialized EGL and radeonsi on every start. −7 threads,
   −3.2 MiB anonymous, −13.8 MiB VRAM, no libgallium / libLLVM pages from GL.
-* **Historical file-page cleanup.** The measurements below included process-wide
-  page advice after startup. That cleanup has been removed: a procfs snapshot
-  cannot keep mappings alive while advice runs. The kernel now controls file
-  reclaim, and the existing glibc hook reclaims freed heap pages.
+* **Start-up code released once the shell has settled**
+  (`mandara-app/src/residency.rs`). The measurements below used an earlier,
+  process-wide form of it that went by a procfs snapshot, which cannot keep
+  mappings alive while advice runs. It covers less now, and safely: see
+  *Resident code* below.
 * **App icons decoded at the size they are drawn** (`icon_raster.rs`):
   `img(path)` rendered SVG app icons at twice their canvas (a 512 px canvas
   is a 4 MiB bitmap). Opening the dock's Applications grid (~100 apps)
@@ -672,17 +673,48 @@ of the `opt-level` list below, on a quiet machine: 321 ms and 1.73 % (before: 30
 1.98 %); the final binary was only re-timed under an unrelated 27-core
 build, so re-check those two on a quiet machine before quoting them.
 
-* **File mappings stay under kernel control.** The shell no longer scans and
-  advises arbitrary process mappings or discards the executable's file cache.
-  This avoids a mapping-lifetime race and forced disk faults during cleanup.
-  Earlier settled RSS figures include the removed cleanup and are historical,
-  not a ceiling for current builds. Measure current behavior before quoting it.
+* **The start's code goes, once and safely** (`mandara-app/src/residency.rs`).
+  Eight seconds and a minute after the start, and then every ten minutes, the
+  shell and Studio unmap the read-only segments of their own program and of
+  the large libraries they run on (libLLVM). The dynamic loader hands the
+  segments out and holds its lock meanwhile, so none can be unmapped under the
+  call, and a segment with a page private to the process is left alone. Fonts
+  and other files are never touched, and nothing leaves the page cache: code
+  still in use maps back with a minor fault, without a read from disk
+  unless the kernel reclaimed those pages in between.
+* **Updates write the program in 64 KiB pieces** (`files::write_program`).
+  The kernel caches a file in blocks as large as the writes that made it.
+  Written at once, one touch mapped 256 KiB instead of 64, and the shell
+  started after an update held nearly twice the code it ran, until the file
+  happened to be read from disk again.
 * **Cold functions grouped** (`mandara-app/build.rs`,
   `-z keep-text-section-prefix`): what LLVM marks cold (`#[cold]`, panic and
   error paths) goes to its own 2.2 MB `.text.unlikely` instead of sitting
   between live functions. Builds probe the configured toolchain before
   enabling this flag; linkers that do not support it keep their normal
   section layout.
+* **Functions a session runs, side by side** (`xtask/src/link_order.rs`,
+  `xtask/link-order.bin`): the kernel maps program code in neighbourhoods of
+  up to 256 KiB, and the few megabytes a running shell calls lay spread over
+  160. `cargo xtask build` links with a list that puts them next to each
+  other: first what an idle desktop runs, then what using it runs, then what
+  only the start needs. The list holds hashes of readable function names,
+  not the compiler's symbol names, so it outlives new compilers and crate
+  versions; a function it doesn't know stays where the linker had it, and
+  only the order changes, never the code. It applies where LLD links (the
+  x86-64 glibc builds); other linkers keep their own order.
+
+To renew the list after large changes (it never has to be: a stale list only
+saves less), build with the names left in, record a session in the demo
+sandbox, and merge what it called in front of the list:
+
+```sh
+CARGO_PROFILE_RELEASE_STRIP=none cargo xtask build --no-readme
+MANDARA_RECORD_ORDER=1 cargo xtask sandbox up --bin target/release/mandara
+# leave it alone until "now use it" is in target/sandbox/logs/shell.log
+# (100 seconds), then use it: panels, the launcher, notifications, a song
+cargo xtask link-order merge target/sandbox/link-order.bin target/release/mandara
+```
 
 Measured and not shipped, speed first:
 
@@ -708,21 +740,14 @@ Measured and not shipped, speed first:
   — Studio, the greeter's AV1 video, the lock screen, recording, OCR — is
   then treated as cold and optimized for size, so the training would have
   to cover all of them first.
-  It is the largest saving left: counted as a fair share (2026-12-26), the
-  program's own code and read-only data are about 64 of the 90–99 MiB of
-  an idle shell, so halving the code would take roughly 25 MiB off every
-  figure in [performance.md](performance.md#memory-the-fair-share). A
-  committed list of functions in their starting order (a linker ordering
-  file) needs no training run in the pipeline, but it goes stale: symbol
-  names carry hashes that change with the compiler and crate versions.
-  Either way the order has to be made for each release, in the release
-  workflow.
+  The function order above gets most of that without a training run in the
+  pipeline and without optimizing anything for size.
 
 ### Start-up memory
 
 These are historical measurements, including the removed executable-cache
-discard and process-wide mapping advice. Neither the 8-second pass nor later
-mapping drops run in current builds; settled RSS can therefore differ. The
+discard and process-wide mapping advice. The passes that replaced them
+(*Resident code* above) leave fonts alone, so settled RSS can differ. The
 font and wallpaper changes remain active. In those older builds, the first
 45 seconds it held far more: the start-up code of the binary, the pages
 RADV's libLLVM touches when it loads, and the fonts it scanned stayed
@@ -746,7 +771,8 @@ MiB default, 19.8–20.3 MiB demo) and video memory (163.5 MiB default and
 opening and closing the sidebar, the launcher and a panel.
 
 * **Historical early cold-page drop.** The former 8-second, 45-second and
-  10-minute mapping drops contributed to these results and are now removed.
+  10-minute drops of every file mapping contributed to these results. Only
+  program code is released now.
 * **One face per fallback-chain family** (`vendor/gpui_wgpu` patch 11, and
   `lock::paint::TextPainter` asking a fallback family for its weight only
   when the text reaches it): an English desktop mapped and parsed every
@@ -772,7 +798,8 @@ media panel (demo config at 4K, three runs each), view build p50 0.096–0.123
 
 Guards: `crates/mandara-ui/tests/startup_budget.rs` (registering every
 built-in plugin keeps ≤ 4 MiB, allocates ≤ 16 MiB and starts no thread;
-today 0.2 / 9.2 MiB), `mandara-app/tests/page_advice.rs` (listed raw advice calls in app sources),
+today 0.2 / 9.2 MiB), `mandara-app/tests/page_advice.rs` (listed raw advice calls in app sources,
+allowed only in `residency.rs`, which may not go by a procfs snapshot),
 `vulkan_is_tried_alone_before_gl`,
 `cut_source_crops_to_the_subject` (released cut keeps geometry), the
 `icon_raster` decode-size tests, and `cargo xtask resource-check` before a

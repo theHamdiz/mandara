@@ -210,6 +210,33 @@ fn nix_runner_memory_is_prepared_before_compilation_without_reducing_release_opt
     assert_eq!(manifest["profile"]["release"]["codegen-units"].as_integer(), Some(1));
 }
 
+/// A fat-LTO link that takes the whole machine cuts GitHub's agent off, and
+/// the release fails without a log.
+#[test]
+fn every_release_build_leaves_the_runner_memory_of_its_own() {
+    let action = std::fs::read_to_string(crate::root().join(".github/actions/lto-swap/action.yml")).unwrap();
+    for exported in ["LTO_MEMORY=$limit", "LTO_CGROUP=$cgroup"] {
+        assert!(action.contains(exported), "{exported}");
+    }
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    for (job, limit) in [
+        ("build", "\"$LTO_CGROUP/cgroup.procs\""),
+        ("build-freebsd", "\"$LTO_CGROUP/cgroup.procs\""),
+        ("build-musl", "--memory \"$LTO_MEMORY\" --memory-swap -1"),
+    ] {
+        let steps = workflow["jobs"][job]["steps"].as_sequence().unwrap();
+        let memory = steps.iter().position(|step| step["uses"].as_str() == Some("./.github/actions/lto-swap")).unwrap();
+        let (at, run) = steps
+            .iter()
+            .enumerate()
+            .find_map(|(i, step)| step["run"].as_str().filter(|run| run.contains("-- build --target")).map(|run| (i, run)))
+            .unwrap();
+        assert!(memory < at, "{job}: the limit exists before the build");
+        assert!(run.find(limit).unwrap() < run.find("-- build --target").unwrap(), "{job}: the build runs within it");
+    }
+}
+
 fn nix_build_boundary(workflow: &serde_yaml_ng::Value, job: &str) -> Result<(), &'static str> {
     let steps = workflow["jobs"][job]["steps"].as_sequence().ok_or("missing Nix steps")?;
     let install = steps.iter().position(|step| step["uses"].as_str().is_some_and(|name| name.starts_with("cachix/install-nix-action@"))).ok_or("missing Nix installer")?;
@@ -244,10 +271,11 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
     let action = std::fs::read_to_string(crate::root().join(".github/actions/nix-build-limits/action.yml")).unwrap();
     let action: serde_yaml_ng::Value = serde_yaml_ng::from_str(&action).unwrap();
     let setup = &action["runs"]["steps"][1];
-    assert_eq!(action["runs"]["steps"][0]["uses"].as_str(), Some("dtolnay/rust-toolchain@stable"));
+    assert!(action["runs"]["steps"][0]["uses"].as_str().unwrap().starts_with("dtolnay/rust-toolchain@"));
+    assert_eq!(action["runs"]["steps"][0]["with"]["toolchain"].as_str(), Some("stable"));
     assert_eq!(setup["run"].as_str().unwrap().trim(), "cargo run --locked --quiet --package xtask -- nix-runner prepare");
     assert_eq!(setup["env"]["CACHIX_AUTH_TOKEN"].as_str(), Some(""));
-    for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache")] {
+    for (file, job) in [("ci.yml", "nix"), ("nix-cache.yml", "cache"), ("nix-cache.yml", "cache-main")] {
         let workflow = std::fs::read_to_string(crate::root().join(".github/workflows").join(file)).unwrap();
         let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
         nix_build_boundary(&workflow, job).unwrap();
@@ -265,6 +293,120 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
         steps.swap(budget, build);
         assert!(nix_build_boundary(&early_build, job).is_err());
     }
+}
+
+/// Released versions must be downloadable: the package can't depend on the
+/// commit it is built from, a version's tag is cached before main, a build in
+/// progress is never cancelled, and `nix-cached` moves only after all of them.
+#[test]
+fn every_release_reaches_the_nix_cache() {
+    let read = |path: &str| std::fs::read_to_string(crate::root().join(path)).unwrap();
+    let flake = read("flake.nix");
+    for commit in ["self.rev", "self.dirtyRev", "self.lastModified", "inherit (self) lastModified"] {
+        assert!(!flake.contains(commit), "flake.nix: `{commit}` would give every commit its own build");
+    }
+    let sources = flake.split("fileset = lib.fileset.unions [").nth(1).and_then(|rest| rest.split(']').next()).expect("the package lists what it reads");
+    let sources: Vec<&str> = sources.split_whitespace().collect();
+    for path in sources.iter().filter(|path| path.starts_with("./")) {
+        assert!(crate::root().join(path).exists(), "flake.nix: {path} doesn't exist");
+    }
+    for unread in ["./.", "./docs", "./README.md", "./index.html", "./packaging", "./packaging/aur"] {
+        assert!(!sources.contains(&unread), "flake.nix: {unread} changes between releases without changing Mandara");
+    }
+    assert!(flake.contains("(lib.fileset.difference ./assets websiteAssets)"), "the website's own files don't change Mandara");
+
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&read(".github/workflows/nix-cache.yml")).unwrap();
+    assert_eq!(workflow["concurrency"]["cancel-in-progress"].as_bool(), Some(false), "releases follow each other faster than a build takes");
+    let (release, main) = (&workflow["jobs"]["cache"], &workflow["jobs"]["cache-main"]);
+    assert_eq!(release["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.release }}"));
+    assert_eq!(main["env"]["COMMIT"].as_str(), Some("${{ needs.commits.outputs.main }}"));
+    for part in ["steps", "strategy"] {
+        assert!(!release[part].is_null() && release[part] == main[part], "main is cached exactly as a version is: {part}");
+    }
+    assert!(main["needs"].as_sequence().unwrap().iter().any(|job| job.as_str() == Some("cache")), "the version comes first");
+    let ready = &workflow["jobs"]["ready"];
+    let needs: Vec<_> = ready["needs"].as_sequence().unwrap().iter().filter_map(|job| job.as_str()).collect();
+    assert_eq!(needs, ["commits", "cache"], "nix-cached moves once every channel has the version, whatever happens to main");
+    assert!(ready["if"].is_null(), "a failed channel must leave nix-cached where it is");
+    assert_eq!(ready["permissions"]["contents"].as_str(), Some("write"));
+    let moves = ready["steps"].as_sequence().unwrap().iter().find_map(|step| step["run"].as_str().filter(|run| run.contains("git push"))).expect("a step moves the branch");
+    let (stripped, committed) = (moves.find("git rm -rq --cached .github"), moves.find("git commit-tree"));
+    assert!(stripped.is_some() && stripped < committed, "GitHub's token can't publish workflow files that differ from main's");
+    assert!(!sources.iter().any(|path| path.starts_with("./.github")), "nix-cached has no .github");
+    assert!(!moves.contains("--force") && !moves.contains("+$commit"), "nix-cached only moves forward");
+    assert_eq!(workflow["permissions"]["contents"].as_str(), Some("read"), "only the job that moves the branch may write");
+    assert!(read("docs/install.md").contains("github:theHamdiz/mandara/nix-cached"));
+}
+
+/// Runs the workflow's own step against a throwaway repository: the branch
+/// takes each newer version, without `.github`, and stays when an older
+/// version's job is run again.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_nix_branch_never_goes_back_to_an_older_version() {
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/nix-cache.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    let steps = workflow["jobs"]["ready"]["steps"].as_sequence().unwrap();
+    let script = steps.iter().find_map(|step| step["run"].as_str().filter(|run| run.contains("git push"))).expect("a step moves the branch");
+
+    let dir = std::env::temp_dir().join(format!("mandara-nix-branch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let work = dir.join("work");
+    std::fs::create_dir_all(work.join(".github")).unwrap();
+    let run = |program: &str, args: &[&str], tag: &str| {
+        let mut command = std::process::Command::new(program);
+        // A Git hook's own variables would point this at the real repository.
+        for (key, _) in std::env::vars_os().filter(|(key, _)| key.to_string_lossy().starts_with("GIT_")) {
+            command.env_remove(key);
+        }
+        let out = command
+            .args(args)
+            .current_dir(&work)
+            .env("TAG", tag)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .envs(["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"].map(|key| (key, "Test")))
+            .envs(["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"].map(|key| (key, "test@example.com")))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{program} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let git = |args: &[&str]| run("git", args, "");
+    let remote = dir.join("remote.git");
+    let remote = remote.to_str().unwrap();
+    git(&["init", "-q", "--bare", remote]);
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", remote]);
+    for version in ["v0.72.2", "v0.72.10"] {
+        std::fs::write(work.join("version"), version).unwrap();
+        std::fs::write(work.join(".github/ci.yml"), version).unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", version]);
+        git(&["tag", version]);
+    }
+    let publish = |tag: &str| {
+        git(&["checkout", "-qf", tag]);
+        run("bash", &["-e", "-o", "pipefail", "-c", script], tag);
+        (git(&["--git-dir", remote, "show", "nix-cached:version"]), git(&["--git-dir", remote, "rev-list", "--count", "nix-cached"]))
+    };
+    let at = |version: &str, commits: &str| (version.to_owned(), commits.to_owned());
+    assert_eq!(publish("v0.72.2"), at("v0.72.2", "1"));
+    assert_eq!(publish("v0.72.10"), at("v0.72.10", "2"), "a newer version moves the branch");
+    assert_eq!(publish("v0.72.2"), at("v0.72.10", "2"), "an older one run again leaves it");
+    assert_eq!(publish("v0.72.10"), at("v0.72.10", "2"), "nor does the same one add a commit");
+    assert_eq!(git(&["--git-dir", remote, "ls-tree", "--name-only", "nix-cached"]), "version", "without .github");
+
+    // A branch that points right at a version's own commit counts too.
+    git(&["checkout", "-qf", "v0.72.10"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "chore(release): mandara v0.72.10", "-m", "mandara-app 0.72.10"]);
+    git(&["push", "-qf", "origin", "HEAD:refs/heads/nix-cached"]);
+    let tip = git(&["--git-dir", remote, "rev-parse", "nix-cached"]);
+    for again in ["v0.72.2", "v0.72.10"] {
+        publish(again);
+        assert_eq!(git(&["--git-dir", remote, "rev-parse", "nix-cached"]), tip, "{again}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The Nix jobs GitHub starts for `event`: the `(channel, archive)` pairs of
@@ -415,7 +557,7 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
         // same recipe, so it gains the companion with the release that
         // ships it.
         let id = c.id.to_ascii_uppercase().replace('-', "_");
-        for arch in ["X86_64", "AARCH64"] {
+        for arch in ["X86_64", "X86_64_V3", "AARCH64"] {
             assert!(publish.contains(&format!("s/@SHA_{id}_{arch}@/$(sha {} ", c.binary)), "the Arch recipe must carry {}'s {arch} checksum", c.binary);
         }
         assert!(publish.contains("dist/PKGBUILD > packaging/aur/mandara-shell-bin/PKGBUILD"), "the AUR -bin recipe must be the release's own");
@@ -444,6 +586,25 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
             let text = std::fs::read_to_string(crate::root().join(recipe)).unwrap();
             assert!(text.contains(&format!("-p {}", c.package)) && text.contains(&format!("target/release/{}", c.binary)), "{recipe}");
         }
+    }
+}
+
+/// xtask shares crates with the shell, but runs in jobs without `nasm` (the
+/// version bump, signing, the plugin builds): the video codecs' assembly is
+/// only asked for by the programs that play video.
+#[test]
+fn xtask_builds_without_an_assembler() {
+    let tree = std::process::Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--offline", "-p", "xtask", "-e", "normal,build", "--prefix", "none", "-f", "{p} {f}"])
+        .current_dir(crate::root())
+        .output()
+        .unwrap();
+    assert!(tree.status.success(), "{}", String::from_utf8_lossy(&tree.stderr));
+    let tree = String::from_utf8(tree.stdout).unwrap();
+    assert!(tree.lines().any(|line| line.starts_with("mandara-config ")), "the tree lists xtask's crates");
+    for line in tree.lines() {
+        let codec = line.starts_with("rav1d ") || line.starts_with("rav1e ");
+        assert!(!(codec && line.contains("asm")), "xtask would need nasm: {line}");
     }
 }
 
@@ -495,6 +656,49 @@ fn committed_aur_recipes_are_complete() {
     assert_eq!(recipes, 3);
 }
 
+/// The binary recipe packages the build for the processor makepkg builds for,
+/// and never an AVX2 build in a package for every x86_64 computer.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_arch_recipe_follows_makepkgs_processor() {
+    let recipe = crate::root().join("packaging/arch/PKGBUILD.in");
+    let packaged = |arch: &str, cflags: &str| {
+        let script = r#"source "$1"; echo "$_tuned|${source_x86_64[*]##*/}|${sha256sums_x86_64[*]}""#;
+        let out = std::process::Command::new("bash").args(["-euc", script, "bash"]).arg(&recipe).env("CARCH", arch).env("CFLAGS", cflags).output().expect("bash");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let [tuned, sources, sums]: [String; 3] = text.trim_end().split('|').map(str::to_string).collect::<Vec<_>>().try_into().unwrap();
+        // Each archive with its own checksum, in the same order.
+        let (mut archives, mut checksums) = (Vec::new(), Vec::new());
+        for (name, sum) in [("mandara", ""), ("mandara-agent", "AGENT_"), ("mandara-wallgen", "WALLGEN_"), ("mandara-boot-look", "BOOT_LOOK_")] {
+            archives.push(format!("{name}-@VERSION@-x86_64-linux-gnu{tuned}.tar.zst"));
+            checksums.push(format!("@SHA_{sum}X86_64{}@", if tuned.is_empty() { "" } else { "_V3" }));
+        }
+        assert_eq!(archives.len(), 1 + mandara_version::companions::ALL.len());
+        assert_eq!((sources, sums), (archives.join(" "), checksums.join(" ")));
+        tuned
+    };
+    let tuned = "-x86-64-v3";
+    for (arch, cflags, want) in [
+        ("x86_64", "", ""),
+        ("x86_64", "-march=x86-64 -mtune=generic -O2", ""),
+        ("x86_64", "-march=x86-64-v2 -O2", ""),
+        ("x86_64", "-O3 -march=x86-64-v3", tuned),
+        ("x86_64", "-march=x86-64-v4 -O2", tuned),
+        ("x86_64", "-march=x86-64-v3 -O2 -march=x86-64", ""),
+        ("x86_64", "-march=x86-64 -march=x86-64-v3", tuned),
+        ("x86_64", "-mtune=x86-64-v3", ""),
+        ("aarch64", "-march=armv8-a", ""),
+    ] {
+        assert_eq!(packaged(arch, cflags), want, "{arch} {cflags}");
+    }
+    let native = packaged("x86_64", "-march=native -O3");
+    #[cfg(target_arch = "x86_64")]
+    assert!(native.is_empty() || std::arch::is_x86_feature_detected!("avx2"), "an AVX2 build for a processor without it");
+    #[cfg(not(target_arch = "x86_64"))]
+    assert!(native.is_empty());
+}
+
 /// Only the step that publishes the wiki may write, after everything is built.
 #[test]
 fn the_wiki_is_built_without_a_token_and_published_from_main_alone() {
@@ -518,4 +722,17 @@ fn the_wiki_is_built_without_a_token_and_published_from_main_alone() {
 fn commits_on_main_never_cancel_each_others_ci() {
     let ci: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(crate::root().join(".github/workflows/ci.yml")).unwrap()).unwrap();
     assert_eq!(ci["concurrency"]["group"].as_str(), Some("ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"));
+}
+
+/// A release build reads only finished language packs, so tests that look up
+/// a translation fail in one.
+#[test]
+fn the_source_recipes_test_mandara_as_ci_does() {
+    for recipe in ["mandara-shell", "mandara-shell-git"] {
+        let text = std::fs::read_to_string(crate::root().join("packaging/aur").join(recipe).join("PKGBUILD")).unwrap();
+        let check = text.split("\ncheck() {").nth(1).and_then(|rest| rest.split("\n}").next()).expect("the recipe has a check()");
+        let tests: Vec<&str> = check.lines().map(str::trim).filter(|line| line.starts_with("cargo test ")).collect();
+        assert_eq!(tests.len(), 1, "{recipe}: {check}");
+        assert!(tests[0].contains(" --frozen ") && !tests[0].contains("--release"), "{recipe}: {}", tests[0]);
+    }
 }

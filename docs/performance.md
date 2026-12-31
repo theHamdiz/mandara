@@ -56,15 +56,55 @@ to 158 for a wallpaper change, 125 to 129 for the Qur'an, Hadith and Jannah
 panels, 345 for a 4K video wallpaper and 150 with Studio open. What Mandara
 allocates itself was the same as in the table.
 
+About 70 MiB of the settled figures above is code and read-only data, most of
+it needed only to start or to open one panel. Since 2026-12-28 Mandara lets go
+of it eight seconds and a minute after the start, and then every ten minutes. It stays in the system's cache, and comes back without a read from
+disk for as long as it is there; when other programs need that room, the
+system may take it, as with any program's code. Three starts each, old and new
+taking turns, at 1920 × 1200 with the demo configuration, 65 seconds in, MiB:
+
+| | Before | Now |
+|---|---|---|
+| Fair share | 94, 95, 94 | 54, 55, 55 |
+| Resident memory (RSS), shared parts counted whole | 126, 127, 126 | 67, 68, 68 |
+
+How much of it comes back depends on the file system the program is installed
+on, not on Mandara alone. Linux maps the code around the piece a program runs
+as well: 64 KiB at a time on tmpfs, 256 KiB on a compressed Btrfs drive with
+Linux 7.4. A shell in daily use there went from 109 to 41 MiB of shared memory
+when its code was let go, and was at 107 MiB again 15 seconds later after 330
+small page faults, none of them a read from disk. That code is the system's
+file cache: it is counted for Mandara, and the system can take it back whenever
+another program needs the room.
+
+Since 2026-12-29 the functions a running shell calls also lie side by side in
+the program ([how](releasing.md)), so the neighbourhood the kernel maps is
+mostly code that is needed. The same code linked both ways, installed on a
+compressed Btrfs drive, at 3840 × 2160, scale 1.5, four runs each, MiB:
+
+| | Before | Now |
+|---|---|---|
+| Fair share, a minute after the start | 61 to 70 | 48 to 53 |
+| Fair share after opening nine panels | 86 to 89 | 62 to 64 |
+| Resident memory (RSS), a minute after the start | 84 to 94 | 71 to 77 |
+| Resident memory after opening nine panels | 110 to 113 | 86 to 88 |
+| Mandara's own code in memory after that | 39 to 41 | 15 to 16 |
+
+Speed did not change: 0.48 s to a running shell, frames built in 0.03 ms
+(95 % within 0.1 ms) and shown every 16.1 ms while panels opened, the same
+processor time, and a few thousand fewer page faults. A desktop with more on it
+adds what its settings, pictures and widgets need. This holds for the x86-64
+downloads with glibc; the others keep their linker's order.
+
+The first launcher, sidebar and media panel opened right afterwards at 4K were
+as quick as before, over six rounds each: 95 % of frames within 16.6 ms on the
+60 Hz display (16.8 before) and built within 0.24 ms (0.26 before).
+
 What still goes past 100 MiB, and why:
 
-- **The program itself.** About 70 MiB of an idle shell is code and
-  read-only data: Mandara's own, the graphics driver's and the fonts'. More
-  of it is read in as more of Mandara is used, up to 85 MiB after one panel
-  with a lot of Arabic text. In a session that went through everything on
-  this list in one go, the shell settled at 104 to 128 MiB, before and after
-  this work alike. The system can drop that part at any time and read it
-  again from the disk.
+- **Using a lot of Mandara at once.** Every panel brings in its own code, up
+  to 85 MiB with one that shows a lot of Arabic text. That part goes again
+  within ten minutes.
 - **A start.** The first full-screen picture is 32 MiB at 4K. It counts for
   Mandara until the compositor holds it too.
 - **Changing the wallpaper.** The new picture is on screen beside the old one
@@ -111,8 +151,9 @@ To repeat the idle and start figures, run `cargo xtask resource-check`
 
 These measurements include the removed process-wide page advice and
 executable-cache discard. They do not establish a ceiling for current builds;
-current RSS can differ. Both cleanup paths are now removed because mappings
-can change during a procfs scan and forced cache discard caused disk faults.
+current RSS can differ. Both were removed because mappings can change during a
+procfs scan and forced cache discard caused disk faults; what replaced them
+releases program code only, and leaves it in the system's cache.
 The tuned glibc allocator and post-eviction trim hook remain active.
 
 Measured on 2026-11-06 with source `4b60bd5e4541` (the code merged for
@@ -166,9 +207,8 @@ resources through these controls:
 - **Hand-tuned glibc malloc.** We benchmarked mimalloc v2 and v3, jemalloc
   and glibc on the real shell. Tuned glibc won: at most 2 malloc arenas
   (`M_ARENA_MAX`) instead of one per thread, and a `malloc_trim(0)` every 30
-  seconds that hands freed pages back to the kernel. It needs no C
-  allocator in the build. The other allocators stay one cargo feature away
-  ([numbers](releasing.md#memory-allocator)).
+  seconds that hands freed pages back to the kernel. It needs no other
+  allocator in the build ([numbers](releasing.md#memory-allocator)).
 - **A patched GPUI renderer.** `vendor/gpui_wgpu` is GPUI's wgpu renderer
   with six Mandara patches ([details and measurements](../vendor/gpui_wgpu/MANDARA-PATCHES.md)):
   path and anti-aliasing textures allocated lazily and sized to what is
@@ -182,7 +222,8 @@ resources through these controls:
   painted in software on a separate thread into shared-memory buffers.
   Crossfades run inside the compositor (`wp_alpha_modifier_v1`). A still
   wallpaper's buffer is dropped once the compositor releases it. Only two
-  surfaces keep a full-size copy: Niri's Overview backdrop, and on Umbriel,
+  surfaces keep a full-size copy: Niri's Overview backdrop (the only one with
+  *Keep the wallpaper still*), and on Umbriel,
   whose overview mirrors only the root surface, that root. That removed a GPU
   window per display, about 130 MiB of swapchain at 4K.
 - **A lean start.** Fallback fonts
@@ -295,3 +336,40 @@ Presentation mode watches only its enabled and automatic-sharing choices.
 Soundscapes and progress text caches include their resolved language, while
 progress colours resolve from the live palette. Progress grouping traverses
 borrowed tasks without allocating an ordering list.
+
+## Rules for plugin code
+
+Every file that registers a plugin starts with these rules, written for AI
+agents and for people alike, and the other files under
+`crates/mandara-ui/src/plugins/` point here. Each rule is a mistake that was
+made in a plugin and fixed. The test `plugin_rules` checks that the text is
+there. For a new plugin, let it add the text:
+
+```bash
+MANDARA_PLUGIN_RULES_WRITE=1 cargo test -p mandara-ui --test plugin_rules
+```
+
+1. **Redraw only for what is shown.** `model_view` redraws for the theme, the
+   settings and the shell's own state. `domain_view(Domains::…)` adds the parts
+   of the hub you name, so name exactly those the view reads. Follow any other
+   entity with `follow`, or with `follow_with` when only some of its changes
+   show. Don't add a view that redraws for every change in the shell, such as a
+   window title or a volume step. Before narrowing a view, list everything it
+   reads, helpers included. An update that no longer arrives is a bug.
+2. **Tell one view, not all of them.** `cx.refresh_windows()` and
+   `window.refresh()` draw everything again. Notify the view that changed, and
+   only if something visible changed. The test names the few places that may.
+3. **No repeated work per frame.** Borrow settings, state and lists. Parsing,
+   sorting and formatting happen when their input changes, and the result is
+   kept by that input.
+4. **Move small things on their own.** `Window::paint_live` repaints a pulse, a
+   countdown or a chart without the view around it. `panel_fx::redraw_in` wakes
+   a view at its next visible step. A timer started in every frame piles up.
+5. **Nothing goes on unseen.** Timers, polls, threads, sound taps and decoded
+   pictures end when the panel closes or the plugin is switched off, and rest
+   while the screen is locked or dark.
+6. **The UI thread only draws.** Files, processes, the network and parsing run
+   in the background, and read no more than is shown.
+7. **Measure.** Compare release builds of before and after: time on the
+   processor, allocations and memory. Memory is never saved by making something
+   slower, and Mandara keeps its tuned glibc allocator.

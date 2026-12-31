@@ -1,5 +1,7 @@
 //! Opens a notification's application without inventing sender actions.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::App;
 use mandara_services::{Notification, NotificationCommand};
 use mandara_services::toplevels::Toplevel;
@@ -113,10 +115,12 @@ fn show(notification: &Source, destination: Destination<'_>, cx: &mut App) {
 /// fallback off the UI thread when the sender did not supply a default action.
 pub(super) fn open(notification: Source, cx: &mut App) {
     if notification.default_action {
+        // Asked for while the surface that was clicked is still there.
+        let token = cx.activation_token();
         close_center(cx);
         // The shell answers its own notifications itself.
         super::shell_action(notification.id, "default", cx);
-        super::send(cx, NotificationCommand::Invoke { id: notification.id, action: "default".into() });
+        super::send(cx, NotificationCommand::Invoke { id: notification.id, action: "default".into(), token });
     }
     let windows = crate::windows::windows(cx);
     if let Some(Destination::Window(id)) = windows.as_ref().and_then(|windows| resolve(&notification, &[], &windows.read(cx).state.toplevels)) {

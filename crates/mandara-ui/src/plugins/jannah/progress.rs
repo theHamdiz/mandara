@@ -1,5 +1,7 @@
 //! Progress labels change with saved state, the calendar day and the week layout.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use chrono::NaiveDate;
 use mandara_services::jannah::state::State;
 

@@ -26,6 +26,27 @@
 //! the tile's physical size into a bounded cache ([`thumbs`]) that a
 //! minimized or closed shelf releases, followed by the shared glibc trim.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
+mod bus;
 mod edges;
 mod drop_zone;
 mod ingest;
@@ -138,6 +159,8 @@ pub struct Stash {
     in_flight_cleanups: Vec<(PathBuf, Vec<PathBuf>, bool)>,
     /// Background save task spawned by `stop()`, awaited before `start()` loads.
     pending_stop: Option<gpui::Task<()>>,
+    /// The shelves' files on the session bus, while loaded.
+    shared: Option<bus::Shared>,
 }
 
 struct GlobalStash(Entity<Stash>);
@@ -223,6 +246,7 @@ pub fn start(cx: &mut App) {
             reconcile(cx);
             enforce_cache(cx);
             apply_settings(cx);
+            bus::serve(cx);
         });
     })
     .detach();
@@ -331,7 +355,8 @@ pub fn apply_settings(cx: &mut App) {
 
 // ── Changes ──────────────────────────────────────────────────────────────
 
-/// Runs `f` on the stash, then saves and brings the windows in line.
+/// Runs `f` on the stash, then saves, brings the windows in line and tells
+/// who shares the shelves.
 fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R) -> Option<R> {
     let e = entity_ref(cx)?;
     if !e.read(cx).running || !e.read(cx).loaded {
@@ -344,6 +369,7 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut Stash, &mut Context<Stash>) -> R)
         r
     });
     reconcile(cx);
+    bus::tell(cx);
     save_soon(cx);
     Some(r)
 }
@@ -369,8 +395,11 @@ fn finish_save_completion(
     if let Err((err, cleanups)) = res {
         tracing::warn!("stash: saving: {err:#}");
         s.pending_cleanups.splice(0..0, cleanups);
-        s.dirty = true;
-        (true, true, false)
+        // What can't be written as text can't be a moment later either: it
+        // is tried again with the next change.
+        let retry = !err.is::<serde_json::Error>();
+        s.dirty |= retry;
+        (true, retry, false)
     } else {
         let trimmed = s.state.trim_closed_preserving(&protected_shelf_ids(s));
         let did_trim = !trimmed.is_empty();
@@ -678,6 +707,14 @@ pub fn new_shelf(output: Option<String>, at: Option<(f32, f32)>, origin: Origin,
     Some(id)
 }
 
+/// Opens a shelf at the end of the focused output, halfway down: one that
+/// something else than your hand asked for, out of the way.
+fn new_shelf_aside(origin: Origin, cx: &mut App) -> Option<u64> {
+    let output = crate::outputs::focused_monitor(cx).or_else(|| outputs(cx).first().map(|o| o.name.clone()))?;
+    let (w, h) = output_size(&output, cx);
+    new_shelf(Some(output), Some((w, h / 2.0)), origin, cx)
+}
+
 /// Space kept between a shelf and the screen edge it springs from or snaps to.
 pub const EDGE_INSET: f32 = 8.0;
 
@@ -710,7 +747,7 @@ fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: 
         let mut fresh = Vec::with_capacity(kinds.len());
         for kind in kinds {
             let id = s.state.take_id();
-            fresh.push(Item { id, added, kind });
+            fresh.push(Item { id, added, moved: 0, kind });
             ids.push(id);
         }
         let Some(sh) = s.state.shelf_mut(shelf) else { return Vec::new() };
@@ -728,18 +765,19 @@ fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: 
     enforce_cache(cx);
 }
 
-/// Keeps only icon resolutions whose item still belongs to an un-minimized shelf.
-fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashState, found: Vec<(u64, Option<PathBuf>)>) -> bool {
-    let shown: std::collections::HashSet<u64> = state
+/// Keeps only icon resolutions whose item still belongs to an un-minimized shelf,
+/// its file where it was when they were asked for ([`Item::moved`]).
+fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashState, found: Vec<((u64, u32), Option<PathBuf>)>) -> bool {
+    let shown: std::collections::HashSet<(u64, u32)> = state
         .shelves
         .iter()
         .filter(|sh| !sh.minimized)
-        .flat_map(|sh| sh.items.iter().map(|i| i.id))
+        .flat_map(|sh| sh.items.iter().map(|i| (i.id, i.moved)))
         .collect();
     let mut changed = false;
-    for (id, path) in found {
-        if shown.contains(&id) {
-            icons.insert(id, path);
+    for (item, path) in found {
+        if shown.contains(&item) {
+            icons.insert(item.0, path);
             changed = true;
         }
     }
@@ -750,7 +788,7 @@ fn retain_shown_icons(icons: &mut HashMap<u64, Option<PathBuf>>, state: &StashSt
 /// thread.
 fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
     let Some(e) = entity_ref(cx) else { return };
-    let wanted: Vec<(u64, Vec<String>)> = {
+    let wanted: Vec<((u64, u32), Vec<String>)> = {
         let s = e.read(cx);
         s.state
             .shelves
@@ -759,8 +797,8 @@ fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
             .flat_map(|sh| sh.items.iter())
             .filter(|i| items.as_ref().is_none_or(|ids| ids.contains(&i.id)) && !s.icons.contains_key(&i.id))
             .filter_map(|i| match &i.kind {
-                ItemKind::File { dir, mime, .. } => Some((i.id, icon_names(*dir, mime))),
-                ItemKind::Data { mime, .. } => Some((i.id, icon_names(false, mime))),
+                ItemKind::File { dir, mime, .. } => Some(((i.id, i.moved), icon_names(*dir, mime))),
+                ItemKind::Data { mime, .. } => Some(((i.id, i.moved), icon_names(false, mime))),
                 _ => None,
             })
             .collect()
@@ -768,7 +806,7 @@ fn resolve_icons(items: Option<Vec<u64>>, cx: &mut App) {
     if wanted.is_empty() {
         return;
     }
-    let task = cx.background_executor().spawn(async move { wanted.into_iter().map(|(id, names)| (id, names.iter().find_map(|n| crate::icon_theme::resolve(n, None, false)).map(|r| r.path))).collect::<Vec<_>>() });
+    let task = cx.background_executor().spawn(async move { wanted.into_iter().map(|(item, names)| (item, names.iter().find_map(|n| crate::icon_theme::resolve(n, None, false)).map(|r| r.path))).collect::<Vec<_>>() });
     cx.spawn(async move |cx| {
         let found = task.await;
         cx.update(|cx| {
@@ -880,7 +918,7 @@ fn note(shelf: u64, text: String, cx: &mut App) {
 
 /// Removes items (their stash files and cached thumbnails too).
 pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
-    let ids = ids.to_vec();
+    let ids: std::collections::HashSet<u64> = ids.iter().copied().collect();
     let mut images = Vec::new();
     let blobs = change(cx, |s, _| {
         let Some(sh) = s.state.shelf_mut(shelf) else { return Vec::new() };
@@ -892,10 +930,8 @@ pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
             }
             !gone
         });
-        for id in &ids {
-            s.thumbs.release_item(*id, |i| images.push(i));
-            s.icons.remove(id);
-        }
+        s.thumbs.release_items(&ids, |i| images.push(i));
+        s.icons.retain(|id, _| !ids.contains(id));
         if let Some(ui) = s.ui.get_mut(&shelf) {
             ui.selected.retain(|i| !ids.contains(i));
             ui.menu = None;
@@ -911,7 +947,7 @@ pub fn remove_items(shelf: u64, ids: &[u64], cx: &mut App) {
         cx.background_executor()
             .spawn(async move {
                 blobs.iter().for_each(|b| store::remove_blob(&dir, b));
-                ids.iter().for_each(|id| store::remove_item_thumbs(*id));
+                store::remove_items_thumbs(&ids);
                 mandara_services::memory::request_trim();
             })
             .detach();
@@ -939,10 +975,10 @@ pub fn clear(shelf: u64, centres: Vec<(f32, f32)>, cx: &mut App) {
 pub fn close(shelf: u64, empty: bool, cx: &mut App) {
     release_icons(shelf, cx);
     let mut images = Vec::new();
-    let (gone, gone_items, live_items): (Vec<u64>, Vec<u64>, Option<std::collections::HashSet<u64>>) = change(cx, |s, _| {
+    let (gone, gone_items, live_items): (Vec<u64>, std::collections::HashSet<u64>, Option<std::collections::HashSet<u64>>) = change(cx, |s, _| {
         s.thumbs.release_shelf(shelf, |i| images.push(i));
         s.ui.remove(&shelf);
-        let gone_ids = if empty { s.state.shelf(shelf).map(|sh| sh.items.iter().map(|i| i.id).collect()).unwrap_or_default() } else { Vec::new() };
+        let gone_ids = if empty { s.state.shelf(shelf).map(|sh| sh.items.iter().map(|i| i.id).collect()).unwrap_or_default() } else { std::collections::HashSet::new() };
         let protected = protected_shelf_ids(s);
         let gone = s.state.close_preserving(shelf, empty, now_secs(), &protected).map(|(_, gone)| gone).unwrap_or_default();
         s.icons.retain(|id, _| s.state.shelves.iter().any(|sh| sh.items.iter().any(|i| i.id == *id)));
@@ -958,7 +994,7 @@ pub fn close(shelf: u64, empty: bool, cx: &mut App) {
         cx.background_executor()
             .spawn(async move {
                 gone.iter().for_each(|id| store::remove_shelf_dir(*id));
-                gone_items.iter().for_each(|id| store::remove_item_thumbs(*id));
+                store::remove_items_thumbs(&gone_items);
                 if let Some(live) = live_items {
                     store::purge_stale_thumbs(&live, store::THUMBS_CACHE_MAX_BYTES);
                 }
@@ -1132,16 +1168,14 @@ pub fn open_item(item: &Item, shelf: u64, cx: &mut App) {
     }
 }
 
-/// Shows an item's folder in the file manager.
+/// Shows an item in its folder: selected there, where the file manager can.
 pub fn reveal(item: &Item, shelf: u64, cx: &mut App) {
     let path = match &item.kind {
         ItemKind::File { path, .. } => path.clone(),
         ItemKind::Image { blob, .. } | ItemKind::Text { blob, .. } | ItemKind::Data { blob, .. } => store::blob_path(shelf, blob),
         ItemKind::Url { .. } => return,
     };
-    if let Some(dir) = path.parent() {
-        crate::opener::open_path(dir, cx);
-    }
+    crate::opener::show_in_folder(&path, cx);
 }
 
 /// Fetches the picture a link points at (HTTPS, size-capped) and turns the
@@ -1512,8 +1546,19 @@ fn targets(arg: Option<&str>, cx: &App) -> Result<Vec<u64>, String> {
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Stash"), tk("Floating shelves you drag anything onto and back out of"), Some(Zone::Right)).opt_in(), |window, cx, _panel_cx| {
         let e = entity(cx);
-        let bar = super::fn_view(None, |palette, _, cx| bar_view(palette, cx), window, cx);
-        super::follow(&bar, &e, cx);
+        let bar = super::model_view(None, |palette, _, cx| bar_view(palette, cx), window, cx);
+        // Stash speaks for every shelf change (a picture ready, a selection,
+        // a drag passing over); the bar shows the counts alone.
+        let mut shown = counts(cx);
+        super::follow_with(
+            &bar,
+            &e,
+            move |_, cx| {
+                let now = counts(cx);
+                std::mem::replace(&mut shown, now) != now
+            },
+            cx,
+        );
         PluginInstance {
             bar: Some(bar),
             panel: None,
@@ -1748,12 +1793,20 @@ fn pick_closed_for_restore(state: &StashState, restoring_closed: &[u64], id: Opt
     Some((closed.shelf.id, closed.shelf.items.clone()))
 }
 
-fn apply_staged_restore(state: &mut StashState, closed_id: u64, primary: u64, from_dir: &std::path::Path, reloc: store::StagedRelocation) -> RestoreOutcome {
+fn apply_staged_restore(state: &mut StashState, closed_id: u64, primary: u64, from_dir: &std::path::Path, mut reloc: store::StagedRelocation) -> RestoreOutcome {
     let closed_ix = state.closed.iter().position(|c| c.shelf.id == closed_id);
     let primary_ix = state.shelves.iter().position(|sh| sh.id == primary);
     let (Some(closed_ix), Some(primary_ix)) = (closed_ix, primary_ix) else {
         return RestoreOutcome::Cancelled { staged_destinations: reloc.staged_destinations };
     };
+    // Files may have moved while the rest was copied: they are as the closed
+    // shelf has them now.
+    let mut files: HashMap<u64, Item> = std::mem::take(&mut state.closed[closed_ix].shelf.items).into_iter().filter(|i| matches!(i.kind, ItemKind::File { .. })).map(|i| (i.id, i)).collect();
+    for item in &mut reloc.moved_items {
+        if let Some(now) = files.remove(&item.id) {
+            *item = now;
+        }
+    }
     let added_ids: Vec<u64> = reloc.moved_items.iter().map(|i| i.id).collect();
     state.shelves[primary_ix].items.extend(reloc.moved_items);
     let all_moved = reloc.unmoved_items.is_empty();
